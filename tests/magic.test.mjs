@@ -208,8 +208,8 @@ test('a scripted game labels every outcome, keeps first failures, and records co
 
   const { endReason, totals, winner, events } = await playGame({ bridge, callModel: model.call, record, temperature: 0.2, startRetryMs: 1 });
   assert.equal(endReason, 'game_over');
-  // Neither player is dead on the last board and the log never says who won: the record says so rather than guessing.
-  assert.equal(winner, 'unknown');
+  // The game ended without Steve dying, so he won.
+  assert.equal(winner, 'steve');
   assert.equal(events, 1);
   assert.match(fs.readFileSync(path.join(record.folder, 'game-log.txt'), 'utf8'), /^line 1\nline 2\n/);
   assert.equal(fs.readFileSync(path.join(record.folder, 'events.jsonl'), 'utf8').trim().split('\n').length, 1);
@@ -263,8 +263,12 @@ test('the summary separates first-try, recovered and failed accuracy', (t) => {
 test('the winner comes from what the loop saw live', () => {
   assert.equal(decideWinner({ endReason: 'player_dead' }), 'opponent');
   assert.equal(decideWinner({ endReason: 'game_over', lastBoard: [{ is_you: true, life: 4 }, { is_you: false, life: 0 }] }), 'steve');
-  assert.equal(decideWinner({ endReason: 'game_over', lastBoard: [{ is_you: true, life: 4 }, { is_you: false, life: 3 }], logText: 'Steve has won the game.' }), 'steve');
-  assert.equal(decideWinner({ endReason: 'game_over', lastBoard: [{ is_you: true, life: 4 }, { is_you: false, life: 3 }] }), 'unknown');
+  // Steve alive at game over: lethal landed after the last board the loop saw.
+  assert.equal(decideWinner({ endReason: 'game_over', lastBoard: [{ is_you: true, life: 8 }, { is_you: false, life: 1 }] }), 'steve');
+  // The real log that fooled the old check: entries run together with no line breaks.
+  assert.equal(decideWinner({ endReason: 'game_over', logText: 'Steve gained 3 lifeMage lost 1 lifeMage blocked' }), 'steve');
+  assert.equal(decideWinner({ endReason: 'game_over', logText: 'Steve has conceded the game' }), 'opponent');
+  assert.equal(decideWinner({ endReason: 'decision_cap' }), 'unknown');
 });
 
 test('the bridge client reads plain JSON and SSE replies', () => {

@@ -86,15 +86,18 @@ export function createEvidence(bridge, record) {
   };
 }
 
-/** Who won, from what the loop saw live: the bridge is gone once the game ends. */
+/** Who won, from what the loop saw live: the bridge is gone once the game ends.
+ * The bridge reports player_dead when Steve dies, so a duel that ends without it was won by
+ * Steve, unless XMage's log says outright that he lost or conceded. (The log runs entries
+ * together with no line breaks, "Steve gained 3 lifeMage lost 1 life", so only whole
+ * "... the game" phrases count; a loose "Steve ... lost" match once called a win a loss.) */
 export function decideWinner({ endReason, last, lastBoard, logText }) {
   if (last?.player_dead || endReason === 'player_dead') return 'opponent';
   const me = (lastBoard || []).find((pl) => pl.is_you);
-  const them = (lastBoard || []).find((pl) => !pl.is_you);
   if (me && me.life <= 0) return 'opponent';
-  if (them && them.life <= 0) return 'steve';
-  if (/\bSteve\b[^\n]{0,40}\b(won|wins)\b/i.test(logText || '')) return 'steve';
-  if (/\bSteve\b[^\n]{0,40}\b(lost|loses|conceded)\b/i.test(logText || '')) return 'opponent';
+  const log = logText || '';
+  if (/Steve (has )?(lost|conceded|left) the game/i.test(log)) return 'opponent';
+  if (endReason === 'game_over') return 'steve';
   return 'unknown';
 }
 
