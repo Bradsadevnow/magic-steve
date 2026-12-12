@@ -10,7 +10,7 @@ Steve runs on Node 24 (`http://127.0.0.1:3737`). Affect is six emotions (`joy`, 
 
 | Evidence | What it establishes |
 | --- | --- |
-| `node --test tests/*.test.mjs`, Node 24, 2026-12-12 (Session M1) | 193/193 passed in the fork, including `tests/magic.test.mjs` (a scripted game against a fake bridge). |
+| `node --test tests/*.test.mjs`, Node 24, 2026-12-12 (Session M1) | 196/196 passed in the fork, including `tests/magic.test.mjs` (a scripted game against a fake bridge) and `tests/magic-memory.test.mjs` (filing, Steve-only game extraction and the recap, in a temporary database). |
 | Live games vs XMage's AI, 2026-12-12 (Session M1) | Five shakedown games set table environment 1 (kept in `data/magic/shakedown/`). The first environment-1 game had 26 asked decisions, all legal on the first try, and lost. |
 | `node --test tests/*.test.mjs`, Node 24, 2026-12-09 (Session 15) | 241/241 passed after Bedtime, the imagination window, the show-queue fix, the stage reload, dream moons and the sleep step. |
 | Database copies, 2026-12-09 (Session 15) | A full bedtime (lock, 423, live steps on cockpit and stage, lullaby, wake card, one run); show 6 replayed in the imagination window with Auditor Brad and Gerald on their sentences; dream moons with threads and a working card; a stage reloading itself after a server restart. |
@@ -29,6 +29,8 @@ Steve runs on Node 24 (`http://127.0.0.1:3737`). Affect is six emotions (`joy`, 
 
 - **Fork and brain:** the body rip, the brain switch (`STEVE_BRAIN=local`, Gemma in Unsloth Studio) and the chat-era cuts are in ROADMAP M-01 to M-04; deferred cuts are listed in M-04.
 - **Table:** mage-bench built at `C:\Users\bradl\dev\mage-bench`. Phase A (Baseline decision loop, table Warden, outcome labels, cost, evidence, environment versioning, batch runner) is in M-06. Next is M-07, the Planning rung.
+- **Baseline, environment 1 (11 games):** 1 win and 10 losses vs COMPUTER_MAD; 96.1% first try, 3.6% recovered, 0.2% runtime-forced; 39 model calls and about 51k tokens a game. Game 7's win was first recorded as a loss (the log check misread run-together text, fixed in `81a0769`); its `result.json` keeps the original call.
+- **Games into memory (M-06b):** the fork's memory was empty; snapshot `before-first-magic-game` was taken before the first filed game. Games are filed for review only; Brad will extract by hand a few times before any automatic extraction.
 
 ### Session 16: 2026-12-10: Midnight Observatory
 

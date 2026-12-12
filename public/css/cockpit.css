@@ -1119,8 +1119,31 @@ textarea.mono { font: .8rem/1.55 ui-monospace, monospace; min-height: 100px; res
 .convo-divider { align-self: center; max-width: 92%; margin: 4px 0; padding: 3px 11px; color: #e7caff; font-size: .74rem; text-align: center;
   border: 1px solid #5c4378; border-radius: 999px; background: #22192f; cursor: help; }
 .convo-more { justify-self: center; }
+/* Magic games: a felt-green card table for XMage's record, gold glitter when Steve won. */
+.convo-item--magic { background: linear-gradient(135deg, color-mix(in srgb, #2f8f6a 14%, var(--well)), var(--well) 70%); }
+.convo-item--magic[data-result="won"] {
+  border-color: color-mix(in srgb, var(--gold) 55%, transparent);
+  box-shadow: 0 0 14px color-mix(in srgb, var(--gold) 26%, transparent), inset 0 0 18px color-mix(in srgb, var(--gold) 9%, transparent);
+}
+.convo-item--magic[data-result="won"] .convo-item-title {
+  background: linear-gradient(100deg, var(--gold), #fff3d6 40%, var(--gold) 60%, #ffd08a) 0 0 / 220% 100%;
+  -webkit-background-clip: text; background-clip: text; color: transparent; animation: convo-gold 3.2s linear infinite;
+}
+@keyframes convo-gold { to { background-position: -220% 0; } }
+.convo-table { align-self: stretch; margin: 2px 6%; border: 1px solid color-mix(in srgb, #3fae82 45%, transparent); border-radius: 11px;
+  background: radial-gradient(120% 140% at 50% 0%, #1f4a3a, #142a24 75%); box-shadow: inset 0 0 22px #0a1a14aa; animation: convo-in .25s ease both; }
+.convo-table-head { display: flex; gap: 8px; align-items: baseline; padding: 5px 11px; cursor: pointer; list-style: none; }
+.convo-table-head::-webkit-details-marker { display: none; }
+.convo-table-head::after { content: '▸'; margin-left: auto; color: #9fe3c4; transition: transform .2s ease; }
+.convo-table[open] .convo-table-head::after { transform: rotate(90deg); }
+.convo-table-who { font: 700 .68rem var(--label); letter-spacing: .04em; color: #9fe3c4; }
+.convo-table-turn { font-size: .8rem; color: #e3fff2; }
+.convo-table-text { margin: 0; padding: 2px 12px 9px; color: #cdeedd; font: .76rem/1.5 ui-monospace, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.convo-table-result { align-self: center; margin: 6px 0; padding: 4px 14px; border: 1px solid color-mix(in srgb, var(--gold) 55%, transparent); border-radius: 999px;
+  color: var(--gold); font-size: .8rem; background: #2a2118; box-shadow: 0 0 14px color-mix(in srgb, var(--gold) 22%, transparent); }
+.convo-bubble[data-kind="recap"] { border-color: color-mix(in srgb, #c9a6ff 60%, transparent); box-shadow: 0 0 16px color-mix(in srgb, #c9a6ff 25%, transparent); }
 @keyframes convo-in { from { opacity: 0; transform: translateY(4px); } }
-@media (prefers-reduced-motion: reduce) { .convo-bubble { animation: none; } .convo-item:hover { transform: none; } }
+@media (prefers-reduced-motion: reduce) { .convo-bubble, .convo-table { animation: none; } .convo-item--magic[data-result="won"] .convo-item-title { animation: none; } .convo-item:hover { transform: none; } }
 @media (max-width: 760px) { .convo-layout { grid-template-columns: minmax(0, 1fr); } .convo-list { max-height: none; } }
 #memory-exchange-state[data-state="pending"] { color: #ffe0ab; background: #58402b; border-color: #986b46; }
 #memory-exchange-state[data-state="unprocessed"] { color: #ffe9c4; background: #4d3a22; border-color: #8a6a3e; }

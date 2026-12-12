@@ -29,6 +29,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createBridge } from './bridge.mjs';
+import { writeRecap } from './recap.mjs';
 import { createGameRecord } from './record.mjs';
 import { createTableWarden } from './table-boundary.mjs';
 import {
@@ -303,7 +304,7 @@ export function finishTotals(totals) {
 // ---- CLI ---------------------------------------------------------------------------
 
 function parseCli(argv) {
-  const opts = { mode: 'baseline', temperature: 0.2, maxTokens: 300, opponent: 'cpu', deck: 'boros-aggro', bridge: 'http://localhost:19000/mcp', games: 1, opponentDeck: null };
+  const opts = { mode: 'baseline', temperature: 0.2, maxTokens: 300, opponent: 'cpu', deck: 'boros-aggro', bridge: 'http://localhost:19000/mcp', games: 1, opponentDeck: null, recap: false, fileTo: null };
   for (let i = 0; i < argv.length; i++) {
     const [k, v] = [argv[i], argv[i + 1]];
     if (k === '--mode') { opts.mode = v; i++; }
@@ -313,6 +314,8 @@ function parseCli(argv) {
     else if (k === '--opponent-deck') { opts.opponentDeck = v; i++; }
     else if (k === '--deck') { opts.deck = v; i++; }
     else if (k === '--bridge') { opts.bridge = v; i++; }
+    else if (k === '--recap') { opts.recap = true; }
+    else if (k === '--file-to') { opts.fileTo = v.replace(/\/+$/u, ''); opts.recap = true; i++; }
     else throw new Error(`unknown option ${k}`);
   }
   if (!MODES.includes(opts.mode)) throw new Error(`--mode must be one of ${MODES.join(', ')}`);
@@ -340,7 +343,21 @@ async function main() {
     bridge, callModel, record, mode: opts.mode, temperature: opts.temperature, maxTokens: opts.maxTokens, log: console.log,
   });
   record.finish({ end_reason: endReason, winner, events, totals: finishTotals(totals) });
-  console.log(`Game over (${endReason}): winner ${winner}. ${totals.decisions} decisions, ${totals.model_calls} model calls, ${events} history events. Saved to ${record.folder}`);
+  // After the game, and outside its numbers: Steve's recap, then filing the game for Brad's review.
+  const after = [];
+  if (opts.recap) {
+    try { await writeRecap(record.folder, { callModel, model }); after.push('recap written'); }
+    catch (e) { after.push(`no recap (${e.message})`); }
+  }
+  if (opts.fileTo) {
+    try {
+      const res = await fetch(`${opts.fileTo}/api/magic/games/${record.id}/file`, { method: 'POST' });
+      const body = await res.json();
+      if (!body.ok) throw new Error(body.error);
+      after.push(`filed as conversation #${body.archiveId}${body.alreadyFiled ? ' (already filed)' : ''}`);
+    } catch (e) { after.push(`not filed (${e.message})`); }
+  }
+  console.log(`Game over (${endReason}): winner ${winner}. ${totals.decisions} decisions, ${totals.model_calls} model calls, ${events} history events.${after.length ? ` ${after.join('; ')}.` : ''} Saved to ${record.folder}`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {

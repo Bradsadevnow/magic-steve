@@ -167,6 +167,11 @@ export class MemoryConversations {
     const button = element(this.document, 'button', undefined, 'convo-item');
     button.type = 'button';
     button.dataset.state = exchange.status;
+    // Games the Magic table filed: a card-table look, gold when Steve won.
+    if (exchange.activities?.includes('magic_match')) {
+      button.classList.add('convo-item--magic');
+      button.dataset.result = /^🃏 Won/u.test(exchange.name || '') ? 'won' : 'lost';
+    }
     button.setAttribute('aria-current', String(exchange.id === this.selected));
     button.addEventListener('click', () => this.select(exchange.id));
     const extraCards = Math.max(0, (exchange.topics?.length || 0) - 1);
@@ -255,6 +260,7 @@ export class MemoryConversations {
   }
 
   turnRow(turn) {
+    if (turn.role === 'table') return this.tableRow(turn);
     if (turn.role !== 'user' && turn.role !== 'assistant') {
       // Stage directions and activity changes become a small divider instead of a wall of instructions.
       const label = turn.context ? `Card · ${turn.context}` : turn.text.split(/[.\n]/u)[0];
@@ -263,10 +269,24 @@ export class MemoryConversations {
       return divider;
     }
     const bubble = element(this.document, 'div', undefined, `convo-bubble convo-bubble--${turn.role === 'user' ? 'you' : 'steve'}`);
-    const who = element(this.document, 'span', turn.role === 'user' ? 'You' : 'Steve', 'convo-bubble-who');
+    const label = turn.role === 'user' ? 'You' : { in_game: 'Steve · at the table', recap: '✨ Steve · postgame recap' }[turn.kind] || 'Steve';
+    const who = element(this.document, 'span', label, 'convo-bubble-who');
     who.title = `Message #${turn.id} · ${this.activityLabel(turn.activityId)}`;
+    if (turn.kind) bubble.dataset.kind = turn.kind;
     bubble.append(who, element(this.document, 'p', turn.text, 'convo-bubble-text'));
     return bubble;
+  }
+
+  /** XMage's record of one game turn: evidence, folded to its first line until opened. */
+  tableRow(turn) {
+    const [head, ...rest] = turn.text.split('\n');
+    if (turn.kind === 'result') return element(this.document, 'p', `🃏 ${head}`, 'convo-table-result');
+    const card = element(this.document, 'details', undefined, 'convo-table');
+    const summary = element(this.document, 'summary', undefined, 'convo-table-head');
+    summary.append(element(this.document, 'span', '🃏 Table', 'convo-table-who'), element(this.document, 'span', head.replace(/:$/u, ''), 'convo-table-turn'));
+    summary.title = `Message #${turn.id} · XMage's record, not Steve's words`;
+    card.append(summary, element(this.document, 'pre', rest.join('\n'), 'convo-table-text'));
+    return card;
   }
 
   /** Suggestions waiting for you come first; ones already decided fold away below them. */

@@ -38,6 +38,8 @@ import { dealDaydream, getDaydream, playDaydream, redrawDaydreamHand } from './d
 import { deleteShow, getShowConsole, queueShowForDream, scenePicturePath, startPainting, startShow } from './dream-show.mjs';
 import { deleteSnapshot, listSnapshots, restoreSnapshot, takeSnapshot } from './memory-snapshots.mjs';
 import { deleteMemoryExchange, extractMemoryExchange, getMemoryExchange, listMemoryExchanges } from './memory-extraction.mjs';
+import { fileGame } from './magic/file-game.mjs';
+import { gamesDir } from './magic/record.mjs';
 import { getConversationPrompt, getLastPrompt, runGovernedTurn } from './turn.mjs';
 import { getConversationActivity, getCurrentActivity, changeActivity, listActivities, listStarterDraws } from './activities.mjs';
 import { getPremiseDeckConfig, savePremiseDeckConfig } from './premise-deck.mjs';
@@ -450,6 +452,20 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 200, { ok: true, ...result, ...getConsolidation(), brain: getBrainSnapshot() });
       }
       return sendJson(res, 404, { ok: false, error: 'Consolidation route not found.' });
+    } catch (error) {
+      return sendJson(res, 400, { ok: false, error: error.message });
+    }
+  }
+  // The Magic table files a finished game as a saved conversation, waiting for review like a chat.
+  // Only this server writes Steve's database, so the game runner asks it to.
+  const magicFile = pathname.match(/^\/api\/magic\/games\/([0-9_-]+_[a-z]+)\/file$/u);
+  if (magicFile) {
+    if (!isLocalRequest(req) || req.headers.origin) return sendJson(res, 403, { ok: false, error: 'Games are filed locally.' });
+    if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'Method unavailable.' });
+    try {
+      const filed = fileGame(path.join(gamesDir(), magicFile[1]), { db: getDb() });
+      if (!filed.alreadyFiled) broadcastBrain();
+      return sendJson(res, 200, { ok: true, ...filed });
     } catch (error) {
       return sendJson(res, 400, { ok: false, error: error.message });
     }
