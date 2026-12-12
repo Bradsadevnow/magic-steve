@@ -29,7 +29,6 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createBridge } from './bridge.mjs';
-import { writeRecap } from './recap.mjs';
 import { createGameRecord } from './record.mjs';
 import { createTableWarden } from './table-boundary.mjs';
 import {
@@ -304,7 +303,7 @@ export function finishTotals(totals) {
 // ---- CLI ---------------------------------------------------------------------------
 
 function parseCli(argv) {
-  const opts = { mode: 'baseline', temperature: 0.2, maxTokens: 300, opponent: 'cpu', deck: 'boros-aggro', bridge: 'http://localhost:19000/mcp', games: 1, opponentDeck: null, recap: false, fileTo: null };
+  const opts = { mode: 'baseline', temperature: 0.2, maxTokens: 300, opponent: 'cpu', deck: 'boros-aggro', bridge: 'http://localhost:19000/mcp', games: 1, opponentDeck: null, fileTo: null, fileOnly: null };
   for (let i = 0; i < argv.length; i++) {
     const [k, v] = [argv[i], argv[i + 1]];
     if (k === '--mode') { opts.mode = v; i++; }
@@ -314,8 +313,8 @@ function parseCli(argv) {
     else if (k === '--opponent-deck') { opts.opponentDeck = v; i++; }
     else if (k === '--deck') { opts.deck = v; i++; }
     else if (k === '--bridge') { opts.bridge = v; i++; }
-    else if (k === '--recap') { opts.recap = true; }
-    else if (k === '--file-to') { opts.fileTo = v.replace(/\/+$/u, ''); opts.recap = true; i++; }
+    else if (k === '--file-to') { opts.fileTo = v.replace(/\/+$/u, ''); i++; }
+    else if (k === '--file-only') { opts.fileOnly = v; i++; }
     else throw new Error(`unknown option ${k}`);
   }
   if (!MODES.includes(opts.mode)) throw new Error(`--mode must be one of ${MODES.join(', ')}`);
@@ -323,8 +322,22 @@ function parseCli(argv) {
   return opts;
 }
 
+/** Asks Magic Steve's web server to run the postgame and save the game for review. */
+async function fileGame(server, id) {
+  const res = await fetch(`${server}/api/magic/games/${id}/file`, { method: 'POST' });
+  const body = await res.json();
+  if (!body.ok) throw new Error(body.error);
+  return body.alreadyFiled ? `already filed as conversation #${body.archiveId}`
+    : `postgame ${body.reaction ? `(${body.reaction}) ` : ''}with ${body.recalled} recalled, filed as conversation #${body.archiveId}`;
+}
+
 async function main() {
   const opts = parseCli(process.argv.slice(2));
+  if (opts.fileOnly) {
+    // File a game that was saved but not filed (Steve was asleep, or the server was down).
+    console.log(await fileGame(opts.fileTo || 'http://127.0.0.1:3740', opts.fileOnly));
+    return;
+  }
   const system = systemPrompt(opts.mode);   // fails fast on a mode that isn't built
   const { callUnslothChat, resolveActiveModel } = await import('../llm.mjs');
   const model = await resolveActiveModel();
@@ -343,19 +356,11 @@ async function main() {
     bridge, callModel, record, mode: opts.mode, temperature: opts.temperature, maxTokens: opts.maxTokens, log: console.log,
   });
   record.finish({ end_reason: endReason, winner, events, totals: finishTotals(totals) });
-  // After the game, and outside its numbers: Steve's recap, then filing the game for Brad's review.
+  // After the game, and outside its numbers: the postgame, a real turn on the web server, then saved for review.
   const after = [];
-  if (opts.recap) {
-    try { await writeRecap(record.folder, { callModel, model }); after.push('recap written'); }
-    catch (e) { after.push(`no recap (${e.message})`); }
-  }
   if (opts.fileTo) {
-    try {
-      const res = await fetch(`${opts.fileTo}/api/magic/games/${record.id}/file`, { method: 'POST' });
-      const body = await res.json();
-      if (!body.ok) throw new Error(body.error);
-      after.push(`filed as conversation #${body.archiveId}${body.alreadyFiled ? ' (already filed)' : ''}`);
-    } catch (e) { after.push(`not filed (${e.message})`); }
+    try { after.push(await fileGame(opts.fileTo, record.id)); }
+    catch (e) { after.push(`not filed (${e.message}); later: play.mjs --file-only ${record.id}`); }
   }
   console.log(`Game over (${endReason}): winner ${winner}. ${totals.decisions} decisions, ${totals.model_calls} model calls, ${events} history events.${after.length ? ` ${after.join('; ')}.` : ''} Saved to ${record.folder}`);
 }

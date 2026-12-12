@@ -170,7 +170,8 @@ export class MemoryConversations {
     // Games the Magic table filed: a card-table look, gold when Steve won.
     if (exchange.activities?.includes('magic_match')) {
       button.classList.add('convo-item--magic');
-      button.dataset.result = /^🃏 Won/u.test(exchange.name || '') ? 'won' : 'lost';
+      // Steve may rename the postgame, so the result comes from the match card, not the title.
+      button.dataset.result = /steve won$/iu.test(exchange.topics?.[0] || '') ? 'won' : 'lost';
     }
     button.setAttribute('aria-current', String(exchange.id === this.selected));
     button.addEventListener('click', () => this.select(exchange.id));
@@ -260,7 +261,8 @@ export class MemoryConversations {
   }
 
   turnRow(turn) {
-    if (turn.role === 'table') return this.tableRow(turn);
+    // XMage's record: the Table speaks as the "user" in a game's postgame session (older saves used role "table").
+    if (turn.role === 'table' || (turn.role === 'user' && turn.activityId === 'magic_match')) return this.tableRow(turn);
     if (turn.role !== 'user' && turn.role !== 'assistant') {
       // Stage directions and activity changes become a small divider instead of a wall of instructions.
       const label = turn.context ? `Card · ${turn.context}` : turn.text.split(/[.\n]/u)[0];
@@ -280,7 +282,14 @@ export class MemoryConversations {
   /** XMage's record of one game turn: evidence, folded to its first line until opened. */
   tableRow(turn) {
     const [head, ...rest] = turn.text.split('\n');
-    if (turn.kind === 'result') return element(this.document, 'p', `🃏 ${head}`, 'convo-table-result');
+    if (turn.kind === 'result') {
+      // The result, then the Table's postgame question that Steve answers through the whole turn pipeline.
+      const wrap = element(this.document, 'div', undefined, 'convo-table-close');
+      wrap.append(element(this.document, 'p', `🃏 ${head}`, 'convo-table-result'));
+      const ask = rest.join(' ').trim();
+      if (ask) wrap.append(element(this.document, 'p', ask, 'convo-table-ask'));
+      return wrap;
+    }
     const card = element(this.document, 'details', undefined, 'convo-table');
     const summary = element(this.document, 'summary', undefined, 'convo-table-head');
     summary.append(element(this.document, 'span', '🃏 Table', 'convo-table-who'), element(this.document, 'span', head.replace(/:$/u, ''), 'convo-table-turn'));

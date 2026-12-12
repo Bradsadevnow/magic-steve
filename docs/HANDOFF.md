@@ -31,6 +31,7 @@ Steve runs on Node 24 (`http://127.0.0.1:3737`). Affect is six emotions (`joy`, 
 - **Table:** mage-bench built at `C:\Users\bradl\dev\mage-bench`. Phase A (Baseline decision loop, table Warden, outcome labels, cost, evidence, environment versioning, batch runner) is in M-06. Next is M-07, the Planning rung.
 - **Baseline, environment 1 (11 games):** 1 win and 10 losses vs COMPUTER_MAD; 96.1% first try, 3.6% recovered, 0.2% runtime-forced; 39 model calls and about 51k tokens a game. Game 7's win was first recorded as a loss (the log check misread run-together text, fixed in `81a0769`); its `result.json` keeps the original call.
 - **Games into memory (M-06b):** the fork's memory was empty; snapshot `before-first-magic-game` was taken before the first filed game. Games are filed for review only; Brad will extract by hand a few times before any automatic extraction.
+- **The postgame is a real turn (Brad, 2026-12-12):** the first filings wrote archives directly, so mood, recall, nerd stats and receipts never registered. Since then the postgame runs through `runGovernedTurn` (snapshot `before-postgame-pipeline`). First live one: a win, reaction joy, 10 memories recalled, mood joy 0.35 to 0.66; the in-game prompts still held no memory (prompt sha `a45796ef6d93`). The recap echoed recalled memories almost word for word, so watch for self-reinforcement in extraction.
 
 ### Session 16: 2026-12-10: Midnight Observatory
 

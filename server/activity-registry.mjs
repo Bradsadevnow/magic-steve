@@ -17,7 +17,7 @@ export function isStarterActivity(id) {
   return registry.get(id)?.starterOnly === true;
 }
 export function listActivities() {
-  return [...registry.values()].map(d => ({
+  return [...registry.values()].filter(d => !d.hidden).map(d => ({
     id: d.id, label: d.label, version: d.version,
     canOpen: typeof d.openingPrompt === 'function',
     ...(d.topicOptions ? { topicOptions: d.topicOptions() } : {}),
@@ -89,3 +89,24 @@ const positionDeck = {
   },
 };
 registerActivity(positionDeck);
+
+// The postgame at the Magic table (Magic Steve, 2026-12-12). The game runner starts it in the game's own
+// session; it is never picked from the cockpit. The other speaker is the Table: XMage's record, not a person.
+registerActivity({
+  id: 'magic_match', label: 'Magic match', version: 1, hidden: true,
+  start: ({ payload }) => {
+    const game = payload?.game || {};
+    const outcome = game.winner === 'steve' ? 'Steve won' : game.winner === 'opponent' ? 'Steve lost' : 'the winner is unknown';
+    return { context: {
+      summary: `Magic match: ${game.deck || 'Steve\'s deck'} vs ${game.opponent_deck || 'the opponent'} (${game.mode || 'baseline'}) — ${outcome.toLowerCase()}`,
+      objective: 'Look back on the game of Magic: The Gathering you just played against a computer opponent, and say how it went for you.',
+      rules: [
+        'The other speaker is the Table: the game engine’s record of what happened and what you were asked. It is not Brad and not a person; nobody else is here.',
+        'Your earlier messages in this conversation are the reasons you gave at the table, numbered to match the Table’s list of what you were asked.',
+        'Stick to what the record shows. Do not invent cards, plays or numbers. If a reason you gave does not match what you actually did, say so.',
+        'Your memories are your own past games and thoughts about them. Bring one up when this game agrees with it or shows it wrong.',
+      ],
+      data: { game_id: game.id || null, winner: game.winner || null, deck: game.deck || null, opponent_deck: game.opponent_deck || null },
+    }, state: {} };
+  },
+});

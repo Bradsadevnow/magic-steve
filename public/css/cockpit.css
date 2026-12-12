@@ -1141,6 +1141,8 @@ textarea.mono { font: .8rem/1.55 ui-monospace, monospace; min-height: 100px; res
 .convo-table-text { margin: 0; padding: 2px 12px 9px; color: #cdeedd; font: .76rem/1.5 ui-monospace, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 .convo-table-result { align-self: center; margin: 6px 0; padding: 4px 14px; border: 1px solid color-mix(in srgb, var(--gold) 55%, transparent); border-radius: 999px;
   color: var(--gold); font-size: .8rem; background: #2a2118; box-shadow: 0 0 14px color-mix(in srgb, var(--gold) 22%, transparent); }
+.convo-table-close { display: grid; justify-items: center; gap: 4px; }
+.convo-table-ask { margin: 0; max-width: 80%; color: #cdeedd; font-size: .8rem; font-style: italic; text-align: center; }
 .convo-bubble[data-kind="recap"] { border-color: color-mix(in srgb, #c9a6ff 60%, transparent); box-shadow: 0 0 16px color-mix(in srgb, #c9a6ff 25%, transparent); }
 @keyframes convo-in { from { opacity: 0; transform: translateY(4px); } }
 @media (prefers-reduced-motion: reduce) { .convo-bubble, .convo-table { animation: none; } .convo-item--magic[data-result="won"] .convo-item-title { animation: none; } .convo-item:hover { transform: none; } }

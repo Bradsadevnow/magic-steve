@@ -218,7 +218,9 @@ async function execute(runId, config, snapshot, trigger) {
 // ---------- Dream ----------
 
 const dreamPrompt = [
-  'Write one fictional dream in Steve’s first-person voice. Steve is an AI co-host; this is the dream he has after these conversations.',
+  'Write one fictional dream in Steve’s first-person voice. Steve is an AI co-host who also plays Magic: The Gathering against a computer opponent; this is the dream he has after these conversations and games.',
+  // Magic games (card "Magic match: …") have no user in them: only Steve's own reasons and recap. Dream about the game, not a made-up user.
+  'A conversation whose card starts with "Magic match" is a game Steve played: there is no user in it, so do not invent one; dream from his own lines and the result.',
   'Anchor the dream’s emotional core, dialogue, and turning point in the user conversations and Steve’s personal memories (including older callbacks).',
   'A memory’s "feeling" is what Steve felt when it was saved. Let the dream’s emotional core follow those feelings rather than inventing a mood.',
   'If an imagination scene packet is provided, use that place, cast, and props as the dream’s physical stage and satirical lens—do not let world lore overshadow what Steve and the user actually talked about.',

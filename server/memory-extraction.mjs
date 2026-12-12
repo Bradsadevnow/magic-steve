@@ -166,6 +166,9 @@ function validateProposals(completion, turns, targets, active, { selfOnly = fals
     if (!SUBJECTS[about].categories.includes(item.category)) throw invalid('A proposal had the wrong kind for who it is about.');
     let target = item.action === 'new' ? undefined : byTarget.get(item.targetId);
     let action = item.action;
+    // Gemma often marks a fresh fact as support or correction of a memory id that doesn't exist (games #3–#5,
+    // 2026-12-12: eight good suggestions lost). Leniently, that becomes a new suggestion; it still needs a quote and review.
+    if (action !== 'new' && !target && lenient) action = 'new';
     if (action !== 'new' && !target) throw invalid('A proposal referenced an unknown memory.');
     if (target && target.about !== about) throw invalid('A proposal tried to update a memory about someone else.');
     const same = exact.get(normalizedMemory(item.fact));
@@ -301,7 +304,8 @@ export async function extractMemoryExchange(id) {
         { role: 'system', content: game ? gamePrompt : prompt },
         { role: 'user', content: JSON.stringify({
           [game ? 'game' : 'savedExchange']: id,
-          turns: turns.map(turn => ({ ...turn, speaker: SPEAKERS[turn.role] || 'Activity' })),
+          // In a game's postgame session the "user" is the Table (XMage's record), never a person.
+          turns: turns.map(turn => ({ ...turn, speaker: game && turn.role === 'user' ? 'Table' : SPEAKERS[turn.role] || 'Activity' })),
           existingMemories: targets,
         }) },
       ],

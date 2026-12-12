@@ -1,5 +1,5 @@
-// Files a finished game into Steve's memory path, the same way Save for training files a chat:
-// as a saved conversation that waits in the cockpit for Brad to extract and review.
+// A finished game, read back as a conversation: the Table's record of each game turn and Steve's
+// reasons at the time. debrief.mjs replays it into a chat session for the postgame.
 //
 // Evidence and interpretation stay apart. "Table" turns are XMage's record of what happened,
 // written by the runtime. Steve's turns hold his own words: the reason he gave at each decision
@@ -8,6 +8,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 // No import of memory.mjs: the game runner reads this module too and must never open Steve's database.
+// The postgame conversation that files a game is debrief.mjs, on the web server.
 
 export const MAGIC_ACTIVITY = 'magic_match';
 export const GAME_ID = /^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}_[a-z]+$/u;
@@ -85,40 +86,4 @@ export function gameConversation(dir) {
   if (recap) turns.push({ role: 'assistant', kind: 'recap', content: recap });
   const title = `🃏 ${won ? 'Won' : result.winner === 'opponent' ? 'Lost' : 'Played'} vs ${meta.opponent_deck}`;
   return { meta, result, turns, title, summary: `Magic match: ${meta.deck} vs ${meta.opponent_deck} (${meta.mode}) — ${outcome.toLowerCase()}` };
-}
-
-/** Saves the game as a conversation for training. Filing the same game twice returns the first archive. */
-export function fileGame(dir, { db, now = () => new Date() }) {
-  const id = path.basename(dir);
-  if (!GAME_ID.test(id)) throw new Error('That is not a game record.');
-  const sessionId = `magic:${id}`;
-  const existing = db.prepare('SELECT id FROM training_exchanges WHERE session_id = ?').get(sessionId);
-  if (existing) return { archiveId: existing.id, alreadyFiled: true };
-  const game = gameConversation(dir);
-  const at = now().toISOString();
-  const activity = { activity_id: MAGIC_ACTIVITY, activity_run_id: id, activity_context_id: null };
-  const insert = db.prepare(`INSERT INTO stm_turns (session_id, role, content, pose, raw_output, token_est, consolidated,
-    created_at, activity_id, activity_run_id, activity_context_id, conversation_title, clear_disposition)
-    VALUES (?, ?, ?, 'neutral', '', ?, 1, ?, ?, ?, NULL, ?, 'saved_for_training')`);
-  db.exec('BEGIN IMMEDIATE');
-  try {
-    const archived = game.turns.map(turn => {
-      const row = insert.run(sessionId, turn.role, turn.content, Math.ceil(turn.content.length / 4), at,
-        MAGIC_ACTIVITY, id, game.title);
-      return {
-        id: Number(row.lastInsertRowid), session_id: sessionId, role: turn.role, content: turn.content, created_at: at,
-        activity_id: MAGIC_ACTIVITY, activity_run_id: id, activity_context_id: null, conversation_title: game.title,
-        kind: turn.kind, game_turn: turn.game_turn ?? null,
-        activity: { ...activity, context: { summary: game.summary } },
-      };
-    });
-    const saved = db.prepare(`INSERT INTO training_exchanges (session_id, source_turn_ids, activity_refs_json, turns_json, created_at)
-      VALUES (?, ?, ?, ?, ?)`).run(sessionId, JSON.stringify(archived.map(turn => turn.id)), JSON.stringify([activity]),
-      JSON.stringify(archived), at);
-    db.exec('COMMIT');
-    return { archiveId: Number(saved.lastInsertRowid), alreadyFiled: false, turns: archived.length, title: game.title };
-  } catch (error) {
-    db.exec('ROLLBACK');
-    throw error;
-  }
 }

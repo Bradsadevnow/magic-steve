@@ -26,13 +26,17 @@ To play Steve yourself, host a Two Player Duel (Constructed - Standard) in the X
 
 `bash /c/Users/bradl/dev/run-steve-overnight.sh baseline 0.2` plays until stopped (a third argument caps the game count). It also needs Magic Steve's web server on port 3740. To stop it gently, create `C:\Users\bradl\dev\STOP-OVERNIGHT`: it finishes the game in progress first. It keeps Windows awake while it runs, restarts the XMage server after two failed starts, stops after four failures in a row, and writes one line per game to `C:\Users\bradl\dev\overnight.log`.
 
-After each game, `play.mjs --file-to` writes Steve's recap and asks the web server to file the game (`POST /api/magic/games/<id>/file`, local only). Only the server writes Steve's database. A filed game is a saved conversation in the cockpit's Memory tab, with a 🃏 title (gold when he won). Nothing is extracted or admitted until you press Extract and review the suggestions, as with a chat.
+After each game, `play.mjs --file-to` asks the web server for the postgame (`POST /api/magic/games/<id>/file`, local only; [debrief.mjs](../server/magic/debrief.mjs)). Only the server writes Steve's database. The game is replayed into its own chat session (`magic:<id>`, activity `magic_match`): the Table's record of each game turn as the other speaker, and Steve's reasons at the time as his own lines. Then the Table asks how it went, and Steve answers through the whole chat turn: appraisal, recall, mood shift, Warden, behavior trace and `chat_turn` receipt, like any chat. His answer is the recap (`recap.md`; `recap.json` names what he recalled). The session is then saved for training, so it waits in the cockpit's Memory tab with a 🃏 title (gold when he won). Nothing is extracted or admitted until you press Extract and review.
 
-How a filed game reads ([file-game.mjs](../server/magic/file-game.mjs)):
+The postgame respects Bedtime: while he's due for bed, a game is saved but not filed. File it after he wakes with `node server/magic/play.mjs --file-only <game id>`.
 
-- **Table** turns are XMage's record of each game turn, plus a numbered list of what Steve was asked and the move he made, in card names. They are evidence: extraction can't quote them.
-- **Steve** turns (`in_game`) are the reasons he gave, numbered to match. The **recap** is his postgame interpretation ([recap.mjs](../server/magic/recap.mjs)).
-- Extraction of a game is Steve-only: there's no user in a game, so every fact is about Steve (mistake, tendency, experience, opinion, preference), quoted from his own turns.
+How a filed game reads:
+
+- **Table** turns (the "user" in the session) are XMage's record, plus a numbered list of what Steve was asked and his move in card names. They are evidence: extraction can't quote them.
+- **Steve** turns are the reasons he gave at the table (`in_game`), numbered to match, and his postgame answer (`recap`), which is interpretation.
+- Extraction of a game is Steve-only: there's no user in a game, so every fact is about Steve (mistake, tendency, experience, opinion, preference), quoted from his own turns. For games, a quote that doesn't check out is dropped instead of failing the whole extraction.
+
+The recap is the first place memory touches a game. Recall can echo a memory back into a recap, and extraction can then quote it as new support. Watch recall chips and `recap.json` for that loop.
 
 Memories form from every game, but only the Memory rung will read them. Baseline and Planning prompts never include memories, so their measurements stay clean.
 
@@ -57,7 +61,7 @@ Each game gets a folder under `data/magic/games/<id>/` (ignored by Git):
 - `receipts.jsonl`: every Warden receipt.
 - `events.jsonl` and `game-log.txt`: XMage's own history and log. These are pulled after each decision, because the bridge disconnects when the game ends. They are evidence, and Steve never writes them.
 - `result.json`: the winner, the end reason and the totals.
-- `recap.md` and `recap.json`: Steve's postgame recap and its cost, written after the game and outside its totals. Only with `--recap` or `--file-to`.
+- `recap.md` and `recap.json`: Steve's postgame answer and what that turn recalled, its reaction and his mood after. Written by the server's postgame, outside the game's totals.
 
 `TABLE_ENV_VERSION` in `decide.mjs` names the environment: the primer, the rendering, the legality checks and the fallbacks. Bump it whenever any of them changes. The summary compares games only within the same environment version, mode, temperature, opponent and model. Games played before version 1 are in `data/magic/shakedown/`.
 

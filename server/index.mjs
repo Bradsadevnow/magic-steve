@@ -38,7 +38,7 @@ import { dealDaydream, getDaydream, playDaydream, redrawDaydreamHand } from './d
 import { deleteShow, getShowConsole, queueShowForDream, scenePicturePath, startPainting, startShow } from './dream-show.mjs';
 import { deleteSnapshot, listSnapshots, restoreSnapshot, takeSnapshot } from './memory-snapshots.mjs';
 import { deleteMemoryExchange, extractMemoryExchange, getMemoryExchange, listMemoryExchanges } from './memory-extraction.mjs';
-import { fileGame } from './magic/file-game.mjs';
+import { debriefGame } from './magic/debrief.mjs';
 import { gamesDir } from './magic/record.mjs';
 import { getConversationPrompt, getLastPrompt, runGovernedTurn } from './turn.mjs';
 import { getConversationActivity, getCurrentActivity, changeActivity, listActivities, listStarterDraws } from './activities.mjs';
@@ -456,18 +456,25 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 400, { ok: false, error: error.message });
     }
   }
-  // The Magic table files a finished game as a saved conversation, waiting for review like a chat.
-  // Only this server writes Steve's database, so the game runner asks it to.
+  // The Magic table files a finished game: its postgame runs as a real turn (appraisal, recall, mood,
+  // trace, receipt) and the conversation is saved for review like a chat. Only this server writes
+  // Steve's database, so the game runner asks it to. Bedtime and one-reply-at-a-time apply as in chat.
   const magicFile = pathname.match(/^\/api\/magic\/games\/([0-9_-]+_[a-z]+)\/file$/u);
   if (magicFile) {
     if (!isLocalRequest(req) || req.headers.origin) return sendJson(res, 403, { ok: false, error: 'Games are filed locally.' });
     if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'Method unavailable.' });
+    if (chatsInProgress) return sendJson(res, 409, { ok: false, error: 'Wait for Steve to finish his current reply.' });
+    const sleepy = bedtimeBlockReason();
+    if (sleepy) return sendJson(res, 423, { ok: false, bedtime: true, error: sleepy });
+    chatsInProgress++;
     try {
-      const filed = fileGame(path.join(gamesDir(), magicFile[1]), { db: getDb() });
+      const filed = await debriefGame(path.join(gamesDir(), magicFile[1]), { runTurn: runGovernedTurn, onBrainUpdate: broadcastBrain });
       if (!filed.alreadyFiled) broadcastBrain();
       return sendJson(res, 200, { ok: true, ...filed });
     } catch (error) {
       return sendJson(res, 400, { ok: false, error: error.message });
+    } finally {
+      chatsInProgress--;
     }
   }
   const memoryExchange = pathname.match(/^\/api\/memory\/exchanges(?:\/([1-9][0-9]*)(\/extract)?)?$/u);
