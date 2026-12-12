@@ -93,33 +93,11 @@ The same activity identifiers follow a turn into receipts, archived exchanges, a
 - **Expressive for the whole reply.** His face holds the reply’s feeling while he talks (an afterglow at half strength after an impulse pose). While he speaks, only the upper face (brows and eyes) carries the emotion, so the mouth stays free for lipsync.
 - **Layering and interruptions.** Compatible body regions can animate together. When cues overlap on a region, the scheduler spaces them out. You can stop a performance or take over with a manual pose. The stage reports played, interrupted, and skipped outcomes back to the cockpit.
 
-See [appraisal](server/appraisal.mjs), the [reaction registry and scheduler](server/reactions.mjs), and [stage receipts](server/stage-performance.mjs).
+See [appraisal](server/appraisal.mjs) and [feelings](server/feelings.mjs).
 
-## 3D stage and operator controls
+## Body, stage and voice (removed in this fork)
 
-- **Separate avatar view.** `/stage` renders the VRM with Three.js. **Studio** uses an illustrated midnight observatory with a nameplate between overlays. **Room** loads the selected 3D set. `/controls` is a separate cockpit, so operator controls and diagnostics stay off the stage view. The stage is built to be streamed as its own browser tab.
-- **Base poses.** Nine presets include Neutral, Happy, Thinking, Confused, Scared, Excited, Speaking, Laughing, and Annoyed. Timed impulse poses can return to the previous or sticky pose.
-- **VRMA and procedural motion.** Matching VRMA clips crossfade on the stage. Poses without an authored clip use procedural posture and motion. Speaking, Laughing, and Excited clips ship with the project.
-- **Stage composition.** Choose face, bust, waist, or full-body framing. Switch backgrounds, including keyed colors or transparent, and toggle captions, the chat overlay, blinking, idle motion, or VFX.
-- **Chat box on stage.** **Stage → Overlay → Chat box on stage** adds a small glowing text box along the bottom of every `/stage` window, so you can talk to Steve from the stage screen while the cockpit stays on whatever you are tuning. A message there is an ordinary chat turn (it shows in Chat too); replies come back through the bubble and caption, and the overlays lift out of the box's way. The box is part of what streams, so turn it off before going live.
-- **Music title.** **Stage → Overlay → Music title** shows or hides the bottom-left song name. The **Enable Whimsy audio** prompt still shows when the music is waiting for a click.
-- **Mood shapes idle motion, face, pupils, and Whimsy.** **Joy** opens posture and brightens Whimsy chimes; **Sadness** lowers gaze and thins Whimsy arrangement; **Anger** braces shoulders, furrows brows (`Fcl_BRW_Angry`, `Fcl_EYE_Angry`, narrowed `Fcl_EYE_Close`), and adds harmonic edge; **Anxiety** adds micro-fidgets and harmonic mutation; **Excitement** leans forward and lifts Whimsy tempo; **Curiosity** tilts the head and dilates iris/pupils (`Fcl_EYE_Spread`).
-- **Mood Demo.** Click **Mood demo on stage** in the **Stage** tab (or press **M** on `/stage`) to open the 6 color-coded preview sliders on `/stage`. **Neutral preview** resets the preview sliders to baseline; **Return to live** or **Esc** restores the latest live state without touching saved affect or memory.
-- **Whimsy bed music.** Auto-starts on `/stage` (unlocked on first click or via the bottom-left `#whimsy-badge`), ducks automatically when Steve speaks, auto-scores Dream Theater, and can be muted/unmuted or stopped from **Stage**.
-- **Steve names the conversation.** He gives the chat a 2–6 word name (and renames it when the talk clearly moves on). The name shows as a glittery chip by the **Chat** heading, on NerdStats turn cards and the turn popup, and as the saved conversation's name in **Memory**. Each new name becomes the Whimsy bed music's seed phrase, and the feeling he named it in picks a random style from that feeling's group (Joy: bossa nova, swing, ragtime, waltz; Sadness: drone, hymnody, doo-wop, neo-soul; and so on), with a gentle crossfade; untick **Score from conversation name** on **Stage** to keep the music as it is.
-- **Several stages.** Any number of stage tabs can be open. The one playing Steve’s voice follows the real audio; the others time gestures by estimate. A hidden tab keeps sampling its timeline.
-- **Stream Deck hooks.** The Windows launcher opens the cockpit and stage. Local actions can select a camera, trigger a cue, toggle microphone input, or record an appraisal rating. The repo includes Stage and Push to Talk artwork. Physical button assignments belong to the operator’s Stream Deck profile.
-
-See the [VRM runtime](public/js/vrm-runtime.js), [VRMA drop-in guide](public/animations/README.md), and [stage Mood Demo](public/js/stage-mood-demo.js).
-
-## Steve’s voice
-
-- **Local streamed voice.** By default (`STEVE_VOICE_ENGINE=vox`) the server starts a local VoxCPM2 engine (audio.cpp, under `~/.unsloth/audio.cpp`) with Steve’s reference voice in `data/voices/steve_catgirl_ref.wav`. The reply is split into phrases as GPT writes it, and each phrase streams to the stage as 48 kHz PCM, so he starts talking before the reply is finished.
-- **Tone from appraisal.** The primary reaction and its intensity pick delivery words (“amused, trying not to laugh”). The model can use one speech tag per sentence: `[laughing]`, `[sigh]`, `[whisper]`, `[gasp]`, `[breath]`.
-- **Lipsync and sentences.** The stage analyses the audio for lipsync and reports each sentence as it becomes audible, which is what times his gestures. Playback reports keep what was generated apart from what was actually played.
-- **Fallbacks.** `STEVE_VOICE_ENGINE=clip` speaks one whole clip after the reply; `off` disables voice. If the engine fails before any audio, the turn falls back to a clip once; after he has started talking, the rest is dropped rather than repeated in another voice.
-
-See the [voice engine](server/voice-engine.mjs), [voice stream](server/voice-stream.mjs), and [stage voice](public/js/stage-voice.js).
+Magic Steve has no avatar, 3D stage, gestures, voice or stage music. Those features live in main Steve (the `main` branch). Here Steve plays Magic; see [the Magic table](docs/MAGIC.md).
 
 ## Sparkle
 
@@ -127,7 +105,7 @@ See the [voice engine](server/voice-engine.mjs), [voice stream](server/voice-str
 - **Stage.** Glitter drifts around Steve in his mood’s colour, a swirl rises when he starts talking, sparkles follow his mouth while he talks, and each gesture twinkles on the body parts it moves.
 - **Levels.** Settings → Sparkle: Off, Cozy, or Max, stored per browser. Reduced-motion users start at Off. The stage follows the cockpit’s level live.
 
-See [cockpit sparkle](public/js/sparkle.js) and [stage effects](public/js/vfx-layer.js).
+See [cockpit sparkle](public/js/sparkle.js).
 
 ## Memory and identity
 
@@ -168,7 +146,7 @@ See [memory storage](server/memory.mjs), [recall and episode admission](server/m
 - **On stage.** **▶ Play on stage** sends each scene down the live voice path, with lip sync and sentence-anchored gestures. The stage becomes a window into his imagination: his 3D set steps aside and the scene's picture fills the stage behind him, drifting under glowing motes, dissolving into the close-up near a sentence break and into the next scene. As he brings up a character or a thing, its anchor materializes beside him in a glowing thought bubble with a name ribbon and a star burst (characters on one side, things on the other). A newcomer takes the old one's place, and a bubble fades two sentences after he stops talking about it. Naming a place mid-scene dissolves the stage into that place. Which pieces each sentence brings up comes from one small GPT casting pass per show (no pictures, run after the voice is recorded, or on first play for older shows), so "a giant finance sword" brings up the Blade; until then, names and this dream's own pieces' telling words ("this auditor guy") do. Pieces without a painted anchor never appear. Each scene opens with an entrance move, a brow raise, and sparkle. When Dream auto-score is enabled, Whimsy Machine scores the dream underneath Steve's narration and fades out when the show ends. His own stage comes back when the show ends. A chat message stops the show.
 - **Editing.** **Redo actions** lets GPT rethink one scene’s gestures, keeping its lines, picture and voice. Recording and re-recording require the local voice engine. Shows with saved narration can still play while that engine is unavailable. Deleting a show never touches its dream.
 
-Files live in `data/dreams/shows/<id>/` (`scene-N.png`, `scene-N-detail.png`, `scene-N.wav`). See [Dream Theater](server/dream-show.mjs), the [Dreams tab](public/js/dream-controls.js), the [imagination window](public/js/dream-window.js), and the [spec](notes/dream-theater.md).
+Files live in `data/dreams/shows/<id>/` (`scene-N.png`, `scene-N-detail.png`, `scene-N.wav`). See [Dream Theater](server/dream-show.mjs), the [Dreams tab](public/js/dream-controls.js), and the [spec](notes/dream-theater.md).
 
 ## Behavior, playback, and feedback
 
@@ -197,7 +175,7 @@ Steve has two tools: **web search** (with an optional free picture) and the **ri
 - **Cards in Chat.** Each tool use appears under Steve's reply: the search query, the picture with its author and licence credit, source chips, the notes he read, and the gate receipt folded away; a rickroll card has a **Replay** button.
 - **Controls elsewhere.** **Settings → Steve's tools** has the on/off status, the **Freeze** kill switch and the budget (4 per turn, 200 a day). **Stage** keeps **Whimsy bed music** (deterministic, DMCA-safe synth music on `/stage` with voice ducking and Dream Theater scoring). **NerdStats** keeps the **Boundary attestation** and the receipt feed with **Undo** for reversible actions. The YouTube music deck was removed from the cockpit.
 
-See [the gate](server/tools/gate.mjs), [Steve's boundary](server/tools/steve-boundary.mjs), [the Wikimedia lookup](server/tools/wikimedia.mjs), [the turn wiring](server/turn.mjs), [the chat cards](public/js/tool-cards.js), [the stage Whimsy player](public/js/stage-whimsy.js), and [the tools panel](public/js/tools-panel.js).
+See [the gate](server/tools/gate.mjs), [Steve's boundary](server/tools/steve-boundary.mjs), [the Wikimedia lookup](server/tools/wikimedia.mjs), [the turn wiring](server/turn.mjs), [the chat cards](public/js/tool-cards.js), and [the tools panel](public/js/tools-panel.js).
 
 ## What is deferred
 

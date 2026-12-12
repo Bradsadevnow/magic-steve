@@ -11,7 +11,7 @@ This is the canonical instruction file for coding agents. Read [the current hand
 
 ## Who this is for
 
-Steve is Brad's personal creative project: an AI co-host, a catgirl VTuber, streamed as a browser tab. It is not a production service. Brad is a self-taught AI engineer. Explain things plainly, skip enterprise ceremony, and don't add production-scale infrastructure he didn't ask for.
+This checkout is **Magic Steve**, a lean fork of Brad's catgirl VTuber co-host. It has no body, stage or voice, runs on a local model (Gemma in Unsloth Studio), and plays Magic: The Gathering against XMage so Brad can measure what each cognitive pipe adds ([the Magic table](docs/MAGIC.md)). Regressions in chat-era features are expected and fine. It is not a production service. Brad is a self-taught AI engineer. Explain things plainly, skip enterprise ceremony, and don't add production-scale infrastructure he didn't ask for.
 
 **Visual polish matters a lot.** Brad wants things to look impressive and cute: glitter, glow, motion, chibi. "It works" is not done if it looks plain.
 
@@ -28,8 +28,9 @@ Steve is Brad's personal creative project: an AI co-host, a catgirl VTuber, stre
 
 | Path | Purpose |
 | --- | --- |
-| `server/` | Node server, turn pipeline, memory, voice, and tools |
-| `public/` | Cockpit, stage, browser modules, and runtime art |
+| `server/` | Node server, turn pipeline, memory, and tools |
+| `server/magic/` | The Magic table: decision loop, table Warden, game records, summary |
+| `public/` | Cockpit, browser modules, and runtime art |
 | `tests/` | Automated verification |
 | `docs/` | Current project documentation and decisions |
 | `notes/` | Original handoffs, design notes, and measurements |

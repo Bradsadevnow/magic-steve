@@ -5,7 +5,8 @@ Give each fact one home. Use current documents to describe the checkout, and app
 | Document | Owns |
 | --- | --- |
 | [README](../README.md) | Purpose, quick start, and public entry points |
-| [Features](../FEATURES.md) | What the operator can do in the cockpit and on stage |
+| [Features](../FEATURES.md) | What the operator can do in the cockpit |
+| [Magic table](MAGIC.md) | Running Steve against XMage, the decision loop, game records |
 | [Agent instructions](../AGENTS.md) | Standing rules, maintainer preferences, and approval boundaries |
 | [Roadmap](../ROADMAP.md) | Tracked work, status, and acceptance evidence |
 | [Handoff](HANDOFF.md) | Current work, last verified results, limits, and next steps |

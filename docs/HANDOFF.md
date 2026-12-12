@@ -4,12 +4,14 @@ Start with the [agent instructions](../AGENTS.md). See also the [roadmap](../ROA
 
 ## Current state
 
-Last updated: 2026-12-10 (Session 16). Checkout `main`; Brad has called Steve **feature complete, not integration complete**: the work is wiring up, tuning and polishing what exists. He still adds ideas that grow from it (Bedtime, the imagination window, dream moons were all his on 2026-12-09).
+Last updated: 2026-12-12 (Magic Steve). This checkout is the `magic-steve` fork: no body, stage or voice, a local model, and a Magic table ([MAGIC.md](MAGIC.md)). The state described below Session M1 is main Steve's, inherited at the fork.
 
 Steve runs on Node 24 (`http://127.0.0.1:3737`). Affect is six emotions (`joy`, `sadness`, `anger`, `anxiety`, `excitement`, `curiosity`) across appraisal, motion, Whimsy music and recall. Consolidation runs only at **Bedtime** ([D-012](DECISIONS.md)), every 5 reviewed conversations; Steve's real data has had one bedtime run (#2, 2026-12-09). Bedtime now sorts his whole memory itself ([D-014](DECISIONS.md)); open question: whether review-time links and merge suggestions should go too.
 
 | Evidence | What it establishes |
 | --- | --- |
+| `node --test tests/*.test.mjs`, Node 24, 2026-12-12 (Session M1) | 193/193 passed in the fork, including `tests/magic.test.mjs` (a scripted game against a fake bridge). |
+| Live games vs XMage's AI, 2026-12-12 (Session M1) | Five shakedown games set table environment 1 (kept in `data/magic/shakedown/`). The first environment-1 game had 26 asked decisions, all legal on the first try, and lost. |
 | `node --test tests/*.test.mjs`, Node 24, 2026-12-09 (Session 15) | 241/241 passed after Bedtime, the imagination window, the show-queue fix, the stage reload, dream moons and the sleep step. |
 | Database copies, 2026-12-09 (Session 15) | A full bedtime (lock, 423, live steps on cockpit and stage, lullaby, wake card, one run); show 6 replayed in the imagination window with Auditor Brad and Gerald on their sentences; dream moons with threads and a working card; a stage reloading itself after a server restart. |
 | Brad's live run, 2026-12-09 | First real bedtime: run #2 wrote dream 9 and made show 7, cast on every scene. It exposed the stale stage page and the show queued before its world pieces existed, both fixed in `81abca4`. |
@@ -22,6 +24,11 @@ Steve runs on Node 24 (`http://127.0.0.1:3737`). Affect is six emotions (`joy`, 
 - An anchor for Steve himself ([ROADMAP P3-03](../ROADMAP.md)). P1-01 applies if the maintainer chooses a custom voice; the [voice setup](../README.md#run-steve) describes how to enable it.
 
 ## Session log
+
+### Session M1: 2026-12-12: the Magic table
+
+- **Fork and brain:** the body rip, the brain switch (`STEVE_BRAIN=local`, Gemma in Unsloth Studio) and the chat-era cuts are in ROADMAP M-01 to M-04; deferred cuts are listed in M-04.
+- **Table:** mage-bench built at `C:\Users\bradl\dev\mage-bench`. Phase A (Baseline decision loop, table Warden, outcome labels, cost, evidence, environment versioning, batch runner) is in M-06. Next is M-07, the Planning rung.
 
 ### Session 16: 2026-12-10: Midnight Observatory
 
