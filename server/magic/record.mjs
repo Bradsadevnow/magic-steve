@@ -1,0 +1,70 @@
+/**
+ * One folder per game, keeping EVIDENCE apart from INTERPRETATION.
+ *
+ *   meta.json        the run's fixed settings: mode, model, temperature, decks, opponent
+ *   decisions.jsonl  one row per decision: prompt, raw model output, parsed choice,
+ *                    every attempt, the outcome label, Warden verdicts, cost
+ *   receipts.jsonl   every Warden receipt, verbatim
+ *   events.jsonl     XMage's own game history (evidence; written from the engine, never by Steve)
+ *   game-log.txt     XMage's game log text (evidence)
+ *   result.json      how it ended, plus per-game totals
+ *
+ * Steve's interpretation (a postgame recap, later phases) goes in its own file,
+ * labelled as his, and never into events.jsonl or game-log.txt.
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+
+export function gamesDir() {
+  return process.env.STEVE_MAGIC_DIR?.trim() || path.join(ROOT, 'data', 'magic', 'games');
+}
+
+function stamp(date) {
+  return date.toISOString().replace(/[:.]/g, '-').replace('T', '_').slice(0, 19);
+}
+
+export function createGameRecord(meta, { now = new Date(), dir = gamesDir() } = {}) {
+  const id = `${stamp(now)}_${meta.mode}`;
+  const folder = path.join(dir, id);
+  fs.mkdirSync(folder, { recursive: true });
+  const write = (name, value) => fs.writeFileSync(path.join(folder, name), `${JSON.stringify(value, null, 2)}\n`);
+  const append = (name, row) => fs.appendFileSync(path.join(folder, name), `${JSON.stringify(row)}\n`);
+  write('meta.json', { id, started_at: now.toISOString(), ...meta });
+
+  return {
+    id,
+    folder,
+    decision: (row) => append('decisions.jsonl', row),
+    receipt: (row) => append('receipts.jsonl', row),
+    events: (rows) => { for (const r of rows) append('events.jsonl', r); },
+    appendLog: (text) => fs.appendFileSync(path.join(folder, 'game-log.txt'), String(text || '')),
+    finish: (result) => write('result.json', { finished_at: new Date().toISOString(), ...result }),
+  };
+}
+
+/** Read every finished game back, for the summarizer. */
+export function readGames(dir = gamesDir()) {
+  if (!fs.existsSync(dir)) return [];
+  const games = [];
+  for (const id of fs.readdirSync(dir).sort()) {
+    const folder = path.join(dir, id);
+    const metaPath = path.join(folder, 'meta.json');
+    if (!fs.existsSync(metaPath)) continue;
+    const readJsonl = (name) => {
+      const p = path.join(folder, name);
+      if (!fs.existsSync(p)) return [];
+      return fs.readFileSync(p, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+    };
+    const resultPath = path.join(folder, 'result.json');
+    games.push({
+      id,
+      meta: JSON.parse(fs.readFileSync(metaPath, 'utf8')),
+      result: fs.existsSync(resultPath) ? JSON.parse(fs.readFileSync(resultPath, 'utf8')) : null,
+      decisions: readJsonl('decisions.jsonl'),
+    });
+  }
+  return games;
+}

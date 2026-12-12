@@ -1,0 +1,274 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+import { createTableWarden, nomination } from '../server/magic/table-boundary.mjs';
+import {
+  systemPrompt, renderDecision, parseReply, validateReply, fallbackMove, onlyPass, passIsLegal, defaultSplit,
+} from '../server/magic/decide.mjs';
+import { parseRpcBody } from '../server/magic/bridge.mjs';
+import { createGameRecord, readGames } from '../server/magic/record.mjs';
+import { playGame, finishTotals, decideWinner } from '../server/magic/play.mjs';
+import { summarize } from '../server/magic/summarize.mjs';
+
+// ---- fixtures ----------------------------------------------------------------
+
+const board = [
+  { name: 'Steve', is_you: true, life: 20, library_size: 53, hand_size: 2, hand: [
+    { id: 'p3', name: 'Burst Lightning', mana_cost: '{R}', rules: ['{this} deals 2 damage to any target.'], playable: true },
+    { id: 'p8', name: 'Rockface Village', is_land: true, rules: ['{T}: Add {C}.', ': ', 'ICON_BADnope'] },
+  ], battlefield: [] },
+  { name: 'Mage', is_you: false, life: 20, library_size: 53, hand_size: 7, battlefield: [] },
+];
+
+const D = {
+  start: { action_pending: true, action_type: 'GAME_TARGET', message: 'Select a starting player', response_type: 'index', required: true, can_cancel: false, context: 'T1 ()', board,
+    choices: [{ id: 'p1', index: 0, name: 'Steve', is_you: true }, { id: 'p2', index: 1, name: 'Mage' }] },
+  mulligan: { action_pending: true, action_type: 'GAME_ASK', message: 'Mulligan down to 6 cards?', response_type: 'boolean', required: true, can_cancel: false, context: 'T1 ()', board, choices: [] },
+  land: { action_pending: true, action_type: 'GAME_SELECT', message: 'Play spells and abilities', response_type: 'select', context: 'T1 Precombat Main (Steve) YOUR_MAIN', board,
+    choices: [{ id: 'p8', index: 0, name: 'Rockface Village', action: 'land' }] },
+  // What the bridge really sends when nothing is playable: a GAME_SELECT with response_type boolean.
+  empty: { action_pending: true, action_type: 'GAME_SELECT', message: 'Play instants and activated abilities', response_type: 'boolean', context: 'T1 Precombat Main (Steve)', board, choices: [] },
+  burst: { action_pending: true, action_type: 'GAME_SELECT', message: 'Play spells and abilities', response_type: 'select', context: 'T2 Precombat Main (Steve) YOUR_MAIN', board,
+    choices: [{ id: 'p3', index: 0, name: 'Burst Lightning', action: 'cast', mana_cost: '{R}' }] },
+  again: { action_pending: true, action_type: 'GAME_SELECT', message: 'Play spells and abilities', response_type: 'select', context: 'T3 Precombat Main (Steve) YOUR_MAIN', board,
+    choices: [{ id: 'p3', index: 0, name: 'Burst Lightning', action: 'cast', mana_cost: '{R}' }] },
+  over: { game_over: true },
+};
+
+/** A bridge that walks a script of decisions and refuses moves the script says to refuse. */
+function fakeBridge(script, { refuse = () => null, startErrors = 0 } = {}) {
+  let i = 0;
+  let errors = startErrors;
+  let logPulls = 0;
+  const calls = [];
+  return {
+    calls,
+    async call(name, args) {
+      calls.push([name, args]);
+      if (name === 'pass_priority') {
+        if (errors > 0) { errors--; return { error: 'no game yet' }; }
+        return script[i];
+      }
+      if (name === 'choose_action') {
+        const why = refuse(script[i], args);
+        if (why) return { success: false, error: why };
+        i++;
+        return script[i];
+      }
+      // Like the real bridge, it disconnects once the game is over: evidence must be pulled live.
+      if (script[i]?.game_over && (name === 'get_game_history' || name === 'get_game_log') && logPulls > 3) throw new Error('bridge gone');
+      if (name === 'get_game_history') return args?.cursor != null ? { history: '', cursor: args.cursor, event_count: 0 } : { history: 'T1: Steve played Rockface Village', cursor: 1, event_count: 1 };
+      if (name === 'get_game_log') { logPulls++; return { log: `line ${logPulls}\n`, cursor: logPulls }; }
+      return {};
+    },
+  };
+}
+
+function fakeModel(replies) {
+  const seen = [];
+  return {
+    seen,
+    async call({ messages, temperature }) {
+      seen.push({ messages: messages.map((m) => ({ ...m })), temperature });
+      const content = replies.shift();
+      if (content instanceof Error) throw content;
+      return { content, usage: { prompt_tokens: 100, completion_tokens: 10 } };
+    },
+  };
+}
+
+function tempRecord(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'magic-steve-test-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return { dir, record: createGameRecord({ mode: 'baseline', temperature: 0.2, opponent: 'cpu', model: 'fake' }, { dir }) };
+}
+
+// ---- the Warden at the table -------------------------------------------------------
+
+test('every move goes through the gate, concede is refused and the runtime cannot chat', async () => {
+  const calls = [];
+  const warden = createTableWarden({ bridge: { call: async (n, a) => { calls.push([n, a]); return { action_pending: false }; } } });
+  warden.startDecision();
+  assert.equal((await warden.act('steve', 'mtg_choose', { choice: 'p3' }, 'burn it')).decision, 'ACCEPT');
+  assert.equal((await warden.act('steve', 'mtg_choose', { blockers: 'p5:p1,p6:p2' }, 'block')).decision, 'ACCEPT');
+  assert.equal((await warden.act('steve', 'mtg_pass', {}, 'nothing to do')).decision, 'ACCEPT');
+  const concede = await warden.act('steve', 'mtg_concede', {}, 'I give up');
+  assert.equal(concede.decision, 'DENY');
+  assert.match(concede.feedback.reason, /not authorized/);
+  assert.equal((await warden.act('table_runtime', 'mtg_chat', { message: 'hi' }, 'x')).decision, 'DENY');
+  assert.equal((await warden.act('steve', 'mtg_chat', { message: 'semi;colon' }, 'x')).decision, 'DENY');
+  assert.deepEqual(calls, [
+    ['choose_action', { choice: 'p3' }],
+    ['choose_action', { blockers: 'p5:p1,p6:p2' }],
+    ['choose_action', { choice: 'no' }],
+  ]);
+});
+
+test('a nomination carries the reason on its own line, newlines squashed', () => {
+  assert.equal(nomination('mtg_choose', { choice: 'p3' }, 'two\nlines'), 'two lines\nNOMINATE what=game/table verb=mtg_choose args=choice:p3');
+});
+
+// ---- deciding ------------------------------------------------------------------------
+
+test('only Baseline is built; the other rungs say so', () => {
+  assert.match(systemPrompt('baseline'), /Reply with ONE JSON object/);
+  assert.throws(() => systemPrompt('planning'), /isn't built yet/);
+  assert.throws(() => systemPrompt('chaos'), /unknown mode/);
+});
+
+test('the rendered decision shows the board, cleaned rules and the legal choices', () => {
+  const text = renderDecision(D.land);
+  assert.match(text, /Decision: Play spells and abilities/);
+  assert.match(text, /p8 Rockface Village land — \{T\}: Add \{C\}\./);
+  assert.doesNotMatch(text, /ICON_BAD/);
+  assert.match(text, /Legal choices \(answer with the quoted id after the arrow\):\n {2}Rockface Village \(play land\) -> "p8"/);
+  assert.match(text, /You may pass with choice "no"/);
+  assert.doesNotMatch(renderDecision(D.start), /You may pass/);
+});
+
+test('replies parse through fences and chatter', () => {
+  assert.deepEqual(parseReply('sure!\n```json\n{"choice": "p3", "why": "a {brace} in text"}\n```').reply, { choice: 'p3', why: 'a {brace} in text' });
+  assert.equal(parseReply('no json here').ok, false);
+  assert.equal(parseReply('{"choice": "p3"').ok, false);
+});
+
+test('legality: passes only where legal, ids must be offered, combat ids are checked', () => {
+  assert.equal(validateReply({ choice: 'p8' }, D.land).verb, 'mtg_choose');
+  assert.deepEqual(validateReply({ choice: 'no' }, D.land), { ok: true, verb: 'mtg_pass', args: {}, passed: true, why: '' });
+  assert.match(validateReply({ choice: 'no' }, D.start).error, /passing is not allowed/);
+  assert.match(validateReply({ choice: 'p99' }, D.land).error, /not one of the legal choices \(p8\)/);
+  // Game 2's failure: the whole line copied. Still a miss, with the exact reason.
+  assert.match(validateReply({ choice: 'p8: land Rockface Village' }, D.land).error, /whole line; the choice must be only the id, like "p8"/);
+  assert.deepEqual(validateReply({ choice: 'NO' }, D.mulligan).args, { choice: 'no' });
+  assert.equal(validateReply({ choice: 'no' }, D.mulligan).passed, false);
+  assert.match(validateReply({ choice: 'p3' }, D.mulligan).error, /yes\/no/);
+  const attack = { ...D.land, choices: [{ id: 'p5', index: 0, name: 'Hired Claw' }] };
+  assert.deepEqual(validateReply({ attackers: 'p5' }, attack).args, { attackers: 'p5' });
+  assert.match(validateReply({ attackers: 'p5,p9' }, attack).error, /p9 is not/);
+  assert.deepEqual(validateReply({ blockers: 'p5:p1' }, attack).args, { blockers: 'p5:p1' });
+  const amount = { action_pending: true, response_type: 'amount', min: 1, max: 3 };
+  assert.deepEqual(validateReply({ amount: 2 }, amount).args, { amount: 2 });
+  assert.match(validateReply({ amount: 9 }, amount).error, /outside 1..3/);
+});
+
+test('damage splits: listed with limits, validated, never passable, with a legal runtime default', () => {
+  const split = {
+    action_pending: true, action_type: 'GAME_GET_MULTI_AMOUNT', response_type: 'multi_amount', message: 'Assign combat damage', total_min: 3, total_max: 3,
+    items: [{ description: 'Badgermole Cub', min: 0, max: 3, default: 0 }, { description: 'Llanowar Elves', min: 0, max: 3, default: 0 }], choices: [],
+  };
+  const text = renderDecision(split);
+  assert.match(text, /Split exactly 3 across these, in order:\n {2}1\. Badgermole Cub \(0 to 3\)\n {2}2\. Llanowar Elves \(0 to 3\)/);
+  assert.doesNotMatch(text, /You may pass/);
+  assert.equal(passIsLegal(split), false);
+  assert.deepEqual(validateReply({ amounts: [2, 1] }, split).args, { amounts: '2,1' });
+  assert.match(validateReply({ amounts: [2, 2] }, split).error, /add up to 4/);
+  assert.match(validateReply({ choice: 'no' }, split).error, /needs "amounts"/);
+  assert.match(validateReply({ amounts: [4, -1] }, split).error, /item 1 is outside/);
+  assert.deepEqual(defaultSplit(split), [3, 0]);
+  assert.deepEqual(fallbackMove(split), { verb: 'mtg_choose', args: { amounts: '3,0' }, label: 'runtime_forced' });
+});
+
+test('fallbacks: pass where legal, otherwise the first legal option, labelled differently', () => {
+  assert.equal(passIsLegal(D.land), true);
+  assert.equal(passIsLegal(D.start), false);
+  assert.deepEqual(fallbackMove(D.land), { verb: 'mtg_pass', args: {}, label: 'invalid_fallback' });
+  assert.deepEqual(fallbackMove(D.start), { verb: 'mtg_choose', args: { choice: 'p1' }, label: 'runtime_forced' });
+  assert.deepEqual(fallbackMove(D.mulligan), { verb: 'mtg_choose', args: { choice: 'no' }, label: 'runtime_forced' });
+  assert.equal(onlyPass(D.empty), true);
+  assert.equal(onlyPass(D.land), false);
+  assert.equal(onlyPass(D.mulligan), false);
+  // A "no" at a priority stop is a pass even when the bridge calls it boolean; at a real question it's an answer.
+  assert.equal(validateReply({ choice: 'no' }, D.empty).passed, true);
+  assert.equal(validateReply({ choice: 'no' }, D.empty).verb, 'mtg_pass');
+  assert.deepEqual(fallbackMove(D.empty), { verb: 'mtg_pass', args: {}, label: 'invalid_fallback' });
+});
+
+// ---- a whole scripted game -------------------------------------------------------------
+
+test('a scripted game labels every outcome, keeps first failures, and records cost', async (t) => {
+  const { dir, record } = tempRecord(t);
+  const script = [D.start, D.mulligan, D.land, D.empty, D.burst, D.again, D.over];
+  // The game refuses the first Burst Lightning (say it can't be paid for).
+  let refusedOnce = 0;
+  const bridge = fakeBridge(script, {
+    startErrors: 2,
+    refuse: (d, args) => (d === D.again && args.choice === 'p3' ? `can't pay (${++refusedOnce})` : null),
+  });
+  const model = fakeModel([
+    '{"choice": "p1", "why": "aggro goes first"}',             // start: chose
+    'I keep!', '{"choice": "maybe"}',                            // mulligan: two failures -> runtime_forced keep
+    '{"choice": "p99"}', '{"choice": "p8", "why": "land"}',      // land: chose_after_retry
+    //                                                              empty: auto_passed (model not asked)
+    '{"choice": "no", "why": "hold it"}',                         // burst: passed
+    '{"choice": "p3", "why": "burn"}', '{"choice": "p3", "why": "burn"}', // again: refused twice -> invalid_fallback, repeated
+  ]);
+
+  const { endReason, totals, winner, events } = await playGame({ bridge, callModel: model.call, record, temperature: 0.2, startRetryMs: 1 });
+  assert.equal(endReason, 'game_over');
+  // Neither player is dead on the last board and the log never says who won: the record says so rather than guessing.
+  assert.equal(winner, 'unknown');
+  assert.equal(events, 1);
+  assert.match(fs.readFileSync(path.join(record.folder, 'game-log.txt'), 'utf8'), /^line 1\nline 2\n/);
+  assert.equal(fs.readFileSync(path.join(record.folder, 'events.jsonl'), 'utf8').trim().split('\n').length, 1);
+
+  const [game] = readGames(dir);
+  const outcomes = game.decisions.map((d) => d.outcome);
+  assert.deepEqual(outcomes, ['chose', 'runtime_forced', 'chose_after_retry', 'auto_passed', 'passed', 'invalid_fallback']);
+  assert.deepEqual(game.decisions.map((d) => d.first_attempt_valid), [true, false, false, null, true, false]);
+  assert.deepEqual(game.decisions.map((d) => d.decided_by), ['steve', 'runtime', 'steve', 'auto', 'steve', 'runtime']);
+  assert.equal(game.decisions[2].attempts[0].result, 'illegal');
+  assert.equal(game.decisions[5].attempts[0].result, 'bridge_rejected');
+  assert.equal(game.decisions[5].attempts[1].repeated_first, true);
+  assert.equal(game.decisions[1].attempts[0].result, 'unparseable');
+
+  // The retry told Steve what went wrong, and every call ran at the run's temperature.
+  const retry = model.seen[4].messages;   // calls: start, mulligan x2, land x2
+  assert.match(retry.at(-1).content, /"p99" is not one of the legal choices \(p8\)/);
+  assert.ok(model.seen.every((s) => s.temperature === 0.2));
+  assert.equal(model.seen.length, 8);
+
+  // Cost and the runtime's moves are on the record; the runtime acted under its own name.
+  const done = finishTotals(totals);
+  assert.equal(done.model_calls, 8);
+  assert.equal(done.prompt_tokens, 800);
+  assert.equal(done.runtime_interventions, 2);
+  assert.equal(done.auto_passed, 1);
+  assert.equal(done.first_attempt_valid, 2);
+  assert.equal(done.asked, 5);
+  const receipts = fs.readFileSync(path.join(dir, game.id, 'receipts.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  assert.ok(receipts.some((r) => r.principal === 'table_runtime'));
+  assert.ok(receipts.every((r) => r.task === 'steve_magic_table'));
+  assert.ok(!bridge.calls.some(([n, a]) => n === 'concede' || (n === 'choose_action' && a == null)));
+});
+
+test('the summary separates first-try, recovered and failed accuracy', (t) => {
+  const { dir, record } = tempRecord(t);
+  const row = (outcome, first, extra = {}) => ({ outcome, first_attempt_valid: first, decided_by: outcome === 'auto_passed' ? 'auto' : (outcome.includes('fallback') || outcome === 'runtime_forced' ? 'runtime' : 'steve'), calls: [{ prompt_tokens: 90, completion_tokens: 10 }], think_ms: 100, ...extra });
+  for (const d of [row('chose', true), row('chose_after_retry', false), row('invalid_fallback', false), row('passed', true), { ...row('auto_passed', null), calls: [] }]) record.decision(d);
+  record.finish({ winner: 'steve' });
+  const [s] = summarize(readGames(dir));
+  assert.equal(s.games, 1);
+  assert.equal(s.wins, 1);
+  assert.equal(s.first_try_pct, 50);
+  assert.equal(s.recovered_pct, 25);
+  assert.equal(s.failed_pct, 25);
+  assert.equal(s.auto_passes_per_game, 1);
+  assert.equal(s.runtime_interventions_per_game, 1);
+  assert.equal(s.tokens_per_game, 400);
+});
+
+test('the winner comes from what the loop saw live', () => {
+  assert.equal(decideWinner({ endReason: 'player_dead' }), 'opponent');
+  assert.equal(decideWinner({ endReason: 'game_over', lastBoard: [{ is_you: true, life: 4 }, { is_you: false, life: 0 }] }), 'steve');
+  assert.equal(decideWinner({ endReason: 'game_over', lastBoard: [{ is_you: true, life: 4 }, { is_you: false, life: 3 }], logText: 'Steve has won the game.' }), 'steve');
+  assert.equal(decideWinner({ endReason: 'game_over', lastBoard: [{ is_you: true, life: 4 }, { is_you: false, life: 3 }] }), 'unknown');
+});
+
+test('the bridge client reads plain JSON and SSE replies', () => {
+  assert.deepEqual(parseRpcBody('{"result":{"a":1}}'), { result: { a: 1 } });
+  assert.deepEqual(parseRpcBody('event: message\ndata: {"result":{"b":2}}\n\n'), { result: { b: 2 } });
+  assert.throws(() => parseRpcBody('<html>'), /unreadable/);
+});
