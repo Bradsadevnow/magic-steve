@@ -4,13 +4,14 @@ Start with the [agent instructions](../AGENTS.md). See also the [roadmap](../ROA
 
 ## Current state
 
-Last updated: 2026-12-12 (Magic Steve). This checkout is the `magic-steve` fork: no body, stage or voice, a local model, and a Magic table ([MAGIC.md](MAGIC.md)). The state described below Session M1 is main Steve's, inherited at the fork.
+Last updated: 2026-12-13 (Magic Steve). This checkout is the `magic-steve` fork: no body, stage or voice, a local model, and a Magic table ([MAGIC.md](MAGIC.md)). The state described below Session M1 is main Steve's, inherited at the fork.
 
-Steve runs on Node 24 (`http://127.0.0.1:3737`). Affect is six emotions (`joy`, `sadness`, `anger`, `anxiety`, `excitement`, `curiosity`) across appraisal, motion, Whimsy music and recall. Consolidation runs only at **Bedtime** ([D-012](DECISIONS.md)), every 5 reviewed conversations; Steve's real data has had one bedtime run (#2, 2026-12-09). Bedtime now sorts his whole memory itself ([D-014](DECISIONS.md)); open question: whether review-time links and merge suggestions should go too.
+Magic Steve runs on Node 24 (`http://127.0.0.1:3740` via `Start Steve.bat`, brain `STEVE_BRAIN=local`). Affect is Steve's game mind (`posture`, `momentum`, `confidence`, each resting at 0.5; [D-015](DECISIONS.md)) across appraisal, recall and memory stamps. Consolidation runs only at **Bedtime** ([D-012](DECISIONS.md)), every 5 reviewed conversations; Steve's real data has had one bedtime run (#2, 2026-12-09). Bedtime now sorts his whole memory itself ([D-014](DECISIONS.md)); open question: whether review-time links and merge suggestions should go too.
 
 | Evidence | What it establishes |
 | --- | --- |
-| `node --test tests/*.test.mjs`, Node 24, 2026-12-12 (Session M1) | 196/196 passed in the fork, including `tests/magic.test.mjs` (a scripted game against a fake bridge) and `tests/magic-memory.test.mjs` (filing, Steve-only game extraction and the recap, in a temporary database). |
+| Live games vs XMage's AI, 2026-12-12 and 13 (Session M1) | 48 Baseline games in environment 1: 10 wins and 38 losses (20.8%), 96.4% first try, 3.6% recovered, 0.1% failed; about 40 model calls and 53k tokens a game. Games #12 to #37 are filed and waiting for extraction. |
+| `node --test tests/*.test.mjs`, Node 24, 2026-12-13 (Session M1) | 196/196 passed in the fork, including `tests/magic.test.mjs` (a scripted game against a fake bridge) and `tests/magic-memory.test.mjs` (filing, Steve-only game extraction and the recap, in a temporary database). |
 | Live games vs XMage's AI, 2026-12-12 (Session M1) | Five shakedown games set table environment 1 (kept in `data/magic/shakedown/`). The first environment-1 game had 26 asked decisions, all legal on the first try, and lost. |
 | `node --test tests/*.test.mjs`, Node 24, 2026-12-09 (Session 15) | 241/241 passed after Bedtime, the imagination window, the show-queue fix, the stage reload, dream moons and the sleep step. |
 | Database copies, 2026-12-09 (Session 15) | A full bedtime (lock, 423, live steps on cockpit and stage, lullaby, wake card, one run); show 6 replayed in the imagination window with Auditor Brad and Gerald on their sentences; dream moons with threads and a working card; a stage reloading itself after a server restart. |
@@ -20,8 +21,9 @@ Steve runs on Node 24 (`http://127.0.0.1:3737`). Affect is six emotions (`joy`, 
 
 ## Optional follow-up
 
-- Show 7's five new pieces (650–654) and the Blade of Fiscal Responsibility (649) have no anchors yet, so they never appear in the imagination window; Imagination's paint button fills them in (paid pictures).
-- An anchor for Steve himself ([ROADMAP P3-03](../ROADMAP.md)). P1-01 applies if the maintainer chooses a custom voice; the [voice setup](../README.md#run-steve) describes how to enable it.
+- Every postgame so far picks the same pair at intensity 4 (slipping + doubting for a loss, surging + assured for a win), so a close game and a blowout move his mood the same. The appraisal could be pushed to use the whole 1–5 range.
+- Posture never moves: no postgame has picked pressing or bracing. It may only come alive at the Affect rung (M-09), when he reacts during a game.
+- Next rung: M-07, Planning ([ROADMAP](../ROADMAP.md)).
 
 ## Session log
 
@@ -31,7 +33,9 @@ Steve runs on Node 24 (`http://127.0.0.1:3737`). Affect is six emotions (`joy`, 
 - **Table:** mage-bench built at `C:\Users\bradl\dev\mage-bench`. Phase A (Baseline decision loop, table Warden, outcome labels, cost, evidence, environment versioning, batch runner) is in M-06. Next is M-07, the Planning rung.
 - **Baseline, environment 1 (11 games):** 1 win and 10 losses vs COMPUTER_MAD; 96.1% first try, 3.6% recovered, 0.2% runtime-forced; 39 model calls and about 51k tokens a game. Game 7's win was first recorded as a loss (the log check misread run-together text, fixed in `81a0769`); its `result.json` keeps the original call.
 - **Games into memory (M-06b):** the fork's memory was empty; snapshot `before-first-magic-game` was taken before the first filed game. Games are filed for review only; Brad will extract by hand a few times before any automatic extraction.
-- **The postgame is a real turn (Brad, 2026-12-12):** the first filings wrote archives directly, so mood, recall, nerd stats and receipts never registered. Since then the postgame runs through `runGovernedTurn` (snapshot `before-postgame-pipeline`). First live one: a win, reaction joy, 10 memories recalled, mood joy 0.35 to 0.66; the in-game prompts still held no memory (prompt sha `a45796ef6d93`). The recap echoed recalled memories almost word for word, so watch for self-reinforcement in extraction.
+- **The postgame is a real turn (Brad, 2026-12-12):** the first filings wrote archives directly, so mood, recall, nerd stats and receipts never registered. Since then the postgame runs through `runGovernedTurn` (snapshot `before-postgame-pipeline`). First live one: a win, 10 memories recalled; the in-game prompts still held no memory (prompt sha `a45796ef6d93`). The recap echoed recalled memories almost word for word, so watch for self-reinforcement in extraction.
+- **The game mind (Brad, 2026-12-12):** the six emotions were replaced by posture, momentum and confidence, with six game reactions (see [the Magic table](MAGIC.md#steves-game-mind)). Snapshot `before-game-mind` was taken first. Saved six-emotion moods now read as no mood.
+- **Mood from the appraisal (Brad, 2026-12-12):** a 10-game check (conversations #13 to #22, 2 wins and 8 losses) got every reaction right, but Gemma's own `affect_shift` drove the mood the wrong way. The shift was removed; reactions and intensity now set the mood. Recall also drops reaction tags that name no current family (only memory #6 had them). Five games after the fix (#23 to #27) and ten more (#28 to #37, 1 win and 9 losses) all moved the right way: each loss took about 0.1 off momentum and 0.08 off confidence, each win added the same. After the ten, momentum was 0.15 and confidence 0.20 ("rattled"); decay toward 0.5 keeps a losing streak off the floor.
 
 ### Session 16: 2026-12-10: Midnight Observatory
 

@@ -37,7 +37,7 @@ test('preserves valid JSON envelopes with inner code fences and rejects raw JSON
   const raw = JSON.stringify({
     response: 'Try this:\n```js\nconst ok = true;\n```\nLooks clean.',
     pose: 'thinking',
-    affect_shift: { joy: 0.1 },
+    affect_shift: { momentum: 0.1 },
     memory_nominations: [],
   });
 
@@ -60,7 +60,7 @@ test('preserves valid JSON envelopes with inner code fences and rejects raw JSON
   assert.equal(salvaged.extractedBy, 'truncated_salvage');
   assert.equal(salvaged.parsed.response, 'Halfway through say');
 
-  const unusable = '{"pose":"happy","affect_shift":{"joy":';
+  const unusable = '{"pose":"happy","affect_shift":{"momentum":';
   const rejected = extractJsonProposal(unusable);
   assert.equal(rejected.ok, false);
   assert.equal(rejected.malformedEnvelope, true);
@@ -115,13 +115,13 @@ test('governance gate blocks non-string response, malformed envelope leak, and N
   // Case A: non-string response + NaN-inducing affect delta
   nextPayload = JSON.stringify({
     response: { nested: 'object' },
-    affect_shift: { anger: 'oops', joy: 0.1 },
+    affect_shift: { posture: 'oops', momentum: 0.1 },
   });
   const resA = await runGovernedTurn({ message: 'test object response' });
   assert.equal(resA.gateDecision, 'FALLBACK');
   assert.equal(resA.response.includes('[object Object]'), false);
-  assert.equal(Number.isFinite(resA.affect.anger), true);
-  assert.equal(Number.isFinite(resA.affect.joy), true);
+  assert.equal(Number.isFinite(resA.affect.posture), true);
+  assert.equal(Number.isFinite(resA.affect.momentum), true);
 
   // Case B: unsalvageable malformed JSON envelope must not publish JSON syntax
   nextPayload = '{"title":"","affect_shift":';
@@ -133,13 +133,13 @@ test('governance gate blocks non-string response, malformed envelope leak, and N
   nextPayload = JSON.stringify({
     response: 'Clean follow-up.',
     pose: 'speaking',
-    affect_shift: { joy: 0.05, anger: -0.05 },
+    affect_shift: { momentum: 0.05, posture: -0.05 },
   });
   const resC = await runGovernedTurn({ message: 'normal follow-up' });
   assert.equal(resC.gateDecision, 'ACCEPT');
   assert.equal('pose' in resC, false);
   assert.equal(resC.response, 'Clean follow-up.');
-  assert.equal(Number.isFinite(resC.affect.anger), true);
+  assert.equal(Number.isFinite(resC.affect.posture), true);
 });
 
 test('saved conversation extraction is single-run, preserves exact evidence, and records empty results', async (t) => {
@@ -306,7 +306,7 @@ test('OpenAI streams live proposals through the gate and Sleep thinks with GPT t
     const system = (body.messages ?? body.input)[0].content;
     if (system.startsWith('Appraise how Steve')) {
       appraisals.push(body);
-      const content = JSON.stringify({ reaction: 'joy', secondary_reaction: 'curiosity', intensity: 4,
+      const content = JSON.stringify({ reaction: 'surging', secondary_reaction: 'assured', intensity: 4,
         situation: 'Mock absurdity', keywords: ['tomato dinner', 'salad marketing'] });
       return Response.json({ choices: [{ message: { content }, finish_reason: 'stop' }], usage: { total_tokens: 280 } });
     }
@@ -375,7 +375,7 @@ test('OpenAI streams live proposals through the gate and Sleep thinks with GPT t
   assert.equal(requests[0].body.enable_thinking, undefined);
   assert.equal(requests[0].body.temperature, undefined);
   assert.equal(requests[0].body.max_output_tokens, 24000);
-  assert.match(requests[0].body.input[0].content, /Immediate reaction: joy, 4\/5/);
+  assert.match(requests[0].body.input[0].content, /Immediate reaction: surging, 4\/5/);
   assert.doesNotMatch(requests[0].body.input[0].content, /^- speaking:/m);
   assert.doesNotMatch(requests[0].body.input[0].content, /Gestures by body part|"cues"|"pose"/, 'Steve is not asked to move a body');
   assert.equal(appraisals[0].reasoning_effort, 'none');
@@ -383,7 +383,7 @@ test('OpenAI streams live proposals through the gate and Sleep thinks with GPT t
   assert.deepEqual(events.map(event => event.kind), ['stimulus', 'appraisal', 'recall', 'composition', 'gate', 'reasoning_summary', 'commit']);
   assert.deepEqual(JSON.parse(events[5].data_json), { text: thinkingNote, effort: 'high' });
   assert.equal(JSON.parse(events[4].data_json).decision, 'ACCEPT');
-  assert.equal(JSON.parse(events[1].data_json).secondaryReaction, 'curiosity');
+  assert.equal(JSON.parse(events[1].data_json).secondaryReaction, 'assured');
   assert.deepEqual(JSON.parse(events[2].data_json).keywords, ['tomato dinner', 'salad marketing']);
 
   const quick = await runGovernedTurn({ message: 'One more.', thinking: false });
@@ -418,7 +418,7 @@ test('OpenAI streams live proposals through the gate and Sleep thinks with GPT t
   const situated = searchMemories('Tomato', { situation: 'Something made Steve laugh' });
   assert.deepEqual(situated.details.map(entry => entry.id), [tagged.id, contextual.id],
     'but its words still rank memories that match the topic');
-  assert.deepEqual(phrased.details[0].reactions.sort(), ['curiosity', 'joy'], 'old saved family names read as today’s emotions');
+  assert.deepEqual(phrased.details[0].reactions.sort(), ['assured', 'surging'], 'the turn’s reactions tag the memory');
   const excluded = memory.admitFact({ key: 'ski', fact: 'Buy new ski boots.', sourceTurnIds: [turn.assistantTurn.id] });
   for (let i = 0; i < 12; i++) {
     memory.admitFact({ key: `tomato_${i}`, fact: `Tomato debate alternative ${i}.`, sourceTurnIds: [turn.assistantTurn.id] });
@@ -540,7 +540,7 @@ test('OpenAI streams live proposals through the gate and Sleep thinks with GPT t
   assert.equal(appraisalInput.latest, "What's my name?");
   assert.equal(appraisalInput.activity, 'Open Conversation');
   const namePrompt = requests.at(-1).body.messages[0].content;
-  assert.match(namePrompt, /\[confirmed fact; sources: operator\] The user's name is Brad\./);
+  assert.match(namePrompt, /\[confirmed fact; sources: operator(; you felt [^\]]+)?\] The user's name is Brad\./);
   assert.match(namePrompt, /:\nAbout them:\n  - \[confirmed fact/, 'recalled memories are grouped by who they are about');
   assert.match(namePrompt, /Confirmed facts are true. Bring them up yourself when they connect to what's being said, not only when asked/,
     'Steve is told to trust and use a recalled fact like his host’s name');
@@ -666,8 +666,8 @@ test('a reviewed conversation links its new memories to their likeliest partners
   });
 
   const d = memory.getDb();
-  const calm = JSON.stringify({ joy: 0.7, sadness: 0.1, anger: 0, anxiety: 0.1, excitement: 0.5, curiosity: 0.6 });
-  const upset = JSON.stringify({ joy: 0.1, sadness: 0.8, anger: 0.6, anxiety: 0.7, excitement: 0.1, curiosity: 0.1 });
+  const calm = JSON.stringify({ posture: 0.7, momentum: 0.8, confidence: 0.75 });
+  const upset = JSON.stringify({ posture: 0.3, momentum: 0.15, confidence: 0.2 });
   const add = (key, fact, mood = null) => {
     const id = memory.admitFact({ key, fact }).id;
     if (mood) d.prepare('UPDATE ltm_facts SET affect_json = ? WHERE id = ?').run(mood, id);
@@ -766,9 +766,9 @@ test('dreams keep their own memories first, follow links, and add mood-matched c
     fs.rmSync(root, { recursive: true, force: true });
   });
   const d = memory.getDb();
-  const glad = JSON.stringify({ joy: 0.8, sadness: 0.05, anger: 0.02, anxiety: 0.08, excitement: 0.25, curiosity: 0.7 });
-  const flat = JSON.stringify({ joy: 0.35, sadness: 0.05, anger: 0.02, anxiety: 0.08, excitement: 0.25, curiosity: 0.40 });
-  assert.equal(consolidation.feelingOf(JSON.parse(glad)), 'joy, curiosity', 'the two clearest lifts above resting');
+  const glad = JSON.stringify({ posture: 0.55, momentum: 0.8, confidence: 0.7 });
+  const flat = JSON.stringify({ posture: 0.5, momentum: 0.5, confidence: 0.5 });
+  assert.equal(consolidation.feelingOf(JSON.parse(glad)), 'on a roll, sure', 'the two clearest lifts above resting');
   assert.equal(consolidation.feelingOf(JSON.parse(flat)), null, 'a resting mood names no feeling');
 
   const add = (key, fact, extra = {}) => memory.admitFact({ key, fact, ...extra }).id;
@@ -788,7 +788,7 @@ test('dreams keep their own memories first, follow links, and add mood-matched c
 
   const plain = await consolidation.selectDreamMemories(d, turnIds, conversations);
   assert.equal(plain[0].id, fresh, 'the dreamed conversation’s own memory leads');
-  assert.equal(plain[0].feeling, 'joy, curiosity', 'each memory carries what Steve felt');
+  assert.equal(plain[0].feeling, 'on a roll, sure', 'each memory carries what Steve felt');
   const callbacks = plain.filter(item => item.callback).map(item => item.id);
   assert.deepEqual(callbacks, [honest, telescope], 'callbacks really arrive, Steve’s own first');
   assert.ok(!callbacks.includes(unrelated), 'an off-topic memory is not a callback');
@@ -811,7 +811,7 @@ test('a dream made from memories alone uses the dream writer and hangs exactly a
     memory.getDb().close();
     fs.rmSync(root, { recursive: true, force: true });
   });
-  const glad = { joy: 0.8, sadness: 0.05, anger: 0.02, anxiety: 0.08, excitement: 0.25, curiosity: 0.7 };
+  const glad = { posture: 0.55, momentum: 0.8, confidence: 0.7 };
   const cake = memory.admitFact({ key: 'loves_breakfast', fact: 'The user loves cinnamon rolls and breakfast.', affect: glad }).id;
   const glaze = memory.admitFact({ key: 'steve_glaze_side', fact: 'Steve wants cream cheese glaze on the side.', provenance: 'steve_self' }).id;
   const other = memory.admitFact({ key: 'likes_soup', fact: 'The user likes tomato soup.' }).id;
@@ -828,7 +828,7 @@ test('a dream made from memories alone uses the dream writer and hangs exactly a
   assert.match(request.messages[0].content, /Return one JSON object/, 'it shares the sleep dream rules');
   const sent = JSON.parse(request.messages[1].content);
   assert.deepEqual(sent.memories.map(item => [item.id, item.about]), [[cake, 'the user'], [glaze, 'Steve']]);
-  assert.equal(sent.memories[0].feeling, 'joy, curiosity', 'each memory carries what Steve felt');
+  assert.equal(sent.memories[0].feeling, 'on a roll, sure', 'each memory carries what Steve felt');
   assert.ok(!('conversations' in sent));
   assert.equal(dream.title, 'The Glaze Treaty');
   const [moon] = consolidation.listDreamMoons().filter(item => item.id === dream.id);
@@ -964,7 +964,7 @@ test('consolidation searches for Steve, links what is new, dreams, and only prop
   const announced = [];
   consolidation.onRunStep(() => announced.push(consolidation.getBedtime().step));
   consolidation.onRunDream(dreamId => announced.push(`show for dream ${dreamId}`));
-  affect.applyAffectShift({ joy: 0.3 });
+  affect.applyAffectShift({ momentum: 0.3 });
   assert.notDeepEqual(affect.getAffectState(), affect.AFFECT_BASELINE);
   const first = consolidation.startConsolidation({ trigger: 'bedtime' });
   assert.equal(consolidation.getBedtime().running, true);
@@ -1086,8 +1086,8 @@ test('admitFact captures 6-emotion snapshot and searchMemories ranks mood-congru
   memory.initMemoryStore();
   affect.initAffect();
 
-  const joyful = { joy: 0.9, sadness: 0.0, anger: 0.0, anxiety: 0.0, excitement: 0.7, curiosity: 0.4 };
-  const anxious = { joy: 0.05, sadness: 0.2, anger: 0.05, anxiety: 0.9, excitement: 0.1, curiosity: 0.2 };
+  const joyful = { posture: 0.8, momentum: 0.92, confidence: 0.75 };
+  const anxious = { posture: 0.2, momentum: 0.1, confidence: 0.15 };
 
   const win = memory.admitFact({ key: 'stream_win', fact: 'Stream audio setup worked cleanly on Friday.', affect: joyful });
   const scare = memory.admitFact({ key: 'stream_scare', fact: 'Stream audio setup nearly crashed during rehearsal.', affect: anxious });
@@ -1110,11 +1110,11 @@ test('admitFact captures 6-emotion snapshot and searchMemories ranks mood-congru
   const moved = recall.searchMemories('stream audio setup checklist', {}, null, anxious);
   assert.equal(moved.details[0].id, scare.id, 'strongly anxious: the anxious memory overtakes');
   assert.equal(moved.mood.tilt, 1);
-  assert.equal(moved.mood.feeling, 'anxiety, sadness');
+  assert.equal(moved.mood.feeling, 'losing ground, doubtful');
   assert.equal(moved.details[0].moodMatch, 1);
   assert.equal(moved.details.find(entry => entry.id === win.id).moodMatch, 0, 'a joyful memory leans the other way');
   assert.ok(!moved.details.some(entry => entry.id === nerves.id), 'a matching mood never brings up an off-topic memory');
-  assert.equal(moved.memories.find(entry => entry.id === scare.id).feeling, 'anxiety, sadness', 'each memory says how Steve felt');
+  assert.equal(moved.memories.find(entry => entry.id === scare.id).feeling, 'losing ground, doubtful', 'each memory says how Steve felt');
   assert.equal(moved.memories.find(entry => entry.id === checklist.id).feeling, undefined, 'a resting memory names no feeling');
   memory.getDb().prepare("UPDATE ltm_facts SET status = 'superseded' WHERE id IN (?, ?)").run(checklist.id, nerves.id);
 
@@ -1142,8 +1142,8 @@ test('memories approved after Sleep carry the peak feeling of their turns, not t
 
   const turn = content => memory.appendStmTurn({ role: 'user', content }).id;
   const [t1, t2, t3, t4, t5] = ['The mic died mid-stream', 'Still mad about it', 'ok calming down', 'chat was nice', 'old turn'].map(turn);
-  const angry = { joy: 0.1, sadness: 0.1, anger: 0.75, anxiety: 0.3, excitement: 0.3, curiosity: 0.3 };
-  const cooling = { joy: 0.3, sadness: 0.06, anger: 0.2, anxiety: 0.1, excitement: 0.25, curiosity: 0.4 };
+  const angry = { posture: 0.9, momentum: 0.2, confidence: 0.3 };
+  const cooling = { posture: 0.6, momentum: 0.45, confidence: 0.5 };
   const shift = (state, ids) => memory.recordAffectEvent({ kind: 'signal.shift', cause: 'interaction_modulation', delta: {}, resultingState: state, sourceTurnIds: ids });
   shift(angry, [t1, t2]);
   shift(cooling, [t3, t4]);
@@ -1167,21 +1167,22 @@ test('memories approved after Sleep carry the peak feeling of their turns, not t
 test('mood similarity tells different feelings apart', async (t) => {
   const root = makeTempWorkspace();
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const { emotionSimilarity, AFFECT_BASELINE: calm } = await import(pathToFileURL(path.join(root, 'server/affect.mjs')).href);
-  const angry = { ...calm, anger: 0.7, joy: 0.1 };
-  const sad = { ...calm, sadness: 0.7, joy: 0.1 };
-  const hyped = { ...calm, joy: 0.8, excitement: 0.8 };
-  const irked = { ...calm, anger: 0.25 };
-  assert.equal(emotionSimilarity(calm, calm), 1);
+  const { moodSimilarity, AFFECT_BASELINE: calm } = await import(pathToFileURL(path.join(root, 'server/affect.mjs')).href);
+  // Tilted: swinging hard while losing. Rattled: careful and losing. Hyped: all-in and winning.
+  const angry = { posture: 0.95, momentum: 0.1, confidence: 0.2 };
+  const sad = { posture: 0.1, momentum: 0.1, confidence: 0.15 };
+  const hyped = { posture: 0.85, momentum: 0.95, confidence: 0.9 };
+  const irked = { ...calm, posture: 0.7 };
+  assert.equal(moodSimilarity(calm, calm), 1);
   for (const [a, b] of [[calm, hyped], [calm, angry], [angry, sad], [angry, hyped]]) {
-    assert.ok(emotionSimilarity(a, b) < 0.2, `far moods stay far (${emotionSimilarity(a, b)})`);
+    assert.ok(moodSimilarity(a, b) < 0.2, `far moods stay far (${moodSimilarity(a, b)})`);
   }
-  assert.ok(emotionSimilarity(irked, calm) > 0.6, 'a small shift still resembles calm');
-  assert.ok(emotionSimilarity(irked, angry) > emotionSimilarity(sad, angry), 'irritation is closer to anger than sadness is');
-  assert.equal(emotionSimilarity(calm, { valence: 0.2 }), 0, 'old-format moods match nothing');
+  assert.ok(moodSimilarity(irked, calm) > 0.6, 'a small shift still resembles calm');
+  assert.ok(moodSimilarity(irked, angry) > moodSimilarity(sad, angry), 'leaning in is closer to tilted than rattled is');
+  assert.equal(moodSimilarity(calm, { valence: 0.2 }), 0, 'old-format moods match nothing');
 });
 
-test('mood history lists 6-emotion points with what was said, marks Sleep, and skips old-format moods', async (t) => {
+test('mood history lists game-mind points with what was said, marks Sleep, and skips old-format moods', async (t) => {
   const root = makeTempWorkspace();
   const memory = await import(pathToFileURL(path.join(root, 'server/memory.mjs')).href);
   const affect = await import(pathToFileURL(path.join(root, 'server/affect.mjs')).href);
@@ -1194,7 +1195,7 @@ test('mood history lists 6-emotion points with what was said, marks Sleep, and s
   memory.recordAffectEvent({ kind: 'signal.shift', cause: 'old', delta: {}, resultingState: { valence: 0.2, arousal: 0.4, irritation: 0 } });
   const asked = memory.appendStmTurn({ role: 'user', content: 'Did the   mic\nwork?' });
   const answered = memory.appendStmTurn({ role: 'assistant', content: `Purrfectly! ${'meow '.repeat(60)}` });
-  affect.applyAffectShift({ joy: 0.3, excitement: 0.2 }, 'interaction_modulation', { sourceTurnIds: [asked.id, answered.id] });
+  affect.applyAffectShift({ momentum: 0.3, confidence: 0.2 }, 'interaction_modulation', { sourceTurnIds: [asked.id, answered.id] });
   affect.resetAffectOnSleep({ sourceTurnIds: [asked.id, answered.id] });
 
   const points = memory.listAffectHistory();
@@ -1202,9 +1203,24 @@ test('mood history lists 6-emotion points with what was said, marks Sleep, and s
   assert.equal(points[0].heard, 'Did the mic work?');
   assert.match(points[0].said, /^Purrfectly! meow/);
   assert.ok(points[0].said.length <= 160 && points[0].said.endsWith('…'));
-  assert.equal(points[0].delta.joy, 0.3);
-  assert.ok(points[0].state.joy > affect.AFFECT_BASELINE.joy);
+  assert.equal(points[0].delta.momentum, 0.3);
+  assert.ok(points[0].state.momentum > affect.AFFECT_BASELINE.momentum);
   assert.equal(points[1].sleep, true);
   assert.equal(points[1].said, '', 'Sleep carries no conversation clip');
   assert.deepEqual(points[1].state, { ...affect.AFFECT_BASELINE });
+});
+
+test('his mood moves the way the appraisal says, from its reactions and intensity alone', async (t) => {
+  const root = makeTempWorkspace();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const { moodFromAppraisal } = await import(pathToFileURL(path.join(root, 'server/appraisal.mjs')).href);
+  const loss = moodFromAppraisal({ reaction: 'slipping', secondaryReaction: 'doubting', intensity: 4 });
+  assert.ok(loss.momentum < -0.1, `a hard loss drops momentum (${loss.momentum})`);
+  assert.ok(loss.confidence < 0, 'and confidence');
+  assert.equal(loss.posture, 0, 'and leaves posture alone');
+  const win = moodFromAppraisal({ reaction: 'surging', intensity: 5 });
+  assert.ok(win.momentum > loss.momentum * -1 - 0.05 && win.momentum > 0.1, 'a big win lifts momentum');
+  const mild = moodFromAppraisal({ reaction: 'surging', intensity: 1 });
+  assert.ok(mild.momentum > 0 && mild.momentum < win.momentum, 'intensity sets the size');
+  assert.deepEqual(moodFromAppraisal({ status: 'fallback' }), { posture: 0, momentum: 0, confidence: 0 }, 'no reaction, no change');
 });

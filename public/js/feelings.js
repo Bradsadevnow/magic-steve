@@ -1,44 +1,75 @@
-// Steve's six emotions, and the reaction family of the same name for each one. Every view shares
-// these names, colours and glyphs, so a feeling looks the same in Chat, NerdStats, Memory and onstage.
+// Steve's game mind (Magic Steve, 2026-12-12): three dimensions in place of the six emotions, and the six
+// reactions the appraisal picks from, two per dimension. Every view shares these names, colours and glyphs,
+// so a feeling looks the same in Chat, NerdStats and Memory. Keep in step with server/affect.mjs and
+// server/feelings.mjs.
 
-export const FEELINGS = ['joy', 'excitement', 'curiosity', 'anger', 'anxiety', 'sadness'];
-
-export const EMOTION_COLORS = {
-  joy: ['#ffd166', '#ffb347'],
-  sadness: ['#72b5ff', '#5a8dee'],
-  anger: ['#ff5c7c', '#e63956'],
-  anxiety: ['#c77dff', '#9d4edd'],
-  excitement: ['#ff74c8', '#ff4fa7'],
-  curiosity: ['#4ee6c9', '#2ec4b6'],
+/** The three dimensions, each 0–1 with its two ends. */
+export const MIND = ['posture', 'momentum', 'confidence'];
+export const MIND_POLES = {
+  posture: ['careful', 'aggressive'],
+  momentum: ['losing ground', 'on a roll'],
+  confidence: ['doubtful', 'sure'],
 };
+// Steve's resting game mind: the middle of every dimension. Keep in step with AFFECT_BASELINE.
+// Each dimension's sticker icon, for the prism corners and the stat labels.
+export const MIND_ICONS = { posture: '⚔️', momentum: '🌊', confidence: '⭐' };
+export const RESTING_MOOD = { posture: 0.5, momentum: 0.5, confidence: 0.5 };
 
-// Steve's resting mood. Keep in step with AFFECT_BASELINE in server/affect.mjs.
-export const RESTING_MOOD = { joy: 0.35, sadness: 0.05, anger: 0.02, anxiety: 0.08, excitement: 0.25, curiosity: 0.40 };
+/** The six reactions: which way each one moves his game mind. */
+export const FEELINGS = ['pressing', 'bracing', 'surging', 'slipping', 'assured', 'doubting'];
+const LEANS = { posture: ['bracing', 'pressing'], momentum: ['slipping', 'surging'], confidence: ['doubting', 'assured'] };
 
-/** The emotions a mood lifted clearly above resting (by 0.1 or more), strongest first, at most two. */
-export function liftedFeelings(mood) {
-  if (!mood || typeof mood !== 'object') return [];
-  return FEELINGS.map(key => [key, Number(mood[key]) - RESTING_MOOD[key]])
-    .filter(([, rise]) => Number.isFinite(rise) && rise >= 0.1).sort((a, b) => b[1] - a[1]).slice(0, 2).map(([key]) => key);
-}
+// One colour lookup for both: a dimension's gradient, and each reaction's (the warm end of the dimension it pushes up).
+export const MOOD_COLORS = {
+  posture: ['#ff8a5c', '#ff5c7c'],
+  momentum: ['#4ee6c9', '#2ec4b6'],
+  confidence: ['#ffd166', '#ffb347'],
+  pressing: ['#ff8a5c', '#ff5c7c'],
+  bracing: ['#72b5ff', '#5a8dee'],
+  surging: ['#4ee6c9', '#2ec4b6'],
+  slipping: ['#c77dff', '#9d4edd'],
+  assured: ['#ffd166', '#ffb347'],
+  doubting: ['#ff74c8', '#ff4fa7'],
+};
 
 export const FEELING_LABELS = {
-  joy: 'Joy', excitement: 'Excitement', curiosity: 'Curiosity', anger: 'Anger', anxiety: 'Anxiety', sadness: 'Sadness',
+  posture: 'Posture', momentum: 'Momentum', confidence: 'Confidence',
+  pressing: 'Pressing', bracing: 'Bracing', surging: 'Surging', slipping: 'Slipping', assured: 'Assured', doubting: 'Doubting',
 };
 
-// Turns saved before the regroup name the old ten reaction families.
-const LEGACY = {
-  happy: 'joy', amused: 'joy', excited: 'excitement', surprised: 'excitement', curious: 'curiosity',
-  confused: 'curiosity', annoyed: 'anger', angry: 'anger', nervous: 'anxiety', sad: 'sadness',
-};
-
-/** The feeling family behind a reaction id like "curiosity" or "curiosity.unexplored_consequence" (old names too). */
-export function feelingOf(reaction) {
-  const family = String(reaction || '').split('.')[0].trim().toLowerCase();
-  return LEGACY[family] || family;
+/** The reactions a mood leans toward (a dimension 0.1 or more from rest, strongest first), at most two. */
+export function liftedFeelings(mood) {
+  if (!mood || typeof mood !== 'object') return [];
+  return MIND.map(key => [key, Number(mood[key]) - RESTING_MOOD[key]])
+    .filter(([, lean]) => Number.isFinite(lean) && Math.abs(lean) >= 0.1).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]))
+    .slice(0, 2).map(([key, lean]) => LEANS[key][lean > 0 ? 1 : 0]);
 }
 
-/** "Joy", for a reaction id old or new; the id itself when it isn't a feeling. */
+/** A dimension's value in words: "on a roll 0.71", or "steady" near the middle. */
+export function poleWord(key, value) {
+  const lean = Number(value) - RESTING_MOOD[key];
+  if (!Number.isFinite(lean) || Math.abs(lean) < 0.1) return 'steady';
+  return MIND_POLES[key][lean > 0 ? 1 : 0];
+}
+
+/** His mood in a few words, the same rules as the server's moodLabelOf. */
+export function moodLabel(s) {
+  if (!s) return 'steady';
+  if (s.momentum >= 0.65 && s.confidence >= 0.6) return 'on a roll';
+  if (s.momentum <= 0.35 && s.confidence <= 0.4) return 'rattled';
+  if (s.posture >= 0.68) return 'all-in';
+  if (s.momentum <= 0.35) return 'on the back foot';
+  if (s.confidence >= 0.65) return 'locked in';
+  if (s.posture <= 0.32) return 'cautious';
+  return 'steady';
+}
+
+/** The reaction family behind a reaction id like "surging" or "surging.won_it". */
+export function feelingOf(reaction) {
+  return String(reaction || '').split('.')[0].trim().toLowerCase();
+}
+
+/** "Surging", for a reaction id; the id itself when it isn't a feeling. */
 export function feelingLabel(reaction) {
   const family = feelingOf(reaction);
   return FEELING_LABELS[family] || family.charAt(0).toUpperCase() + family.slice(1);

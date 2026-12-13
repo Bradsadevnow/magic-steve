@@ -2,6 +2,8 @@
 
 Append a new entry when a consequential choice changes. Keep the original decision and mark it superseded. Record the source of an inherited choice and leave its date or rationale unknown when there is no evidence for it.
 
+This is the Magic Steve fork. D-001 to D-014 were made for main Steve and came with the fork. Those about the body, stage, voice, gestures and shows on stage (such as D-008 and D-013) describe code this fork removed (ROADMAP M-01); the six-emotion parts are superseded here by [D-015](#d-015-magic-steves-mood-is-a-three-dimension-game-mind-2026-12-12-status-accepted).
+
 ## D-001 Reuse chat delivery for Dream Theater (2026-12-05, status: accepted, inherited)
 
 **Context.** A show needs its voice, gestures, and facial delivery to line up with audible sentences. The [original Dream Theater spec](../notes/dream-theater.md) records the shared performance path.
@@ -117,3 +119,13 @@ Append a new entry when a consequential choice changes. Keep the original decisi
 **Consequence.** Memory tidies itself every bedtime with an audit trail (`memory_sleep_changes`, the morning card) instead of review queues. Review-time links and merge suggestions are unchanged for now. A bad night is undone from the bedtime snapshot. Test nights on a copy of his real memory (2026-12-09) merged 4 → 2, finished two memories cut off at 400 characters by the archive reader at their last full thought, and added 8–15 links; nothing was refused wrongly.
 
 **Amendment (2026-12-09, Brad).** A night on his real memory left 226 of 410 memories unlinked. Asked why, in the same conversation, the model said it held back on 175 real relatives because of the 20-link cap and the "small, sure night" wording; thinking turned on made it hold back more (4 links). Links now have no limit, and the prompt sends each memory's link count and asks for every memory with none to be connected to its real relatives. A copy's night then went from 226 to 10 unlinked memories (184 links; 12 refused for naming a replaced memory's id by mistake). A judge found 175 of the 184 reasons fit both memories and 9 stretched, A link-reason judge was added for that, then removed the same day at Brad's call: it was the same model grading itself (two runs of it disagreed on 4 of 9 links), it went beyond his rules (a link changes no memory's text), and the model's own judgment of what belongs together is the point. Links pass only the boundary checks. How many links one night proposes varies run to run (202 vs 120 with the same prompt), and a second night proposed only 10 while the model still named 53 relatives it left out. So every memory still without a usable link after the plan is now asked about by id until the model answers for each: its relatives, or it rests (no limit on rests). On his real memory that took unlinked memories from 216 to 0.
+
+## D-015 Magic Steve's mood is a three-dimension game mind (2026-12-12, status: accepted)
+
+**Context.** The fork plays Magic, not chat. The six emotions (joy, sadness, anger, anxiety, excitement, curiosity) and their reactions described a conversation, so a postgame could only say Steve was happy or sad about a game.
+
+**Decision.** Brad (2026-12-12): replace the six emotions everywhere in the fork with three dimensions, each `[0, 1]` resting at 0.5: posture (careful→aggressive), momentum (losing ground→on a roll) and confidence (doubtful→sure). The appraisal's six reaction families are two per dimension: pressing/bracing, surging/slipping, assured/doubting. The decay, clamp, recall tint, mood stamps and Bedtime reset work as before on the new keys. Moods are described by the ends they lean to, in words. Brad's words: "we don't need to keep half a runtime."
+
+**Consequence.** Mood, nerd stats, recall and memory stamps speak Magic. Saved six-emotion moods no longer count as moods (no backfill). Baseline and Planning in-game prompts stay mood-free; the game mind moves only at the postgame until the Affect rung (M-09). `tools/read-archive.mjs`, a chat-era tool, still has its own six-emotion copy.
+
+**Amendment (2026-12-12, Brad).** Mood now comes from the appraisal alone (`moodFromAppraisal`); the reply's `affect_shift` was removed. Before, Gemma's own shift counted 70% and the reaction 30%. Over 10 games every reaction matched the result (8 losses read as slipping, 2 wins as surging), yet half the losses pushed momentum up, and momentum ended at 0.79 after 8 losses in 10.

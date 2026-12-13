@@ -8,7 +8,7 @@
 //
 // The same pass also suggests merges: memories that say the same thing twice, or where one is only
 // a detail of another, become one memory once the operator approves (mergeMemories in memory.mjs).
-import { emotionSimilarity } from './affect.mjs';
+import { moodSimilarity } from './affect.mjs';
 import { callChat, extractJsonProposal, getJobsConfig } from './llm.mjs';
 import { getDb, hasVectorSearch, mergeMemories } from './memory.mjs';
 import { EMBEDDING_VERSION } from './memory-embeddings.mjs';
@@ -23,7 +23,7 @@ const MAX_MEMORIES = 150;
 // How many likely partners each new memory brings along, and how many new memories one pass takes.
 export const PARTNERS_PER_MEMORY = 20;
 const MAX_FOCUS = 40;
-// Two memories made while Steve felt nearly the same (see emotionSimilarity) are flagged to GPT as a hint.
+// Two memories made while Steve felt nearly the same (see moodSimilarity) are flagged to GPT as a hint.
 const SHARED_MOOD = 0.75;
 const REASON_LENGTH = 160;
 const TIMEOUT_MS = 90_000;
@@ -129,7 +129,7 @@ export function partnersFor(d, focusIds, memories, { perMemory = PARTNERS_PER_ME
       if (other.id === id) continue;
       const meaning = near.get(other.id) ?? 0;
       const shared = [...words(`${titleOf(other)} ${other.fact}`)].filter(word => mine.has(word)).length;
-      const feeling = mood ? emotionSimilarity(mood, moodOf(other)) : 0;
+      const feeling = mood ? moodSimilarity(mood, moodOf(other)) : 0;
       const score = Math.max(0, meaning) * 3 + Math.min(shared, 4) * 0.75 + feeling * 0.5;
       scored.push({ id: other.id, score, signal: meaning > 0.3 || shared > 0 });
     }
@@ -230,7 +230,7 @@ export async function suggestMemoryLinks({ focusIds = null, source = 'manual' } 
       if (focus && !focus.has(a.id)) continue;
       for (const b of memories) {
         if (a.id === b.id || (focus?.has(b.id) && b.id < a.id) || (!focus && b.id < a.id)) continue;
-        if (emotionSimilarity(moodOf(a), moodOf(b)) >= SHARED_MOOD) sharedMood.push([a.id, b.id]);
+        if (moodSimilarity(moodOf(a), moodOf(b)) >= SHARED_MOOD) sharedMood.push([a.id, b.id]);
       }
     }
     const completion = await callChat({

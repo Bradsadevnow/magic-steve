@@ -315,12 +315,9 @@ main#workspace[data-view="chat"] { width: min(100% - 48px, 1230px); }
 .steve-sidebar h2 { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 1.05rem; }
 .steve-affect { display: grid; gap: 6px; padding: 9px 10px; background: rgb(19 13 27 / .44); border: 1px solid var(--border); border-radius: 10px; }
 .steve-stat { display: grid; grid-template-columns: 4.9rem minmax(36px, 1fr) 2.65rem; gap: 8px; align-items: center; font-size: .76rem; }
-#steve-joy { --stat-color: #ffd166; --stat-end: #ffb347; }
-#steve-sadness { --stat-color: #72b5ff; --stat-end: #5a8dee; }
-#steve-anger { --stat-color: #ff5c7c; --stat-end: #e63956; }
-#steve-anxiety { --stat-color: #c77dff; --stat-end: #9d4edd; }
-#steve-excitement { --stat-color: #ff74c8; --stat-end: #ff4fa7; }
-#steve-curiosity { --stat-color: #4ee6c9; --stat-end: #2ec4b6; }
+#steve-posture { --stat-color: #ff8a5c; --stat-end: #ff5c7c; }
+#steve-momentum { --stat-color: #4ee6c9; --stat-end: #2ec4b6; }
+#steve-confidence { --stat-color: #ffd166; --stat-end: #ffb347; }
 .steve-stat .affect-help-button { color: color-mix(in srgb, var(--stat-color, var(--muted)) 72%, #fff); font-weight: 600; }
 .affect-help { position: relative; width: fit-content; }
 .affect-help-button { padding: 0; border: 0; background: transparent; color: var(--muted); text-align: left; text-decoration: underline dotted; text-underline-offset: 3px; cursor: help; }
@@ -1746,12 +1743,12 @@ textarea.mono { font: .8rem/1.55 ui-monospace, monospace; min-height: 100px; res
 }
 [data-feeling]::before { content: var(--glyph, "✦"); margin-right: 4px; font-size: .9em; }
 /* One per emotion, in EMOTION_COLORS (public/js/feelings.js). Old family names share their new family's look. */
-[data-feeling="joy"], [data-feeling="happy"], [data-feeling="amused"] { --feeling: #ffd166; --feeling-deep: #ffb347; --glyph: "♡"; }
-[data-feeling="excitement"], [data-feeling="excited"], [data-feeling="surprised"] { --feeling: #ff74c8; --feeling-deep: #ff4fa7; --glyph: "★"; }
-[data-feeling="curiosity"], [data-feeling="curious"], [data-feeling="confused"] { --feeling: #4ee6c9; --feeling-deep: #2ec4b6; --glyph: "✦"; }
-[data-feeling="anger"], [data-feeling="annoyed"], [data-feeling="angry"] { --feeling: #ff5c7c; --feeling-deep: #e63956; --glyph: "ϟ"; }
-[data-feeling="anxiety"], [data-feeling="nervous"] { --feeling: #c77dff; --feeling-deep: #9d4edd; --glyph: "☁"; }
-[data-feeling="sadness"], [data-feeling="sad"] { --feeling: #72b5ff; --feeling-deep: #5a8dee; --glyph: "☂"; }
+[data-feeling="pressing"] { --feeling: #ff8a5c; --feeling-deep: #ff5c7c; --glyph: "⚔"; }
+[data-feeling="bracing"] { --feeling: #72b5ff; --feeling-deep: #5a8dee; --glyph: "⛨"; }
+[data-feeling="surging"] { --feeling: #4ee6c9; --feeling-deep: #2ec4b6; --glyph: "➚"; }
+[data-feeling="slipping"] { --feeling: #c77dff; --feeling-deep: #9d4edd; --glyph: "➘"; }
+[data-feeling="assured"] { --feeling: #ffd166; --feeling-deep: #ffb347; --glyph: "★"; }
+[data-feeling="doubting"] { --feeling: #ff74c8; --feeling-deep: #ff4fa7; --glyph: "?"; }
 
 /* A star lands on whatever caught it. */
 @keyframes sparkle-catch { 0% { filter: none; } 30% { filter: drop-shadow(0 0 10px #ffe9a8) brightness(1.35); } 100% { filter: none; } }
@@ -2059,7 +2056,7 @@ textarea.mono { font: .8rem/1.55 ui-monospace, monospace; min-height: 100px; res
 @keyframes prism-orbit { to { transform: rotate(360deg); } }
 @keyframes prism-twinkle { 0%, 100% { opacity: .95; } 50% { opacity: .35; } }
 
-/* ── Emotional Universe: a 1996 trapper keeper in deep space (public/js/mood-universe.js) ── */
+/* ── Game Mind (was the Emotional Universe): a 1996 trapper keeper in deep space (public/js/mood-universe.js) ── */
 .mood-universe { width: min(1120px, 95vw); max-height: 94dvh; padding: 0; border: 0; background: transparent; color: var(--text); overflow: visible; }
 .mood-universe::backdrop { background: radial-gradient(circle at 50% 40%, #3a1450cc, #07030cee); backdrop-filter: blur(3px); }
 .universe-frame { position: relative; display: grid; gap: 12px; padding: 22px 24px 20px; border-radius: var(--radius-panel); overflow: hidden auto; max-height: 90dvh;

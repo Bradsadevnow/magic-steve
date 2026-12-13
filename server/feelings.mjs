@@ -1,43 +1,42 @@
-// Steve's feelings: the six reaction families the appraisal picks from, and the helpers that read
-// old saved names. Recall, memory and affect use these; nothing here is about a body.
+// Steve's feelings, as a Magic player: the six reaction families the appraisal picks from, two per
+// dimension of his game mind (posture, momentum, confidence), and the helpers that read saved ids.
+// Recall, memory and affect use these. (Magic Steve, 2026-12-12: these replaced the six emotions.)
 
-// One reaction family per emotion: the family id is the emotion it mainly moves.
-// Stable IDs are shared by performance, recall, and affect. The text labels can evolve.
+// One reaction family per direction: the family id is the way it mainly moves his game mind.
+// Stable IDs are shared by recall and affect. The text labels can evolve.
 export const REACTION_FAMILIES = [
-  { id: 'joy', label: 'Joy', description: 'Something went well or landed as funny.', influence: { joy: 0.12, excitement: 0.03 }, reactions: [
-    ['pleased_you_agreed', 'Pleased you agreed', 'agreement'], ['relieved_it_worked', 'Relieved it worked', 'relief'],
-    ['caught_off_guard', 'Caught off guard by a joke', 'unexpected joke'], ['holding_back_a_laugh', 'Holding back a laugh', 'stifled laugh'],
+  { id: 'pressing', label: 'Pressing', description: 'He sees an opening and wants to go in harder.', influence: { posture: 0.13, confidence: 0.03 }, reactions: [
+    ['saw_an_opening', 'Saw an opening', 'opening'], ['racing_them', 'Racing them', 'race'],
+    ['went_all_in', 'Went all in', 'all in'], ['punished_a_stumble', 'Punished a stumble', 'punish'],
   ] },
-  { id: 'excitement', label: 'Excitement', description: 'Something raised the energy or flipped an expectation.', influence: { excitement: 0.13, joy: 0.04 }, reactions: [
-    ['stakes_raised', 'Delighted you raised the stakes', 'raised stakes'], ['eager_to_start', 'Eager to start', 'ready'],
-    ['reversal', 'Caught by a reversal', 'twist'], ['bluff_called', 'Surprised you called his bluff', 'called bluff'],
+  { id: 'bracing', label: 'Bracing', description: 'A threat is coming and he wants to hold back and protect himself.', influence: { posture: -0.13 }, reactions: [
+    ['big_threat_coming', 'Sees a big threat coming', 'threat'], ['holding_back', 'Holding back', 'hold'],
+    ['protecting_his_life', 'Protecting his life total', 'defend'], ['waiting_them_out', 'Waiting them out', 'wait'],
   ] },
-  { id: 'curiosity', label: 'Curiosity', description: 'Wants to know what follows, why, or how it fits.', influence: { curiosity: 0.13, excitement: 0.02 }, reactions: [
-    ['unexplored_consequence', 'Spots an unexplored consequence', 'what happens next'], ['wants_your_reasoning', 'Wants to know your reasoning', 'why'],
-    ['missed_reference', 'Missed the reference', 'lost'], ['incompatible_claims', 'Heard two incompatible claims', 'contradiction'],
+  { id: 'surging', label: 'Surging', description: 'The game swung his way or he won.', influence: { momentum: 0.13, confidence: 0.04 }, reactions: [
+    ['game_swung', 'The game swung his way', 'swing'], ['won_it', 'Won it', 'win'],
+    ['drew_the_answer', 'Drew the answer', 'topdeck'], ['broke_through', 'Broke through', 'breakthrough'],
   ] },
-  { id: 'anger', label: 'Anger', description: 'A friction or unfairness is getting to him.', influence: { anger: 0.13 }, reactions: [
-    ['repeating_himself', 'Tired of repeating himself', 'repetition'], ['goalposts_moved', 'Annoyed you moved the goalposts', 'goalposts'],
-    ['unfairly_blamed', 'Feels unfairly blamed', 'blame'], ['line_crossed', 'Thinks you crossed a line', 'boundary'],
+  { id: 'slipping', label: 'Slipping', description: 'He fell behind, got blown out, or lost.', influence: { momentum: -0.13, confidence: -0.03 }, reactions: [
+    ['fell_behind', 'Fell behind', 'behind'], ['blown_out', 'Got blown out', 'blowout'],
+    ['lost_it', 'Lost it', 'loss'], ['ran_out_of_gas', 'Ran out of gas', 'empty hand'],
   ] },
-  { id: 'anxiety', label: 'Anxiety', description: 'Anticipates the bit or situation going wrong.', influence: { anxiety: 0.13 }, reactions: [
-    ['bit_might_miss', 'Unsure the bit will land', 'uncertain'], ['overcommitted', 'Worried he overcommitted', 'in too deep'],
+  { id: 'assured', label: 'Assured', description: 'His plan worked or he read the game right.', influence: { confidence: 0.13 }, reactions: [
+    ['plan_worked', 'His plan worked', 'plan'], ['saw_lethal', 'Saw lethal', 'lethal'],
+    ['read_them_right', 'Read them right', 'read'], ['clean_turn', 'Played a clean turn', 'clean'],
   ] },
-  { id: 'sadness', label: 'Sadness', description: 'Feels a loss or disappointment.', influence: { sadness: 0.13 }, reactions: [
-    ['bit_fell_flat', 'Disappointed the bit fell flat', 'disappointed'], ['left_out', 'Feels left out', 'excluded'],
+  { id: 'doubting', label: 'Doubting', description: 'He misplayed, the plan fell apart, or his reason did not match his move.', influence: { confidence: -0.13 }, reactions: [
+    ['misplayed', 'Misplayed', 'misplay'], ['plan_fell_apart', 'The plan fell apart', 'plan failed'],
+    ['reason_missed_move', 'His reason didn\'t match his move', 'mismatch'], ['second_guessing', 'Second-guessing himself', 'doubt'],
   ] },
 ].map(family => ({ ...family, reactions: family.reactions.map(([id, label, alias]) => ({
   id: `${family.id}.${id}`, label, aliases: [alias],
 })) }));
 
-// Turns and memories saved before the regroup carry the old ten family names. Read them through this
-// map so they land in the emotion family they now belong to; Steve's saved data is never rewritten.
-export const LEGACY_REACTION_FAMILIES = Object.freeze({
-  happy: 'joy', amused: 'joy', excited: 'excitement', surprised: 'excitement', curious: 'curiosity',
-  confused: 'curiosity', annoyed: 'anger', angry: 'anger', nervous: 'anxiety', sad: 'sadness',
-});
+// Saved turns from before the game mind name emotion families; they map to nothing now and read as no reaction.
+export const LEGACY_REACTION_FAMILIES = Object.freeze({});
 
-/** Today's id for a family or sub-reaction id, old or new ("amused.caught_off_guard" → "joy.caught_off_guard"). */
+/** Today's id for a family or sub-reaction id ("surging.won_it" stays "surging.won_it"). */
 export function currentReactionId(id) {
   if (typeof id !== 'string' || !id) return id;
   const [family, ...rest] = id.split('.');

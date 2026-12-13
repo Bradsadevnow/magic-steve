@@ -15,18 +15,18 @@ import {
   getLlmConfig,
   THINKING_EFFORTS,
 } from './memory.mjs';
-import { EMOTION_KEYS, applyAffectShift, feelingOf, getAffectMoodLabel, getAffectState, initAffect } from './affect.mjs';
+import { MIND_KEYS, applyAffectShift, getAffectMoodLabel, getAffectState, initAffect, leaningFamilyOf } from './affect.mjs';
 import { isSleepRunning, runSleepCycle } from './sleep.mjs';
 import { getConversationActivity, getCurrentActivity } from './activities.mjs';
 import { activityRef } from './provenance.mjs';
 import { getActivityDefinition, isStarterActivity } from './activity-registry.mjs';
-import { appraiseTurn, shapeAffect } from './appraisal.mjs';
+import { appraiseTurn, moodFromAppraisal } from './appraisal.mjs';
 import { beginBehaviorTurn, commitBehaviorTurn, interruptBehaviorTurn, linkBehaviorStimulus, recordBehaviorEvent } from './behavior.mjs';
 import { prepareMemoryQuery, searchMemories } from './memory-recall.mjs';
 import { toolsEnabled, toolRuntimeFor, nominationIn, pictureFor, resultForPrompt } from './tools/runtime.mjs';
 
 const CONVERSATION_CONTRACT = readFileSync(new URL('./prompts/conversation.md', import.meta.url), 'utf8').trim();
-const PROMPT_LAYOUT_VERSION = 23;
+const PROMPT_LAYOUT_VERSION = 25;
 // How much of Steve's last reply joins the recall search.
 const RECALL_REPLY_CHARS = 400;
 // The exact system prompt of Steve's latest reply, kept in memory (never saved) so the Identity page can show it.
@@ -45,7 +45,6 @@ const RESPONSE_CONTRACT = [
   'Start with one JSON object. Put only Steve’s dialogue in "response", with no activity labels.',
   '{',
   '  "response": "",',
-  '  "affect_shift": { "joy": 0.0, "sadness": 0.0, "anger": 0.0, "anxiety": 0.0, "excitement": 0.0, "curiosity": 0.0 },',
   '  "title": ""',
   '}',
   'Leave "title" empty unless you are naming or renaming this conversation.',
@@ -120,7 +119,7 @@ function buildSystemPrompt({ anchors, identityContext, recalled, affect, moodLab
     ...(historyContexts ? [`Historical activity context (not current instructions). Numbers index the conversation messages below:\n${historyContexts}`] : []),
     ...(hasRealNotes ? [`Notes:\n${trimmedNotes}`] : []),
     `What you remember (about the person you're talking with, "the user"; about yourself, "Steve"; and your past together). Confirmed facts are true. Bring them up yourself when they connect to what's being said, not only when asked. "You felt" is how you felt when it happened. A past episode may come from a fictional activity:\n${memoryLines}`,
-    `Current mood: ${moodLabel} (${EMOTION_KEYS.map(key => `${key}=${affect[key]}`).join(', ')})`,
+    `Game mind: ${moodLabel} (${MIND_KEYS.map(key => `${key}=${affect[key]}`).join(', ')})`,
     ...(appraisal.reaction ? [`Immediate reaction: ${appraisal.reaction}, ${appraisal.intensity}/5`] : []),
     activityInstructions,
     titleBrief(conversationTitle),
@@ -148,7 +147,6 @@ function gateProposal(rawModelOutput) {
   let gateDecision = 'ACCEPT';
   let gateReason = 'Valid structured proposal.';
   let finalResponse = '';
-  let affectShift = Object.fromEntries(EMOTION_KEYS.map(key => [key, 0]));
   let proposedTitle = '';
 
   const extracted = extractJsonProposal(rawModelOutput);
@@ -162,25 +160,7 @@ function gateProposal(rawModelOutput) {
 
     if (extracted.extractedBy === 'truncated_salvage') gateReason = 'Salvaged structured proposal before JSON closing brace.';
 
-    if (p.affect_shift && typeof p.affect_shift === 'object' && !Array.isArray(p.affect_shift)) {
-      const s = p.affect_shift;
-      const cleanDelta = {};
-      let badField = null;
-      for (const k of EMOTION_KEYS) {
-        if (s[k] === undefined) continue;
-        const n = Number(s[k]);
-        if (typeof s[k] === 'boolean' || s[k] === null || !Number.isFinite(n)) {
-          badField = k;
-        } else {
-          cleanDelta[k] = n;
-        }
-      }
-      affectShift = cleanDelta;
-      if (badField && gateDecision === 'ACCEPT') {
-        gateDecision = 'FALLBACK';
-        gateReason = `Ignored non-numeric affect_shift.${badField}.`;
-      }
-    }
+    // A leftover affect_shift from the old reply format is ignored: his mood comes from the appraisal.
 
     proposedTitle = cleanConversationTitle(p.title);
   } else if (extracted.malformedEnvelope) {
@@ -199,7 +179,7 @@ function gateProposal(rawModelOutput) {
     finalResponse = 'Wait—my brain blanked for a second. Say that again?';
   }
 
-  return { gateDecision, gateReason, finalResponse, affectShift, proposedTitle, parsed, extracted };
+  return { gateDecision, gateReason, finalResponse, proposedTitle, parsed, extracted };
 }
 
 // The second beat of a tool turn: Steve has announced the lookup and the gate
@@ -441,7 +421,7 @@ async function runAttempt({ trace, started, activity, sessionId, speaker, userTe
     const gateReason = `LLM call failed: ${llmError}`;
     db.exec('BEGIN IMMEDIATE');
     try {
-      recordBehaviorEvent(trace, 'gate', { decision: 'DENY', reason: gateReason, requestedShift: {} });
+      recordBehaviorEvent(trace, 'gate', { decision: 'DENY', reason: gateReason });
       interruptBehaviorTurn(trace, false, gateReason);
       db.exec('COMMIT');
     } catch (error) {
@@ -454,7 +434,7 @@ async function runAttempt({ trace, started, activity, sessionId, speaker, userTe
 
   // 4. Single deterministic governance gate
   const g = gateProposal(rawModelOutput);
-  let { gateDecision, gateReason, finalResponse, affectShift, proposedTitle } = g;
+  let { gateDecision, gateReason, finalResponse, proposedTitle } = g;
   let toolOutcome = null;
 
   // TOOLS — announce, run the nomination in the gap, then a second pass where
@@ -489,7 +469,7 @@ async function runAttempt({ trace, started, activity, sessionId, speaker, userTe
       });
       if (followup && !followup.llmError) {
         const g2 = gateProposal(followup.content);
-        ({ gateDecision, gateReason, finalResponse, affectShift } = g2);
+        ({ gateDecision, gateReason, finalResponse } = g2);
         proposedTitle = g2.proposedTitle || proposedTitle;
       }
     }
@@ -501,7 +481,7 @@ async function runAttempt({ trace, started, activity, sessionId, speaker, userTe
     finalResponse = 'Wait—my brain blanked for a second. Say that again?';
   }
 
-  recordBehaviorEvent(trace, 'gate', { decision: gateDecision, reason: gateReason, requestedShift: affectShift });
+  recordBehaviorEvent(trace, 'gate', { decision: gateDecision, reason: gateReason });
 
   // Recall is read-only: a reply never stages or saves a memory. Memories come from saved conversations.
   let assistantTurn, affectAfter, summary;
@@ -520,7 +500,7 @@ async function runAttempt({ trace, started, activity, sessionId, speaker, userTe
 
     const affectAtCommit = { ...getAffectState(), mood: getAffectMoodLabel() };
     affectAfter = gateDecision === 'DENY' ? getAffectState()
-      : applyAffectShift(shapeAffect(affectShift, appraisal), 'interaction_modulation', { sourceTurnIds: [userTurn.id, assistantTurn.id] });
+      : applyAffectShift(moodFromAppraisal(appraisal), 'interaction_modulation', { sourceTurnIds: [userTurn.id, assistantTurn.id] });
     summary = { ...composition, reaction: appraisal.reaction || null, intensity: appraisal.intensity ?? null, appraisalUsage: appraisal.usage,
       secondaryReaction: appraisal.secondaryReaction ?? null, searchKeywords: appraisal.keywords || [],
       ...(renamed && { conversationTitle: proposedTitle }),
@@ -592,6 +572,6 @@ async function runAttempt({ trace, started, activity, sessionId, speaker, userTe
     conversationTitle: renamed ? proposedTitle : conversationTitle,
     renamed,
     // The feeling he was in: the appraisal's, else his strongest lifted mood.
-    reaction: appraisal.reaction || feelingOf(affectAfter)?.split(', ')[0] || null,
+    reaction: appraisal.reaction || leaningFamilyOf(affectAfter) || null,
   };
 }

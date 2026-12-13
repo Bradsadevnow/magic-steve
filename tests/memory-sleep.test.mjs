@@ -18,9 +18,10 @@ function makeTempWorkspace() {
   return root;
 }
 
-const FUN = { joy: 0.6, sadness: 0.05, anger: 0.02, anxiety: 0.06, excitement: 0.6, curiosity: 0.45 };
-const FUN_TOO = { joy: 0.7, sadness: 0.05, anger: 0.02, anxiety: 0.06, excitement: 0.45, curiosity: 0.45 };
-const GRIEF = { joy: 0.2, sadness: 0.65, anger: 0.05, anxiety: 0.2, excitement: 0.1, curiosity: 0.35 };
+// Game-mind stamps: two near-identical good runs, and a rough one.
+const FUN = { posture: 0.7, momentum: 0.75, confidence: 0.65 };
+const FUN_TOO = { posture: 0.65, momentum: 0.8, confidence: 0.65 };
+const GRIEF = { posture: 0.45, momentum: 0.15, confidence: 0.3 };
 const activity = { activity_id: 'conversation_starters', activity_run_id: 'run-a', activity_context_id: 'context-a' };
 
 async function setup(t) {
@@ -102,7 +103,7 @@ test('a plan is checked whole: missing memories, mixed sides, different feelings
     VALUES (?, ?, 'related', '', 'dismissed', 'suggested', 'then')`).run(ids.steve, ids.hello);
   const library = sleep.readSleepLibrary(d);
   assert.equal(library.memories.length, 5);
-  assert.equal(library.memories.find(m => m.id === ids.surgery).feeling, 'sadness, anxiety', 'each memory carries the feeling it was saved with');
+  assert.equal(library.memories.find(m => m.id === ids.surgery).feeling, 'losing ground, doubtful', 'each memory carries the feeling it was saved with');
 
   const { accepted, refused } = sleep.checkSleepPlan({
     merges: [

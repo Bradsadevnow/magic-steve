@@ -7,7 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { createRequire } from 'node:module';
 import { migrateActivitySchema, sourceLineage, withLineage } from './provenance.mjs';
 // Circular with affect.mjs, which is safe: these are only read inside functions, never at load time.
-import { AFFECT_BASELINE, EMOTION_KEYS } from './affect.mjs';
+import { AFFECT_BASELINE, MIND_KEYS } from './affect.mjs';
 import { currentReactionId } from './feelings.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -898,12 +898,12 @@ export function admitFact({
 function parseMood(text) {
   try {
     const mood = typeof text === 'string' ? JSON.parse(text) : text;
-    return mood && typeof mood === 'object' && EMOTION_KEYS.every(key => Number.isFinite(mood[key])) ? mood : null;
+    return mood && typeof mood === 'object' && MIND_KEYS.every(key => Number.isFinite(mood[key])) ? mood : null;
   } catch {
     return null;
   }
 }
-const moodStrength = mood => EMOTION_KEYS.reduce((sum, key) => sum + Math.abs(mood[key] - AFFECT_BASELINE[key]), 0);
+const moodStrength = mood => MIND_KEYS.reduce((sum, key) => sum + Math.abs(mood[key] - AFFECT_BASELINE[key]), 0);
 
 /** Every mood stamp a memory carries, strongest first: its own, plus those of memories merged into it. */
 export function memoryMoods(row) {
@@ -912,7 +912,7 @@ export function memoryMoods(row) {
   const seen = new Set();
   return [row?.affect_json, ...(Array.isArray(extra) ? extra : [])].map(parseMood).filter(mood => {
     if (!mood) return false;
-    const key = JSON.stringify(EMOTION_KEYS.map(k => mood[k]));
+    const key = JSON.stringify(MIND_KEYS.map(k => mood[k]));
     return !seen.has(key) && seen.add(key);
   }).sort((a, b) => moodStrength(b) - moodStrength(a));
 }
@@ -1085,8 +1085,8 @@ export function getAffectStateForTurns(turnIds = []) {
   for (const row of rows) {
     let state;
     try { state = JSON.parse(row.resulting_state_json); } catch { continue; }
-    if (!state || !EMOTION_KEYS.every(key => Number.isFinite(state[key]))) continue;
-    const strength = EMOTION_KEYS.reduce((sum, key) => sum + Math.abs(state[key] - AFFECT_BASELINE[key]), 0);
+    if (!state || !MIND_KEYS.every(key => Number.isFinite(state[key]))) continue;
+    const strength = MIND_KEYS.reduce((sum, key) => sum + Math.abs(state[key] - AFFECT_BASELINE[key]), 0);
     if (strength >= peakStrength) { peak = state; peakStrength = strength; }
   }
   return peak;
@@ -1114,7 +1114,7 @@ export function listAffectHistory(limit = 240) {
       delta = JSON.parse(row.delta_json || '{}');
       turnIds = JSON.parse(row.source_turn_ids || '[]');
     } catch { continue; }
-    if (!state || !EMOTION_KEYS.every(key => Number.isFinite(state[key]))) continue;
+    if (!state || !MIND_KEYS.every(key => Number.isFinite(state[key]))) continue;
     const sleep = row.cause === 'sleep_consolidation_reset';
     let heard = '';
     let said = '';
@@ -1129,8 +1129,8 @@ export function listAffectHistory(limit = 240) {
       id: row.id,
       at: row.created_at,
       sleep,
-      state: Object.fromEntries(EMOTION_KEYS.map(key => [key, state[key]])),
-      delta: Object.fromEntries(EMOTION_KEYS.map(key => [key, Number(delta?.[key]) || 0])),
+      state: Object.fromEntries(MIND_KEYS.map(key => [key, state[key]])),
+      delta: Object.fromEntries(MIND_KEYS.map(key => [key, Number(delta?.[key]) || 0])),
       heard,
       said,
     });

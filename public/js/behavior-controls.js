@@ -1,5 +1,5 @@
 import { AFFECT_STATS } from './steve-sidebar.js';
-import { EMOTION_COLORS } from './mood-prism.js';
+import { MOOD_COLORS } from './mood-prism.js';
 import { DISPLACED_REASONS, recallBreakdown } from './recall-breakdown.js';
 
 const criteria = {
@@ -93,7 +93,7 @@ function smoothPath(coords) {
   return `${d} L ${coords.at(-1).map(n => n.toFixed(1)).join(' ')}`;
 }
 
-/** Six glowing emotion lines over the given turns, oldest first, as SVG markup. */
+/** Three glowing game-mind lines (posture, momentum, confidence) over the given turns, oldest first, as SVG markup. */
 export function moodRibbon(points) {
   const width = 900;
   const height = 170;
@@ -101,20 +101,20 @@ export function moodRibbon(points) {
   const step = points.length > 1 ? (width - 2 * pad) / (points.length - 1) : 0;
   const x = index => (points.length > 1 ? pad + index * step : width / 2);
   const y = value => height - pad - Math.max(0, Math.min(1, value)) * (height - 2 * pad);
-  const gradients = EMOTIONS.map(key => `<linearGradient id="ns-mood-${key}" x1="0" x2="1"><stop offset="0" stop-color="${EMOTION_COLORS[key][1]}" stop-opacity=".45"/><stop offset="1" stop-color="${EMOTION_COLORS[key][0]}"/></linearGradient>`).join('');
+  const gradients = EMOTIONS.map(key => `<linearGradient id="ns-mood-${key}" x1="0" x2="1"><stop offset="0" stop-color="${MOOD_COLORS[key][1]}" stop-opacity=".45"/><stop offset="1" stop-color="${MOOD_COLORS[key][0]}"/></linearGradient>`).join('');
   const grid = [0.25, 0.5, 0.75].map(value => `<line class="ns-mood-grid" x1="0" x2="${width}" y1="${y(value)}" y2="${y(value)}"/>`).join('');
   const lines = EMOTIONS.map(key => {
     const coords = points.map((turn, index) => [x(index), y(turn.affectAfter[key])]);
     const [lastX, lastY] = coords.at(-1);
     return `<g class="ns-mood-series" data-emotion="${key}"><path class="ns-mood-line" d="${smoothPath(coords)}" stroke="url(#ns-mood-${key})"/>`
-      + `<circle class="ns-mood-dot" cx="${lastX.toFixed(1)}" cy="${lastY.toFixed(1)}" r="4.5" fill="${EMOTION_COLORS[key][0]}"/></g>`;
+      + `<circle class="ns-mood-dot" cx="${lastX.toFixed(1)}" cy="${lastY.toFixed(1)}" r="4.5" fill="${MOOD_COLORS[key][0]}"/></g>`;
   }).join('');
   const hits = points.map((turn, index) => {
     const values = EMOTIONS.map(key => `${AFFECT_STATS[key].label} ${turn.affectAfter[key].toFixed(2)}`).join(', ');
     const left = Math.max(0, x(index) - Math.max(step, 12) / 2);
     return `<rect class="ns-mood-hit" x="${left.toFixed(1)}" y="0" width="${Math.max(step, 12).toFixed(1)}" height="${height}"><title>Turn #${turn.number} · ${title(turn.affectAfter.mood)} · ${values}</title></rect>`;
   }).join('');
-  return `<svg class="ns-mood-svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="Steve's six emotions over his last ${points.length} turns">`
+  return `<svg class="ns-mood-svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="Steve's game mind over his last ${points.length} turns">`
     + `<defs>${gradients}<filter id="ns-mood-glow" x="-5%" y="-20%" width="110%" height="140%"><feGaussianBlur stdDeviation="3" result="blur"/><feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge></filter></defs>`
     + `${grid}<g filter="url(#ns-mood-glow)">${lines}</g>${hits}</svg>`;
 }
@@ -333,7 +333,7 @@ export class BehaviorControls {
     const last = points.at(-1).affectAfter;
     for (const key of EMOTIONS) {
       const chip = this.element('span', `${AFFECT_STATS[key].label} ${last[key].toFixed(2)}`, 'ns-mood-chip');
-      chip.style.setProperty('--chip', EMOTION_COLORS[key][0]);
+      chip.style.setProperty('--chip', MOOD_COLORS[key][0]);
       const change = last[key] - first[key];
       if (Math.abs(change) >= 0.05) chip.append(this.element('i', change > 0 ? '▲' : '▼'));
       legend.append(chip);
@@ -809,7 +809,7 @@ export class BehaviorControls {
     panel.append(list);
   }
 
-  /** Each emotion before and after the reply, as a bar in its own colour. */
+  /** Each game-mind dimension before and after the reply, as a bar in its own colour. */
   renderMoodShift(panel, commit) {
     const rows = this.element('div', undefined, 'ns-mood-shift');
     for (const key of EMOTIONS) {
@@ -817,7 +817,7 @@ export class BehaviorControls {
       const after = commit.affectAfter[key];
       if (!Number.isFinite(before) || !Number.isFinite(after)) continue;
       const row = this.element('div', undefined, 'ns-mood-row');
-      row.style.setProperty('--chip', EMOTION_COLORS[key][0]);
+      row.style.setProperty('--chip', MOOD_COLORS[key][0]);
       const bar = this.element('span', undefined, 'ns-mood-bar');
       const fill = this.element('span');
       fill.style.setProperty('--value', after.toFixed(2));

@@ -79,10 +79,10 @@ test('the postgame is a real turn: mood, recall, trace and receipt, then saved f
       const body = JSON.parse(raw);
       const system = body.messages[0].content;
       seen.push({ system, messages: body.messages });
-      const content = system.startsWith('Appraise how Steve reacts')
-        ? { reaction: 'joy', intensity: 4, secondary_reaction: 'curiosity', keywords: ['burn spell target', 'attacking with everything'], situation: 'won a race' }
+      const content = system.startsWith('Appraise how Steve')
+        ? { reaction: 'surging', intensity: 4, secondary_reaction: 'assured', keywords: ['burn spell target', 'attacking with everything'], situation: 'won a race' }
         : /There is no user in a game/u.test(system) ? { proposals: extractionReply }
-          : { response: RECAP, title: 'The race I won', affect_shift: { joy: 0.1, excitement: 0.05 } };
+          : { response: RECAP, title: 'The race I won', affect_shift: { momentum: 0.1, confidence: 0.05 } };
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(content) }, finish_reason: 'stop' }], model: 'mock-gemma' }));
     });
@@ -107,7 +107,7 @@ test('the postgame is a real turn: mood, recall, trace and receipt, then saved f
   // A memory from an earlier game, for recall to find.
   const earlier = memory.admitFact({ key: 'attacks_all_in', fact: 'Steve likes attacking with everything to keep the pressure on.',
     category: 'tendency', provenance: 'steve_self' });
-  const joyBefore = affect.getAffectState().joy;
+  const momentumBefore = affect.getAffectState().momentum;
 
   const id = '2026-12-12_17-28-05_baseline';
   const dir = path.join(root, 'data/magic/games', id);
@@ -117,7 +117,7 @@ test('the postgame is a real turn: mood, recall, trace and receipt, then saved f
   const filed = await debriefGame(dir, { runTurn: runGovernedTurn });
   assert.equal(filed.alreadyFiled, false);
   assert.equal(filed.recap, RECAP);
-  assert.equal(filed.reaction, 'joy', 'the appraisal registered');
+  assert.equal(filed.reaction, 'surging', 'the appraisal registered');
   assert.deepEqual(await debriefGame(dir, { runTurn: runGovernedTurn }), { archiveId: filed.archiveId, alreadyFiled: true });
 
   // What the model saw: the Table's game record as the other speaker, his reasons as his own lines, his memory recalled.
@@ -135,7 +135,7 @@ test('the postgame is a real turn: mood, recall, trace and receipt, then saved f
   assert.ok(trace, 'a behavior trace for the nerd stats');
   const receipt = memory.getRecentReceipts(5).find(item => item.kind === 'chat_turn' && item.speaker === 'Table');
   assert.deepEqual(receipt.recalledFactIds, [earlier.id], 'the receipt names what he recalled');
-  assert.ok(affect.getAffectState().joy > joyBefore, 'a win lifts his mood');
+  assert.ok(affect.getAffectState().momentum > momentumBefore, 'a win lifts his momentum');
   const recapMeta = JSON.parse(fs.readFileSync(path.join(dir, 'recap.json'), 'utf8'));
   assert.equal(recapMeta.via, 'turn_pipeline');
   assert.deepEqual(recapMeta.recalled_fact_ids, [earlier.id]);

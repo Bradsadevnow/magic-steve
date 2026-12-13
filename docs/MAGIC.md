@@ -38,6 +38,20 @@ How a filed game reads:
 
 The recap is the first place memory touches a game. Recall can echo a memory back into a recap, and extraction can then quote it as new support. Watch recall chips and `recap.json` for that loop.
 
+### Steve's game mind
+
+The fork has no emotions. Steve's mood is three dimensions, each 0 to 1, resting at 0.5 ([D-015](DECISIONS.md), [affect.mjs](../server/affect.mjs)):
+
+| Dimension | Low end | High end |
+| --- | --- | --- |
+| ⚔️ Posture | careful | aggressive |
+| 🌊 Momentum | losing ground | on a roll |
+| ⭐ Confidence | doubtful | sure |
+
+The postgame appraisal picks from six reactions, two per dimension: **pressing** and **bracing** (posture), **surging** and **slipping** (momentum), **assured** and **doubting** (confidence), each with Magic moments such as `surging.won_it` or `doubting.reason_missed_move` ([feelings.mjs](../server/feelings.mjs)). The appraisal alone moves the three dimensions: its reactions set the direction (the second counts half) and its intensity (1–5) the size, so a hard loss read as slipping drops momentum by about 0.1. The reply carries no mood shift; and the mood names are on a roll, rattled, all-in, on the back foot, locked in, cautious and steady. Memories, dreams and recall describe a mood in the words of the ends it leans to ("losing ground, doubtful"). Bedtime returns all three to 0.5.
+
+The mood moves only at the postgame for now; in-game updating waits for the Affect rung (M-09). Saved six-emotion moods from before 2026-12-12 read as no mood: they leave no stamp and match nothing.
+
 Memories form from every game, but only the Memory rung will read them. Baseline and Planning prompts never include memories, so their measurements stay clean.
 
 If a bridge logs "already owns active game", the server put Steve back into an older game that never finished. Restart the XMage server.

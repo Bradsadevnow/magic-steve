@@ -5,9 +5,9 @@ Use Node.js 24 and install the locked dependencies with `npm ci`. Run `npm test`
 | Change | Focused check | What still needs a live check |
 | --- | --- | --- |
 | Chat or turn contracts | `node --test tests/chat-integration.test.mjs tests/streaming.test.mjs` | Provider account access and model output quality |
-| Memory, imagination, or Dream Theater | `node --test tests/governance-guards.test.mjs tests/imagination.test.mjs tests/dream-show.test.mjs tests/dream-window.test.mjs` | Live image quality, actual narration, stage playback, and how bubbles look at stream size |
-| Bedtime or the memory constellation | `node --test tests/governance-guards.test.mjs tests/memory-sleep.test.mjs tests/cockpit.test.mjs tests/whimsy.test.mjs` | Whether a real night's plan is wise (try it on a database copy and read the receipts), the avatar's yawn and sleep, the lullaby by ear, a moon's shooting-star arrival |
-| The Magic table (`server/magic/`) | `node --test tests/magic.test.mjs tests/magic-memory.test.mjs` | A live game: `run-steve-vs-cpu.sh 1 baseline 0.2` against the XMage server ([MAGIC.md](MAGIC.md)). Bump `TABLE_ENV_VERSION` if the primer, rendering, legality or fallbacks changed. |
+| Memory, imagination, or storybooks | `node --test tests/governance-guards.test.mjs tests/imagination.test.mjs tests/dream-show.test.mjs tests/daydream.test.mjs` | Live image quality |
+| Bedtime or the memory constellation | `node --test tests/governance-guards.test.mjs tests/memory-sleep.test.mjs tests/cockpit.test.mjs` | Whether a real night's plan is wise (try it on a database copy and read the receipts), a moon's shooting-star arrival |
+| The Magic table (`server/magic/`) or the game mind | `node --test tests/magic.test.mjs tests/magic-memory.test.mjs tests/governance-guards.test.mjs` | A live game: `run-steve-vs-cpu.sh 1 baseline 0.2` against the XMage server ([MAGIC.md](MAGIC.md)). Bump `TABLE_ENV_VERSION` if the primer, rendering, legality or fallbacks changed. |
 | Agent documentation | `python3 tools/check_docs.py` and `git diff --check` | Whether each claim accurately reflects its source |
 
 Tests that need app state use temporary workspaces. Keep provider fakes and synthetic fixtures out of Steve's actual `data/`. For provider checks, use a synthetic prompt and report precisely which API path ran. See [local-data rules](../AGENTS.md#house-rules) and [security boundaries](SECURITY.md).
@@ -22,4 +22,4 @@ Run `node --env-file-if-exists=.env.local tools/recall-probe.mjs --runs 10` to s
 
 ## Manual checks
 
-For animation checks, interact with the in-app stage or use an ordinary browser. The in-app pane can appear frozen when idle. Reload for edits under `public/` and restart after edits under `server/`. On Windows, the launcher checks for an existing Steve process and restarts it. [Launcher](../Start%20Steve.bat)
+Check the cockpit at `http://127.0.0.1:3740/controls` in the in-app browser or an ordinary one. The in-app pane can appear frozen when idle. Reload for edits under `public/` and restart after edits under `server/`. On Windows, the launcher checks for an existing Magic Steve process on 3740 and restarts it. [Launcher](../Start%20Steve.bat)

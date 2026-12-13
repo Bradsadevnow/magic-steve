@@ -346,12 +346,13 @@ test('naming the conversation picks a new style from the feeling’s group', () 
     assert.equal(w.volume, start.volume);
   }
   rt.applyWhimsyAction({ action: 'genre', genre: 'neo_soul' });
-  const sad = rt.applyWhimsyAction({ action: 'score_conversation', phrase: 'Rain', reaction: 'sadness', random: () => 0.999 }).whimsy;
+  const sad = rt.applyWhimsyAction({ action: 'score_conversation', phrase: 'Rain', reaction: 'slipping', random: () => 0.999 }).whimsy;
   assert.equal(sad.genre, 'doowop_ballad', 'neo_soul is skipped when it is already playing');
+  // Reaction names from before the game mind belong to no feeling now, so any style can play.
   const legacy = rt.applyWhimsyAction({ action: 'score_conversation', phrase: 'Old name', reaction: 'amused' }).whimsy;
-  assert.ok(WHIMSY_GENRES_BY_FEELING.joy.includes(legacy.genre), 'old reaction names map to their feeling');
+  assert.ok(Object.values(WHIMSY_GENRES_BY_FEELING).flat().includes(legacy.genre), 'an old reaction name picks from every style');
   rt.applyWhimsyAction({ action: 'chat_auto', chatAutoScore: false });
-  const off = rt.applyWhimsyAction({ action: 'score_conversation', phrase: 'Ignored', reaction: 'anger' }).whimsy;
+  const off = rt.applyWhimsyAction({ action: 'score_conversation', phrase: 'Ignored', reaction: 'doubting' }).whimsy;
   assert.equal(off.genre, legacy.genre);
   assert.equal(off.phrase, 'Old name');
 });

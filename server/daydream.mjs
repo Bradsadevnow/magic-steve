@@ -2,7 +2,7 @@
 // The player gets a black prompt and a hand of white cards, picks one (or writes their own), and Steve turns the
 // filled-in card into a short first-person daydream cast from his imagined world. It is saved as a dream tagged
 // 'daydream', linked to the world pieces it names, and the normal show pipeline turns it into a Dream Theater show:
-// missing anchors first, then four scenes with pictures, then his voice.
+// missing anchors first, then four scenes with pictures.
 // Daydreams use the world but don't add pieces to it yet.
 import crypto from 'node:crypto';
 import { callChat, extractJsonProposal, getJobsConfig } from './llm.mjs';

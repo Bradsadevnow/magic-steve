@@ -25,7 +25,7 @@ const picture = () => Response.json({ data: [{ b64_json: PNG.toString('base64') 
 const scene = (n, extra = {}) => ({
   image: `A glowing jellyfish lantern drifting over a sleepy town, scene ${n}.`,
   lines: `Okay so scene ${n} starts here. Then it gets weird, right? And it ends.`,
-  reaction: 'joy', intensity: 3,
+  reaction: 'surging', intensity: 3,
   ...extra,
 });
 
@@ -59,7 +59,7 @@ test('a storybook keeps four pages and governs every page’s feeling like a cha
   assert.equal(second.reaction, 'neutral');
   assert.equal(second.intensity, 5);
   assert.equal(second.lines, 'Hi there. Again.', 'voice tags never reach the page');
-  assert.equal(third.reaction, 'joy');
+  assert.equal(third.reaction, 'surging');
   assert.equal(third.imageStatus, 'pending');
   assert.equal(fourth.intensity, 1);
   assert.throws(() => shows.validateScript({ scenes: [scene(1), scene(2), scene(3)] }), /exactly 4 scenes/);

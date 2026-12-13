@@ -1,28 +1,26 @@
 // Little touches that make the cockpit feel alive: his mood tints the observatory, a chibi Steve peeks into an
 // empty chat, a cat on the token bar gets sleepy as bedtime nears, and new memories fly to the Memory tab.
 // Everything here is display only: it reads what the cockpit already has and never changes Steve.
-import { EMOTION_COLORS, FEELINGS } from './feelings.js';
+import { MIND, MOOD_COLORS, RESTING_MOOD, liftedFeelings } from './feelings.js';
 
 const hexToRgb = hex => [1, 3, 5].map(at => parseInt(hex.slice(at, at + 2), 16));
 
 /**
- * The colour of his strongest feeling, softly mixed with the next one when the two are close.
- * Returns null when there is no mood to read, so the art keeps its own colours.
+ * The colour of the way his game mind leans most (surging teal, slipping violet, …), softly mixed with the
+ * next lean when the two are close. Returns null at rest or with no mood, so the art keeps its own colours.
  */
 export function moodTint(affect) {
-  const ranked = FEELINGS.map(feeling => [feeling, Number(affect?.[feeling])])
-    .filter(([, value]) => Number.isFinite(value))
-    .sort((a, b) => b[1] - a[1]);
-  if (!ranked.length) return null;
-  const [[top, high], second] = ranked;
-  let rgb = hexToRgb(EMOTION_COLORS[top][0]);
-  // Within a tenth of each other, both feelings show: up to half and half when they're tied.
-  if (second && high - second[1] < 0.1) {
-    const share = 0.5 * (1 - (high - second[1]) / 0.1);
-    const other = hexToRgb(EMOTION_COLORS[second[0]][0]);
+  const leans = MIND.map(key => Math.abs(Number(affect?.[key]) - RESTING_MOOD[key])).filter(Number.isFinite).sort((a, b) => b - a);
+  const [top, second] = liftedFeelings(affect);
+  if (!top) return null;
+  let rgb = hexToRgb(MOOD_COLORS[top][0]);
+  // Within a tenth of each other, both leans show: up to half and half when they're tied.
+  if (second && leans[0] - leans[1] < 0.1) {
+    const share = 0.5 * (1 - (leans[0] - leans[1]) / 0.1);
+    const other = hexToRgb(MOOD_COLORS[second][0]);
     rgb = rgb.map((channel, index) => Math.round(channel * (1 - share) + other[index] * share));
   }
-  const strength = +(0.1 + 0.14 * Math.max(0, Math.min(1, high))).toFixed(3);
+  const strength = +(0.1 + 0.28 * Math.max(0, Math.min(0.5, leans[0]))).toFixed(3);
   return { feeling: top, rgb, strength, color: `rgb(${rgb.join(' ')} / ${strength})`, solid: `rgb(${rgb.join(' ')})` };
 }
 

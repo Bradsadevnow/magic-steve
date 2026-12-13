@@ -1,4 +1,4 @@
-import { AFFECT_BASELINE, EMOTION_KEYS, feelingOf } from './affect.mjs';
+import { AFFECT_BASELINE, MIND_KEYS, feelingOf } from './affect.mjs';
 import { admitFact, estimateTokens, getDb, hasVectorSearch, listActiveFacts, memoryEvidence, memoryMoods, normalizedMemory } from './memory.mjs';
 import { EMBEDDING_VERSION, embedMemoryText } from './memory-embeddings.mjs';
 import fs from 'node:fs';
@@ -94,7 +94,9 @@ function describeMemory(row, traceQuery, recent) {
   const evidence = traceQuery.all(row.source_turn_ids || '[]');
   const usable = evidence.filter(source => !['binned', 'interrupted'].includes(source.clear_disposition));
   const sourceTraces = [...new Map(usable.filter(source => source.trace_id).map(source => [source.trace_id, source])).values()];
-  const cleanTags = sourceTraces.flatMap(source => [source.primary_reaction, source.secondary_reaction]).filter(Boolean).map(currentReactionId);
+  // Tags from before the game mind (joy, curiosity, …) name no family now: dropped, so they neither show nor count.
+  const cleanTags = sourceTraces.flatMap(source => [source.primary_reaction, source.secondary_reaction]).filter(Boolean).map(currentReactionId)
+    .filter(tag => REACTION_FAMILIES.some(family => family.id === tag.split('.')[0]));
   const keywords = sourceTraces.flatMap(source => JSON.parse(source.search_keywords || '[]'));
   const last = recent.get(row.id);
   return {
@@ -211,7 +213,7 @@ export const RECALL_TOKEN_BUDGET = 2500;
 /** A mood as its lean away from resting, one number per emotion. Null when there is no usable mood. */
 function moodLean(state) {
   if (!state || typeof state !== 'object') return null;
-  const lean = EMOTION_KEYS.map(key => Number(state[key]) - AFFECT_BASELINE[key]);
+  const lean = MIND_KEYS.map(key => Number(state[key]) - AFFECT_BASELINE[key]);
   return lean.every(Number.isFinite) ? lean : null;
 }
 const size = lean => Math.hypot(...lean);
@@ -252,7 +254,7 @@ export function feelingDelta(appraisal) {
   const primary = family(appraisal?.reaction);
   if (!primary) return null;
   const secondary = family(appraisal?.secondaryReaction);
-  const lean = EMOTION_KEYS.map(key => (primary.influence[key] || 0)
+  const lean = MIND_KEYS.map(key => (primary.influence[key] || 0)
     + RECALL_TUNING.secondaryShare * (secondary && secondary !== primary ? secondary.influence[key] || 0 : 0));
   const intensity = Number(appraisal.intensity);
   const strength = Math.max(0, Math.min(1, (Number.isFinite(intensity) ? intensity : 3) / 5));

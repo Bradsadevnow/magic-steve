@@ -1,12 +1,13 @@
 // The Mood Prism: Steve's six emotions as a holographic sticker star in the Chat sidebar.
 // Each point reaches toward one emotion; the shape morphs when a turn moves his mood, and the
 // emotion that moved most pops a little burst of glitter. It only reads the mood, never sets it.
-import { EMOTION_COLORS, FEELING_LABELS } from './feelings.js';
+import { MIND_ICONS, MOOD_COLORS, FEELING_LABELS } from './feelings.js';
 import { burstFrom, sparkleLevel } from './sparkle.js';
 
 // Around the star, clockwise from the top: the bright feelings on the right, the heavy ones on the left.
-export const PRISM_ORDER = ['joy', 'excitement', 'curiosity', 'anxiety', 'anger', 'sadness'];
-export { EMOTION_COLORS };
+// Steve's game mind on three spokes: a triangle that leans toward how he's playing.
+export const PRISM_ORDER = ['posture', 'momentum', 'confidence'];
+export { MOOD_COLORS };
 const LABELS = FEELING_LABELS;
 const INNER = 20;
 const REACH = 64;
@@ -16,7 +17,7 @@ export const calmMotion = () => sparkleLevel() === 'off'
   || globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
 
 function corner(index, radius) {
-  const angle = -Math.PI / 2 + index * (Math.PI / 3);
+  const angle = -Math.PI / 2 + index * (2 * Math.PI / PRISM_ORDER.length);
   return [Math.cos(angle) * radius, Math.sin(angle) * radius];
 }
 const radiusOf = value => INNER + REACH * Math.max(0, Math.min(1, Number(value) || 0));
@@ -59,10 +60,12 @@ export class MoodPrism {
       return `<line class="prism-spoke" x1="0" y1="0" x2="${x.toFixed(1)}" y2="${y.toFixed(1)}"/>`;
     }).join('');
     const labels = PRISM_ORDER.map((key, i) => {
-      const [x, y] = corner(i, radiusOf(1) + 15);
-      return `<text class="prism-label" x="${x.toFixed(1)}" y="${(y + 3).toFixed(1)}" fill="${EMOTION_COLORS[key][0]}">${LABELS[key]}</text>`;
+      // The top label sits above its corner; the two bottom ones tuck under theirs so they stay inside the sticker.
+      const [cx, cy] = corner(i, radiusOf(1) + (i === 0 ? 15 : 0));
+      const [x, y] = i === 0 ? [cx, cy + 3] : [cx * 0.8, cy + 24];
+      return `<text class="prism-label" x="${x.toFixed(1)}" y="${y.toFixed(1)}" fill="${MOOD_COLORS[key][0]}">${MIND_ICONS[key] || ''} ${LABELS[key]}</text>`;
     }).join('');
-    const dots = PRISM_ORDER.map(key => `<circle class="prism-dot" data-emotion="${key}" r="5" fill="${EMOTION_COLORS[key][0]}"><title>${LABELS[key]}</title></circle>`).join('');
+    const dots = PRISM_ORDER.map(key => `<circle class="prism-dot" data-emotion="${key}" r="5" fill="${MOOD_COLORS[key][0]}"><title>${LABELS[key]}</title></circle>`).join('');
     const orbit = [0, 72, 144, 216, 288].map((deg, i) => {
       const [x, y] = [Math.cos(deg * Math.PI / 180) * 96, Math.sin(deg * Math.PI / 180) * 96];
       const shape = i % 2 ? TWINKLE : HEART;
@@ -103,7 +106,7 @@ export class MoodPrism {
     if (!this.button || !affect || !PRISM_ORDER.every(key => Number.isFinite(affect[key]))) return;
     const next = Object.fromEntries(PRISM_ORDER.map(key => [key, affect[key]]));
     const label = PRISM_ORDER.map(key => `${LABELS[key]} ${next[key].toFixed(2)}`).join(', ');
-    this.button.setAttribute('aria-label', `Steve's mood: ${label}. Open his Emotional Universe.`);
+    this.button.setAttribute('aria-label', `Steve's mood: ${label}. Open his Game Mind.`);
     for (const key of PRISM_ORDER) {
       const title = this.dots[key]?.querySelector?.('title');
       if (title) title.textContent = `${LABELS[key]} ${next[key].toFixed(2)}`;
@@ -147,6 +150,6 @@ export class MoodPrism {
     dot.classList.remove('is-popping');
     void dot.getBBox?.();
     dot.classList.add('is-popping');
-    burstFrom(dot, { count: 12, speed: 110, size: 5, colors: [...EMOTION_COLORS[key], '#fff3ff', '#ffd1ee'] });
+    burstFrom(dot, { count: 12, speed: 110, size: 5, colors: [...MOOD_COLORS[key], '#fff3ff', '#ffd1ee'] });
   }
 }

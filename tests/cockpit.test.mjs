@@ -422,9 +422,9 @@ test('dreams hang in the sky as moons among their memories, with a card that ope
   try {
     const graph = new MemoryGraph({ getElementById: get, createElement: () => new Element() }, { renderDetails() {}, reload: async () => {} });
     const all = [
-      { id: 1, kind: 'fact', key: 'checkout_fees', fact: 'Fees for talking to a human.', reactions: ['anger'] },
-      { id: 2, kind: 'fact', key: 'auditor', fact: 'An auditor asked his name.', reactions: ['anger', 'anxiety'] },
-      { id: 3, kind: 'fact', key: 'tacos', fact: 'Tacos at midnight.', reactions: ['joy'] },
+      { id: 1, kind: 'fact', key: 'checkout_fees', fact: 'Fees for talking to a human.', reactions: ['slipping'] },
+      { id: 2, kind: 'fact', key: 'auditor', fact: 'An auditor asked his name.', reactions: ['slipping', 'doubting'] },
+      { id: 3, kind: 'fact', key: 'tacos', fact: 'Tacos at midnight.', reactions: ['surging'] },
     ];
     const dreams = [
       { id: 8, title: 'The Human Surcharge', summary: 'I was checking out and every word cost twelve dollars.', createdAt: '2026-12-09T14:48:56Z',
@@ -433,8 +433,8 @@ test('dreams hang in the sky as moons among their memories, with a card that ope
     ];
     graph.setLibrary({ items: all, all, recallWindow: 50, dreams });
     assert.deepEqual(graph.dreams.map(dream => [dream.id, dream.memoryIds]), [[8, [1, 2]]], 'a dream hangs only by memories still in the sky');
-    assert.equal(graph.moons.get(8).feeling, 'anger', 'its glow is the feeling most of its memories were made in');
-    assert.equal(dreamFeeling([1, 2, 3], new Map([[1, ['joy']], [2, ['anger']], [3, ['joy']]])), 'joy');
+    assert.equal(graph.moons.get(8).feeling, 'slipping', 'its glow is the feeling most of its memories were made in');
+    assert.equal(dreamFeeling([1, 2, 3], new Map([[1, ['surging']], [2, ['slipping']], [3, ['surging']]])), 'surging');
     const spot = moonTarget([1, 2], new Map([[1, { x: 0, y: 0 }], [2, { x: 100, y: 40 }]]));
     assert.equal(spot.x, 50);
     assert.ok(spot.y < -30, 'the moon floats above its memories');
@@ -600,14 +600,14 @@ test('cockpit streams previews and thinking, keeps controls consistent, and hand
   vm.runInContext(source, ctx);
   ctx.renderBrain({
     ...brain,
-    affect: { mood: 'irritated', joy: 0.1, sadness: 0.15, anger: 0.8, anxiety: 0.4, excitement: 0.62, curiosity: 0.25 },
+    affect: { mood: 'rattled', posture: 0.1, momentum: 0.2, confidence: 0.8 },
   });
-  assert.equal(el('steve-mood').textContent, 'Irritated');
+  assert.equal(el('steve-mood').textContent, 'Rattled');
   assert.equal(el('steve-affect').hidden, false);
-  assert.equal(el('steve-joy-meter').value, 0.1);
-  assert.equal(el('steve-joy-value').textContent, '0.10');
-  assert.equal(el('steve-excitement-meter').value, 0.62);
-  assert.equal(el('steve-anger-meter').value, 0.8);
+  assert.equal(el('steve-posture-meter').value, 0.1);
+  assert.equal(el('steve-posture-value').textContent, '0.10');
+  assert.equal(el('steve-momentum-meter').value, 0.2);
+  assert.equal(el('steve-confidence-meter').value, 0.8);
   el('steve-sidebar-toggle').listeners.click();
   assert.equal(el('steve-sidebar-toggle')['aria-expanded'], 'true');
   ctx.renderBrain(brain);
@@ -691,11 +691,11 @@ test('cockpit streams previews and thinking, keeps controls consistent, and hand
   assert.equal(el('live-dialogue').textContent, 'We could try something.');
   brain = {
     ...brain,
-    affect: { mood: 'warm', joy: 0.68, sadness: 0.04, anger: 0.02, anxiety: 0.05, excitement: 0.41, curiosity: 0.55 },
+    affect: { mood: 'on a roll', posture: 0.68, momentum: 0.41, confidence: 0.02 },
     stmTurns: [
       { id: 1, role: 'user', content: 'A new stream idea' },
       { id: 2, role: 'assistant', pose: 'happy', content: 'We could try a hoodie courtroom.',
-        trace_id: 'hoodie', trace_number: 42, trace_reaction: 'amused' },
+        trace_id: 'hoodie', trace_number: 42, trace_reaction: 'surging' },
     ],
     replyPlayback: { eventId: 1, cues: [{ id: 'smile', status: 'queued' }, { id: 'head_tilt', status: 'queued' }] },
     receipts: [{ kind: 'chat_turn', turnIds: [1, 2], model: 'gpt-5.6-terra' }],
@@ -703,9 +703,9 @@ test('cockpit streams previews and thinking, keeps controls consistent, and hand
   ctx.renderBrain(brain); // websocket update arriving before the final HTTP event
   assert.equal(el('chat-live').hidden, false);
   assert.equal(el('steve-affect').hidden, false);
-  assert.equal(el('steve-joy-meter').value, 0.68);
-  assert.equal(el('steve-excitement-value').textContent, '0.41');
-  assert.equal(el('steve-anger-value').textContent, '0.02');
+  assert.equal(el('steve-posture-meter').value, 0.68);
+  assert.equal(el('steve-momentum-value').textContent, '0.41');
+  assert.equal(el('steve-confidence-value').textContent, '0.02');
   emit('done', { ok: true, pose: 'happy', gateDecision: 'ACCEPT', receipt: { finishReason: 'stop' }, brain,
     reasoningSummary: 'Consider a hoodie bit.', traceId: 'hoodie' });
   controller.close(); await pending;
@@ -718,7 +718,7 @@ test('cockpit streams previews and thinking, keeps controls consistent, and hand
   const [replyHead, replyBody, replyLink] = el('chat-log').children[1].children;
   assert.equal(replyHead.children[0].textContent, 'Steve');
   assert.equal(replyBody.textContent, 'We could try a hoodie courtroom.');
-  assert.equal(replyLink.firstChild.textContent, 'Joy · 2 gestures');
+  assert.equal(replyLink.firstChild.textContent, 'Surging · 2 gestures');
   assert.equal(replyLink['aria-controls'], 'turn-drawer');
   el('thinking-effort').value = 'none'; await ctx.setThinking();
   assert.equal(brain.llm.thinkingEffort, 'none');
@@ -1072,9 +1072,8 @@ test('snapshots read as words, not folder names', () => {
 });
 
 test('sparkle reads feelings from reaction ids and starts at Cozy unless motion is reduced', () => {
-  assert.equal(feelingOf('curiosity.unexplored_consequence'), 'curiosity');
-  assert.equal(feelingOf('curious.unexplored_consequence'), 'curiosity', 'old family names land in their emotion');
-  assert.equal(feelingOf('Amused'), 'joy');
+  assert.equal(feelingOf('assured.read_them_right'), 'assured');
+  assert.equal(feelingOf('Surging'), 'surging');
   assert.equal(feelingOf(null), '');
   assert.deepEqual(SPARKLE_LEVELS, ['off', 'cozy', 'max']);
   assert.equal(sparkleLevel(), 'cozy');
@@ -1166,22 +1165,22 @@ test('the Mood Prism and Emotional Universe draw Steve\'s mood without changing 
     return elements.get(id);
   };
   const doc = { getElementById: get, createElement: () => new Element() };
-  const calm = { joy: 0.35, sadness: 0.05, anger: 0.02, anxiety: 0.08, excitement: 0.25, curiosity: 0.4 };
-  const point = (state, extra = {}) => ({ id: 1, at: '2026-12-07T20:00:00Z', sleep: false, state, delta: { joy: 0.3 }, heard: '', said: '', ...extra });
-  const hyped = { ...calm, joy: 0.8, excitement: 0.75 };
-  const angry = { ...calm, anger: 0.7 };
+  const calm = { posture: 0.5, momentum: 0.5, confidence: 0.5 };
+  const point = (state, extra = {}) => ({ id: 1, at: '2026-12-07T20:00:00Z', sleep: false, state, delta: { momentum: 0.3 }, heard: '', said: '', ...extra });
+  const hyped = { ...calm, momentum: 0.8, confidence: 0.75 };
+  const angry = { ...calm, posture: 0.75 };
 
   const prism = new MoodPrism(doc);
   assert.match(get('mood-prism').innerHTML, /prism-holo/);
   prism.update(hyped);
-  assert.match(get('mood-prism')['aria-label'], /Joy 0\.80/);
+  assert.match(get('mood-prism')['aria-label'], /Momentum 0\.80/);
 
-  assert.equal(moodName(hyped), 'hyped');
-  assert.equal(moodName(angry), 'irritated');
+  assert.equal(moodName(hyped), 'on a roll');
+  assert.equal(moodName(angry), 'all-in');
   assert.equal(moodName(calm), 'steady');
   const history = [point(calm), point(hyped, { heard: 'You did <it>!', said: 'We did it!' }), point(angry), point(calm, { sleep: true })];
-  assert.deepEqual(peaksOf(history, 'joy'), [1]);
-  assert.deepEqual(peaksOf(history, 'anger'), [2]);
+  assert.deepEqual(peaksOf(history, 'momentum'), [1]);
+  assert.deepEqual(peaksOf(history, 'posture'), [2]);
 
   const calls = [];
   const previousFetch = globalThis.fetch;
@@ -1203,14 +1202,14 @@ test('the Mood Prism and Emotional Universe draw Steve\'s mood without changing 
     get('mood-universe-spaghetti').listeners.click();
     assert.match(chart(), /spaghetti-line/);
     assert.equal(get('mood-universe-spaghetti')['aria-pressed'], 'true');
-    assert.equal((chart().match(/spaghetti-line/g) || []).length, 6);
-    const angerChip = get('mood-universe-chips').children.find(chip => chip.dataset.emotion === 'anger');
-    angerChip.listeners.click();
-    assert.equal((chart().match(/spaghetti-line/g) || []).length, 5, 'a chip hides its emotion');
+    assert.equal((chart().match(/spaghetti-line/g) || []).length, 3);
+    const postureChip = get('mood-universe-chips').children.find(chip => chip.dataset.emotion === 'posture');
+    postureChip.listeners.click();
+    assert.equal((chart().match(/spaghetti-line/g) || []).length, 2, 'a chip hides its dimension');
 
     universe.setIndex(1);
     const readout = get('mood-universe-readout').innerHTML;
-    assert.match(readout, /hyped/);
+    assert.match(readout, /on a roll/);
     assert.match(readout, /You did &lt;it&gt;!/, 'conversation text is escaped');
     assert.match(readout, /We did it!/);
   } finally {
@@ -1277,34 +1276,35 @@ test('the rickroll pops up once for a fresh prank, never for old ones or twice',
   assert.equal(player.check([{ ...roll(3, 4999), decision: 'DENY' }]), false, 'a refused rickroll plays nothing');
 });
 
-test('the NerdStats mood ribbon draws one glowing line per emotion, newest point dotted', () => {
-  const mood = (joy, number) => ({ number, affectAfter: { mood: 'warm', joy, sadness: .05, anger: .02, anxiety: .08, excitement: .25, curiosity: .4 } });
+test('the NerdStats mood ribbon draws one glowing line per dimension, newest point dotted', () => {
+  const mood = (momentum, number) => ({ number, affectAfter: { mood: 'on a roll', posture: .5, momentum, confidence: .6 } });
   const svg = moodRibbon([mood(.3, 1), mood(.6, 2), mood(.9, 3)]);
-  assert.equal(svg.match(/class="ns-mood-line"/g).length, 6);
-  assert.equal(svg.match(/class="ns-mood-dot"/g).length, 6);
-  assert.match(svg, /Turn #3 · Warm · Joy 0\.90/);
-  assert.equal(moodRibbon([mood(.5, 1)]).match(/class="ns-mood-line"/g).length, 6, 'a single turn still draws');
+  assert.equal(svg.match(/class="ns-mood-line"/g).length, 3);
+  assert.equal(svg.match(/class="ns-mood-dot"/g).length, 3);
+  assert.match(svg, /Turn #3 · On a roll · Posture 0\.50, Momentum 0\.90/);
+  assert.equal(moodRibbon([mood(.5, 1)]).match(/class="ns-mood-line"/g).length, 3, 'a single turn still draws');
 });
 
 test('a memory with no reaction tags shows the feelings its mood stamp lifted', () => {
-  assert.deepEqual(memoryFeelings({ reactions: ['curiosity.unexplored'], affect_json: '{"anger":0.9}' }), { feelings: ['curiosity.unexplored'], fromMood: false });
-  const seeded = { reactions: [], affect_json: JSON.stringify({ joy: 0.2, sadness: 0.65, anger: 0.05, anxiety: 0.2, excitement: 0.1, curiosity: 0.35 }) };
-  assert.deepEqual(memoryFeelings(seeded), { feelings: ['sadness', 'anxiety'], fromMood: true });
-  const resting = { reactions: [], affect_json: JSON.stringify({ joy: 0.35, sadness: 0.05, anger: 0.02, anxiety: 0.08, excitement: 0.25, curiosity: 0.4 }) };
+  assert.deepEqual(memoryFeelings({ reactions: ['assured.plan_worked'], affect_json: '{"posture":0.9}' }), { feelings: ['assured.plan_worked'], fromMood: false });
+  const seeded = { reactions: [], affect_json: JSON.stringify({ posture: 0.45, momentum: 0.15, confidence: 0.3 }) };
+  assert.deepEqual(memoryFeelings(seeded), { feelings: ['slipping', 'doubting'], fromMood: true });
+  const resting = { reactions: [], affect_json: JSON.stringify({ posture: 0.5, momentum: 0.5, confidence: 0.5 }) };
   assert.deepEqual(memoryFeelings(resting).feelings, [], 'a resting mood stays untagged');
   assert.deepEqual(memoryFeelings({ reactions: [], affect_json: 'not json' }).feelings, []);
 });
 
 test('cockpit charm: his mood tints the art, the token cat gets sleepy, new memories are spotted, Steve peeks into an empty chat', () => {
-  const happy = moodTint({ joy: 0.9, sadness: 0.05, curiosity: 0.2 });
-  assert.equal(happy.feeling, 'joy');
-  assert.deepEqual(happy.rgb, [0xff, 0xd1, 0x66], 'a clear feeling shows in its own colour');
-  assert.ok(happy.strength > moodTint({ joy: 0.3 }).strength, 'a stronger feeling tints more');
-  const torn = moodTint({ joy: 0.6, sadness: 0.6 });
-  assert.notDeepEqual(torn.rgb, happy.rgb, 'two feelings tied for first blend');
+  const happy = moodTint({ posture: 0.5, momentum: 0.5, confidence: 0.95 });
+  assert.equal(happy.feeling, 'assured');
+  assert.deepEqual(happy.rgb, [0xff, 0xd1, 0x66], 'a clear lean shows in its own colour');
+  assert.ok(happy.strength > moodTint({ posture: 0.5, momentum: 0.5, confidence: 0.65 }).strength, 'a stronger lean tints more');
+  const torn = moodTint({ posture: 0.5, momentum: 0.8, confidence: 0.8 });
+  assert.notDeepEqual(torn.rgb, happy.rgb, 'two leans tied for first blend');
   assert.equal(moodTint({}), null, 'no mood leaves the art alone');
+  assert.equal(moodTint({ posture: 0.5, momentum: 0.5, confidence: 0.5 }), null, 'a resting mind leaves the art alone');
   const props = {};
-  applyMoodTint({ style: { setProperty: (key, value) => { props[key] = value; } }, dataset: {} }, { sadness: 0.8, joy: 0.1 });
+  applyMoodTint({ style: { setProperty: (key, value) => { props[key] = value; } }, dataset: {} }, { posture: 0.1, momentum: 0.5, confidence: 0.5 });
   assert.match(props['--mood-tint'], /^rgb\(114 181 255 \/ /);
 
   assert.equal(pressureCatState(20, false), 'awake');

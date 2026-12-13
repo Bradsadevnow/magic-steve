@@ -5,7 +5,7 @@ cd /d "%~dp0"
 rem Starts Magic Steve's server, or restarts it if it's already running.
 rem Exit codes from the PowerShell step: 0 = fresh start, 10 = restarted, 1 = failed.
 rem Only a fresh start opens the cockpit; an open tab reconnects on its own after a restart.
-rem He runs on port 3740, beside the main Steve on 3740, and thinks with the model loaded in
+rem He runs on port 3740, beside the main Steve on 3737, and thinks with the model loaded in
 rem Unsloth Studio (STEVE_BRAIN=local). Set STEVE_JOBS_BRAIN=openai to give his background jobs to GPT.
 rem The OpenAI key for pictures and web search comes from the main repo's .env.local, then this
 rem folder's own .env.local if there is one.

@@ -1,22 +1,21 @@
 import { getLatestAffectState, recordAffectEvent } from './memory.mjs';
 
-export const EMOTION_KEYS = Object.freeze([
-  'joy',
-  'sadness',
-  'anger',
-  'anxiety',
-  'excitement',
-  'curiosity',
+// Steve's game mind (Magic Steve, Brad 2026-12-12): three dimensions in place of the six emotions,
+// one state system for a Magic player. Each runs 0–1 and rests at 0.5, the middle of its two ends.
+export const MIND_KEYS = Object.freeze([
+  'posture',     // 0 careful … 1 aggressive
+  'momentum',    // 0 losing ground … 1 on a roll
+  'confidence',  // 0 doubtful … 1 sure
 ]);
 
-export const AFFECT_BASELINE = Object.freeze({
-  joy: 0.35,
-  sadness: 0.05,
-  anger: 0.02,
-  anxiety: 0.08,
-  excitement: 0.25,
-  curiosity: 0.40,
+// The words for each end, for feelings on memories, dreams and recall.
+export const MIND_POLES = Object.freeze({
+  posture: ['careful', 'aggressive'],
+  momentum: ['losing ground', 'on a roll'],
+  confidence: ['doubtful', 'sure'],
 });
+
+export const AFFECT_BASELINE = Object.freeze({ posture: 0.5, momentum: 0.5, confidence: 0.5 });
 const BASELINE = AFFECT_BASELINE;
 
 let affectState = { ...BASELINE };
@@ -36,12 +35,12 @@ function round2(v) {
 }
 
 function zeroDelta() {
-  return Object.fromEntries(EMOTION_KEYS.map(key => [key, 0]));
+  return Object.fromEntries(MIND_KEYS.map(key => [key, 0]));
 }
 
 export function normalizeAffectState(raw) {
   const next = {};
-  for (const key of EMOTION_KEYS) {
+  for (const key of MIND_KEYS) {
     next[key] = round2(clamp(finiteNum(raw?.[key], BASELINE[key]), 0, 1));
   }
   return next;
@@ -63,7 +62,7 @@ export function applyAffectShift(rawDelta = {}, cause = 'interaction_modulation'
   const nextState = {};
   let anyShift = false;
 
-  for (const key of EMOTION_KEYS) {
+  for (const key of MIND_KEYS) {
     const cur = finiteNum(affectState[key], BASELINE[key]);
     const decayed = cur + (BASELINE[key] - cur) * decayRate;
     const d = round2(clamp(finiteNum(rawDelta?.[key], 0), -0.35, 0.35));
@@ -97,26 +96,30 @@ export function resetAffectOnSleep(lineage = {}) {
   return getAffectState();
 }
 
-export function getAffectMoodLabel() {
-  if (affectState.anger >= 0.55) return 'irritated';
-  if (affectState.anxiety >= 0.55) return 'anxious';
-  if (affectState.sadness >= 0.55) return 'down';
-  if (affectState.joy >= 0.55 && affectState.excitement >= 0.55) return 'hyped';
-  if (affectState.curiosity >= 0.65 && affectState.joy >= 0.4) return 'intrigued';
-  if (affectState.joy >= 0.5) return 'warm';
+export function moodLabelOf(s) {
+  if (s.momentum >= 0.65 && s.confidence >= 0.6) return 'on a roll';
+  if (s.momentum <= 0.35 && s.confidence <= 0.4) return 'rattled';
+  if (s.posture >= 0.68) return 'all-in';
+  if (s.momentum <= 0.35) return 'on the back foot';
+  if (s.confidence >= 0.65) return 'locked in';
+  if (s.posture <= 0.32) return 'cautious';
   return 'steady';
 }
 
-// How alike two moods feel, 1 = the same, 0 = far apart. Straight-line distance across the six
-// emotions, so calm vs hyped or angry vs sad land far apart. (Comparing raw values by angle
+export function getAffectMoodLabel() {
+  return moodLabelOf(affectState);
+}
+
+// How alike two moods feel, 1 = the same, 0 = far apart. Straight-line distance across the
+// three dimensions, so on-a-roll vs rattled land far apart. (Comparing raw values by angle
 // called calm and hyped 91% alike, because the resting mood is above zero everywhere.)
-// MOOD_FAR is how far apart counts as no resemblance: one emotion swinging ~0.8.
+// MOOD_FAR is how far apart counts as no resemblance: about 0.8 of swing across the three dimensions.
 const MOOD_FAR = 0.8;
-export function emotionSimilarity(a, b) {
+export function moodSimilarity(a, b) {
   if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return 0;
   let sumSq = 0;
   let hasAny = false;
-  for (const key of EMOTION_KEYS) {
+  for (const key of MIND_KEYS) {
     if (a[key] === undefined || b[key] === undefined) continue;
     const diff = clamp(finiteNum(a[key], 0), 0, 1) - clamp(finiteNum(b[key], 0), 0, 1);
     sumSq += diff * diff;
@@ -126,11 +129,20 @@ export function emotionSimilarity(a, b) {
   return round2(clamp(1 - Math.sqrt(sumSq) / MOOD_FAR, 0, 1));
 }
 
-// What Steve felt in a mood: up to two emotions clearly above his resting level, strongest first.
-// Null for a resting mood or no mood at all.
+// What Steve felt in a mood: up to two dimensions clearly away from rest, strongest first, in the
+// words for the end they lean to ("losing ground, doubtful"). Null for a resting mood or no mood.
 export function feelingOf(state) {
   if (!state || typeof state !== 'object') return null;
-  const lifted = EMOTION_KEYS.map(key => [key, Number(state[key]) - AFFECT_BASELINE[key]])
-    .filter(([, rise]) => Number.isFinite(rise) && rise >= 0.1).sort((a, b) => b[1] - a[1]).slice(0, 2);
-  return lifted.length ? lifted.map(([key]) => key).join(', ') : null;
+  const leaning = MIND_KEYS.map(key => [key, Number(state[key]) - AFFECT_BASELINE[key]])
+    .filter(([, lean]) => Number.isFinite(lean) && Math.abs(lean) >= 0.1).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])).slice(0, 2);
+  return leaning.length ? leaning.map(([key, lean]) => MIND_POLES[key][lean > 0 ? 1 : 0]).join(', ') : null;
+}
+
+// The reaction family a mood leans toward most, for a turn whose appraisal gave none. Null at rest.
+const LEAN_FAMILY = { posture: ['bracing', 'pressing'], momentum: ['slipping', 'surging'], confidence: ['doubting', 'assured'] };
+export function leaningFamilyOf(state) {
+  if (!state || typeof state !== 'object') return null;
+  const [top] = MIND_KEYS.map(key => [key, Number(state[key]) - AFFECT_BASELINE[key]])
+    .filter(([, lean]) => Number.isFinite(lean) && Math.abs(lean) >= 0.1).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]));
+  return top ? LEAN_FAMILY[top[0]][top[1] > 0 ? 1 : 0] : null;
 }

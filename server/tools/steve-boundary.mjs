@@ -50,12 +50,12 @@ export const WHIMSY_GENRES = [
 // When Steve names the conversation, the bed picks a style from the group of the feeling he named it in.
 // 'creature' (makes up its own rules) is left out on purpose.
 export const WHIMSY_GENRES_BY_FEELING = Object.freeze({
-  joy: ['bossa_nova_salon', 'swing_ballroom', 'parlor_ragtime', 'vaudeville_waltz'],
-  excitement: ['gospel_shout', 'sea_shanty', 'klezmer_freygish', 'raw_chaos'],
-  curiosity: ['gamelan_pelog', 'silent_film_lydian', 'victorian_tonnetz', 'renaissance_counterpoint'],
-  anger: ['tango_habanera', 'andalusian_flamenco', 'blues_twelve_bar'],
-  anxiety: ['gothic_horror', 'smoky_jazz', 'baroque_chorale'],
-  sadness: ['modal_drone', 'sacred_harp', 'doowop_ballad', 'neo_soul'],
+  surging: ['bossa_nova_salon', 'swing_ballroom', 'parlor_ragtime', 'vaudeville_waltz'],
+  pressing: ['gospel_shout', 'sea_shanty', 'klezmer_freygish', 'raw_chaos'],
+  assured: ['gamelan_pelog', 'silent_film_lydian', 'victorian_tonnetz', 'renaissance_counterpoint'],
+  doubting: ['tango_habanera', 'andalusian_flamenco', 'blues_twelve_bar'],
+  bracing: ['gothic_horror', 'smoky_jazz', 'baroque_chorale'],
+  slipping: ['modal_drone', 'sacred_harp', 'doowop_ballad', 'neo_soul'],
 });
 
 export const SPEC = {

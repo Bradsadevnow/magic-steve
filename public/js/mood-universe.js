@@ -1,26 +1,22 @@
-// Steve's Emotional Universe: his mood over the conversation, drawn as a glowing river of six
-// stacked emotions (a streamgraph), with Rainbow Spaghetti — one neon line per emotion — tucked
+// Steve's Game Mind: posture, momentum and confidence over his games, drawn as a glowing river of
+// three stacked streams (a streamgraph), with Rainbow Spaghetti — one neon line per dimension — tucked
 // behind a toggle. Sparkle stars and hearts mark the peaks, moon markers show where he slept, and
 // the scrubber shows what was said at any point. Read-only: it fetches /api/affect/history.
-import { EMOTION_COLORS, HEART, TWINKLE, calmMotion, spotPattern } from './mood-prism.js';
+import { MOOD_COLORS, HEART, TWINKLE, calmMotion, spotPattern } from './mood-prism.js';
+import { moodLabel } from './feelings.js';
 
-// Bottom to top in the river: heavy feelings underneath, bright ones riding on top.
-export const RIVER_ORDER = ['sadness', 'anger', 'anxiety', 'curiosity', 'excitement', 'joy'];
-const NAMES = { joy: 'Joy', sadness: 'Sadness', anger: 'Anger', anxiety: 'Anxiety', excitement: 'Excitement', curiosity: 'Curiosity' };
+// Bottom to top in the river: confidence underneath, momentum, then posture riding on top.
+export const RIVER_ORDER = ['confidence', 'momentum', 'posture'];
+const NAMES = { posture: 'Posture', momentum: 'Momentum', confidence: 'Confidence' };
 const W = 920;
 const H = 340;
 const PAD = { left: 34, right: 26, top: 26, bottom: 30 };
-const PEAK = 0.5;
+// A crest worth marking: clearly above the resting middle (0.5).
+const PEAK = 0.62;
 
 /** The same mood names the server gives (server/affect.mjs getAffectMoodLabel). */
 export function moodName(s) {
-  if (s.anger >= 0.55) return 'irritated';
-  if (s.anxiety >= 0.55) return 'anxious';
-  if (s.sadness >= 0.55) return 'down';
-  if (s.joy >= 0.55 && s.excitement >= 0.55) return 'hyped';
-  if (s.curiosity >= 0.65 && s.joy >= 0.4) return 'intrigued';
-  if (s.joy >= 0.5) return 'warm';
-  return 'steady';
+  return moodLabel(s);
 }
 
 /** Indexes where an emotion crests: at least PEAK and no lower than either neighbour. */
@@ -129,7 +125,7 @@ export class MoodUniverse {
       chip.type = 'button';
       chip.className = 'mood-chip';
       chip.dataset.emotion = key;
-      chip.style.setProperty('--chip', EMOTION_COLORS[key][0]);
+      chip.style.setProperty('--chip', MOOD_COLORS[key][0]);
       chip.setAttribute('aria-pressed', String(!this.hidden.has(key)));
       chip.textContent = NAMES[key];
       chip.addEventListener('click', () => this.toggleEmotion(key));
@@ -174,8 +170,8 @@ export class MoodUniverse {
     const shown = RIVER_ORDER.filter(key => !this.hidden.has(key));
     const body = !n ? '' : this.view === 'river' ? this.river(shown) : this.spaghetti(shown);
     const gradients = RIVER_ORDER.map(key => `<linearGradient id="band-${key}" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="${EMOTION_COLORS[key][0]}" stop-opacity=".95"/>
-      <stop offset="1" stop-color="${EMOTION_COLORS[key][1]}" stop-opacity=".7"/></linearGradient>`).join('');
+      <stop offset="0" stop-color="${MOOD_COLORS[key][0]}" stop-opacity=".95"/>
+      <stop offset="1" stop-color="${MOOD_COLORS[key][1]}" stop-opacity=".7"/></linearGradient>`).join('');
     const sleeps = this.points.map((p, i) => p.sleep ? `<g class="universe-sleep"><line x1="${this.x(i).toFixed(1)}" x2="${this.x(i).toFixed(1)}" y1="${PAD.top}" y2="${H - PAD.bottom}"/>
       <text x="${this.x(i).toFixed(1)}" y="${PAD.top - 8}">☾ slept</text></g>` : '').join('');
     this.chart.innerHTML = `<svg class="universe-svg" viewBox="0 0 ${W} ${H}" role="img"
@@ -225,7 +221,7 @@ export class MoodUniverse {
     const marks = [];
     for (const key of shown) {
       const pts = this.points.map((p, i) => [this.x(i), y(p.state[key])]);
-      const color = EMOTION_COLORS[key][0];
+      const color = MOOD_COLORS[key][0];
       lines.push(`<path class="spaghetti-glow" d="${smooth(pts)}" stroke="${color}"/>
         <path class="spaghetti-line" d="${smooth(pts)}" stroke="${color}"/>
         ${pts.map(([px, py]) => `<circle class="spaghetti-dot" cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="3.4" fill="${color}"/>`).join('')}`);
@@ -234,13 +230,13 @@ export class MoodUniverse {
     return `${grid}<g filter="url(#universe-glow)">${lines.join('')}</g>${marks.join('')}`;
   }
 
-  /** A sparkle star at a peak, or a heart when the peak is joy. Bigger feelings, bigger marks. */
+  /** A sparkle star at a peak, or a heart when the peak is momentum. Bigger feelings, bigger marks. */
   mark(key, x, y, value) {
     const size = (1.7 + value * 1.4).toFixed(2);
-    const shape = key === 'joy' ? HEART : TWINKLE;
+    const shape = key === 'momentum' ? HEART : TWINKLE;
     const delay = ((x * 7) % 2400).toFixed(0);
     return `<g class="universe-peak" transform="translate(${x.toFixed(1)} ${y.toFixed(1)}) scale(${size})" style="animation-delay:-${delay}ms">
-      <path d="${shape}" fill="#fff" stroke="${EMOTION_COLORS[key][0]}" stroke-width="1.4"/><title>${NAMES[key]} peak ${value.toFixed(2)}</title></g>`;
+      <path d="${shape}" fill="#fff" stroke="${MOOD_COLORS[key][0]}" stroke-width="1.4"/><title>${NAMES[key]} peak ${value.toFixed(2)}</title></g>`;
   }
 
   renderReadout() {
@@ -252,7 +248,7 @@ export class MoodUniverse {
     const pills = [...RIVER_ORDER].reverse().map(key => {
       const change = point.delta[key];
       const arrow = change > 0.004 ? '▲' : change < -0.004 ? '▼' : '';
-      return `<span class="mood-pill" style="--chip:${EMOTION_COLORS[key][0]}">${NAMES[key]} <b>${point.state[key].toFixed(2)}</b>${arrow ? ` <i>${arrow}</i>` : ''}</span>`;
+      return `<span class="mood-pill" style="--chip:${MOOD_COLORS[key][0]}">${NAMES[key]} <b>${point.state[key].toFixed(2)}</b>${arrow ? ` <i>${arrow}</i>` : ''}</span>`;
     }).join('');
     const words = point.sleep ? '<p class="universe-words">☾ He slept here, and his mood settled back to resting.</p>'
       : `${point.heard ? `<p class="universe-words"><span>Brad</span>${escapeHtml(point.heard)}</p>` : ''}

@@ -33,8 +33,9 @@ async function setup(t, tuning = null) {
   return { memory, recall, rest: { ...affect.AFFECT_BASELINE } };
 }
 
-const sad = { joy: 0.05, sadness: 0.85, anger: 0.05, anxiety: 0.2, excitement: 0.05, curiosity: 0.2 };
-const joyful = { joy: 0.9, sadness: 0.0, anger: 0.0, anxiety: 0.0, excitement: 0.7, curiosity: 0.4 };
+// Game-mind moods: getting crushed, and on a heater.
+const sad = { posture: 0.3, momentum: 0.08, confidence: 0.2 };
+const joyful = { posture: 0.8, momentum: 0.92, confidence: 0.75 };
 
 test('relevance adds up label, fact and saved search-phrase points per word, folding plurals', async (t) => {
   const { memory, recall, rest } = await setup(t);
@@ -55,13 +56,13 @@ test('how the message moves him leans recall, even when his mood is at rest', as
   const { memory, recall, rest } = await setup(t);
   const sadOne = memory.admitFact({ key: 'family_loss', fact: 'Family dinners felt quiet after the loss.', affect: sad });
   const happyOne = memory.admitFact({ key: 'family_party', fact: 'Family dinners got loud and silly at the party.', affect: joyful });
-  const missing = recall.searchMemories('family dinners', { reaction: 'sadness', intensity: 5 }, null, rest);
+  const missing = recall.searchMemories('family dinners', { reaction: 'slipping', intensity: 5 }, null, rest);
   assert.equal(missing.details[0].id, sadOne.id);
-  assert.deepEqual(missing.delta, { feeling: 'sadness', strength: 1 });
+  assert.deepEqual(missing.delta, { feeling: 'slipping', strength: 1 });
   assert.ok(missing.details[0].breakdown.feeling > 1.4, 'a strong sad reaction lifts a sad memory');
-  const proud = recall.searchMemories('family dinners', { reaction: 'joy', secondaryReaction: 'excitement', intensity: 4 }, null, rest);
+  const proud = recall.searchMemories('family dinners', { reaction: 'surging', secondaryReaction: 'pressing', intensity: 4 }, null, rest);
   assert.equal(proud.details[0].id, happyOne.id);
-  assert.equal(proud.delta.feeling, 'joy, excitement');
+  assert.equal(proud.delta.feeling, 'surging, pressing');
   const plain = recall.searchMemories('family dinners', {}, null, rest);
   assert.equal(plain.delta, undefined, 'no appraisal, no feeling');
   assert.ok(plain.details.every(item => item.breakdown.feeling === 1));
@@ -71,7 +72,7 @@ test('feelings never make an unrelated memory eligible, and mood with feeling is
   const { memory, recall } = await setup(t);
   const unrelated = memory.admitFact({ key: 'rainy_funeral', fact: 'The funeral was rainy and grey.', affect: sad });
   const onTopic = memory.admitFact({ key: 'guitar_hero', fact: 'Guitar Hero got harder after the surgery.', affect: sad });
-  const found = recall.searchMemories('guitar hero tonight', { reaction: 'sadness', intensity: 5 }, null, sad);
+  const found = recall.searchMemories('guitar hero tonight', { reaction: 'slipping', intensity: 5 }, null, sad);
   assert.deepEqual(found.details.map(item => item.id), [onTopic.id]);
   assert.ok(!found.details.some(item => item.id === unrelated.id) && !found.skipped.some(item => item.id === unrelated.id));
   const parts = found.details[0].breakdown;
@@ -85,7 +86,7 @@ test('the record lists memories the modifiers pushed out of the top slots', asyn
   // (A strong topic match holds its place against feelings: this one wins on words, but only narrowly.)
   const best = memory.admitFact({ key: 'audio_check', fact: 'Stream audio check went fine.', affect: joyful });
   for (let i = 0; i < 8; i++) memory.admitFact({ key: `stream_note_${i}`, fact: `Stream ${i} ended badly.`, affect: sad });
-  const found = recall.searchMemories('stream audio setup', { reaction: 'sadness', intensity: 5 }, null, sad);
+  const found = recall.searchMemories('stream audio setup', { reaction: 'slipping', intensity: 5 }, null, sad);
   assert.equal(found.details.length, 8);
   assert.ok(!found.details.some(item => item.id === best.id));
   const pushed = found.displaced.find(item => item.id === best.id);

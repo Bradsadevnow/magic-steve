@@ -4,12 +4,9 @@ import { MoodPrism } from './mood-prism.js';
 import { MoodUniverse } from './mood-universe.js';
 
 export const AFFECT_STATS = {
-  joy: { label: 'Joy', help: 'How happy and warm Steve feels (0 to 1). Opens his posture, adds playful sway, and brightens Whimsy music.' },
-  sadness: { label: 'Sadness', help: 'How down or reflective Steve feels (0 to 1). Lowers his gaze, softens idle motion, and quiets Whimsy dynamics.' },
-  anger: { label: 'Anger', help: 'How frustrated or pushed Steve feels (0 to 1). Braces his shoulders, sharpens his brow, and adds edge to Whimsy harmony.' },
-  anxiety: { label: 'Anxiety', help: 'How tense or uncertain Steve feels (0 to 1). Adds restless micro-fidgets and harmonic tension to Whimsy.' },
-  excitement: { label: 'Excitement', help: 'How hyped and eager Steve feels (0 to 1). Leans him forward, livens idle bounce, and nudges Whimsy tempo up.' },
-  curiosity: { label: 'Curiosity', help: 'How intrigued Steve feels (0 to 1). Tilts his head attentively and invites melodic exploration in Whimsy.' },
+  posture: { label: 'Posture', help: 'How Steve wants to play right now (0 careful … 1 aggressive). Rests at 0.5.' },
+  momentum: { label: 'Momentum', help: 'How he thinks his games are going (0 losing ground … 1 on a roll). Wins lift it, blowouts drop it.' },
+  confidence: { label: 'Confidence', help: 'How sure he is of his own plan (0 doubtful … 1 sure). Misplays and plans that fall apart knock it.' },
 };
 
 function attachAffectHelp(document) {

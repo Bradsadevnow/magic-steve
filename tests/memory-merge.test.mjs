@@ -17,7 +17,8 @@ function makeTempWorkspace() {
   return root;
 }
 
-const mood = (joy, sadness, curiosity = 0.4) => ({ joy, sadness, anger: 0.02, anxiety: 0.08, excitement: 0.25, curiosity });
+// A game-mind stamp from how up and how down it was: up lifts momentum, down drops it (posture and confidence rest).
+const mood = (up, down, confidence = 0.5) => ({ posture: 0.5, momentum: Math.round((0.5 + (up - down) / 2) * 100) / 100, confidence });
 
 test('the link finder suggests merges; approving one keeps every mood, link and tag in one memory', async (t) => {
   const root = makeTempWorkspace();
@@ -35,7 +36,7 @@ test('the link finder suggests merges; approving one keeps every mood, link and 
   });
 
   const happy = mood(0.8, 0.05);
-  const wistful = mood(0.4, 0.6);
+  const wistful = mood(0.3, 0.7);
   const add = (key, fact, affect, extra = {}) => memory.admitFact({ key, fact, affect, sourceScope: 'seed', provenance: 'seeded', ...extra }).id;
   const buddy = add('guitar_hero_buddy', 'The user played Guitar Hero on Expert with a Navy friend.', happy);
   const antics = add('guitar_hero_antics', 'The user did rock-star stage antics while playing Guitar Hero.', happy);
@@ -88,7 +89,7 @@ test('the link finder suggests merges; approving one keeps every mood, link and 
   assert.equal(merged.provenance, 'seeded');
   const stamps = memory.memoryMoods(merged);
   assert.equal(stamps.length, 2, 'both distinct mood stamps are kept');
-  assert.deepEqual(stamps.map(stamp => stamp.sadness).sort(), [happy.sadness, wistful.sadness].sort());
+  assert.deepEqual(stamps.map(stamp => stamp.momentum).sort(), [happy.momentum, wistful.momentum].sort());
   for (const id of [buddy, antics, lost]) {
     const old = memory.getDb().prepare('SELECT status, superseded_by FROM ltm_facts WHERE id = ?').get(id);
     if (id === merged.id) continue;
@@ -106,7 +107,7 @@ test('the link finder suggests merges; approving one keeps every mood, link and 
   const sadNow = recall.moodTint(mood(0.2, 0.75)).lean;
   assert.ok(recall.bestMoodMatch(sadNow, card) > recall.moodMatch(sadNow, card.affect) - 1e-9);
   assert.ok(recall.bestMoodMatch(sadNow, card) > 0.5, 'a sad mood finds the wistful stamp');
-  assert.deepEqual(new Set(memoryFeelings(card).feelings), new Set(['joy', 'sadness']), 'the map shows feelings from every stamp');
+  assert.deepEqual(new Set(memoryFeelings(card).feelings), new Set(['surging', 'slipping']), 'the map shows feelings from every stamp');
 
   assert.throws(() => memory.mergeMemories([metal, self], 'x'), /about Steve/);
   assert.throws(() => memory.mergeMemories([metal], 'x'), /two to four/);
@@ -115,12 +116,12 @@ test('the link finder suggests merges; approving one keeps every mood, link and 
 
 test('a merged chat memory keeps every reaction tag and adds the feelings of the other stamps', () => {
   const card = {
-    reactions: ['curiosity.unexplored', 'joy'],
+    reactions: ['assured.read_them_right', 'surging'],
     affect_json: JSON.stringify(mood(0.75, 0.05)),
     moods_json: JSON.stringify([mood(0.3, 0.6)]),
   };
-  assert.deepEqual(memoryFeelings(card), { feelings: ['curiosity.unexplored', 'joy', 'sadness'], fromMood: false });
-  assert.deepEqual(memoryFeelings({ reactions: ['anger'], affect_json: JSON.stringify(mood(0.8, 0.05)) }).feelings, ['anger'],
+  assert.deepEqual(memoryFeelings(card), { feelings: ['assured.read_them_right', 'surging', 'slipping'], fromMood: false });
+  assert.deepEqual(memoryFeelings({ reactions: ['doubting'], affect_json: JSON.stringify(mood(0.8, 0.05)) }).feelings, ['doubting'],
     'an unmerged chat memory still shows only its reactions');
 });
 

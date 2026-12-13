@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
-const scene = n => ({ image: `Carol guarding a pudding ledger, scene ${n}.`, lines: `Scene ${n}. It got weird.`, reaction: 'joy', intensity: 3, cues: [] });
+const scene = n => ({ image: `Carol guarding a pudding ledger, scene ${n}.`, lines: `Scene ${n}. It got weird.`, reaction: 'surging', intensity: 3, cues: [] });
 
 async function setup(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'steve-daydream-test-'));

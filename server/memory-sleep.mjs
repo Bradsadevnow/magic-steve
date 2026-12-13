@@ -14,7 +14,7 @@
 //   be brought back;
 // - the night applies in one transaction, each change in its own savepoint, and every change leaves a receipt in
 //   memory_sleep_changes. The snapshot taken before bedtime is for recovery, not for enforcement.
-import { emotionSimilarity, feelingOf } from './affect.mjs';
+import { moodSimilarity, feelingOf } from './affect.mjs';
 import { callChat, extractJsonProposal } from './llm.mjs';
 import { admitFact, getDb, memoryMoods, mergeMemoryRows } from './memory.mjs';
 import { LINK_RELATIONS, resolvedLinks } from './memory-links.mjs';
@@ -28,7 +28,7 @@ export const SLEEP_LIMITS = { merges: 20, rewords: 15, retires: Infinity, links:
 // How many times the memories the model skipped are asked about again, before the night goes on without them.
 const COVERAGE_ROUNDS = 3;
 /**
- * Memories saved with moods less alike than this (emotionSimilarity) are different experiences, not one memory.
+ * Memories saved with moods less alike than this (moodSimilarity) are different experiences, not one memory.
  * Calibrated on Steve's Guitar Hero memories: the fun ones sit at 0.4 to 0.75 of each other, the one about losing
  * the ability after surgery at 0 to 0.16.
  */
@@ -210,7 +210,7 @@ export function checkSleepPlan(raw, library, { limits = SLEEP_LIMITS, moodFloor 
     for (const a of ids) {
       for (const b of ids) {
         const [ma, mb] = [byId.get(a).mood, byId.get(b).mood];
-        const alike = a < b && ma && mb ? emotionSimilarity(ma, mb) : 1;
+        const alike = a < b && ma && mb ? moodSimilarity(ma, mb) : 1;
         if (alike < moodFloor) {
           return refuse('merge', entry, `#${a} and #${b} were felt too differently to be one memory (${Math.round(alike * 100)}% alike): link them instead.`);
         }

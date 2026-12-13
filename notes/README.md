@@ -2,7 +2,7 @@
 
 Keep project decisions and measurements here so another session can pick up the work. These files are human project notes, not Steve's model memory.
 
-For the current checkout, start with the [handoff](../docs/HANDOFF.md) and [documentation map](../docs/README.md). The dated notes below record what was known at the time.
+This checkout is the Magic Steve fork, so most notes here describe main Steve before the fork (the stage, voice and gestures were removed). For the current checkout, start with the [handoff](../docs/HANDOFF.md), [the Magic table](../docs/MAGIC.md) and [documentation map](../docs/README.md). The dated notes below record what was known at the time.
 
 - [README outline](readme-outline.md) — draft structure for the repository README.
 - [Feature inventory](../FEATURES.md) — current cockpit, stage, activity, memory, and model behavior.
