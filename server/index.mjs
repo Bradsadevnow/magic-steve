@@ -38,8 +38,11 @@ import { dealDaydream, getDaydream, playDaydream, redrawDaydreamHand } from './d
 import { deleteShow, getShowConsole, queueShowForDream, scenePicturePath, startPainting, startShow } from './dream-show.mjs';
 import { deleteSnapshot, listSnapshots, restoreSnapshot, takeSnapshot } from './memory-snapshots.mjs';
 import { deleteMemoryExchange, extractMemoryExchange, getMemoryExchange, listMemoryExchanges } from './memory-extraction.mjs';
-import { debriefGame } from './magic/debrief.mjs';
+import { debriefGame, talkAtTable } from './magic/debrief.mjs';
 import { gamesDir } from './magic/record.mjs';
+import { createMagicRuntime } from './magic/runtime.mjs';
+import { cardArt } from './magic/card-art.mjs';
+import { callUnslothChat, resolveActiveModel } from './llm.mjs';
 import { getConversationPrompt, getLastPrompt, runGovernedTurn } from './turn.mjs';
 import { getConversationActivity, getCurrentActivity, changeActivity, listActivities, listStarterDraws } from './activities.mjs';
 import { getPremiseDeckConfig, savePremiseDeckConfig } from './premise-deck.mjs';
@@ -156,6 +159,36 @@ onRunDream(dreamId => queueShowForDream(dreamId));
 // Each step of a run reaches the cockpit as it happens, so bedtime plays out live.
 onRunStep(() => broadcastBrain());
 let chatsInProgress = 0;
+
+/** Files a finished game: its postgame runs as a real turn and the conversation is saved for review.
+ * Only this server writes Steve's database. Bedtime and one-reply-at-a-time apply as in chat. */
+async function fileMagicGame(id) {
+  if (chatsInProgress) throw Object.assign(new Error('Wait for Steve to finish his current reply.'), { status: 409 });
+  const sleepy = bedtimeBlockReason();
+  if (sleepy) throw Object.assign(new Error(sleepy), { status: 423, bedtime: true });
+  chatsInProgress++;
+  try {
+    const filed = await debriefGame(path.join(gamesDir(), id), { runTurn: runGovernedTurn, onBrainUpdate: broadcastBrain });
+    if (!filed.alreadyFiled) broadcastBrain();
+    return { ok: true, ...filed };
+  } finally {
+    chatsInProgress--;
+  }
+}
+
+// The Magic table's runtime: one live game, its controls and its records (server/magic/runtime.mjs).
+const magic = createMagicRuntime({
+  onUpdate: table => broadcast({ type: 'magic_update', table }),
+  fileGame: id => fileMagicGame(id),
+  resolveModel: () => resolveActiveModel(),
+  callModel: ({ messages, temperature, maxTokens }) => callUnslothChat({ messages, temperature, maxTokens, enableThinking: false, timeoutMs: 120000 }),
+  log: m => console.log(`[magic] ${m}`),
+  talk: async ({ id, game, message, table }) => {
+    const sleepy = bedtimeBlockReason();
+    if (sleepy) throw new Error(sleepy);
+    return talkAtTable({ id, game, message, table, runTurn: runGovernedTurn, onBrainUpdate: broadcastBrain });
+  },
+});
 let feedbackTarget = null;
 
 function broadcastBehavior(id, quickRating = null) {
@@ -463,18 +496,54 @@ const server = http.createServer(async (req, res) => {
   if (magicFile) {
     if (!isLocalRequest(req) || req.headers.origin) return sendJson(res, 403, { ok: false, error: 'Games are filed locally.' });
     if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'Method unavailable.' });
-    if (chatsInProgress) return sendJson(res, 409, { ok: false, error: 'Wait for Steve to finish his current reply.' });
-    const sleepy = bedtimeBlockReason();
-    if (sleepy) return sendJson(res, 423, { ok: false, bedtime: true, error: sleepy });
-    chatsInProgress++;
     try {
-      const filed = await debriefGame(path.join(gamesDir(), magicFile[1]), { runTurn: runGovernedTurn, onBrainUpdate: broadcastBrain });
-      if (!filed.alreadyFiled) broadcastBrain();
-      return sendJson(res, 200, { ok: true, ...filed });
+      return sendJson(res, 200, await fileMagicGame(magicFile[1]));
+    } catch (error) {
+      return sendJson(res, error.status || 400, { ok: false, ...(error.bedtime ? { bedtime: true } : {}), error: error.message });
+    }
+  }
+  if (req.method === 'GET' && pathname === '/api/magic/art') {
+    if (!isLocalRequest(req)) return sendJson(res, 403, { ok: false, error: 'Local only.' });
+    const file = await cardArt(reqUrl.searchParams.get('name'));
+    if (!file) return sendJson(res, 404, { ok: false, error: 'No art for that card.' });
+    res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'max-age=604800' });
+    return res.end(fsSync.readFileSync(file));
+  }
+  // The table itself: state and controls, local only (the cockpit, or play.mjs on this machine).
+  const magicApi = pathname.match(/^\/api\/magic\/(state|choices|plans|history|observation|games|pause|resume|step|stop|review|decision|chat)$/u);
+  if (magicApi) {
+    if (!isLocalRequest(req) || (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`)) {
+      return sendJson(res, 403, { ok: false, error: 'The table is local only.' });
+    }
+    const what = magicApi[1];
+    try {
+      if (req.method === 'GET') {
+        const table = magic.snapshot();
+        if (what === 'state') return sendJson(res, 200, { ok: true, ...table });
+        if (what === 'choices') return sendJson(res, 200, { ok: true, pending: table.pending });
+        if (what === 'plans') return sendJson(res, 200, { ok: true, ledger: table.ledger, plans: magic.history()?.plans ?? [] });
+        if (what === 'observation') return sendJson(res, 200, { ok: true, observation: magic.observation() });
+        if (what === 'history') {
+          const id = reqUrl.searchParams.get('id');
+          if (id && !/^[0-9_-]+_[a-z]+$/u.test(id)) return sendJson(res, 400, { ok: false, error: 'That is not a game id.' });
+          const history = magic.history(id || null);
+          return history ? sendJson(res, 200, { ok: true, ...history }) : sendJson(res, 404, { ok: false, error: 'No such game.' });
+        }
+        return sendJson(res, 405, { ok: false, error: 'Method unavailable.' });
+      }
+      if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'Method unavailable.' });
+      const body = await readJsonBody(req, 64 * 1024);
+      if (what === 'games') return sendJson(res, 202, { ok: true, ...(await magic.start(body)) });
+      if (what === 'pause') return sendJson(res, 200, { ok: true, ...magic.pause() });
+      if (what === 'resume') return sendJson(res, 200, { ok: true, ...magic.resume() });
+      if (what === 'step') return sendJson(res, 200, { ok: true, ...magic.step() });
+      if (what === 'stop') return sendJson(res, 200, { ok: true, ...magic.stop() });
+      if (what === 'review') return sendJson(res, 200, { ok: true, ...magic.setReview(body.on) });
+      if (what === 'decision') return sendJson(res, 200, { ok: true, ...magic.decide(body) });
+      if (what === 'chat') return sendJson(res, 200, { ok: true, ...(await magic.chat(body.message)) });
+      return sendJson(res, 405, { ok: false, error: 'Method unavailable.' });
     } catch (error) {
       return sendJson(res, 400, { ok: false, error: error.message });
-    } finally {
-      chatsInProgress--;
     }
   }
   const memoryExchange = pathname.match(/^\/api\/memory\/exchanges(?:\/([1-9][0-9]*)(\/extract)?)?$/u);
@@ -913,6 +982,7 @@ wss.on('connection', (ws) => {
       bootId: BOOT_ID,
       state,
       brain: getBrainSnapshot(),
+      magic: magic.snapshot(),
       clients: getClientCounts(),
     }),
   );

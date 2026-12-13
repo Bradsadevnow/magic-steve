@@ -9,16 +9,17 @@ Magic Steve plays Magic: The Gathering through [XMage](https://github.com/magefr
 | XMage server | `C:\Users\bradl\dev\mage-bench\Mage.Server`, port 17171 | Rules engine. |
 | Match client | `run-cpu-match.sh` (players in `steve-vs-cpu.json`) | Creates a table with a reserved seat for Steve and XMage's AI (COMPUTER_MAD), then shows the game. |
 | Steve's bridge | `run-steve-bridge.sh` (MCP on port 19000) | Takes the reserved seat and serves the game as tools. Exits when the game ends. |
-| Steve's brain | [play.mjs](../server/magic/play.mjs) | Asks the local model for each decision and sends the move. |
+| Steve's brain | [play.mjs](../server/magic/play.mjs) `playGame`, run by [runtime.mjs](../server/magic/runtime.mjs) inside Magic Steve's web server | Asks the local model for each decision and sends the move. One game at a time; the cockpit's Table tab and `play.mjs` on the command line are both clients of it. |
 
 The launchers live in `C:\Users\bradl\dev`, outside the repo. All Java processes need `--add-opens=java.base/java.io=ALL-UNNAMED` on Java 21; without it, the client reports a misleading "wrong java version". The shared settings are in `xmage-env.sh`.
 
 ## Running games
 
 1. Start Unsloth Studio with the model loaded. The key comes from `UNSLOTH_API_KEY` in `.env.local`.
-2. Start the server: `bash /c/Users/bradl/dev/run-xmage-server.sh`. Wait for `Started MAGE server`.
-3. Play a batch: `bash /c/Users/bradl/dev/run-steve-vs-cpu.sh 10 baseline 0.2`. Arguments are the game count, the mode and the temperature. It ends by printing the summary.
-4. Summarize at any time: `node server/magic/summarize.mjs` (add `--json` for the raw numbers).
+2. Start the XMage server: `bash /c/Users/bradl/dev/run-xmage-server.sh`. Wait for `Started MAGE server`.
+3. Start Magic Steve's web server (`Start Steve.bat`, port 3740). Every game runs there: `play.mjs` asks it to start a game (`POST /api/magic/games`), then follows `GET /api/magic/state` and prints the moves and the same final line as before. `--server <url>` points it elsewhere; `--run-mode autonomous` marks a game as autonomous instead of benchmark.
+4. Play a batch: `bash /c/Users/bradl/dev/run-steve-vs-cpu.sh 10 baseline 0.2`. Arguments are the game count, the mode and the temperature. It ends by printing the summary.
+5. Summarize at any time: `node server/magic/summarize.mjs` (add `--json` for the raw numbers).
 
 To play Steve yourself, host a Two Player Duel (Constructed - Standard) in the XMage client and leave a Human seat open. Then run `run-steve-bridge.sh` and `play.mjs --opponent brad`. Those games are stamped and pooled apart from the controlled ones.
 
@@ -66,6 +67,30 @@ If a bridge logs "already owns active game", the server put Steve back into an o
 
 Priority stops with nothing playable are auto-passed (`auto_passed`) without asking Steve.
 
+## The Table, run modes and coaching
+
+The cockpit's **🃏 Table** tab ([magic-table.js](../public/js/magic-table.js); Brad, 2026-12-13) shows the live game as a player at the table could see it: both battlefields with card art, his hand, the stack, attackers coming at him, the decision and its choices, his goals and plans with open flags, his game mind and every decision with its outcome. **Deal** opens the whole table itself ([launch.mjs](../server/magic/launch.mjs): the match client, then Steve's bridge on port 19000), so the XMage server and Unsloth Studio must already be running. Card art comes from Scryfall the first time a card shows up and is kept in `data/magic/art/` ([card-art.mjs](../server/magic/card-art.mjs)); only the card name is sent, and a card with no art shows as a plain card. Steve never sees art.
+
+Every game is stamped with a **run mode** in `meta.json`, separate from its rung:
+
+| Run mode | What it is | Pooled with |
+| --- | --- | --- |
+| `benchmark` | Unassisted, fixed settings: no pausing, no review, no chat. The ablation's numbers. Batch scripts and `play.mjs` use it by default. | Other benchmark games (games from before run modes count as benchmark). |
+| `autonomous` | Steve plays alone, but you may watch and chat. Chat never reaches his decisions. | Autonomous games only. |
+| `coaching` | You at the table. | Coaching games only. |
+
+In a coaching game you can **pause** (he stops before his next decision), let **one decision** through, **resume**, **stop** (saved as `stopped`, never filed) and turn on **review each move**. With review on, every legal answer waits for you before it is sent:
+
+- **Let him**: it goes through the Warden as usual (`coaching: approve` on the row).
+- **Reconsider**, with an optional note: he is asked again ("Brad, your coach, asks you to reconsider…"). A reconsidered answer still counts as a legal first answer.
+- **Play my pick instead**: you pick the move on the board or in the list. It is checked like his, sent through the Warden under its own principal `brad` (allowed to choose and pass, never to concede or chat), and recorded as `brad_chose` or `brad_passed` with `decided_by: brad` and what he had proposed.
+
+If he fails twice, a reviewed game waits for your pick before the runtime's fallback. Each decision row keeps the review in `coaching`, and the prompt and raw answer are under "What he saw and said".
+
+**Talking at the table.** In coaching and autonomous games you can chat with Steve (`POST /api/magic/chat`). Each message runs through the whole chat turn (appraisal, recall, Warden, receipt) in the game's live session `magic-live:<id>` with the `magic_table_talk` activity, and starts with the table as the engine sees it. Chat never makes a move and never edits his ledger. Both sides are written to `coach.jsonl` with the game turn and decision number. In a coaching game your last three lines open each later decision prompt as "Brad, your coach, said this game:". The live session is binned when the game is filed. Bedtime blocks chat as it blocks the postgame.
+
+**Coaching in memory.** A filed game puts what you said at its game turn as `coach` turns that begin "Brad (your coach, during the game):", each followed by his answer (`coach_reply`). Extraction keeps three things apart (Brad, 2026-12-13): what you taught him is an **instruction** ("Brad advised Steve to …"), which must quote your words; what happened to him is an **experience** and what he concluded is a **reflection**, both quoted from his own turns. Your words back only an instruction, and the Table's turns still back nothing.
+
 ## The Planning rung
 
 `--mode planning` (or `run-steve-vs-cpu.sh N planning 0.2`) gives Steve a ledger of goals and plans that lasts the game ([plans.mjs](../server/magic/plans.mjs); ROADMAP M-07, Brad 2026-12-13). Everything else is Baseline's: the same primer (plus a short section on the ledger), decision text, legality, fallbacks and Warden.
@@ -78,7 +103,7 @@ Priority stops with nothing playable are auto-passed (`auto_passed`) without ask
 - **Adherence.** After each of his moves, the runtime judges it against every active hold, use and protect plan: `consistent` (carried out or kept to), `contradicts` (went against a plan he hadn't revised or dropped) or `unrelated`. Hold: casting a held card contradicts, and holding it when it was castable is consistent. Use: playing or attacking with it is consistent, and passing or attacking without it when it was offered contradicts. Protect: attacking or blocking with it contradicts. Targeting a card is never casting it. His `serves` claim is recorded apart; a `claim_mismatch` is claiming a plan while going against one.
 - **Postgame.** A filed planning game puts his plans for each turn ("My plans this turn: set plan1… because…") before his moves in his own lines, so extraction can quote them.
 
-The summary adds a planning block: planning calls and their accuracy, extra tokens, goals and plans per game with their statuses, plan life in turns, revisions per plan, adherence (runtime verdicts), claims (his `serves`), flags answered, drift (plans kept through two or more planning calls that never showed in his play), and the ledger's size in the first and second halves of games.
+The summary adds a planning block: planning calls and their accuracy, extra tokens, goals and plans per game with their statuses, plan life in turns, revisions per plan, adherence (runtime verdicts), claims (his `serves`), flags answered, drift (plans kept through two or more planning calls that never showed in his play), and the ledger's size in the first and second halves of games. Closed plans are split by who closed them: Steve on his own, Steve answering a flag (a card the plan named had left play first), or the cascade from its goal. Planning latency is the median and 90th percentile time of a planning call. The runtime only measures; it never corrects his strategy.
 
 ## Records
 
@@ -87,12 +112,14 @@ Each game gets a folder under `data/magic/games/<id>/` (ignored by Git):
 - `meta.json`: environment version, mode, model, temperature, decks, opponent and the system prompt.
 - `decisions.jsonl`: one row per decision, with the prompt, every attempt and its raw output, the outcome, `first_attempt_valid` and cost.
 - `receipts.jsonl`: every Warden receipt.
+- `coach.jsonl` (coaching and autonomous games): what you and Steve said at the table, each line with its game turn and decision number.
+- `failed.json`: written instead of `result.json` when a game fails, so the summary never counts it.
 - `plans.jsonl` (Planning rung): every planning call, with its prompt, each attempt, the ops applied and refused, and the whole ledger after.
 - `events.jsonl` and `game-log.txt`: XMage's own history and log. These are pulled after each decision, because the bridge disconnects when the game ends. They are evidence, and Steve never writes them.
 - `result.json`: the winner, the end reason and the totals (planning calls counted apart from decision calls), plus the final ledger on the Planning rung.
 - `recap.md` and `recap.json`: Steve's postgame answer and what that turn recalled, its reaction and his mood after. Written by the server's postgame, outside the game's totals.
 
-`TABLE_ENV_VERSION` in `decide.mjs` names the environment: the primer, the rendering, the legality checks and the fallbacks. Bump it whenever any of them changes. The summary compares games only within the same environment version, mode, temperature, opponent and model. Games played before version 1 are in `data/magic/shakedown/`.
+`TABLE_ENV_VERSION` in `decide.mjs` names the environment: the primer, the rendering, the legality checks and the fallbacks. Bump it whenever any of them changes. The summary compares games only within the same environment version, mode, run mode, temperature, opponent and model. Games played before version 1 are in `data/magic/shakedown/`.
 
 ## Known limits
 

@@ -81,6 +81,12 @@ The same activity identifiers follow a turn into receipts, archived exchanges, a
 
 See [appraisal](server/appraisal.mjs), [the game mind](server/affect.mjs) and [reactions](server/feelings.mjs).
 
+## The Table (Magic)
+
+- **🃏 Table tab.** The live game: both battlefields with Scryfall card art (tapped cards turned, playable ones glowing gold), his hand, the stack, incoming attackers, the decision, his goals and plans, his game mind and every decision with its outcome. **Deal** opens the XMage table and seats Steve; pick the rung, run mode, temperature, start paused, review and filing.
+- **Coaching.** Pause, one decision at a time, resume, stop, and review each move: let him, ask him to reconsider with a note, or play your own pick by clicking a card or a choice. Your picks are tagged in the history.
+- **Talk to Steve.** Chat during coaching and autonomous games, through his whole chat turn. It never moves a card or changes his plans; in coaching games he hears your last words at his next decisions. Filed games keep what you taught him as instructions, apart from what he experienced or concluded ([MAGIC.md](docs/MAGIC.md#the-table-run-modes-and-coaching)).
+
 ## Body, stage and voice (removed in this fork)
 
 Magic Steve has no avatar, 3D stage, gestures, voice or stage music. Those features live in main Steve (the `main` branch). Here Steve plays Magic; see [the Magic table](docs/MAGIC.md).
@@ -168,7 +174,7 @@ See [the gate](server/tools/gate.mjs), [Steve's boundary](server/tools/steve-bou
 
 ## Running and testing
 
-Use Node.js 24 and the npm lockfile. `Start Steve.bat` (or the command in the [README](README.md)) runs Magic Steve on `127.0.0.1:3740` with `STEVE_BRAIN=local`; the code's default port is 3737. `npm test` runs the automated checks (196 at the last count) for the turn pipeline, memory, consolidation, Bedtime, storybooks, imagination, the tool gate and the Magic table. Tests run in isolated temp workspaces and never touch `data/`. Live games are in [the Magic table](docs/MAGIC.md).
+Use Node.js 24 and the npm lockfile. `Start Steve.bat` (or the command in the [README](README.md)) runs Magic Steve on `127.0.0.1:3740` with `STEVE_BRAIN=local`; the code's default port is 3737. `npm test` runs the automated checks (208 at the last count) for the turn pipeline, memory, consolidation, Bedtime, storybooks, imagination, the tool gate and the Magic table. Tests run in isolated temp workspaces and never touch `data/`. Live games are in [the Magic table](docs/MAGIC.md).
 
 For a fresh install with semantic recall, download and cache the embedding model once from the repo root. Restart Steve afterward if he’s already running.
 

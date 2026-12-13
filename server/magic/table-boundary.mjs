@@ -36,6 +36,8 @@ export const TABLE_SPEC = {
   policy: [
     { id: 'steve-plays', effect: 'allow', to: ['steve'], verbs: ['mtg_choose', 'mtg_pass', 'mtg_chat'] },
     { id: 'runtime-keeps-it-moving', effect: 'allow', to: ['table_runtime'], verbs: ['mtg_choose', 'mtg_pass'] },
+    // Coaching: Brad can take over one of Steve's decisions. His moves are receipted under his own name.
+    { id: 'brad-coaches', effect: 'allow', to: ['brad'], verbs: ['mtg_choose', 'mtg_pass'] },
   ],
   invariants: [],
   verbs: {
@@ -106,7 +108,7 @@ export function createTableWarden({ bridge, spec = TABLE_SPEC } = {}) {
   const noEffect = () => ({});
   const tools = Object.fromEntries(Object.keys(spec.verbs).map((v) => [v, noEffect]));
   const desks = {};
-  for (const principal of ['steve', 'table_runtime']) {
+  for (const principal of ['steve', 'table_runtime', 'brad']) {
     const gate = new Gate(boundary, {}, tools, { principal });
     // A decision may take two of Steve's attempts plus one runtime step; a game runs to hundreds.
     desks[principal] = new Coordinator(gate, meta, { budgetPerTurn: 4, budgetPerDay: 100000 });

@@ -5,7 +5,7 @@
  *   node server/magic/summarize.mjs            (all games under data/magic/games)
  *   node server/magic/summarize.mjs --json
  *
- * A condition is environment version + mode + temperature + opponent + model:
+ * A condition is environment version + mode + run mode (benchmark is left unwritten) + temperature + opponent + model:
  * games are only ever pooled with games run the same way.
  *
  * Accuracy is reported three ways, out of the decisions Steve was asked:
@@ -36,7 +36,9 @@ function median(xs) {
 }
 
 export function conditionKey(meta) {
-  return [`env ${meta.env_version ?? '?'}`, meta.mode, `t=${meta.temperature}`, `vs ${meta.opponent}`, meta.model].join(' | ');
+  // Games before run modes existed were all unassisted batch games: benchmark. Coached and autonomous games pool apart.
+  const run = meta.run_mode && meta.run_mode !== 'benchmark' ? [meta.run_mode] : [];
+  return [`env ${meta.env_version ?? '?'}`, meta.mode, ...run, `t=${meta.temperature}`, `vs ${meta.opponent}`, meta.model].join(' | ');
 }
 
 export function summarize(games) {
@@ -127,6 +129,20 @@ export function planStats(gs) {
     const half = Math.floor(asked.length / 2);
     return [{ first: asked.slice(0, half).map((d) => d.ledger_tokens), second: asked.slice(half).map((d) => d.ledger_tokens) }];
   });
+  // Who closed a plan: Steve on his own, Steve answering a flag (its card had left play, so the game changed it),
+  // or the cascade from its goal. A flag is answered by the planning call that resolved it.
+  const closures = { self: {}, after_flag: {}, cascade: 0 };
+  for (const g of gs) {
+    const gFlags = g.result.ledger?.flags || [];
+    for (const e of (g.result.ledger?.entries || []).filter((x) => x.type === 'plan')) {
+      for (const o of (e.history || []).filter((h) => ['achieve', 'abandon', 'invalidate'].includes(h.op))) {
+        if (o.by === 'cascade') { closures.cascade += 1; continue; }
+        const side = gFlags.some((f) => f.plan === e.id && f.resolved_at != null && f.resolved_at === o.planning) ? 'after_flag' : 'self';
+        closures[side][o.op] = (closures[side][o.op] || 0) + 1;
+      }
+    }
+  }
+  const thinkMs = rows.map((r) => r.think_ms).filter(Number.isFinite).sort((a, b) => a - b);
   const planCalls = gs.reduce((sum, g) => sum + (g.result.totals?.planning?.model_calls || 0), 0);
   const planTokens = gs.reduce((sum, g) => sum + (g.result.totals?.planning?.prompt_tokens || 0) + (g.result.totals?.planning?.completion_tokens || 0), 0);
   return {
@@ -160,6 +176,8 @@ export function planStats(gs) {
       claim_mismatches: ds.filter((d) => d.claim_mismatch).length,
     },
     flags: { raised_per_game: per(flags.length, games), answered_pct: rate(answeredNext, flags.length) },
+    closures,
+    latency_ms: { median: median(thinkMs), p90: thinkMs.length ? thinkMs[Math.min(thinkMs.length - 1, Math.floor(thinkMs.length * 0.9))] : null },
     drift_plans_per_game: per(gs.reduce((sum, g) => sum + driftPlans(g), 0), games),
     ledger_tokens: {
       median: median(ledgerTokens.flatMap((x) => [...x.first, ...x.second])),
@@ -175,6 +193,9 @@ function printPlanning(pl) {
   console.log(`  ledger: ${pl.goals_per_game} goals and ${pl.plans_per_game} plans a game; plans ${JSON.stringify(pl.plan_status)}; median life ${pl.plan_life_turns_median ?? '-'} turns, ${pl.revisions_per_plan ?? '-'} revisions a plan`);
   console.log(`  adherence (runtime): ${pl.adherence.adherence_pct ?? '-'}% consistent of judged moves, ${pl.adherence.contradictions_per_game} contradictions a game (${pl.adherence.contradicted_plan_turns_per_game} plan-turns); drift ${pl.drift_plans_per_game} plans a game`);
   console.log(`  claims (his): serves a plan ${pl.claims.serves_plan_pct ?? '-'}%, none ${pl.claims.serves_none_pct ?? '-'}%, bad id ${pl.claims.serves_invalid_pct ?? '-'}%, missing ${pl.claims.serves_missing_pct ?? '-'}%; ${pl.claims.claim_mismatches} claim mismatches`);
+  const sides = (o) => Object.entries(o).map(([k, v]) => `${v} ${k}`).join(', ') || 'none';
+  console.log(`  closed plans: on his own ${sides(pl.closures.self)}; after a flag ${sides(pl.closures.after_flag)}; with their goal ${pl.closures.cascade}`);
+  console.log(`  planning latency: median ${pl.latency_ms.median ?? '-'} ms, p90 ${pl.latency_ms.p90 ?? '-'} ms a planning call`);
   console.log(`  flags: ${pl.flags.raised_per_game} a game, ${pl.flags.answered_pct ?? '-'}% answered; ledger in prompt: median ${pl.ledger_tokens.median ?? '-'} tokens (first half ${pl.ledger_tokens.first_half_median ?? '-'}, second half ${pl.ledger_tokens.second_half_median ?? '-'}, max ${pl.ledger_tokens.max})`);
 }
 

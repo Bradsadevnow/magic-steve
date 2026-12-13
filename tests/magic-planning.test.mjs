@@ -286,6 +286,8 @@ test('a planning game plans once per turn of his, retries bad ops, checks moves,
   assert.equal(row.planning.claims.claim_mismatches, 1);
   assert.equal(row.planning.flags.answered_pct, 100);
   assert.equal(row.planning.drift_plans_per_game, 0);
+  assert.deepEqual(row.planning.closures, { self: {}, after_flag: { invalidate: 1 }, cascade: 0 }, 'he closed plan1 answering its flag');
+  assert.ok(Number.isFinite(row.planning.latency_ms.median));
 
   // The filed postgame carries his plans as his own words, before his moves.
   const convo = gameConversation(path.join(dir, game.id));

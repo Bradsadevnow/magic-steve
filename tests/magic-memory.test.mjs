@@ -175,3 +175,92 @@ test('the postgame is a real turn: mood, recall, trace and receipt, then saved f
   assert.equal(exchange.proposals[0].evidence[0].activity_id, 'magic_match');
   assert.equal(memory.listActiveFacts().length, 1, 'nothing is admitted without review');
 });
+
+test('talk at the table: a live session binned at filing, and Brad’s coaching filed apart from the Table and from Steve', async (t) => {
+  const previousKey = process.env.STEVE_OPENAI_API_KEY;
+  const previousBrain = process.env.STEVE_BRAIN;
+  delete process.env.STEVE_OPENAI_API_KEY;
+  process.env.STEVE_BRAIN = 'local';
+  const root = makeTempWorkspace();
+  const ADVICE = 'Save your burn for their creatures, not your own face.';
+  const ANSWER = 'Got it. Burn goes at their side of the table from now on.';
+  let extractionReply = [];
+  const seen = [];
+  const mockModel = http.createServer((req, res) => {
+    let raw = '';
+    req.on('data', chunk => { raw += chunk; });
+    req.on('end', () => {
+      const body = JSON.parse(raw);
+      const system = body.messages[0].content;
+      seen.push({ system, messages: body.messages });
+      const content = system.startsWith('Appraise how Steve')
+        ? { reaction: 'assured', intensity: 2, keywords: ['burn'], situation: 'coached' }
+        : /There is no user in a game/u.test(system) ? { proposals: extractionReply }
+          : { response: system.includes('Table talk') ? ANSWER : 'I learned to aim my burn.', title: 'Coached', affect_shift: {} };
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(content) }, finish_reason: 'stop' }], model: 'mock-gemma' }));
+    });
+  });
+  await new Promise(resolve => mockModel.listen(0, '127.0.0.1', resolve));
+  const load = name => import(pathToFileURL(path.join(root, 'server', `${name}.mjs`)).href);
+  const memory = await load('memory');
+  const affect = await load('affect');
+  const extraction = await load('memory-extraction');
+  const { runGovernedTurn } = await load('turn');
+  const { debriefGame, talkAtTable, liveSessionFor } = await load('magic/debrief');
+  const { COACH_PREFIX } = await load('magic/file-game');
+  t.after(() => {
+    mockModel.close();
+    if (previousKey !== undefined) process.env.STEVE_OPENAI_API_KEY = previousKey;
+    if (previousBrain === undefined) delete process.env.STEVE_BRAIN; else process.env.STEVE_BRAIN = previousBrain;
+    memory.getDb().close();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+  memory.initMemoryStore();
+  memory.saveLlmConfig({ baseUrl: `http://127.0.0.1:${mockModel.address().port}/v1`, model: 'mock-gemma' });
+  affect.initAffect();
+
+  const id = '2026-12-13_10-00-00_baseline';
+  const dir = path.join(root, 'data/magic/games', id);
+  writeGame(dir);
+  // During the game: Brad talks, through the whole pipeline, in the game's live session.
+  const said = await talkAtTable({ id, game: { deck: 'boros-aggro', opponent_deck: 'selesnya-landfall', mode: 'baseline', run_mode: 'coaching' },
+    message: ADVICE, table: 'T3 Precombat Main (Steve)\nYou: 18 life', runTurn: runGovernedTurn });
+  assert.equal(said.reply, ANSWER);
+  const talkCall = seen.find(call => call.system.includes('Current activity for this reply: Table talk'));
+  assert.ok(talkCall, 'Steve answered inside the Table talk activity');
+  assert.match(talkCall.messages.at(-1).content, /^\(The table right now, from the game engine:\nT3 Precombat Main/u);
+  assert.equal(memory.getActiveStmTurns(liveSessionFor(id), -1).length, 3, 'the activity starting, Brad, Steve');
+  fs.writeFileSync(path.join(dir, 'coach.jsonl'), [
+    { who: 'brad', text: ADVICE, turn: 3, decision_n: 1 }, { who: 'steve', text: ANSWER, turn: 3, decision_n: 1 },
+  ].map(row => JSON.stringify(row)).join('\n'));
+
+  const filed = await debriefGame(dir, { runTurn: runGovernedTurn });
+  assert.equal(memory.getActiveStmTurns(liveSessionFor(id), -1).length, 0, 'the live talk is binned at filing');
+  const detail = extraction.getMemoryExchange(filed.archiveId);
+  assert.deepEqual(detail.turns.map(turn => turn.kind), ['event', 'table', 'in_game', 'coach', 'coach_reply', 'table', 'result', 'recap']);
+  const coachTurn = detail.turns.find(turn => turn.kind === 'coach');
+  const replyTurn = detail.turns.find(turn => turn.kind === 'coach_reply');
+  const tableTurn = detail.turns.find(turn => turn.kind === 'table');
+  assert.equal(coachTurn.text, `${COACH_PREFIX} ${ADVICE}`);
+  const debrief = seen.find(call => call.system.includes('Current activity for this reply: Magic match'));
+  assert.match(debrief.system, /Brad \(your coach, during the game\)/u);
+
+  const base = { about: 'steve', action: 'new', targetId: null, reason: 'coaching' };
+  extractionReply = [
+    { ...base, key: 'brad_burn_advice', fact: 'Brad advised Steve to save burn for the opponent’s creatures.', category: 'instruction',
+      evidence: [{ turnId: coachTurn.id, quote: ADVICE }] },
+    { ...base, key: 'advice_as_experience', fact: 'Steve saves burn for creatures.', category: 'experience', evidence: [{ turnId: coachTurn.id, quote: ADVICE }] },
+    { ...base, key: 'instruction_from_steve', fact: 'Brad advised Steve to aim burn at their side.', category: 'instruction', evidence: [{ turnId: replyTurn.id, quote: ANSWER }] },
+    { ...base, key: 'instruction_from_table', fact: 'Brad advised Steve to cast burn.', category: 'instruction', evidence: [{ turnId: tableTurn.id, quote: 'Steve cast Burst Lightning' }] },
+    { ...base, key: 'instruction_label', fact: 'Brad coached Steve.', category: 'instruction', evidence: [{ turnId: coachTurn.id, quote: 'Brad (your coach, during the game): Save' }] },
+    { ...base, key: 'steve_reflection', fact: 'Steve decided to aim his burn at the opponent’s side.', category: 'reflection', evidence: [{ turnId: replyTurn.id, quote: ANSWER }] },
+  ];
+  const { exchange } = await extraction.extractMemoryExchange(filed.archiveId);
+  const extractCall = seen.findLast(call => /There is no user in a game/u.test(call.system));
+  const { turns } = JSON.parse(extractCall.messages[1].content);
+  assert.deepEqual([...new Set(turns.map(turn => turn.speaker))].sort(), ['Activity', 'Brad', 'Steve', 'Table']);
+  assert.deepEqual(exchange.proposals.map(item => [item.key, item.category]).sort(),
+    [['brad_burn_advice', 'instruction'], ['steve_reflection', 'reflection']],
+    'Brad’s words back only an instruction; an instruction needs Brad’s words; the Table backs nothing');
+});

@@ -14,6 +14,25 @@ import { GAME_ID, MAGIC_ACTIVITY, gameConversation } from './file-game.mjs';
 
 export const DEBRIEF_QUESTION = 'That’s the game. Look back on it: how did it go, what worked, and what would you do differently next time?';
 export const sessionFor = id => `magic:${id}`;
+/** The live session where Brad talks with Steve during a game. It is binned at filing: the game's record keeps what was said. */
+export const liveSessionFor = id => `magic-live:${id}`;
+export const TABLE_TALK_ACTIVITY = 'magic_table_talk';
+
+/** One chat turn at the table, through the whole turn pipeline. `table` is the engine's view right now; it opens Brad's message. */
+export async function talkAtTable({ id, game, message, table = '', runTurn, onBrainUpdate } = {}) {
+  const sessionId = liveSessionFor(id);
+  if (!getActiveStmTurns(sessionId, -1).length) changeActivity({ sessionId, activityId: TABLE_TALK_ACTIVITY, payload: { game: { ...game, id } } });
+  const text = table ? `(The table right now, from the game engine:\n${table})\n\n${message}` : message;
+  const res = await runTurn({ message: text, speaker: 'Brad', sessionId, onBrainUpdate });
+  if (!res?.ok) throw new Error(res?.error || 'Steve could not answer.');
+  return { reply: res.response.trim(), reaction: res.reaction ?? null, trace_id: res.traceId ?? null };
+}
+
+/** Bin a game's live talk session, if there is one. */
+export function binTableTalk(id) {
+  const sessionId = liveSessionFor(id);
+  if (getActiveStmTurns(sessionId, -1).length) clearActiveExchange({ disposition: 'binned', sessionId });
+}
 
 /** Plays the postgame for one finished game and saves it for review. Debriefing a game twice returns the first save. */
 export async function debriefGame(dir, { runTurn, onBrainUpdate } = {}) {
@@ -23,14 +42,15 @@ export async function debriefGame(dir, { runTurn, onBrainUpdate } = {}) {
   const sessionId = sessionFor(id);
   const existing = d.prepare('SELECT id FROM training_exchanges WHERE session_id = ?').get(sessionId);
   if (existing) return { archiveId: existing.id, alreadyFiled: true };
+  binTableTalk(id);
   // A debrief that failed halfway leaves its session open: bin it and start over.
   if (getActiveStmTurns(sessionId, -1).length) clearActiveExchange({ disposition: 'binned', sessionId });
 
   const game = gameConversation(dir);
   const activity = changeActivity({ sessionId, activityId: MAGIC_ACTIVITY, payload: { game: { ...game.meta, winner: game.result.winner } } });
   const kinds = new Map();
-  for (const turn of game.turns.filter(item => item.kind === 'table' || item.kind === 'in_game')) {
-    const row = appendStmTurn({ sessionId, role: turn.role === 'table' ? 'user' : 'assistant', content: turn.content, activity,
+  for (const turn of game.turns.filter(item => ['table', 'in_game', 'coach', 'coach_reply'].includes(item.kind))) {
+    const row = appendStmTurn({ sessionId, role: turn.role === 'assistant' ? 'assistant' : 'user', content: turn.content, activity,
       conversationTitle: game.title });
     kinds.set(row.id, { kind: turn.kind, game_turn: turn.game_turn ?? null });
   }

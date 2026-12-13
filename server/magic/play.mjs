@@ -1,9 +1,12 @@
 /**
  * Steve's Magic loop: wait for a decision, ask Steve, send his move through the
- * Warden to the bridge, record everything, repeat until the game ends.
+ * Warden to the bridge, record everything, repeat until the game ends. The loop
+ * (`playGame`) runs inside the web server's table runtime (runtime.mjs); this file's
+ * command line is a client of that runtime, so batch and coached games run the same code:
  *
- *   node --env-file-if-exists=../../.env.local --env-file-if-exists=.env.local \
- *     server/magic/play.mjs --mode baseline --temperature 0.2 --opponent cpu --deck boros-aggro
+ *   node server/magic/play.mjs --mode baseline --temperature 0.2 --opponent cpu --deck boros-aggro
+ *     [--run-mode benchmark|autonomous] [--file-to http://127.0.0.1:3740] [--server http://127.0.0.1:3740]
+ * (The bridge must already be seated; the server must be running.)
  *
  * Every decision gets exactly one outcome label:
  *   chose / passed                  Steve's first answer was legal and went through
@@ -12,6 +15,7 @@
  *   invalid_fallback                he failed twice; the runtime passed (only where passing is legal)
  *   runtime_forced                  he failed twice where passing is NOT legal; the runtime took the first legal option
  *   auto_passed                     passing was the only option, so he wasn't asked
+ *   brad_chose / brad_passed        coaching only: Brad picked the move himself (his own Warden principal)
  * A retry never erases the first failure: each row keeps every attempt and
  * `first_attempt_valid` separately from the final outcome.
  *
@@ -25,14 +29,11 @@
  * Warden).
  */
 import { performance } from 'node:perf_hooks';
-import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { createBridge } from './bridge.mjs';
-import { createGameRecord } from './record.mjs';
 import { createTableWarden } from './table-boundary.mjs';
 import {
-  MODES, TABLE_ENV_VERSION, PLANNING_MODES, systemPrompt, planningSystemPrompt, renderBoard, renderDecision, parseReply, validateReply,
+  MODES, PLANNING_MODES, systemPrompt, planningSystemPrompt, renderBoard, renderDecision, parseReply, validateReply,
   fallbackMove, onlyPass, passIsLegal,
 } from './decide.mjs';
 import {
@@ -120,6 +121,10 @@ function planRetryText(error, rejected) {
   return `${lines.join('\n')}\nSend your whole answer again, fixed, as one JSON object: {"ops": [...]}.`;
 }
 
+function reconsiderText(note) {
+  return `Brad, your coach, asks you to reconsider${note ? `: ${note}` : '.'}\nLook at the decision again and reply with one JSON object.`;
+}
+
 function retryText(error) {
   return `That didn't work: ${error}. Look at the legal choices again and reply with one JSON object.`;
 }
@@ -134,7 +139,11 @@ function retryText(error) {
 export async function playGame({
   bridge, callModel, record, mode = 'baseline', temperature = 0.2, maxTokens = 300,
   log = () => {}, clock = () => performance.now(), startRetries = 150, startRetryMs = 2000, planMaxTokens = 600,
+  control = null,
 }) {
+  // control (the server's runtime; absent in plain runs): onEvent(type, data), beforeDecision, coachNotes, review, shouldStop.
+  // Every hook is optional, and with none the loop is exactly the benchmark loop.
+  const emit = (type, data) => { try { control?.onEvent?.(type, data); } catch { /* a viewer never stops a game */ } };
   const system = systemPrompt(mode);
   const planningOn = PLANNING_MODES.has(mode);
   let fulfillStartedAt = null;
@@ -214,6 +223,7 @@ export async function playGame({
     totals.planning.think_ms_total += row.think_ms;
     totals.planning.outcomes[row.outcome] = (totals.planning.outcomes[row.outcome] || 0) + 1;
     record.plan(row);
+    emit('plan', { row, ledger });
     log(`plan ${planning} (turn ${turn}) -> ${row.outcome}: ${row.applied.map((x) => `${x.op} ${x.id}`).join(', ') || 'no changes'}`);
   }
 
@@ -233,6 +243,7 @@ export async function playGame({
     if (p?.board) lastBoard = p.board;
     if (gameEnded(p)) { endReason = p.player_dead ? 'player_dead' : 'game_over'; await evidence.pull(totals.decisions); break; }
     if (totals.decisions >= MAX_DECISIONS) { endReason = 'decision_cap'; break; }
+    if (control?.shouldStop?.()) { endReason = 'stopped'; break; }
     if (p?.error && !p.action_pending) {
       if (++bridgeErrors > 10) { endReason = 'bridge_errors'; break; }
       log(`bridge error: ${p.error}`);
@@ -242,6 +253,7 @@ export async function playGame({
     }
     bridgeErrors = 0;
     if (!p?.action_pending) { p = await bridge.call('pass_priority', {}); continue; }
+    emit('pending', { p, ledger });
 
     if (planningOn) {
       const turnNow = turnOf(p.context);
@@ -274,6 +286,8 @@ export async function playGame({
       next = r.decision === 'ACCEPT' && !bridgeRejected(r.fetched) ? r.fetched : null;
     } else {
       totals.asked += 1;
+      // Coaching only: the runtime may hold here (pause, step) before Steve is asked.
+      if (control?.beforeDecision) await control.beforeDecision({ p, n: row.n, turn: row.turn });
       let prompt = renderDecision(p);
       if (planningOn) {
         // Only the active ledger goes in; its full history stays in plans.jsonl.
@@ -281,10 +295,18 @@ export async function playGame({
         row.ledger_tokens = ledgerTokens(ledgerText);
         prompt = `${ledgerText}\n\n${prompt}`;
       }
+      // Coaching only: Brad's recent coaching this game, recorded on the row.
+      const coachNotes = control?.coachNotes?.() || '';
+      if (coachNotes) {
+        row.coach_notes = coachNotes;
+        prompt = `${coachNotes}\n\n${prompt}`;
+      }
       row.prompt = prompt;
       const messages = [{ role: 'system', content: system }, { role: 'user', content: prompt }];
       let moved = null;
-      for (let attempt = 1; attempt <= 2 && !moved; attempt++) {
+      let failures = 0;
+      let brad = null;          // Brad's own move, when he takes over this decision (coaching)
+      for (let attempt = 1; !moved && !brad && failures < 2; attempt++) {
         const a = { n: attempt };
         const callStart = clock();
         let content = '';
@@ -311,6 +333,7 @@ export async function playGame({
           a.error = `the model call failed (${e.message})`;
         }
         a.raw = content;
+        let note = null;
 
         if (!a.result) {
           const parsed = parseReply(content);
@@ -324,38 +347,81 @@ export async function playGame({
               a.result = 'illegal';
               a.error = v.error;
             } else {
-              const r = await warden.act('steve', v.verb, v.args, v.why);
-              record.receipt(r.receipt);
               a.move = { verb: v.verb, args: v.args };
-              a.warden = r.decision;
-              if (r.decision !== 'ACCEPT') {
-                a.result = 'warden_denied';
-                a.error = `the Warden refused it: ${r.feedback?.reason || r.decision}`;
+              // Coaching only: Brad sees the legal proposal before it goes in.
+              const verdict = control?.review ? await control.review({ p, row, attempt: a, move: a.move, why: v.why }) : null;
+              if (verdict?.action === 'reconsider') {
+                a.result = 'reconsider';
+                note = verdict.note || '';
+                (row.coaching ||= []).push({ kind: 'reconsider', at_attempt: attempt, proposed: a.move, note });
+              } else if (verdict?.action === 'override') {
+                a.result = 'overridden';
+                brad = verdict;
+                (row.coaching ||= []).push({ kind: 'override', at_attempt: attempt, proposed: a.move, chosen: verdict.reply });
               } else {
-                const rejected = bridgeRejected(r.fetched);
-                if (rejected) {
-                  a.result = 'bridge_rejected';
-                  a.error = `the game refused it: ${rejected}`;
+                if (verdict?.action === 'approve') (row.coaching ||= []).push({ kind: 'approve', at_attempt: attempt });
+                const r = await warden.act('steve', v.verb, v.args, v.why);
+                record.receipt(r.receipt);
+                a.warden = r.decision;
+                if (r.decision !== 'ACCEPT') {
+                  a.result = 'warden_denied';
+                  a.error = `the Warden refused it: ${r.feedback?.reason || r.decision}`;
                 } else {
-                  a.result = 'ok';
-                  moved = { passed: v.passed, next: r.fetched };
+                  const rejected = bridgeRejected(r.fetched);
+                  if (rejected) {
+                    a.result = 'bridge_rejected';
+                    a.error = `the game refused it: ${rejected}`;
+                  } else {
+                    a.result = 'ok';
+                    moved = { passed: v.passed, next: r.fetched };
+                  }
                 }
               }
             }
           }
         }
+        const failed = !['ok', 'reconsider', 'overridden'].includes(a.result);
         // A repeat of the same failed answer is worth knowing: low temperature doesn't guarantee a new one.
-        if (attempt === 2 && row.attempts[0] && content.trim() && content.trim() === String(row.attempts[0].raw || '').trim()) a.repeated_first = true;
+        const lastFailed = [...row.attempts].reverse().find((x) => !['ok', 'reconsider', 'overridden'].includes(x.result));
+        if (failures === 1 && lastFailed && content.trim() && content.trim() === String(lastFailed.raw || '').trim()) a.repeated_first = true;
         row.attempts.push(a);
-        if (!moved && attempt === 1) {
+        if (failed) failures += 1;
+        if (!moved && !brad && failed && failures === 1) {
           messages.push({ role: 'assistant', content: content || '(no reply)' }, { role: 'user', content: retryText(a.error) });
+        } else if (a.result === 'reconsider') {
+          messages.push({ role: 'assistant', content }, { role: 'user', content: reconsiderText(note) });
+        }
+      }
+      // Coaching only: after two failures Brad may pick the move instead of the runtime.
+      if (!moved && !brad && control?.review) {
+        const verdict = await control.review({ p, row, attempt: null, move: null, why: '' });
+        if (verdict?.action === 'override') {
+          brad = verdict;
+          (row.coaching ||= []).push({ kind: 'override', at_attempt: null, proposed: null, chosen: verdict.reply });
         }
       }
 
-      row.first_attempt_valid = row.attempts[0]?.result === 'ok';
+      const VALID = ['ok', 'reconsider', 'overridden'];
+      row.first_attempt_valid = VALID.includes(row.attempts[0]?.result);
       if (row.first_attempt_valid) totals.first_attempt_valid += 1;
-      if (moved) {
-        const first = row.attempts.length === 1;
+      let bradMoved = null;
+      if (brad) {
+        // Brad's move goes through the same Warden, under his own name.
+        const v = validateReply(brad.reply, p);
+        if (v.ok) {
+          const r = await warden.act('brad', v.verb, v.args, brad.why || 'Brad picked this move.');
+          record.receipt(r.receipt);
+          const rejected = r.decision !== 'ACCEPT' ? (r.feedback?.reason || r.decision) : bridgeRejected(r.fetched);
+          row.brad_move = { verb: v.verb, args: v.args, warden: r.decision, error: rejected || null };
+          if (!rejected) bradMoved = { passed: v.passed, next: r.fetched };
+        } else row.brad_move = { error: v.error };
+      }
+      if (bradMoved) {
+        row.outcome = bradMoved.passed ? 'brad_passed' : 'brad_chose';
+        row.decided_by = 'brad';
+        next = bradMoved.next;
+      } else if (moved) {
+        const first = failures === 0;
         row.outcome = moved.passed ? (first ? 'passed' : 'passed_after_retry') : (first ? 'chose' : 'chose_after_retry');
         row.decided_by = 'steve';
         next = moved.next;
@@ -366,7 +432,7 @@ export async function playGame({
         }
       } else {
         const fb = fallbackMove(p);
-        const lastError = row.attempts.at(-1)?.error || 'no usable answer';
+        const lastError = row.brad_move?.error || row.attempts.at(-1)?.error || 'no usable answer';
         const r = await warden.act('table_runtime', fb.verb, fb.args, `Steve failed twice (${lastError}); keeping the game moving.`);
         record.receipt(r.receipt);
         row.outcome = fb.label;
@@ -381,6 +447,7 @@ export async function playGame({
     totals.decisions += 1;
     totals.outcomes[row.outcome] = (totals.outcomes[row.outcome] || 0) + 1;
     record.decision(row);
+    emit('decision', { row, totals, ledger });
     log(`#${row.n} ${row.context || ''} | ${row.message || row.action_type} -> ${row.outcome}${row.attempts.at(-1)?.move ? ` ${JSON.stringify(row.attempts.at(-1).move.args)}` : ''}`);
 
     await evidence.pull(row.n);
@@ -412,7 +479,8 @@ export function finishTotals(totals) {
 // ---- CLI ---------------------------------------------------------------------------
 
 function parseCli(argv) {
-  const opts = { mode: 'baseline', temperature: 0.2, maxTokens: 300, opponent: 'cpu', deck: 'boros-aggro', bridge: 'http://localhost:19000/mcp', games: 1, opponentDeck: null, fileTo: null, fileOnly: null };
+  const opts = { mode: 'baseline', temperature: 0.2, maxTokens: 300, opponent: 'cpu', deck: 'boros-aggro', bridge: 'http://localhost:19000/mcp',
+    opponentDeck: null, fileTo: null, fileOnly: null, server: 'http://127.0.0.1:3740', runMode: 'benchmark' };
   for (let i = 0; i < argv.length; i++) {
     const [k, v] = [argv[i], argv[i + 1]];
     if (k === '--mode') { opts.mode = v; i++; }
@@ -422,7 +490,9 @@ function parseCli(argv) {
     else if (k === '--opponent-deck') { opts.opponentDeck = v; i++; }
     else if (k === '--deck') { opts.deck = v; i++; }
     else if (k === '--bridge') { opts.bridge = v; i++; }
-    else if (k === '--file-to') { opts.fileTo = v.replace(/\/+$/u, ''); i++; }
+    else if (k === '--server') { opts.server = v.replace(/\/+$/u, ''); i++; }
+    else if (k === '--run-mode') { opts.runMode = v; i++; }
+    else if (k === '--file-to') { opts.fileTo = v.replace(/\/+$/u, ''); opts.server = opts.fileTo; i++; }
     else if (k === '--file-only') { opts.fileOnly = v; i++; }
     else throw new Error(`unknown option ${k}`);
   }
@@ -431,47 +501,57 @@ function parseCli(argv) {
   return opts;
 }
 
+async function api(server, route, body) {
+  let res;
+  try {
+    res = await fetch(`${server}${route}`, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {});
+  } catch (e) {
+    throw new Error(`Magic Steve's web server isn't answering at ${server} (${e.cause?.code || e.message}); start it first`);
+  }
+  const data = await res.json();
+  if (!data.ok) throw new Error(data.error || `${route} failed`);
+  return data;
+}
+
 /** Asks Magic Steve's web server to run the postgame and save the game for review. */
 async function fileGame(server, id) {
-  const res = await fetch(`${server}/api/magic/games/${id}/file`, { method: 'POST' });
-  const body = await res.json();
-  if (!body.ok) throw new Error(body.error);
+  const body = await api(server, `/api/magic/games/${id}/file`, {});
   return body.alreadyFiled ? `already filed as conversation #${body.archiveId}`
     : `postgame ${body.reaction ? `(${body.reaction}) ` : ''}with ${body.recalled} recalled, filed as conversation #${body.archiveId}`;
 }
 
+/** The command line is a client of the server's table runtime: every game, batch or coached, runs the same code there. */
 async function main() {
   const opts = parseCli(process.argv.slice(2));
   if (opts.fileOnly) {
     // File a game that was saved but not filed (Steve was asleep, or the server was down).
-    console.log(await fileGame(opts.fileTo || 'http://127.0.0.1:3740', opts.fileOnly));
+    console.log(await fileGame(opts.server, opts.fileOnly));
     return;
   }
-  const system = systemPrompt(opts.mode);   // fails fast on a mode that isn't built
-  const { callUnslothChat, resolveActiveModel } = await import('../llm.mjs');
-  const model = await resolveActiveModel();
-  const callModel = ({ messages, temperature, maxTokens }) =>
-    callUnslothChat({ messages, temperature, maxTokens, enableThinking: false, timeoutMs: 120000 });
-
-  const bridge = createBridge({ url: opts.bridge });
-  const record = createGameRecord({
-    env_version: TABLE_ENV_VERSION, mode: opts.mode, provider: 'local', model, temperature: opts.temperature, max_tokens: opts.maxTokens,
-    thinking: false, opponent: opts.opponent, opponent_deck: opts.opponentDeck, deck: opts.deck, bridge: opts.bridge,
-    system_prompt: system, system_prompt_sha: createHash('sha256').update(system).digest('hex').slice(0, 12),
+  const started = await api(opts.server, '/api/magic/games', {
+    mode: opts.mode, run_mode: opts.runMode, temperature: opts.temperature, max_tokens: opts.maxTokens, opponent: opts.opponent,
+    opponent_deck: opts.opponentDeck, deck: opts.deck, bridge: opts.bridge, file: Boolean(opts.fileTo),
   });
-  console.log(`Game ${record.id}: Steve (${opts.deck}) vs ${opts.opponent}, mode ${opts.mode}, temperature ${opts.temperature}, model ${model}`);
-
-  const { endReason, totals, winner, events, ledger } = await playGame({
-    bridge, callModel, record, mode: opts.mode, temperature: opts.temperature, maxTokens: opts.maxTokens, log: console.log,
-  });
-  record.finish({ end_reason: endReason, winner, events, totals: finishTotals(totals), ...(ledger ? { ledger } : {}) });
-  // After the game, and outside its numbers: the postgame, a real turn on the web server, then saved for review.
-  const after = [];
-  if (opts.fileTo) {
-    try { after.push(await fileGame(opts.fileTo, record.id)); }
-    catch (e) { after.push(`not filed (${e.message}); later: play.mjs --file-only ${record.id}`); }
+  const { id } = started.game;
+  console.log(`Game ${id}: Steve (${opts.deck}) vs ${opts.opponent}, mode ${opts.mode}, ${opts.runMode}, temperature ${opts.temperature}, model ${started.game.model}`);
+  let seen = 0;
+  for (;;) {
+    await sleep(2000);
+    const table = await api(opts.server, '/api/magic/state');
+    if (table.game?.id !== id) throw new Error('the server started another game');
+    for (const d of (table.decisions || []).filter((x) => x.n > seen)) {
+      console.log(`#${d.n} ${d.context || ''} | ${d.message} -> ${d.outcome} ${d.move}`);
+      seen = d.n;
+    }
+    const g = table.game;
+    if (g.status === 'failed') throw new Error(g.error);
+    if (g.status !== 'finished' || (opts.fileTo && !g.filed)) continue;
+    const t = table.totals || {};
+    const after = !opts.fileTo ? '' : g.filed.ok === false ? ` not filed (${g.filed.error}); later: play.mjs --file-only ${id}.`
+      : ` ${g.filed.alreadyFiled ? `already filed as conversation #${g.filed.archiveId}` : `postgame ${g.filed.reaction ? `(${g.filed.reaction}) ` : ''}with ${g.filed.recalled} recalled, filed as conversation #${g.filed.archiveId}`}.`;
+    console.log(`Game over (${g.result.end_reason}): winner ${g.result.winner}. ${t.decisions} decisions, ${t.model_calls} model calls, ${g.result.events} history events.${after} Saved to ${path.join('data', 'magic', 'games', id)}`);
+    return;
   }
-  console.log(`Game over (${endReason}): winner ${winner}. ${totals.decisions} decisions, ${totals.model_calls} model calls, ${events} history events.${after.length ? ` ${after.join('; ')}.` : ''} Saved to ${record.folder}`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {

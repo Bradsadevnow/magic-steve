@@ -14,6 +14,7 @@ import { ToolsPanel } from './tools-panel.js';
 import { RickrollPlayer, toolCard } from './tool-cards.js';
 import { ImaginationPanel } from './imagination-panel.js';
 import { DaydreamDeck } from './daydream-deck.js';
+import { MagicTable } from './magic-table.js';
 import { feelingLabel } from './feelings.js';
 import { applyMoodTint, chatMascot, newIds, PRESSURE_CAT_TITLES, pressureCatState } from './cockpit-charm.js';
 import { burstFrom, feelingOf, fireworks, initSparkle, sendToSky, setSparkleLevel, sparkleLevel, sparkleMotion, sparkleOrigin, sparklePage } from './sparkle.js';
@@ -180,6 +181,8 @@ const conversation = document.getElementById('conversation');
 const startersPanel = document.getElementById('starters-panel');
 const memoryPanel = document.getElementById('memory-panel');
 const nerdstatsPanel = document.getElementById('nerdstats-panel');
+const tablePanel = document.getElementById('table-panel');
+const magicTable = new MagicTable(document);
 const imaginationPanel = document.getElementById('imagination-panel');
 const memoryDreamsPanel = document.getElementById('memory-dreams-panel');
 const dreamsImaginationPanel = document.getElementById('dreams-imagination-panel');
@@ -534,6 +537,7 @@ function showView(requestedView) {
   memoryDreamsPanel.hidden = view !== 'memory-dreams';
   if (dreamsImaginationPanel) dreamsImaginationPanel.hidden = view !== 'imagination';
   nerdstatsPanel.hidden = view !== 'nerdstats';
+  if (tablePanel) tablePanel.hidden = view !== 'table';
   behavior.setVisible(view === 'nerdstats');
   tools.setVisible(view === 'chat' || view === 'nerdstats');
   settingsPanel.hidden = view !== 'settings';
@@ -1047,6 +1051,7 @@ function renderBrain(brain) {
   bedtime.render(brain.bedtime);
   if (!latest && currentBrain?.stmTurns?.some(turn => turn.trace_id)) turnDrawer.close({ focus: false });
   currentBrain = brain;
+  magicTable.setMind?.(brain?.affect);
   if (latest) updateChatCueCount(latest.trace_id, brain.replyPlayback?.cues?.length);
   renderActivity(brain);
 
@@ -1383,6 +1388,12 @@ function connectWebSocket() {
     if (msg.type === 'init') {
       renderState(msg.state);
       renderBrain(msg.brain);
+      if (msg.magic) magicTable.render(msg.magic);
+      return;
+    }
+
+    if (msg.type === 'magic_update') {
+      magicTable.render(msg.table);
       return;
     }
 

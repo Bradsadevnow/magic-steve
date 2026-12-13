@@ -11,6 +11,8 @@ import path from 'node:path';
 // The postgame conversation that files a game is debrief.mjs, on the web server.
 
 export const MAGIC_ACTIVITY = 'magic_match';
+/** How Brad's words during a game open his turn in the postgame, so Steve and extraction can tell them from the Table's. */
+export const COACH_PREFIX = 'Brad (your coach, during the game):';
 export const GAME_ID = /^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}_[a-z]+$/u;
 
 const readJson = (file, fallback) => (fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : fallback);
@@ -80,9 +82,14 @@ export function gameConversation(dir) {
   const history = historyByTurn(readLines(path.join(dir, 'events.jsonl')));
   const asked = readLines(path.join(dir, 'decisions.jsonl')).filter(row => row.decided_by === 'steve');
   const plans = readLines(path.join(dir, 'plans.jsonl'));
+  // What Brad and Steve said at the table during the game (coaching and autonomous games), at the game turn it was said.
+  const talk = readLines(path.join(dir, 'coach.jsonl'));
+  const talkTurns = n => talk.filter(line => (line.turn ?? null) === n).map(line => (line.who === 'brad'
+    ? { role: 'coach', kind: 'coach', game_turn: n, content: `${COACH_PREFIX} ${line.text}` }
+    : { role: 'assistant', kind: 'coach_reply', game_turn: n, content: line.text }));
   const recap = fs.existsSync(path.join(dir, 'recap.md')) ? fs.readFileSync(path.join(dir, 'recap.md'), 'utf8').trim() : '';
-  const gameTurns = [...new Set([...history.keys(), ...asked.map(row => row.turn), ...plans.map(row => row.turn)])].filter(Number.isFinite).sort((a, b) => a - b);
-  const turns = [];
+  const gameTurns = [...new Set([...history.keys(), ...asked.map(row => row.turn), ...plans.map(row => row.turn), ...talk.map(line => line.turn)])].filter(Number.isFinite).sort((a, b) => a - b);
+  const turns = [...talkTurns(null)];
   for (const n of gameTurns) {
     const events = history.get(n);
     const mine = asked.filter(row => row.turn === n);
@@ -97,6 +104,7 @@ export function gameConversation(dir) {
     const planned = describePlanning(plans.filter(row => row.turn === n));
     const mineText = planned.length ? [`My plans this turn:`, ...planned, ...(reasons.length ? ['', 'My moves:', ...reasons] : [])] : reasons;
     if (mineText.length) turns.push({ role: 'assistant', kind: 'in_game', game_turn: n, content: mineText.join('\n') });
+    turns.push(...talkTurns(n));
   }
   const won = result.winner === 'steve';
   const outcome = won ? 'Steve won' : result.winner === 'opponent' ? 'Steve lost' : 'The winner is unknown';
