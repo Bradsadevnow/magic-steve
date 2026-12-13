@@ -18,6 +18,7 @@ const PROMPTS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'prompts
  *   2  2026-12-13: whose spell is on the stack ("yours" / the Mage's, and what it targets), the target question
  *      names his own spell, and yes/no questions say what each answer does. In version 1 he aimed his own burn at
  *      himself in 99 of 138 targets, reading "Stack: Shock" as a spell coming at him. Target order is XMage's.
+ *      A permanent in a target list says whose it is ("your permanent" / "Mage's permanent").
  *      A spell's later steps (mode, targets, kicker) open with why he started casting it (play.mjs castingLine).
  *      Baseline is gone; Planning is the first rung. */
 export const TABLE_ENV_VERSION = 2;
@@ -92,7 +93,7 @@ const ACTION_WORDS = { land: 'play land', cast: 'cast', activate: 'activate', at
 
 /** One legal choice, with its answer set apart in quotes at the end. Game 2 showed that a
  * line starting "p13: land Mountain" gets copied whole; the quoted id is the thing to copy. */
-function choiceLine(c) {
+function choiceLine(c, owners = new Map()) {
   const key = c.id ?? String(c.index);
   const what = c.description ?? c.name ?? key;
   const detail = [];
@@ -100,7 +101,10 @@ function choiceLine(c) {
   if (c.mana_cost) detail.push(c.mana_cost);
   if (c.power != null && c.toughness != null) detail.push(`${c.power}/${c.toughness}`);
   if (c.is_you) detail.push('you');
-  if (c.target_type && c.target_type !== 'card') detail.push(c.target_type);
+  // A permanent you might target says whose it is: he gave double strike to the Mage's creature in 28 of 47 tries.
+  const owner = c.target_type === 'permanent' ? owners.get(String(c.id)) : null;
+  if (owner) detail.push(`${owner} permanent`);
+  else if (c.target_type && c.target_type !== 'card') detail.push(c.target_type);
   return `  ${what}${detail.length ? ` (${detail.join(', ')})` : ''} -> "${key}"`;
 }
 
@@ -115,6 +119,13 @@ function stackLine(s, board) {
   const whose = s.owner ? (me && s.owner === me ? 'yours' : `${s.owner}'s`) : null;
   const aims = s.targets?.length ? ` → ${s.targets.map((t) => t.name || t.id).join(', ')}` : '';
   return `${name}${whose ? ` (${whose})` : ''}${aims}`;
+}
+
+/** Whose each permanent on the board is: "your" or "Mage's", by card id. */
+function permanentOwners(board) {
+  const owners = new Map();
+  for (const pl of board || []) for (const c of pl.battlefield || []) if (c.id != null) owners.set(String(c.id), pl.is_you ? 'your' : `${pl.name}'s`);
+  return owners;
 }
 
 /** His own spell or ability on the stack that has no targets yet: the one a target question is for. */
@@ -163,7 +174,8 @@ export function renderDecision(p) {
   if (p.incoming_attackers?.length) out.push('', `Attacking you: ${p.incoming_attackers.map((a) => `${a.id} ${a.name}${a.power != null ? ` ${a.power}/${a.toughness}` : ''}`).join(', ')}`);
   if (p.choices?.length) {
     out.push('', 'Legal choices (answer with the quoted id after the arrow):');
-    for (const c of p.choices) out.push(choiceLine(c));
+    const owners = permanentOwners(p.board);
+    for (const c of p.choices) out.push(choiceLine(c, owners));
   } else {
     out.push('', 'Legal choices: none besides passing.');
   }

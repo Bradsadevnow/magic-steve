@@ -306,3 +306,13 @@ test('env 2: a yes/no question says what each answer does', async () => {
   assert.match(ask('Mulligan down to 6 cards?'), /"yes" = Mulligan down to 6 cards\. "no" = don't\./);
   assert.doesNotMatch(renderDecision({ action_type: 'GAME_SELECT', message: 'Play spells and abilities', response_type: 'boolean' }), /"yes" =/, 'a priority stop is not a yes/no question');
 });
+
+test('env 2: a permanent in a target list says whose it is', async () => {
+  const { renderDecision } = await import('../server/magic/decide.mjs');
+  const board = [
+    { name: 'Steve', is_you: true, life: 20, library_size: 50, hand_size: 3, battlefield: [{ id: 'p12', name: 'Burnout Bashtronaut', power: 1, toughness: 1 }] },
+    { name: 'Mage', life: 12, library_size: 48, hand_size: 5, battlefield: [{ id: 'p36', name: 'Llanowar Elves', power: 1, toughness: 1 }] }];
+  const text = renderDecision({ action_type: 'GAME_TARGET', message: 'Select target creature', context: 'T4', board, stack: [{ name: 'Boros Charm', owner: 'Steve' }],
+    response_type: 'select', choices: [{ id: 'p12', name: 'Burnout Bashtronaut', power: 1, toughness: 1, target_type: 'permanent' }, { id: 'p36', name: 'Llanowar Elves', power: 1, toughness: 1, target_type: 'permanent' }] });
+  assert.match(text, /Burnout Bashtronaut \(1\/1, your permanent\) -> "p12"\n  Llanowar Elves \(1\/1, Mage's permanent\) -> "p36"/);
+});

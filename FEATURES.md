@@ -175,7 +175,7 @@ See [the gate](server/tools/gate.mjs), [Steve's boundary](server/tools/steve-bou
 
 ## Running and testing
 
-Use Node.js 24 and the npm lockfile. `Start Steve.bat` (or the command in the [README](README.md)) runs Magic Steve on `127.0.0.1:3740` with `STEVE_BRAIN=local`; the code's default port is 3737. `npm test` runs the automated checks (213 at the last count) for the turn pipeline, memory, consolidation, Bedtime, storybooks, imagination, the tool gate and the Magic table. Tests run in isolated temp workspaces and never touch `data/`. Live games are in [the Magic table](docs/MAGIC.md).
+Use Node.js 24 and the npm lockfile. `Start Steve.bat` (or the command in the [README](README.md)) runs Magic Steve on `127.0.0.1:3740` with `STEVE_BRAIN=local`; the code's default port is 3737. `npm test` runs the automated checks (214 at the last count) for the turn pipeline, memory, consolidation, Bedtime, storybooks, imagination, the tool gate and the Magic table. Tests run in isolated temp workspaces and never touch `data/`. Live games are in [the Magic table](docs/MAGIC.md).
 
 For a fresh install with semantic recall, download and cache the embedding model once from the repo root. Restart Steve afterward if he’s already running.
 
