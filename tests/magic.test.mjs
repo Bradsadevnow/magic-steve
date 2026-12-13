@@ -113,9 +113,9 @@ test('a nomination carries the reason on its own line, newlines squashed', () =>
 
 // ---- deciding ------------------------------------------------------------------------
 
-test('only Baseline is built; the other rungs say so', () => {
+test('Baseline and Planning are built; the rungs above say so', () => {
   assert.match(systemPrompt('baseline'), /Reply with ONE JSON object/);
-  assert.throws(() => systemPrompt('planning'), /isn't built yet/);
+  assert.throws(() => systemPrompt('memory'), /isn't built yet/);
   assert.throws(() => systemPrompt('chaos'), /unknown mode/);
 });
 

@@ -7,7 +7,8 @@
  *   receipts.jsonl   every Warden receipt, verbatim
  *   events.jsonl     XMage's own game history (evidence; written from the engine, never by Steve)
  *   game-log.txt     XMage's game log text (evidence)
- *   result.json      how it ended, plus per-game totals
+ *   plans.jsonl      Planning rung and up: every planning call, its ops, and the whole ledger after
+ *   result.json      how it ended, plus per-game totals (and the final ledger on planning rungs)
  *
  * Steve's interpretation (a postgame recap, later phases) goes in its own file,
  * labelled as his, and never into events.jsonl or game-log.txt.
@@ -39,6 +40,7 @@ export function createGameRecord(meta, { now = new Date(), dir = gamesDir() } = 
     folder,
     decision: (row) => append('decisions.jsonl', row),
     receipt: (row) => append('receipts.jsonl', row),
+    plan: (row) => append('plans.jsonl', row),
     events: (rows) => { for (const r of rows) append('events.jsonl', r); },
     appendLog: (text) => fs.appendFileSync(path.join(folder, 'game-log.txt'), String(text || '')),
     finish: (result) => write('result.json', { finished_at: new Date().toISOString(), ...result }),
@@ -64,6 +66,7 @@ export function readGames(dir = gamesDir()) {
       meta: JSON.parse(fs.readFileSync(metaPath, 'utf8')),
       result: fs.existsSync(resultPath) ? JSON.parse(fs.readFileSync(resultPath, 'utf8')) : null,
       decisions: readJsonl('decisions.jsonl'),
+      plans: readJsonl('plans.jsonl'),
     });
   }
   return games;

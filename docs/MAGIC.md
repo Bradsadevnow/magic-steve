@@ -52,7 +52,7 @@ The postgame appraisal picks from six reactions, two per dimension: **pressing**
 
 The mood moves only at the postgame for now; in-game updating waits for the Affect rung (M-09). Saved six-emotion moods from before 2026-12-12 read as no mood: they leave no stamp and match nothing.
 
-Memories form from every game, but only the Memory rung will read them. Baseline and Planning prompts never include memories, so their measurements stay clean.
+Memories form from every game, but only the Memory rung will read them. Baseline and Planning prompts never include memories or mood, so their measurements stay clean.
 
 If a bridge logs "already owns active game", the server put Steve back into an older game that never finished. Restart the XMage server.
 
@@ -66,6 +66,20 @@ If a bridge logs "already owns active game", the server put Steve back into an o
 
 Priority stops with nothing playable are auto-passed (`auto_passed`) without asking Steve.
 
+## The Planning rung
+
+`--mode planning` (or `run-steve-vs-cpu.sh N planning 0.2`) gives Steve a ledger of goals and plans that lasts the game ([plans.mjs](../server/magic/plans.mjs); ROADMAP M-07, Brad 2026-12-13). Everything else is Baseline's: the same primer (plus a short section on the ledger), decision text, legality, fallbacks and Warden.
+
+- **Goals and plans.** A goal is what he's going for ("race them before their landfall gets going"); a plan is a concrete way to reach one goal ("hold Burst Lightning for their first flier"). Each keeps its id for the whole game (`goal1`, `plan1`…, never reused). A revision adds a version under the same id. Statuses are active, achieved, abandoned (he dropped it) and invalidated (the game made it impossible). At most 3 active goals and 4 active plans, each under 120 characters.
+- **The planning call.** At the first decision of each of his own turns, before he's asked anything, one extra call ([planning-call.md](../server/magic/prompts/planning-call.md)) shows him the board, XMage's history since his last planning, his active ledger, any flags and the next free ids. He answers `{"ops": [...]}` with `establish`, `keep`, `revise`, `achieve`, `abandon` or `invalidate`, each with a reason. Ops are checked one at a time (card ids must be his and in the right zone, ids must be active, limits hold). If any is refused, he's told why and sends the whole answer again; ops from the retry that still fail are dropped (`partial`), and a call with nothing usable leaves the ledger as it was (`plan_failed`). First-try answers are `planned`, and fixed ones `planned_after_retry`. Closing a goal closes its active plans (recorded as `cascade`). A revise that changes nothing counts as a keep, marked `unchanged_revise`: in the shakedown Gemma used it that way, and refusing it cost a retry in about four planning calls out of ten.
+- **Plan kinds.** `hold` (keep these cards in hand), `use` (play or attack with them when he can), `protect` (keep these creatures out of combat) and `open` (anything else, no cards).
+- **Flags.** When a card a plan names leaves his hand and battlefield, the runtime raises a flag. It stays in the ledger until he answers that plan with any op. The runtime never edits his ledger.
+- **Decisions.** Each decision prompt starts with the active ledger only, latest versions and open flags. The full history stays in `plans.jsonl`, so the prompt doesn't grow as the game goes on (each decision records `ledger_tokens` to prove it). His reply may add `"serves": "plan2"` (or `"none"`).
+- **Adherence.** After each of his moves, the runtime judges it against every active hold, use and protect plan: `consistent` (carried out or kept to), `contradicts` (went against a plan he hadn't revised or dropped) or `unrelated`. Hold: casting a held card contradicts, and holding it when it was castable is consistent. Use: playing or attacking with it is consistent, and passing or attacking without it when it was offered contradicts. Protect: attacking or blocking with it contradicts. Targeting a card is never casting it. His `serves` claim is recorded apart; a `claim_mismatch` is claiming a plan while going against one.
+- **Postgame.** A filed planning game puts his plans for each turn ("My plans this turn: set plan1… because…") before his moves in his own lines, so extraction can quote them.
+
+The summary adds a planning block: planning calls and their accuracy, extra tokens, goals and plans per game with their statuses, plan life in turns, revisions per plan, adherence (runtime verdicts), claims (his `serves`), flags answered, drift (plans kept through two or more planning calls that never showed in his play), and the ledger's size in the first and second halves of games.
+
 ## Records
 
 Each game gets a folder under `data/magic/games/<id>/` (ignored by Git):
@@ -73,14 +87,16 @@ Each game gets a folder under `data/magic/games/<id>/` (ignored by Git):
 - `meta.json`: environment version, mode, model, temperature, decks, opponent and the system prompt.
 - `decisions.jsonl`: one row per decision, with the prompt, every attempt and its raw output, the outcome, `first_attempt_valid` and cost.
 - `receipts.jsonl`: every Warden receipt.
+- `plans.jsonl` (Planning rung): every planning call, with its prompt, each attempt, the ops applied and refused, and the whole ledger after.
 - `events.jsonl` and `game-log.txt`: XMage's own history and log. These are pulled after each decision, because the bridge disconnects when the game ends. They are evidence, and Steve never writes them.
-- `result.json`: the winner, the end reason and the totals.
+- `result.json`: the winner, the end reason and the totals (planning calls counted apart from decision calls), plus the final ledger on the Planning rung.
 - `recap.md` and `recap.json`: Steve's postgame answer and what that turn recalled, its reaction and his mood after. Written by the server's postgame, outside the game's totals.
 
 `TABLE_ENV_VERSION` in `decide.mjs` names the environment: the primer, the rendering, the legality checks and the fallbacks. Bump it whenever any of them changes. The summary compares games only within the same environment version, mode, temperature, opponent and model. Games played before version 1 are in `data/magic/shakedown/`.
 
 ## Known limits
 
-- Only the Baseline rung is built.
+- Baseline and Planning are built; Memory, Affect and Full are not.
+- Adherence covers hold, use and protect plans only. Open plans are measured by his `serves` claims alone.
 - XMage shuffles randomly and can't be seeded from outside, so compare rates across many games rather than replaying the same game.
 - The bridge reports `player_dead` when Steve dies. A game that ends on `game_over` with Steve alive is recorded as his win, unless XMage's log says he lost, conceded or left.

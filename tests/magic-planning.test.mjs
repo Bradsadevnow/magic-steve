@@ -1,0 +1,295 @@
+// The Planning rung (ROADMAP M-07): the goal and plan ledger, flags, adherence, the planning call in
+// the play loop, its records and stats, and a guard that Baseline didn't move.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createHash } from 'node:crypto';
+
+import { systemPrompt, renderDecision } from '../server/magic/decide.mjs';
+import {
+  createLedger, applyOps, raiseFlags, renderLedger, renderPlanning, openFlags, checkAdherence, checkServes,
+} from '../server/magic/plans.mjs';
+import { createGameRecord, readGames } from '../server/magic/record.mjs';
+import { playGame } from '../server/magic/play.mjs';
+import { summarize } from '../server/magic/summarize.mjs';
+import { gameConversation } from '../server/magic/file-game.mjs';
+
+// ---- fixtures -------------------------------------------------------------------------------
+
+const me = (over = {}) => ({
+  name: 'Steve', is_you: true, is_active: true, life: 20, library_size: 50, hand_size: 2,
+  hand: [{ id: 'p3', name: 'Burst Lightning', mana_cost: '{R}' }, { id: 'p8', name: 'Mountain', is_land: true }],
+  battlefield: [{ id: 'p10', name: 'Emberheart Challenger', power: 2, toughness: 2 }, { id: 'p20', name: 'Sacred Foundry', is_land: true }],
+  graveyard: [], exile: [], ...over,
+});
+const them = { name: 'Mage', is_you: false, life: 20, library_size: 50, hand_size: 6, battlefield: [] };
+const board = (over) => [me(over), them];
+
+const sha = (s) => createHash('sha256').update(s).digest('hex').slice(0, 12);
+
+function tempDir(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'magic-plan-test-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+// ---- Baseline didn't move -------------------------------------------------------------------
+
+test('Baseline is untouched: same primer hash, same decision text, no ledger anywhere', async (t) => {
+  // a45796ef6d93 is the primer every one of the first 48 Baseline games ran with.
+  assert.equal(sha(systemPrompt('baseline')), 'a45796ef6d93');
+  const planning = systemPrompt('planning');
+  assert.ok(planning.startsWith(systemPrompt('baseline')));
+  assert.match(planning, /"serves"/);
+  assert.throws(() => systemPrompt('memory'), /isn't built yet/);
+
+  const land = { action_pending: true, action_type: 'GAME_SELECT', message: 'Play spells and abilities', response_type: 'select',
+    context: 'T1 Precombat Main (Steve) YOUR_MAIN', board: [
+      { name: 'Steve', is_you: true, life: 20, library_size: 53, hand_size: 2, hand: [
+        { id: 'p3', name: 'Burst Lightning', mana_cost: '{R}', rules: ['{this} deals 2 damage to any target.'], playable: true },
+        { id: 'p8', name: 'Rockface Village', is_land: true, rules: ['{T}: Add {C}.', ': ', 'ICON_BADnope'] }], battlefield: [] },
+      { name: 'Mage', is_you: false, life: 20, library_size: 53, hand_size: 7, battlefield: [] }],
+    choices: [{ id: 'p8', index: 0, name: 'Rockface Village', action: 'land' }] };
+  // The exact text the committed Baseline code rendered before the Planning rung existed.
+  assert.equal(renderDecision(land), 'Decision: Play spells and abilities\nWhen: T1 Precombat Main (Steve) YOUR_MAIN\n\nBoard:\nSteve (you): life 20, library 53, hand 2\n Hand:\n  p3 Burst Lightning {R} [playable] — {this} deals 2 damage to any target.\n  p8 Rockface Village land — {T}: Add {C}.\nMage: life 20, library 53, hand 7\n\nLegal choices (answer with the quoted id after the arrow):\n  Rockface Village (play land) -> "p8"\nYou may pass with choice "no".');
+
+  const dir = tempDir(t);
+  const record = createGameRecord({ mode: 'baseline', temperature: 0.2, opponent: 'cpu', model: 'fake' }, { dir });
+  const seen = [];
+  const { bridge } = scriptedBridge([decision('T2 Precombat Main (Steve)', [{ id: 'p3', name: 'Burst Lightning', action: 'cast' }]), { game_over: true }]);
+  const res = await playGame({ bridge, record, mode: 'baseline', startRetryMs: 1,
+    callModel: async ({ messages }) => { seen.push(messages); return { content: '{"choice": "p3", "why": "burn"}', usage: {} }; } });
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0][0].content, systemPrompt('baseline'));
+  assert.doesNotMatch(seen[0][1].content, /goals and plans/);
+  assert.equal(res.ledger, null);
+  assert.equal(res.totals.planning, undefined);
+  assert.ok(!fs.existsSync(path.join(record.folder, 'plans.jsonl')));
+  const [game] = readGames(dir);
+  assert.equal(game.decisions[0].plan_check, undefined);
+});
+
+// ---- the ledger -----------------------------------------------------------------------------
+
+test('a goal and its plan can be set in one answer, using the ids the prompt announced', () => {
+  const ledger = createLedger();
+  assert.match(renderPlanning({ ledger, boardText: 'Board: x', recent: '', turn: 2 }), /New ids, in order: goal1, goal2\.\.\.; plan1, plan2\.\.\./);
+  const r = applyOps(ledger, [
+    { op: 'establish', goal: 'Race them before their landfall gets going', why: 'I have the faster deck' },
+    { op: 'establish', plan: 'Hold Burst Lightning for their first flier', for: 'goal1', kind: 'hold', cards: ['p3'], why: 'fliers beat my ground team' },
+  ], { turn: 2, board: board(), planning: 1 });
+  assert.deepEqual(r.rejected, []);
+  assert.deepEqual(r.applied.map((a) => a.id), ['goal1', 'plan1']);
+  assert.deepEqual(r.ledger.entries[1].versions[0].cards, [{ id: 'p3', name: 'Burst Lightning' }]);
+  assert.equal(ledger.entries.length, 0, 'the original is never mutated');
+  assert.equal(renderLedger(r.ledger), 'Your goals and plans:\n  goal1: Race them before their landfall gets going\n    plan1 [hold p3 Burst Lightning]: Hold Burst Lightning for their first flier');
+});
+
+test('ops are checked one by one: cards, kinds, limits, closed and unknown ids', () => {
+  let { ledger } = applyOps(createLedger(), [{ op: 'establish', goal: 'Win', why: '' }], { turn: 1, board: board() });
+  const r = applyOps(ledger, [
+    { op: 'establish', plan: 'Hold the land', for: 'goal1', kind: 'hold', cards: ['p20'] },        // on the battlefield
+    { op: 'establish', plan: 'Keep it safe', for: 'goal1', kind: 'protect', cards: ['p3'] },       // not a creature in play
+    { op: 'establish', plan: 'Use the bolt', for: 'goal1', kind: 'use', cards: ['p99'] },          // not his
+    { op: 'establish', plan: 'Be clever', for: 'goal1', kind: 'open', cards: ['p3'] },             // open names no cards
+    { op: 'establish', plan: 'Burn face', for: 'goal7', kind: 'open' },                             // no such goal
+    { op: 'establish', plan: 'x'.repeat(200), for: 'goal1' },
+    { op: 'dance', id: 'goal1' },
+    { op: 'keep', id: 'p3' },
+    { op: 'establish', plan: 'Attack with the Challenger', for: 'goal1', kind: 'use', cards: 'p10' },
+  ], { turn: 2, board: board() });
+  assert.equal(r.rejected.length, 8);
+  assert.match(r.rejected[0].error, /hold plan keeps cards in hand/);
+  assert.match(r.rejected[1].error, /not a creature you control/);
+  assert.match(r.rejected[2].error, /not in your hand or on your battlefield/);
+  assert.match(r.rejected[3].error, /open plan names no cards/);
+  assert.match(r.rejected[4].error, /goal7 isn't one/);
+  assert.match(r.rejected[5].error, /under 120/);
+  assert.match(r.rejected[6].error, /not an op/);
+  assert.match(r.rejected[7].error, /not one of your goals or plans/);
+  assert.deepEqual(r.applied.map((a) => a.id), ['plan1']);
+
+  ledger = r.ledger;
+  const more = applyOps(ledger, [
+    { op: 'establish', goal: 'Two' }, { op: 'establish', goal: 'Three' }, { op: 'establish', goal: 'Four' },
+  ], { turn: 3, board: board() });
+  assert.deepEqual(more.applied.map((a) => a.id), ['goal2', 'goal3']);
+  assert.match(more.rejected[0].error, /already have 3 active goals/);
+});
+
+test('a revision keeps the id and the history; a closed goal closes its plans; ids are never reused', () => {
+  let { ledger } = applyOps(createLedger(), [
+    { op: 'establish', goal: 'Race them' },
+    { op: 'establish', plan: 'Attack every turn', for: 'goal1', kind: 'use', cards: ['p10'] },
+  ], { turn: 2, board: board(), planning: 1 });
+  // A revision that changes nothing is a keep, marked as such.
+  let r = applyOps(ledger, [{ op: 'revise', id: 'plan1', text: 'Attack every turn' }], { turn: 3, board: board() });
+  assert.deepEqual(r.rejected, []);
+  assert.deepEqual(r.applied, [{ op: 'keep', id: 'plan1', why: '', as: 'unchanged_revise' }]);
+  r = applyOps(ledger, [
+    { op: 'revise', id: 'plan1', text: 'Attack unless they have a bigger blocker', why: 'they played a 3/3' },
+    { op: 'keep', id: 'plan1' },
+  ], { turn: 3, board: board(), planning: 2 });
+  assert.match(r.rejected[0].error, /already has an op in this answer/);
+  ledger = r.ledger;
+  const plan = ledger.entries.find((e) => e.id === 'plan1');
+  assert.deepEqual(plan.versions.map((v) => [v.v, v.text]), [[1, 'Attack every turn'], [2, 'Attack unless they have a bigger blocker']]);
+  assert.deepEqual(plan.history.map((h) => h.op), ['establish', 'revise']);
+
+  r = applyOps(ledger, [{ op: 'abandon', id: 'goal1', why: 'they stabilized' }, { op: 'establish', goal: 'Grind them out' }], { turn: 5, board: board(), planning: 3 });
+  ledger = r.ledger;
+  assert.deepEqual(ledger.entries.map((e) => [e.id, e.status]), [['goal1', 'abandoned'], ['plan1', 'abandoned'], ['goal2', 'active']]);
+  assert.equal(ledger.entries[1].history.at(-1).by, 'cascade');
+  assert.ok(r.applied.some((a) => a.cascade));
+  r = applyOps(ledger, [{ op: 'keep', id: 'plan1' }], { turn: 6, board: board() });
+  assert.match(r.rejected[0].error, /already abandoned/);
+  assert.equal(applyOps(ledger, [{ op: 'establish', plan: 'New', for: 'goal2' }], { turn: 6, board: board() }).applied[0].id, 'plan2');
+});
+
+test('a plan whose card leaves is flagged once, shown, and answered by any op on that plan', () => {
+  let { ledger } = applyOps(createLedger(), [
+    { op: 'establish', goal: 'Race' },
+    { op: 'establish', plan: 'Hold the bolt for a flier', for: 'goal1', kind: 'hold', cards: ['p3'] },
+  ], { turn: 2, board: board() });
+  assert.deepEqual(raiseFlags(ledger, board(), { turn: 2 }), []);
+  const gone = board({ hand: [{ id: 'p8', name: 'Mountain' }], graveyard: [{ name: 'Burst Lightning' }] });
+  const [flag] = raiseFlags(ledger, gone, { turn: 3, decision: 9 });
+  assert.equal(flag.where, 'is in your graveyard');
+  assert.deepEqual(raiseFlags(ledger, gone, { turn: 3 }), [], 'not raised twice');
+  assert.match(renderLedger(ledger), /Flags:\n {2}plan1: p3 Burst Lightning is in your graveyard\./);
+  assert.match(renderPlanning({ ledger, boardText: '', turn: 4 }), /Answer each flagged plan with any op/);
+
+  ({ ledger } = applyOps(ledger, [{ op: 'keep', id: 'plan1', why: 'another one may come' }], { turn: 4, board: gone, planning: 2 }));
+  assert.deepEqual(openFlags(ledger), []);
+  assert.equal(ledger.flags[0].resolved_by, 'keep');
+  assert.equal(ledger.flags[0].resolved_at, 2);
+  assert.deepEqual(raiseFlags(ledger, gone, { turn: 5 }), [], 'a kept plan is not flagged again for the same card');
+});
+
+// ---- adherence ------------------------------------------------------------------------------
+
+test('adherence: hold, use and protect judged from the move, apart from his own claim', () => {
+  const { ledger } = applyOps(createLedger(), [
+    { op: 'establish', goal: 'Race' },
+    { op: 'establish', plan: 'Hold the bolt', for: 'goal1', kind: 'hold', cards: ['p3'] },
+    { op: 'establish', plan: 'Keep the Challenger home', for: 'goal1', kind: 'protect', cards: ['p10'] },
+  ], { turn: 2, board: board() });
+  const priority = { choices: [{ id: 'p3', action: 'cast' }, { id: 'p8', action: 'land' }] };
+  const verdict = (p, move) => Object.fromEntries(checkAdherence(ledger, p, move).map((v) => [v.plan, v.verdict]));
+
+  assert.deepEqual(verdict(priority, { verb: 'mtg_choose', args: { choice: 'p3' } }), { plan1: 'contradicts', plan2: 'unrelated' });
+  assert.deepEqual(verdict(priority, { verb: 'mtg_choose', args: { choice: 'p8' } }), { plan1: 'consistent', plan2: 'unrelated' });
+  // Targeting a card is not casting it.
+  assert.deepEqual(verdict({ choices: [{ id: 'p3' }, { id: 'p1' }] }, { verb: 'mtg_choose', args: { choice: 'p3' } }), { plan1: 'unrelated', plan2: 'unrelated' });
+
+  const attack = { choices: [{ id: 'p10', choice_type: 'attacker' }, { id: 'all', choice_type: 'special' }] };
+  assert.equal(verdict(attack, { verb: 'mtg_choose', args: { attackers: 'all' } }).plan2, 'contradicts');
+  assert.equal(verdict(attack, { verb: 'mtg_pass', args: {} }).plan2, 'consistent');
+  const block = { choices: [{ id: 'p10', choice_type: 'blocker' }] };
+  assert.equal(verdict(block, { verb: 'mtg_choose', args: { blockers: 'p10:p50' } }).plan2, 'contradicts');
+
+  const use = applyOps(ledger, [{ op: 'establish', plan: 'Bolt something', for: 'goal1', kind: 'use', cards: ['p3'] }], { turn: 3, board: board() }).ledger;
+  const useVerdict = (move) => checkAdherence(use, priority, move).find((v) => v.plan === 'plan3').verdict;
+  assert.equal(useVerdict({ verb: 'mtg_choose', args: { choice: 'p3' } }), 'consistent');
+  assert.equal(useVerdict({ verb: 'mtg_pass', args: {} }), 'contradicts');
+  assert.equal(useVerdict({ verb: 'mtg_choose', args: { choice: 'p8' } }), 'unrelated', 'a land first is not passing it up');
+
+  const cast = checkAdherence(ledger, priority, { verb: 'mtg_choose', args: { choice: 'p3' } });
+  assert.deepEqual(checkServes(ledger, 'plan2', cast), { serves: 'plan2', serves_valid: true, claim_mismatch: true });
+  assert.deepEqual(checkServes(ledger, 'none', cast), { serves: 'none', serves_valid: true, claim_mismatch: false });
+  assert.deepEqual(checkServes(ledger, 'plan9', cast), { serves: 'plan9', serves_valid: false, claim_mismatch: false });
+  assert.deepEqual(checkServes(ledger, undefined, cast), { serves: null, serves_valid: null, claim_mismatch: false });
+});
+
+// ---- a planning game ------------------------------------------------------------------------
+
+function decision(context, choices, over = {}) {
+  return { action_pending: true, action_type: 'GAME_SELECT', message: 'Play spells and abilities', response_type: 'select', context, board: board(), choices, ...over };
+}
+
+function scriptedBridge(script) {
+  let i = 0;
+  return {
+    bridge: {
+      async call(name) {
+        if (name === 'pass_priority') return script[i];
+        if (name === 'choose_action') { i++; return script[i]; }
+        if (name === 'get_game_history') return { history: i === 0 ? 'Turn 1 (Mage):\n  - Mage played Forest' : '', cursor: 1, event_count: i === 0 ? 1 : 0 };
+        if (name === 'get_game_log') return { log: '', cursor: 1 };
+        return {};
+      },
+    },
+  };
+}
+
+test('a planning game plans once per turn of his, retries bad ops, checks moves, and records it all', async (t) => {
+  const dir = tempDir(t);
+  const record = createGameRecord({ mode: 'planning', temperature: 0.2, opponent: 'cpu', model: 'fake' }, { dir });
+  const gone = board({ hand: [{ id: 'p8', name: 'Mountain' }], graveyard: [{ name: 'Burst Lightning' }] });
+  const script = [
+    decision('T2 Precombat Main (Steve)', [{ id: 'p3', name: 'Burst Lightning', action: 'cast' }, { id: 'p8', name: 'Mountain', action: 'land' }]),
+    decision('T2 Precombat Main (Steve)', [{ id: 'p3', name: 'Burst Lightning', action: 'cast' }]),
+    decision('T3 Combat (Mage)', [{ id: 'p10', name: 'Emberheart Challenger', choice_type: 'blocker' }], { message: 'Select blockers', board: board({ is_active: false }) }),
+    decision('T4 Precombat Main (Steve)', [{ id: 'p8', name: 'Mountain', action: 'land' }], { board: gone }),
+    { game_over: true },
+  ];
+  const { bridge } = scriptedBridge(script);
+  const replies = [
+    // Planning, turn 2: one bad op, then fixed.
+    '{"ops": [{"op": "establish", "goal": "Race them"}, {"op": "establish", "plan": "Hold the bolt", "for": "goal1", "kind": "hold", "cards": ["p20"]}]}',
+    '{"ops": [{"op": "establish", "goal": "Race them", "why": "fast deck"}, {"op": "establish", "plan": "Hold the bolt for a flier", "for": "goal1", "kind": "hold", "cards": ["p3"], "why": "fliers"}]}',
+    '{"choice": "p8", "why": "land first", "serves": "plan1"}',
+    '{"choice": "p3", "why": "burn face", "serves": "plan1"}',
+    // Their turn: no planning call; he declines to block.
+    '{"choice": "no", "why": "take it", "serves": "none"}',
+    // Planning, turn 4: the bolt is gone (flagged); he gives up on the plan.
+    '{"ops": [{"op": "invalidate", "id": "plan1", "why": "I already used it"}]}',
+    '{"choice": "p8", "why": "land", "serves": "none"}',
+  ];
+  const seen = [];
+  const res = await playGame({ bridge, record, mode: 'planning', startRetryMs: 1,
+    callModel: async ({ messages, maxTokens }) => { seen.push({ messages, maxTokens }); return { content: replies.shift(), usage: { prompt_tokens: 100, completion_tokens: 20 } }; } });
+  assert.equal(replies.length, 0);
+  record.finish({ end_reason: res.endReason, winner: res.winner, totals: res.totals, ledger: res.ledger });
+
+  // The planning call has its own primer and token budget, and was told what went wrong.
+  assert.match(seen[0].messages[0].content, /this is your moment to plan/);
+  assert.equal(seen[0].maxTokens, 600);
+  assert.match(seen[0].messages[1].content, /Since your last planning:\nTurn 1 \(Mage\):/);
+  assert.match(seen[1].messages.at(-1).content, /a hold plan keeps cards in hand/);
+  // Decisions carry the active ledger first; the full history never goes in.
+  assert.match(seen[2].messages[1].content, /^Your goals and plans:\n {2}goal1: Race them\n {4}plan1 \[hold p3 Burst Lightning\]/);
+  assert.match(seen[5].messages[1].content, /Flags:\n {2}plan1: p3 Burst Lightning is in your graveyard/);
+  assert.match(seen[6].messages[1].content, /^Your goals and plans:\n {2}goal1: Race them\n\nDecision/);
+
+  const [game] = readGames(dir);
+  assert.deepEqual(game.plans.map((r) => [r.turn, r.outcome]), [[2, 'planned_after_retry'], [4, 'planned']]);
+  assert.deepEqual(game.plans[1].open_flags_before, ['flag1']);
+  const d = game.decisions;
+  assert.deepEqual(d.map((x) => x.plan_check?.map((v) => v.verdict)), [['consistent'], ['contradicts'], ['unrelated'], []]);
+  assert.deepEqual(d.map((x) => x.serves), ['plan1', 'plan1', 'none', 'none']);
+  assert.equal(d[1].claim_mismatch, true);
+  assert.ok(d.every((x) => x.ledger_tokens > 0));
+  assert.equal(res.totals.planning.calls, 2);
+  assert.equal(res.totals.planning.model_calls, 3);
+  assert.equal(res.totals.model_calls, 4, 'decision calls are counted apart from planning calls');
+  assert.equal(res.ledger.flags[0].resolved_by, 'invalidate');
+
+  const [row] = summarize(readGames(dir));
+  assert.equal(row.planning.calls_per_game, 2);
+  assert.equal(row.planning.first_try_pct, 50);
+  assert.equal(row.planning.tokens_per_game, 360);
+  assert.deepEqual(row.planning.plan_status, { active: 0, achieved: 0, abandoned: 0, invalidated: 1 });
+  assert.equal(row.planning.adherence.adherence_pct, 50);
+  assert.equal(row.planning.claims.claim_mismatches, 1);
+  assert.equal(row.planning.flags.answered_pct, 100);
+  assert.equal(row.planning.drift_plans_per_game, 0);
+
+  // The filed postgame carries his plans as his own words, before his moves.
+  const convo = gameConversation(path.join(dir, game.id));
+  const t2 = convo.turns.find((x) => x.kind === 'in_game' && x.game_turn === 2).content;
+  assert.match(t2, /^My plans this turn:\n- set goal1: Race them, because fast deck\n- set plan1: Hold the bolt for a flier \(hold Burst Lightning\), because fliers\n\nMy moves:\n1\. land first/);
+  assert.match(convo.turns.find((x) => x.kind === 'in_game' && x.game_turn === 4).content, /- gave up on plan1, because I already used it/);
+});

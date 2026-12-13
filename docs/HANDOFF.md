@@ -11,7 +11,8 @@ Magic Steve runs on Node 24 (`http://127.0.0.1:3740` via `Start Steve.bat`, brai
 | Evidence | What it establishes |
 | --- | --- |
 | Live games vs XMage's AI, 2026-12-12 and 13 (Session M1) | 48 Baseline games in environment 1: 10 wins and 38 losses (20.8%), 96.4% first try, 3.6% recovered, 0.1% failed; about 40 model calls and 53k tokens a game. Games #12 to #37 are filed and waiting for extraction. |
-| `node --test tests/*.test.mjs`, Node 24, 2026-12-13 (Session M1) | 196/196 passed in the fork, including `tests/magic.test.mjs` (a scripted game against a fake bridge) and `tests/magic-memory.test.mjs` (filing, Steve-only game extraction and the recap, in a temporary database). |
+| Planning shakedown, 2026-12-13 (Session M1) | 3 games, all lost, kept in `data/magic/shakedown/planning/`. 5.3 planning calls a game at about 15k extra tokens; the ledger in decision prompts stayed flat (median 129 tokens in both halves of games). 56% of planning calls were first try, most retries from revising a plan to the same words (now counted as a keep). Plans were often trivial ("play a land" as a use plan). Cast-and-cancel loops inflated asked decisions (97 a game against Baseline's 39) and contradictions. |
+| `node --test tests/*.test.mjs`, Node 24, 2026-12-13 (Session M1) | 203/203 passed in the fork, including `tests/magic-planning.test.mjs` (the ledger, flags, adherence, a scripted planning game, and a guard that Baseline's primer hash and decision text are unchanged), plus `tests/magic.test.mjs` (a scripted game against a fake bridge) and `tests/magic-memory.test.mjs` (filing, Steve-only game extraction and the recap, in a temporary database). |
 | Live games vs XMage's AI, 2026-12-12 (Session M1) | Five shakedown games set table environment 1 (kept in `data/magic/shakedown/`). The first environment-1 game had 26 asked decisions, all legal on the first try, and lost. |
 | `node --test tests/*.test.mjs`, Node 24, 2026-12-09 (Session 15) | 241/241 passed after Bedtime, the imagination window, the show-queue fix, the stage reload, dream moons and the sleep step. |
 | Database copies, 2026-12-09 (Session 15) | A full bedtime (lock, 423, live steps on cockpit and stage, lullaby, wake card, one run); show 6 replayed in the imagination window with Auditor Brad and Gerald on their sentences; dream moons with threads and a working card; a stage reloading itself after a server restart. |
@@ -23,7 +24,8 @@ Magic Steve runs on Node 24 (`http://127.0.0.1:3740` via `Start Steve.bat`, brai
 
 - Every postgame so far picks the same pair at intensity 4 (slipping + doubting for a loss, surging + assured for a win), so a close game and a blowout move his mood the same. The appraisal could be pushed to use the whole 1–5 range.
 - Posture never moves: no postgame has picked pressing or bracing. It may only come alive at the Affect rung (M-09), when he reacts during a game.
-- Next rung: M-07, Planning ([ROADMAP](../ROADMAP.md)).
+- **The cast-and-cancel loop** (Baseline and Planning): he starts a spell, passes at its target or kicker prompt, which cancels it, and starts it again, up to 31 times in one Baseline game. Planning's use plans make it worse. A fix (telling him passing there cancels the spell, or a runtime loop guard) changes the environment for both rungs, so it needs `TABLE_ENV_VERSION` 2 and a fresh Baseline batch. Brad's call.
+- The Planning rung (M-07) is built and shaken down; next is a real batch ([MAGIC.md](MAGIC.md#the-planning-rung)).
 
 ## Session log
 

@@ -32,8 +32,12 @@ import { createBridge } from './bridge.mjs';
 import { createGameRecord } from './record.mjs';
 import { createTableWarden } from './table-boundary.mjs';
 import {
-  MODES, TABLE_ENV_VERSION, systemPrompt, renderDecision, parseReply, validateReply, fallbackMove, onlyPass, passIsLegal,
+  MODES, TABLE_ENV_VERSION, PLANNING_MODES, systemPrompt, planningSystemPrompt, renderBoard, renderDecision, parseReply, validateReply,
+  fallbackMove, onlyPass, passIsLegal,
 } from './decide.mjs';
+import {
+  createLedger, applyOps, raiseFlags, renderLedger, renderPlanning, openFlags, checkAdherence, checkServes, estimateTokens as ledgerTokens,
+} from './plans.mjs';
 
 const MAX_DECISIONS = 3000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -65,14 +69,18 @@ export function createEvidence(bridge, record) {
   let logCursor;
   let events = 0;
   let logText = '';
+  let recent = '';
   return {
     get events() { return events; },
     get logText() { return logText; },
+    /** XMage's history since the last call, for the planning call: the newest 1500 characters. */
+    takeRecent() { const out = recent.slice(-1500); recent = ''; return out; },
     async pull(atDecision) {
       try {
         const h = await bridge.call('get_game_history', historyCursor != null ? { cursor: historyCursor } : {});
         if (h?.history && String(h.history).trim()) {
           record.events([{ at_decision: atDecision, event_count: h.event_count ?? null, history: h.history }]);
+          recent += `${String(h.history).trim()}\n`;
           events += h.event_count ?? 1;
         }
         if (h?.cursor != null) historyCursor = h.cursor;
@@ -101,6 +109,17 @@ export function decideWinner({ endReason, last, lastBoard, logText }) {
   return 'unknown';
 }
 
+/** True when the decision falls in Steve's own turn. */
+function isMyTurn(p) {
+  const me = (p?.board || []).find((pl) => pl.is_you);
+  return Boolean(me?.is_active);
+}
+
+function planRetryText(error, rejected) {
+  const lines = error ? [`That didn't work: ${error}.`] : ['Some ops didn\'t work:', ...rejected.map((r) => `- ${JSON.stringify(r.op)}: ${r.error}`)];
+  return `${lines.join('\n')}\nSend your whole answer again, fixed, as one JSON object: {"ops": [...]}.`;
+}
+
 function retryText(error) {
   return `That didn't work: ${error}. Look at the legal choices again and reply with one JSON object.`;
 }
@@ -114,9 +133,10 @@ function retryText(error) {
  */
 export async function playGame({
   bridge, callModel, record, mode = 'baseline', temperature = 0.2, maxTokens = 300,
-  log = () => {}, clock = () => performance.now(), startRetries = 150, startRetryMs = 2000,
+  log = () => {}, clock = () => performance.now(), startRetries = 150, startRetryMs = 2000, planMaxTokens = 600,
 }) {
   const system = systemPrompt(mode);
+  const planningOn = PLANNING_MODES.has(mode);
   let fulfillStartedAt = null;
   const timedBridge = { call: (name, args) => { fulfillStartedAt = clock(); return bridge.call(name, args); } };
   const warden = createTableWarden({ bridge: timedBridge });
@@ -127,6 +147,75 @@ export async function playGame({
     decisions: 0, asked: 0, first_attempt_valid: 0, model_calls: 0, prompt_tokens: 0, completion_tokens: 0,
     tokens_estimated: false, think_ms: [], outcomes: {}, turns: 0,
   };
+  // The Planning rung's ledger. Baseline never touches any of this.
+  let ledger = planningOn ? createLedger() : null;
+  let lastPlannedTurn = 0;
+  if (planningOn) totals.planning = { calls: 0, model_calls: 0, prompt_tokens: 0, completion_tokens: 0, think_ms_total: 0, outcomes: {} };
+
+  /** One planning call: his ledger ops for the turn that's starting. A failed call leaves the ledger as it was. */
+  async function plan(p, turn) {
+    const planning = totals.planning.calls + 1;
+    const t0 = clock();
+    const prompt = renderPlanning({ ledger, boardText: renderBoard(p.board), recent: evidence.takeRecent(), turn });
+    const messages = [{ role: 'system', content: planningSystemPrompt() }, { role: 'user', content: prompt }];
+    const row = { n: planning, turn, at_decision: totals.decisions + 1, prompt, open_flags_before: openFlags(ledger).map((f) => f.id), attempts: [], calls: [] };
+    let result = null;
+    for (let attempt = 1; attempt <= 2 && !result; attempt++) {
+      const a = { n: attempt };
+      const callStart = clock();
+      let content = '';
+      try {
+        const res = await callModel({ messages, temperature, maxTokens: planMaxTokens });
+        content = res?.content ?? '';
+        const usage = res?.usage || {};
+        const cost = {
+          latency_ms: Math.round(clock() - callStart),
+          prompt_tokens: usage.prompt_tokens ?? messages.reduce((sum, m) => sum + estimateTokens(m.content), 0),
+          completion_tokens: usage.completion_tokens ?? estimateTokens(content),
+          estimated: usage.prompt_tokens == null || usage.completion_tokens == null,
+        };
+        row.calls.push(cost);
+        totals.planning.prompt_tokens += cost.prompt_tokens;
+        totals.planning.completion_tokens += cost.completion_tokens;
+      } catch (e) {
+        row.calls.push({ latency_ms: Math.round(clock() - callStart), error: e.message });
+        a.result = 'model_error';
+        a.error = `the model call failed (${e.message})`;
+      }
+      totals.planning.model_calls += 1;
+      a.raw = content;
+      if (!a.result) {
+        const parsed = parseReply(content);
+        if (!parsed.ok) { a.result = 'unparseable'; a.error = parsed.error; }
+        else if (!Array.isArray(parsed.reply.ops)) { a.result = 'unparseable'; a.error = 'the reply needs "ops": a list'; }
+        else {
+          a.parsed = parsed.reply;
+          const r = applyOps(ledger, parsed.reply.ops, { turn, board: p.board, planning });
+          a.applied = r.applied;
+          a.rejected = r.rejected;
+          if (!r.rejected.length) { a.result = 'ok'; result = r; }
+          else if (attempt === 2 && r.applied.length) { a.result = 'partial'; result = r; }
+          else a.result = 'rejected_ops';
+        }
+      }
+      row.attempts.push(a);
+      if (!result && attempt === 1) {
+        messages.push({ role: 'assistant', content: content || '(no reply)' }, { role: 'user', content: planRetryText(a.error, a.rejected || []) });
+      }
+    }
+    const last = row.attempts.at(-1);
+    row.outcome = !result ? 'plan_failed' : last.result === 'partial' ? 'partial' : row.attempts.length === 1 ? 'planned' : 'planned_after_retry';
+    if (result) ledger = result.ledger;
+    row.applied = result?.applied ?? [];
+    row.rejected = last.rejected ?? [];
+    row.ledger_after = ledger;
+    row.think_ms = Math.round(clock() - t0);
+    totals.planning.calls += 1;
+    totals.planning.think_ms_total += row.think_ms;
+    totals.planning.outcomes[row.outcome] = (totals.planning.outcomes[row.outcome] || 0) + 1;
+    record.plan(row);
+    log(`plan ${planning} (turn ${turn}) -> ${row.outcome}: ${row.applied.map((x) => `${x.op} ${x.id}`).join(', ') || 'no changes'}`);
+  }
 
   // Wait for the game to start: before it does, the bridge answers with an error.
   let p = null;
@@ -154,6 +243,15 @@ export async function playGame({
     bridgeErrors = 0;
     if (!p?.action_pending) { p = await bridge.call('pass_priority', {}); continue; }
 
+    if (planningOn) {
+      const turnNow = turnOf(p.context);
+      if (p.board) raiseFlags(ledger, p.board, { turn: turnNow, decision: totals.decisions + 1 });
+      if (turnNow && turnNow > lastPlannedTurn && isMyTurn(p)) {
+        lastPlannedTurn = turnNow;
+        await plan(p, turnNow);
+      }
+    }
+
     warden.startDecision();
     const t0 = clock();
     fulfillStartedAt = null;
@@ -176,7 +274,13 @@ export async function playGame({
       next = r.decision === 'ACCEPT' && !bridgeRejected(r.fetched) ? r.fetched : null;
     } else {
       totals.asked += 1;
-      const prompt = renderDecision(p);
+      let prompt = renderDecision(p);
+      if (planningOn) {
+        // Only the active ledger goes in; its full history stays in plans.jsonl.
+        const ledgerText = renderLedger(ledger);
+        row.ledger_tokens = ledgerTokens(ledgerText);
+        prompt = `${ledgerText}\n\n${prompt}`;
+      }
       row.prompt = prompt;
       const messages = [{ role: 'system', content: system }, { role: 'user', content: prompt }];
       let moved = null;
@@ -255,6 +359,11 @@ export async function playGame({
         row.outcome = moved.passed ? (first ? 'passed' : 'passed_after_retry') : (first ? 'chose' : 'chose_after_retry');
         row.decided_by = 'steve';
         next = moved.next;
+        if (planningOn) {
+          const ok = row.attempts.find((x) => x.result === 'ok');
+          row.plan_check = checkAdherence(ledger, p, ok.move);
+          Object.assign(row, checkServes(ledger, ok.parsed?.serves, row.plan_check));
+        }
       } else {
         const fb = fallbackMove(p);
         const lastError = row.attempts.at(-1)?.error || 'no usable answer';
@@ -279,7 +388,7 @@ export async function playGame({
   }
 
   const winner = decideWinner({ endReason, last: p, lastBoard, logText: evidence.logText });
-  return { endReason, last: p, totals, winner, events: evidence.events };
+  return { endReason, last: p, totals, winner, events: evidence.events, ledger };
 }
 
 function median(xs) {
@@ -352,10 +461,10 @@ async function main() {
   });
   console.log(`Game ${record.id}: Steve (${opts.deck}) vs ${opts.opponent}, mode ${opts.mode}, temperature ${opts.temperature}, model ${model}`);
 
-  const { endReason, totals, winner, events } = await playGame({
+  const { endReason, totals, winner, events, ledger } = await playGame({
     bridge, callModel, record, mode: opts.mode, temperature: opts.temperature, maxTokens: opts.maxTokens, log: console.log,
   });
-  record.finish({ end_reason: endReason, winner, events, totals: finishTotals(totals) });
+  record.finish({ end_reason: endReason, winner, events, totals: finishTotals(totals), ...(ledger ? { ledger } : {}) });
   // After the game, and outside its numbers: the postgame, a real turn on the web server, then saved for review.
   const after = [];
   if (opts.fileTo) {

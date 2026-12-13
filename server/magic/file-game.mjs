@@ -54,6 +54,20 @@ export function describeMove(row) {
   return row.outcome || 'no move';
 }
 
+/** His planning for one game turn, in words: the ops that went through, with his reasons. */
+export function describePlanning(rows) {
+  const lines = [];
+  for (const row of rows) {
+    for (const a of row.applied || []) {
+      const what = a.op === 'establish' ? `set ${a.id}: ${a.text}${a.kind && a.kind !== 'open' ? ` (${a.kind} ${(a.cards || []).map(c => c.name).join(', ')})` : ''}`
+        : a.op === 'revise' ? `revised ${a.id}: ${a.text}`
+        : `${{ keep: 'kept', achieve: 'achieved', abandon: 'abandoned', invalidate: 'gave up on' }[a.op] || a.op} ${a.id}`;
+      lines.push(`- ${what}${a.why ? `, because ${a.why.replace(/\.$/u, '')}` : ''}`);
+    }
+  }
+  return lines;
+}
+
 const whyOf = row => [...(row.attempts || [])].reverse().find(attempt => attempt.result === 'ok')?.parsed?.why?.trim()
   || row.attempts?.at(-1)?.parsed?.why?.trim() || '';
 
@@ -65,8 +79,9 @@ export function gameConversation(dir) {
   if (!result) throw new Error('That game has not finished.');
   const history = historyByTurn(readLines(path.join(dir, 'events.jsonl')));
   const asked = readLines(path.join(dir, 'decisions.jsonl')).filter(row => row.decided_by === 'steve');
+  const plans = readLines(path.join(dir, 'plans.jsonl'));
   const recap = fs.existsSync(path.join(dir, 'recap.md')) ? fs.readFileSync(path.join(dir, 'recap.md'), 'utf8').trim() : '';
-  const gameTurns = [...new Set([...history.keys(), ...asked.map(row => row.turn)])].filter(Number.isFinite).sort((a, b) => a - b);
+  const gameTurns = [...new Set([...history.keys(), ...asked.map(row => row.turn), ...plans.map(row => row.turn)])].filter(Number.isFinite).sort((a, b) => a - b);
   const turns = [];
   for (const n of gameTurns) {
     const events = history.get(n);
@@ -78,7 +93,10 @@ export function gameConversation(dir) {
     }
     turns.push({ role: 'table', kind: 'table', game_turn: n, content: table.join('\n') });
     const reasons = mine.map((row, i) => (whyOf(row) ? `${i + 1}. ${whyOf(row)}` : '')).filter(Boolean);
-    if (reasons.length) turns.push({ role: 'assistant', kind: 'in_game', game_turn: n, content: reasons.join('\n') });
+    // On planning rungs his plans for the turn come first, as his own words; Baseline games have none.
+    const planned = describePlanning(plans.filter(row => row.turn === n));
+    const mineText = planned.length ? [`My plans this turn:`, ...planned, ...(reasons.length ? ['', 'My moves:', ...reasons] : [])] : reasons;
+    if (mineText.length) turns.push({ role: 'assistant', kind: 'in_game', game_turn: n, content: mineText.join('\n') });
   }
   const won = result.winner === 'steve';
   const outcome = won ? 'Steve won' : result.winner === 'opponent' ? 'Steve lost' : 'The winner is unknown';

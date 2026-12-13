@@ -19,12 +19,23 @@ export const TABLE_ENV_VERSION = 1;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 export const MODES = ['baseline', 'planning', 'memory', 'affect', 'full'];
-export const BUILT_MODES = new Set(['baseline']);
+export const BUILT_MODES = new Set(['baseline', 'planning']);
+/** Rungs that keep a goal and plan ledger: Planning and every rung above it. */
+export const PLANNING_MODES = new Set(['planning', 'memory', 'affect', 'full']);
 
+const readPrompt = (name) => fs.readFileSync(path.join(PROMPTS, name), 'utf8').trim();
+
+/** The decision primer. Planning adds a short section on the ledger; Baseline's is untouched. */
 export function systemPrompt(mode) {
   if (!MODES.includes(mode)) throw new Error(`unknown mode '${mode}' (one of ${MODES.join(', ')})`);
   if (!BUILT_MODES.has(mode)) throw new Error(`mode '${mode}' isn't built yet; only ${[...BUILT_MODES].join(', ')} so far`);
-  return fs.readFileSync(path.join(PROMPTS, 'baseline.md'), 'utf8').trim();
+  const baseline = readPrompt('baseline.md');
+  return PLANNING_MODES.has(mode) ? `${baseline}\n\n${readPrompt('planning.md')}` : baseline;
+}
+
+/** The system prompt for the planning call at the start of each of his turns. */
+export function planningSystemPrompt() {
+  return readPrompt('planning-call.md');
 }
 
 // ---- rendering ---------------------------------------------------------------
@@ -80,6 +91,12 @@ function choiceLine(c) {
   if (c.is_you) detail.push('you');
   if (c.target_type && c.target_type !== 'card') detail.push(c.target_type);
   return `  ${what}${detail.length ? ` (${detail.join(', ')})` : ''} -> "${key}"`;
+}
+
+/** The board on its own, as the decision shows it: for the planning call. */
+export function renderBoard(board) {
+  if (!board) return '';
+  return ['Board:', ...board.map(playerBlock)].join('\n');
 }
 
 /** The user message for one decision: what's being asked, the board, the legal choices. */
