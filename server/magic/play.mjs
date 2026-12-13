@@ -71,17 +71,21 @@ export function createEvidence(bridge, record) {
   let events = 0;
   let logText = '';
   let recent = '';
+  let turnText = '';
   return {
     get events() { return events; },
     get logText() { return logText; },
     /** XMage's history since the last call, for the planning call: the newest 1500 characters. */
     takeRecent() { const out = recent.slice(-1500); recent = ''; return out; },
+    /** XMage's history since the last game turn ended, for the game mind's appraisal of that turn. */
+    takeTurn() { const out = turnText.slice(-3000); turnText = ''; return out; },
     async pull(atDecision) {
       try {
         const h = await bridge.call('get_game_history', historyCursor != null ? { cursor: historyCursor } : {});
         if (h?.history && String(h.history).trim()) {
           record.events([{ at_decision: atDecision, event_count: h.event_count ?? null, history: h.history }]);
           recent += `${String(h.history).trim()}\n`;
+          turnText += `${String(h.history).trim()}\n`;
           events += h.event_count ?? 1;
         }
         if (h?.cursor != null) historyCursor = h.cursor;
@@ -238,6 +242,7 @@ export async function playGame({
 
   let bridgeErrors = 0;
   let endReason = null;
+  let lastTurnSeen = 0;
   await evidence.pull(0);
   while (true) {
     if (p?.board) lastBoard = p.board;
@@ -253,6 +258,12 @@ export async function playGame({
     }
     bridgeErrors = 0;
     if (!p?.action_pending) { p = await bridge.call('pass_priority', {}); continue; }
+    // A new game turn: the one before it is over, so the game mind can read it (never awaited; decisions don't see it).
+    const turnSeen = turnOf(p.context);
+    if (turnSeen && turnSeen > lastTurnSeen) {
+      if (lastTurnSeen) emit('turn_end', { turn: lastTurnSeen, history: evidence.takeTurn() });
+      lastTurnSeen = turnSeen;
+    }
     emit('pending', { p, ledger });
 
     if (planningOn) {

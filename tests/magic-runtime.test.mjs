@@ -18,7 +18,7 @@ const board = [
 const decision = (turn) => ({ action_pending: true, action_type: 'GAME_SELECT', message: 'Play spells and abilities', response_type: 'select',
   context: `T${turn} Precombat Main (Steve)`, board, choices: [{ id: 'p3', name: 'Burst Lightning', action: 'cast' }, { id: 'p8', name: 'Mountain', action: 'land' }] });
 
-function fakeBridge(script) {
+function fakeBridge(script, { noEvents = false } = {}) {
   let i = 0;
   const moves = [];
   return {
@@ -26,23 +26,23 @@ function fakeBridge(script) {
     async call(name, args) {
       if (name === 'pass_priority') return script[i];
       if (name === 'choose_action') { moves.push(args); i++; return script[i]; }
-      if (name === 'get_game_history') return { history: '', cursor: 1, event_count: 0 };
+      if (name === 'get_game_history') return noEvents ? { history: 'No game events recorded yet.', cursor: 1, event_count: 0 } : { history: 'Steve drew a card', cursor: 1, event_count: 1 };
       if (name === 'get_game_log') return { log: '', cursor: 1 };
       return {};
     },
   };
 }
 
-function setup(t, replies, script, { talk = null } = {}) {
+function setup(t, replies, script, { talk = null, noEvents = false, fileGame = null } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'magic-runtime-test-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const bridge = fakeBridge(script);
+  const bridge = fakeBridge(script, { noEvents });
   const seen = [];
   const updates = [];
   const runtime = createMagicRuntime({
     dir, bridgeFactory: () => bridge, resolveModel: async () => 'fake-model', onUpdate: (s) => updates.push(s),
     callModel: async ({ messages }) => { seen.push(messages); return { content: replies.shift(), usage: { prompt_tokens: 10, completion_tokens: 2 } }; },
-    openTable: async () => { throw new Error('no launching in tests'); }, talk,
+    openTable: async () => { throw new Error('no launching in tests'); }, talk, fileGame,
   });
   return { dir, bridge, seen, updates, runtime };
 }
@@ -71,13 +71,16 @@ test('a benchmark game runs the plain loop: no pausing, no review, stamped bench
   await assert.rejects(runtime.start({ mode: 'memory' }), /isn't built yet/);
 });
 
-test('coaching: paused at the start, one step at a time, and every proposal reviewed', async (t) => {
+test('coaching: paused at the start, one step at a time, and only real moves reviewed', async (t) => {
   const replies = [
-    '{"choice": "p3", "why": "burn face"}',       // decision 1: proposed, Brad asks him to reconsider
-    '{"choice": "p8", "why": "land first"}',      // reconsidered, approved
-    '{"choice": "p3", "why": "burn"}',            // decision 2: Brad plays the land himself
+    '{"choice": "p3", "why": "burn face"}',          // decision 1: a cast waits; Brad asks him to reconsider
+    '{"choice": "p3", "why": "burn the elf"}',       // reconsidered, approved
+    '{"choice": "p8", "why": "land drop"}',          // decision 2: a land drop goes straight in
+    '{"choice": "no", "why": "nothing to do"}',      // decision 3: a pass goes straight in
+    '{"choice": "p3", "why": "burn"}',               // decision 4: a cast waits; Brad plays the land himself
   ];
-  const { dir, runtime, bridge, seen } = setup(t, replies, [decision(1), decision(2), { game_over: true }]);
+  const script = [decision(1), decision(2), decision(2), decision(3), { game_over: true }];
+  const { dir, runtime, bridge, seen } = setup(t, replies, script);
   await runtime.start({ mode: 'baseline', run_mode: 'coaching', paused: true, review: true });
   await new Promise((r) => setTimeout(r, 30));
   assert.equal(seen.length, 0, 'paused: Steve is not asked');
@@ -89,9 +92,9 @@ test('coaching: paused at the start, one step at a time, and every proposal revi
   assert.match(first.raw, /burn face/);
   assert.match(first.prompt, /^Brad, your coach, said this game:\n- Lands before spells when you can\.\n\nDecision:/);
   assert.throws(() => runtime.decide({ action: 'override', reply: { choice: 'p99' } }), /not one of the legal choices/);
-  runtime.decide({ action: 'reconsider', note: 'play your land first' });
-  const second = await until(() => runtime.snapshot().proposal?.raw?.includes('land first') && runtime.snapshot().proposal, 'the reconsidered proposal');
-  assert.match(seen[1].at(-1).content, /Brad, your coach, asks you to reconsider: play your land first/);
+  runtime.decide({ action: 'reconsider', note: 'is face the right target?' });
+  const second = await until(() => runtime.snapshot().proposal?.raw?.includes('the elf') && runtime.snapshot().proposal, 'the reconsidered proposal');
+  assert.match(seen[1].at(-1).content, /Brad, your coach, asks you to reconsider: is face the right target\?/);
   assert.equal(second.attempts[0].result, 'reconsider');
   runtime.decide({ action: 'approve' });
   await until(() => runtime.snapshot().decisions.length === 1, 'the first decision');
@@ -100,20 +103,25 @@ test('coaching: paused at the start, one step at a time, and every proposal revi
   assert.equal(seen.length, 2, 'still paused before decision 2');
 
   runtime.resume();
-  await until(() => runtime.snapshot().proposal, 'the second proposal');
+  // The land drop and the pass never wait; the next cast does.
+  const fourth = await until(() => runtime.snapshot().proposal, 'the cast in decision 4');
+  assert.equal(fourth.n, 4);
+  assert.equal(runtime.snapshot().decisions.length, 3);
   runtime.decide({ action: 'override', reply: { choice: 'p8' }, why: 'land drop matters more' });
   await runtime.current().done;
 
-  assert.deepEqual(bridge.moves, [{ choice: 'p8' }, { choice: 'p8' }]);
+  assert.deepEqual(bridge.moves, [{ choice: 'p3' }, { choice: 'p8' }, { choice: 'no' }, { choice: 'p8' }]);
   const [game] = readGames(dir);
   assert.equal(game.meta.run_mode, 'coaching');
-  const [d1, d2] = game.decisions;
+  const [d1, d2, d3, d4] = game.decisions;
   assert.equal(d1.outcome, 'chose');
   assert.equal(d1.first_attempt_valid, true, 'a reconsidered answer was still a legal first answer');
   assert.deepEqual(d1.coaching.map((c) => c.kind), ['reconsider', 'approve']);
-  assert.equal(d2.outcome, 'brad_chose');
-  assert.equal(d2.decided_by, 'brad');
-  assert.deepEqual(d2.coaching[0].proposed, { verb: 'mtg_choose', args: { choice: 'p3' } });
+  assert.deepEqual([d2.outcome, d2.coaching], ['chose', undefined], 'a land drop is not reviewed');
+  assert.deepEqual([d3.outcome, d3.coaching], ['passed', undefined], 'a pass is not reviewed');
+  assert.equal(d4.outcome, 'brad_chose');
+  assert.equal(d4.decided_by, 'brad');
+  assert.deepEqual(d4.coaching[0].proposed, { verb: 'mtg_choose', args: { choice: 'p3' } });
   const receipts = fs.readFileSync(path.join(dir, game.id, 'receipts.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
   assert.ok(receipts.some((r) => r.principal === 'brad' && r.decision === 'ACCEPT'), "Brad's move went through the Warden under his name");
 
@@ -154,4 +162,65 @@ test('chat at the table: refused in benchmark, recorded with its turn, and heard
   assert.deepEqual(lines.map((l) => [l.who, l.text, l.turn, l.decision_n]),
     [['brad', 'Play your land before you cast anything.', 3, 0], ['steve', 'Okay, land first.', 3, 0]]);
   await assert.rejects(runtime.chat('gg'), /No game is being played/);
+});
+
+test('the game mind is per game: reset at the start, one reading per finished turn, done before the postgame', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'magic-runtime-mind-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const script = [decision(1), decision(1), decision(2), decision(3), { game_over: true }];
+  let i = 0;
+  let pulls = 0;
+  const bridge = {
+    async call(name) {
+      if (name === 'pass_priority') return script[i];
+      if (name === 'choose_action') { i++; return script[i]; }
+      if (name === 'get_game_history') { pulls++; return { history: `event ${pulls}`, cursor: pulls, event_count: 1 }; }
+      return {};
+    },
+  };
+  const calls = [];
+  const mind = {
+    reset: (id) => { calls.push(['reset', id]); return { posture: 0.5, momentum: 0.5, confidence: 0.5 }; },
+    appraise: async ({ turn, text }) => {
+      calls.push(['appraise', turn, text]);
+      await new Promise((r) => setTimeout(r, 40));   // slower than the game: filing must still wait for it
+      return { appraisal: { status: 'selected', reaction: 'surging', secondaryReaction: 'assured', intensity: 3, situation: `turn ${turn}` },
+        state: { posture: 0.5, momentum: 0.5 + turn / 10, confidence: 0.55 } };
+    },
+  };
+  let movesAtFiling = null;
+  const runtime = createMagicRuntime({
+    dir, bridgeFactory: () => bridge, resolveModel: async () => 'fake-model', mind,
+    callModel: async () => ({ content: '{"choice": "no", "why": "pass"}', usage: {} }),
+    fileGame: async () => { movesAtFiling = runtime.snapshot().mind.moves.length; return { ok: true, archiveId: 1 }; },
+  });
+  await runtime.start({ mode: 'baseline', run_mode: 'benchmark', file: true });
+  await runtime.current().done;
+  assert.equal(calls[0][0], 'reset', 'the mind starts from rest before the first decision');
+  assert.deepEqual(calls.slice(1).map((c) => c[1]), [1, 2], 'turns 1 and 2 ended; turn 3 ends with the game, which the postgame reads');
+  assert.match(calls[1][2], /^event 1\nevent 2\n/, "turn 1's reading holds the history from before the game through turn 1");
+  assert.doesNotMatch(calls[2][2], /event 1\n/, 'each turn is read once');
+  assert.equal(movesAtFiling, 2, 'the postgame starts after the last reading landed');
+  const id = runtime.current().id;
+  const rows = fs.readFileSync(path.join(dir, id, 'mind.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.deepEqual(rows.map((r) => [r.turn, r.reaction, r.intensity]), [[1, 'surging', 3], [2, 'surging', 3]]);
+  assert.equal(runtime.snapshot().mind.state.momentum, 0.7);
+  assert.deepEqual(runtime.history(id).mind.length, 2);
+});
+
+test('a game that ends before XMage records anything is refused: no winner, no result, never filed', async (t) => {
+  let filed = 0;
+  const { dir, runtime } = setup(t, ['{"choice": "p8", "why": "land"}'], [decision(1), { game_over: true }],
+    { noEvents: true, fileGame: async () => { filed += 1; return { ok: true }; } });
+  await runtime.start({ mode: 'baseline', file: true });
+  await runtime.current().done;
+  const g = runtime.snapshot().game;
+  assert.equal(g.status, 'failed');
+  assert.match(g.error, /before XMage recorded anything/);
+  assert.equal(filed, 0, 'never filed into his memory');
+  const folder = path.join(dir, g.id);
+  assert.ok(fs.existsSync(path.join(folder, 'failed.json')));
+  assert.ok(!fs.existsSync(path.join(folder, 'result.json')), 'the summary never counts it');
+  assert.equal(readGames(dir)[0].result, null);
+  assert.deepEqual(summarize(readGames(dir)), [], 'no condition counts it');
 });

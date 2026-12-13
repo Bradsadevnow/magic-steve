@@ -49,9 +49,9 @@ The fork has no emotions. Steve's mood is three dimensions, each 0 to 1, resting
 | 🌊 Momentum | losing ground | on a roll |
 | ⭐ Confidence | doubtful | sure |
 
-The postgame appraisal picks from six reactions, two per dimension: **pressing** and **bracing** (posture), **surging** and **slipping** (momentum), **assured** and **doubting** (confidence), each with Magic moments such as `surging.won_it` or `doubting.reason_missed_move` ([feelings.mjs](../server/feelings.mjs)). The appraisal alone moves the three dimensions: its reactions set the direction (the second counts half) and its intensity (1–5) the size, so a hard loss read as slipping drops momentum by about 0.1. The reply carries no mood shift; and the mood names are on a roll, rattled, all-in, on the back foot, locked in, cautious and steady. Memories, dreams and recall describe a mood in the words of the ends it leans to ("losing ground, doubtful"). Bedtime returns all three to 0.5.
+An appraisal picks from six reactions, two per dimension: **pressing** and **bracing** (posture), **surging** and **slipping** (momentum), **assured** and **doubting** (confidence), each with Magic moments such as `surging.won_it` or `doubting.reason_missed_move` ([feelings.mjs](../server/feelings.mjs)). The appraisal alone moves the three dimensions: its reactions set the direction (the second counts half) and its intensity (1–5) the size, so a hard loss read as slipping drops momentum by about 0.1. The reply carries no mood shift; and the mood names are on a roll, rattled, all-in, on the back foot, locked in, cautious and steady. Memories, dreams and recall describe a mood in the words of the ends it leans to ("losing ground, doubtful"). Bedtime returns all three to 0.5.
 
-The mood moves only at the postgame for now; in-game updating waits for the Affect rung (M-09). Saved six-emotion moods from before 2026-12-12 read as no mood: they leave no stamp and match nothing.
+**The game mind belongs to one game** (Brad, 2026-12-13: "those are per game feelings"). Every game played through the server starts it at rest (`game_start_reset`). When a game turn ends, XMage's account of that turn is appraised like a chat turn, beside the game and never awaited by it, and moves the three dimensions (`game_turn`). Each reading is one line in the game's `mind.jsonl`: turn, reactions, intensity, situation, the resulting mind, time and tokens. That's about one small model call per game turn, in every run mode. Talk at the table moves it the same way, and the postgame's appraisal is its last move; the postgame starts only after the last turn's reading has landed. The Table draws the bars and the last few readings. Baseline and Planning decisions never see it: reading it into decisions is the Affect rung (M-09). A game filed later with `--file-only` gets its postgame move on whatever mind is current then. Saved six-emotion moods from before 2026-12-12 read as no mood: they leave no stamp and match nothing.
 
 Memories form from every game, but only the Memory rung will read them. Baseline and Planning prompts never include memories or mood, so their measurements stay clean.
 
@@ -69,7 +69,7 @@ Priority stops with nothing playable are auto-passed (`auto_passed`) without ask
 
 ## The Table, run modes and coaching
 
-The cockpit's **🃏 Table** tab ([magic-table.js](../public/js/magic-table.js); Brad, 2026-12-13) shows the live game as a player at the table could see it: both battlefields with card art, his hand, the stack, attackers coming at him, the decision and its choices, his goals and plans with open flags, his game mind and every decision with its outcome. **Deal** opens the whole table itself ([launch.mjs](../server/magic/launch.mjs): the match client, then Steve's bridge on port 19000), so the XMage server and Unsloth Studio must already be running. Card art comes from Scryfall the first time a card shows up and is kept in `data/magic/art/` ([card-art.mjs](../server/magic/card-art.mjs)); only the card name is sent, and a card with no art shows as a plain card. Steve never sees art.
+The cockpit's **🃏 Table** tab ([magic-table.js](../public/js/magic-table.js); Brad, 2026-12-13) shows the live game as a player at the table could see it: both battlefields with card art, his hand, the stack, attackers coming at him, the decision and its choices, his goals and plans with open flags, his game mind and every decision with its outcome. **Deal** opens the whole table itself ([launch.mjs](../server/magic/launch.mjs): the match client, then Steve's bridge on port 19000), so the XMage server and Unsloth Studio must already be running. It first stops any bridge still holding the port, with its whole process tree, and stops it again after the game. A game that ends before XMage records a single event is refused (`failed.json`, no winner, never filed): that is an old bridge answering for a finished game. Card art comes from Scryfall the first time a card shows up and is kept in `data/magic/art/` ([card-art.mjs](../server/magic/card-art.mjs)); only the card name is sent, and a card with no art shows as a plain card. Steve never sees art.
 
 Every game is stamped with a **run mode** in `meta.json`, separate from its rung:
 
@@ -79,7 +79,7 @@ Every game is stamped with a **run mode** in `meta.json`, separate from its rung
 | `autonomous` | Steve plays alone, but you may watch and chat. Chat never reaches his decisions. | Autonomous games only. |
 | `coaching` | You at the table. | Coaching games only. |
 
-In a coaching game you can **pause** (he stops before his next decision), let **one decision** through, **resume**, **stop** (saved as `stopped`, never filed) and turn on **review each move**. With review on, every legal answer waits for you before it is sent:
+In a coaching game you can **pause** (he stops before his next decision of any kind), let **one decision** through, **resume**, **stop** (saved as `stopped`, never filed) and turn on **review each move**. With review on, his real moves wait for you before they are sent: casting, activating, attacking, blocking and picking targets. Passes (including no attackers or no blockers) and land drops go straight in (Brad, 2026-12-13), and the game otherwise runs on its own:
 
 - **Let him**: it goes through the Warden as usual (`coaching: approve` on the row).
 - **Reconsider**, with an optional note: he is asked again ("Brad, your coach, asks you to reconsider…"). A reconsidered answer still counts as a legal first answer.
@@ -112,6 +112,7 @@ Each game gets a folder under `data/magic/games/<id>/` (ignored by Git):
 - `meta.json`: environment version, mode, model, temperature, decks, opponent and the system prompt.
 - `decisions.jsonl`: one row per decision, with the prompt, every attempt and its raw output, the outcome, `first_attempt_valid` and cost.
 - `receipts.jsonl`: every Warden receipt.
+- `mind.jsonl`: the game mind's reading of each finished game turn, and the mind after it (interpretation, kept apart from XMage's evidence).
 - `coach.jsonl` (coaching and autonomous games): what you and Steve said at the table, each line with its game turn and decision number.
 - `failed.json`: written instead of `result.json` when a game fails, so the summary never counts it.
 - `plans.jsonl` (Planning rung): every planning call, with its prompt, each attempt, the ops applied and refused, and the whole ledger after.

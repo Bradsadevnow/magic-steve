@@ -128,6 +128,8 @@ This is the Magic Steve fork. D-001 to D-014 were made for main Steve and came w
 
 **Consequence.** Mood, nerd stats, recall and memory stamps speak Magic. Saved six-emotion moods no longer count as moods (no backfill). Baseline and Planning in-game prompts stay mood-free; the game mind moves only at the postgame until the Affect rung (M-09). `tools/read-archive.mjs`, a chat-era tool, still has its own six-emotion copy.
 
+**Amendment (2026-12-13, Brad).** The game mind is per game: "those are per game feelings." It resets to rest at the start of every game, and each finished game turn is appraised (XMage's account of the turn, one small call) and moves it, beside the game and recorded in `mind.jsonl`. Table talk and the postgame move it too; the next game starts fresh, so feelings no longer carry from game to game. Decisions still never see it until the Affect rung.
+
 **Amendment (2026-12-12, Brad).** Mood now comes from the appraisal alone (`moodFromAppraisal`); the reply's `affect_shift` was removed. Before, Gemma's own shift counted 70% and the reaction 30%. Over 10 games every reaction matched the result (8 losses read as slipping, 2 wins as surging), yet half the losses pushed momentum up, and momentum ended at 0.79 after 8 losses in 10.
 
 ## D-016 Coaching is a run mode, kept apart from the benchmark, and Brad's teaching stays his in memory (2026-12-13, status: accepted)

@@ -175,6 +175,7 @@ export class MagicTable {
     this.drawLedger(table.ledger);
     this.drawHistory(table.decisions || []);
     this.drawChat(table.chat || []);
+    this.moves = table.mind?.moves || [];
     this.renderMind();
   }
 
@@ -405,6 +406,17 @@ export class MagicTable {
       row.append(bar, el('span', 'table-mind-poles', `${MIND_POLES[key][0]} ↔ ${MIND_POLES[key][1]}`));
       this.mindBody.append(row);
     }
-    this.mindBody.append(el('p', 'subtext', 'His mood moves after a game. Baseline and Planning decisions never see it.'));
+    const moves = (this.moves || []).filter(m => m.reaction).slice(-5).reverse();
+    if (moves.length) {
+      const list = el('ol', 'table-mind-moves');
+      for (const m of moves) {
+        const item = el('li', `table-mind-move feel-${m.reaction}`);
+        item.append(el('span', 'table-mind-turn', `T${m.turn}`), el('span', 'table-mind-feel', `${m.reaction}${m.secondary ? ` · ${m.secondary}` : ''} ${'✦'.repeat(m.intensity || 0)}`));
+        if (m.situation) item.append(el('span', 'table-mind-why', m.situation));
+        list.append(item);
+      }
+      this.mindBody.append(list);
+    }
+    this.mindBody.append(el('p', 'subtext', 'These feelings belong to this game: they start at rest when it starts and move as each turn ends. Baseline and Planning decisions never see them.'));
   }
 }

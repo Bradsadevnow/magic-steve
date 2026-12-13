@@ -41,6 +41,21 @@ function waitFor(child, patterns, { timeoutMs, logFile }) {
   });
 }
 
+function runPowerShell(command) {
+  const ps = spawn('powershell', ['-NoProfile', '-Command', command], { stdio: 'ignore', windowsHide: true });
+  return new Promise((resolve) => { ps.on('exit', resolve); ps.on('error', resolve); });
+}
+
+/**
+ * Stops whatever bridge holds the MCP port, with its whole process tree. Killing the bash wrapper alone leaves its
+ * java child serving the port: the next game then talks to the old, finished game (2026-12-13: a game "won" at its
+ * first decision with no events, and was filed).
+ */
+export function stopBridge(port = 19000, pid = null) {
+  const tree = pid ? `taskkill /PID ${Number(pid)} /T /F 2>$null | Out-Null; ` : '';
+  return runPowerShell(`${tree}Get-NetTCPConnection -LocalPort ${Number(port)} -State Listen -ErrorAction SilentlyContinue | ForEach-Object { taskkill /PID $_.OwningProcess /T /F 2>$null | Out-Null }`);
+}
+
 function closeMatchClients() {
   // The same cleanup as the batch script: the match client is a java process started with aiPuppeteer.
   const ps = spawn('powershell', ['-NoProfile', '-Command',
@@ -55,6 +70,7 @@ export async function openTable({ deck = 'boros-aggro', port = 19000, log = () =
   const deckFile = path.join(dir, 'steve-decks', `${deck}.dck`).replaceAll('\\', '/');
   if (!fs.existsSync(path.join(dir, 'run-cpu-match.sh'))) throw new Error(`No launchers in ${dir} (set MAGIC_LAUNCHERS).`);
   await closeMatchClients();
+  await stopBridge(port);   // a bridge left from an earlier game would answer for this one
   const matchLog = path.join(dir, 'cpu-match-client.log');
   const bridgeLog = path.join(dir, 'steve-bridge.log');
   fs.writeFileSync(matchLog, '');
@@ -64,14 +80,18 @@ export async function openTable({ deck = 'boros-aggro', port = 19000, log = () =
   await waitFor(match, [/waiting for 1 bridge/], { timeoutMs: 240000, logFile: matchLog });
   log('seating Steve');
   const bridge = spawn(BASH(), [path.join(dir, 'run-steve-bridge.sh').replaceAll('\\', '/'), deckFile, String(port)], { cwd: dir, windowsHide: true });
-  const { hit } = await waitFor(bridge, [/Game started/, /already owns/], { timeoutMs: 240000, logFile: bridgeLog });
-  if (String(hit).includes('already owns')) {
-    bridge.kill();
-    await closeMatchClients();
+  const { hit } = await waitFor(bridge, [/Failed to start MCP HTTP server/, /already owns/, /Game started/], { timeoutMs: 240000, logFile: bridgeLog });
+  // "Game started" can come a moment before "already owns", so look again once it settles.
+  await new Promise((r) => setTimeout(r, 2500));
+  const seen = `${String(hit)}\n${fs.readFileSync(bridgeLog, 'utf8')}`;
+  const close = async () => { await stopBridge(port, bridge.pid); await closeMatchClients(); };
+  if (/Failed to start MCP HTTP server/.test(seen)) {
+    await close();
+    throw new Error(`Steve's bridge couldn't open port ${port}: something else still holds it. Deal again.`);
+  }
+  if (/already owns/.test(seen)) {
+    await close();
     throw new Error('The bridge joined an older game that never finished. Restart the XMage server.');
   }
-  return {
-    url: `http://localhost:${port}/mcp`,
-    async close() { try { bridge.kill(); } catch { /* already gone */ } await closeMatchClients(); },
-  };
+  return { url: `http://localhost:${port}/mcp`, close };
 }

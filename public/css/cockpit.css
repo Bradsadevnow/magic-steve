@@ -3072,3 +3072,12 @@ body::before {
 @media (prefers-reduced-motion: reduce) {
   .table-sparkle, .table-middle-empty, .mtg-card.is-picked, .table-proposal, .table-history-item.is-new { animation: none; }
 }
+
+.table-mind-moves { list-style: none; margin: 8px 0 4px; padding: 0; display: grid; gap: 4px; }
+.table-mind-move { display: grid; grid-template-columns: 2.2rem 1fr; gap: 0 6px; padding: 4px 8px; border-radius: 9px; background: var(--glass-well); font-size: .82rem; animation: table-new 1.2s ease-out; }
+.table-mind-turn { color: var(--muted); font-size: .75rem; }
+.table-mind-feel { font-weight: 700; color: var(--gold); text-transform: capitalize; }
+.table-mind-why { grid-column: 2; color: var(--muted); font-size: .76rem; }
+.feel-pressing .table-mind-feel, .feel-bracing .table-mind-feel { color: #ff8a5c; }
+.feel-surging .table-mind-feel, .feel-slipping .table-mind-feel { color: #4ee6c9; }
+.feel-assured .table-mind-feel, .feel-doubting .table-mind-feel { color: #ffd166; }
