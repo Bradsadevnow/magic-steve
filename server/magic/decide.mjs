@@ -2,7 +2,7 @@
  * Turning a pending XMage decision into a prompt, and Steve's reply back into a move.
  *
  * Pure functions, no I/O: the play loop (play.mjs) owns the model, the Warden
- * and the bridge. The Baseline primer (prompts/baseline.md) is written for
+ * and the bridge. The decision primer (prompts/primer.md) is written for
  * Steve, with its structure informed by mage-bench's pilot prompt (MIT,
  * github.com/GregorStocks/mage-bench, puppeteer/prompts/default.md).
  */
@@ -14,23 +14,34 @@ const PROMPTS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'prompts
 
 /** The table's environment version: bump it whenever the primer, the rendering, the legality
  * checks or the fallbacks change. Games are only ever compared within one version.
- *   1  2026-12-12: quoted-id choices, priority stops classified by action type, damage splits. */
-export const TABLE_ENV_VERSION = 1;
+ *   1  2026-12-12: quoted-id choices, priority stops classified by action type, damage splits.
+ *   2  2026-12-13: whose spell is on the stack ("yours" / the Mage's, and what it targets), the target question
+ *      names his own spell, and yes/no questions say what each answer does. In version 1 he aimed his own burn at
+ *      himself in 99 of 138 targets, reading "Stack: Shock" as a spell coming at him. Target order is XMage's.
+ *      A spell's later steps (mode, targets, kicker) open with why he started casting it (play.mjs castingLine).
+ *      Baseline is gone; Planning is the first rung. */
+export const TABLE_ENV_VERSION = 2;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
-export const MODES = ['baseline', 'planning', 'memory', 'affect', 'full'];
-export const BUILT_MODES = new Set(['baseline', 'planning']);
+// Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
+// can't hold an intent from one decision to the next isn't worth measuring or coaching. Its games stay on disk.
+export const MODES = ['planning', 'memory', 'affect', 'full'];
+export const BUILT_MODES = new Set(['planning']);
 /** Rungs that keep a goal and plan ledger: Planning and every rung above it. */
 export const PLANNING_MODES = new Set(['planning', 'memory', 'affect', 'full']);
 
 const readPrompt = (name) => fs.readFileSync(path.join(PROMPTS, name), 'utf8').trim();
 
-/** The decision primer. Planning adds a short section on the ledger; Baseline's is untouched. */
+/** The decision primer: the table primer plus the section on the ledger. */
+export function primer() {
+  return readPrompt('primer.md');
+}
+
+/** The decision system prompt for a rung. */
 export function systemPrompt(mode) {
   if (!MODES.includes(mode)) throw new Error(`unknown mode '${mode}' (one of ${MODES.join(', ')})`);
   if (!BUILT_MODES.has(mode)) throw new Error(`mode '${mode}' isn't built yet; only ${[...BUILT_MODES].join(', ')} so far`);
-  const baseline = readPrompt('baseline.md');
-  return PLANNING_MODES.has(mode) ? `${baseline}\n\n${readPrompt('planning.md')}` : baseline;
+  return `${primer()}\n\n${readPrompt('planning.md')}`;
 }
 
 /** The system prompt for the planning call at the start of each of his turns. */
@@ -93,6 +104,45 @@ function choiceLine(c) {
   return `  ${what}${detail.length ? ` (${detail.join(', ')})` : ''} -> "${key}"`;
 }
 
+function yourName(board) {
+  return board?.find((pl) => pl.is_you)?.name ?? null;
+}
+
+/** One stack item with whose it is and what it already targets: "Shock (yours)", "Lightning Bolt (Mage's) → Steve (you)". */
+function stackLine(s, board) {
+  const name = s.name || s.description || JSON.stringify(s);
+  const me = yourName(board);
+  const whose = s.owner ? (me && s.owner === me ? 'yours' : `${s.owner}'s`) : null;
+  const aims = s.targets?.length ? ` → ${s.targets.map((t) => t.name || t.id).join(', ')}` : '';
+  return `${name}${whose ? ` (${whose})` : ''}${aims}`;
+}
+
+/** His own spell or ability on the stack that has no targets yet: the one a target question is for. */
+export function spellBeingTargeted(p) {
+  if (!(p.choices || []).some((c) => c.target_type)) return null;
+  const me = yourName(p.board);
+  if (!me) return null;
+  return (p.stack || []).find((s) => s.owner === me && !s.targets?.length) ?? null;
+}
+
+/** Steve picked himself as the target of his own spell or ability (for the review card's warning). */
+export function targetsSelf(p, move) {
+  if (!spellBeingTargeted(p)) return false;
+  const key = move?.args?.choice == null ? null : String(move.args.choice);
+  return (p.choices || []).some((c) => c.is_you && String(c.id ?? c.index) === key);
+}
+
+/** What "yes" and "no" do, for a plain yes/no question: "pay 2 life? (otherwise X becomes tapped)" reads
+ * yes = pay 2 life, no = X becomes tapped. He answered "no" there while reasoning he'd pay. */
+function yesNoMeaning(p) {
+  if (p.response_type !== 'boolean' || isPriority(p)) return null;
+  const q = String(p.message || '').trim();
+  if (!q) return null;
+  const m = q.match(/^(.*?)\s*\?\s*\(otherwise,?\s*(.*?)\)\s*$/i);
+  if (m) return `"yes" = ${m[1]}. "no" = don't, and ${m[2]}.`;
+  return `"yes" = ${q.replace(/\?\s*$/, '')}. "no" = don't.`;
+}
+
 /** The board on its own, as the decision shows it: for the planning call. */
 export function renderBoard(board) {
   if (!board) return '';
@@ -106,7 +156,9 @@ export function renderDecision(p) {
     out.push('', 'Board:');
     for (const player of p.board) out.push(playerBlock(player));
   }
-  if (p.stack?.length) out.push('', `Stack: ${p.stack.map((s) => s.name || s.description || JSON.stringify(s)).join(' | ')}`);
+  if (p.stack?.length) out.push('', `Stack: ${p.stack.map((s) => stackLine(s, p.board)).join(' | ')}`);
+  const mine = spellBeingTargeted(p);
+  if (mine) out.push(`You are choosing the target for your own ${mine.name || 'spell'}.`);
   if (p.combat?.length) out.push('', `Combat: ${JSON.stringify(p.combat)}`);
   if (p.incoming_attackers?.length) out.push('', `Attacking you: ${p.incoming_attackers.map((a) => `${a.id} ${a.name}${a.power != null ? ` ${a.power}/${a.toughness}` : ''}`).join(', ')}`);
   if (p.choices?.length) {
@@ -122,6 +174,8 @@ export function renderDecision(p) {
     out.push(`Answer with "amounts": a list of ${p.items.length} numbers, like [${p.items.map((it) => it.default ?? it.min ?? 0).join(', ')}].`);
   }
   if (passIsLegal(p) && (isPriority(p) || p.response_type !== 'boolean')) out.push('You may pass with choice "no".');
+  const meaning = yesNoMeaning(p);
+  if (meaning) out.push(meaning);
   if (p.respond_with) out.push(`Answer format: ${p.respond_with}`);
   return out.join('\n');
 }

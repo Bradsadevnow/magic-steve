@@ -20,8 +20,8 @@ On Windows, `Start Steve.bat` does the same and opens the [cockpit](http://127.0
 The XMage server, mage-bench and the launchers live in `C:\Users\bradl\dev`, outside the repo. The full guide is [the Magic table](docs/MAGIC.md).
 
 1. Start the XMage server: `bash /c/Users/bradl/dev/run-xmage-server.sh` and wait for `Started MAGE server`.
-2. Play a batch against XMage's AI: `bash /c/Users/bradl/dev/run-steve-vs-cpu.sh 10 baseline 0.2` (game count, rung, temperature). It prints a summary at the end.
-3. Or play overnight and file each game into his memory: `bash /c/Users/bradl/dev/run-steve-overnight.sh baseline 0.2`. This one needs the web server on 3740.
+2. Play a batch against XMage's AI: `bash /c/Users/bradl/dev/run-steve-vs-cpu.sh 10 planning 0.2` (game count, rung, temperature). It prints a summary at the end.
+3. Or play overnight and file each game into his memory: `bash /c/Users/bradl/dev/run-steve-overnight.sh planning 0.2`. This one needs the web server on 3740.
 4. Summarize any time with `node server/magic/summarize.mjs`.
 
 After a filed game, Steve talks through how it went in a real chat turn: he reacts, recalls, and his game mind moves. The game waits in the cockpit's **Memory** tab with a 🃏 title until you extract and review it. Nothing becomes a memory without your review.

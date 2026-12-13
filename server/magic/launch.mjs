@@ -64,8 +64,42 @@ function closeMatchClients() {
   return new Promise((resolve) => ps.on('exit', resolve));
 }
 
+/**
+ * Restarts the XMage server: stops whatever holds port 17171 and the run-xmage-server.sh wrapper (with their trees),
+ * starts it again in a minimized window, and waits for "Started MAGE server". A restart clears a game Steve's
+ * username still owns on the server, which no new bridge can get out of.
+ */
+export async function restartXmageServer({ log = () => {}, timeoutMs = 240000 } = {}) {
+  const dir = LAUNCHERS();
+  const serverLog = path.join(dir, 'xmage-server.log');
+  log('restarting the XMage server');
+  await runPowerShell("Get-NetTCPConnection -LocalPort 17171 -State Listen -ErrorAction SilentlyContinue | ForEach-Object { taskkill /PID $_.OwningProcess /T /F 2>$null | Out-Null }; "
+    + "Get-CimInstance Win32_Process -Filter \"Name='bash.exe'\" | Where-Object { $_.CommandLine -like '*run-xmage-server*' } | ForEach-Object { taskkill /PID $_.ProcessId /T /F 2>$null | Out-Null }");
+  fs.writeFileSync(serverLog, '');
+  const script = path.join(dir, 'run-xmage-server.sh').replaceAll('\\', '/');
+  const logPath = serverLog.replaceAll('\\', '/');
+  await runPowerShell(`Start-Process -FilePath '${BASH()}' -ArgumentList '-c', '"bash ''${script}'' > ''${logPath}'' 2>&1"' -WindowStyle Minimized`);
+  const until = Date.now() + timeoutMs;
+  while (Date.now() < until) {
+    if (/Started MAGE server/.test(fs.readFileSync(serverLog, 'utf8'))) return;
+    await new Promise((r) => setTimeout(r, 2000));
+  }
+  throw new Error(`The XMage server didn't come back within ${Math.round(timeoutMs / 1000)} s (see xmage-server.log).`);
+}
+
+/** Opens a table and seats Steve; if the server still holds Steve in an old game, restarts it and tries once more. */
+export async function openTable(opts = {}) {
+  try {
+    return await seatSteve(opts);
+  } catch (e) {
+    if (!e.staleGame) throw e;
+    await restartXmageServer({ log: opts.log });
+    return seatSteve(opts);
+  }
+}
+
 /** Opens a table and seats Steve. Resolves once the game has started; `close()` tidies up after. */
-export async function openTable({ deck = 'boros-aggro', port = 19000, log = () => {} } = {}) {
+async function seatSteve({ deck = 'boros-aggro', port = 19000, log = () => {} } = {}) {
   const dir = LAUNCHERS();
   const deckFile = path.join(dir, 'steve-decks', `${deck}.dck`).replaceAll('\\', '/');
   if (!fs.existsSync(path.join(dir, 'run-cpu-match.sh'))) throw new Error(`No launchers in ${dir} (set MAGIC_LAUNCHERS).`);
@@ -91,7 +125,7 @@ export async function openTable({ deck = 'boros-aggro', port = 19000, log = () =
   }
   if (/already owns/.test(seen)) {
     await close();
-    throw new Error('The bridge joined an older game that never finished. Restart the XMage server.');
+    throw Object.assign(new Error('The bridge joined an older game that never finished, even after restarting the XMage server.'), { staleGame: true });
   }
   return { url: `http://localhost:${port}/mcp`, close };
 }

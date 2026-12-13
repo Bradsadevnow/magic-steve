@@ -7,6 +7,8 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { createMagicRuntime } from '../server/magic/runtime.mjs';
+import { createHash } from 'node:crypto';
+import { planningSystemPrompt, systemPrompt } from '../server/magic/decide.mjs';
 import { readGames } from '../server/magic/record.mjs';
 import { summarize, conditionKey } from '../server/magic/summarize.mjs';
 
@@ -41,7 +43,11 @@ function setup(t, replies, script, { talk = null, noEvents = false, fileGame = n
   const updates = [];
   const runtime = createMagicRuntime({
     dir, bridgeFactory: () => bridge, resolveModel: async () => 'fake-model', onUpdate: (s) => updates.push(s),
-    callModel: async ({ messages }) => { seen.push(messages); return { content: replies.shift(), usage: { prompt_tokens: 10, completion_tokens: 2 } }; },
+    callModel: async ({ messages }) => {
+      // Planning calls at the start of his turns get an empty plan; the replies are for decisions.
+      if (messages[0]?.content === planningSystemPrompt()) return { content: '{"ops": []}', usage: { prompt_tokens: 10, completion_tokens: 2 } };
+      seen.push(messages); return { content: replies.shift(), usage: { prompt_tokens: 10, completion_tokens: 2 } };
+    },
     openTable: async () => { throw new Error('no launching in tests'); }, talk, fileGame,
   });
   return { dir, bridge, seen, updates, runtime };
@@ -58,12 +64,12 @@ async function until(fn, what) {
 
 test('a benchmark game runs the plain loop: no pausing, no review, stamped benchmark', async (t) => {
   const { dir, runtime, updates } = setup(t, ['{"choice": "p8", "why": "land"}'], [decision(1), { game_over: true }]);
-  await runtime.start({ mode: 'baseline', temperature: 0.2, startRetryMs: 1 });
+  await runtime.start({ mode: 'planning', temperature: 0.2, startRetryMs: 1 });
   assert.throws(() => runtime.pause(), /only coaching games/);
   await runtime.current().done;
   const [game] = readGames(dir);
   assert.equal(game.meta.run_mode, 'benchmark');
-  assert.equal(game.meta.system_prompt_sha, 'a45796ef6d93');
+  assert.equal(game.meta.system_prompt_sha, createHash('sha256').update(systemPrompt('planning')).digest('hex').slice(0, 12));
   assert.deepEqual(game.decisions.map((d) => d.outcome), ['chose']);
   assert.equal(game.decisions[0].coaching, undefined);
   assert.ok(updates.some((u) => u.pending?.choices?.length === 2), 'the Table saw the pending decision');
@@ -81,7 +87,7 @@ test('coaching: paused at the start, one step at a time, and only real moves rev
   ];
   const script = [decision(1), decision(2), decision(2), decision(3), { game_over: true }];
   const { dir, runtime, bridge, seen } = setup(t, replies, script);
-  await runtime.start({ mode: 'baseline', run_mode: 'coaching', paused: true, review: true });
+  await runtime.start({ mode: 'planning', run_mode: 'coaching', paused: true, review: true });
   await new Promise((r) => setTimeout(r, 30));
   assert.equal(seen.length, 0, 'paused: Steve is not asked');
   assert.equal(runtime.snapshot().pending.message, 'Play spells and abilities');
@@ -90,7 +96,7 @@ test('coaching: paused at the start, one step at a time, and only real moves rev
   runtime.step();
   const first = await until(() => runtime.snapshot().proposal, 'the first proposal');
   assert.match(first.raw, /burn face/);
-  assert.match(first.prompt, /^Brad, your coach, said this game:\n- Lands before spells when you can\.\n\nDecision:/);
+  assert.match(first.prompt, /^Brad, your coach, said this game:\n- Lands before spells when you can\.\n\nYour goals and plans: none yet\.\n\nDecision:/);
   assert.throws(() => runtime.decide({ action: 'override', reply: { choice: 'p99' } }), /not one of the legal choices/);
   runtime.decide({ action: 'reconsider', note: 'is face the right target?' });
   const second = await until(() => runtime.snapshot().proposal?.raw?.includes('the elf') && runtime.snapshot().proposal, 'the reconsidered proposal');
@@ -132,7 +138,7 @@ test('coaching: paused at the start, one step at a time, and only real moves rev
 
 test('stopping a coached game that waits for review ends it as stopped', async (t) => {
   const { runtime } = setup(t, ['{"choice": "p3", "why": "burn"}'], [decision(1), decision(2), { game_over: true }]);
-  await runtime.start({ mode: 'baseline', run_mode: 'coaching', review: true });
+  await runtime.start({ mode: 'planning', run_mode: 'coaching', review: true });
   await until(() => runtime.snapshot().proposal, 'a proposal');
   runtime.stop();
   await runtime.current().done;
@@ -143,13 +149,13 @@ test('chat at the table: refused in benchmark, recorded with its turn, and heard
   const talked = [];
   const talk = async (args) => { talked.push(args); return { reply: 'Okay, land first.', reaction: 'assured' }; };
   const bench = setup(t, ['{"choice": "p8", "why": "land"}'], [decision(1), decision(2), { game_over: true }], { talk });
-  await bench.runtime.start({ mode: 'baseline', run_mode: 'benchmark' });
+  await bench.runtime.start({ mode: 'planning', run_mode: 'benchmark' });
   await assert.rejects(bench.runtime.chat('hi'), /benchmark game: unassisted, so no chat/);
   bench.runtime.stop();
   await bench.runtime.current().done;
 
   const { dir, runtime, seen } = setup(t, ['{"choice": "p8", "why": "land"}'], [decision(3), { game_over: true }], { talk });
-  await runtime.start({ mode: 'baseline', run_mode: 'coaching', paused: true });
+  await runtime.start({ mode: 'planning', run_mode: 'coaching', paused: true });
   await until(() => runtime.snapshot().pending, 'the first decision');
   await assert.rejects(runtime.chat('   '), /Say something first/);
   await runtime.chat('Play your land before you cast anything.');
@@ -194,7 +200,7 @@ test('the game mind is per game: reset at the start, one reading per finished tu
     callModel: async () => ({ content: '{"choice": "no", "why": "pass"}', usage: {} }),
     fileGame: async () => { movesAtFiling = runtime.snapshot().mind.moves.length; return { ok: true, archiveId: 1 }; },
   });
-  await runtime.start({ mode: 'baseline', run_mode: 'benchmark', file: true });
+  await runtime.start({ mode: 'planning', run_mode: 'benchmark', file: true });
   await runtime.current().done;
   assert.equal(calls[0][0], 'reset', 'the mind starts from rest before the first decision');
   assert.deepEqual(calls.slice(1).map((c) => c[1]), [1, 2], 'turns 1 and 2 ended; turn 3 ends with the game, which the postgame reads');
@@ -212,7 +218,7 @@ test('a game that ends before XMage records anything is refused: no winner, no r
   let filed = 0;
   const { dir, runtime } = setup(t, ['{"choice": "p8", "why": "land"}'], [decision(1), { game_over: true }],
     { noEvents: true, fileGame: async () => { filed += 1; return { ok: true }; } });
-  await runtime.start({ mode: 'baseline', file: true });
+  await runtime.start({ mode: 'planning', file: true });
   await runtime.current().done;
   const g = runtime.snapshot().game;
   assert.equal(g.status, 'failed');
@@ -223,4 +229,27 @@ test('a game that ends before XMage records anything is refused: no winner, no r
   assert.ok(!fs.existsSync(path.join(folder, 'result.json')), 'the summary never counts it');
   assert.equal(readGames(dir)[0].result, null);
   assert.deepEqual(summarize(readGames(dir)), [], 'no condition counts it');
+});
+
+test('a reconsider note reaches his later decisions, and his reason follows a spell through its steps', async (t) => {
+  const charm = { action_pending: true, action_type: 'GAME_SELECT', message: 'Play spells and abilities', response_type: 'select',
+    context: 'T1 Precombat Main (Steve)', board, choices: [{ id: 'p3', name: 'Boros Charm', action: 'cast' }, { id: 'p8', name: 'Mountain', action: 'land' }] };
+  const mode = { action_pending: true, action_type: 'GAME_CHOOSE_ABILITY', message: 'Choose mode (selected 0 of 1, min 1): Boros Charm', response_type: 'select',
+    context: 'T1 Precombat Main (Steve)', board, stack: [{ name: 'Boros Charm', owner: 'Steve' }],
+    choices: [{ index: 0, description: 'Boros Charm deals 4 damage to target player or planeswalker.' }, { index: 2, description: 'Target creature gains double strike until end of turn.' }] };
+  const { runtime, seen } = setup(t, [
+    '{"choice": "p3", "why": "double strike"}', '{"choice": "p3", "why": "Direct damage wins the race"}', '{"choice": "0", "why": "4 to the face"}',
+  ], [charm, mode, { game_over: true }]);
+  await runtime.start({ mode: 'planning', run_mode: 'coaching', review: true });
+  await until(() => runtime.snapshot().proposal, 'the cast to review');
+  runtime.decide({ action: 'reconsider', note: 'why not cast it for damage?' });
+  await until(() => runtime.snapshot().proposal?.why === 'Direct damage wins the race', 'his second answer');
+  runtime.decide({ action: 'approve' });
+  await until(() => runtime.snapshot().proposal?.n === 2, 'the mode to review');
+  const modePrompt = seen.at(-1)[1].content;
+  assert.match(modePrompt, /- \(asking you to reconsider\) why not cast it for damage\?/);
+  assert.match(modePrompt, /You're in the middle of casting your Boros Charm; your reason when you chose it: "Direct damage wins the race"\. This decision is part of it\./);
+  runtime.decide({ action: 'approve' });
+  await runtime.current().done;
+  assert.doesNotMatch(seen[0][1].content, /in the middle of casting/, 'nothing carried before he started');
 });

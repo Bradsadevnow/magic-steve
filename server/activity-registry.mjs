@@ -118,7 +118,7 @@ registerActivity({
     const game = payload?.game || {};
     const outcome = game.winner === 'steve' ? 'Steve won' : game.winner === 'opponent' ? 'Steve lost' : 'the winner is unknown';
     return { context: {
-      summary: `Magic match: ${game.deck || 'Steve\'s deck'} vs ${game.opponent_deck || 'the opponent'} (${game.mode || 'baseline'}) — ${outcome.toLowerCase()}`,
+      summary: `Magic match: ${game.deck || 'Steve\'s deck'} vs ${game.opponent_deck || 'the opponent'} (${game.mode || 'planning'}) — ${outcome.toLowerCase()}`,
       objective: 'Look back on the game of Magic: The Gathering you just played against a computer opponent, and say how it went for you.',
       rules: [
         'The other speaker is the Table: the game engine’s record of what happened and what you were asked. It is not a person.',

@@ -4,7 +4,7 @@
  * (`playGame`) runs inside the web server's table runtime (runtime.mjs); this file's
  * command line is a client of that runtime, so batch and coached games run the same code:
  *
- *   node server/magic/play.mjs --mode baseline --temperature 0.2 --opponent cpu --deck boros-aggro
+ *   node server/magic/play.mjs --mode planning --temperature 0.2 --opponent cpu --deck boros-aggro
  *     [--run-mode benchmark|autonomous] [--file-to http://127.0.0.1:3740] [--server http://127.0.0.1:3740]
  * (The bridge must already be seated; the server must be running.)
  *
@@ -34,8 +34,27 @@ import { pathToFileURL } from 'node:url';
 import { createTableWarden } from './table-boundary.mjs';
 import {
   MODES, PLANNING_MODES, systemPrompt, planningSystemPrompt, renderBoard, renderDecision, parseReply, validateReply,
-  fallbackMove, onlyPass, passIsLegal,
+  fallbackMove, onlyPass, passIsLegal, isPriority,
 } from './decide.mjs';
+
+/**
+ * A spell's steps (mode, targets, kicker, paying life) are separate decisions, each asked fresh. Without this he
+ * forgot why he started: he cast Boros Charm "for direct damage" and then chose double strike at its mode
+ * (2026-12-13). While his own spell or ability is being put together, each step opens with his reason.
+ */
+export function castingLine(casting) {
+  if (!casting) return '';
+  const verb = casting.action === 'activate' ? 'activating' : 'casting';
+  const whose = casting.by === 'brad' ? 'Brad chose it for you' : 'your reason when you chose it';
+  return `You're in the middle of ${verb} your ${casting.name}; ${whose}: "${casting.why || 'none given'}". This decision is part of it.`;
+}
+
+function startedCasting(p, move, why, by) {
+  if (!isPriority(p) || move?.args?.choice == null) return null;
+  const c = (p.choices || []).find((x) => String(x.id ?? x.index) === String(move.args.choice));
+  if (!c || !['cast', 'activate'].includes(c.action)) return null;
+  return { name: c.name || c.description || 'spell', action: c.action, why: String(why || '').slice(0, 200), by };
+}
 import {
   createLedger, applyOps, raiseFlags, renderLedger, renderPlanning, openFlags, checkAdherence, checkServes, estimateTokens as ledgerTokens,
 } from './plans.mjs';
@@ -141,7 +160,7 @@ function retryText(error) {
  *   record     from createGameRecord
  */
 export async function playGame({
-  bridge, callModel, record, mode = 'baseline', temperature = 0.2, maxTokens = 300,
+  bridge, callModel, record, mode = 'planning', temperature = 0.2, maxTokens = 300,
   log = () => {}, clock = () => performance.now(), startRetries = 150, startRetryMs = 2000, planMaxTokens = 600,
   control = null,
 }) {
@@ -160,7 +179,7 @@ export async function playGame({
     decisions: 0, asked: 0, first_attempt_valid: 0, model_calls: 0, prompt_tokens: 0, completion_tokens: 0,
     tokens_estimated: false, think_ms: [], outcomes: {}, turns: 0,
   };
-  // The Planning rung's ledger. Baseline never touches any of this.
+  // The Planning rung's ledger (every built rung has one).
   let ledger = planningOn ? createLedger() : null;
   let lastPlannedTurn = 0;
   if (planningOn) totals.planning = { calls: 0, model_calls: 0, prompt_tokens: 0, completion_tokens: 0, think_ms_total: 0, outcomes: {} };
@@ -243,6 +262,7 @@ export async function playGame({
   let bridgeErrors = 0;
   let endReason = null;
   let lastTurnSeen = 0;
+  let casting = null;   // his spell or ability being put together, and why he started it
   await evidence.pull(0);
   while (true) {
     if (p?.board) lastBoard = p.board;
@@ -288,6 +308,8 @@ export async function playGame({
     };
     let next = null;
 
+    // Back at a priority stop, the spell is on the stack or was cancelled: either way, it's done being put together.
+    if (isPriority(p)) casting = null;
     if (onlyPass(p)) {
       const r = await warden.act('table_runtime', 'mtg_pass', {}, 'Passing is the only legal option.');
       record.receipt(r.receipt);
@@ -300,6 +322,10 @@ export async function playGame({
       // Coaching only: the runtime may hold here (pause, step) before Steve is asked.
       if (control?.beforeDecision) await control.beforeDecision({ p, n: row.n, turn: row.turn });
       let prompt = renderDecision(p);
+      if (casting) {
+        row.casting = casting;
+        prompt = `${castingLine(casting)}\n\n${prompt}`;
+      }
       if (planningOn) {
         // Only the active ledger goes in; its full history stays in plans.jsonl.
         const ledgerText = renderLedger(ledger);
@@ -431,13 +457,15 @@ export async function playGame({
         row.outcome = bradMoved.passed ? 'brad_passed' : 'brad_chose';
         row.decided_by = 'brad';
         next = bradMoved.next;
+        casting = startedCasting(p, { args: row.brad_move.args }, brad.why, 'brad') ?? casting;
       } else if (moved) {
         const first = failures === 0;
         row.outcome = moved.passed ? (first ? 'passed' : 'passed_after_retry') : (first ? 'chose' : 'chose_after_retry');
         row.decided_by = 'steve';
         next = moved.next;
+        const ok = row.attempts.find((x) => x.result === 'ok');
+        casting = startedCasting(p, ok?.move, ok?.parsed?.why, 'steve') ?? casting;
         if (planningOn) {
-          const ok = row.attempts.find((x) => x.result === 'ok');
           row.plan_check = checkAdherence(ledger, p, ok.move);
           Object.assign(row, checkServes(ledger, ok.parsed?.serves, row.plan_check));
         }
@@ -490,7 +518,7 @@ export function finishTotals(totals) {
 // ---- CLI ---------------------------------------------------------------------------
 
 function parseCli(argv) {
-  const opts = { mode: 'baseline', temperature: 0.2, maxTokens: 300, opponent: 'cpu', deck: 'boros-aggro', bridge: 'http://localhost:19000/mcp',
+  const opts = { mode: 'planning', temperature: 0.2, maxTokens: 300, opponent: 'cpu', deck: 'boros-aggro', bridge: 'http://localhost:19000/mcp',
     opponentDeck: null, fileTo: null, fileOnly: null, server: 'http://127.0.0.1:3740', runMode: 'benchmark' };
   for (let i = 0; i < argv.length; i++) {
     const [k, v] = [argv[i], argv[i + 1]];

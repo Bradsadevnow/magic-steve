@@ -18,14 +18,14 @@ The launchers live in `C:\Users\bradl\dev`, outside the repo. All Java processes
 1. Start Unsloth Studio with the model loaded. The key comes from `UNSLOTH_API_KEY` in `.env.local`.
 2. Start the XMage server: `bash /c/Users/bradl/dev/run-xmage-server.sh`, or let `Start Steve.bat` do it (it starts one in a minimized window if none is running or starting, logging to `xmage-server.log`). It takes about a minute; wait for `Started MAGE server`.
 3. Start Magic Steve's web server (`Start Steve.bat`, port 3740). Every game runs there: `play.mjs` asks it to start a game (`POST /api/magic/games`), then follows `GET /api/magic/state` and prints the moves and the same final line as before. `--server <url>` points it elsewhere; `--run-mode autonomous` marks a game as autonomous instead of benchmark.
-4. Play a batch: `bash /c/Users/bradl/dev/run-steve-vs-cpu.sh 10 baseline 0.2`. Arguments are the game count, the mode and the temperature. It ends by printing the summary.
+4. Play a batch: `bash /c/Users/bradl/dev/run-steve-vs-cpu.sh 10 planning 0.2`. Arguments are the game count, the mode and the temperature. It ends by printing the summary.
 5. Summarize at any time: `node server/magic/summarize.mjs` (add `--json` for the raw numbers).
 
 To play Steve yourself, host a Two Player Duel (Constructed - Standard) in the XMage client and leave a Human seat open. Then run `run-steve-bridge.sh` and `play.mjs --opponent brad`. Those games are stamped and pooled apart from the controlled ones.
 
 ### Overnight: games into Steve's memory
 
-`bash /c/Users/bradl/dev/run-steve-overnight.sh baseline 0.2` plays until stopped (a third argument caps the game count). It also needs Magic Steve's web server on port 3740. To stop it gently, create `C:\Users\bradl\dev\STOP-OVERNIGHT`: it finishes the game in progress first. It keeps Windows awake while it runs, restarts the XMage server after two failed starts, stops after four failures in a row, and writes one line per game to `C:\Users\bradl\dev\overnight.log`.
+`bash /c/Users/bradl/dev/run-steve-overnight.sh planning 0.2` plays until stopped (a third argument caps the game count). It also needs Magic Steve's web server on port 3740. To stop it gently, create `C:\Users\bradl\dev\STOP-OVERNIGHT`: it finishes the game in progress first. It keeps Windows awake while it runs, restarts the XMage server after two failed starts, stops after four failures in a row, and writes one line per game to `C:\Users\bradl\dev\overnight.log`.
 
 After each game, `play.mjs --file-to` asks the web server for the postgame (`POST /api/magic/games/<id>/file`, local only; [debrief.mjs](../server/magic/debrief.mjs)). Only the server writes Steve's database. The game is replayed into its own chat session (`magic:<id>`, activity `magic_match`): the Table's record of each game turn as the other speaker, and Steve's reasons at the time as his own lines. Then the Table asks how it went, and Steve answers through the whole chat turn: appraisal, recall, mood shift, Warden, behavior trace and `chat_turn` receipt, like any chat. His answer is the recap (`recap.md`; `recap.json` names what he recalled). The session is then saved for training, so it waits in the cockpit's Memory tab with a 🃏 title (gold when he won). Nothing is extracted or admitted until you press Extract and review.
 
@@ -53,9 +53,9 @@ An appraisal picks from six reactions, two per dimension: **pressing** and **bra
 
 **The game mind belongs to one game** (Brad, 2026-12-13: "those are per game feelings"). Every game played through the server starts it at rest (`game_start_reset`). When a game turn ends, XMage's account of that turn is appraised like a chat turn, beside the game and never awaited by it, and moves the three dimensions (`game_turn`). Each reading is one line in the game's `mind.jsonl`: turn, reactions, intensity, situation, the resulting mind, time and tokens. That's about one small model call per game turn, in every run mode. Talk at the table moves it the same way, and the postgame's appraisal is its last move; the postgame starts only after the last turn's reading has landed. The Table draws the bars and the last few readings. Baseline and Planning decisions never see it: reading it into decisions is the Affect rung (M-09). A game filed later with `--file-only` gets its postgame move on whatever mind is current then. Saved six-emotion moods from before 2026-12-12 read as no mood: they leave no stamp and match nothing.
 
-Memories form from every game, but only the Memory rung will read them. Baseline and Planning prompts never include memories or mood, so their measurements stay clean.
+Memories form from every game, but only the Memory rung will read them. Planning prompts never include memories or mood, so their measurements stay clean.
 
-If a bridge logs "already owns active game", the server put Steve back into an older game that never finished. Restart the XMage server.
+If a bridge logs "already owns active game", the server put Steve back into an older game that never finished. Deal restarts the XMage server by itself; for batch scripts, restart it by hand.
 
 ## How a decision works
 
@@ -69,7 +69,7 @@ Priority stops with nothing playable are auto-passed (`auto_passed`) without ask
 
 ## The Table, run modes and coaching
 
-The cockpit's **🃏 Table** tab ([magic-table.js](../public/js/magic-table.js); Brad, 2026-12-13) shows the live game as a player at the table could see it: both battlefields with card art, his hand, the stack, attackers coming at him, the decision and its choices, his goals and plans with open flags, his game mind and every decision with its outcome. **Deal** opens the whole table itself ([launch.mjs](../server/magic/launch.mjs): the match client, then Steve's bridge on port 19000), so the XMage server and Unsloth Studio must already be running. It first stops any bridge still holding the port, with its whole process tree, and stops it again after the game. A game that ends before XMage records a single event is refused (`failed.json`, no winner, never filed): that is an old bridge answering for a finished game. Card art comes from Scryfall the first time a card shows up and is kept in `data/magic/art/` ([card-art.mjs](../server/magic/card-art.mjs)); only the card name is sent, and a card with no art shows as a plain card. Steve never sees art.
+The cockpit's **🃏 Table** tab ([magic-table.js](../public/js/magic-table.js); Brad, 2026-12-13) shows the live game as a player at the table could see it: both battlefields with card art, his hand, the stack, attackers coming at him, the decision and its choices, his goals and plans with open flags, his game mind and every decision with its outcome. **Deal** opens the whole table itself ([launch.mjs](../server/magic/launch.mjs): the match client, then Steve's bridge on port 19000), so the XMage server and Unsloth Studio must already be running. It first stops any bridge still holding the port, with its whole process tree, and stops it again after the game. If the bridge lands in an older game the server still holds Steve in ("already owns active game"), Deal restarts the XMage server and tries once more. A game that ends before XMage records a single event is refused (`failed.json`, no winner, never filed): that is an old bridge answering for a finished game. Card art comes from Scryfall the first time a card shows up and is kept in `data/magic/art/` ([card-art.mjs](../server/magic/card-art.mjs)); only the card name is sent, and a card with no art shows as a plain card. Steve never sees art.
 
 Every game is stamped with a **run mode** in `meta.json`, separate from its rung:
 
@@ -86,6 +86,8 @@ In a coaching game you can **pause** (he stops before his next decision of any k
 - **Play my pick instead**: you pick the move on the board or in the list. It is checked like his, sent through the Warden under its own principal `brad` (allowed to choose and pass, never to concede or chat), and recorded as `brad_chose` or `brad_passed` with `decided_by: brad` and what he had proposed.
 
 If he fails twice, a reviewed game waits for your pick before the runtime's fallback. Each decision row keeps the review in `coaching`, and the prompt and raw answer are under "What he saw and said".
+
+**Carrying intent between decisions** (table version 2). A spell's steps (its mode, targets, kicker, paying life) are separate decisions. While his own spell or ability is being put together, each step opens with "You're in the middle of casting your Boros Charm; your reason when you chose it: "…"" (`castingLine` in [play.mjs](../server/magic/play.mjs)). It clears at the next priority stop. In a coaching game a reconsider note counts as coaching: it joins your chat lines in "Brad, your coach, said this game:" for the decisions after it, marked "(asking you to reconsider)".
 
 **Talking at the table.** In coaching and autonomous games you can chat with Steve (`POST /api/magic/chat`). Each message runs through the whole chat turn (appraisal, recall, Warden, receipt) in the game's live session `magic-live:<id>` with the `magic_table_talk` activity, and starts with the table as the engine sees it. Chat never makes a move and never edits his ledger. Both sides are written to `coach.jsonl` with the game turn and decision number. In a coaching game your last three lines open each later decision prompt as "Brad, your coach, said this game:". The live session is binned when the game is filed. Bedtime blocks chat as it blocks the postgame.
 
@@ -122,9 +124,11 @@ Each game gets a folder under `data/magic/games/<id>/` (ignored by Git):
 
 `TABLE_ENV_VERSION` in `decide.mjs` names the environment: the primer, the rendering, the legality checks and the fallbacks. Bump it whenever any of them changes. The summary compares games only within the same environment version, mode, run mode, temperature, opponent and model. Games played before version 1 are in `data/magic/shakedown/`.
 
+Version 2 (2026-12-13) shows whose spell each stack item is ("Shock (yours)", "Lightning Bolt (Mage's) → Steve (you)"), names his own spell in a target question ("You are choosing the target for your own Shock."), and says what yes and no do on a yes/no question. In version 1 he aimed his own spell at himself in 99 of 138 targets, reading "Stack: Shock" as a spell coming at him. The target list keeps XMage's order (Steve first) on purpose: Brad wants to see whether the ownership alone fixes it before changing the order. In a coaching review, a move that aims his own spell at himself carries a red warning.
+
 ## Known limits
 
-- Baseline and Planning are built; Memory, Affect and Full are not.
+- Planning is built; Memory, Affect and Full are not. Baseline was dropped on 2026-12-13 ([D-017](DECISIONS.md)); its games stay on disk and in the summary under environment 1.
 - Adherence covers hold, use and protect plans only. Open plans are measured by his `serves` claims alone.
 - XMage shuffles randomly and can't be seeded from outside, so compare rates across many games rather than replaying the same game.
 - The bridge reports `player_dead` when Steve dies. A game that ends on `game_over` with Steve alive is recorded as his win, unless XMage's log says he lost, conceded or left.

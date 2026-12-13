@@ -3,7 +3,7 @@
  * not Steve's cognitive interface"). It owns one live game at a time: the bridge connection, the record,
  * the play loop (play.mjs `playGame`, the same loop for every kind of run), and the controls.
  *
- * Run modes are separate from the rung (baseline, planning...):
+ * Run modes are separate from the rung (planning, memory...):
  *   benchmark   unassisted, fixed settings: no pause, no review, no coaching. The ablation's numbers.
  *   autonomous  unassisted play outside a controlled batch.
  *   coaching    Brad at the table: pause, step one decision, review each proposal (approve, ask him to
@@ -18,7 +18,7 @@ import path from 'node:path';
 import { createBridge } from './bridge.mjs';
 import { createGameRecord, gamesDir } from './record.mjs';
 import { playGame, finishTotals } from './play.mjs';
-import { MODES, TABLE_ENV_VERSION, systemPrompt, renderDecision, renderBoard, validateReply, PLANNING_MODES } from './decide.mjs';
+import { MODES, TABLE_ENV_VERSION, systemPrompt, renderDecision, renderBoard, validateReply, PLANNING_MODES, targetsSelf } from './decide.mjs';
 import { renderLedger, openFlags } from './plans.mjs';
 import { describeMove } from './file-game.mjs';
 import { openTable as defaultOpenTable } from './launch.mjs';
@@ -35,7 +35,7 @@ export function skipsReview(move, p) {
 const KEEP_DECISIONS = 40;
 
 const defaultOpts = {
-  mode: 'baseline', run_mode: 'benchmark', temperature: 0.2, max_tokens: 300, opponent: 'cpu', opponent_deck: null,
+  mode: 'planning', run_mode: 'benchmark', temperature: 0.2, max_tokens: 300, opponent: 'cpu', opponent_deck: null,
   deck: 'boros-aggro', bridge: 'http://localhost:19000/mcp', file: false, launch: false,
 };
 
@@ -147,7 +147,12 @@ export function createMagicRuntime({
         g.step_once = false;   // a step lets exactly one decision through; the game stays paused for the next
       },
       coachNotes() {
-        const said = g.chat.filter((c) => c.who === 'brad').slice(-3).map((c) => `- ${c.text}`);
+        // His chat lines and his reconsider notes alike: a note written on one decision used to stay with it, so the
+        // next step of the same spell (its mode, its target) never heard it (2026-12-13, Boros Charm).
+        const said = [
+          ...g.chat.filter((c) => c.who === 'brad').map((c) => ({ at: c.at, text: c.text })),
+          ...g.coach_notes.map((c) => ({ at: c.at, text: `(asking you to reconsider) ${c.text}` })),
+        ].sort((a, b) => String(a.at).localeCompare(String(b.at))).slice(-3).map((c) => `- ${c.text}`);
         return said.length ? `Brad, your coach, said this game:\n${said.join('\n').slice(0, 900)}` : '';
       },
       async review({ p, row, attempt, move, why }) {
@@ -157,7 +162,7 @@ export function createMagicRuntime({
         g.proposal = {
           n: row.n, prompt: row.prompt, raw: attempt?.raw ?? null, move, why, describe: move ? describeMove({ ...row, attempts: [{ result: 'ok', move }] }) : null,
           failed: !move, attempts: row.attempts.map((a) => ({ n: a.n, result: a.result, error: a.error ?? null, raw: a.raw })),
-          coaching: row.coaching ?? [],
+          coaching: row.coaching ?? [], self_target: Boolean(move && targetsSelf(p, move)),
         };
         changed();
         const verdict = await new Promise((resolve) => { reviewWaiter = resolve; });
@@ -184,7 +189,7 @@ export function createMagicRuntime({
     }, dir ? { dir } : {});
     game = {
       id: record.id, folder: record.folder, opts, model, record, status: opts.launch ? 'starting' : 'running', error: null, started_at: new Date().toISOString(),
-      pending: null, proposal: null, ledger: null, decisions: [], plans: [], chat: [], totals: null, result: null,
+      pending: null, proposal: null, ledger: null, decisions: [], plans: [], chat: [], coach_notes: [], totals: null, result: null,
       paused: opts.run_mode === 'coaching' && Boolean(input.paused), review_mode: opts.run_mode === 'coaching' && Boolean(input.review),
       step_once: false, stop_requested: false,
       mind: { state: null, moves: [] }, mind_queue: Promise.resolve(),
@@ -266,6 +271,7 @@ export function createMagicRuntime({
       if (action === 'reconsider') {
         if (game.proposal.failed) throw new Error('Steve has no move to reconsider; pick one yourself.');
         out.note = String(verdict.note || '').slice(0, 600);
+        if (out.note.trim()) game.coach_notes.push({ at: new Date().toISOString(), text: out.note.trim(), n: game.proposal.n });
       }
       if (action === 'override') {
         const reply = verdict.reply && typeof verdict.reply === 'object' ? verdict.reply : null;

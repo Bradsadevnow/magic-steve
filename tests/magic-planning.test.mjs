@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 
-import { systemPrompt, renderDecision } from '../server/magic/decide.mjs';
+import { systemPrompt, renderDecision, primer } from '../server/magic/decide.mjs';
 import {
   createLedger, applyOps, raiseFlags, renderLedger, renderPlanning, openFlags, checkAdherence, checkServes,
 } from '../server/magic/plans.mjs';
@@ -35,14 +35,15 @@ function tempDir(t) {
   return dir;
 }
 
-// ---- Baseline didn't move -------------------------------------------------------------------
+// ---- the primer didn't move; Baseline is gone ------------------------------------------------
 
-test('Baseline is untouched: same primer hash, same decision text, no ledger anywhere', async (t) => {
-  // a45796ef6d93 is the primer every one of the first 48 Baseline games ran with.
-  assert.equal(sha(systemPrompt('baseline')), 'a45796ef6d93');
+test('the primer is unchanged and Planning builds on it; Baseline is gone (2026-12-13)', () => {
+  // a45796ef6d93 is the primer every Baseline game ran with; Planning's prompt starts with it.
+  assert.equal(sha(primer()), 'a45796ef6d93');
   const planning = systemPrompt('planning');
-  assert.ok(planning.startsWith(systemPrompt('baseline')));
+  assert.ok(planning.startsWith(primer()));
   assert.match(planning, /"serves"/);
+  assert.throws(() => systemPrompt('baseline'), /unknown mode/);
   assert.throws(() => systemPrompt('memory'), /isn't built yet/);
 
   const land = { action_pending: true, action_type: 'GAME_SELECT', message: 'Play spells and abilities', response_type: 'select',
@@ -52,23 +53,8 @@ test('Baseline is untouched: same primer hash, same decision text, no ledger any
         { id: 'p8', name: 'Rockface Village', is_land: true, rules: ['{T}: Add {C}.', ': ', 'ICON_BADnope'] }], battlefield: [] },
       { name: 'Mage', is_you: false, life: 20, library_size: 53, hand_size: 7, battlefield: [] }],
     choices: [{ id: 'p8', index: 0, name: 'Rockface Village', action: 'land' }] };
-  // The exact text the committed Baseline code rendered before the Planning rung existed.
+  // A decision with nothing on the stack renders exactly as it did in table version 1.
   assert.equal(renderDecision(land), 'Decision: Play spells and abilities\nWhen: T1 Precombat Main (Steve) YOUR_MAIN\n\nBoard:\nSteve (you): life 20, library 53, hand 2\n Hand:\n  p3 Burst Lightning {R} [playable] — {this} deals 2 damage to any target.\n  p8 Rockface Village land — {T}: Add {C}.\nMage: life 20, library 53, hand 7\n\nLegal choices (answer with the quoted id after the arrow):\n  Rockface Village (play land) -> "p8"\nYou may pass with choice "no".');
-
-  const dir = tempDir(t);
-  const record = createGameRecord({ mode: 'baseline', temperature: 0.2, opponent: 'cpu', model: 'fake' }, { dir });
-  const seen = [];
-  const { bridge } = scriptedBridge([decision('T2 Precombat Main (Steve)', [{ id: 'p3', name: 'Burst Lightning', action: 'cast' }]), { game_over: true }]);
-  const res = await playGame({ bridge, record, mode: 'baseline', startRetryMs: 1,
-    callModel: async ({ messages }) => { seen.push(messages); return { content: '{"choice": "p3", "why": "burn"}', usage: {} }; } });
-  assert.equal(seen.length, 1);
-  assert.equal(seen[0][0].content, systemPrompt('baseline'));
-  assert.doesNotMatch(seen[0][1].content, /goals and plans/);
-  assert.equal(res.ledger, null);
-  assert.equal(res.totals.planning, undefined);
-  assert.ok(!fs.existsSync(path.join(record.folder, 'plans.jsonl')));
-  const [game] = readGames(dir);
-  assert.equal(game.decisions[0].plan_check, undefined);
 });
 
 // ---- the ledger -----------------------------------------------------------------------------

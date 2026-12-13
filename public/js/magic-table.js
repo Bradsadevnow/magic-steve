@@ -324,6 +324,7 @@ export class MagicTable {
       this.proposalBody.append(el('p', 'table-proposal-move', 'He couldn’t find a legal move twice. Pick one for him, or the runtime will.'));
     } else {
       this.proposalBody.append(el('p', 'table-proposal-move', `→ ${proposal.describe}`));
+      if (proposal.self_target) this.proposalBody.append(el('p', 'table-proposal-warn', '⚠ He’s aiming his own spell at himself.'));
       if (proposal.why) this.proposalBody.append(el('p', 'table-proposal-why', `“${proposal.why}”`));
     }
     for (const c of proposal.coaching || []) {

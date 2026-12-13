@@ -3017,6 +3017,13 @@ body::before {
 .table-proposal { border-color: var(--pink); box-shadow: 0 0 0 1px #ff74c855, 0 0 30px #ff74c833; animation: table-waiting 2.2s ease-in-out infinite; }
 @keyframes table-waiting { 50% { box-shadow: 0 0 0 1px #ff74c899, 0 0 44px #ff74c855; } }
 .table-proposal-move { margin: 0; font-size: 1.1rem; font-weight: 700; color: var(--accent); }
+.table-proposal-warn {
+  margin: .4rem 0 0; padding: .35rem .7rem; border-radius: 999px; width: fit-content;
+  font-weight: 700; color: #fff; background: linear-gradient(90deg, #ff4f7b, #ff8a5c);
+  box-shadow: 0 0 14px rgba(255, 79, 123, .65); animation: table-warn-pulse 1.4s ease-in-out infinite;
+}
+@keyframes table-warn-pulse { 50% { box-shadow: 0 0 26px rgba(255, 79, 123, .95); } }
+@media (prefers-reduced-motion: reduce) { .table-proposal-warn { animation: none; } }
 .table-proposal-why { margin: 4px 0; color: var(--text); font-style: italic; }
 .table-proposal-note { margin: 4px 0; color: var(--amber); font-size: .9rem; }
 .table-proposal-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }

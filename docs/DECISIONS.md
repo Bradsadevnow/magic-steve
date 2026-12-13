@@ -139,3 +139,11 @@ This is the Magic Steve fork. D-001 to D-014 were made for main Steve and came w
 **Decision.** The game loop runs inside the web server ([runtime.mjs](../server/magic/runtime.mjs)); batch scripts are its clients. Every game carries a run mode, separate from its rung: benchmark (unassisted), autonomous (chat, no effect on decisions) or coaching (pause, step, review each move, reconsider with a note, Brad's own pick through his own Warden principal). The summary pools run modes apart. Chat runs through the governed turn and never acts or edits the ledger; in coaching games Brad's words reach later decisions, recorded on each row. In memory, Brad's preserved distinction: an **instruction** ("Brad advised me to reserve removal for evasive creatures") quotes Brad; an **experience** ("reserving removal let me eliminate a threatening flier") and a **reflection** ("I should evaluate future threats before spending removal") quote Steve.
 
 **Consequence.** Benchmark numbers stay comparable: Baseline's primer and decision text are unchanged and checked by test. A coached game is a different experiment, never mixed into the ablation. A Memory rung that recalls instructions will be recalling Brad's teaching under his name, not as Steve's own idea.
+
+## D-017 Baseline is dropped; Planning is the first rung (2026-12-13, status: accepted)
+
+**Context.** Coaching a Baseline game, Brad reconsidered Steve's Boros Charm; Steve agreed to cast it "for direct damage", then chose double strike at the mode step, because each decision was asked with no memory of the last. Brad: "i don't think that baseline should even be an option ... we'll have zero reason to do shit with baseline."
+
+**Decision.** Baseline is removed from the code, the Table and the batch scripts' defaults (`MODES` starts at `planning`). The decision primer (`prompts/primer.md`, the old `baseline.md`, unchanged) stays the base of every rung's prompt. In table version 2, a spell's later steps carry why he started it, and in coaching a reconsider note reaches later decisions like chat.
+
+**Consequence.** Planning is the floor every later rung is measured against. The Baseline games (environment 1) stay on disk and in the summary as a record, but nothing new can run on it. Comparisons with them cross an environment version, so they're context, not a controlled measurement.

@@ -11,6 +11,7 @@ import {
 import { parseRpcBody } from '../server/magic/bridge.mjs';
 import { createGameRecord, readGames } from '../server/magic/record.mjs';
 import { playGame, finishTotals, decideWinner } from '../server/magic/play.mjs';
+import { planningSystemPrompt } from '../server/magic/decide.mjs';
 import { summarize } from '../server/magic/summarize.mjs';
 
 // ---- fixtures ----------------------------------------------------------------
@@ -72,6 +73,8 @@ function fakeModel(replies) {
   return {
     seen,
     async call({ messages, temperature }) {
+      // Every rung plans at the start of his turns; these tests are about decisions, so plans stay empty.
+      if (messages[0]?.content === planningSystemPrompt()) return { content: '{"ops": []}', usage: { prompt_tokens: 10, completion_tokens: 2 } };
       seen.push({ messages: messages.map((m) => ({ ...m })), temperature });
       const content = replies.shift();
       if (content instanceof Error) throw content;
@@ -83,7 +86,7 @@ function fakeModel(replies) {
 function tempRecord(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'magic-steve-test-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  return { dir, record: createGameRecord({ mode: 'baseline', temperature: 0.2, opponent: 'cpu', model: 'fake' }, { dir }) };
+  return { dir, record: createGameRecord({ mode: 'planning', temperature: 0.2, opponent: 'cpu', model: 'fake' }, { dir }) };
 }
 
 // ---- the Warden at the table -------------------------------------------------------
@@ -113,8 +116,9 @@ test('a nomination carries the reason on its own line, newlines squashed', () =>
 
 // ---- deciding ------------------------------------------------------------------------
 
-test('Baseline and Planning are built; the rungs above say so', () => {
-  assert.match(systemPrompt('baseline'), /Reply with ONE JSON object/);
+test('Planning is the first rung; Baseline is gone and the rungs above say so', () => {
+  assert.match(systemPrompt('planning'), /Reply with ONE JSON object/);
+  assert.throws(() => systemPrompt('baseline'), /unknown mode/);
   assert.throws(() => systemPrompt('memory'), /isn't built yet/);
   assert.throws(() => systemPrompt('chaos'), /unknown mode/);
 });
@@ -275,4 +279,30 @@ test('the bridge client reads plain JSON and SSE replies', () => {
   assert.deepEqual(parseRpcBody('{"result":{"a":1}}'), { result: { a: 1 } });
   assert.deepEqual(parseRpcBody('event: message\ndata: {"result":{"b":2}}\n\n'), { result: { b: 2 } });
   assert.throws(() => parseRpcBody('<html>'), /unreadable/);
+});
+
+test('env 2: the stack says whose spell it is, and a target question names his own spell; target order is untouched', async () => {
+  const { renderDecision, targetsSelf, TABLE_ENV_VERSION } = await import('../server/magic/decide.mjs');
+  assert.equal(TABLE_ENV_VERSION, 2);
+  const board = [{ name: 'Steve', is_you: true, life: 20, library_size: 52, hand_size: 6 }, { name: 'Mage', life: 20, library_size: 53, hand_size: 5 }];
+  const choices = [{ id: 'p2', name: 'Steve', is_you: true, target_type: 'player' }, { id: 'p7', name: 'Llanowar Elves', target_type: 'permanent' }, { id: 'p1', name: 'Mage', target_type: 'player' }];
+  const p = { action_type: 'GAME_TARGET', message: 'Select any target', context: 'T1', board, stack: [{ name: 'Shock', owner: 'Steve' }], response_type: 'select', choices };
+  const text = renderDecision(p);
+  assert.match(text, /Stack: Shock \(yours\)\nYou are choosing the target for your own Shock\./);
+  const listed = text.split('Legal choices')[1].split('\n').slice(1, 4);
+  assert.deepEqual(listed.map((l) => l.match(/"(p\d+)"/)[1]), ['p2', 'p7', 'p1'], "XMage's order, Steve still first");
+  assert.equal(targetsSelf(p, { args: { choice: 'p2' } }), true);
+  assert.equal(targetsSelf(p, { args: { choice: 'p1' } }), false);
+  const incoming = { ...p, stack: [{ name: 'Lightning Bolt', owner: 'Mage', targets: [{ name: 'Steve (you)' }] }] };
+  assert.match(renderDecision(incoming), /Stack: Lightning Bolt \(Mage's\) → Steve \(you\)/);
+  assert.doesNotMatch(renderDecision(incoming), /choosing the target/);
+  assert.equal(targetsSelf(incoming, { args: { choice: 'p2' } }), false, 'only his own spell counts');
+});
+
+test('env 2: a yes/no question says what each answer does', async () => {
+  const { renderDecision } = await import('../server/magic/decide.mjs');
+  const ask = (message) => renderDecision({ action_type: 'GAME_ASK', message, context: 'T4', response_type: 'boolean', respond_with: 'choice=yes or choice=no' });
+  assert.match(ask('pay 2 life? (otherwise Sacred Foundry becomes tapped)'), /"yes" = pay 2 life\. "no" = don't, and Sacred Foundry becomes tapped\./);
+  assert.match(ask('Mulligan down to 6 cards?'), /"yes" = Mulligan down to 6 cards\. "no" = don't\./);
+  assert.doesNotMatch(renderDecision({ action_type: 'GAME_SELECT', message: 'Play spells and abilities', response_type: 'boolean' }), /"yes" =/, 'a priority stop is not a yes/no question');
 });
