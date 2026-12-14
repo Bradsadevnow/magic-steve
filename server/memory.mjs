@@ -370,6 +370,68 @@ export function initMemoryStore() {
       source TEXT NOT NULL,
       checked_at TEXT NOT NULL
     );
+    -- Domain knowledge (semantic store): registered domains, maintained knowledge nodes,
+    -- append-only revision ledger, and revision-specific application tracking.
+    CREATE TABLE IF NOT EXISTS knowledge_domains (
+      id TEXT PRIMARY KEY,
+      label TEXT NOT NULL,
+      buckets_json TEXT NOT NULL DEFAULT '[]',
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS knowledge_nodes (
+      id TEXT PRIMARY KEY,
+      domain TEXT NOT NULL REFERENCES knowledge_domains(id),
+      buckets_json TEXT NOT NULL DEFAULT '[]',
+      topic TEXT NOT NULL,
+      title TEXT NOT NULL,
+      principle TEXT NOT NULL,
+      reasoning TEXT NOT NULL DEFAULT '',
+      conditions TEXT NOT NULL DEFAULT '',
+      exceptions_json TEXT NOT NULL DEFAULT '[]',
+      standing TEXT NOT NULL DEFAULT 'hypothesis' CHECK (standing IN ('hypothesis', 'supported', 'contested', 'gap', 'superseded')),
+      superseded_by TEXT,
+      merged_into TEXT,
+      evidence_refs_json TEXT NOT NULL DEFAULT '[]',
+      revision INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS knowledge_nodes_domain_idx ON knowledge_nodes(domain, standing, topic);
+    CREATE TABLE IF NOT EXISTS knowledge_revisions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      node_id TEXT NOT NULL REFERENCES knowledge_nodes(id),
+      revision INTEGER NOT NULL,
+      op TEXT NOT NULL CHECK (op IN ('establish', 'reinforce', 'refine', 'add_exception', 'contest', 'merge', 'supersede', 'identify_gap', 'revert')),
+      reason TEXT NOT NULL,
+      evidence_refs_json TEXT NOT NULL DEFAULT '[]',
+      before_json TEXT,
+      after_json TEXT NOT NULL,
+      source TEXT NOT NULL DEFAULT 'system',
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS knowledge_revisions_node_idx ON knowledge_revisions(node_id, revision);
+    CREATE TABLE IF NOT EXISTS knowledge_applications (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      node_id TEXT NOT NULL REFERENCES knowledge_nodes(id),
+      revision INTEGER NOT NULL,
+      domain TEXT NOT NULL,
+      ref_id TEXT NOT NULL DEFAULT '',
+      retrieved INTEGER NOT NULL DEFAULT 1,
+      applied INTEGER,
+      adhered INTEGER,
+      outcome TEXT,
+      note TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS knowledge_applications_node_idx ON knowledge_applications(node_id, revision);
+    CREATE TABLE IF NOT EXISTS knowledge_processed_evidence (
+      domain TEXT NOT NULL,
+      ref TEXT NOT NULL,
+      run_id INTEGER,
+      processed_at TEXT NOT NULL,
+      PRIMARY KEY (domain, ref)
+    );
   `);
   if (!db.prepare('SELECT id FROM identity_revisions WHERE generation = 2 LIMIT 1').get()) {
     db.prepare('INSERT INTO identity_revisions (content, created_at, generation) VALUES (?, ?, 2)').run(getIdentityContext(), new Date().toISOString());

@@ -40,46 +40,41 @@ import { deleteShow, getShowConsole, queueShowForDream, scenePicturePath, startP
 import { deleteSnapshot, listSnapshots, restoreSnapshot, takeSnapshot } from './memory-snapshots.mjs';
 import { deleteMemoryExchange, extractMemoryExchange, getMemoryExchange, listMemoryExchanges } from './memory-extraction.mjs';
 import { debriefGame, talkAtTable } from './magic/debrief.mjs';
-import { gamesDir } from './magic/record.mjs';
+import net from 'node:net';
+import { gamesDir, readGames } from './magic/record.mjs';
+import { summarize } from './magic/summarize.mjs';
 import { createMagicRuntime } from './magic/runtime.mjs';
-import { cardArt } from './magic/card-art.mjs';
-import { callUnslothChat, resolveActiveModel } from './llm.mjs';
+import { lessonFor, lessonsFile, readLessons } from './magic/lessons.mjs';
+import { appendScore, latestScoresForGame, readScores, summarizeScores } from './magic/scores.mjs';
+import { groundingStatus, listLessons, startGrounding } from './magic/lesson-checks.mjs';
+import { closeReview, decisionUnderReview, reviewTalk, reviewTranscript } from './magic/review.mjs';
+import { cardArt, cardInfo } from './magic/card-art.mjs';
+import { listDecks, readDeckDetail } from './magic/decks.mjs';
+import { callOpenAiChat, callUnslothChat, getOpenAiConfig, resolveActiveModel } from './llm.mjs';
 import { getConversationPrompt, getLastPrompt, runGovernedTurn } from './turn.mjs';
 import { getConversationActivity, getCurrentActivity, changeActivity, listActivities, listStarterDraws } from './activities.mjs';
 import { getPremiseDeckConfig, savePremiseDeckConfig } from './premise-deck.mjs';
 import { getStarterDeckConfig, saveStarterDeckConfig } from './starter-deck.mjs';
 import { getBehaviorDetail, getToolReceipt, latestCommittedBehaviorTurn, listBehaviorTurns, listToolReceipts, recordBehaviorEvent, recoverBehaviorTurns, saveBehaviorFeedback } from './behavior.mjs';
 import { applyDeckAction, setToolFrozen, toolState, undoToolReceipt } from './tools/runtime.mjs';
-import { keepEpisode, listMemoryLibrary, MEMORY_RECALL_WINDOW, refreshMemoryIndex } from './memory-recall.mjs';
+import { keepEpisode, listMemoryLibrary, MEMORY_RECALL_WINDOW, prepareMemoryQuery, refreshMemoryIndex, searchMemories } from './memory-recall.mjs';
 import { addMemoryLink, isSuggestingLinks, linkAfterReview, linkPassStatus, listMemoryLinks, listMemoryMerges, listReplacedMemories, removeMemoryLink, reviewMemoryLink, reviewMemoryMerge, startLinkPass } from './memory-links.mjs';
 import { listRetiredMemories, reviveMemory } from './memory-sleep.mjs';
+import { applyKnowledgeOp, getDomainTree, getKnowledgeNode, listDomains, recordApplication } from './knowledge.mjs';
+import { ensureMtgDomain } from './knowledge-domains/mtg.mjs';
+import { admitKnowledgeFromEvidence } from './knowledge-admission.mjs';
+import { buildMtgKnowledgeQuery, recallKnowledge } from './knowledge-recall.mjs';
 
 initMemoryStore();
+ensureMtgDomain();
 initAffect();
 recoverBehaviorTurns();
 
-/** After a review or extraction, Steve may now be due for bed: the cockpit and stage hear about it at once. */
-function autoConsolidate() {
-  try {
-    if (getBedtime().due) broadcastBrain();
-  } catch (error) {
-    console.warn('Bedtime check:', error.message);
-  }
-}
-
-/** Why Steve can't chat because of bedtime, or '' if he can. */
-function bedtimeBlockReason() {
-  const bedtime = getBedtime();
-  if (bedtime.running) return 'Steve is asleep, dreaming. He’ll be back when he wakes up.';
-  if (bedtime.due) return 'Steve is too sleepy to chat. Tuck him in first.';
-  return '';
-}
-
-/** Tuck Steve in: the consolidation run, as an event the cockpit and stage both follow. */
-function startBedtime(trigger = 'bedtime') {
+/** Start unified consolidation after extraction: the cockpit and stage both follow. */
+function startBedtime(trigger = 'extract') {
   const started = startConsolidation({ trigger });
   if (started.busy) return started;
-  console.log(`Bedtime: consolidation run #${started.runId} started.`);
+  console.log(`Consolidation run #${started.runId} started (${trigger}).`);
   started.done.then(run => {
     updateMemoryIndex();
     broadcastBrain();
@@ -95,22 +90,6 @@ function memoryBusyReason() {
   if (isFleshingOut()) return 'Steve is fleshing out his imagination.';
   if (isSleepRunning()) return 'Steve is sleeping on his notes.';
   return '';
-}
-
-/**
- * After a review: once the conversation is fully decided, its new memories get a focused link
- * pass in the background (suggestions wait for review), then consolidation may start on its own.
- */
-function linkReviewedConversation(proposalId, indexed) {
-  linkAfterReview(proposalId, { prepare: () => indexed })
-    .then(result => {
-      if (!result) return;
-      if (result.busy) console.log(`Links for conversation #${result.conversation} wait for consolidation: Steve was already finding links.`);
-      else console.log(`Linked conversation #${result.conversation}: ${result.added} suggestion(s) for ${result.memories} new memories.`);
-      if (result.added) broadcastBrain();
-    })
-    .catch(error => console.warn('Linking after review:', error.message))
-    .finally(autoConsolidate);
 }
 
 function updateMemoryIndex() {
@@ -165,8 +144,6 @@ let chatsInProgress = 0;
  * Only this server writes Steve's database. Bedtime and one-reply-at-a-time apply as in chat. */
 async function fileMagicGame(id) {
   if (chatsInProgress) throw Object.assign(new Error('Wait for Steve to finish his current reply.'), { status: 409 });
-  const sleepy = bedtimeBlockReason();
-  if (sleepy) throw Object.assign(new Error(sleepy), { status: 423, bedtime: true });
   chatsInProgress++;
   try {
     const filed = await debriefGame(path.join(gamesDir(), id), { runTurn: runGovernedTurn, onBrainUpdate: broadcastBrain });
@@ -178,12 +155,47 @@ async function fileMagicGame(id) {
 }
 
 // The Magic table's runtime: one live game, its controls and its records (server/magic/runtime.mjs).
+let magicBrain = 'local';
+const magicBrainInfo = () => ({ brain: magicBrain, hasOpenAi: Boolean(getOpenAiConfig()) });
 const magic = createMagicRuntime({
   onUpdate: table => broadcast({ type: 'magic_update', table }),
   fileGame: id => fileMagicGame(id),
-  resolveModel: () => resolveActiveModel(),
-  callModel: ({ messages, temperature, maxTokens }) => callUnslothChat({ messages, temperature, maxTokens, enableThinking: false, timeoutMs: 120000 }),
+  resolveModel: () => (magicBrain === 'openai' ? (getOpenAiConfig()?.chatModel || 'gpt-5.6-terra') : resolveActiveModel()),
+  callModel: ({ messages, temperature, maxTokens }) => {
+    const budget = Math.max(Number(maxTokens) || 0, 4096);
+    if (magicBrain === 'openai') {
+      const cfg = getOpenAiConfig();
+      if (!cfg) throw new Error('Set STEVE_OPENAI_API_KEY in .env.local to use OpenAI.');
+      return callOpenAiChat({ messages, maxTokens: budget, timeoutMs: 120000, enableThinking: true, json: true }, cfg);
+    }
+    return callUnslothChat({
+      messages,
+      temperature,
+      maxTokens: budget,
+      enableThinking: true,
+      timeoutMs: 120000,
+    });
+  },
   log: m => console.log(`[magic] ${m}`),
+  // The Memory rung: the chat's own search over his reviewed memories, by words and meaning. No appraisal and no
+  // mood: feelings shading recall belong to the Affect rung. Read-only; nothing recalled is saved again.
+  recall: async text => {
+    const vector = await Promise.race([prepareMemoryQuery(text).catch(() => null), new Promise(resolve => setTimeout(resolve, 1500, null))]);
+    const found = searchMemories(text, null, vector, null);
+    // Each memory carries its standing as a lesson: source, check against the record, track record (lessons.mjs).
+    const rows = readLessons(lessonsFile());
+    return { ...found, memories: found.memories.map(memory => ({ ...memory, lesson: lessonFor(memory, rows) })) };
+  },
+  recallKnowledge: async ({ p, ledger, row, gameId }) => {
+    const query = buildMtgKnowledgeQuery({ p, ledger });
+    const found = recallKnowledge(query);
+    for (const n of found.nodes) {
+      try {
+        recordApplication({ node_id: n.id, revision: n.revision, domain: 'mtg', ref_id: `${gameId}:d${row.n}`, retrieved: 1 });
+      } catch { /* best-effort tracking */ }
+    }
+    return found;
+  },
   // The game mind is per game (Brad, 2026-12-13): it starts from rest, and each finished game turn is appraised like a
   // chat turn is, moving posture, momentum and confidence. Decisions never see it until the Affect rung.
   mind: {
@@ -199,8 +211,6 @@ const magic = createMagicRuntime({
     },
   },
   talk: async ({ id, game, message, table }) => {
-    const sleepy = bedtimeBlockReason();
-    if (sleepy) throw new Error(sleepy);
     return talkAtTable({ id, game, message, table, runTurn: runGovernedTurn, onBrainUpdate: broadcastBrain });
   },
 });
@@ -465,6 +475,7 @@ const server = http.createServer(async (req, res) => {
           result = restoreSnapshot({ dataDir: DATA_DIR, name });
         } finally {
           initMemoryStore();
+          ensureMtgDomain();
         }
         updateMemoryIndex();
         broadcastBrain();
@@ -476,23 +487,12 @@ const server = http.createServer(async (req, res) => {
     }
   }
   const identityReview = pathname.match(/^\/api\/identity-proposals\/([1-9][0-9]*)\/review$/u);
-  if (pathname === '/api/consolidation' || pathname === '/api/consolidation/run' || pathname === '/api/bedtime' || identityReview) {
+  if (pathname === '/api/consolidation' || identityReview) {
     if (!isLocalRequest(req) || (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`)) {
       return sendJson(res, 403, { ok: false, error: 'Memory controls are available locally.' });
     }
     try {
       if (req.method === 'GET' && pathname === '/api/consolidation') return sendJson(res, 200, { ok: true, ...getConsolidation() });
-      if (req.method === 'POST' && pathname === '/api/bedtime') {
-        const started = startBedtime();
-        if (started.busy) return sendJson(res, 409, { ok: false, error: 'Steve is already asleep.' });
-        return sendJson(res, 202, { ok: true, runId: started.runId, bedtime: getBedtime() });
-      }
-      if (req.method === 'POST' && pathname === '/api/consolidation/run') {
-        // Consolidate from the Memory tab is bedtime too, early: same ritual on the cockpit and stage.
-        const started = startBedtime('manual');
-        if (started.busy) return sendJson(res, 409, { ok: false, error: 'Steve is already consolidating. Give it a moment.' });
-        return sendJson(res, 202, { ok: true, runId: started.runId, ...getConsolidation() });
-      }
       if (req.method === 'POST' && identityReview) {
         const { decision } = await readJsonBody(req);
         const result = reviewIdentityProposal(Number(identityReview[1]), decision);
@@ -523,6 +523,193 @@ const server = http.createServer(async (req, res) => {
     if (!file) return sendJson(res, 404, { ok: false, error: 'No art for that card.' });
     res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'max-age=604800' });
     return res.end(fsSync.readFileSync(file));
+  }
+  if (req.method === 'GET' && pathname === '/api/magic/card') {
+    if (!isLocalRequest(req)) return sendJson(res, 403, { ok: false, error: 'Local only.' });
+    const card = await cardInfo(reqUrl.searchParams.get('name'));
+    if (!card) return sendJson(res, 404, { ok: false, error: 'Card not found.' });
+    return sendJson(res, 200, { ok: true, card });
+  }
+  // Lessons and talking a decision through (Brad, 2026-12-13): local only, like the table.
+  const lessonsApi = pathname === '/api/magic/lessons' || pathname === '/api/magic/lessons/ground';
+  const talkThrough = pathname.match(/^\/api\/magic\/talk-through\/([0-9_-]+_[a-z]+)\/(\d+)(\/close)?$/u);
+  if (lessonsApi || talkThrough) {
+    if (!isLocalRequest(req) || (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`)) {
+      return sendJson(res, 403, { ok: false, error: 'The table is local only.' });
+    }
+    try {
+      if (lessonsApi && req.method === 'GET') return sendJson(res, 200, { ok: true, lessons: listLessons(), grounding: groundingStatus() });
+      if (lessonsApi && req.method === 'POST') {
+        const callModel = ({ messages, temperature, maxTokens }) => callUnslothChat({ messages, temperature, maxTokens, enableThinking: false, timeoutMs: 120000 });
+        const grounding = startGrounding({ callModel, log: m => console.log(`[lessons] ${m}`) });
+        broadcast({ type: 'magic_lessons_update' });
+        return sendJson(res, 200, { ok: true, grounding });
+      }
+      const [, game, n, close] = talkThrough;
+      if (req.method === 'GET' && !close) {
+        return sendJson(res, 200, { ok: true, decision: decisionUnderReview(game, n), transcript: reviewTranscript(game, n) });
+      }
+      if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'Method unavailable.' });
+      if (close) {
+        const out = await closeReview({ game, n,
+          callModel: ({ messages, temperature, maxTokens }) => callUnslothChat({
+    messages,
+    temperature,
+    maxTokens: Math.max(Number(maxTokens) || 0, 4096),
+    enableThinking: true,
+    timeoutMs: 120000,
+  }),
+          admit: options => admitFact(options),
+          snapshot: () => takeSnapshot({ dataDir: DATA_DIR, db: getDb(), label: 'before-magic-review-lessons' }) });
+        if (out.admitted.length) { updateMemoryIndex(); broadcastBrain(); broadcast({ type: 'magic_lessons_update' }); }
+        return sendJson(res, 200, { ok: true, ...out });
+      }
+      const body = await readJsonBody(req, 16 * 1024);
+      return sendJson(res, 200, { ok: true, ...(await reviewTalk({ game, n, message: body.message, runTurn: runGovernedTurn, onBrainUpdate: broadcastBrain })) });
+    } catch (error) {
+      return sendJson(res, 400, { ok: false, error: error.message });
+    }
+  }
+  const decisionDetail = pathname.match(/^\/api\/magic\/decisions\/([0-9_-]+_[a-z]+)\/(\d+)$/u);
+  if (decisionDetail) {
+    if (!isLocalRequest(req) || (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`)) {
+      return sendJson(res, 403, { ok: false, error: 'The table is local only.' });
+    }
+    if (req.method !== 'GET') return sendJson(res, 405, { ok: false, error: 'Method unavailable.' });
+    try {
+      const [, gameId, nStr] = decisionDetail;
+      const n = Number(nStr);
+      const file = path.join(gamesDir(), gameId, 'decisions.jsonl');
+      if (!fsSync.existsSync(file)) return sendJson(res, 404, { ok: false, error: 'Game decisions not found.' });
+      const rows = fsSync.readFileSync(file, 'utf8').split('\n').filter(Boolean).flatMap(l => {
+        try { return [JSON.parse(l)]; } catch { return []; }
+      });
+      const row = rows.find(r => r.n === n);
+      if (!row) return sendJson(res, 404, { ok: false, error: 'Decision not found.' });
+      return sendJson(res, 200, { ok: true, decision: row });
+    } catch (error) {
+      return sendJson(res, 400, { ok: false, error: error.message });
+    }
+  }
+  if (pathname === '/api/knowledge' || pathname === '/api/knowledge/domains' || pathname === '/api/knowledge/op' || pathname.startsWith('/api/knowledge/nodes/')) {
+    if (!isLocalRequest(req)) return sendJson(res, 403, { ok: false, error: 'Knowledge is local only.' });
+    try {
+      if (req.method === 'GET' && pathname === '/api/knowledge/domains') {
+        return sendJson(res, 200, { ok: true, domains: listDomains() });
+      }
+      if (req.method === 'GET' && pathname === '/api/knowledge') {
+        const domains = listDomains();
+        const domainId = reqUrl.searchParams.get('domain') || domains[0]?.id || 'mtg';
+        const tree = getDomainTree(domainId);
+        return sendJson(res, 200, { ok: true, domains, tree });
+      }
+      const nodeMatch = pathname.match(/^\/api\/knowledge\/nodes\/([^/]+)$/u);
+      if (req.method === 'GET' && nodeMatch) {
+        const node = getKnowledgeNode(decodeURIComponent(nodeMatch[1]));
+        if (!node) return sendJson(res, 404, { ok: false, error: 'Knowledge node not found.' });
+        return sendJson(res, 200, { ok: true, node });
+      }
+      if (req.method === 'POST' && pathname === '/api/knowledge/op') {
+        if (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`) {
+          return sendJson(res, 403, { ok: false, error: 'Local only.' });
+        }
+        const body = await readJsonBody(req, 32 * 1024);
+        const result = applyKnowledgeOp(body);
+        broadcast({ type: 'knowledge_update', domain: body.domain || result?.domain || null });
+        return sendJson(res, 200, { ok: true, result });
+      }
+      return sendJson(res, 405, { ok: false, error: 'Method unavailable.' });
+    } catch (error) {
+      return sendJson(res, 400, { ok: false, error: error.message });
+    }
+  }
+  if (pathname === '/api/magic/setup-status') {
+    if (!isLocalRequest(req)) return sendJson(res, 403, { ok: false, error: 'The table is local only.' });
+    if (req.method !== 'GET') return sendJson(res, 405, { ok: false, error: 'Method unavailable.' });
+    const checkPort = (port) => new Promise((resolve) => {
+      const sock = net.createConnection({ host: '127.0.0.1', port });
+      const done = (up) => { sock.destroy(); resolve(up); };
+      sock.setTimeout(350, () => done(false));
+      sock.once('connect', () => done(true));
+      sock.once('error', () => done(false));
+    });
+    const [xmage, unsloth] = await Promise.all([
+      checkPort(17171),
+      fetchUnslothModels().then(() => true).catch(() => false),
+    ]);
+    const games = readGames().filter((g) => g.result?.winner);
+    const recent = games.slice(-8).reverse().map((g) => ({
+      id: g.id,
+      deck: g.meta?.deck || '?',
+      opponent_deck: g.meta?.opponent_deck || '?',
+      winner: g.result?.winner,
+      run_mode: g.meta?.run_mode || 'benchmark',
+      turns: g.result?.turns ?? null,
+    }));
+    return sendJson(res, 200, {
+      ok: true,
+      xmage,
+      unsloth,
+      ...magicBrainInfo(),
+      scorecard: summarize(games),
+      scores: summarizeScores(readScores()),
+      recent,
+    });
+  }
+  if (pathname === '/api/magic/decks') {
+    if (!isLocalRequest(req)) return sendJson(res, 403, { ok: false, error: 'The table is local only.' });
+    if (req.method !== 'GET') return sendJson(res, 405, { ok: false, error: 'Method unavailable.' });
+    try {
+      const deckPath = reqUrl.searchParams.get('path');
+      if (deckPath) return sendJson(res, 200, { ok: true, deck: readDeckDetail(deckPath) });
+      return sendJson(res, 200, { ok: true, decks: listDecks() });
+    } catch (error) {
+      return sendJson(res, 400, { ok: false, error: error.message });
+    }
+  }
+  if (pathname === '/api/magic/brain') {
+    if (!isLocalRequest(req) || (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`)) {
+      return sendJson(res, 403, { ok: false, error: 'The table is local only.' });
+    }
+    if (req.method === 'GET') return sendJson(res, 200, { ok: true, ...magicBrainInfo() });
+    if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'Method unavailable.' });
+    try {
+      const body = await readJsonBody(req, 4 * 1024);
+      const next = body.brain === 'openai' ? 'openai' : 'local';
+      if (next === 'openai' && !getOpenAiConfig()) throw new Error('Set STEVE_OPENAI_API_KEY in .env.local first.');
+      magicBrain = next;
+      const info = magicBrainInfo();
+      broadcast({ type: 'magic_brain', ...info });
+      return sendJson(res, 200, { ok: true, ...info });
+    } catch (error) {
+      return sendJson(res, 400, { ok: false, error: error.message });
+    }
+  }
+  if (pathname === '/api/magic/scores') {
+    if (!isLocalRequest(req) || (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`)) {
+      return sendJson(res, 403, { ok: false, error: 'The table is local only.' });
+    }
+    try {
+      if (req.method === 'GET') {
+        const all = readScores();
+        const gameId = reqUrl.searchParams.get('game');
+        return sendJson(res, 200, {
+          ok: true,
+          scores: gameId ? latestScoresForGame(all, gameId) : all,
+          summary: summarizeScores(all),
+        });
+      }
+      if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'Method unavailable.' });
+      const body = await readJsonBody(req, 8 * 1024);
+      const entry = appendScore(body);
+      const all = readScores();
+      const scores = latestScoresForGame(all, entry.game);
+      const summary = summarizeScores(all);
+      broadcast({ type: 'magic_scores_update', game: entry.game, scores, summary });
+      return sendJson(res, 200, { ok: true, entry, scores, summary });
+    } catch (error) {
+      return sendJson(res, 400, { ok: false, error: error.message });
+    }
   }
   // The table itself: state and controls, local only (the cockpit, or play.mjs on this machine).
   const magicApi = pathname.match(/^\/api\/magic\/(state|choices|plans|history|observation|games|pause|resume|step|stop|review|decision|chat)$/u);
@@ -564,9 +751,8 @@ const server = http.createServer(async (req, res) => {
   const memoryExchange = pathname.match(/^\/api\/memory\/exchanges(?:\/([1-9][0-9]*)(\/extract)?)?$/u);
   const memoryLink = pathname.match(/^\/api\/memory\/links(?:\/([1-9][0-9]*)(\/review)?)?$/u);
   const memoryMerge = pathname.match(/^\/api\/memory\/merges\/([1-9][0-9]*)\/review$/u);
-  const findLinks = pathname === '/api/memory/links/find';
   const memoryRevive = pathname.match(/^\/api\/memory\/([1-9][0-9]*)\/revive$/u);
-  if (pathname === '/api/memory/library' || pathname === '/api/memory/episodes' || memoryExchange || memoryLink || memoryMerge || findLinks || memoryRevive) {
+  if (pathname === '/api/memory/library' || pathname === '/api/memory/episodes' || memoryExchange || memoryLink || memoryMerge || memoryRevive) {
     if (!isLocalRequest(req) || (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`)) {
       return sendJson(res, 403, { ok: false, error: 'Memory controls are available locally.' });
     }
@@ -582,14 +768,6 @@ const server = http.createServer(async (req, res) => {
         updateMemoryIndex();
         broadcastBrain();
         return sendJson(res, 200, { ok: true, ...result });
-      } catch (error) {
-        return sendJson(res, 400, { ok: false, error: error.message });
-      }
-    }
-    if (findLinks) {
-      if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'Method unavailable.' });
-      try {
-        return sendJson(res, 202, { ok: true, linkPass: startLinkPass({ onDone: () => broadcastBrain() }) });
       } catch (error) {
         return sendJson(res, 400, { ok: false, error: error.message });
       }
@@ -649,8 +827,15 @@ const server = http.createServer(async (req, res) => {
         try {
           const result = await extractMemoryExchange(Number(id));
           if (!result.replayed) broadcastBrain();
-          if (result.exchange.status === 'complete') autoConsolidate();
-          return sendJson(res, result.exchange.status === 'processing' ? 202 : 200, { ok: true, ...result });
+          let consolidation = null;
+          if (result.exchange.status === 'complete') {
+            try {
+              consolidation = startBedtime('extract');
+            } catch (err) {
+              console.warn('Unified consolidation after extract:', err.message);
+            }
+          }
+          return sendJson(res, result.exchange.status === 'processing' ? 202 : 200, { ok: true, ...result, consolidation });
         } catch (error) {
           return sendJson(res, 400, { ok: false, error: error.message });
         }
@@ -816,9 +1001,6 @@ const server = http.createServer(async (req, res) => {
     try {
       const body = await readJsonBody(req);
       if (chatsInProgress) return sendJson(res, 409, { ok: false, error: 'Wait for Steve to finish his current reply.' });
-      // Bedtime: once he's due, nothing reaches him until someone tucks him in and he wakes up.
-      const sleepy = bedtimeBlockReason();
-      if (sleepy) return sendJson(res, 423, { ok: false, bedtime: true, error: sleepy });
       streaming = body.stream === true;
       if (streaming) {
         res.writeHead(200, {
@@ -920,10 +1102,8 @@ const server = http.createServer(async (req, res) => {
       const allowExtraction = isLocalRequest(req) && (!req.headers.origin || req.headers.origin === `http://${req.headers.host}`);
       const result = reviewProposal(body.id, body.decision, { allowExtraction });
       if (result.forbidden) return sendJson(res, 403, { ok: false, error: result.error });
-      const indexed = result.admittedFact ? refreshMemoryIndex().catch(error => console.warn('Memory indexing:', error.message)) : null;
+      if (result.admittedFact) refreshMemoryIndex().catch(error => console.warn('Memory indexing:', error.message));
       broadcastBrain();
-      if (result.ok && !result.replayed) linkReviewedConversation(result.proposalId, indexed);
-      else if (result.ok) autoConsolidate();
       return sendJson(res, result.ok ? 200 : 400, { ...result, brain: getBrainSnapshot() });
     } catch {
       return sendJson(res, 400, { ok: false, error: 'Invalid JSON body.' });

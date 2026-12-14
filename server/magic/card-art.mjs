@@ -39,3 +39,62 @@ export async function cardArt(name, { fetchImpl = fetch } = {}) {
   queue = job.catch(() => null);
   return job;
 }
+
+const infoMisses = new Set();
+const infoFileFor = (name) => path.join(ART_DIR(), `${createHash('sha256').update(name.toLowerCase()).digest('hex').slice(0, 20)}.json`);
+
+function summarizeCard(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  if (Array.isArray(raw.card_faces) && raw.card_faces.length) {
+    const f0 = raw.card_faces[0];
+    const f1 = raw.card_faces[1];
+    return {
+      name: raw.name || f0.name || '',
+      mana_cost: f0.mana_cost || raw.mana_cost || '',
+      type_line: raw.type_line || f0.type_line || '',
+      oracle_text: [f0.oracle_text, f1?.oracle_text].filter(Boolean).join('\n—\n'),
+      power: f0.power ?? raw.power ?? null,
+      toughness: f0.toughness ?? raw.toughness ?? null,
+    };
+  }
+  return {
+    name: raw.name || '',
+    mana_cost: raw.mana_cost || '',
+    type_line: raw.type_line || '',
+    oracle_text: raw.oracle_text || '',
+    power: raw.power ?? null,
+    toughness: raw.toughness ?? null,
+  };
+}
+
+/** Returns cached Scryfall card metadata/oracle text, fetching once if needed, or null. */
+export async function cardInfo(name, { fetchImpl = fetch } = {}) {
+  const clean = String(name || '').trim().slice(0, 141);
+  if (!clean || infoMisses.has(clean.toLowerCase())) return null;
+  const file = infoFileFor(clean);
+  if (fs.existsSync(file)) {
+    try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { /* re-fetch */ }
+  }
+  const job = queue.then(async () => {
+    if (fs.existsSync(file)) {
+      try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { /* re-fetch */ }
+    }
+    try {
+      const url = `https://api.scryfall.com/cards/named?exact=${encodeURIComponent(clean)}`;
+      const res = await fetchImpl(url, { headers: { 'User-Agent': 'MagicSteve/1.0', Accept: 'application/json' }, signal: AbortSignal.timeout(15000) });
+      if (!res.ok) { infoMisses.add(clean.toLowerCase()); return null; }
+      const raw = await res.json();
+      const card = summarizeCard(raw);
+      if (!card) { infoMisses.add(clean.toLowerCase()); return null; }
+      fs.mkdirSync(ART_DIR(), { recursive: true });
+      fs.writeFileSync(file, JSON.stringify(card));
+      return card;
+    } catch {
+      return null;
+    } finally {
+      await new Promise((r) => setTimeout(r, 120));
+    }
+  });
+  queue = job.catch(() => null);
+  return job;
+}

@@ -98,14 +98,35 @@ registerActivity({
     const game = payload?.game || {};
     return { context: {
       summary: `Talking with Brad during a Magic game: ${game.deck || 'Steve\'s deck'} vs ${game.opponent_deck || 'the opponent'}`,
-      objective: 'You are in the middle of a game of Magic: The Gathering against a computer opponent. Brad, your coach, is watching the table and talking with you.',
+      objective: 'You are in the middle of a game of Magic: The Gathering against a computer opponent. Brad, your friend and coach, is watching the table and talking with you.',
       rules: [
-        'Each of Brad’s messages starts with the table as the game engine sees it right now. That part is the engine’s record, not Brad’s words.',
+        'The top block before "---" is the live table from the game engine; everything after "---" is what Brad actually just said to you.',
+        'Read Brad’s tone first: if he is joking, teasing, or talking shit, banter back like yourself—don’t go stiff or recite old memories.',
+        'If he is asking why you made a play or coaching you on the line, lock in and talk through the actual board, life totals, and choices clearly.',
         'Talking never makes a move or changes your plans: you play your moves at the table, one decision at a time. Don’t say you have played or will certainly play something.',
-        'Answer like a player between moves: short, honest, about this board. If Brad teaches you something, say how you understand it, in your own words.',
-        'Do not invent cards, plays or numbers that are not on the table.',
+        'Keep replies punchy, natural, and grounded in what is actually on the table.',
       ],
       data: { game_id: game.id || null, deck: game.deck || null, opponent_deck: game.opponent_deck || null, mode: game.mode || null, run_mode: game.run_mode || null },
+    }, state: {} };
+  },
+});
+
+// Talking one decision through with Brad (Magic Steve, 2026-12-13). Opened from the Table on any decision; closing
+// it compresses the conversation into lessons (server/magic/review.mjs).
+registerActivity({
+  id: 'magic_decision_review', label: 'Talking a decision through', version: 1, hidden: true,
+  start: ({ payload }) => {
+    const d = payload?.decision || {};
+    return { context: {
+      summary: `Reviewing one Magic decision with Brad: ${d.message || 'a decision'} (game turn ${d.turn ?? '?'})`,
+      objective: 'Brad, your coach, is going over one decision you made in a game of Magic: The Gathering with you: what you saw, what you did, and why. Work out together what to take from it.',
+      rules: [
+        'The first message starts with the table\'s record of the decision: what you saw, what you did and your reason then. That part is the record, not Brad\'s words.',
+        'Say honestly what you were thinking, and where you were unsure. If the record shows you misread something (whose spell or creature it was, what a choice did), own it plainly.',
+        'If Brad teaches you something, say how you understand it, in your own words, and when you would use it.',
+        'Do not invent cards, plays or numbers that are not in the record.',
+      ],
+      data: { game_id: d.game || null, decision: d.n ?? null },
     }, state: {} };
   },
 });

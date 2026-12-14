@@ -350,7 +350,6 @@ export class MemoryGraph {
         this.syncLoop();
       });
     }
-    this.ui['find-links']?.addEventListener('click', () => this.findLinks());
     this.ui.fit.addEventListener('click', () => this.fit(true));
     this.ui['zoom-in'].addEventListener('click', () => this.zoom(1.3));
     this.ui['zoom-out'].addEventListener('click', () => this.zoom(1 / 1.3));
@@ -985,18 +984,6 @@ export class MemoryGraph {
 
   unlink(link) {
     return this.request(`/api/memory/links/${link.id}`, 'DELETE');
-  }
-
-  // ✦ Find links & merges: start the background pass, then follow it until it's done.
-  async findLinks() {
-    const button = this.ui['find-links'];
-    if (button) button.disabled = true;
-    this.ui['link-status'].textContent = 'Steve is looking through his memories…';
-    const data = await this.request('/api/memory/links/find', 'POST', null, message => {
-      this.ui['link-status'].textContent = message;
-      if (button) button.disabled = false;
-    });
-    if (data && !this.reduced) this.sparkleSky(40);
   }
 
   showLinkPass(pass, findingLinks) {

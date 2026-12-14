@@ -22,6 +22,7 @@ import { ToolsPanel } from '../public/js/tools-panel.js';
 import { ImaginationPanel } from '../public/js/imagination-panel.js';
 import { DaydreamDeck } from '../public/js/daydream-deck.js';
 import { MagicTable } from '../public/js/magic-table.js';
+import { KnowledgeControls } from '../public/js/knowledge-controls.js';
 
 // Exercise the real cockpit handlers without opening a browser or sending a
 // test conversation to the user's real memory. This does not test layout.
@@ -153,18 +154,22 @@ test('bedtime locks chat when Steve is due, plays each step, and wakes him with 
     if (url === '/api/bedtime') return Promise.resolve(Response.json({ ok: true, bedtime: { ...base, ready: 5, due: false, running: true, step: 'self' } }));
     return Promise.resolve(Response.json({ ok: true, shows: [{ id: 12, dreamId: 40, status: 'ready' }], making: null }));
   });
+  // Tucking him in no longer starts a run from here: consolidation runs from Extract memories.
   await get('bedtime-tuck').listeners.click();
-  assert.deepEqual(posted[0], ['/api/bedtime', 'POST']);
+  assert.deepEqual(posted, [], 'the tuck-in button posts nothing');
+  assert.equal(get('bedtime-lock-status').textContent, 'Consolidation runs from Extract memories.');
+  bedtime.render({ ...base, ready: 5, due: false, running: true, step: 'self' });
   assert.equal(get('bedtime-overlay').hidden, false, 'the night sky comes up');
   assert.equal(get('bedtime-overlay').dataset.phase, 'asleep');
   assert.equal(get('bedtime-lock').hidden, true);
   assert.equal(bedtime.locked, true, 'still no chat while he sleeps');
 
-  bedtime.render({ ...base, ready: 5, due: false, running: true, step: 'dream' });
+  // The night is now: sorting, tidying, domain knowledge, who he's becoming (dreams and his world are out of the fork).
+  bedtime.render({ ...base, ready: 5, due: false, running: true, step: 'knowledge' });
   const states = get('bedtime-steps').children.map(row => row.dataset.state);
-  assert.deepEqual(states, ['done', 'done', 'now', 'waiting', 'waiting']);
-  assert.equal(get('bedtime-steps').children[2].children[1].textContent, 'Dreaming…');
-  assert.equal(get('bedtime-pill-text').textContent, '💤 Steve is asleep · Dreaming');
+  assert.deepEqual(states, ['done', 'done', 'now', 'waiting']);
+  assert.equal(get('bedtime-steps').children[2].children[1].textContent, 'Updating domain knowledge…');
+  assert.equal(get('bedtime-pill-text').textContent, '💤 Steve is asleep · Updating domain knowledge');
 
   // He wakes: chat opens, the card shows the dream and what changed, and Watch waits for the show.
   const run = { id: 7, status: 'complete', exchanges: 5, steps: {
@@ -176,7 +181,7 @@ test('bedtime locks chat when Steve is due, plays each step, and wakes him with 
   assert.equal(get('bedtime-title').textContent, '☀️ Good morning, Steve!');
   assert.equal(get('bedtime-dream-title').textContent, 'He dreamed “The Mustard Ladder”');
   assert.equal(get('bedtime-overlay').dataset.celebrate, 'true');
-  assert.deepEqual(get('bedtime-steps').children.map(row => row.dataset.state), ['done', 'done', 'done', 'done', 'failed']);
+  assert.deepEqual(get('bedtime-steps').children.map(row => row.dataset.state), ['done', 'done', 'done', 'failed']);
   assert.equal(get('bedtime-missed').textContent, 'Didn’t finish: Who he’s becoming');
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(get('bedtime-watch').disabled, false, 'the show is ready');
@@ -547,14 +552,14 @@ test('cockpit streams previews and thinking, keeps controls consistent, and hand
   }
   const ctx = vm.createContext({
     readSseEvents, SteveSidebar, StarterControls, BehaviorControls, DreamControls, TurnDrawer, Bedtime, MemoryGraph, memoryLabel,
-    MemoryConversations, appendMemoryEvidence, ConsolidationPanel, SnapshotsPanel, IdentityPanel, ToolsPanel, RickrollPlayer, toolCard, ImaginationPanel, DaydreamDeck, MagicTable, console, setTimeout, clearTimeout, setInterval, clearInterval, WebSocket: Socket,
+    MemoryConversations, appendMemoryEvidence, ConsolidationPanel, SnapshotsPanel, IdentityPanel, ToolsPanel, RickrollPlayer, toolCard, ImaginationPanel, DaydreamDeck, MagicTable, KnowledgeControls, URLSearchParams, console, setTimeout, clearTimeout, setInterval, clearInterval, WebSocket: Socket,
     // Glitter is drawn on a canvas the test page doesn't have; the cockpit only needs its calls to exist.
     initSparkle() {}, setSparkleLevel() {}, sparkleLevel: () => 'off', burstFrom() {}, fireworks() {}, sendToSky() {},
     sparklePage: page => pageSweeps.push(page.dataset.view),
     sparkleOrigin: () => ({ x: 1, y: 1 }), sparkleMotion: (_, cls) => sparkleEvents.push(cls), feelingOf, feelingLabel,
     // The empty-chat line rotates on a timer; the test page gets no timer so nothing keeps running after it.
     applyMoodTint, newIds, PRESSURE_CAT_TITLES, pressureCatState, chatMascot: doc => chatMascot(doc, { timers: {} }),
-    location: { protocol: 'http:', host: 'test' }, window: { addEventListener(type, handler) { windowEvents[type] = handler; } },
+    location: { protocol: 'http:', host: 'test' }, window: { location: { search: '' }, addEventListener(type, handler) { windowEvents[type] = handler; } },
     document: { getElementById: el, querySelectorAll: () => [], createElement: () => new Element(), createTextNode: text => ({ textContent: text }) },
     requestAnimationFrame(fn) { frames.set(++frameId, fn); return frameId; },
     cancelAnimationFrame(id) { frames.delete(id); },

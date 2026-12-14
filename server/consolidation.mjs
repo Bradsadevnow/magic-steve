@@ -12,6 +12,8 @@ import { prepareMemoryQuery, searchMemories } from './memory-recall.mjs';
 import { extractSteveMemories, selfMemoryBacklog } from './memory-extraction.mjs';
 import { listMemoryLinks } from './memory-links.mjs';
 import { sleepOnMemories } from './memory-sleep.mjs';
+import { consolidateDomainKnowledge } from './knowledge-sleep.mjs';
+import { readScores } from './magic/scores.mjs';
 import { extendImaginationFromDream, renderImaginationRecord, sampleDreamScenePacket } from './imagination.mjs';
 
 const DREAM_TIMEOUT_MS = 120_000;
@@ -78,12 +80,8 @@ function reviewedSinceLastRun(d, scope = sinceLastRun(d)) {
  * Whether Steve is due for bed: enough reviewed conversations since the last run, a GPT connection to run it, and no
  * run going. A run that failed outright lets chat carry on for a while before bedtime comes back, so nobody is stuck.
  */
-export function isBedtimeDue({ every = AUTO_EVERY } = {}) {
-  if (active || !getJobsConfig()) return false;
-  const d = getDb();
-  if (reviewedSinceLastRun(d).length < every) return false;
-  const last = d.prepare('SELECT status, started_at FROM consolidation_runs ORDER BY id DESC LIMIT 1').get();
-  return !(last?.status === 'failed' && Date.now() - Date.parse(last.started_at) < AUTO_RETRY_MS);
+export function isBedtimeDue() {
+  return false;
 }
 
 /** Bedtime for the cockpit and stage: due, asleep (with the step he's on), and how the last run went. */
@@ -151,11 +149,50 @@ async function step(steps, name, work) {
   }
 }
 
-const RUN_STEPS = ['self', 'sleep', 'dream', 'imagination', 'identity'];
+const RUN_STEPS = ['self', 'sleep', 'knowledge', 'identity'];
 
 let dreamListener = null;
 /** Called with each dream a run records, e.g. to make its show. A failing listener never fails the run. */
 export function onRunDream(listener) { dreamListener = listener; }
+
+function gatherKnowledgeEvidence(d, scope) {
+  const evidence = [];
+  for (const exId of scope.exchanges || []) {
+    const row = d.prepare('SELECT id, turns_json FROM training_exchanges WHERE id = ?').get(exId);
+    if (!row) continue;
+    const turns = parse(row.turns_json, []);
+    turns.forEach((t, idx) => {
+      const text = String(t?.content ?? t?.text ?? '').trim();
+      if (!text) return;
+      if (t.kind === 'coach') {
+        evidence.push({ ref: `exchange:${exId}:coach:${idx}`, authority: 'human_coaching', summary: text.slice(0, 400) });
+      } else if (t.kind === 'table' || t.kind === 'result') {
+        evidence.push({ ref: `exchange:${exId}:record:${idx}`, authority: 'authoritative_record', summary: text.slice(0, 350) });
+      } else if (t.kind === 'in_game' || t.kind === 'recap' || t.kind === 'coach_reply') {
+        evidence.push({ ref: `exchange:${exId}:steve:${idx}`, authority: 'steve_interpretation', summary: text.slice(0, 350) });
+      }
+    });
+  }
+  for (const s of readScores()) {
+    const bits = [`Game ${s.game} #${s.n} (${s.move || 'move'}): scored ${s.score}/4 (${s.label})`];
+    if (s.tags?.length) bits.push(`[${s.tags.join(', ')}]`);
+    if (s.better_play) bits.push(`Better: ${s.better_play}`);
+    if (s.note) bits.push(s.note);
+    evidence.push({
+      ref: `score:${s.game}:${s.n}`,
+      authority: 'human_rating',
+      stance: s.score <= 1 ? 'contradictory' : s.score >= 3 ? 'supporting' : undefined,
+      summary: bits.join(' ').slice(0, 400),
+    });
+  }
+  for (const memId of scope.memories || []) {
+    const m = d.prepare('SELECT id, fact, category FROM ltm_facts WHERE id = ?').get(memId);
+    if (!m) continue;
+    const authority = m.category === 'instruction' ? 'human_coaching' : m.category === 'game_record' ? 'authoritative_record' : 'steve_interpretation';
+    evidence.push({ ref: `memory:${m.id}`, authority, summary: String(m.fact || '').slice(0, 400) });
+  }
+  return evidence;
+}
 
 async function execute(runId, config, snapshot, trigger) {
   const d = getDb();
@@ -178,26 +215,20 @@ async function execute(runId, config, snapshot, trigger) {
     // Sleeping on it (Brad, 2026-12-09): the model reads his whole memory and reorganizes it; the runtime checks the
     // plan and applies it with receipts (memory-sleep.mjs). This replaced the catch-up link pass.
     await step(steps, 'sleep', () => sleepOnMemories({ runId, exchangeIds: scope.exchanges, config }));
-    let dreamResult = null;
-    await step(steps, 'dream', async () => {
-      if (!scope.exchanges.length) return { skipped: 'Nothing new to dream about.' };
-      const dream = await writeRunDream(runId, scope.exchanges, config);
-      dreamResult = dream;
-      return { id: dream.id, title: dream.title, memoryIds: dream.memoryIds };
+    await step(steps, 'knowledge', async () => {
+      const evidence = gatherKnowledgeEvidence(d, scope);
+      if (!evidence.length) return { skipped: 'No new evidence to learn from.' };
+      const callModel = ({ messages, temperature, maxTokens }) => callChat({ messages, maxTokens, timeoutMs: DREAM_TIMEOUT_MS, enableThinking: false }, config);
+      const res = await consolidateDomainKnowledge({ evidence, runId, callModel, db: d });
+      return {
+        domain: res.domain,
+        processed: res.processedCount,
+        applied: res.applied.length,
+        rejected: res.rejected.length,
+        summary: res.summary,
+        ops: res.applied.map((a) => ({ op: a.op, id: a.node.id, title: a.node.title, revision: a.node.revision, standing: a.node.standing })),
+      };
     });
-    // The dream's show is queued once his world has grown from it, so the pieces it adds can get their anchors
-    // painted (Brad, 2026-12-09: queued right after the dream, the show looked for art before those pieces existed).
-    const queueShow = () => {
-      if (dreamResult?.id) try { dreamListener?.(dreamResult.id); } catch { /* the show is extra; the dream is saved */ }
-    };
-    await step(steps, 'imagination', async () => {
-      if (!dreamResult?.id) return { skipped: 'No new dream to extend imagination.' };
-      const row = d.prepare('SELECT id, title, summary FROM dreams WHERE id = ?').get(dreamResult.id);
-      if (!row) return { skipped: 'Dream record missing.' };
-      const res = await extendImaginationFromDream(row, config, { allowCreate: true });
-      return { applied: res.applied.length, rejected: res.rejected.length };
-    });
-    queueShow();
     await step(steps, 'identity', () => proposeIdentity(runId, config));
     const failed = RUN_STEPS.every(name => steps[name]?.error);
     if (!failed) {

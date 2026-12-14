@@ -1,0 +1,295 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { pathToFileURL } from 'node:url';
+
+function makeTempServer(t) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'steve-knowledge-'));
+  fs.cpSync(path.resolve('server'), path.join(root, 'server'), { recursive: true });
+  fs.mkdirSync(path.join(root, 'data'), { recursive: true });
+  let onCleanup = null;
+  t.after(() => {
+    try { onCleanup?.(); } catch { /* ignore */ }
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  });
+  const load = (rel) => import(pathToFileURL(path.join(root, 'server', rel)).href);
+  return { root, dataDir: path.join(root, 'data'), load, setCleanup: (fn) => { onCleanup = fn; } };
+}
+
+test('generic domain registration keeps initial MTG library genuinely empty', async (t) => {
+  const { load, setCleanup } = makeTempServer(t);
+  const { closeMemoryStore, initMemoryStore } = await load('memory.mjs');
+  const { getDomainTree, listDomains, registerDomain } = await load('knowledge.mjs');
+  const { ensureMtgDomain } = await load('knowledge-domains/mtg.mjs');
+  const db = initMemoryStore();
+  setCleanup(() => closeMemoryStore());
+
+  ensureMtgDomain({ db });
+  registerDomain({ id: 'coding', label: 'Software Engineering', buckets: [{ id: 'testing', label: 'Testing', topics: [{ id: 'isolation', label: 'Test isolation' }] }] }, { db });
+
+  const domains = listDomains({ db });
+  assert.deepEqual(domains.map((d) => d.id).sort(), ['coding', 'mtg']);
+
+  const tree = getDomainTree('mtg', { db });
+  assert.equal(tree.total_nodes, 0, 'MTG starts empty');
+  assert.equal(tree.buckets.length, 4);
+  assert.ok(tree.buckets.every((b) => b.count === 0 && b.topics.every((tp) => tp.unpopulated)));
+});
+
+test('knowledge ops require evidence and reason, stay atomic, and support revert', async (t) => {
+  const { load, setCleanup } = makeTempServer(t);
+  const { closeMemoryStore, initMemoryStore } = await load('memory.mjs');
+  const { applyKnowledgeOp, getKnowledgeNode } = await load('knowledge.mjs');
+  const { ensureMtgDomain } = await load('knowledge-domains/mtg.mjs');
+  const db = initMemoryStore();
+  setCleanup(() => closeMemoryStore());
+  ensureMtgDomain({ db });
+
+  assert.throws(() => applyKnowledgeOp({ op: 'establish', domain: 'mtg', topic: 'threat_preservation', principle: 'x', evidence_refs: ['g1'] }, { db }), /requires a reason/);
+  assert.throws(() => applyKnowledgeOp({ op: 'establish', domain: 'mtg', topic: 'threat_preservation', principle: 'x', reason: 'because', evidence_refs: [] }, { db }), /requires evidence_refs/);
+  assert.throws(() => applyKnowledgeOp({ op: 'establish', domain: 'unknown', topic: 't', principle: 'x', reason: 'r', evidence_refs: ['e1'] }, { db }), /Unknown domain/);
+
+  const n1 = applyKnowledgeOp({
+    op: 'establish', domain: 'mtg', buckets: ['aggro'], topic: 'threat_preservation',
+    title: 'Threat preservation', principle: 'Attack aggressively to keep pressure.',
+    reason: 'Initial postgame reflection', evidence_refs: [{ ref: 'game:1:d4', summary: 'Game 1 turn 2' }],
+  }, { db });
+  assert.equal(n1.revision, 1);
+  assert.equal(n1.standing, 'hypothesis');
+
+  const n2 = applyKnowledgeOp({
+    op: 'contest', node_id: n1.id, reason: 'Attacking into 2/2 lost future damage',
+    evidence_refs: [{ ref: 'score:game:2:d5', summary: 'Scored 1 Weak by Brad' }],
+  }, { db });
+  assert.equal(n2.revision, 2);
+  assert.equal(n2.standing, 'contested');
+
+  const n3 = applyKnowledgeOp({
+    op: 'refine', node_id: n1.id, standing: 'supported',
+    principle: 'Preserve repeatable threats when immediate damage does not justify losing future value.',
+    reason: 'Coaching + replay review', evidence_refs: [{ ref: 'coach:game:2', summary: 'Brad coaching' }],
+  }, { db });
+  assert.equal(n3.revision, 3);
+  assert.equal(n3.standing, 'supported');
+
+  const n4 = applyKnowledgeOp({
+    op: 'add_exception', node_id: n1.id, exception: 'Lethal damage or favorable combat tricks',
+    reason: 'Exception from lethal puzzle', evidence_refs: [{ ref: 'game:3:d9', summary: 'Lethal attack' }],
+  }, { db });
+  assert.equal(n4.revision, 4);
+  assert.deepEqual(n4.exceptions, ['Lethal damage or favorable combat tricks']);
+
+  const n5 = applyKnowledgeOp({
+    op: 'revert', node_id: n1.id, target_revision: 3, reason: 'Undo exception for test', source: 'operator',
+  }, { db });
+  assert.equal(n5.revision, 5);
+  assert.deepEqual(n5.exceptions, []);
+
+  const detail = getKnowledgeNode(n1.id, { db });
+  assert.equal(detail.revisions.length, 5);
+  assert.deepEqual(detail.revisions.map((r) => r.op), ['establish', 'contest', 'refine', 'add_exception', 'revert']);
+});
+
+test('merge, supersede, identify_gap, and revision-specific application tracking', async (t) => {
+  const { load, setCleanup } = makeTempServer(t);
+  const { closeMemoryStore, initMemoryStore } = await load('memory.mjs');
+  const { applyKnowledgeOp, getKnowledgeNode, listKnowledge, recordApplication } = await load('knowledge.mjs');
+  const { ensureMtgDomain } = await load('knowledge-domains/mtg.mjs');
+  const db = initMemoryStore();
+  setCleanup(() => closeMemoryStore());
+  ensureMtgDomain({ db });
+
+  const a = applyKnowledgeOp({ op: 'establish', domain: 'mtg', buckets: ['aggro'], topic: 'reach', title: 'Reach A', principle: 'Count burn', reason: 'r1', evidence_refs: ['e1'] }, { db });
+  const b = applyKnowledgeOp({ op: 'establish', domain: 'mtg', buckets: ['aggro'], topic: 'reach', title: 'Reach B', principle: 'Burn face at 3', reason: 'r2', evidence_refs: ['e2'] }, { db });
+  const gap = applyKnowledgeOp({ op: 'identify_gap', domain: 'mtg', buckets: ['fundamentals'], topic: 'sequencing', title: 'Land sequencing', principle: 'Unclear when to fetch tapped shockland', reason: 'Observed hesitation', evidence_refs: ['game:4:d1'] }, { db });
+  assert.equal(gap.standing, 'gap');
+
+  recordApplication({ node_id: b.id, revision: 1, domain: 'mtg', ref_id: 'game:4:d8', retrieved: 1, applied: 1, adhered: 1, outcome: 'won' }, { db });
+  recordApplication({ node_id: b.id, revision: 1, domain: 'mtg', ref_id: 'game:5:d6', retrieved: 1, applied: 1, adhered: 0, outcome: 'lost' }, { db });
+
+  const merged = applyKnowledgeOp({ op: 'merge', node_id: a.id, target_id: b.id, reason: 'Same reach concept', evidence_refs: ['sleep:1'] }, { db });
+  assert.equal(merged.source.standing, 'superseded');
+  assert.equal(merged.source.merged_into, b.id);
+  assert.equal(merged.target.revision, 2);
+
+  const active = listKnowledge({ domain: 'mtg' }, { db });
+  assert.equal(active.length, 2, 'superseded node hidden by default');
+  const bDetail = getKnowledgeNode(b.id, { db });
+  assert.equal(bDetail.track_record.applied, 2);
+  assert.equal(bDetail.track_record.adherence_pct, 50);
+  assert.equal(bDetail.applications[0].revision, 1);
+});
+
+test('knowledge state is included in snapshots and restores cleanly', async (t) => {
+  const { dataDir, load, setCleanup } = makeTempServer(t);
+  const { closeMemoryStore, initMemoryStore } = await load('memory.mjs');
+  const { applyKnowledgeOp, listKnowledge } = await load('knowledge.mjs');
+  const { ensureMtgDomain } = await load('knowledge-domains/mtg.mjs');
+  const { restoreSnapshot, takeSnapshot } = await load('memory-snapshots.mjs');
+  const db = initMemoryStore();
+  setCleanup(() => closeMemoryStore());
+  ensureMtgDomain({ db });
+
+  const n = applyKnowledgeOp({ op: 'establish', domain: 'mtg', buckets: ['fundamentals'], topic: 'tempo', title: 'Tempo', principle: 'Spend mana every turn', reason: 'r1', evidence_refs: ['e1'] }, { db });
+
+  const snap = takeSnapshot({ dataDir, db, label: 'with-knowledge' });
+  applyKnowledgeOp({ op: 'supersede', node_id: n.id, reason: 'Replaced', evidence_refs: ['e2'] }, { db });
+  assert.equal(listKnowledge({ domain: 'mtg' }, { db }).length, 0);
+
+  closeMemoryStore();
+  restoreSnapshot({ dataDir, name: snap.name });
+  const reopened = initMemoryStore();
+  const restored = listKnowledge({ domain: 'mtg' }, { db: reopened });
+  assert.equal(restored.length, 1);
+  assert.equal(restored[0].id, n.id);
+});
+
+test('Phase 3-5: evidence admission, domain-aware recall, and sleep consolidation', async (t) => {
+  const { load, setCleanup } = makeTempServer(t);
+  const { closeMemoryStore, initMemoryStore } = await load('memory.mjs');
+  const { getKnowledgeNode, listKnowledge } = await load('knowledge.mjs');
+  const { ensureMtgDomain } = await load('knowledge-domains/mtg.mjs');
+  const { admitKnowledgeFromEvidence } = await load('knowledge-admission.mjs');
+  const { buildMtgKnowledgeQuery, recallKnowledge } = await load('knowledge-recall.mjs');
+  const { consolidateDomainKnowledge } = await load('knowledge-sleep.mjs');
+  const db = initMemoryStore();
+  setCleanup(() => closeMemoryStore());
+  ensureMtgDomain({ db });
+
+  const fakeEstablish = async () => ({
+    content: JSON.stringify({
+      ops: [
+        {
+          op: 'establish',
+          buckets: ['aggro'],
+          topic: 'threat_preservation',
+          title: 'Threat preservation',
+          principle: 'Preserve repeatable creatures when immediate damage does not justify losing future value.',
+          conditions: 'When opponent has a superior blocker',
+          exceptions: ['Lethal damage'],
+          standing: 'supported',
+          reason: 'Coaching on Hired Claw',
+          evidence_refs: ['score:g1:d4'],
+        },
+        {
+          op: 'establish',
+          buckets: ['aggro'],
+          topic: 'reach',
+          title: 'Bogus unreferenced op',
+          principle: 'Should be rejected',
+          reason: 'No valid ref',
+          evidence_refs: ['invented:ref'],
+        },
+      ],
+    }),
+  });
+
+  const adm = await admitKnowledgeFromEvidence({
+    domain: 'mtg',
+    evidence: [{ ref: 'score:g1:d4', summary: 'Brad scored 1 Weak: saved Hired Claw instead of suiciding', stance: 'supporting' }],
+    callModel: fakeEstablish,
+    db,
+  });
+  assert.equal(adm.applied.length, 1);
+  assert.equal(adm.rejected.length, 1, 'ungrounded op rejected');
+
+  const q = buildMtgKnowledgeQuery({
+    p: {
+      message: 'Declare attackers',
+      board: [
+        { name: 'Steve', is_you: true, life: 20, hand: [{ name: 'Hired Claw' }] },
+        { name: 'Mage', is_you: false, life: 12 },
+      ],
+      choices: [{ id: 'p5', name: 'Hired Claw', choice_type: 'attacker' }],
+    },
+  });
+  assert.equal(q.domain, 'mtg');
+  assert.ok(q.topics.includes('threat_preservation'));
+
+  const rec = recallKnowledge(q, { db });
+  assert.equal(rec.nodes.length, 1);
+  assert.match(rec.rendered, /Threat preservation/);
+  assert.match(rec.rendered, /Exceptions: Lethal damage/);
+
+  const nodeId = adm.applied[0].node.id;
+  const sleepOut = await consolidateDomainKnowledge({
+    domain: 'mtg',
+    evidence: [{ ref: 'game:2:d7', summary: 'Favorable combat trick made the attack worth it', stance: 'supporting' }],
+    callModel: async () => ({
+      content: JSON.stringify({
+        ops: [{ op: 'add_exception', node_id: nodeId, exception: 'Favorable combat tricks', reason: 'Game 2 combat trick', evidence_refs: ['game:2:d7'] }],
+      }),
+    }),
+    db,
+  });
+  assert.equal(sleepOut.applied.length, 1);
+  const updated = getKnowledgeNode(nodeId, { db });
+  assert.equal(updated.revision, 2);
+  assert.deepEqual(updated.exceptions, ['Lethal damage', 'Favorable combat tricks']);
+  assert.equal(listKnowledge({ domain: 'mtg' }, { db }).length, 1);
+});
+
+test('unified consolidation: incremental processing, failure isolation, and unscored hypothesis learning', async (t) => {
+  const { load, setCleanup } = makeTempServer(t);
+  const { closeMemoryStore, initMemoryStore } = await load('memory.mjs');
+  const { listKnowledge } = await load('knowledge.mjs');
+  const { ensureMtgDomain } = await load('knowledge-domains/mtg.mjs');
+  const { consolidateDomainKnowledge, resolveActiveDomain } = await load('knowledge-sleep.mjs');
+  const db = initMemoryStore();
+  setCleanup(() => closeMemoryStore());
+  ensureMtgDomain({ db });
+
+  assert.equal(resolveActiveDomain({ db }), 'mtg');
+  assert.throws(() => resolveActiveDomain({ domain: 'nonexistent', db }), /not registered/);
+
+  const unscored = [
+    { ref: 'exchange:1:record:0', authority: 'authoritative_record', summary: 'Game 1: Steve won on turn 4 with Boros Charm.' },
+    { ref: 'exchange:1:steve:1', authority: 'steve_interpretation', summary: 'I held Boros Charm until opponent tapped out.' },
+  ];
+
+  // Failure isolation: if model call fails, nothing is committed or marked processed.
+  await assert.rejects(() => consolidateDomainKnowledge({
+    evidence: unscored,
+    callModel: async () => { throw new Error('model offline'); },
+    db,
+  }), /model offline/);
+  assert.equal(listKnowledge({ domain: 'mtg' }, { db }).length, 0);
+
+  // Subsequent run processes the exact same unscored evidence and establishes a hypothesis.
+  let calls = 0;
+  const r1 = await consolidateDomainKnowledge({
+    evidence: unscored,
+    runId: 1,
+    callModel: async () => {
+      calls += 1;
+      return {
+        content: JSON.stringify({
+          ops: [{
+            op: 'establish', buckets: ['aggro'], topic: 'reach',
+            title: 'Timing burn spells',
+            principle: 'Hold instant-speed burn until the opponent taps out when not racing.',
+            standing: 'hypothesis',
+            reason: 'Unscored game 1 win',
+            evidence_refs: ['exchange:1:record:0', 'exchange:1:steve:1'],
+          }],
+        }),
+      };
+    },
+    db,
+  });
+  assert.equal(calls, 1);
+  assert.equal(r1.applied.length, 1);
+  assert.equal(r1.applied[0].node.standing, 'hypothesis');
+
+  // Re-running with the same evidence skips it completely (no duplicate reinforcement).
+  const r2 = await consolidateDomainKnowledge({
+    evidence: unscored,
+    runId: 2,
+    callModel: async () => { calls += 1; return { content: '{"ops":[]}' }; },
+    db,
+  });
+  assert.equal(calls, 1, 'already-processed evidence was skipped');
+  assert.equal(r2.processedCount, 0);
+});

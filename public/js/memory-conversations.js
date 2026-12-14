@@ -352,9 +352,11 @@ export class MemoryConversations {
     this.status.textContent = '';
     this.updateButtons();
     try {
-      const { exchange } = await request(`${endpoint}/${id}/extract`, { method: 'POST' });
+      const { exchange, consolidation } = await request(`${endpoint}/${id}/extract`, { method: 'POST' });
       this.busy = false;
       this.setDetail(exchange);
+      if (consolidation?.runId) this.status.textContent = `Extracted! Unified consolidation run #${consolidation.runId} started.`;
+      else if (consolidation?.busy) this.status.textContent = 'Extracted! Consolidation is already running.';
     } catch (error) {
       this.busy = false;
       this.render();

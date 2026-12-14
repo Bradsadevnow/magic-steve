@@ -44,7 +44,7 @@ test('the primer is unchanged and Planning builds on it; Baseline is gone (2026-
   assert.ok(planning.startsWith(primer()));
   assert.match(planning, /"serves"/);
   assert.throws(() => systemPrompt('baseline'), /unknown mode/);
-  assert.throws(() => systemPrompt('memory'), /isn't built yet/);
+  assert.throws(() => systemPrompt('affect'), /isn't built yet/);
 
   const land = { action_pending: true, action_type: 'GAME_SELECT', message: 'Play spells and abilities', response_type: 'select',
     context: 'T1 Precombat Main (Steve) YOUR_MAIN', board: [
@@ -54,7 +54,7 @@ test('the primer is unchanged and Planning builds on it; Baseline is gone (2026-
       { name: 'Mage', is_you: false, life: 20, library_size: 53, hand_size: 7, battlefield: [] }],
     choices: [{ id: 'p8', index: 0, name: 'Rockface Village', action: 'land' }] };
   // A decision with nothing on the stack renders exactly as it did in table version 1.
-  assert.equal(renderDecision(land), 'Decision: Play spells and abilities\nWhen: T1 Precombat Main (Steve) YOUR_MAIN\n\nBoard:\nSteve (you): life 20, library 53, hand 2\n Hand:\n  p3 Burst Lightning {R} [playable] — {this} deals 2 damage to any target.\n  p8 Rockface Village land — {T}: Add {C}.\nMage: life 20, library 53, hand 7\n\nLegal choices (answer with the quoted id after the arrow):\n  Rockface Village (play land) -> "p8"\nYou may pass with choice "no".');
+  assert.equal(renderDecision(land), '=== DECISION ===\nDecision: Play spells and abilities\nWhen: T1 Precombat Main (Steve) YOUR_MAIN\nLife: Steve (you) 20 | Mage 20\n\n=== BOARD ===\nSteve (you): life 20, library 53, hand 2\nMage: life 20, library 53, hand 7\n\n=== MANA AVAILABLE ===\nUntapped lands (0): none\n\n=== YOUR HAND (2) ===\n  p3 Burst Lightning {R} [playable] — {this} deals 2 damage to any target.\n  p8 Rockface Village land — {T}: Add {C}.\n\n=== LEGAL CHOICES (answer with the quoted id after the arrow) ===\n  Rockface Village (play land) -> "p8"\nYou may pass with choice "no".');
 });
 
 // ---- the ledger -----------------------------------------------------------------------------
@@ -210,7 +210,7 @@ function scriptedBridge(script) {
   };
 }
 
-test('a planning game plans once per turn of his, retries bad ops, checks moves, and records it all', async (t) => {
+test('a planning game plans once per turn, retries bad ops, checks moves, and records it all', async (t) => {
   const dir = tempDir(t);
   const record = createGameRecord({ mode: 'planning', temperature: 0.2, opponent: 'cpu', model: 'fake' }, { dir });
   const gone = board({ hand: [{ id: 'p8', name: 'Mountain' }], graveyard: [{ name: 'Burst Lightning' }] });
@@ -228,7 +228,8 @@ test('a planning game plans once per turn of his, retries bad ops, checks moves,
     '{"ops": [{"op": "establish", "goal": "Race them", "why": "fast deck"}, {"op": "establish", "plan": "Hold the bolt for a flier", "for": "goal1", "kind": "hold", "cards": ["p3"], "why": "fliers"}]}',
     '{"choice": "p8", "why": "land first", "serves": "plan1"}',
     '{"choice": "p3", "why": "burn face", "serves": "plan1"}',
-    // Their turn: no planning call; he declines to block.
+    // Planning, turn 3 (their turn): he keeps the plan; then declines to block.
+    '{"ops": [{"op": "keep", "id": "plan1", "why": "still holding"}]}',
     '{"choice": "no", "why": "take it", "serves": "none"}',
     // Planning, turn 4: the bolt is gone (flagged); he gives up on the plan.
     '{"ops": [{"op": "invalidate", "id": "plan1", "why": "I already used it"}]}',
@@ -246,27 +247,27 @@ test('a planning game plans once per turn of his, retries bad ops, checks moves,
   assert.match(seen[0].messages[1].content, /Since your last planning:\nTurn 1 \(Mage\):/);
   assert.match(seen[1].messages.at(-1).content, /a hold plan keeps cards in hand/);
   // Decisions carry the active ledger first; the full history never goes in.
-  assert.match(seen[2].messages[1].content, /^Your goals and plans:\n {2}goal1: Race them\n {4}plan1 \[hold p3 Burst Lightning\]/);
-  assert.match(seen[5].messages[1].content, /Flags:\n {2}plan1: p3 Burst Lightning is in your graveyard/);
-  assert.match(seen[6].messages[1].content, /^Your goals and plans:\n {2}goal1: Race them\n\nDecision/);
+  assert.match(seen[2].messages[1].content, /^=== GOALS & PLANS ===\nYour goals and plans:\n {2}goal1: Race them\n {4}plan1 \[hold p3 Burst Lightning\]/);
+  assert.match(seen[6].messages[1].content, /Flags:\n {2}plan1: p3 Burst Lightning is in your graveyard/);
+  assert.match(seen[7].messages[1].content, /^=== GOALS & PLANS ===\nYour goals and plans:\n {2}goal1: Race them\n\n=== DECISION ===/);
 
   const [game] = readGames(dir);
-  assert.deepEqual(game.plans.map((r) => [r.turn, r.outcome]), [[2, 'planned_after_retry'], [4, 'planned']]);
-  assert.deepEqual(game.plans[1].open_flags_before, ['flag1']);
+  assert.deepEqual(game.plans.map((r) => [r.turn, r.outcome]), [[2, 'planned_after_retry'], [3, 'planned'], [4, 'planned']]);
+  assert.deepEqual(game.plans[2].open_flags_before, ['flag1']);
   const d = game.decisions;
   assert.deepEqual(d.map((x) => x.plan_check?.map((v) => v.verdict)), [['consistent'], ['contradicts'], ['unrelated'], []]);
   assert.deepEqual(d.map((x) => x.serves), ['plan1', 'plan1', 'none', 'none']);
   assert.equal(d[1].claim_mismatch, true);
   assert.ok(d.every((x) => x.ledger_tokens > 0));
-  assert.equal(res.totals.planning.calls, 2);
-  assert.equal(res.totals.planning.model_calls, 3);
+  assert.equal(res.totals.planning.calls, 3);
+  assert.equal(res.totals.planning.model_calls, 4);
   assert.equal(res.totals.model_calls, 4, 'decision calls are counted apart from planning calls');
   assert.equal(res.ledger.flags[0].resolved_by, 'invalidate');
 
   const [row] = summarize(readGames(dir));
-  assert.equal(row.planning.calls_per_game, 2);
-  assert.equal(row.planning.first_try_pct, 50);
-  assert.equal(row.planning.tokens_per_game, 360);
+  assert.equal(row.planning.calls_per_game, 3);
+  assert.equal(row.planning.first_try_pct, 66.7);
+  assert.equal(row.planning.tokens_per_game, 480);
   assert.deepEqual(row.planning.plan_status, { active: 0, achieved: 0, abandoned: 0, invalidated: 1 });
   assert.equal(row.planning.adherence.adherence_pct, 50);
   assert.equal(row.planning.claims.claim_mismatches, 1);

@@ -17,6 +17,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createBridge } from './bridge.mjs';
 import { createGameRecord, gamesDir } from './record.mjs';
+import { appendLesson, appliedPairs, judgeApplied, lessonsFile as defaultLessonsFile } from './lessons.mjs';
 import { playGame, finishTotals } from './play.mjs';
 import { MODES, TABLE_ENV_VERSION, systemPrompt, renderDecision, renderBoard, validateReply, PLANNING_MODES, targetsSelf } from './decide.mjs';
 import { renderLedger, openFlags } from './plans.mjs';
@@ -35,7 +36,7 @@ export function skipsReview(move, p) {
 const KEEP_DECISIONS = 40;
 
 const defaultOpts = {
-  mode: 'planning', run_mode: 'benchmark', temperature: 0.2, max_tokens: 300, opponent: 'cpu', opponent_deck: null,
+  mode: 'knowledge', run_mode: 'benchmark', temperature: 0.2, max_tokens: 300, opponent: 'cpu', opponent_deck: null,
   deck: 'boros-aggro', bridge: 'http://localhost:19000/mcp', file: false, launch: false,
 };
 
@@ -58,13 +59,39 @@ export function brief(row) {
  *   mind                 the per-game game mind (Brad, 2026-12-13): reset() when a game starts -> state, and
  *                        async appraise({ id, turn, text, game }) -> { appraisal, state } when a game turn ends.
  *                        Never awaited by the game; decisions never see it. Absent: no in-game mind.
+ *   recall               the Memory rung's memory search: async (text) -> searchMemories' result. Each recall is
+ *                        kept for the Table (last 20) and in recall.jsonl; the rows record it too.
  *   talk                 async ({ id, game, message, table }) -> { reply, reaction }: one chat turn through the
  *                        governed pipeline (debrief.mjs talkAtTable). Chat never acts and never touches the ledger.
  */
 export function createMagicRuntime({
   onUpdate = () => {}, fileGame = null, callModel, resolveModel = async () => 'unknown', bridgeFactory = (url) => createBridge({ url }),
-  dir = null, log = () => {}, openTable = defaultOpenTable, talk = null, mind = null,
+  dir = null, log = () => {}, openTable = defaultOpenTable, talk = null, mind = null, recall = null, recallKnowledge = null, lessonsFile = null,
 } = {}) {
+  const ledgerFile = () => lessonsFile || defaultLessonsFile(dir || gamesDir());
+
+  /**
+   * Later play, the fourth source (Brad, 2026-12-13): after a game, each lesson shown at one of his decisions is
+   * judged followed or not (one model call for the game), and the game's result is written beside it. The verdicts
+   * go to the lessons ledger, where they become the lesson's track record. The game itself is the evidence, not his recap.
+   */
+  async function checkLessons(g, winner) {
+    const read = (name) => {
+      const file = path.join(g.folder, name);
+      return fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : [];
+    };
+    const pairs = appliedPairs({ recalls: read('recall.jsonl'), decisions: read('decisions.jsonl') });
+    if (!pairs.length) return null;
+    const judged = await judgeApplied({ pairs, callModel });
+    const result = winner === 'steve' ? 'won' : winner === 'opponent' ? 'lost' : null;
+    let followed = 0;
+    for (const p of judged) {
+      if (!p.followed) continue;
+      if (p.followed === 'yes') followed += 1;
+      appendLesson(ledgerFile(), { type: 'applied', memory_id: p.memory_id, game: g.id, n: p.n, followed: p.followed, reasoning: p.reasoning, result });
+    }
+    return { pairs: judged.length, followed };
+  }
   let game = null;          // the live game, or the last one to finish
   let waiter = null;        // resolves when a paused game may go on
   let reviewWaiter = null;  // resolves with Brad's verdict on a proposal
@@ -94,6 +121,9 @@ export function createMagicRuntime({
       plans: game.plans.slice(-6).map((r) => ({ n: r.n, turn: r.turn, outcome: r.outcome, applied: r.applied, rejected: r.rejected })),
       chat: game.chat,
       mind: { state: game.mind.state, moves: game.mind.moves.slice(-12) },
+      recalls: game.recalls.slice(-20),
+      knowledge_recalls: (game.knowledge_recalls || []).slice(-20),
+      lessons: game.lessons ?? null,
       totals: game.totals ? { decisions: game.totals.decisions, asked: game.totals.asked, model_calls: game.totals.model_calls,
         tokens: game.totals.prompt_tokens + game.totals.completion_tokens, turns: game.totals.turns, planning: game.totals.planning ?? null } : null,
     };
@@ -125,7 +155,7 @@ export function createMagicRuntime({
   function controlFor(g) {
     const control = {
       onEvent(type, data) {
-        if (type === 'pending') { g.pending = data.p; g.ledger = data.ledger; }
+        if (type === 'pending') { g.pending = data.p; g.ledger = data.ledger; if (data.recent != null) g.recent = data.recent; }
         if (type === 'decision') {
           g.decisions.push(data.row);
           if (g.decisions.length > KEEP_DECISIONS) g.decisions.shift();
@@ -135,6 +165,18 @@ export function createMagicRuntime({
         }
         if (type === 'plan') { g.plans.push(data.row); g.ledger = data.ledger; }
         if (type === 'turn_end') readTurn(g, data);
+        if (type === 'knowledge_recall') {
+          const row = { at: new Date().toISOString(), ...data };
+          (g.knowledge_recalls ||= []).push(row);
+          if (g.knowledge_recalls.length > 20) g.knowledge_recalls.shift();
+          changed();
+        }
+        if (type === 'recall') {
+          const row = { at: new Date().toISOString(), ...data };
+          g.recalls.push(row);
+          if (g.recalls.length > 20) g.recalls.shift();
+          try { fs.appendFileSync(path.join(g.folder, 'recall.jsonl'), `${JSON.stringify(row)}\n`); } catch { /* the record is best effort */ }
+        }
         changed();
       },
       shouldStop: () => g.stop_requested,
@@ -147,13 +189,13 @@ export function createMagicRuntime({
         g.step_once = false;   // a step lets exactly one decision through; the game stays paused for the next
       },
       coachNotes() {
-        // His chat lines and his reconsider notes alike: a note written on one decision used to stay with it, so the
-        // next step of the same spell (its mode, its target) never heard it (2026-12-13, Boros Charm).
+        // Include both Brad's coaching and Steve's chat replies (so he remembers what they just agreed on)
+        // plus reconsider notes, sorted chronologically.
         const said = [
-          ...g.chat.filter((c) => c.who === 'brad').map((c) => ({ at: c.at, text: c.text })),
-          ...g.coach_notes.map((c) => ({ at: c.at, text: `(asking you to reconsider) ${c.text}` })),
-        ].sort((a, b) => String(a.at).localeCompare(String(b.at))).slice(-3).map((c) => `- ${c.text}`);
-        return said.length ? `Brad, your coach, said this game:\n${said.join('\n').slice(0, 900)}` : '';
+          ...g.chat.map((c) => ({ at: c.at, text: `${c.who === 'brad' ? 'Brad' : 'You'}: ${c.text}` })),
+          ...g.coach_notes.map((c) => ({ at: c.at, text: `Brad (asking you to reconsider): ${c.text}` })),
+        ].sort((a, b) => String(a.at).localeCompare(String(b.at))).slice(-6).map((c) => `- ${c.text}`);
+        return said.length ? `Coaching conversation this game:\n${said.join('\n').slice(0, 1400)}` : '';
       },
       async review({ p, row, attempt, move, why }) {
         // With review on, his real moves wait for Brad (casting, activating, attacking, blocking, targeting); so do two
@@ -182,9 +224,11 @@ export function createMagicRuntime({
     if (!Number.isFinite(opts.temperature)) throw new Error('temperature must be a number');
     const system = systemPrompt(opts.mode);   // fails fast on a rung that isn't built
     const model = await resolveModel();
+    const deckLabel = String(opts.deck || 'boros-aggro').replaceAll('\\', '/').split('/').pop().replace(/\.dck$/iu, '') || 'boros-aggro';
+    const oppLabel = opts.opponent_deck ? String(opts.opponent_deck).replaceAll('\\', '/').split('/').pop().replace(/\.dck$/iu, '') : 'selesnya-landfall';
     const record = createGameRecord({
       env_version: TABLE_ENV_VERSION, mode: opts.mode, run_mode: opts.run_mode, provider: 'local', model, temperature: opts.temperature,
-      max_tokens: opts.max_tokens, thinking: false, opponent: opts.opponent, opponent_deck: opts.opponent_deck, deck: opts.deck, bridge: opts.bridge,
+      max_tokens: opts.max_tokens, thinking: false, opponent: opts.opponent, opponent_deck: oppLabel, deck: deckLabel, bridge: opts.bridge,
       system_prompt: system, system_prompt_sha: createHash('sha256').update(system).digest('hex').slice(0, 12),
     }, dir ? { dir } : {});
     game = {
@@ -192,7 +236,7 @@ export function createMagicRuntime({
       pending: null, proposal: null, ledger: null, decisions: [], plans: [], chat: [], coach_notes: [], totals: null, result: null,
       paused: opts.run_mode === 'coaching' && Boolean(input.paused), review_mode: opts.run_mode === 'coaching' && Boolean(input.review),
       step_once: false, stop_requested: false,
-      mind: { state: null, moves: [] }, mind_queue: Promise.resolve(),
+      mind: { state: null, moves: [] }, mind_queue: Promise.resolve(), recalls: [], knowledge_recalls: [],
     };
     const g = game;
     changed();
@@ -201,7 +245,12 @@ export function createMagicRuntime({
       try {
         if (opts.launch) {
           // Opened from the cockpit: open the XMage table and seat Steve first.
-          table = await openTable({ deck: opts.deck, log: (m) => { g.starting = m; changed(); } });
+          table = await openTable({
+            deck: opts.deck,
+            opponentDeck: opts.opponent_deck || 'selesnya-landfall',
+            deckType: opts.deck_type || 'Constructed - Freeform',
+            log: (m) => { g.starting = m; changed(); },
+          });
           opts.bridge = table.url;
           g.status = 'running';
           changed();
@@ -210,7 +259,10 @@ export function createMagicRuntime({
         if (mind?.reset) { try { g.mind.state = mind.reset(g.id); } catch (e) { log(`game mind reset failed: ${e.message}`); } }
         const bridge = bridgeFactory(opts.bridge);
         const control = controlFor(g);
-        const res = await playGame({ bridge, callModel, record, mode: opts.mode, temperature: opts.temperature, maxTokens: opts.max_tokens, log, control });
+        const res = await playGame({
+          bridge, callModel, record, mode: opts.mode, temperature: opts.temperature, maxTokens: opts.max_tokens, log, control, recall,
+          recallKnowledge: recallKnowledge ? (args) => recallKnowledge({ ...args, gameId: g.id }) : null,
+        });
         // XMage records events from the first draw on; a game that "ended" with none never ran here. It may be an old
         // bridge answering for a finished game. Never record a winner for it, and never file it.
         if (!res.events && res.endReason === 'game_over') {
@@ -220,6 +272,9 @@ export function createMagicRuntime({
         record.finish({ end_reason: res.endReason, winner: res.winner, events: res.events, totals: finishTotals(res.totals), ...(res.ledger ? { ledger: res.ledger } : {}) });
         g.totals = res.totals;
         await g.mind_queue;   // the last turn's reading lands before the postgame reads the game
+        if (res.endReason !== 'stopped') {
+          try { g.lessons = await checkLessons(g, res.winner); } catch (e) { g.lessons = { error: e.message }; log(`lesson check failed: ${e.message}`); }
+        }
         g.status = 'finished';
         changed();
         if (opts.file && fileGame && res.endReason !== 'stopped') {
@@ -313,20 +368,31 @@ export function createMagicRuntime({
       };
       line({ who: 'brad', text });
       g.talking = true;
+      changed();
       try {
-        const table = g.pending ? `${g.pending.context || ''}\n${renderBoard(g.pending.board)}`.trim() : '';
+        const parts = [];
+        if (g.pending) parts.push(renderDecision(g.pending, { recent: g.recent || '' }));
+        if (g.ledger) parts.push(renderLedger(g.ledger));
+        if (g.proposal && !g.proposal.failed) {
+          parts.push(`Your current proposed move (waiting for Brad): ${g.proposal.describe}${g.proposal.why ? ` — "${g.proposal.why}"` : ''}`);
+        }
+        const table = parts.filter(Boolean).join('\n\n');
         const res = await talk({ id: g.id, game: { deck: g.opts.deck, opponent_deck: g.opts.opponent_deck, mode: g.opts.mode, run_mode: g.opts.run_mode }, message: text, table });
+        g.talking = false;
         line({ who: 'steve', text: res.reply, reaction: res.reaction ?? null });
         return snapshot();
       } finally {
-        g.talking = false;
+        if (g.talking) {
+          g.talking = false;
+          changed();
+        }
       }
     },
     history(id) {
       const folder = id ? path.join(dir || gamesDir(), id) : game?.folder;
       if (!folder || !fs.existsSync(folder)) return null;
       const read = (name) => (fs.existsSync(path.join(folder, name)) ? fs.readFileSync(path.join(folder, name), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
-      return { id: path.basename(folder), decisions: read('decisions.jsonl'), plans: read('plans.jsonl'), events: read('events.jsonl'), coach: read('coach.jsonl'), mind: read('mind.jsonl') };
+      return { id: path.basename(folder), decisions: read('decisions.jsonl'), plans: read('plans.jsonl'), events: read('events.jsonl'), coach: read('coach.jsonl'), mind: read('mind.jsonl'), recalls: read('recall.jsonl') };
     },
     planningOn: () => Boolean(game && PLANNING_MODES.has(game.opts.mode)),
   };

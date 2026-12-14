@@ -15,6 +15,7 @@ import { RickrollPlayer, toolCard } from './tool-cards.js';
 import { ImaginationPanel } from './imagination-panel.js';
 import { DaydreamDeck } from './daydream-deck.js';
 import { MagicTable } from './magic-table.js';
+import { KnowledgeControls } from './knowledge-controls.js';
 import { feelingLabel } from './feelings.js';
 import { applyMoodTint, chatMascot, newIds, PRESSURE_CAT_TITLES, pressureCatState } from './cockpit-charm.js';
 import { burstFrom, feelingOf, fireworks, initSparkle, sendToSky, setSparkleLevel, sparkleLevel, sparkleMotion, sparkleOrigin, sparklePage } from './sparkle.js';
@@ -183,6 +184,8 @@ const memoryPanel = document.getElementById('memory-panel');
 const nerdstatsPanel = document.getElementById('nerdstats-panel');
 const tablePanel = document.getElementById('table-panel');
 const magicTable = new MagicTable(document);
+const knowledgePanel = document.getElementById('knowledge-panel');
+const knowledgeControls = new KnowledgeControls(document);
 const imaginationPanel = document.getElementById('imagination-panel');
 const memoryDreamsPanel = document.getElementById('memory-dreams-panel');
 const dreamsImaginationPanel = document.getElementById('dreams-imagination-panel');
@@ -538,6 +541,8 @@ function showView(requestedView) {
   if (dreamsImaginationPanel) dreamsImaginationPanel.hidden = view !== 'imagination';
   nerdstatsPanel.hidden = view !== 'nerdstats';
   if (tablePanel) tablePanel.hidden = view !== 'table';
+  if (knowledgePanel) knowledgePanel.hidden = view !== 'knowledge';
+  if (view === 'knowledge') void knowledgeControls.refresh?.();
   behavior.setVisible(view === 'nerdstats');
   tools.setVisible(view === 'chat' || view === 'nerdstats');
   settingsPanel.hidden = view !== 'settings';
@@ -1389,11 +1394,33 @@ function connectWebSocket() {
       renderState(msg.state);
       renderBrain(msg.brain);
       if (msg.magic) magicTable.render(msg.magic);
+      void magicTable.loadBrain?.();
+      if (msg.magic?.game?.id) void magicTable.loadScores?.(msg.magic.game.id);
+      return;
+    }
+
+    if (msg.type === 'magic_brain') {
+      magicTable.applyBrainUpdate?.(msg);
+      return;
+    }
+
+    if (msg.type === 'knowledge_update') {
+      void knowledgeControls.refresh?.();
       return;
     }
 
     if (msg.type === 'magic_update') {
       magicTable.render(msg.table);
+      return;
+    }
+
+    if (msg.type === 'magic_scores_update') {
+      magicTable.applyScoresUpdate?.(msg);
+      return;
+    }
+
+    if (msg.type === 'magic_lessons_update') {
+      void magicTable.loadLessons?.();
       return;
     }
 
@@ -1449,5 +1476,18 @@ llmThreshold.addEventListener('input', () => editMemorySetting('sleepThresholdTo
 toggleAutoSleep.addEventListener('change', () => editMemorySetting('autoSleep', toggleAutoSleep.checked));
 memoryPreferences.addEventListener('submit', saveMemorySettings);
 syncMemorySettings();
+
+const navCollapse = document.getElementById('nav-collapse');
+navCollapse?.addEventListener('click', () => {
+  const collapsed = document.body.classList.toggle('nav-collapsed');
+  navCollapse.textContent = collapsed ? '▶' : '◀';
+  navCollapse.setAttribute('aria-expanded', String(!collapsed));
+  navCollapse.title = collapsed ? 'Expand sidebar' : 'Collapse sidebar';
+});
+
+const startParams = new URLSearchParams(window.location.search);
+if (startParams.get('view') === 'table' || startParams.has('table')) {
+  setView('table');
+}
 
 connectWebSocket();

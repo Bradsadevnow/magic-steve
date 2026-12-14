@@ -3,7 +3,7 @@ const endpoint = '/api/consolidation';
 export const CONSOLIDATION_STEPS = [
   ['self', 'Steve’s memories'],
   ['sleep', 'Sorting memories'],
-  ['dream', 'Dream'],
+  ['knowledge', 'Domain knowledge'],
   ['identity', 'Identity'],
 ];
 
@@ -25,6 +25,7 @@ export function stepResult(name, result) {
   if (name === 'self') return result.conversations ? `${plural(result.proposals, 'suggestion')} from ${plural(result.conversations, 'conversation')}` : 'All caught up';
   if (name === 'sleep') return result.summary || 'Left everything as it was';
   if (name === 'links') return `${plural(result.added, 'link')} suggested`;
+  if (name === 'knowledge') return result.summary || `${plural(result.applied || 0, 'update')}`;
   if (name === 'dream') return result.title ? `“${result.title}”` : 'Written';
   if (name === 'identity') return result.unchanged ? 'No changes' : 'Update proposed';
   return 'Done';
@@ -62,13 +63,9 @@ export class ConsolidationPanel {
     this.onState = onState;
     this.onIdentityReviewed = onIdentityReviewed;
     const get = id => document.getElementById(id);
-    this.runButton = get('consolidate-run');
     this.waiting = get('consolidate-waiting');
     this.steps = get('consolidate-steps');
     this.status = get('consolidate-status');
-    this.autoMeter = get('consolidate-auto');
-    this.autoLabel = get('consolidate-auto-label');
-    this.autoPips = get('consolidate-auto-pips');
     this.proposalBox = get('identity-proposal');
     this.proposalChanges = get('identity-proposal-changes');
     this.proposalNotes = get('identity-proposal-notes');
@@ -76,7 +73,6 @@ export class ConsolidationPanel {
     this.approve = get('identity-proposal-approve');
     this.dismiss = get('identity-proposal-dismiss');
     this.state = null;
-    this.runButton.addEventListener('click', () => this.run());
     this.approve.addEventListener('click', () => this.review('approved'));
     this.dismiss.addEventListener('click', () => this.review('rejected'));
   }
@@ -92,7 +88,7 @@ export class ConsolidationPanel {
     try {
       this.setState(await request(endpoint));
     } catch (error) {
-      this.status.textContent = error.message;
+      if (this.status) this.status.textContent = error.message;
     }
   }
 
@@ -109,53 +105,44 @@ export class ConsolidationPanel {
 
   render() {
     const { running, step, available, lastRun, waiting } = this.state;
-    this.runButton.disabled = Boolean(running || !available || this.busy);
-    this.runButton.textContent = running ? 'Steve is sleeping...' : 'Tuck Steve in';
-    const parts = [];
-    if (waiting.conversations) parts.push(`${plural(waiting.conversations, 'conversation')} to dream about`);
-    if (waiting.memories) parts.push(`${waiting.memories} new ${waiting.memories === 1 ? 'memory' : 'memories'}`);
-    if (waiting.selfBacklog) parts.push(`${plural(waiting.selfBacklog, 'conversation')} to search for Steve`);
-    this.waiting.textContent = parts.length ? parts.join(' · ') : 'Nothing new since the last run';
-    if (this.state.auto) {
-      const { every, ready } = this.state.auto;
-      this.autoMeter.hidden = false;
-      this.autoMeter.title = `Bedtime is due after ${every} reviewed conversations.`;
-      this.autoLabel.textContent = running ? 'Consolidating…' : `Sleepy at ${every} reviewed · ${Math.min(ready, every)} of ${every}`;
-      this.autoPips.innerHTML = '';
-      for (let index = 0; index < every; index++) {
-        const pip = this.document.createElement('span');
-        pip.className = 'consolidate-pip';
-        if (index < ready) pip.dataset.filled = 'true';
-        this.autoPips.append(pip);
+    if (this.waiting) {
+      const parts = [];
+      if (waiting.conversations) parts.push(`${plural(waiting.conversations, 'conversation')} to consolidate`);
+      if (waiting.memories) parts.push(`${waiting.memories} new ${waiting.memories === 1 ? 'memory' : 'memories'}`);
+      if (waiting.selfBacklog) parts.push(`${plural(waiting.selfBacklog, 'conversation')} to search for Steve`);
+      this.waiting.textContent = running ? 'Consolidating memories & knowledge…' : (parts.length ? parts.join(' · ') : 'Runs automatically when you click ✦ Extract memories');
+    }
+    if (this.steps) {
+      const showSteps = running || lastRun;
+      this.steps.hidden = !showSteps;
+      this.steps.innerHTML = '';
+      const order = CONSOLIDATION_STEPS.map(([name]) => name);
+      for (const [name, label] of CONSOLIDATION_STEPS) {
+        const chip = this.document.createElement('li');
+        chip.className = 'consolidate-step';
+        const results = running ? {} : lastRun?.steps || {};
+        const state = running
+          ? (name === step ? 'active' : order.indexOf(name) < order.indexOf(step) ? 'done' : 'waiting')
+          : results[name]?.error ? 'error' : results[name]?.skipped ? 'skipped' : results[name] ? 'done' : 'waiting';
+        chip.dataset.state = state;
+        const title = this.document.createElement('span');
+        title.className = 'consolidate-step-label';
+        title.textContent = label;
+        const detail = this.document.createElement('span');
+        detail.className = 'consolidate-step-detail';
+        detail.textContent = state === 'active' ? 'Working…' : running ? '' : stepResult(name, results[name]);
+        if (results[name]?.error) chip.title = results[name].error;
+        chip.append(title, detail);
+        this.steps.append(chip);
       }
     }
-    const showSteps = running || lastRun;
-    this.steps.hidden = !showSteps;
-    this.steps.innerHTML = '';
-    const order = CONSOLIDATION_STEPS.map(([name]) => name);
-    for (const [name, label] of CONSOLIDATION_STEPS) {
-      const chip = this.document.createElement('li');
-      chip.className = 'consolidate-step';
-      const results = running ? {} : lastRun?.steps || {};
-      const state = running
-        ? (name === step ? 'active' : order.indexOf(name) < order.indexOf(step) ? 'done' : 'waiting')
-        : results[name]?.error ? 'error' : results[name]?.skipped ? 'skipped' : results[name] ? 'done' : 'waiting';
-      chip.dataset.state = state;
-      const title = this.document.createElement('span');
-      title.className = 'consolidate-step-label';
-      title.textContent = label;
-      const detail = this.document.createElement('span');
-      detail.className = 'consolidate-step-detail';
-      detail.textContent = state === 'active' ? 'Working…' : running ? '' : stepResult(name, results[name]);
-      if (results[name]?.error) chip.title = results[name].error;
-      chip.append(title, detail);
-      this.steps.append(chip);
+    if (this.status) {
+      this.status.textContent = !available ? 'Configure Steve’s GPT connection to consolidate.'
+        : running ? ''
+          : lastRun?.status === 'failed' ? `The last run didn’t finish: ${lastRun.error || 'every step failed'}.`
+            : lastRun ? `Last run ${when(lastRun.finishedAt || lastRun.startedAt)}${lastRun.steps?.trigger === 'auto' ? ', on its own' : ''}.` : 'Steve hasn’t consolidated yet.';
+      if (!running && lastRun?.steps?.snapshot) this.status.textContent += ` Snapshot before it: ${lastRun.steps.snapshot}`;
     }
-    this.status.textContent = !available ? 'Configure Steve’s GPT connection to consolidate.'
-      : running ? ''
-        : lastRun?.status === 'failed' ? `The last run didn’t finish: ${lastRun.error || 'every step failed'}.`
-          : lastRun ? `Last run ${when(lastRun.finishedAt || lastRun.startedAt)}${lastRun.steps?.trigger === 'auto' ? ', on its own' : ''}.` : 'Steve hasn’t consolidated yet.';
-    if (!running && lastRun?.steps?.snapshot) this.status.textContent += ` Snapshot before it: ${lastRun.steps.snapshot}`;
     this.renderProposal();
   }
 
@@ -175,21 +162,6 @@ export class ConsolidationPanel {
     this.approve.disabled = this.dismiss.disabled = Boolean(this.busy);
   }
 
-  async run() {
-    if (this.busy || this.state?.running) return;
-    this.busy = true;
-    this.status.textContent = '';
-    try {
-      const data = await request(`${endpoint}/run`, { method: 'POST' });
-      this.busy = false;
-      this.setState(data);
-    } catch (error) {
-      this.busy = false;
-      this.status.textContent = error.message;
-      this.render();
-    }
-  }
-
   async review(decision) {
     const proposal = this.state?.pendingIdentity;
     if (!proposal || this.busy) return;
@@ -204,7 +176,7 @@ export class ConsolidationPanel {
       this.onIdentityReviewed(data.brain);
     } catch (error) {
       this.busy = false;
-      this.status.textContent = error.message;
+      if (this.status) this.status.textContent = error.message;
       this.render();
     }
   }

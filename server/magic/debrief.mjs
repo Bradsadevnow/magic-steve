@@ -22,7 +22,7 @@ export const TABLE_TALK_ACTIVITY = 'magic_table_talk';
 export async function talkAtTable({ id, game, message, table = '', runTurn, onBrainUpdate } = {}) {
   const sessionId = liveSessionFor(id);
   if (!getActiveStmTurns(sessionId, -1).length) changeActivity({ sessionId, activityId: TABLE_TALK_ACTIVITY, payload: { game: { ...game, id } } });
-  const text = table ? `(The table right now, from the game engine:\n${table})\n\n${message}` : message;
+  const text = table ? `(The table right now, from the game engine)\n\n${table}\n\n---\n\nBrad: ${message}` : message;
   const res = await runTurn({ message: text, speaker: 'Brad', sessionId, onBrainUpdate });
   if (!res?.ok) throw new Error(res?.error || 'Steve could not answer.');
   return { reply: res.response.trim(), reaction: res.reaction ?? null, trace_id: res.traceId ?? null };

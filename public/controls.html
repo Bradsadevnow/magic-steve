@@ -15,6 +15,7 @@
   <body>
     <header class="masthead">
       <div class="masthead-inner">
+        <button id="nav-collapse" class="btn sm quiet nav-collapse" type="button" aria-expanded="true" title="Collapse sidebar">◀</button>
         <div class="cockpit-brand">
           <img class="steve-logo" src="/assets/steve-sticker.png" alt="Steve" width="176" height="88" />
         </div>
@@ -29,6 +30,7 @@
               <span id="nav-identity-badge" class="nav-badge" aria-hidden="true" hidden>1</span>
             </span>
           </button>
+          <button type="button" class="view-btn" data-view="knowledge" aria-pressed="false" aria-controls="knowledge-panel"><span class="nav-icon table-nav-icon" aria-hidden="true">📚</span><span>Knowledge</span></button>
           <button type="button" class="view-btn" data-view="imagination" aria-pressed="false" aria-controls="dreams-imagination-panel"><span class="nav-icon sticker-glyph" data-sticker="moon" aria-hidden="true"></span><span>Dreams &amp; Imagination</span></button>
           <button type="button" class="view-btn" data-view="nerdstats" aria-pressed="false" aria-controls="nerdstats-panel"><span class="nav-icon sticker-glyph" data-sticker="stats" aria-hidden="true"></span><span>NerdStats</span></button>
           <button type="button" class="view-btn" data-view="settings" aria-pressed="false"><span class="nav-icon sticker-glyph" data-sticker="settings" aria-hidden="true"></span><span>Settings</span></button>
@@ -269,27 +271,10 @@
           <span id="facts-count" class="memory-stat-pill memory-stat-pill--cyan">0 saved</span>
           <a id="proposal-count" class="memory-stat-pill" href="#memory-proposals">0 pending</a>
         </div>
-        <section class="card memory-card consolidate-card" aria-labelledby="consolidate-title">
-          <div class="consolidate-head">
-            <div>
-              <h2 id="consolidate-title">Bedtime</h2>
-              <p id="consolidate-waiting" class="subtext"></p>
-            </div>
-            <button id="consolidate-run" data-sticker="moon" class="btn primary glitter-btn" type="button" disabled
-              title="Sort memories, dream, and suggest identity notes">Tuck Steve in</button>
-          </div>
-          <div id="consolidate-auto" class="consolidate-auto" hidden>
-            <span id="consolidate-auto-pips" class="consolidate-pips" aria-hidden="true"></span>
-            <span id="consolidate-auto-label" class="subtext"></span>
-          </div>
-          <ol id="consolidate-steps" class="consolidate-steps" aria-label="Consolidation steps" hidden></ol>
-          <p id="consolidate-status" class="subtext" role="status"></p>
-        </section>
         <section class="card memory-card memory-card--facts memory-explorer" aria-labelledby="memory-map-title">
           <div class="memory-map-heading">
             <h2 id="memory-map-title">Memory map</h2>
             <div class="memory-map-actions">
-              <button id="memory-find-links" data-sticker="wand" class="btn sm primary memory-find-links" type="button" title="Steve looks through his memories for links and for ones that say the same thing. Everything he finds waits for your review.">✦ Find links &amp; merges</button>
               <div class="memory-view-switch" role="group" aria-label="Memory view">
                 <button id="memory-view-map" data-sticker="memory" class="btn sm quiet" type="button" aria-pressed="true">Map</button>
                 <button id="memory-view-list" data-sticker="memory" class="btn sm quiet" type="button" aria-pressed="false">List</button>
@@ -643,85 +628,228 @@
             <h2 id="table-title" class="table-title">The Table <span class="table-sparkle" aria-hidden="true">✦</span></h2>
             <p id="table-status" class="table-status" role="status">No game yet.</p>
           </div>
-          <div id="table-controls" class="table-controls" role="toolbar" aria-label="Game controls">
-            <button id="table-pause" class="btn sm" type="button" hidden>⏸ Pause</button>
-            <button id="table-step" class="btn sm" type="button" hidden title="Let Steve make one decision, then pause again">⏭ One decision</button>
-            <button id="table-resume" class="btn sm" type="button" hidden>▶ Resume</button>
-            <label id="table-review-wrap" class="table-toggle" hidden><input id="table-review" type="checkbox"> Review each move</label>
-            <button id="table-stop" class="btn sm quiet" type="button" hidden>■ Stop game</button>
+          <div class="table-head-actions">
+            <div class="table-screen-tabs" role="group" aria-label="Table screens">
+              <button id="table-screen-btn-game" class="btn sm active" type="button" data-table-screen="game" aria-pressed="true">🃏 Game Table</button>
+              <button id="table-screen-btn-mind" class="btn sm" type="button" data-table-screen="mind" aria-pressed="false">🧠 Mind &amp; Scoring</button>
+              <button id="table-screen-btn-setup" class="btn sm" type="button" data-table-screen="setup" aria-pressed="false">🎲 Setup</button>
+              <button id="table-brain-toggle" class="btn sm" type="button" title="Switch Magic gameplay brain between Local (Unsloth) and OpenAI">🏠 Local</button>
+              <a id="table-popout-mind" class="btn sm quiet" href="?view=table&amp;table=mind" target="_blank" rel="noopener" title="Open Mind &amp; Scoring in a second window">↗ 2nd screen</a>
+            </div>
+            <div id="table-controls" class="table-controls" role="toolbar" aria-label="Game controls">
+              <button id="table-pause" class="btn sm" type="button" hidden>⏸ Pause</button>
+              <button id="table-step" class="btn sm" type="button" hidden title="Let Steve make one decision, then pause again">⏭ One decision</button>
+              <button id="table-resume" class="btn sm" type="button" hidden>▶ Resume</button>
+              <label id="table-review-wrap" class="table-toggle" hidden><input id="table-review" type="checkbox"> Review each move</label>
+              <button id="table-stop" class="btn sm quiet" type="button" hidden>■ Stop game</button>
+            </div>
           </div>
         </header>
 
-        <form id="table-start" class="card table-start" aria-label="Start a game">
-          <h3>Deal a new game</h3>
-          <div class="table-start-row">
-            <label>Rung
-              <select id="table-start-mode"><option value="planning">Planning</option></select>
-            </label>
-            <label>Run
-              <select id="table-start-run">
-                <option value="coaching">Coaching (you at the table)</option>
-                <option value="autonomous">Autonomous</option>
-                <option value="benchmark">Benchmark</option>
-              </select>
-            </label>
-            <label>Temperature <input id="table-start-temp" type="number" min="0" max="2" step="0.05" value="0.2"></label>
-            <label class="table-toggle"><input id="table-start-paused" type="checkbox"> Start paused</label>
-            <label class="table-toggle"><input id="table-start-review" type="checkbox" checked> Review each move</label>
-            <label class="table-toggle"><input id="table-start-file" type="checkbox" checked> File into memory after</label>
+        <div id="table-screen-game" class="table-screen">
+          <div id="table-game" class="table-game" hidden>
+            <div class="table-board">
+              <section id="table-them" class="table-side table-side--them" aria-label="Opponent"></section>
+              <section id="table-middle" class="table-middle" aria-label="Stack and combat"></section>
+              <section id="table-me" class="table-side table-side--me" aria-label="Steve"></section>
+            </div>
           </div>
-          <p class="subtext">Needs the XMage server and Unsloth Studio running. The table opens itself: a match against XMage's AI, Steve on Boros Aggro.</p>
-          <button id="table-start-go" class="btn primary" type="submit">🃏 Deal</button>
-          <p id="table-start-msg" class="table-msg" role="status"></p>
-        </form>
+        </div>
 
-        <div id="table-game" class="table-game" hidden>
-          <div class="table-board">
-            <section id="table-them" class="table-side table-side--them" aria-label="Opponent"></section>
-            <section id="table-middle" class="table-middle" aria-label="Stack and combat"></section>
-            <section id="table-me" class="table-side table-side--me" aria-label="Steve"></section>
+        <div id="table-screen-mind" class="table-screen table-mind-screen" hidden>
+          <div id="table-mind-grid" class="table-mind-grid">
+            <button id="table-mind-reopen" class="btn sm quiet table-mind-reopen" type="button" hidden title="Expand sidebar">▸</button>
+            <div id="table-mind-col" class="table-mind-col">
+              <button id="table-toggle-mind-col" class="btn sm quiet table-sidebar-collapse" type="button" aria-expanded="true" title="Collapse sidebar">◂</button>
+              <section class="card table-mind" aria-labelledby="table-mind-title">
+                <h3 id="table-mind-title">Game mind</h3>
+                <div id="table-mind-body"></div>
+              </section>
+              <section id="table-ledger" class="card table-ledger" aria-labelledby="table-ledger-title" hidden>
+                <h3 id="table-ledger-title">Goals &amp; plans</h3>
+                <div id="table-ledger-body"></div>
+              </section>
+              <section id="table-recall" class="card table-recall" aria-labelledby="table-recall-title">
+                <h3 id="table-recall-title">Live recall</h3>
+                <ul id="table-recall-list" class="table-recall-list"></ul>
+              </section>
+              <section class="card table-chat" aria-labelledby="table-chat-title">
+                <h3 id="table-chat-title">Talk to Steve</h3>
+                <div id="table-decision" class="table-decision table-decision--inline" aria-labelledby="table-decision-title">
+                  <h4 id="table-decision-title">Decision</h4>
+                  <div id="table-decision-body"></div>
+                </div>
+                <div id="table-proposal" class="table-proposal table-proposal--inline" aria-labelledby="table-proposal-title" hidden>
+                  <h4 id="table-proposal-title">Steve wants to…</h4>
+                  <div id="table-proposal-body"></div>
+                  <div class="table-proposal-actions">
+                    <button id="table-approve" class="btn primary sm" type="button">✓ Let him</button>
+                    <button id="table-reconsider-btn" class="btn sm" type="button">↺ Reconsider</button>
+                    <button id="table-override" class="btn sm" type="button" disabled>🫵 Play my pick instead</button>
+                  </div>
+                  <details class="table-raw"><summary>What he saw and said</summary><pre id="table-proposal-prompt"></pre><pre id="table-proposal-raw"></pre></details>
+                  <p id="table-proposal-msg" class="table-msg" role="status"></p>
+                </div>
+                <ol id="table-chat-log" class="table-chat-log" aria-live="polite"></ol>
+                <form id="table-chat-form" class="table-chat-form">
+                  <input id="table-chat-input" type="text" maxlength="1200" placeholder="Ask him to explain his play, talk it through, or coach him…" aria-label="Message Steve">
+                  <button class="btn sm" type="submit" data-sticker="send">Send</button>
+                </form>
+                <p class="subtext">Talk to Steve here anytime; click ↺ Reconsider when you want him to pick a new move using what you discussed.</p>
+              </section>
+            </div>
+            <div class="table-mind-col">
+              <section class="card table-history" aria-labelledby="table-history-title">
+                <div class="table-history-top">
+                  <h3 id="table-history-title">Decisions &amp; Scoring</h3>
+                  <span id="table-score-summary" class="subtext"></span>
+                </div>
+                <ol id="table-history-list" class="table-history-list" reversed></ol>
+              </section>
+              <section id="table-talk" class="card table-talk" aria-labelledby="table-talk-title" hidden>
+                <h3 id="table-talk-title">💬 Talking it through</h3>
+                <p id="table-talk-decision" class="table-talk-decision"></p>
+                <details class="table-proposal-details"><summary>What he saw</summary><pre id="table-talk-prompt" class="table-observation"></pre></details>
+                <ol id="table-talk-log" class="table-talk-log" aria-live="polite"></ol>
+                <form id="table-talk-form" class="table-chat-form">
+                  <label class="visually-hidden" for="table-talk-input">Your message</label>
+                  <input id="table-talk-input" type="text" maxlength="1200" autocomplete="off" placeholder="Why that move? What would you do now?" />
+                  <button type="submit">Send</button>
+                </form>
+                <div class="table-talk-actions">
+                  <button id="table-talk-close" type="button" class="table-talk-make">✨ Make lessons and close</button>
+                  <button id="table-talk-hide" type="button" class="secondary">Not now</button>
+                </div>
+                <p id="table-talk-msg" class="table-start-msg" role="status"></p>
+                <ul id="table-talk-result" class="table-lesson-list"></ul>
+              </section>
+            </div>
           </div>
-          <aside class="table-rail">
-            <section id="table-decision" class="card table-decision" aria-labelledby="table-decision-title">
-              <h3 id="table-decision-title">Decision</h3>
-              <div id="table-decision-body"></div>
-            </section>
-            <section id="table-proposal" class="card table-proposal" aria-labelledby="table-proposal-title" hidden>
-              <h3 id="table-proposal-title">Steve wants to…</h3>
-              <div id="table-proposal-body"></div>
-              <div class="table-proposal-actions">
-                <button id="table-approve" class="btn primary sm" type="button">✓ Let him</button>
-                <button id="table-override" class="btn sm" type="button" disabled>🫵 Play my pick instead</button>
+        </div>
+
+        <div id="table-screen-setup" class="table-screen table-setup-screen" hidden>
+          <form id="table-start" class="card table-start" aria-label="Start a game">
+            <div class="table-setup-head">
+              <div>
+                <h3>Game Setup &amp; Decks</h3>
+                <span id="table-deck-count" class="subtext"></span>
               </div>
-              <form id="table-reconsider" class="table-reconsider">
-                <input id="table-reconsider-note" type="text" maxlength="600" placeholder="Ask him to reconsider… (what should he think about?)" aria-label="Ask Steve to reconsider">
-                <button class="btn sm" type="submit">↺ Reconsider</button>
-              </form>
-              <details class="table-raw"><summary>What he saw and said</summary><pre id="table-proposal-prompt"></pre><pre id="table-proposal-raw"></pre></details>
-              <p id="table-proposal-msg" class="table-msg" role="status"></p>
-            </section>
-            <section class="card table-mind" aria-labelledby="table-mind-title">
-              <h3 id="table-mind-title">Game mind</h3>
-              <div id="table-mind-body"></div>
-            </section>
-            <section id="table-ledger" class="card table-ledger" aria-labelledby="table-ledger-title" hidden>
-              <h3 id="table-ledger-title">Goals &amp; plans</h3>
-              <div id="table-ledger-body"></div>
-            </section>
-            <section class="card table-chat" aria-labelledby="table-chat-title">
-              <h3 id="table-chat-title">Talk to Steve</h3>
-              <ol id="table-chat-log" class="table-chat-log" aria-live="polite"></ol>
-              <form id="table-chat-form" class="table-chat-form">
-                <input id="table-chat-input" type="text" maxlength="1200" placeholder="Ask about the board, explain a play, teach him something…" aria-label="Message Steve">
-                <button class="btn sm" type="submit" data-sticker="send">Send</button>
-              </form>
-              <p class="subtext">Chat never makes a move or changes his plans. In a coaching game, your words reach his next decisions.</p>
-            </section>
-          </aside>
-          <section class="card table-history" aria-labelledby="table-history-title">
-            <h3 id="table-history-title">Decisions</h3>
-            <ol id="table-history-list" class="table-history-list" reversed></ol>
+              <div class="table-preflight" aria-live="polite">
+                <span id="table-preflight-xmage" class="table-preflight-pill">XMage …</span>
+                <span id="table-preflight-brain" class="table-preflight-pill">Brain …</span>
+                <button id="table-preflight-refresh" class="btn sm quiet" type="button" title="Re-check server status">↻</button>
+              </div>
+            </div>
+            <div class="table-presets" role="group" aria-label="Quick presets">
+              <button class="btn sm active" type="button" data-preset="coaching">🎓 Coaching</button>
+              <button class="btn sm" type="button" data-preset="autonomous">🤖 Autonomous</button>
+              <button class="btn sm" type="button" data-preset="benchmark">🧪 Benchmark</button>
+            </div>
+            <div class="table-start-row">
+              <label>Format
+                <select id="table-start-format">
+                  <option value="Constructed - Freeform" selected>Freeform (any decks)</option>
+                  <option value="Constructed - Standard">Standard</option>
+                  <option value="Constructed - Modern">Modern</option>
+                  <option value="Constructed - Legacy">Legacy</option>
+                </select>
+              </label>
+              <label>Run
+                <select id="table-start-run">
+                  <option value="coaching">Coaching (you at the table)</option>
+                  <option value="autonomous">Autonomous</option>
+                  <option value="benchmark">Benchmark</option>
+                </select>
+              </label>
+              <label>Temperature <input id="table-start-temp" type="number" min="0" max="2" step="0.05" value="0.2"></label>
+              <label class="table-toggle"><input id="table-start-paused" type="checkbox"> Start paused</label>
+              <label class="table-toggle"><input id="table-start-review" type="checkbox" checked> Review each move</label>
+              <label class="table-toggle"><input id="table-start-file" type="checkbox" checked> File into memory after</label>
+            </div>
+            <div class="table-setup-decks">
+              <div class="table-deck-picker">
+                <div class="table-deck-picker-head">
+                  <strong>Steve's Deck</strong>
+                  <div class="table-deck-picker-btns">
+                    <button id="table-deck-swap" class="btn sm quiet" type="button" title="Swap Steve and Mage decks">⇄ Swap</button>
+                    <button id="table-deck-steve-fav" class="btn sm quiet deck-fav-btn" type="button" title="Favorite/unfavorite this deck">☆ Fav</button>
+                    <button id="table-deck-steve-rand" class="btn sm quiet" type="button">🎲 Random</button>
+                  </div>
+                </div>
+                <div class="table-deck-filters">
+                  <select id="table-deck-steve-cat" aria-label="Filter Steve's deck folder"></select>
+                  <input id="table-deck-steve-search" type="search" placeholder="Search decks…" aria-label="Search Steve's decks">
+                  <select id="table-deck-steve-color" aria-label="Filter Steve's deck color" hidden>
+                    <option value="">All colors</option>
+                    <option value="W">W</option>
+                    <option value="U">U</option>
+                    <option value="B">B</option>
+                    <option value="R">R</option>
+                    <option value="G">G</option>
+                    <option value="multi">Multi</option>
+                    <option value="C">C</option>
+                  </select>
+                </div>
+                <div id="table-deck-steve-pips" class="deck-color-pips" role="group" aria-label="Filter Steve's deck color"></div>
+                <select id="table-deck-steve"></select>
+                <div id="table-deck-steve-tray" class="deck-quick-tray"></div>
+                <div id="table-deck-preview-steve" class="table-deck-preview"></div>
+              </div>
+              <div class="table-deck-picker">
+                <div class="table-deck-picker-head">
+                  <strong>Opponent's Deck (Mage)</strong>
+                  <div class="table-deck-picker-btns">
+                    <button id="table-deck-opp-fav" class="btn sm quiet deck-fav-btn" type="button" title="Favorite/unfavorite this deck">☆ Fav</button>
+                    <button id="table-deck-opp-rand" class="btn sm quiet" type="button">🎲 Random</button>
+                  </div>
+                </div>
+                <div class="table-deck-filters">
+                  <select id="table-deck-opp-cat" aria-label="Filter opponent deck folder"></select>
+                  <input id="table-deck-opp-search" type="search" placeholder="Search decks…" aria-label="Search opponent decks">
+                  <select id="table-deck-opp-color" aria-label="Filter opponent deck color" hidden>
+                    <option value="">All colors</option>
+                    <option value="W">W</option>
+                    <option value="U">U</option>
+                    <option value="B">B</option>
+                    <option value="R">R</option>
+                    <option value="G">G</option>
+                    <option value="multi">Multi</option>
+                    <option value="C">C</option>
+                  </select>
+                </div>
+                <div id="table-deck-opp-pips" class="deck-color-pips" role="group" aria-label="Filter opponent deck color"></div>
+                <select id="table-deck-opp"></select>
+                <div id="table-deck-opp-tray" class="deck-quick-tray"></div>
+                <div id="table-deck-preview-opp" class="table-deck-preview"></div>
+              </div>
+            </div>
+            <button id="table-start-go" class="btn primary" type="submit">🃏 Deal</button>
+            <p id="table-start-msg" class="table-msg" role="status"></p>
+          </form>
+
+          <section class="card table-scorecard" aria-labelledby="table-scorecard-title">
+            <div class="table-setup-head">
+              <h3 id="table-scorecard-title">Matchup &amp; Performance Scorecard</h3>
+              <span id="table-scorecard-overall" class="subtext"></span>
+            </div>
+            <div id="table-scorecard-body" class="table-scorecard-body"></div>
           </section>
+        </div>
+      </section>
+
+      <section id="knowledge-panel" class="settings knowledge-page" aria-labelledby="knowledge-title" hidden>
+        <header class="table-head">
+          <div class="table-title-wrap">
+            <h2 id="knowledge-title" class="table-title">Steve's Knowledge Library <span class="table-sparkle" aria-hidden="true">✦</span></h2>
+            <p id="knowledge-summary" class="table-status" role="status">Loading knowledge library…</p>
+          </div>
+          <label class="knowledge-domain-pick">Domain
+            <select id="knowledge-domain"></select>
+          </label>
+        </header>
+        <div class="knowledge-layout">
+          <div id="knowledge-tree" class="knowledge-tree"></div>
+          <div id="knowledge-inspector" class="knowledge-inspector"></div>
         </div>
       </section>
 

@@ -7,8 +7,7 @@ import { fireworks } from './sparkle.js';
 export const BEDTIME_STEPS = [
   { id: 'self', glyph: '🧠', label: 'Sorting what he learned', asleep: 'Sorting through what he learned' },
   { id: 'sleep', glyph: '🫧', label: 'Tidying his memories', asleep: 'Tidying his memories' },
-  { id: 'dream', glyph: '🌙', label: 'Dreaming', asleep: 'Dreaming' },
-  { id: 'imagination', glyph: '✨', label: 'His world grows', asleep: 'Growing his world' },
+  { id: 'knowledge', glyph: '📚', label: 'Updating domain knowledge', asleep: 'Updating domain knowledge' },
   { id: 'identity', glyph: '🪞', label: 'Who he’s becoming', asleep: 'Thinking about who he’s becoming' },
 ];
 
@@ -22,6 +21,7 @@ export function stepOutcome(id, result) {
   if (id === 'self') return { text: result.proposals ? `${plural(result.proposals, 'memory', 'memories')} about himself to review` : 'Nothing new about himself' };
   if (id === 'sleep') return { text: result.summary || 'Left everything as it was' };
   if (id === 'links') return { text: [result.added ? plural(result.added, 'new link') : 'No new links', result.merges ? plural(result.merges, 'merge') : null].filter(Boolean).join(' · ') };
+  if (id === 'knowledge') return { text: result.summary || `${plural(result.applied || 0, 'update')}` };
   if (id === 'dream') return { text: result.title ? `“${result.title}”` : 'Dreamed' };
   if (id === 'imagination') return { text: result.applied ? `${plural(result.applied, 'piece')} added or grown` : 'His world held still' };
   if (id === 'identity') return { text: result.unchanged ? 'Still himself' : result.proposalId ? 'New notes to review' : 'Done' };
@@ -114,20 +114,7 @@ export class Bedtime {
   }
 
   async tuckIn() {
-    const button = this.get('tuck');
-    if (button.disabled) return;
-    button.disabled = true;
-    this.get('lock-status').textContent = '';
-    try {
-      const response = await fetch('/api/bedtime', { method: 'POST' });
-      const data = await response.json();
-      if (!response.ok || !data.ok) throw new Error(data.error || 'Steve couldn’t get to sleep.');
-      this.render(data.bedtime);
-    } catch (error) {
-      this.get('lock-status').textContent = error.message;
-    } finally {
-      button.disabled = false;
-    }
+    this.get('lock-status').textContent = 'Consolidation runs from Extract memories.';
   }
 
   fallAsleep() {

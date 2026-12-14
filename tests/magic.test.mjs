@@ -116,10 +116,12 @@ test('a nomination carries the reason on its own line, newlines squashed', () =>
 
 // ---- deciding ------------------------------------------------------------------------
 
-test('Planning is the first rung; Baseline is gone and the rungs above say so', () => {
+test('Planning and Memory are built; Baseline is gone and the rungs above say so', () => {
+  assert.match(systemPrompt('memory'), /What you remember:/);
+  assert.doesNotMatch(systemPrompt('planning'), /What you remember:/);
   assert.match(systemPrompt('planning'), /Reply with ONE JSON object/);
   assert.throws(() => systemPrompt('baseline'), /unknown mode/);
-  assert.throws(() => systemPrompt('memory'), /isn't built yet/);
+  assert.throws(() => systemPrompt('affect'), /isn't built yet/);
   assert.throws(() => systemPrompt('chaos'), /unknown mode/);
 });
 
@@ -128,7 +130,7 @@ test('the rendered decision shows the board, cleaned rules and the legal choices
   assert.match(text, /Decision: Play spells and abilities/);
   assert.match(text, /p8 Rockface Village land — \{T\}: Add \{C\}\./);
   assert.doesNotMatch(text, /ICON_BAD/);
-  assert.match(text, /Legal choices \(answer with the quoted id after the arrow\):\n {2}Rockface Village \(play land\) -> "p8"/);
+  assert.match(text, /=== LEGAL CHOICES \(answer with the quoted id after the arrow\) ===\n {2}Rockface Village \(play land\) -> "p8"/);
   assert.match(text, /You may pass with choice "no"/);
   assert.doesNotMatch(renderDecision(D.start), /You may pass/);
 });
@@ -283,13 +285,13 @@ test('the bridge client reads plain JSON and SSE replies', () => {
 
 test('env 2: the stack says whose spell it is, and a target question names his own spell; target order is untouched', async () => {
   const { renderDecision, targetsSelf, TABLE_ENV_VERSION } = await import('../server/magic/decide.mjs');
-  assert.equal(TABLE_ENV_VERSION, 2);
+  assert.equal(TABLE_ENV_VERSION, 3);
   const board = [{ name: 'Steve', is_you: true, life: 20, library_size: 52, hand_size: 6 }, { name: 'Mage', life: 20, library_size: 53, hand_size: 5 }];
   const choices = [{ id: 'p2', name: 'Steve', is_you: true, target_type: 'player' }, { id: 'p7', name: 'Llanowar Elves', target_type: 'permanent' }, { id: 'p1', name: 'Mage', target_type: 'player' }];
   const p = { action_type: 'GAME_TARGET', message: 'Select any target', context: 'T1', board, stack: [{ name: 'Shock', owner: 'Steve' }], response_type: 'select', choices };
   const text = renderDecision(p);
   assert.match(text, /Stack: Shock \(yours\)\nYou are choosing the target for your own Shock\./);
-  const listed = text.split('Legal choices')[1].split('\n').slice(1, 4);
+  const listed = text.split('=== LEGAL CHOICES')[1].split('\n').slice(1, 4);
   assert.deepEqual(listed.map((l) => l.match(/"(p\d+)"/)[1]), ['p2', 'p7', 'p1'], "XMage's order, Steve still first");
   assert.equal(targetsSelf(p, { args: { choice: 'p2' } }), true);
   assert.equal(targetsSelf(p, { args: { choice: 'p1' } }), false);

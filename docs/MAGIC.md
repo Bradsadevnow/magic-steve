@@ -7,8 +7,7 @@ Magic Steve plays Magic: The Gathering through [XMage](https://github.com/magefr
 | Piece | Where | Role |
 | --- | --- | --- |
 | XMage server | `C:\Users\bradl\dev\mage-bench\Mage.Server`, port 17171 | Rules engine. |
-| Match client | `run-cpu-match.sh` (players in `steve-vs-cpu.json`) | Creates a table with a reserved seat for Steve and XMage's AI (COMPUTER_MAD), then shows the game. |
-| Steve's bridge | `run-steve-bridge.sh` (MCP on port 19000) | Takes the reserved seat and serves the game as tools. Exits when the game ends. |
+| Headless table & bridge | `run-steve-bridge.sh` (MCP on port 19000, cached classpath in `bridge-cp.txt`) | Launches a single headless `BridgeClient` JVM that creates the `Two Player Duel` table, seats Steve (`HUMAN`) and Mage (`COMPUTER_MAD`), starts the match, and serves MCP tools. Exits when the game ends. |
 | Steve's brain | [play.mjs](../server/magic/play.mjs) `playGame`, run by [runtime.mjs](../server/magic/runtime.mjs) inside Magic Steve's web server | Asks the local model for each decision and sends the move. One game at a time; the cockpit's Table tab and `play.mjs` on the command line are both clients of it. |
 
 The launchers live in `C:\Users\bradl\dev`, outside the repo. All Java processes need `--add-opens=java.base/java.io=ALL-UNNAMED` on Java 21; without it, the client reports a misleading "wrong java version". The shared settings are in `xmage-env.sh`.
@@ -53,7 +52,7 @@ An appraisal picks from six reactions, two per dimension: **pressing** and **bra
 
 **The game mind belongs to one game** (Brad, 2026-12-13: "those are per game feelings"). Every game played through the server starts it at rest (`game_start_reset`). When a game turn ends, XMage's account of that turn is appraised like a chat turn, beside the game and never awaited by it, and moves the three dimensions (`game_turn`). Each reading is one line in the game's `mind.jsonl`: turn, reactions, intensity, situation, the resulting mind, time and tokens. That's about one small model call per game turn, in every run mode. Talk at the table moves it the same way, and the postgame's appraisal is its last move; the postgame starts only after the last turn's reading has landed. The Table draws the bars and the last few readings. Baseline and Planning decisions never see it: reading it into decisions is the Affect rung (M-09). A game filed later with `--file-only` gets its postgame move on whatever mind is current then. Saved six-emotion moods from before 2026-12-12 read as no mood: they leave no stamp and match nothing.
 
-Memories form from every game, but only the Memory rung will read them. Planning prompts never include memories or mood, so their measurements stay clean.
+Memories form from every game, and only the Memory rung reads them (below). Planning prompts never include memories or mood, so their measurements stay clean.
 
 If a bridge logs "already owns active game", the server put Steve back into an older game that never finished. Deal restarts the XMage server by itself; for batch scripts, restart it by hand.
 
@@ -69,7 +68,7 @@ Priority stops with nothing playable are auto-passed (`auto_passed`) without ask
 
 ## The Table, run modes and coaching
 
-The cockpit's **🃏 Table** tab ([magic-table.js](../public/js/magic-table.js); Brad, 2026-12-13) shows the live game as a player at the table could see it: both battlefields with card art, his hand, the stack, attackers coming at him, the decision and its choices, his goals and plans with open flags, his game mind and every decision with its outcome. **Deal** opens the whole table itself ([launch.mjs](../server/magic/launch.mjs): the match client, then Steve's bridge on port 19000), so the XMage server and Unsloth Studio must already be running. It first stops any bridge still holding the port, with its whole process tree, and stops it again after the game. If the bridge lands in an older game the server still holds Steve in ("already owns active game"), Deal restarts the XMage server and tries once more. A game that ends before XMage records a single event is refused (`failed.json`, no winner, never filed): that is an old bridge answering for a finished game. Card art comes from Scryfall the first time a card shows up and is kept in `data/magic/art/` ([card-art.mjs](../server/magic/card-art.mjs)); only the card name is sent, and a card with no art shows as a plain card. Steve never sees art.
+The cockpit's **🃏 Table** tab ([magic-table.js](../public/js/magic-table.js); Brad, 2026-12-13) shows the live game as a player at the table could see it: both battlefields with Scryfall card art (plus oracle text hover in deck setup via `/api/magic/card`), MTGA-style deck boxes with color-pip filters and **★ Favorites** / **🕘 Recent** quick-select trays, his hand, the stack, attackers coming at him, the decision and its choices, his goals and plans with open flags, his game mind, live knowledge & memory recall, and every decision with its outcome. **Deal** opens the headless match directly in one `BridgeClient` JVM ([launch.mjs](../server/magic/launch.mjs)), so the XMage server and active LLM brain (Local Unsloth or OpenAI toggle) must already be running. It first stops any bridge still holding the port, with its whole process tree, and stops it again after the game. If the bridge lands in an older game the server still holds Steve in ("already owns active game"), Deal restarts the XMage server and tries once more. A game that ends before XMage records a single event is refused (`failed.json`, no winner, never filed): that is an old bridge answering for a finished game. Card art and oracle metadata come from Scryfall the first time a card shows up and are cached in `data/magic/art/` ([card-art.mjs](../server/magic/card-art.mjs)); only the card name is sent. Steve never sees art.
 
 Every game is stamped with a **run mode** in `meta.json`, separate from its rung:
 
@@ -107,6 +106,32 @@ If he fails twice, a reviewed game waits for your pick before the runtime's fall
 
 The summary adds a planning block: planning calls and their accuracy, extra tokens, goals and plans per game with their statuses, plan life in turns, revisions per plan, adherence (runtime verdicts), claims (his `serves`), flags answered, drift (plans kept through two or more planning calls that never showed in his play), and the ledger's size in the first and second halves of games. Closed plans are split by who closed them: Steve on his own, Steve answering a flag (a card the plan named had left play first), or the cascade from its goal. Planning latency is the median and 90th percentile time of a planning call. The runtime only measures; it never corrects his strategy.
 
+## The Memory rung
+
+`mode memory` (the Table's default rung; `run-steve-vs-cpu.sh N memory 0.2` needs the web server, since the search lives there) is Planning plus recall of his reviewed memories (ROADMAP M-08, Brad 2026-12-13: "make sure that shit be effective").
+
+- **When he recalls.** Twice over: at each turn's planning call, searching with the cards in his hand and in play on both sides plus his active goals and plans (5 memories shown); and at every decision he's asked, searching with the question, the stack and the choices (3 shown).
+- **The search** is the chat's own (`searchMemories`: words and meaning, salience, the score breakdown), with no appraisal and no mood: feelings shading recall belong to the Affect rung. Only memories the search matched are shown; one joined only by a link to a match is left out. Nothing recalled is saved back, and game recalls don't count toward chat's repetition.
+- **What he reads.** "Things you remember from past games:", one line each: "Brad taught you: …" for an instruction (your teaching stays under your name, D-016), "your note (mistake): …" for his own. The primer gains a short section: use one when it fits the board, ignore it when it doesn't.
+- **Records.** Every recall is a line in `recall.jsonl` (query, candidates, the memories shown, and the full selected / skipped / displaced breakdown), and on its decision or planning row as `recall`. `result.json` totals count recalls, memories shown and how often each memory id came up. The Table keeps the last 20 for the mind screen.
+
+**Lessons and their sources** (Brad, 2026-12-13: Steve may learn from his own experience, but never treat his own interpretation as independently verified evidence; [lessons.mjs](../server/magic/lessons.mjs)). Each memory he recalls is labelled by where it came from:
+
+| Source | What it establishes | He reads |
+| --- | --- | --- |
+| Game record | What actually happened | "In a past game: …" |
+| His reflection | What he believes happened and why | "You thought after a game: …", plus "(the game record backs this up)" or "(… contradicts this)" once checked |
+| Brad's coaching | What Brad taught him | "Brad taught you: …" |
+| Later play | Whether following it worked | "[followed in N games: W won, L lost]" |
+
+The source comes from the memory's category (`instruction` is coaching, `game_record` is the record, everything else is his reflection). His memory rows are never rewritten: checks and track records go to an append-only ledger, `data/magic/lessons.jsonl`.
+
+- **Checking his reads.** "🔎 Check his reads against the records" on the Table runs each unchecked reflection against the record of the game it came from (XMage's history turn by turn, plus his moves in card names), one model call each, reasoning before the verdict: grounded, contradicted or not addressed.
+- **Later play.** After every game with recalls, one model call judges each lesson shown at one of his decisions: followed, not followed or not relevant to it, next to the game's result. One verdict per lesson per game.
+- **Talking a decision through.** "💬 Talk it through" on any decision opens its own chat (session `magic-review:<game>:<n>`, activity `magic_decision_review`), pinned to what he saw, what he did and why. "✨ Make lessons and close" compresses it into at most 4 lessons, reasoning first, and the code checks the evidence: coaching must cite one of your turns, a reflection one of his, a record lesson must quote the game record word for word. Checked lessons go straight in after a snapshot (the conversation is the evidence); the conversation's rows stay, binned. The pattern is Brad's shitpost-malone review loop.
+
+**Memory quality is the lever now.** A probe on a copy of his database (2026-12-13), before any Memory game: at a Boros Charm mode choice, his top recall is his own note "Steve values … Boros Charm's double strike option on key attackers", a lesson drawn in environment 1, when he couldn't tell whose creatures were whose. Recall works; what it recalls is only as good as what was reviewed in.
+
 ## Records
 
 Each game gets a folder under `data/magic/games/<id>/` (ignored by Git):
@@ -114,6 +139,8 @@ Each game gets a folder under `data/magic/games/<id>/` (ignored by Git):
 - `meta.json`: environment version, mode, model, temperature, decks, opponent and the system prompt.
 - `decisions.jsonl`: one row per decision, with the prompt, every attempt and its raw output, the outcome, `first_attempt_valid` and cost.
 - `receipts.jsonl`: every Warden receipt.
+- `data/magic/lessons.jsonl` (beside the games): each lesson's origin, its checks against the record and its later-play verdicts.
+- `recall.jsonl` (Memory rung): every recall, with what it searched with, what came back and why.
 - `mind.jsonl`: the game mind's reading of each finished game turn, and the mind after it (interpretation, kept apart from XMage's evidence).
 - `coach.jsonl` (coaching and autonomous games): what you and Steve said at the table, each line with its game turn and decision number.
 - `failed.json`: written instead of `result.json` when a game fails, so the summary never counts it.
@@ -128,7 +155,7 @@ Version 2 (2026-12-13) shows whose spell each stack item is ("Shock (yours)", "L
 
 ## Known limits
 
-- Planning is built; Memory, Affect and Full are not. Baseline was dropped on 2026-12-13 ([D-017](DECISIONS.md)); its games stay on disk and in the summary under environment 1.
+- Planning and Memory are built; Affect and Full are not. Baseline was dropped on 2026-12-13 ([D-017](DECISIONS.md)); its games stay on disk and in the summary under environment 1.
 - Adherence covers hold, use and protect plans only. Open plans are measured by his `serves` claims alone.
 - XMage shuffles randomly and can't be seeded from outside, so compare rates across many games rather than replaying the same game.
 - The bridge reports `player_dead` when Steve dies. A game that ends on `game_over` with Steve alive is recorded as his win, unless XMage's log says he lost, conceded or left.

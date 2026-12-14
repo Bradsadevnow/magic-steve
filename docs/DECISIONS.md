@@ -147,3 +147,11 @@ This is the Magic Steve fork. D-001 to D-014 were made for main Steve and came w
 **Decision.** Baseline is removed from the code, the Table and the batch scripts' defaults (`MODES` starts at `planning`). The decision primer (`prompts/primer.md`, the old `baseline.md`, unchanged) stays the base of every rung's prompt. In table version 2, a spell's later steps carry why he started it, and in coaching a reconsider note reaches later decisions like chat.
 
 **Consequence.** Planning is the floor every later rung is measured against. The Baseline games (environment 1) stay on disk and in the summary as a record, but nothing new can run on it. Comparisons with them cross an environment version, so they're context, not a controlled measurement.
+
+## D-018 Steve's lessons carry their source; his own reads stay beliefs (2026-12-13, status: accepted)
+
+**Context.** Every memory the Memory rung could recall was Steve's own postgame read, admitted as a plain fact, from games he misread (he couldn't tell whose spells and creatures were whose). The top recall at a Boros Charm mode choice pushed him toward the double-strike habit Brad was coaching out. Brad shared the training loop of his shitpost-malone project and drew the line: "I wouldn't universally prohibit Steve from learning from his own experiences. I'd prohibit him from treating his own interpretations as independently verified evidence."
+
+**Decision.** Four sources: the game record (what happened), Steve's reflection (what he believes), Brad's coaching (what Brad taught), and later play (whether following it worked). Recall labels every lesson by its source. Reflections are checked against their game's record. After each game, lessons shown at his decisions are judged followed or not beside the result. Talking a decision through compresses into lessons whose evidence the code checks (coaching cites Brad, a reflection cites Steve, the record is quoted word for word) and admits them straight in after a snapshot, as Brad chose.
+
+**Consequence.** No memory row is rewritten: standing lives in `data/magic/lessons.jsonl`. Recall doesn't yet weigh a lesson's track record or a contradicted read; that is a tuning knob for later, once real games give it numbers.

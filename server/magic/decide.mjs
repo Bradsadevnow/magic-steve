@@ -7,6 +7,7 @@
  * github.com/GregorStocks/mage-bench, puppeteer/prompts/default.md).
  */
 import fs from 'node:fs';
+import { lessonLine } from './lessons.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -20,16 +21,24 @@ const PROMPTS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'prompts
  *      himself in 99 of 138 targets, reading "Stack: Shock" as a spell coming at him. Target order is XMage's.
  *      A permanent in a target list says whose it is ("your permanent" / "Mage's permanent").
  *      A spell's later steps (mode, targets, kicker) open with why he started casting it (play.mjs castingLine).
- *      Baseline is gone; Planning is the first rung. */
-export const TABLE_ENV_VERSION = 2;
+ *      Baseline is gone; Planning is the first rung.
+ *   3  2026-12-13: prominent Life line at the top, compact land lines (no mana-ability rules clutter), and a
+ *      Recent turns recap on decisions so life totals and recent plays are immediately visible. */
+export const TABLE_ENV_VERSION = 3;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
 // can't hold an intent from one decision to the next isn't worth measuring or coaching. Its games stay on disk.
-export const MODES = ['planning', 'memory', 'affect', 'full'];
-export const BUILT_MODES = new Set(['planning']);
+export const MODES = ['planning', 'memory', 'knowledge', 'affect', 'full'];
+export const BUILT_MODES = new Set(['planning', 'memory', 'knowledge']);
 /** Rungs that keep a goal and plan ledger: Planning and every rung above it. */
-export const PLANNING_MODES = new Set(['planning', 'memory', 'affect', 'full']);
+export const PLANNING_MODES = new Set(['planning', 'memory', 'knowledge', 'affect', 'full']);
+/** Rungs that recall his reviewed memories: Memory and every rung above it (M-08). */
+export const MEMORY_MODES = new Set(['memory', 'knowledge', 'affect', 'full']);
+/** Rungs that prioritize structured Domain Knowledge (Phase 4+). */
+export const KNOWLEDGE_MODES = new Set(['knowledge', 'affect', 'full']);
+/** How many recalled memories each prompt shows: the turn's planning call sees more than one decision. */
+export const RECALL_SHOWN = { planning: 5, decision: 3 };
 
 const readPrompt = (name) => fs.readFileSync(path.join(PROMPTS, name), 'utf8').trim();
 
@@ -42,12 +51,27 @@ export function primer() {
 export function systemPrompt(mode) {
   if (!MODES.includes(mode)) throw new Error(`unknown mode '${mode}' (one of ${MODES.join(', ')})`);
   if (!BUILT_MODES.has(mode)) throw new Error(`mode '${mode}' isn't built yet; only ${[...BUILT_MODES].join(', ')} so far`);
-  return `${primer()}\n\n${readPrompt('planning.md')}`;
+  const memory = MEMORY_MODES.has(mode) ? `\n\n${readPrompt('memory.md')}` : '';
+  const knowledge = KNOWLEDGE_MODES.has(mode)
+    ? '\n\nYour domain knowledge:\n- Prompts may include a "DOMAIN KNOWLEDGE" section with principles you have learned, when they apply, and known exceptions.\n- Prioritize verified domain principles over one-off past anecdotes, while respecting listed exceptions and the live board.'
+    : '';
+  return `${primer()}\n\n${readPrompt('planning.md')}${memory}${knowledge}`;
 }
 
 /** The system prompt for the planning call at the start of each of his turns. */
-export function planningSystemPrompt() {
-  return readPrompt('planning-call.md');
+export function planningSystemPrompt(mode = 'planning') {
+  const memory = MEMORY_MODES.has(mode) ? `\n\n${readPrompt('memory.md')}` : '';
+  const knowledge = KNOWLEDGE_MODES.has(mode)
+    ? '\n\nYour domain knowledge:\n- Use recalled domain principles and their exceptions to shape your goals and plans.'
+    : '';
+  return `${readPrompt('planning-call.md')}${memory}${knowledge}`;
+}
+
+/** The memories one recall brought back, as he reads them: each labelled by its source (lessons.mjs), so his own
+ * reads stay beliefs and Brad's teaching stays under Brad's name (D-016). */
+export function renderRecall(memories) {
+  if (!memories?.length) return '';
+  return ['Things you remember from past games:', ...memories.map(lessonLine)].join('\n');
 }
 
 // ---- rendering ---------------------------------------------------------------
@@ -69,20 +93,46 @@ function cardLine(c, { showRules = true } = {}) {
   if (c.playable) flags.push('playable');
   if (c.counters && Object.keys(c.counters).length) flags.push(`counters ${JSON.stringify(c.counters)}`);
   if (flags.length) bits.push(`[${flags.join(', ')}]`);
-  const rules = showRules ? cleanRules(c.rules) : [];
+  const isBasicLand = /^(Plains|Island|Swamp|Mountain|Forest|Wastes)$/u.test(String(c.name || ''));
+  const rules = showRules && !isBasicLand ? cleanRules(c.rules) : [];
   return `  ${bits.join(' ')}${rules.length ? ` — ${rules.join(' / ')}` : ''}`;
 }
 
-function playerBlock(p) {
+const isLandCard = (c) => Boolean(c?.is_land) || /^(Plains|Island|Swamp|Mountain|Forest|Wastes)$/u.test(String(c?.name || ''));
+
+function manaBlock(you) {
+  if (!you) return '';
+  const lands = (you.battlefield || []).filter(isLandCard);
+  const untapped = lands.filter((c) => !c.tapped);
+  const tapped = lands.filter((c) => c.tapped);
+  const fmt = (c) => `${c.id} ${c.name}`;
+  const lines = [`Untapped lands (${untapped.length}): ${untapped.length ? untapped.map(fmt).join(', ') : 'none'}`];
+  if (tapped.length) lines.push(`Tapped lands (${tapped.length}): ${tapped.map(fmt).join(', ')}`);
+  return lines.join('\n');
+}
+
+function playerBlock(p, { includeHand = true } = {}) {
   const who = p.is_you ? `${p.name} (you)` : p.name;
   const lines = [`${who}: life ${p.life}, library ${p.library_size}, hand ${p.hand_size ?? (p.hand || []).length}${p.is_active ? ', active player' : ''}`];
-  if (p.is_you && p.hand?.length) {
+  if (includeHand && p.is_you && p.hand?.length) {
     lines.push(' Hand:');
     for (const c of p.hand) lines.push(cardLine(c));
   }
   if (p.battlefield?.length) {
-    lines.push(' Battlefield:');
-    for (const c of p.battlefield) lines.push(cardLine(c));
+    const nonlands = p.battlefield.filter((c) => !isLandCard(c));
+    const lands = p.battlefield.filter(isLandCard);
+    if (nonlands.length) {
+      lines.push(' Battlefield:');
+      for (const c of nonlands) lines.push(cardLine(c));
+    }
+    if (lands.length) {
+      const untapped = lands.filter((c) => !c.tapped).map((c) => `${c.id} ${c.name}`);
+      const tapped = lands.filter((c) => c.tapped).map((c) => `${c.id} ${c.name}`);
+      const parts = [];
+      if (untapped.length) parts.push(`untapped (${untapped.length}): ${untapped.join(', ')}`);
+      if (tapped.length) parts.push(`tapped (${tapped.length}): ${tapped.join(', ')}`);
+      lines.push(` Lands: ${parts.join(' | ')}`);
+    }
   }
   if (p.graveyard?.length) lines.push(` Graveyard: ${p.graveyard.map((c) => c.name).join(', ')}`);
   if (p.exile?.length) lines.push(` Exile: ${p.exile.map((c) => c.name).join(', ')}`);
@@ -161,23 +211,54 @@ export function renderBoard(board) {
 }
 
 /** The user message for one decision: what's being asked, the board, the legal choices. */
-export function renderDecision(p) {
-  const out = [`Decision: ${p.message || p.action_type}`, `When: ${p.context || '?'}`];
-  if (p.board) {
-    out.push('', 'Board:');
-    for (const player of p.board) out.push(playerBlock(player));
+export function renderDecision(p, { recent = '' } = {}) {
+  const msg = String(p.message || p.action_type || '').toLowerCase();
+  const isMulligan = msg.includes('mulligan');
+  const isMana = p.action_type === 'GAME_PLAY_MANA' || /\bmana\b/u.test(msg) && !isPriority(p);
+  const isCombat = (p.choices || []).some((c) => c.choice_type === 'attacker' || c.choice_type === 'blocker');
+  const isBlocker = (p.choices || []).some((c) => c.choice_type === 'blocker');
+  const fullContext = isPriority(p) || (isCombat && !isBlocker);
+
+  const out = [
+    '=== DECISION ===',
+    `Decision: ${p.message || p.action_type}`,
+    `When: ${p.context || '?'}`,
+  ];
+  if (!isMulligan && p.board?.length) {
+    out.push(`Life: ${p.board.map((pl) => `${pl.is_you ? `${pl.name} (you)` : pl.name} ${pl.life}`).join(' | ')}`);
   }
-  if (p.stack?.length) out.push('', `Stack: ${p.stack.map((s) => stackLine(s, p.board)).join(' | ')}`);
+  if (recent && fullContext) out.push('', '=== RECENT TURNS ===', recent);
+  if (p.board) {
+    const you = p.board.find((pl) => pl.is_you);
+    if (!isMulligan && !isMana) {
+      out.push('', '=== BOARD ===');
+      for (const player of p.board) out.push(playerBlock(player, { includeHand: false }));
+    }
+    if (you && !isMulligan && (fullContext || isMana)) {
+      out.push('', '=== MANA AVAILABLE ===', manaBlock(you));
+    }
+    if (you && (isMulligan || isPriority(p))) {
+      out.push('', `=== YOUR HAND (${you.hand?.length ?? you.hand_size ?? 0}) ===`);
+      if (you.hand?.length) {
+        for (const c of you.hand) out.push(cardLine(c));
+      } else {
+        out.push('  (empty)');
+      }
+    }
+  }
+  const hasStackOrCombat = p.stack?.length || p.combat?.length || p.incoming_attackers?.length;
+  if (hasStackOrCombat) out.push('', '=== STACK & COMBAT ===');
+  if (p.stack?.length) out.push(`Stack: ${p.stack.map((s) => stackLine(s, p.board)).join(' | ')}`);
   const mine = spellBeingTargeted(p);
   if (mine) out.push(`You are choosing the target for your own ${mine.name || 'spell'}.`);
-  if (p.combat?.length) out.push('', `Combat: ${JSON.stringify(p.combat)}`);
-  if (p.incoming_attackers?.length) out.push('', `Attacking you: ${p.incoming_attackers.map((a) => `${a.id} ${a.name}${a.power != null ? ` ${a.power}/${a.toughness}` : ''}`).join(', ')}`);
+  if (p.combat?.length) out.push(`Combat: ${JSON.stringify(p.combat)}`);
+  if (p.incoming_attackers?.length) out.push(`Attacking you: ${p.incoming_attackers.map((a) => `${a.id} ${a.name}${a.power != null ? ` ${a.power}/${a.toughness}` : ''}`).join(', ')}`);
   if (p.choices?.length) {
-    out.push('', 'Legal choices (answer with the quoted id after the arrow):');
+    out.push('', '=== LEGAL CHOICES (answer with the quoted id after the arrow) ===');
     const owners = permanentOwners(p.board);
     for (const c of p.choices) out.push(choiceLine(c, owners));
   } else {
-    out.push('', 'Legal choices: none besides passing.');
+    out.push('', '=== LEGAL CHOICES ===', 'None besides passing.');
   }
   if (p.min != null || p.max != null) out.push(`Limits: min ${p.min ?? '?'}, max ${p.max ?? '?'}`);
   if (p.response_type === 'multi_amount' && p.items?.length) {

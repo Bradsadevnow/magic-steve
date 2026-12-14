@@ -229,7 +229,7 @@ test('talk at the table: a live session binned at filing, and Brad’s coaching 
   assert.equal(said.reply, ANSWER);
   const talkCall = seen.find(call => call.system.includes('Current activity for this reply: Table talk'));
   assert.ok(talkCall, 'Steve answered inside the Table talk activity');
-  assert.match(talkCall.messages.at(-1).content, /^\(The table right now, from the game engine:\nT3 Precombat Main/u);
+  assert.match(talkCall.messages.at(-1).content, /^\(The table right now, from the game engine\)\n\nT3 Precombat Main[\s\S]*\n\n---\n\nBrad: /u);
   assert.equal(memory.getActiveStmTurns(liveSessionFor(id), -1).length, 3, 'the activity starting, Brad, Steve');
   fs.writeFileSync(path.join(dir, 'coach.jsonl'), [
     { who: 'brad', text: ADVICE, turn: 3, decision_n: 1 }, { who: 'steve', text: ANSWER, turn: 3, decision_n: 1 },

@@ -8,6 +8,7 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { resolveDeckPath } from './decks.mjs';
 
 const LAUNCHERS = () => process.env.MAGIC_LAUNCHERS?.trim() || 'C:/Users/bradl/dev';
 // Git Bash, by full path: a bare "bash" on Windows can be WSL's.
@@ -98,25 +99,30 @@ export async function openTable(opts = {}) {
   }
 }
 
-/** Opens a table and seats Steve. Resolves once the game has started; `close()` tidies up after. */
-async function seatSteve({ deck = 'boros-aggro', port = 19000, log = () => {} } = {}) {
+/** Opens a table and seats Steve headlessly in a single Bridge JVM. Resolves once the game has started; `close()` tidies up after. */
+async function seatSteve({ deck = 'boros-aggro', opponentDeck = 'selesnya-landfall', deckType = '', port = 19000, log = () => {} } = {}) {
   const dir = LAUNCHERS();
-  const deckFile = path.join(dir, 'steve-decks', `${deck}.dck`).replaceAll('\\', '/');
-  if (!fs.existsSync(path.join(dir, 'run-cpu-match.sh'))) throw new Error(`No launchers in ${dir} (set MAGIC_LAUNCHERS).`);
+  const deckFile = (resolveDeckPath(deck) || path.join(dir, 'steve-decks', `${deck}.dck`)).replaceAll('\\', '/');
+  const oppFile = (resolveDeckPath(opponentDeck) || path.join(dir, 'steve-decks', `${opponentDeck}.dck`)).replaceAll('\\', '/');
+  if (!fs.existsSync(path.join(dir, 'run-steve-bridge.sh'))) throw new Error(`No launchers in ${dir} (set MAGIC_LAUNCHERS).`);
   await closeMatchClients();
   await stopBridge(port);   // a bridge left from an earlier game would answer for this one
-  const matchLog = path.join(dir, 'cpu-match-client.log');
   const bridgeLog = path.join(dir, 'steve-bridge.log');
-  fs.writeFileSync(matchLog, '');
   fs.writeFileSync(bridgeLog, '');
-  log('opening a table');
-  const match = spawn(BASH(), [path.join(dir, 'run-cpu-match.sh').replaceAll('\\', '/')], { cwd: dir, windowsHide: true });
-  await waitFor(match, [/waiting for 1 bridge/], { timeoutMs: 240000, logFile: matchLog });
-  log('seating Steve');
-  const bridge = spawn(BASH(), [path.join(dir, 'run-steve-bridge.sh').replaceAll('\\', '/'), deckFile, String(port)], { cwd: dir, windowsHide: true });
-  const { hit } = await waitFor(bridge, [/Failed to start MCP HTTP server/, /already owns/, /Game started/], { timeoutMs: 240000, logFile: bridgeLog });
-  // "Game started" can come a moment before "already owns", so look again once it settles.
-  await new Promise((r) => setTimeout(r, 2500));
+  log('starting headless match & seating Steve');
+  const bridge = spawn(
+    BASH(),
+    [
+      path.join(dir, 'run-steve-bridge.sh').replaceAll('\\', '/'),
+      deckFile,
+      String(port),
+      oppFile,
+      String(deckType || '').trim() || 'Constructed - Freeform',
+    ],
+    { cwd: dir, windowsHide: true }
+  );
+  const { hit } = await waitFor(bridge, [/Failed to start MCP HTTP server/, /already owns/, /MCP HTTP server started on port/], { timeoutMs: 240000, logFile: bridgeLog });
+  await new Promise((r) => setTimeout(r, 500));
   const seen = `${String(hit)}\n${fs.readFileSync(bridgeLog, 'utf8')}`;
   const close = async () => { await stopBridge(port, bridge.pid); await closeMatchClients(); };
   if (/Failed to start MCP HTTP server/.test(seen)) {

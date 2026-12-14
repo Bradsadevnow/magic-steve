@@ -74,7 +74,7 @@ test('a benchmark game runs the plain loop: no pausing, no review, stamped bench
   assert.equal(game.decisions[0].coaching, undefined);
   assert.ok(updates.some((u) => u.pending?.choices?.length === 2), 'the Table saw the pending decision');
   assert.equal(runtime.snapshot().game.status, 'finished');
-  await assert.rejects(runtime.start({ mode: 'memory' }), /isn't built yet/);
+  await assert.rejects(runtime.start({ mode: 'affect' }), /isn't built yet/);
 });
 
 test('coaching: paused at the start, one step at a time, and only real moves reviewed', async (t) => {
@@ -96,10 +96,11 @@ test('coaching: paused at the start, one step at a time, and only real moves rev
   runtime.step();
   const first = await until(() => runtime.snapshot().proposal, 'the first proposal');
   assert.match(first.raw, /burn face/);
-  assert.match(first.prompt, /^Brad, your coach, said this game:\n- Lands before spells when you can\.\n\nYour goals and plans: none yet\.\n\nDecision:/);
+  assert.match(first.prompt, /^=== COACHING ===\nCoaching conversation this game:\n- Brad: Lands before spells when you can\.\n\n=== GOALS & PLANS ===\nYour goals and plans: none yet\.\n\n=== DECISION ===/);
   assert.throws(() => runtime.decide({ action: 'override', reply: { choice: 'p99' } }), /not one of the legal choices/);
   runtime.decide({ action: 'reconsider', note: 'is face the right target?' });
   const second = await until(() => runtime.snapshot().proposal?.raw?.includes('the elf') && runtime.snapshot().proposal, 'the reconsidered proposal');
+  assert.match(seen[1].at(-1).content, /Coaching conversation this game:/);
   assert.match(seen[1].at(-1).content, /Brad, your coach, asks you to reconsider: is face the right target\?/);
   assert.equal(second.attempts[0].result, 'reconsider');
   runtime.decide({ action: 'approve' });
@@ -159,11 +160,11 @@ test('chat at the table: refused in benchmark, recorded with its turn, and heard
   await until(() => runtime.snapshot().pending, 'the first decision');
   await assert.rejects(runtime.chat('   '), /Say something first/);
   await runtime.chat('Play your land before you cast anything.');
-  assert.match(talked[0].table, /^T3 Precombat Main \(Steve\)\n/, 'Steve hears the table as the engine sees it');
+  assert.match(talked[0].table, /^=== DECISION ===\nDecision: Play spells and abilities\nWhen: T3 Precombat Main \(Steve\)\nLife: Steve \(you\) 20 \| Mage 20/, 'Steve hears the full decision, life totals, and recent turns');
   assert.deepEqual(runtime.snapshot().chat.map((c) => [c.who, c.turn]), [['brad', 3], ['steve', 3]]);
   runtime.resume();
   await runtime.current().done;
-  assert.match(seen[0].at(-1).content, /^Brad, your coach, said this game:\n- Play your land before you cast anything\./);
+  assert.match(seen[0].at(-1).content, /^=== COACHING ===\nCoaching conversation this game:\n- Brad: Play your land before you cast anything\.\n- You: Okay, land first\./);
   const lines = fs.readFileSync(path.join(dir, runtime.current().id, 'coach.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
   assert.deepEqual(lines.map((l) => [l.who, l.text, l.turn, l.decision_n]),
     [['brad', 'Play your land before you cast anything.', 3, 0], ['steve', 'Okay, land first.', 3, 0]]);
@@ -247,9 +248,55 @@ test('a reconsider note reaches his later decisions, and his reason follows a sp
   runtime.decide({ action: 'approve' });
   await until(() => runtime.snapshot().proposal?.n === 2, 'the mode to review');
   const modePrompt = seen.at(-1)[1].content;
-  assert.match(modePrompt, /- \(asking you to reconsider\) why not cast it for damage\?/);
+  assert.match(modePrompt, /- Brad \(asking you to reconsider\): why not cast it for damage\?/);
   assert.match(modePrompt, /You're in the middle of casting your Boros Charm; your reason when you chose it: "Direct damage wins the race"\. This decision is part of it\./);
   runtime.decide({ action: 'approve' });
   await runtime.current().done;
   assert.doesNotMatch(seen[0][1].content, /in the middle of casting/, 'nothing carried before he started');
+});
+
+test('the Memory rung recalls at planning and at each decision, shows only matches, and records what it recalled', async (t) => {
+  const asked = [];
+  const judged = [];
+  const memory = (id, fact, category, score) => ({ memory: { id, fact, category }, detail: { id, bucket: score ? 'topic' : 'linked', score, matchedWords: [] } });
+  const pool = [memory(7, 'Brad: cast Boros Charm for 4 damage when nothing can connect.', 'instruction', 9), memory(3, 'Steve likes Burst Lightning.', 'preference', 2), memory(5, 'A linked note with nothing in common.', 'experience', 0)];
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'magic-runtime-test-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const seen = [];
+  const replies = ['{"choice": "p8", "why": "land"}'];
+  const runtime = createMagicRuntime({
+    dir, bridgeFactory: () => fakeBridge([decision(1), { game_over: true }]), resolveModel: async () => 'fake-model',
+    callModel: async ({ messages }) => {
+      seen.push(messages);
+      if (messages[0].content.startsWith(planningSystemPrompt())) return { content: '{"ops": []}', usage: {} };
+      if (messages[0].content.startsWith('You read a Magic player')) {
+        judged.push(messages[1].content);
+        return { content: '{"pairs": [{"i": 1, "reasoning": "no Boros Charm here", "followed": "not_relevant"}, {"i": 2, "reasoning": "he played the land", "followed": "no"}]}', usage: {} };
+      }
+      return { content: replies.shift(), usage: {} };
+    },
+    lessonsFile: path.join(dir, 'lessons.jsonl'),
+    recall: async (text) => { asked.push(text); return { candidates: 3, strategy: 'keywords', memories: pool.map((x) => x.memory), details: pool.map((x) => x.detail), skipped: [], displaced: [] }; },
+  });
+  await runtime.start({ mode: 'memory' });
+  await runtime.current().done;
+  assert.equal(asked.length, 2, 'one recall for the planning call, one for the decision');
+  assert.match(asked[0], /Burst Lightning\. Mountain/);
+  assert.match(asked[1], /^Play spells and abilities\. Burst Lightning\. Mountain$/);
+  const [planCall, decisionCall] = seen;
+  assert.match(planCall[0].content, /What you remember:/);
+  assert.match(planCall[1].content, /^Things you remember from past games:\n- Brad taught you: Brad: cast Boros Charm for 4 damage when nothing can connect\.\n- You thought after a game: Steve likes Burst Lightning\.\n\nTurn 1/);
+  assert.doesNotMatch(decisionCall[1].content, /linked note/, 'a zero-score linked memory is never shown');
+  const g = runtime.history(runtime.snapshot().game.id);
+  assert.equal(g.recalls.length, 2);
+  assert.deepEqual(g.recalls[1].shown, [7, 3]);
+  assert.deepEqual(g.decisions[0].recall.shown, [7, 3]);
+  const result = JSON.parse(fs.readFileSync(path.join(dir, runtime.snapshot().game.id, 'result.json'), 'utf8'));
+  assert.deepEqual(result.totals.memory, { recalls: 2, shown: 4, distinct: 2, recalled: { 7: 2, 3: 2 } });
+  // Later play: after the game, each lesson shown at a decision is judged against his move, beside the result.
+  assert.equal(judged.length, 1, 'one judging call for the game');
+  assert.match(judged[0], /1\. Lesson: Brad: cast Boros Charm[\s\S]*His move: Mountain \(play land\) -> "p8" \(his reason: "land"\)/);
+  const ledger = fs.readFileSync(path.join(dir, 'lessons.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.deepEqual(ledger.map((r) => [r.type, r.memory_id, r.followed, r.result]), [['applied', 7, 'not_relevant', 'won'], ['applied', 3, 'no', 'won']]);
+  assert.deepEqual(runtime.snapshot().lessons, { pairs: 2, followed: 0 });
 });

@@ -33,7 +33,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createTableWarden } from './table-boundary.mjs';
 import {
-  MODES, PLANNING_MODES, systemPrompt, planningSystemPrompt, renderBoard, renderDecision, parseReply, validateReply,
+  MODES, PLANNING_MODES, MEMORY_MODES, KNOWLEDGE_MODES, RECALL_SHOWN, renderRecall, systemPrompt, planningSystemPrompt, renderBoard, renderDecision, parseReply, validateReply,
   fallbackMove, onlyPass, passIsLegal, isPriority,
 } from './decide.mjs';
 
@@ -47,6 +47,23 @@ export function castingLine(casting) {
   const verb = casting.action === 'activate' ? 'activating' : 'casting';
   const whose = casting.by === 'brad' ? 'Brad chose it for you' : 'your reason when you chose it';
   return `You're in the middle of ${verb} your ${casting.name}; ${whose}: "${casting.why || 'none given'}". This decision is part of it.`;
+}
+
+const names = (cards) => (cards || []).map((c) => c.name).filter(Boolean);
+
+/** What the turn's recall searches with: the cards in play and in his hand, and his active goals and plans. */
+export function planningQuery(p, ledger) {
+  const me = (p.board || []).find((pl) => pl.is_you) || {};
+  const them = (p.board || []).filter((pl) => !pl.is_you);
+  const aims = (ledger?.entries || []).filter((e) => e.status === 'active').map((e) => e.versions.at(-1)?.text).filter(Boolean);
+  return [...names(me.hand), ...names(me.battlefield), ...them.flatMap((pl) => names(pl.battlefield)), ...aims].join('. ');
+}
+
+/** What a decision's recall searches with: the question, the stack, and the choices on offer. */
+export function decisionQuery(p) {
+  const stack = (p.stack || []).map((s) => s.name).filter(Boolean);
+  const choices = (p.choices || []).map((c) => c.description || c.name).filter(Boolean);
+  return [p.message, ...stack, ...choices].filter(Boolean).join('. ');
 }
 
 function startedCasting(p, move, why, by) {
@@ -91,20 +108,25 @@ export function createEvidence(bridge, record) {
   let logText = '';
   let recent = '';
   let turnText = '';
+  let rolling = '';
   return {
     get events() { return events; },
     get logText() { return logText; },
     /** XMage's history since the last call, for the planning call: the newest 1500 characters. */
     takeRecent() { const out = recent.slice(-1500); recent = ''; return out; },
+    /** Rolling recap of the last few turns/events for decisions and table talk (non-destructive). */
+    peekRecent(maxChars = 700) { return rolling.trim().slice(-maxChars); },
     /** XMage's history since the last game turn ended, for the game mind's appraisal of that turn. */
     takeTurn() { const out = turnText.slice(-3000); turnText = ''; return out; },
     async pull(atDecision) {
       try {
         const h = await bridge.call('get_game_history', historyCursor != null ? { cursor: historyCursor } : {});
         if (h?.history && String(h.history).trim()) {
+          const chunk = `${String(h.history).trim()}\n`;
           record.events([{ at_decision: atDecision, event_count: h.event_count ?? null, history: h.history }]);
-          recent += `${String(h.history).trim()}\n`;
-          turnText += `${String(h.history).trim()}\n`;
+          recent += chunk;
+          turnText += chunk;
+          rolling = (rolling + chunk).slice(-1400);
           events += h.event_count ?? 1;
         }
         if (h?.cursor != null) historyCursor = h.cursor;
@@ -144,8 +166,9 @@ function planRetryText(error, rejected) {
   return `${lines.join('\n')}\nSend your whole answer again, fixed, as one JSON object: {"ops": [...]}.`;
 }
 
-function reconsiderText(note) {
-  return `Brad, your coach, asks you to reconsider${note ? `: ${note}` : '.'}\nLook at the decision again and reply with one JSON object.`;
+function reconsiderText(note, coachNotes = '') {
+  const head = coachNotes ? `${coachNotes}\n\n` : '';
+  return `${head}Brad, your coach, asks you to reconsider${note ? `: ${note}` : '.'}\nLook at the decision again and reply with one JSON object.`;
 }
 
 function retryText(error) {
@@ -162,13 +185,56 @@ function retryText(error) {
 export async function playGame({
   bridge, callModel, record, mode = 'planning', temperature = 0.2, maxTokens = 300,
   log = () => {}, clock = () => performance.now(), startRetries = 150, startRetryMs = 2000, planMaxTokens = 600,
-  control = null,
+  control = null, recall = null, recallKnowledge = null,
 }) {
+  // recall (the Memory rung; the server's memory search): async (text) -> searchMemories' result, or null.
   // control (the server's runtime; absent in plain runs): onEvent(type, data), beforeDecision, coachNotes, review, shouldStop.
   // Every hook is optional, and with none the loop is exactly the benchmark loop.
   const emit = (type, data) => { try { control?.onEvent?.(type, data); } catch { /* a viewer never stops a game */ } };
   const system = systemPrompt(mode);
   const planningOn = PLANNING_MODES.has(mode);
+  const memoryOn = MEMORY_MODES.has(mode) && typeof recall === 'function';
+  const knowledgeOn = KNOWLEDGE_MODES.has(mode) && typeof recallKnowledge === 'function';
+  if (MEMORY_MODES.has(mode) && !memoryOn && !knowledgeOn) throw new Error(`the ${mode} rung needs the memory search (play it through the server)`);
+  const recalledIds = new Map();   // memory id -> times shown this game
+
+  async function rememberKnowledge(row, p) {
+    if (!knowledgeOn) return '';
+    try {
+      const found = await recallKnowledge({ p, ledger, row });
+      if (!found?.nodes?.length) return '';
+      row.knowledge_recall = {
+        query: found.query,
+        nodes: found.nodes.map((n) => ({ id: n.id, revision: n.revision, title: n.title, standing: n.standing })),
+      };
+      emit('knowledge_recall', { n: row.n, kind: row.at_decision ? 'planning' : 'decision', turn: row.turn, query: found.query, nodes: found.nodes });
+      return found.rendered || '';
+    } catch (e) {
+      row.knowledge_recall = { error: e.message };
+      return '';
+    }
+  }
+
+  /** One recall for a prompt: the memories shown, and the whole search recorded on the row (for the mind screen). */
+  async function remember(row, text, shown) {
+    if (!memoryOn || !text.trim()) return '';
+    const t0 = clock();
+    let found = null;
+    try { found = await recall(text); } catch (e) { row.recall = { query: text, error: e.message }; return ''; }
+    // Only what the search matched: a memory joined by a link to one picked (chat's second hop) can share nothing
+    // with this moment, and a prompt line is worth more here than in chat.
+    const matched = new Set((found?.details || []).filter((d) => d.bucket === 'topic' && d.score > 0).map((d) => d.id));
+    const memories = (found?.memories || []).filter((m) => matched.has(m.id)).slice(0, shown);
+    for (const m of memories) recalledIds.set(m.id, (recalledIds.get(m.id) || 0) + 1);
+    row.recall = {
+      query: text, ms: Math.round(clock() - t0), candidates: found?.candidates ?? 0, strategy: found?.strategy ?? null,
+      shown: memories.map((m) => m.id), selected: found?.details || [], skipped: found?.skipped || [], displaced: found?.displaced || [],
+    };
+    totals.memory.recalls += 1;
+    totals.memory.shown += memories.length;
+    emit('recall', { n: row.n, kind: row.at_decision ? 'planning' : 'decision', turn: row.turn, ...row.recall, memories: memories.map((m) => ({ id: m.id, fact: m.fact, category: m.category })) });
+    return renderRecall(memories);
+  }
   let fulfillStartedAt = null;
   const timedBridge = { call: (name, args) => { fulfillStartedAt = clock(); return bridge.call(name, args); } };
   const warden = createTableWarden({ bridge: timedBridge });
@@ -182,15 +248,22 @@ export async function playGame({
   // The Planning rung's ledger (every built rung has one).
   let ledger = planningOn ? createLedger() : null;
   let lastPlannedTurn = 0;
+  if (MEMORY_MODES.has(mode)) totals.memory = { recalls: 0, shown: 0, distinct: 0 };
   if (planningOn) totals.planning = { calls: 0, model_calls: 0, prompt_tokens: 0, completion_tokens: 0, think_ms_total: 0, outcomes: {} };
 
   /** One planning call: his ledger ops for the turn that's starting. A failed call leaves the ledger as it was. */
   async function plan(p, turn) {
     const planning = totals.planning.calls + 1;
     const t0 = clock();
-    const prompt = renderPlanning({ ledger, boardText: renderBoard(p.board), recent: evidence.takeRecent(), turn });
-    const messages = [{ role: 'system', content: planningSystemPrompt() }, { role: 'user', content: prompt }];
+    let prompt = renderPlanning({ ledger, boardText: renderBoard(p.board), recent: evidence.takeRecent(), turn });
     const row = { n: planning, turn, at_decision: totals.decisions + 1, prompt, open_flags_before: openFlags(ledger).map((f) => f.id), attempts: [], calls: [] };
+    const remembered = await remember(row, planningQuery(p, ledger), knowledgeOn ? 2 : RECALL_SHOWN.planning);
+    if (remembered) row.prompt = prompt = `${remembered}\n\n${prompt}`;
+    const knowledgeText = await rememberKnowledge(row, p);
+    if (knowledgeText) row.prompt = prompt = `=== DOMAIN KNOWLEDGE ===\n${knowledgeText}\n\n${prompt}`;
+    const coachNotes = control?.coachNotes?.() || '';
+    if (coachNotes) row.prompt = prompt = `${coachNotes}\n\n${prompt}`;
+    const messages = [{ role: 'system', content: planningSystemPrompt(mode) }, { role: 'user', content: prompt }];
     let result = null;
     for (let attempt = 1; attempt <= 2 && !result; attempt++) {
       const a = { n: attempt };
@@ -284,12 +357,12 @@ export async function playGame({
       if (lastTurnSeen) emit('turn_end', { turn: lastTurnSeen, history: evidence.takeTurn() });
       lastTurnSeen = turnSeen;
     }
-    emit('pending', { p, ledger });
+    emit('pending', { p, ledger, recent: evidence.peekRecent() });
 
     if (planningOn) {
       const turnNow = turnOf(p.context);
       if (p.board) raiseFlags(ledger, p.board, { turn: turnNow, decision: totals.decisions + 1 });
-      if (turnNow && turnNow > lastPlannedTurn && isMyTurn(p)) {
+      if (turnNow && turnNow > lastPlannedTurn) {
         lastPlannedTurn = turnNow;
         await plan(p, turnNow);
       }
@@ -321,22 +394,26 @@ export async function playGame({
       totals.asked += 1;
       // Coaching only: the runtime may hold here (pause, step) before Steve is asked.
       if (control?.beforeDecision) await control.beforeDecision({ p, n: row.n, turn: row.turn });
-      let prompt = renderDecision(p);
+      let prompt = renderDecision(p, { recent: evidence.peekRecent() });
       if (casting) {
         row.casting = casting;
-        prompt = `${castingLine(casting)}\n\n${prompt}`;
+        prompt = `=== IN PROGRESS ===\n${castingLine(casting)}\n\n${prompt}`;
       }
+      const remembered = await remember(row, decisionQuery(p), knowledgeOn ? 1 : RECALL_SHOWN.decision);
+      if (remembered) prompt = `=== RECALLED LESSONS ===\n${remembered}\n\n${prompt}`;
+      const knowledgeText = await rememberKnowledge(row, p);
+      if (knowledgeText) prompt = `=== DOMAIN KNOWLEDGE ===\n${knowledgeText}\n\n${prompt}`;
       if (planningOn) {
         // Only the active ledger goes in; its full history stays in plans.jsonl.
         const ledgerText = renderLedger(ledger);
         row.ledger_tokens = ledgerTokens(ledgerText);
-        prompt = `${ledgerText}\n\n${prompt}`;
+        prompt = `=== GOALS & PLANS ===\n${ledgerText}\n\n${prompt}`;
       }
       // Coaching only: Brad's recent coaching this game, recorded on the row.
       const coachNotes = control?.coachNotes?.() || '';
       if (coachNotes) {
         row.coach_notes = coachNotes;
-        prompt = `${coachNotes}\n\n${prompt}`;
+        prompt = `=== COACHING ===\n${coachNotes}\n\n${prompt}`;
       }
       row.prompt = prompt;
       const messages = [{ role: 'system', content: system }, { role: 'user', content: prompt }];
@@ -426,7 +503,8 @@ export async function playGame({
         if (!moved && !brad && failed && failures === 1) {
           messages.push({ role: 'assistant', content: content || '(no reply)' }, { role: 'user', content: retryText(a.error) });
         } else if (a.result === 'reconsider') {
-          messages.push({ role: 'assistant', content }, { role: 'user', content: reconsiderText(note) });
+          const latestCoach = control?.coachNotes?.() || '';
+          messages.push({ role: 'assistant', content }, { role: 'user', content: reconsiderText(note, latestCoach) });
         }
       }
       // Coaching only: after two failures Brad may pick the move instead of the runtime.
@@ -494,6 +572,10 @@ export async function playGame({
   }
 
   const winner = decideWinner({ endReason, last: p, lastBoard, logText: evidence.logText });
+  if (totals.memory) {
+    totals.memory.distinct = recalledIds.size;
+    totals.memory.recalled = Object.fromEntries(recalledIds);
+  }
   return { endReason, last: p, totals, winner, events: evidence.events, ledger };
 }
 

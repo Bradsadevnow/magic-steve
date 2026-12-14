@@ -42,7 +42,9 @@ export function historyByTurn(events) {
 
 /** What Steve's accepted move was, in card names rather than ids. */
 export function describeMove(row) {
-  const ok = [...(row.attempts || [])].reverse().find(attempt => attempt.result === 'ok');
+  // When Brad played the move himself, his move is the one that went in.
+  const ok = row.brad_move?.args && !row.brad_move.error ? { move: row.brad_move }
+    : [...(row.attempts || [])].reverse().find(attempt => attempt.result === 'ok');
   const args = ok?.move?.args || {};
   const name = id => row.choices?.find(choice => choice.id === id)?.name || id;
   const names = list => String(list).split(',').map(id => name(id.trim())).join(', ');

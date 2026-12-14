@@ -337,7 +337,9 @@ async function runAttempt({ trace, started, activity, sessionId, speaker, userTe
   signal?.throwIfAborted();
   recordBehaviorEvent(trace, 'appraisal', appraisal);
   onProgress?.({ type: 'appraised', reaction: appraisal.reaction ?? null, intensity: appraisal.intensity ?? null });
-  const recalled = searchMemories(queryText, appraisal, vector, affectBefore);
+  const recalled = activity?.id === 'magic_table_talk'
+    ? { memories: [], details: [], skipped: [], displaced: [], candidates: 0, strategy: 'skipped_table_talk', mood: null }
+    : searchMemories(queryText, appraisal, vector, affectBefore);
   recordBehaviorEvent(trace, 'recall', { candidates: recalled.candidates, strategy: recalled.strategy, mood: recalled.mood,
     ...(recalled.delta ? { delta: recalled.delta } : {}),
     primaryReaction: appraisal.reaction, secondaryReaction: appraisal.secondaryReaction, keywords: appraisal.keywords || [],
