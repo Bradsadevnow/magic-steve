@@ -29,7 +29,7 @@
             </span>
           </button>
           <button type="button" class="view-btn" data-view="knowledge" aria-pressed="false" aria-controls="knowledge-panel"><span class="nav-icon table-nav-icon" aria-hidden="true">📚</span><span>Knowledge</span></button>
-          <button type="button" class="view-btn" data-view="nerdstats" aria-pressed="false" aria-controls="nerdstats-panel"><span class="nav-icon sticker-glyph" data-sticker="stats" aria-hidden="true"></span><span>NerdStats</span></button>
+          <button type="button" class="view-btn" data-view="nerdstats" aria-pressed="false" aria-controls="nerdstats-panel"><span class="nav-icon sticker-glyph" data-sticker="stats" aria-hidden="true"></span><span>Stats</span></button>
           <button type="button" class="view-btn" data-view="settings" aria-pressed="false"><span class="nav-icon sticker-glyph" data-sticker="settings" aria-hidden="true"></span><span>Settings</span></button>
         </nav>
         <span class="connection" role="status"><span id="conn-dot" class="dot"></span><span id="conn-text">Connecting…</span></span>
@@ -444,13 +444,38 @@
 
       <section id="nerdstats-panel" class="settings nerdstats-panel" aria-labelledby="nerdstats-title" hidden>
         <header class="behavior-heading">
-          <h1 id="nerdstats-title">NerdStats™</h1>
+          <h1 id="nerdstats-title">Stats ✦</h1>
           <div class="row">
             <button id="behavior-refresh" data-sticker="stats" class="btn quiet sm" type="button">Refresh</button>
           </div>
         </header>
 
-        <details class="card nerdstats-section" open>
+        <section id="magic-stats" class="magic-stats" aria-label="Steve's record">
+          <div id="stats-hero" class="stats-hero"></div>
+          <div class="stats-grid">
+            <section class="card stats-card stats-decks" aria-labelledby="stats-decks-title">
+              <h2 id="stats-decks-title">🃏 By deck</h2>
+              <ol id="stats-decks" class="stats-deck-list"></ol>
+            </section>
+            <section class="card stats-card stats-scores" aria-labelledby="stats-scores-title">
+              <h2 id="stats-scores-title">⭐ Your scores, game by game</h2>
+              <div id="stats-score-chart" class="stats-score-chart"></div>
+              <div id="stats-score-note" class="subtext"></div>
+            </section>
+            <section class="card stats-card stats-splits" aria-labelledby="stats-splits-title">
+              <h2 id="stats-splits-title">🪜 By rung, run and colour</h2>
+              <div id="stats-splits" class="stats-splits-body"></div>
+            </section>
+            <section class="card stats-card stats-recent" aria-labelledby="stats-recent-title">
+              <h2 id="stats-recent-title">🕘 Recent games</h2>
+              <ol id="stats-recent" class="stats-recent-list"></ol>
+            </section>
+          </div>
+          <p id="stats-status" class="subtext" role="status"></p>
+        </section>
+
+        <h2 class="stats-hood">🔧 Under the hood</h2>
+        <details class="card nerdstats-section">
           <summary>Governance <span class="subtext">Tool permissions and receipts</span></summary>
           <div class="nerdstats-section-body">
             <details id="tools-attestation" class="tools-attestation">
@@ -476,7 +501,7 @@
           </div>
         </details>
 
-        <details class="card nerdstats-section ns-turns-section" open>
+        <details class="card nerdstats-section ns-turns-section">
           <summary>✦ Turn by turn <span class="subtext">Inspect Steve’s recent turns</span></summary>
           <div id="behavior-panel" class="behavior-panel nerdstats-section-body">
             <p id="behavior-status" role="status" class="subtext"></p>

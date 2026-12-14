@@ -20,6 +20,7 @@ import { ToolsPanel } from '../public/js/tools-panel.js';
 import { MagicTable } from '../public/js/magic-table.js';
 import { KnowledgeControls } from '../public/js/knowledge-controls.js';
 import { SteveDock } from '../public/js/steve-dock.js';
+import { MagicStats } from '../public/js/magic-stats.js';
 
 // Exercise the real cockpit handlers without opening a browser or sending a
 // test conversation to the user's real memory. This does not test layout.
@@ -496,7 +497,7 @@ test('cockpit streams previews and thinking, keeps controls consistent, and hand
   }
   const ctx = vm.createContext({
     readSseEvents, SteveSidebar, BehaviorControls, TurnDrawer, Bedtime, MemoryGraph, memoryLabel,
-    MemoryConversations, appendMemoryEvidence, ConsolidationPanel, SnapshotsPanel, IdentityPanel, ToolsPanel, RickrollPlayer, toolCard, MagicTable, KnowledgeControls, SteveDock, URLSearchParams, console, setTimeout, clearTimeout, setInterval, clearInterval, WebSocket: Socket,
+    MemoryConversations, appendMemoryEvidence, ConsolidationPanel, SnapshotsPanel, IdentityPanel, ToolsPanel, RickrollPlayer, toolCard, MagicTable, KnowledgeControls, SteveDock, MagicStats, URLSearchParams, console, setTimeout, clearTimeout, setInterval, clearInterval, WebSocket: Socket,
     // Glitter is drawn on a canvas the test page doesn't have; the cockpit only needs its calls to exist.
     initSparkle() {}, setSparkleLevel() {}, sparkleLevel: () => 'off', burstFrom() {}, fireworks() {}, sendToSky() {},
     sparklePage: page => pageSweeps.push(page.dataset.view),

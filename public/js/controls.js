@@ -12,6 +12,7 @@ import { ToolsPanel } from './tools-panel.js';
 import { RickrollPlayer, toolCard } from './tool-cards.js';
 import { MagicTable } from './magic-table.js';
 import { SteveDock } from './steve-dock.js';
+import { MagicStats } from './magic-stats.js';
 import { KnowledgeControls } from './knowledge-controls.js';
 import { feelingLabel } from './feelings.js';
 import { applyMoodTint, chatMascot, newIds, PRESSURE_CAT_TITLES, pressureCatState } from './cockpit-charm.js';
@@ -174,6 +175,7 @@ const nerdstatsPanel = document.getElementById('nerdstats-panel');
 const tablePanel = document.getElementById('table-panel');
 // Steve's column beside every tab: Chat, Table talk and Talk it through (steve-dock.js).
 const steveDock = new SteveDock(document);
+const magicStats = new MagicStats(document);
 const magicTable = new MagicTable(document, {
   onLive: running => steveDock.live(running),
   onTalk: open => steveDock.talk(open),
@@ -321,6 +323,7 @@ function showView(requestedView) {
   if (knowledgePanel) knowledgePanel.hidden = view !== 'knowledge';
   if (view === 'knowledge') void knowledgeControls.refresh?.();
   behavior.setVisible(view === 'nerdstats');
+  if (view === 'nerdstats') void magicStats.load();
   tools.setVisible(true);
   settingsPanel.hidden = view !== 'settings';
   applyMemorySubview();

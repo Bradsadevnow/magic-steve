@@ -40,6 +40,7 @@ import { summarize } from './magic/summarize.mjs';
 import { createMagicRuntime } from './magic/runtime.mjs';
 import { lessonFor, lessonsFile, readLessons } from './magic/lessons.mjs';
 import { appendScore, latestScoresForGame, readScores, summarizeScores } from './magic/scores.mjs';
+import { magicStats } from './magic/stats.mjs';
 import { decisionRefsForMemory } from './magic/evidence.mjs';
 import { groundingStatus, listLessons, startGrounding } from './magic/lesson-checks.mjs';
 import { closeReview, decisionUnderReview, reviewTalk, reviewTranscript } from './magic/review.mjs';
@@ -665,6 +666,18 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true, ...info });
     } catch (error) {
       return sendJson(res, 400, { ok: false, error: error.message });
+    }
+  }
+  // Steve's record for the Stats tab, counted fresh from the filed games and scores (read-only).
+  if (pathname === '/api/magic/stats') {
+    if (!isLocalRequest(req) || (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`)) {
+      return sendJson(res, 403, { ok: false, error: 'The table is local only.' });
+    }
+    if (req.method !== 'GET') return sendJson(res, 405, { ok: false, error: 'Method unavailable.' });
+    try {
+      return sendJson(res, 200, { ok: true, ...magicStats() });
+    } catch (error) {
+      return sendJson(res, 500, { ok: false, error: error.message });
     }
   }
   if (pathname === '/api/magic/scores') {

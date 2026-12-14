@@ -32,7 +32,7 @@ After a filed game, Steve talks through how it went in a real chat turn: he reac
 | --- | --- |
 | **Steve's dock** (right side, every tab) | Chat with Steve, Table talk during a game, and his **Mood Prism**: a holographic triangle of posture ⚔️, momentum 🌊 and confidence ⭐. Click it for his **Game Mind** river over time. |
 | **Memory** | His memory sky, filed games waiting for review, identity notes, Bedtime, and snapshots. |
-| **NerdStats** | Every turn's story: what he read, recalled and felt, and how the gate checked his reply. |
+| **Stats** | His record by deck, rung, run and colour, first-try and recovery rates, and your scores over time; every turn's story is folded underneath. |
 | **Settings** | Model, sparkle level, and chat and memory preferences. |
 
 ## Project details
