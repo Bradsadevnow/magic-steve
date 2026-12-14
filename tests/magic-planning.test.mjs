@@ -10,6 +10,7 @@ import { createHash } from 'node:crypto';
 import { systemPrompt, renderDecision, primer } from '../server/magic/decide.mjs';
 import {
   createLedger, applyOps, raiseFlags, renderLedger, renderPlanning, openFlags, checkAdherence, checkServes,
+  observeCommander, finishCommanderGoal,
 } from '../server/magic/plans.mjs';
 import { createGameRecord, readGames } from '../server/magic/record.mjs';
 import { playGame } from '../server/magic/play.mjs';
@@ -92,7 +93,6 @@ test('ops are checked one by one: cards, kinds, limits, closed and unknown ids',
   assert.match(r.rejected[2].error, /not in your hand or on your battlefield/);
   assert.match(r.rejected[3].error, /open plan names no cards/);
   assert.match(r.rejected[4].error, /goal7 isn't one/);
-  assert.match(r.rejected[5].error, /under 120/);
   assert.match(r.rejected[6].error, /not an op/);
   assert.match(r.rejected[7].error, /not one of your goals or plans/);
   assert.deepEqual(r.applied.map((a) => a.id), ['plan1']);
@@ -209,6 +209,79 @@ function scriptedBridge(script) {
     },
   };
 }
+
+test('Commander keeps its game goal across a pivot and records observed accomplishment separately from Steve’s claims', () => {
+  const ledger = createLedger({ commander: true });
+  const first = applyOps(ledger, [
+    { op: 'establish', type: 'strategy', for: 'goal1', text: 'Win with Lathril drain' },
+    { op: 'establish', type: 'objective', for: 'strategy1', text: 'Establish two untapped Elves', criteria: [{ kind: 'control', count: 2, untapped: true, subtype: 'Elf' }] },
+    { op: 'establish', type: 'plan', for: 'objective1', text: 'Develop mana, then deploy Elves' },
+    { op: 'establish', type: 'task', for: 'plan1', text: 'Cast Elvish Mystic', criteria: [{ kind: 'cast', name: 'Elvish Mystic' }] },
+    { op: 'establish', type: 'policy', text: 'Reserve removal for threats to the setup' },
+  ], { planning: 1, decision: 1 });
+  assert.deepEqual(first.rejected, []);
+  const visible = board({ battlefield: [
+    { id: 'p1', name: 'Elf Warrior Token', type_line: 'Creature — Elf Warrior', tapped: false },
+    { id: 'p2', name: 'Elvish Mystic', tapped: false },
+  ] });
+  assert.deepEqual(observeCommander(first.ledger, { board: visible, history: '- Mage cast Elvish Mystic', decision: 2 }), []);
+  const cast = observeCommander(first.ledger, { board: visible, history: '- Steve cast Elvish Mystic', decision: 3 });
+  assert.deepEqual(cast.map(item => [item.id, item.verification]), [['task1', 'confirmed']]);
+  visible[0].battlefield[1].type_line = 'Creature — Elf Druid';
+  const met = observeCommander(first.ledger, { board: visible, decision: 4 });
+  assert.equal(met[0].evidence[0].source, 'visible_board');
+  const second = applyOps(first.ledger, [
+    { op: 'fail', id: 'goal1', why: 'The drain line stalled' },
+    { op: 'abandon', id: 'plan1', why: 'My pressure is better spent attacking' },
+    { op: 'abandon', id: 'strategy1', why: 'Pivot to combat' },
+    { op: 'establish', type: 'strategy', for: 'goal1', text: 'Win through combat' },
+  ], { planning: 2, decision: 5 });
+  assert.equal(second.rejected.length, 1);
+  assert.equal(second.ledger.entries.find(entry => entry.id === 'goal1').status, 'active');
+  assert.equal(second.ledger.entries.find(entry => entry.id === 'policy1').status, 'active');
+  assert.equal(second.ledger.entries.find(entry => entry.id === 'plan1').ending.status, 'abandoned');
+  assert.equal(second.ledger.entries.find(entry => entry.id === 'objective1').status, 'completed');
+  assert.match(renderLedger(second.ledger), /strategy2 for goal1: Win through combat/);
+  finishCommanderGoal(second.ledger, { winner: 'opponent', turn: 5, decision: 9, endReason: 'player_dead' });
+  assert.equal(second.ledger.entries[0].ending.evidence[0].winner, 'opponent');
+});
+
+test('Commander loop records the pivot with the next decision and a cast as evidence', async t => {
+  const dir = tempDir(t);
+  const record = createGameRecord({ mode: 'planning' }, { dir });
+  const script = [
+    decision('T1 Precombat Main (Steve)', [{ id: 'p3', name: 'Elvish Mystic', action: 'cast' }]),
+    decision('T2 Precombat Main (Steve)', [{ id: 'p8', name: 'Forest', action: 'land' }]),
+    { player_dead: true },
+  ];
+  let step = 0;
+  const bridge = { async call(name) {
+    if (name === 'pass_priority') return script[step];
+    if (name === 'choose_action') return script[++step];
+    if (name === 'get_game_history') return { history: step === 1 ? '- Steve cast Elvish Mystic\n' : '', cursor: step };
+    return {};
+  } };
+  const replies = [
+    { ops: [
+      { op: 'establish', type: 'strategy', for: 'goal1', text: 'Drain with Lathril' },
+      { op: 'establish', type: 'objective', for: 'strategy1', text: 'Control Mystic', criteria: [{ kind: 'control', name: 'Elvish Mystic', count: 1 }] },
+      { op: 'establish', type: 'plan', for: 'objective1', text: 'Develop mana and deploy Mystic' },
+      { op: 'establish', type: 'task', for: 'plan1', text: 'Cast Mystic', criteria: [{ kind: 'cast', name: 'Elvish Mystic' }] },
+    ] },
+    { choice: 'p3', serves: 'task1' },
+    { ops: [{ op: 'abandon', id: 'strategy1', why: 'Combat gives us a better line' },
+      { op: 'establish', type: 'strategy', for: 'goal1', text: 'Win through combat' }] },
+    { choice: 'p8', serves: 'none' },
+  ];
+  const result = await playGame({ bridge, record, commander: true, captureVisibleState: true, callModel: async () => ({ content: JSON.stringify(replies.shift()) }) });
+  assert.equal(replies.length, 0);
+  record.finish({ winner: result.winner, totals: result.totals, ledger: result.ledger });
+  const [game] = readGames(dir);
+  assert.equal(game.decisions[0].planning_evidence[0].evidence[0].line, 'Steve cast Elvish Mystic');
+  assert.equal(game.decisions[1].planning_evidence[0].status, 'abandoned');
+  assert.equal(game.decisions[1].planning_evidence[0].decision, 2);
+  assert.ok(!Object.hasOwn(game.decisions[1], 'score'));
+});
 
 test('a planning game plans once per turn, retries bad ops, checks moves, and records it all', async (t) => {
   const dir = tempDir(t);

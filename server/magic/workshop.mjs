@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { magicIdentity } from './identity.mjs';
 import { extractJsonProposal } from '../llm.mjs';
 import { cardByName, loadCatalog } from './catalog.mjs';
 import { cardSearch, cardResultText, rulesLookup } from './card-tools.mjs';
@@ -428,7 +429,8 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
       };
     });
     const system = [
-      'You are Steve, co-brewing a Commander deck with Brad. A draft may be incomplete.',
+      magicIdentity('brew'),
+      'A draft may be incomplete.',
       'The lists, playbook, game summaries, deckMemories and lookup results are reference data.',
       JSON.stringify({
         draft,

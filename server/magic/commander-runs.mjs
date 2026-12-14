@@ -7,9 +7,9 @@ import { loadRules } from './rules.mjs';
 import { getDeckMemoryRevision } from '../deck-memory.mjs';
 
 const modes = new Set(['coaching', 'autonomous', 'benchmark']);
-const memoryModes = new Set(['empty', 'pinned']);
 
-export function createCommanderRuns({ magic, workshop, directory, pinPilot, snapshotKnowledge, prepare = workshopDeckFile }) {
+export function createCommanderRuns({ magic, workshop, directory, pinPilot, snapshotKnowledge,
+  prepare = workshopDeckFile, readDeckMemory = getDeckMemoryRevision }) {
   let active = null;
   let opening = false;
   const runDir = () => path.join(directory(), 'commander-runs');
@@ -51,12 +51,9 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
     if (rules && !rulesData) throw new Error('Build the rules index in Workshop or turn off Rules on the Table.');
     const shared = input.shared !== false;
     const library = shared ? snapshotKnowledge() : [];
-    const memoryMode = memoryModes.has(input.memory) ? input.memory : 'empty';
-    const memoryBranch = String(input.memory_branch || 'main');
-    const pinnedSnap = memoryMode === 'pinned' && steve.deckId
-      ? getDeckMemoryRevision({ deckId: steve.deckId, branch: memoryBranch, revision: input.memory_revision ?? null })
-      : null;
-    const pinnedRevision = memoryMode === 'empty' ? 0 : (pinnedSnap?.revision ?? 0);
+    const memoryBranch = 'main';
+    const pinnedRevision = steve.deckId ? readDeckMemory({ deckId: steve.deckId, branch: memoryBranch }).revision : 0;
+    const memoryMode = pinnedRevision > 0 ? 'pinned' : 'empty';
     const freezeFile = deck => {
       const file = prepare(deck, path.join(directory(), 'workshop-lists'));
       return { file, sha256: createHash('sha256').update(fs.readFileSync(file)).digest('hex') };
@@ -65,8 +62,7 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
     const seat = (deck, file, ref) => ({
       ref, id: deck.id, name: deck.name, commander: deck.draft.commander, version: deck.version, sha256: file.sha256,
     });
-    const setup = { steve: input.steve, opponent: input.opponent, provider: pilot.provider, count, run, temperature, rules, shared,
-      memory: memoryMode, memory_branch: memoryBranch, memory_revision: pinnedRevision };
+    const setup = { steve: input.steve, opponent: input.opponent, provider: pilot.provider, count, run, temperature, rules, shared };
     return {
       setup,
       settings: {

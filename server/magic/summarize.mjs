@@ -99,9 +99,10 @@ function driftPlans(g) {
   const ledger = g.result.ledger;
   if (!ledger) return 0;
   const shown = new Set();
+  const tasks = new Map(ledger.entries.filter(entry => entry.type === 'task').map(entry => [entry.id, entry.parent]));
   for (const d of g.decisions) {
     for (const v of d.plan_check || []) if (v.verdict === 'consistent') shown.add(v.plan);
-    if (d.serves_valid && d.serves !== 'none') shown.add(d.serves);
+    if (d.serves_valid && d.serves !== 'none') shown.add(tasks.get(d.serves) ?? d.serves);
   }
   const calls = (id) => new Set(g.plans.filter((row) => row.ledger_after?.entries?.some((e) => e.id === id && (e.status === 'active' || e.closed_turn === row.turn))).map((row) => row.n)).size;
   return ledger.entries.filter((e) => e.type === 'plan' && calls(e.id) >= 2 && !shown.has(e.id)).length;
@@ -115,7 +116,9 @@ export function planStats(gs) {
   const entries = gs.flatMap((g) => g.result.ledger?.entries || []);
   const goals = entries.filter((e) => e.type === 'goal');
   const plans = entries.filter((e) => e.type === 'plan');
-  const status = (list) => Object.fromEntries(['active', 'achieved', 'abandoned', 'invalidated'].map((st) => [st, list.filter((e) => e.status === st).length]));
+  const commander = gs.some(g => g.result.ledger?.commander);
+  const states = commander ? ['active', 'completed', 'failed', 'abandoned', 'invalidated'] : ['active', 'achieved', 'abandoned', 'invalidated'];
+  const status = (list) => Object.fromEntries(states.map((st) => [st, list.filter((e) => e.status === st).length]));
   const lastTurn = (g) => g.result.totals?.turns ?? null;
   const lives = gs.flatMap((g) => (g.result.ledger?.entries || []).filter((e) => e.type === 'plan' && e.established_turn != null)
     .map((e) => (e.closed_turn ?? lastTurn(g) ?? e.established_turn) - e.established_turn));
@@ -138,7 +141,7 @@ export function planStats(gs) {
   for (const g of gs) {
     const gFlags = g.result.ledger?.flags || [];
     for (const e of (g.result.ledger?.entries || []).filter((x) => x.type === 'plan')) {
-      for (const o of (e.history || []).filter((h) => ['achieve', 'abandon', 'invalidate'].includes(h.op))) {
+      for (const o of (e.history || []).filter((h) => ['achieve', 'abandon', 'invalidate', 'completed', 'failed', 'abandoned', 'invalidated'].includes(h.op))) {
         if (o.by === 'cascade') { closures.cascade += 1; continue; }
         const side = gFlags.some((f) => f.plan === e.id && f.resolved_at != null && f.resolved_at === o.planning) ? 'after_flag' : 'self';
         closures[side][o.op] = (closures[side][o.op] || 0) + 1;

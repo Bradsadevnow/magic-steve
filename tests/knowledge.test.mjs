@@ -211,6 +211,8 @@ test('Phase 3-5: evidence admission, domain-aware recall, and sleep consolidatio
 
   const rec = recallKnowledge(q, { db });
   assert.equal(rec.nodes.length, 1);
+  assert.equal(rec.details[0].id, rec.nodes[0].id);
+  assert.ok(rec.details[0].matchedTopics.includes('threat_preservation'));
   assert.match(rec.rendered, /Threat preservation/);
   assert.match(rec.rendered, /Exceptions: Lethal damage/);
 

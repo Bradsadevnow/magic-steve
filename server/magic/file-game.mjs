@@ -68,7 +68,7 @@ export function describePlanning(rows) {
     for (const a of row.applied || []) {
       const what = a.op === 'establish' ? `set ${a.id}: ${a.text}${a.kind && a.kind !== 'open' ? ` (${a.kind} ${(a.cards || []).map(c => c.name).join(', ')})` : ''}`
         : a.op === 'revise' ? `revised ${a.id}: ${a.text}`
-        : `${{ keep: 'kept', achieve: 'achieved', abandon: 'abandoned', invalidate: 'gave up on' }[a.op] || a.op} ${a.id}`;
+        : `${{ keep: 'kept', achieve: 'achieved', complete: 'completed', fail: 'failed', abandon: 'abandoned', invalidate: a.ending ? 'invalidated' : 'gave up on' }[a.op] || a.op} ${a.id}`;
       lines.push(`- ${what}${a.why ? `, because ${a.why.replace(/\.$/u, '')}` : ''}`);
     }
   }
@@ -117,7 +117,12 @@ export function gameConversation(dir, { scores = readScores(scoresFile(path.dirn
     const table = [`Turn ${n}${events?.player ? ` (${events.player})` : ''}:`, ...(events?.lines || []).map(line => `- ${line}`)];
     if (mine.length) {
       table.push('Steve was asked, in order:');
-      mine.forEach((row, i) => table.push(`${i + 1}. #${row.n} ${row.message} -> ${describeMove(row)}`));
+      mine.forEach((row, i) => {
+        table.push(`${i + 1}. #${row.n} ${row.message} -> ${describeMove(row)}`);
+        for (const entry of row.planning_evidence ?? []) {
+          table.push(`- #${row.n} ${entry.id} ${entry.status} (${entry.verification}): ${entry.text}`);
+        }
+      });
     }
     const decisions = mine.map(row => row.n);
     turns.push({ role: 'table', kind: 'table', game_turn: n, decisions, content: table.join('\n') });

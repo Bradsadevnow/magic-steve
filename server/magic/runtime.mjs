@@ -19,7 +19,7 @@ import { createBridge } from './bridge.mjs';
 import { createGameRecord, gamesDir } from './record.mjs';
 import { appendLesson, appliedPairs, judgeApplied, lessonsFile as defaultLessonsFile } from './lessons.mjs';
 import { playGame, finishTotals } from './play.mjs';
-import { MODES, TABLE_ENV_VERSION, systemPrompt, renderDecision, renderBoard, validateReply, PLANNING_MODES, targetsSelf } from './decide.mjs';
+import { MODES, TABLE_ENV_VERSION, COMMANDER_TABLE_ENV_VERSION, systemPrompt, renderDecision, renderBoard, validateReply, PLANNING_MODES, targetsSelf } from './decide.mjs';
 import { renderLedger, openFlags } from './plans.mjs';
 import { describeMove } from './file-game.mjs';
 import { openTable as defaultOpenTable } from './launch.mjs';
@@ -50,6 +50,7 @@ export function brief(row) {
     n: row.n, turn: row.turn, context: row.context, message: row.message, outcome: row.outcome, decided_by: row.decided_by,
     move: row.decided_by === 'auto' ? 'passed' : row.brad_move && row.decided_by === 'brad' ? `Brad: ${describeMove({ ...row, attempts: [{ result: 'ok', move: row.brad_move }] })}` : describeMove(row),
     why: ok?.parsed?.why || '', serves: row.serves ?? null, plan_check: row.plan_check ?? null, coaching: row.coaching ?? null,
+    planning_evidence: row.planning_evidence ?? null, rules: row.rules ?? null,
     attempts: (row.attempts || []).length, think_ms: row.think_ms ?? null,
   };
 }
@@ -120,7 +121,7 @@ export function createMagicRuntime({
       proposal: game.proposal,
       ledger: game.ledger ? { text: renderLedger(game.ledger), entries: game.ledger.entries, flags: openFlags(game.ledger) } : null,
       decisions: game.decisions.map(brief),
-      plans: game.plans.slice(-6).map((r) => ({ n: r.n, turn: r.turn, outcome: r.outcome, applied: r.applied, rejected: r.rejected })),
+      plans: game.plans.slice(-6).map((r) => ({ n: r.n, at_decision: r.at_decision, turn: r.turn, outcome: r.outcome, applied: r.applied, rejected: r.rejected })),
       chat: game.chat,
       recalls: game.recalls.slice(-20),
       knowledge_recalls: (game.knowledge_recalls || []).slice(-20),
@@ -147,7 +148,6 @@ export function createMagicRuntime({
           const row = { at: new Date().toISOString(), ...data };
           (g.knowledge_recalls ||= []).push(row);
           if (g.knowledge_recalls.length > 20) g.knowledge_recalls.shift();
-          changed();
         }
         if (type === 'recall') {
           const row = { at: new Date().toISOString(), ...data };
@@ -203,7 +203,7 @@ export function createMagicRuntime({
     opts.rules = Boolean(opts.rules);
     const rulesData = opts.rules ? (workshop?.rulesData ?? loadRules()) : null;
     if (opts.rules && !rulesData) throw new Error('The rules aren\'t built yet: run node scripts/build-rules.mjs, or deal without them.');
-    const system = systemPrompt(opts.mode);   // fails fast on a rung that isn't built
+    const system = systemPrompt(opts.mode, { commander: Boolean(workshop) });   // fails fast on a rung that isn't built
     const model = workshop?.pilot?.model ?? await resolveModel();
     if (game?.busy) throw new Error(`Game ${game.id} is still running or filing.`);
     const library = opts.mode === 'knowledge' ? (workshop?.library ?? snapshotKnowledge?.()) : undefined;
@@ -221,7 +221,7 @@ export function createMagicRuntime({
     if (workshop) { opts.deck = deckLabel; opts.opponent_deck = oppLabel; }
     if (baseline) opts.file = false;
     const record = createGameRecord({
-      env_version: TABLE_ENV_VERSION, mode: opts.mode, run_mode: opts.run_mode, provider: workshop?.pilot?.provider ?? 'local', model, temperature: opts.temperature,
+      env_version: workshop ? COMMANDER_TABLE_ENV_VERSION : TABLE_ENV_VERSION, mode: opts.mode, run_mode: opts.run_mode, provider: workshop?.pilot?.provider ?? 'local', model, temperature: opts.temperature,
       max_tokens: workshop?.pilot?.maxTokens ?? opts.max_tokens, thinking: workshop?.pilot?.thinking ?? false,
       opponent: opts.opponent, opponent_deck: oppLabel, deck: deckLabel, bridge: opts.bridge,
       ...(workshop?.batchId && { batch_id: workshop.batchId }),
@@ -273,7 +273,7 @@ export function createMagicRuntime({
           : recall;
         const res = await playGame({
           bridge, callModel: workshop?.pilot?.call ?? callModel, record, mode: opts.mode, temperature: opts.temperature, maxTokens: opts.max_tokens, log, control, recall: gameRecall,
-          captureVisibleState: Boolean(workshop),
+          captureVisibleState: Boolean(workshop), commander: Boolean(workshop),
           recallKnowledge: recallKnowledge ? (args) => recallKnowledge({ ...args, gameId: g.id, library }) : null,
           rules: rulesData ? (p) => rulesBlock(rulesData, p) : null,
         });
@@ -283,6 +283,7 @@ export function createMagicRuntime({
           throw new Error('The game ended before XMage recorded anything: the bridge answered for a game that was already over. Not recorded or filed; deal again.');
         }
         g.result = { end_reason: res.endReason, winner: res.winner, events: res.events };
+        g.ledger = res.ledger;
         record.finish({ end_reason: res.endReason, winner: res.winner, events: res.events, totals: finishTotals(res.totals), ...(res.ledger ? { ledger: res.ledger } : {}) });
         g.totals = res.totals;
         if (!workshop && res.endReason !== 'stopped') {

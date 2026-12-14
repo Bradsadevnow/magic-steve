@@ -73,7 +73,8 @@ function startedCasting(p, move, why, by) {
   return { name: c.name || c.description || 'spell', action: c.action, why: String(why || '').slice(0, 200), by };
 }
 import {
-  createLedger, applyOps, raiseFlags, renderLedger, renderPlanning, openFlags, checkAdherence, checkServes, estimateTokens as ledgerTokens,
+  createLedger, applyOps, raiseFlags, renderLedger, renderPlanning, openFlags, checkAdherence, checkServes,
+  observeCommander, finishCommanderGoal, estimateTokens as ledgerTokens,
 } from './plans.mjs';
 
 const MAX_DECISIONS = 3000;
@@ -141,12 +142,14 @@ export function createEvidence(bridge, record) {
     /** Rolling recap of the last few turns/events for decisions and table talk (non-destructive). */
     peekRecent(maxChars = 700) { return recentWindow(rolling, maxChars); },
     async pull(atDecision) {
+      let observed = '';
       try {
         const h = await bridge.call('get_game_history', historyCursor != null ? { cursor: historyCursor } : {});
         if (h?.history && String(h.history).trim()) {
           record.events([{ at_decision: atDecision, event_count: h.event_count ?? null, history: h.history }]);
           const chunk = historyChunk(h.history, rolling);
           if (chunk) {
+            observed = chunk;
             recent += historyChunk(h.history, recent);
             rolling = recentWindow(rolling + chunk, 1400);
             events += h.event_count ?? 1;
@@ -159,6 +162,7 @@ export function createEvidence(bridge, record) {
         if (g?.log) { record.appendLog(g.log); logText += g.log; }
         if (g?.cursor != null) logCursor = g.cursor;
       } catch { /* same */ }
+      return observed;
     },
   };
 }
@@ -208,33 +212,43 @@ function retryText(error) {
 export async function playGame({
   bridge, callModel, record, mode = 'planning', temperature = 0.2, maxTokens = 300,
   log = () => {}, clock = () => performance.now(), startRetries = 150, startRetryMs = 2000, planMaxTokens = 600,
-  control = null, recall = null, recallKnowledge = null, rules = null, deckMemory = '', captureVisibleState = false,
+  control = null, recall = null, recallKnowledge = null, rules = null, deckMemory = '', captureVisibleState = false, commander = false,
 }) {
   // rules (D-023, optional): (p) -> { text, ids } | null, the official rules for the keywords in view. Off unless given.
   // recall (the Memory rung; the server's memory search): async (text) -> searchMemories' result, or null.
   // control (the server's runtime; absent in plain runs): onEvent(type, data), beforeDecision, coachNotes, review, shouldStop.
   // Every hook is optional, and with none the loop is exactly the benchmark loop.
   const emit = (type, data) => { try { control?.onEvent?.(type, data); } catch { /* a viewer never stops a game */ } };
-  const system = systemPrompt(mode);
+  const system = systemPrompt(mode, { commander });
   const planningOn = PLANNING_MODES.has(mode);
   const memoryOn = MEMORY_MODES.has(mode) && typeof recall === 'function';
   const knowledgeOn = KNOWLEDGE_MODES.has(mode) && typeof recallKnowledge === 'function';
   if (MEMORY_MODES.has(mode) && !memoryOn && !knowledgeOn) throw new Error(`the ${mode} rung needs the memory search (play it through the server)`);
   const recalledIds = new Map();   // memory id -> times shown this game
 
+  const recallFrame = row => ({
+    n: row.n, kind: row.at_decision ? 'planning' : 'decision', at_decision: row.at_decision ?? row.n,
+    turn: row.turn, context: row.context ?? null, message: row.message ?? null, rules: row.rules ?? null,
+  });
+
   async function rememberKnowledge(row, p) {
     if (!knowledgeOn) return '';
     try {
       const found = await recallKnowledge({ p, ledger, row });
-      if (!found?.nodes?.length) return '';
+      const text = found?.rendered || '';
+      const nodes = text ? (found?.nodes ?? []) : [];
       row.knowledge_recall = {
-        query: found.query,
-        nodes: found.nodes.map((n) => ({ id: n.id, revision: n.revision, title: n.title, standing: n.standing })),
+        query: found?.query ?? null, candidates: found?.candidates, matches: found?.matches,
+        details: found?.details ?? [], injected_text: text,
+        nodes: nodes.map(({ id, revision, title, standing, principle, evidence_refs }) => ({
+          id, revision, title, standing, principle, evidence_refs: evidence_refs?.slice(0, 6),
+        })),
       };
-      emit('knowledge_recall', { n: row.n, kind: row.at_decision ? 'planning' : 'decision', turn: row.turn, query: found.query, nodes: found.nodes });
-      return found.rendered || '';
+      emit('knowledge_recall', { ...recallFrame(row), ...row.knowledge_recall });
+      return text;
     } catch (e) {
       row.knowledge_recall = { error: e.message };
+      emit('knowledge_recall', { ...recallFrame(row), ...row.knowledge_recall });
       return '';
     }
   }
@@ -244,11 +258,17 @@ export async function playGame({
     if (!memoryOn || !text.trim()) return '';
     const t0 = clock();
     let found = null;
-    try { found = await recall(text); } catch (e) { row.recall = { query: text, error: e.message }; return ''; }
+    try { found = await recall(text); } catch (e) {
+      row.recall = { query: text, error: e.message };
+      emit('recall', { ...recallFrame(row), ...row.recall });
+      return '';
+    }
     // Only what the search matched: a memory joined by a link to one picked (chat's second hop) can share nothing
     // with this moment, and a prompt line is worth more here than in chat.
     const matched = new Set((found?.details || []).filter((d) => d.bucket === 'topic' && d.score > 0).map((d) => d.id));
     const memories = (found?.memories || []).filter((m) => matched.has(m.id)).slice(0, shown);
+    const injected = new Set(memories.map(m => m.id));
+    const block = renderRecall(memories);
     for (const m of memories) recalledIds.set(m.id, (recalledIds.get(m.id) || 0) + 1);
     row.recall = {
       query: text, ms: Math.round(clock() - t0), candidates: found?.candidates ?? 0, strategy: found?.strategy ?? null,
@@ -260,12 +280,23 @@ export async function playGame({
         revision: m.memoryRevision ?? found?.revision ?? null,
         card_relevant: m.cardRelevant ?? true,
       })),
-      shown: memories.map((m) => m.id), selected: found?.details || [], skipped: found?.skipped || [], displaced: found?.displaced || [],
+      shown: [...injected],
+      injected_text: block,
+      selected: (found?.details || []).map(detail => ({
+        ...detail, injected: injected.has(detail.id),
+        ...(!injected.has(detail.id) && { reason: detail.bucket === 'topic' ? 'gameplay prompt limit' : 'linked memory outside gameplay topic picks' }),
+      })),
+      skipped: found?.skipped || [], displaced: found?.displaced || [],
+      memories: memories.map(m => ({
+        id: m.id, fact: m.fact, category: m.category, source: m.lesson?.source ?? m.source_scope ?? null,
+        status: m.lesson?.status ?? null, scope: m.deck_id ?? found?.deckId ?? null,
+        revision: m.memoryRevision ?? found?.revision ?? null, origins: m.recallOrigins ?? null,
+      })),
     };
     totals.memory.recalls += 1;
     totals.memory.shown += memories.length;
-    emit('recall', { n: row.n, kind: row.at_decision ? 'planning' : 'decision', turn: row.turn, ...row.recall, memories: memories.map((m) => ({ id: m.id, fact: m.fact, category: m.category })) });
-    return renderRecall(memories);
+    emit('recall', { ...recallFrame(row), ...row.recall });
+    return block;
   }
   let fulfillStartedAt = null;
   const timedBridge = { call: (name, args) => { fulfillStartedAt = clock(); return bridge.call(name, args); } };
@@ -278,7 +309,7 @@ export async function playGame({
     tokens_estimated: false, think_ms: [], outcomes: {}, turns: 0,
   };
   // The Planning rung's ledger (every built rung has one).
-  let ledger = planningOn ? createLedger() : null;
+  let ledger = planningOn ? createLedger({ commander }) : null;
   let lastPlannedTurn = 0;
   if (MEMORY_MODES.has(mode)) totals.memory = { recalls: 0, shown: 0, distinct: 0 };
   if (planningOn) totals.planning = { calls: 0, model_calls: 0, prompt_tokens: 0, completion_tokens: 0, think_ms_total: 0, outcomes: {} };
@@ -288,14 +319,14 @@ export async function playGame({
     const planning = totals.planning.calls + 1;
     const t0 = clock();
     let prompt = renderPlanning({ ledger, boardText: renderBoard(p.board), recent: evidence.takeRecent(), turn });
-    const row = { n: planning, turn, at_decision: totals.decisions + 1, prompt, open_flags_before: openFlags(ledger).map((f) => f.id), attempts: [], calls: [] };
+    const row = { n: planning, turn, at_decision: totals.decisions + 1, context: p.context, prompt, open_flags_before: openFlags(ledger).map((f) => f.id), attempts: [], calls: [] };
     const remembered = await remember(row, planningQuery(p, ledger), knowledgeOn ? 2 : RECALL_SHOWN.planning);
     if (remembered) row.prompt = prompt = `${remembered}\n\n${prompt}`;
     const knowledgeText = await rememberKnowledge(row, p);
     if (knowledgeText) row.prompt = prompt = `=== DOMAIN KNOWLEDGE ===\n${knowledgeText}\n\n${prompt}`;
     const coachNotes = control?.coachNotes?.() || '';
     if (coachNotes) row.prompt = prompt = `${coachNotes}\n\n${prompt}`;
-    const messages = [{ role: 'system', content: planningSystemPrompt(mode) }, { role: 'user', content: prompt }];
+    const messages = [{ role: 'system', content: planningSystemPrompt(mode, { commander }) }, { role: 'user', content: prompt }];
     let result = null;
     for (let attempt = 1; attempt <= 2 && !result; attempt++) {
       const a = { n: attempt };
@@ -327,7 +358,7 @@ export async function playGame({
         else if (!Array.isArray(parsed.reply.ops)) { a.result = 'unparseable'; a.error = 'the reply needs "ops": a list'; }
         else {
           a.parsed = parsed.reply;
-          const r = applyOps(ledger, parsed.reply.ops, { turn, board: p.board, planning });
+          const r = applyOps(ledger, parsed.reply.ops, { turn, board: p.board, planning, decision: row.at_decision });
           a.applied = r.applied;
           a.rejected = r.rejected;
           if (!r.rejected.length) { a.result = 'ok'; result = r; }
@@ -353,6 +384,7 @@ export async function playGame({
     record.plan(row);
     emit('plan', { row, ledger });
     log(`plan ${planning} (turn ${turn}) -> ${row.outcome}: ${row.applied.map((x) => `${x.op} ${x.id}`).join(', ') || 'no changes'}`);
+    return row.applied;
   }
 
   // Wait for the game to start: before it does, the bridge answers with an error.
@@ -370,7 +402,12 @@ export async function playGame({
   await evidence.pull(0);
   while (true) {
     if (p?.board) lastBoard = p.board;
-    if (gameEnded(p)) { endReason = p.player_dead ? 'player_dead' : 'game_over'; await evidence.pull(totals.decisions); break; }
+    if (gameEnded(p)) {
+      endReason = p.player_dead ? 'player_dead' : 'game_over';
+      const history = await evidence.pull(totals.decisions);
+      observeCommander(ledger, { board: p.board ?? lastBoard, history, turn: totals.turns, decision: totals.decisions });
+      break;
+    }
     if (totals.decisions >= MAX_DECISIONS) { endReason = 'decision_cap'; break; }
     if (control?.shouldStop?.()) { endReason = 'stopped'; break; }
     if (p?.error && !p.action_pending) {
@@ -384,12 +421,20 @@ export async function playGame({
     if (!p?.action_pending) { p = await bridge.call('pass_priority', {}); continue; }
     emit('pending', { p, ledger, recent: evidence.peekRecent() });
 
+    const before = { board: p.board, turn: turnOf(p.context), decision: totals.decisions + 1 };
+    const observed = observeCommander(ledger, before);
+    let planningChanges = [];
     if (planningOn) {
       const turnNow = turnOf(p.context);
       if (p.board) raiseFlags(ledger, p.board, { turn: turnNow, decision: totals.decisions + 1 });
       if (turnNow && turnNow > lastPlannedTurn) {
         lastPlannedTurn = turnNow;
-        await plan(p, turnNow);
+        const applied = await plan(p, turnNow);
+        if (commander) planningChanges = applied.filter(change => change.ending).map(({ id, ending }) => {
+          const entry = ledger.entries.find(item => item.id === id);
+          return { id, type: entry.type, text: entry.versions.at(-1).text, ...ending };
+        });
+        observed.push(...observeCommander(ledger, before));
       }
     }
 
@@ -597,15 +642,22 @@ export async function playGame({
     if (row.decided_by !== 'auto') totals.think_ms.push(row.think_ms);
     totals.decisions += 1;
     totals.outcomes[row.outcome] = (totals.outcomes[row.outcome] || 0) + 1;
+    if (commander) {
+      const history = await evidence.pull(row.n);
+      const completed = observeCommander(ledger, { board: p.board, history, turn, decision: row.n });
+      const changes = [...observed, ...planningChanges, ...completed];
+      if (changes.length) row.planning_evidence = changes;
+    }
     record.decision(row);
     emit('decision', { row, totals, ledger });
     log(`#${row.n} ${row.context || ''} | ${row.message || row.action_type} -> ${row.outcome}${row.attempts.at(-1)?.move ? ` ${JSON.stringify(row.attempts.at(-1).move.args)}` : ''}`);
 
-    await evidence.pull(row.n);
+    if (!commander) await evidence.pull(row.n);
     p = next ?? await bridge.call('pass_priority', {});
   }
 
   const winner = decideWinner({ endReason, last: p, lastBoard, logText: evidence.logText });
+  if (['game_over', 'player_dead'].includes(endReason)) finishCommanderGoal(ledger, { winner, turn: totals.turns, decision: totals.decisions, endReason });
   if (totals.memory) {
     totals.memory.distinct = recalledIds.size;
     totals.memory.recalled = Object.fromEntries(recalledIds);

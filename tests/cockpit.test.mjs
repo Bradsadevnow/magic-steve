@@ -18,6 +18,7 @@ import { applyMoodTint, chatMascot, MASCOT_LINES, moodTint, newIds, PRESSURE_CAT
 import { describeSnapshot, snapshotCounts, snapshotTime, SnapshotsPanel } from '../public/js/memory-snapshots.js';
 import { ToolsPanel } from '../public/js/tools-panel.js';
 import { MagicTable } from '../public/js/magic-table.js';
+import { LiveRecall } from '../public/js/live-recall.js';
 import { KnowledgeControls } from '../public/js/knowledge-controls.js';
 import { SteveDock } from '../public/js/steve-dock.js';
 import { MagicStats } from '../public/js/magic-stats.js';
@@ -51,6 +52,48 @@ class Element {
   setPointerCapture() {}
   remove() {}
 }
+
+test('Live Recall separates planning from decisions and keeps a selected prompt available', () => {
+  const list = new Element();
+  const picker = new Element();
+  const recall = new LiveRecall({ createElement: () => new Element() }, list, picker);
+  const planning = { n: 1, kind: 'planning', at_decision: 1, turn: 1,
+    memories: [{ id: 3, fact: 'Plan the next land drop.' }] };
+  const decision = { n: 1, kind: 'decision', at_decision: 1, turn: 1, message: 'Choose a land',
+    memories: [{ id: 9, fact: 'Lead with Forest.', scope: 'precon:elves',
+      origins: { quotes: [{ turn: 12, text: 'We need green mana on turn one.' }] } }],
+    selected: [{ id: 9, score: 4, matchedWords: ['forest'] }] };
+  const knowledge = { n: 1, kind: 'decision', at_decision: 1,
+    nodes: [{ id: 4, title: 'Mana development', principle: 'Make early land drops.' }] };
+  const text = node => [node.textContent, ...node.children.map(text)].join(' ');
+  recall.update('game1', [planning, decision], [knowledge]);
+  assert.deepEqual(picker.children.map(option => option.value), ['', 'decision:1', 'planning:1']);
+  assert.match(text(list), /Decision #1.*Deck memory.*Lead with Forest.*forest.*Turn #12.*green mana.*Shared Magic knowledge.*Mana development/);
+  assert.doesNotMatch(text(list), /Plan the next land drop/);
+  picker.value = 'planning:1';
+  picker.listeners.change();
+  const panel = list.children[0];
+  recall.update('game1', [{ ...decision, n: 2, at_decision: 2 }], []);
+  assert.equal(list.children[0], panel);
+  assert.match(text(list), /Planning #1 before decision #1.*Plan the next land drop/);
+  recall.update('game2', [], []);
+  assert.equal(picker.value, '');
+  assert.doesNotMatch(text(list), /Plan the next land drop/);
+});
+
+test('Mind & Scoring renders Commander endings with evidence and the associated decision', () => {
+  const table = new MagicTable({ getElementById: () => null, createElement: () => new Element() });
+  table.ledger = new Element();
+  table.ledgerBody = new Element();
+  const ending = { status: 'completed', verification: 'confirmed', decision: 8, why: 'The cast was recorded.',
+    evidence: [{ source: 'engine_history', line: 'Steve cast Elvish Mystic' }] };
+  table.drawLedger({ commander: true, entries: [
+    { id: 'goal1', type: 'goal', status: 'active', versions: [{ v: 1, text: 'Win the current game' }] },
+    { id: 'task1', parent: 'goal1', type: 'task', status: 'completed', versions: [{ v: 1, text: 'Cast Mystic' }], ending },
+  ] });
+  const text = node => typeof node === 'string' ? node : [node.textContent, ...node.children.map(text)].join(' ');
+  assert.match(text(table.ledgerBody), /Completed · confirmed · decision #8.*Steve cast Elvish Mystic/);
+});
 
 test('Commander Table shows public zone presence and only displays supplied counters', () => {
   const table = new MagicTable({ getElementById: () => null, createElement: () => new Element() });

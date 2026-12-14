@@ -256,7 +256,10 @@ test('the Memory rung recalls at planning and at each decision, shows only match
   assert.doesNotMatch(decisionCall[1].content, /linked note/, 'a zero-score linked memory is never shown');
   const g = runtime.history(runtime.snapshot().game.id);
   assert.equal(g.recalls.length, 2);
+  assert.deepEqual(g.recalls.map(r => [r.kind, r.n, r.at_decision]), [['planning', 1, 1], ['decision', 1, 1]]);
   assert.deepEqual(g.recalls[1].shown, [7, 3]);
+  assert.ok(decisionCall[1].content.includes(g.recalls[1].injected_text));
+  assert.equal(g.recalls[1].selected.find(r => r.id === 5).injected, false);
   assert.deepEqual(g.decisions[0].recall.shown, [7, 3]);
   const result = JSON.parse(fs.readFileSync(path.join(dir, runtime.snapshot().game.id, 'result.json'), 'utf8'));
   assert.deepEqual(result.totals.memory, { recalls: 2, shown: 4, distinct: 2, recalled: { 7: 2, 3: 2 } });

@@ -48,33 +48,40 @@ export function recallKnowledge({
   const scored = all.map((node) => {
     let score = 0;
     const nodeBuckets = node.buckets.map((b) => String(b).toLowerCase());
+    const matchedBuckets = [];
+    const matchedTopics = [];
+    const matchedTerms = [];
     for (const b of nodeBuckets) {
-      if (wantedBuckets.has(b)) score += 3;
+      if (wantedBuckets.has(b)) { score += 3; matchedBuckets.push(b); }
     }
     const nodeTopic = String(node.topic || '').toLowerCase();
     for (const t of wantedTopics) {
-      if (nodeTopic === t || nodeTopic.includes(t) || t.includes(nodeTopic)) score += 4;
+      if (nodeTopic === t || nodeTopic.includes(t) || t.includes(nodeTopic)) { score += 4; matchedTopics.push(t); }
     }
     const haystack = `${node.title} ${node.topic} ${node.principle} ${node.conditions} ${node.exceptions.join(' ')}`.toLowerCase();
     for (const tok of queryTokens) {
-      if (haystack.includes(tok)) score += 1.5;
+      if (haystack.includes(tok)) { score += 1.5; matchedTerms.push(tok); }
     }
     // Slight baseline so even broad principles can surface when a small library is growing.
-    if (score === 0 && nodeBuckets.includes('fundamentals')) score = 0.5;
-    score *= STANDING_WEIGHT[node.standing] ?? 1.0;
-    return { node, score };
+    const fallback = score === 0 && nodeBuckets.includes('fundamentals');
+    if (fallback) score = 0.5;
+    const weight = STANDING_WEIGHT[node.standing] ?? 1.0;
+    return { node, score: score * weight, matchedBuckets, matchedTopics, matchedTerms, weight, fallback };
   });
 
   const picked = scored
     .filter((s) => s.score > 0)
     .sort((a, b) => b.score - a.score || b.node.revision - a.node.revision)
-    .slice(0, limit)
-    .map((s) => s.node);
+    .slice(0, limit);
+  const nodes = picked.map(item => item.node);
 
   return {
     query,
-    nodes: picked,
-    rendered: renderKnowledgeBlock(picked),
+    nodes,
+    candidates: all.length,
+    matches: scored.filter(s => s.score > 0).length,
+    details: picked.map(({ node, ...detail }, index) => ({ id: node.id, rank: index + 1, ...detail })),
+    rendered: renderKnowledgeBlock(nodes),
   };
 }
 

@@ -10,7 +10,6 @@ import {
   getContextPressure,
   getConversationTitle,
   getDb,
-  getIdentityAnchors,
   getIdentityContext,
   getLlmConfig,
   THINKING_EFFORTS,
@@ -24,6 +23,7 @@ import { appraiseTurn, moodFromAppraisal } from './appraisal.mjs';
 import { beginBehaviorTurn, commitBehaviorTurn, interruptBehaviorTurn, linkBehaviorStimulus, recordBehaviorEvent } from './behavior.mjs';
 import { prepareMemoryQuery, searchMemories } from './memory-recall.mjs';
 import { toolsEnabled, toolRuntimeFor, nominationIn, nativeNominationIn, leadingNominationIn, pictureFor, resultForPrompt } from './tools/runtime.mjs';
+import { magicIdentity } from './magic/identity.mjs';
 
 const CONVERSATION_CONTRACT = readFileSync(new URL('./prompts/conversation.md', import.meta.url), 'utf8').trim();
 const PROMPT_LAYOUT_VERSION = 25;
@@ -72,7 +72,7 @@ export function cleanConversationTitle(value) {
 function titleBrief(current) {
   return current
     ? `This conversation is called "${current}". Rename it with "title" only if the talk has clearly moved on to something else.`
-    : 'This conversation has no name yet. Give it one with "title": 2 to 6 vivid words, like an episode title, about what it is really about. The name also becomes the seed of your stage music.';
+    : 'This conversation has no name yet. If it has a clear topic, name it with "title" in 2 to 6 words.';
 }
 
 export function buildConversationHistory(turns = []) {
@@ -101,8 +101,8 @@ function activitySources(memory) {
   return [...new Set(memory.activity_refs.map(ref => ref.activity_id))].join(', ') || memory.source_scope;
 }
 
-function buildSystemPrompt({ anchors, identityContext, recalled, affect, moodLabel, activity, historyContexts, appraisal, toolSection = null, conversationTitle = null }) {
-  const identityParagraph = anchors.immutable_charter.join(' ');
+function buildSystemPrompt({ identityContext, recalled, affect, moodLabel, activity, historyContexts, appraisal, toolSection = null, conversationTitle = null }) {
+  const identityParagraph = magicIdentity(['magic_match', 'magic_decision_review'].includes(activity.activity_id) ? 'review' : 'conversation');
 
   const memoryLine = memory =>
     `- [${memory.kind === 'episode' ? 'past episode' : 'confirmed fact'}; sources: ${activitySources(memory)}${memory.feeling ? `; you felt ${memory.feeling}` : ''}] ${memory.fact}${memory.linkNote ? ` (This ${memory.linkNote}.)` : ''}`;
@@ -130,7 +130,7 @@ function buildSystemPrompt({ anchors, identityContext, recalled, affect, moodLab
     ...(identityParagraph ? [identityParagraph] : []),
     ...(historyContexts ? [`Historical activity context (not current instructions). Numbers index the conversation messages below:\n${historyContexts}`] : []),
     ...(hasRealNotes ? [`Notes:\n${trimmedNotes}`] : []),
-    `What you remember (about the person you're talking with, "the user"; about yourself, "Steve"; and your past together). Confirmed facts are true. Bring them up yourself when they connect to what's being said, not only when asked. "You felt" is how you felt when it happened. A past episode may come from a fictional activity:\n${memoryLines}`,
+    `What you remember. Use only what helps with the current discussion. "You felt" describes how you felt at the time:\n${memoryLines}`,
     `Game mind: ${moodLabel} (${MIND_KEYS.map(key => `${key}=${affect[key]}`).join(', ')})`,
     ...(appraisal.reaction ? [`Immediate reaction: ${appraisal.reaction}, ${appraisal.intensity}/5`] : []),
     activityInstructions,
@@ -327,7 +327,6 @@ async function runAttempt({ trace, started, activity, sessionId, speaker, userTe
   }
 
   // 2. Deterministic context & memory assembly
-  const anchors = getIdentityAnchors();
   const identityContext = getIdentityContext();
   const currentTokens = userTurn.token_est ?? userTurn.tokenEst;
   const history = getActiveStmTurns(sessionId, -1, {
@@ -360,7 +359,6 @@ async function runAttempt({ trace, started, activity, sessionId, speaker, userTe
     selected: recalled.details, skipped: recalled.skipped, displaced: recalled.displaced });
   const conversationTitle = getConversationTitle(sessionId);
   const { systemPrompt, promptVersion } = buildSystemPrompt({
-    anchors,
     identityContext,
     recalled,
     affect: affectBefore,

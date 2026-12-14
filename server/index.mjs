@@ -12,7 +12,6 @@ import {
   getActiveStmTurns,
   getConversationTitle,
   getContextPressure,
-  getIdentityAnchors,
   getIdentityContext,
   getLatestIdentityRevision,
   getLlmConfig,
@@ -23,6 +22,7 @@ import {
   getDb,
   initMemoryStore,
   listActiveFacts,
+  memoryEvidence,
   listProposals,
   listTrainingExchanges,
   reviewProposal,
@@ -41,6 +41,7 @@ import net from 'node:net';
 import { gamesDir, readGames } from './magic/record.mjs';
 import { summarize } from './magic/summarize.mjs';
 import { createMagicRuntime } from './magic/runtime.mjs';
+import { COMMANDER_IDENTITY, magicIdentity } from './magic/identity.mjs';
 import { createCommanderRuns } from './magic/commander-runs.mjs';
 import { createWorkshop, workshopRef } from './magic/workshop.mjs';
 import { catalogFile } from './magic/catalog.mjs';
@@ -224,11 +225,21 @@ const recallMagicMemory = async (text, deckScope = {}) => {
   const rows = readLessons(lessonsFile());
   // ...and Brad's latest rating of each move it came from: the decision records it indexes (evidence.mjs).
   const scores = readScores();
-  const ratingsFor = id => decisionRefsForMemory(id).flatMap(ref => {
+  const ratingsFor = refs => refs.flatMap(ref => {
     const latest = latestScoresForGame(scores, ref.game)[ref.n];
     return latest ? [latest] : [];
   });
-  return { ...found, memories: found.memories.map(memory => ({ ...memory, lesson: lessonFor(memory, rows), ratings: ratingsFor(memory.id) })) };
+  return { ...found, memories: found.memories.map(memory => {
+    const decisions = decisionRefsForMemory(memory.id);
+    return { ...memory, lesson: lessonFor(memory, rows), ratings: ratingsFor(decisions),
+      recallOrigins: {
+        decisions,
+        turns: memory.sources?.slice(0, 4),
+        quotes: memoryEvidence('memory', memory.id).slice(0, 4).map(({ turn_id, quote, activity_id }) => ({
+          turn: turn_id, text: String(quote || '').slice(0, 350), activity: activity_id,
+        })),
+      } };
+  }) };
 };
 
 // 8,192 tokens lets a Brew answer be a whole pilot's guide (2026-12-14); Gemma's context is 131k, so it fits.
@@ -247,7 +258,7 @@ async function fileWorkshopGame(folder, id, deck) {
   if (game.result.end_reason === 'stopped') throw new Error('That game was stopped.');
   const evidence = game.turns.map(({ kind, content }) => ({ kind, content })).slice(-45);
   const result = await workshopModel({ messages: [
-    { role: 'system', content: 'Write a short private postgame note for this Commander deck version. Cite specific events or decisions when present, separate observed events and Brad’s coaching from your interpretation, and give one next test. Do not promote any lesson to shared knowledge. Return JSON {"recap":"..."}.' },
+    { role: 'system', content: magicIdentity('review') + "\nWrite a private postgame note for this deck version. Cite events or decisions, attribute Brad’s coaching, and give one next test. Keep the note scoped to this deck. Return JSON {\"recap\":\"...\"}." },
     { role: 'user', content: JSON.stringify({ deck: game.meta.deck, version: deck.version, evidence }) },
   ] });
   const parsed = extractJsonProposal(result?.content ?? '');
@@ -296,7 +307,7 @@ const magic = createMagicRuntime({
     const found = recallKnowledge(query, { library });
     for (const n of found.nodes) {
       try {
-        recordApplication({ node_id: n.id, revision: n.revision, domain: 'mtg', ref_id: `${gameId}:d${row.n}`, retrieved: 1 });
+        recordApplication({ node_id: n.id, revision: n.revision, domain: 'mtg', ref_id: `${gameId}:${row.at_decision ? 'p' : 'd'}${row.n}`, retrieved: 1 });
       } catch { /* best-effort tracking */ }
     }
     return found;
@@ -304,8 +315,8 @@ const magic = createMagicRuntime({
   talk: async ({ id, game, message, table, workshop: activeDeck }) => {
     if (activeDeck) {
       const result = await workshopModel({ messages: [
-        { role: 'system', content: 'You are Steve, chatting with Brad while piloting this specific Workshop deck. Respond briefly and use the deck and visible table as context. Return JSON {"reply":"..."}.' },
-        { role: 'user', content: JSON.stringify({ playbook: activeDeck.memory, table, message }) },
+        { role: 'system', content: magicIdentity('conversation') + "\nUse the deck and visible table as context. Return JSON {\"reply\":\"...\"}." },
+        { role: 'user', content: JSON.stringify({ deck: activeDeck.name, version: activeDeck.version, commanders: activeDeck.commanders, table, message }) },
       ] });
       const parsed = extractJsonProposal(result?.content ?? '');
       const reply = typeof parsed.parsed?.reply === 'string' ? parsed.parsed.reply.trim().slice(0, 3000) : '';
@@ -425,7 +436,7 @@ function getBrainSnapshot() {
     proposals: listProposals('pending', 25),
     facts: listActiveFacts(40),
     identityContext: getIdentityContext(),
-    identityAnchors: getIdentityAnchors().immutable_charter,
+    identityAnchors: [COMMANDER_IDENTITY],
     identityRevision: getLatestIdentityRevision(),
     receipts: getRecentReceipts(15),
     sleepRunning: isSleepRunning(),
@@ -565,7 +576,7 @@ const server = http.createServer(async (req, res) => {
       if (versions.at(-1)?.content !== row.content) versions.push({ id: row.id, content: row.content, createdAt: row.created_at });
     }
     return sendJson(res, 200, {
-      ok: true, charter: getIdentityAnchors().immutable_charter || [], notes: getIdentityContext(),
+      ok: true, charter: [COMMANDER_IDENTITY], notes: getIdentityContext(),
       versions: versions.reverse().slice(0, 20), conversationPrompt: getConversationPrompt(), lastPrompt: getLastPrompt(),
     });
   }

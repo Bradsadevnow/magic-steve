@@ -297,11 +297,12 @@
             <div id="table-mind-col" class="table-mind-col">
               <button id="table-toggle-mind-col" class="btn sm quiet table-sidebar-collapse" type="button" aria-expanded="true" title="Collapse sidebar">◂</button>
               <section id="table-ledger" class="card table-ledger" aria-labelledby="table-ledger-title" hidden>
-                <h3 id="table-ledger-title">Goals &amp; plans</h3>
+                <h3 id="table-ledger-title">Planning ledger</h3>
                 <div id="table-ledger-body"></div>
               </section>
               <section id="table-recall" class="card table-recall" aria-labelledby="table-recall-title">
                 <h3 id="table-recall-title">Live recall</h3>
+                <label class="recall-picker">Prompt <select id="table-recall-prompt" disabled><option value="">Follow latest</option></select></label>
                 <ul id="table-recall-list" class="table-recall-list"></ul>
               </section>
             </div>
@@ -395,12 +396,8 @@
               <label class="table-toggle"><input id="commander-rules" type="checkbox"> Rules on the Table</label>
               <label class="table-toggle"><input id="commander-shared" type="checkbox" checked> Shared Magic knowledge</label>
               <label class="table-toggle" id="commander-review-wrap"><input id="commander-review" type="checkbox" checked> Review each move</label>
-              <label>Deck memory <select id="commander-memory"><option value="empty">Empty (baseline)</option><option value="pinned">Pinned deck memory</option></select></label>
-              <label id="commander-memory-branch-wrap" hidden>Branch <select id="commander-memory-branch"><option value="main">main</option></select></label>
-              <label id="commander-memory-rev-wrap" hidden>Revision <select id="commander-memory-revision"><option value="">Latest</option></select></label>
             </fieldset>
             <footer class="commander-actions">
-              <span>Deck memory <strong>Empty</strong></span>
               <span>Batch mode <strong>Benchmark</strong></span>
               <div>
                 <button class="btn" id="commander-deal" type="submit" disabled>Deal One</button>

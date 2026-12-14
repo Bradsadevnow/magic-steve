@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DREAMS_DIR, getDb, listActiveFacts, memoryEvidence, normalizedMemory, stageMemoryProposal } from './memory.mjs';
 import { COACH_PREFIX, MAGIC_ACTIVITY } from './magic/file-game.mjs';
+import { magicIdentity } from './magic/identity.mjs';
 
 const TIMEOUT_MS = 90_000;
 // Games get three timeouts (a long game is a lot for a local model to read), so the lease covers that.
@@ -453,7 +454,7 @@ export async function extractMemoryExchange(id) {
       : SPEAKERS[turn.role] || 'Activity');
     const completion = await callChat({
       messages: [
-        { role: 'system', content: game ? gamePrompt : brew ? brewPrompt : prompt },
+        { role: 'system', content: game || brew ? magicIdentity('learning') + '\n\n' + (game ? gamePrompt : brewPrompt) : prompt },
         { role: 'user', content: JSON.stringify({
           [game ? 'game' : brew ? 'workshopConversation' : 'savedExchange']: id,
           turns: turns.map(turn => ({ ...turn, speaker: speakerOf(turn) })),

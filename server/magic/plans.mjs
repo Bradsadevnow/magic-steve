@@ -24,13 +24,21 @@
 
 export const LIMITS = { goals: 3, plans: 4, text: 140, cards: 3 };
 export const PLAN_KINDS = ['hold', 'use', 'protect', 'open'];
-export const STATUSES = ['active', 'achieved', 'abandoned', 'invalidated'];
-const CLOSERS = { achieve: 'achieved', abandon: 'abandoned', invalidate: 'invalidated' };
+export const STATUSES = ['active', 'achieved', 'completed', 'failed', 'abandoned', 'invalidated'];
+const CLOSERS = { achieve: 'achieved', complete: 'completed', fail: 'failed', abandon: 'abandoned', invalidate: 'invalidated' };
 const OPS = ['establish', 'keep', 'revise', ...Object.keys(CLOSERS)];
-const ENTRY_ID = /^(goal|plan)[1-9][0-9]*$/u;
+const ENTRY_ID = /^(goal|strategy|objective|plan|task|policy)[1-9][0-9]*$/u;
 const CARD_ID = /^p[0-9]+$/u;
+const COMMANDER_PARENTS = { strategy: 'goal', objective: 'strategy', plan: 'objective', task: 'plan', policy: null };
+const COMMANDER_LIMITS = { strategy: 1, objective: 3, plan: 4, task: 5, policy: 3 };
 
-export function createLedger() {
+export function createLedger({ commander = false } = {}) {
+  if (commander) return {
+    commander: true,
+    entries: [{ id: 'goal1', type: 'goal', status: 'active', established_turn: null, closed_turn: null,
+      versions: [{ v: 1, text: 'Win the current game' }], history: [] }],
+    next: { strategy: 1, objective: 1, plan: 1, task: 1, policy: 1 }, flags: [], nextFlag: 1,
+  };
   return { entries: [], next: { goal: 1, plan: 1 }, flags: [], nextFlag: 1 };
 }
 
@@ -73,8 +81,59 @@ function checkCards(op, kind, board) {
 function checkText(text, what) {
   const t = words(text);
   if (!t) return `the ${what} needs its text`;
-  if (t.length > LIMITS.text) return `the ${what} text is ${t.length} characters; keep it under 120`;
+  if (t.length > LIMITS.text) return `the ${what} text is ${t.length} characters; use at most ${LIMITS.text}`;
   return null;
+}
+
+function criteriaFor(type, criteria) {
+  if (!['objective', 'task'].includes(type)) return { criteria: [] };
+  if (!Array.isArray(criteria) || !criteria.length || criteria.length > 3) return { error: 'Supply one to three observable criteria.' };
+  const clean = [];
+  for (const rule of criteria) {
+    if (rule?.kind === 'cast' && type === 'task' && words(rule.name).length && words(rule.name).length <= LIMITS.text) {
+      clean.push({ kind: 'cast', name: words(rule.name) });
+      continue;
+    }
+    const selectors = ['name', 'type', 'subtype'].filter(key => words(rule?.[key]));
+    if (rule?.kind !== 'control' || selectors.length !== 1 || !Number.isInteger(rule.count) || rule.count < 1 || rule.count > 100) {
+      return { error: 'Use control with one name, type or subtype and a count from 1 to 100, or cast with a card name for a task.' };
+    }
+    const field = selectors[0];
+    if (rule[field].trim().length > LIMITS.text || words(rule.exclude).length > LIMITS.text) return { error: 'Use a short card name or type.' };
+    clean.push({ kind: 'control', [field]: words(rule[field]), count: rule.count, untapped: rule.untapped === true, exclude: words(rule.exclude) });
+  }
+  return { criteria: clean };
+}
+
+function commanderEntry(ledger, op, { turn, board, planning }) {
+  const type = op.type;
+  if (!Object.hasOwn(COMMANDER_PARENTS, type)) return { error: 'Establish a strategy, objective, plan, task, or policy.' };
+  const error = checkText(op.text, type);
+  if (error) return { error };
+  const parentType = COMMANDER_PARENTS[type];
+  const parent = parentType ? find(ledger, op.for) : null;
+  if (parentType && (parent?.type !== parentType || parent.status !== 'active')) return { error: `A ${type} needs "for": an active ${parentType} id.` };
+  if (active(ledger, type).length >= COMMANDER_LIMITS[type]) return { error: `Close an active ${type} first.` };
+  const criteria = criteriaFor(type, op.criteria);
+  if (criteria.error) return criteria;
+  const kind = op.kind ?? 'open';
+  if (type === 'policy' && !PLAN_KINDS.includes(kind)) return { error: 'Policy kind must be hold, use, protect, or open.' };
+  const cards = type === 'policy' ? checkCards(op, kind, board) : { cards: [] };
+  if (cards.error) return cards;
+  const id = `${type}${ledger.next[type]++}`;
+  const why = words(op.why);
+  const version = { v: 1, text: words(op.text), why, turn, criteria: criteria.criteria,
+    ...(type === 'policy' && { kind, cards: cards.cards }) };
+  const entry = { id, type, parent: parent?.id ?? null, status: 'active', established_turn: turn, closed_turn: null,
+    versions: [version], history: [{ op: 'establish', turn, why, by: 'steve', planning }] };
+  return { entry, change: { op: 'establish', id, type, text: version.text, why } };
+}
+
+function closeCommander(entry, status, { turn, why, by, planning = null, decision = null, evidence = null }) {
+  entry.status = status;
+  entry.closed_turn = turn;
+  entry.ending = { status, why, by, planning, decision, evidence, verification: evidence ? 'confirmed' : 'unverified' };
+  entry.history.push({ op: status, turn, ...entry.ending });
 }
 
 /**
@@ -82,7 +141,7 @@ function checkText(text, what) {
  * was applied and refused; the caller decides whether to keep it. Each op stands alone: a
  * refused op doesn't stop the rest.
  */
-export function applyOps(ledger, ops, { turn = null, board = null, planning = null } = {}) {
+export function applyOps(ledger, ops, { turn = null, board = null, planning = null, decision = null } = {}) {
   const next = clone(ledger);
   const applied = [];
   const rejected = [];
@@ -97,6 +156,14 @@ export function applyOps(ledger, ops, { turn = null, board = null, planning = nu
     if (!OPS.includes(kind)) { refuse(op, `"${op.op}" is not an op (one of ${OPS.join(', ')})`); continue; }
 
     if (kind === 'establish') {
+      if (next.commander) {
+        const result = commanderEntry(next, op, { turn, board, planning });
+        if (result.error) { refuse(op, result.error); continue; }
+        next.entries.push(result.entry);
+        touched.add(result.entry.id);
+        applied.push(result.change);
+        continue;
+      }
       const isGoal = op.goal != null && op.plan == null;
       const isPlan = op.plan != null && op.goal == null;
       if (!isGoal && !isPlan) { refuse(op, 'establish takes either "goal" or "plan" text, not both'); continue; }
@@ -132,6 +199,7 @@ export function applyOps(ledger, ops, { turn = null, board = null, planning = nu
     const id = String(op.id || '').trim();
     const entry = ENTRY_ID.test(id) ? find(next, id) : null;
     if (!entry) { refuse(op, `"${op.id ?? ''}" is not one of your goals or plans`); continue; }
+    if (next.commander && entry.type === 'goal') { refuse(op, 'XMage determines the result of the fixed game goal. Update its strategy instead.'); continue; }
     if (entry.status !== 'active') { refuse(op, `${id} is already ${entry.status}`); continue; }
     if (touched.has(id)) { refuse(op, `${id} already has an op in this answer`); continue; }
 
@@ -148,7 +216,12 @@ export function applyOps(ledger, ops, { turn = null, board = null, planning = nu
       const err = checkText(text, entry.type);
       if (err) { refuse(op, err); continue; }
       let version = { v: before.v + 1, text, turn, why };
-      if (entry.type === 'plan') {
+      if (next.commander) {
+        const criteria = criteriaFor(entry.type, op.criteria ?? before.criteria);
+        if (criteria.error) { refuse(op, criteria.error); continue; }
+        version.criteria = criteria.criteria;
+      }
+      if ((!next.commander && entry.type === 'plan') || entry.type === 'policy') {
         const planKind = op.kind != null ? String(op.kind).trim().toLowerCase() : before.kind;
         if (!PLAN_KINDS.includes(planKind)) { refuse(op, `kind must be one of ${PLAN_KINDS.join(', ')}`); continue; }
         let cards = before.cards;
@@ -159,7 +232,8 @@ export function applyOps(ledger, ops, { turn = null, board = null, planning = nu
         }
         version = { ...version, kind: planKind, cards };
       }
-      const same = version.text === before.text && JSON.stringify(version.cards ?? null) === JSON.stringify(before.cards ?? null) && version.kind === before.kind;
+      const same = version.text === before.text && JSON.stringify(version.cards ?? null) === JSON.stringify(before.cards ?? null) &&
+        JSON.stringify(version.criteria ?? null) === JSON.stringify(before.criteria ?? null) && version.kind === before.kind;
       if (same) {
         // The shakedown (2026-12-13): Gemma often "revises" to the same words when he means keep. Count it as a keep,
         // marked, rather than spending a retry on it.
@@ -176,6 +250,28 @@ export function applyOps(ledger, ops, { turn = null, board = null, planning = nu
     }
 
     const status = CLOSERS[kind];
+    if (next.commander) {
+      const outcome = kind === 'achieve' ? 'completed' : status;
+      if (!why) { refuse(op, 'Explain why this entry ended.'); continue; }
+      const objective = entry.type === 'plan' ? find(next, entry.parent) : null;
+      const context = { turn, why, by: 'steve', planning, decision,
+        evidence: outcome === 'completed' ? objective?.ending?.evidence ?? null : null };
+      closeCommander(entry, outcome, context);
+      touched.add(id);
+      applied.push({ op: kind, id, why, ending: entry.ending });
+      // Entries are created after their parents, so one pass closes descendants in order.
+      const closed = new Set([id]);
+      for (const child of active(next).filter(item => item.parent)) {
+        if (!closed.has(child.parent)) continue;
+        const reason = `Parent ${child.parent} ended.`;
+        closeCommander(child, outcome === 'invalidated' ? 'invalidated' : 'abandoned',
+          { turn, why: reason, by: 'cascade', planning, decision });
+        closed.add(child.id);
+        touched.add(child.id);
+        applied.push({ op: child.status, id: child.id, why: reason, cascade: true, ending: child.ending });
+      }
+      continue;
+    }
     entry.status = status;
     entry.closed_turn = turn;
     entry.history.push({ op: kind, turn, why, by: 'steve', planning });
@@ -204,12 +300,60 @@ export function applyOps(ledger, ops, { turn = null, board = null, planning = nu
   return { ledger: next, applied, rejected };
 }
 
-/** Raise a flag for each card of an active plan that has left his hand and battlefield. Mutates. */
+/** Record only facts visible in the supplied snapshot or new XMage history. */
+export function observeCommander(ledger, { board, history = '', turn, decision }) {
+  if (!ledger?.commander) return [];
+  const player = board?.find(seat => seat.is_you);
+  if (!player) return [];
+  const found = [];
+  for (const entry of active(ledger).filter(item => ['objective', 'task'].includes(item.type))) {
+    const version = current(entry);
+    const evidence = version.criteria.map(rule => {
+      if (rule.kind === 'cast') {
+        const expected = `${player.name} cast ${rule.name}`;
+        const line = history.split('\n').map(text => text.trim().replace(/^-\s*/u, ''))
+          .find(text => text === expected);
+        return line ? { source: 'engine_history', decision, line } : null;
+      }
+      const matching = (player.battlefield ?? []).filter(card => {
+        if (rule.exclude && words(card.name).toLowerCase() === rule.exclude.toLowerCase()) return false;
+        if (rule.untapped && card.tapped !== false) return false;
+        if (rule.name) return words(card.name).toLowerCase() === rule.name.toLowerCase();
+        // A printed type is insufficient to verify what the object is on the battlefield.
+        const typeLine = words(card.type_line);
+        if (!typeLine && rule.type?.toLowerCase() === 'creature') return card.power != null && card.toughness != null;
+        if (!typeLine && rule.type?.toLowerCase() === 'land') return card.is_land === true;
+        const part = typeLine.split(/\s+[—–-]\s+/u)[rule.subtype ? 1 : 0];
+        return Boolean(part?.toLowerCase().split(/\s+/u).includes((rule.type ?? rule.subtype).toLowerCase()));
+      });
+      if (matching.length < rule.count) return null;
+      return { source: 'visible_board', decision, criterion: rule, cards: matching.map(card => ({ id: card.id, name: card.name })) };
+    });
+    // Preserve a cast across later snapshots, while control conditions must hold in the same snapshot.
+    entry.observed ??= {};
+    evidence.forEach((item, i) => {
+      if (version.criteria[i].kind === 'cast' && item) entry.observed[`${version.v}:${i}`] = item;
+      if (version.criteria[i].kind === 'cast' && !item) evidence[i] = entry.observed[`${version.v}:${i}`] ?? null;
+    });
+    if (!evidence.every(Boolean)) continue;
+    closeCommander(entry, 'completed', { turn, decision, by: 'engine', why: 'The recorded evidence meets the criteria.', evidence });
+    found.push({ id: entry.id, type: entry.type, text: version.text, ...entry.ending });
+  }
+  return found;
+}
+
+export function finishCommanderGoal(ledger, { winner, turn, decision, endReason }) {
+  if (!ledger?.commander || !['steve', 'opponent', 'draw'].includes(winner)) return;
+  closeCommander(find(ledger, 'goal1'), winner === 'steve' ? 'completed' : 'failed',
+    { turn, decision, by: 'engine', why: 'The recorded match ended.', evidence: [{ source: 'game_result', winner, end_reason: endReason }] });
+}
+
+/** Raise a flag for each tracked card that has left his hand and battlefield. Mutates. */
 export function raiseFlags(ledger, board, { turn = null, decision = null } = {}) {
   const { cards, me } = myCards(board);
   if (!me) return [];
   const raised = [];
-  for (const plan of active(ledger, 'plan')) {
+  for (const plan of active(ledger, ledger.commander ? 'policy' : 'plan')) {
     for (const card of current(plan).cards || []) {
       if (cards[card.id]) continue;
       if (ledger.flags.some((f) => f.plan === plan.id && f.card === card.id && !f.resolved_at)) continue;
@@ -230,6 +374,20 @@ const cardList = (cards) => (cards || []).map((c) => `${c.id} ${c.name}`).join('
 /** The active ledger only: latest version of each active goal and plan, and unanswered flags.
  * The full history stays in plans.jsonl, so the prompt stays the same size all game. */
 export function renderLedger(ledger) {
+  if (ledger.commander) {
+    const lines = ['Goal, strategy, objectives, plans, tasks and policies:'];
+    const open = active(ledger);
+    const parents = new Set(open.map(entry => entry.parent));
+    for (const entry of ledger.entries.filter(item => item.status === 'active' || parents.has(item.id))) {
+      const v = current(entry);
+      const scope = entry.parent ? ` for ${entry.parent}` : '';
+      const cards = v.cards?.length ? ` [${v.kind}: ${cardList(v.cards)}]` : '';
+      const criteria = v.criteria?.length ? ` | confirm ${JSON.stringify(v.criteria)}` : '';
+      lines.push(`  ${entry.id}${scope}${cards}: ${v.text}${entry.status === 'active' ? criteria : ` [${entry.status}]`}`);
+    }
+    for (const f of openFlags(ledger)) lines.push(`  Flag ${f.plan}: ${f.card} ${f.name} ${f.where}.`);
+    return lines.join('\n');
+  }
   const goals = active(ledger, 'goal');
   if (!goals.length) return 'Your goals and plans: none yet.';
   const lines = ['Your goals and plans:'];
@@ -255,12 +413,15 @@ export function openFlags(ledger) {
 /** The user message for a planning call. */
 export function renderPlanning({ ledger, boardText, recent, turn }) {
   // turn is XMage's round; its history counts each player's turn (see whenLine in decide.mjs).
-  const out = [`Round ${turn ?? '?'}: your turn is starting. Update your goals and plans.`, '', boardText || 'Board: unknown.'];
+  const out = [ledger.commander ? `Round ${turn ?? '?'}: update your approach for the current board.`
+    : `Round ${turn ?? '?'}: your turn is starting. Update your goals and plans.`, '', boardText || 'Board: unknown.'];
   if (recent?.trim()) out.push('', 'Since your last planning (each player\'s turn counts: round N is turns 2N-1 and 2N):', recent.trim());
   out.push('', renderLedger(ledger));
   const open = openFlags(ledger);
-  if (open.length) out.push(`Answer each flagged plan with any op (keep, revise, achieve, abandon or invalidate).`);
-  out.push('', `New ids, in order: goal${ledger.next.goal}, goal${ledger.next.goal + 1}...; plan${ledger.next.plan}, plan${ledger.next.plan + 1}...`);
+  if (open.length) out.push(ledger.commander ? 'Answer each flagged entry with an operation.'
+    : 'Answer each flagged plan with any op (keep, revise, achieve, abandon or invalidate).');
+  out.push('', ledger.commander ? `Next free ids: ${Object.entries(ledger.next).map(([type, n]) => type + n).join(', ')}.`
+    : `New ids, in order: goal${ledger.next.goal}, goal${ledger.next.goal + 1}...; plan${ledger.next.plan}, plan${ledger.next.plan + 1}...`);
   out.push('Reply with one JSON object: {"ops": [...]}. An empty list keeps everything as it is.');
   return out.join('\n');
 }
@@ -295,7 +456,7 @@ export function checkAdherence(ledger, p, move) {
   const attackDecision = choices.some((c) => c.choice_type === 'attacker');
   const blockDecision = choices.some((c) => c.choice_type === 'blocker');
   const verdicts = [];
-  for (const plan of active(ledger, 'plan')) {
+  for (const plan of active(ledger, ledger.commander ? 'policy' : 'plan')) {
     const v = current(plan);
     if (v.kind === 'open' || !v.cards?.length) continue;
     const ids = v.cards.map((c) => c.id);
@@ -320,7 +481,7 @@ export function checkServes(ledger, serves, verdicts) {
   const claim = String(serves).trim();
   if (claim.toLowerCase() === 'none') return { serves: 'none', serves_valid: true, claim_mismatch: false };
   const plan = find(ledger, claim);
-  const valid = Boolean(plan && plan.type === 'plan' && plan.status === 'active');
+  const valid = Boolean(plan && (plan.type === 'plan' || (ledger.commander && plan.type === 'task')) && plan.status === 'active');
   // Claiming to serve a plan while going against one (that one or another) is a mismatch.
   const claim_mismatch = valid && verdicts.some((v) => v.verdict === 'contradicts');
   return { serves: claim, serves_valid: valid, claim_mismatch };

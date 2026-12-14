@@ -3170,10 +3170,27 @@ main#workspace[data-view="table"] { width: calc(100% - 24px); max-width: none; m
 .table-sidebar-collapse { position: absolute; top: 8px; right: 8px; z-index: 2; padding: 2px 8px; }
 .table-mind-reopen { padding: 6px 8px; align-self: start; }
 .table-history-top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 8px; }
-.table-recall-list { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 8px; max-height: 20rem; overflow-y: auto; }
+.table-recall-list { list-style: none; margin: 8px 0 0; padding: 0; max-height: min(58vh, 38rem); overflow-y: auto; }
 .table-recall-item { padding: 8px 10px; border-radius: 10px; background: var(--glass-well); border: 1px solid rgba(199, 160, 255, .2); display: grid; gap: 3px; }
 .table-recall-head { margin: 0; font-size: .78rem; font-weight: 700; color: var(--gold); }
 .table-recall-line { margin: 0; font-size: .83rem; color: var(--text); }
+.recall-picker { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 8px; font-size: .8rem; }
+.recall-picker select { width: 100%; }
+.recall-frame { gap: 10px; }
+.recall-decision { margin: 0; font-size: .87rem; }
+.recall-channel { min-width: 0; display: grid; gap: 8px; border-left: 2px solid var(--recall-accent); padding-left: 10px; }
+.recall-memory { --recall-accent: #c7a0ff; }
+.recall-knowledge { --recall-accent: #7dd4b2; }
+.recall-channel h4 { margin: 0; font-size: .85rem; color: var(--recall-accent); }
+.recall-hit { min-width: 0; padding: 8px; display: grid; gap: 5px; border-radius: 8px; background: var(--glass-well); }
+.recall-origin { margin: 0; font-size: .76rem; color: var(--recall-accent); overflow-wrap: anywhere; }
+.recall-details { min-width: 0; font-size: .78rem; overflow-wrap: anywhere; }
+.recall-details summary { cursor: pointer; }
+.recall-details blockquote { margin: 5px 0; padding-left: 8px; border-left: 1px solid var(--recall-accent, var(--gold)); }
+.recall-fields { display: grid; grid-template-columns: minmax(6rem, 1fr) minmax(0, 2fr); gap: 3px 8px; margin: 6px 0; }
+.recall-fields dt { font-weight: 600; }
+.recall-fields dd { margin: 0; }
+.recall-prompt { margin: 6px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .table-history-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
 .table-score-bar { display: inline-flex; flex-wrap: wrap; gap: 4px; }
 .table-score-btn {
@@ -4166,3 +4183,8 @@ main#workspace[data-view="workshop"] { width: 100%; max-width: none; min-height:
 
 /* A guest star on the memory map: lives in another view, here for a link (2026-12-14). */
 .memory-popup-guest { margin: 4px 0 6px; color: #d9b8ff; font-size: .78rem; font-style: italic; }
+.table-intent { padding: .35rem 0 .35rem .65rem; border-inline-start: 1px solid #bc93f155; }
+.table-intent > .table-intent { margin-inline-start: .3rem; }
+.table-plan-ending { margin-block: .2rem; }
+.table-plan-ending summary { color: var(--muted); cursor: pointer; }
+.table-plan-evidence { padding: .4rem .55rem; margin-block: .35rem; background: #bc93f113; border-radius: .45rem; }

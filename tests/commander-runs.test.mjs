@@ -9,16 +9,21 @@ import { createCommanderRuns } from '../server/magic/commander-runs.mjs';
 test('Commander batch pins both lists, stops at a game boundary, and persists its result', async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'steve-commander-run-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const deck = { id: 'elf', name: 'Elven Empire', version: 1, draft: { commander: 'Lathril' } };
+  const deck = { id: 'elf', deckId: 'workshop:elf', name: 'Elven Empire', version: 1, draft: { commander: 'Lathril' } };
   const input = { steve: 'elf-v1', opponent: 'mirror', count: 2, provider: 'local', temperature: 0.2 };
   let game;
   let finish;
   let launches = 0;
+  let currentRevision = 0;
   const deps = {
     directory: () => root,
     workshop: { commanderChoices: () => [], resolveCommander: () => deck },
     pinPilot: async provider => ({ provider, model: 'Test Gemma', thinking: true, maxTokens: 4096 }),
     snapshotKnowledge: () => [{ id: 'elves', revision: 2 }],
+    readDeckMemory: args => {
+      assert.deepEqual(args, { deckId: 'workshop:elf', branch: 'main' });
+      return { revision: currentRevision };
+    },
     prepare: () => {
       const file = path.join(root, 'elf.dck');
       fs.writeFileSync(file, 'Elf deck');
@@ -28,12 +33,14 @@ test('Commander batch pins both lists, stops at a game boundary, and persists it
       current: () => game,
       async start(input, table) {
         launches++;
-        assert.equal(input.run_mode, 'benchmark');
-        assert.equal(input.file, false);
         assert.deepEqual(table.library, [{ id: 'elves', revision: 2 }]);
-        assert.equal(table.emptyMemory, true);
         assert.equal(table.files.deck.sha256, table.files.opponent.sha256);
         assert.equal(table.pilot.model, 'Test Gemma');
+        if (input.run_mode === 'coaching') return table;
+        assert.equal(input.run_mode, 'benchmark');
+        assert.equal(input.file, false);
+        assert.equal(table.emptyMemory, false);
+        assert.equal(table.pinnedRevision, 4);
         game = { id: 'test-game', busy: true, done: new Promise(resolve => {
           finish = () => {
             Object.assign(game, { busy: false, status: 'finished',
@@ -46,7 +53,12 @@ test('Commander batch pins both lists, stops at a game boundary, and persists it
     },
   };
   const runs = createCommanderRuns(deps);
-  const run = await runs.start(input);
+  const untrained = await runs.deal(input);
+  assert.equal(untrained.emptyMemory, true);
+  assert.equal(untrained.pinnedRevision, 0);
+  currentRevision = 4;
+  const run = await runs.start({ ...input, memory: 'empty', memory_branch: 'old-experiment', memory_revision: 1 });
+  currentRevision = 5;
   await assert.rejects(runs.deal(input), /busy/);
   runs.stop();
   assert.equal(runs.list()[0].status, 'stopping');
@@ -55,8 +67,9 @@ test('Commander batch pins both lists, stops at a game boundary, and persists it
   const [stored] = createCommanderRuns(deps).list();
   assert.equal(stored.id, run.id);
   assert.equal(stored.status, 'stopped');
-  assert.equal(launches, 1);
-  assert.deepEqual(stored.setup, { ...input, run: 'benchmark', rules: false, shared: true, memory: 'empty', memory_branch: 'main', memory_revision: 0 });
+  assert.equal(launches, 2);
+  assert.deepEqual(stored.setup, { ...input, run: 'benchmark', rules: false, shared: true });
+  assert.deepEqual(stored.settings.deck_memory, { mode: 'pinned', deck_id: 'workshop:elf', branch: 'main', revision: 4 });
   assert.deepEqual(stored.settings.knowledge_revisions, [{ id: 'elves', revision: 2 }]);
   assert.equal(stored.games.length, 1);
   assert.equal(stored.games[0].status, 'completed');

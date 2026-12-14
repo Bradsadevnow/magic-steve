@@ -8,6 +8,7 @@
  */
 import fs from 'node:fs';
 import { lessonLine } from './lessons.mjs';
+import { magicIdentity } from './identity.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -25,6 +26,7 @@ const PROMPTS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'prompts
  *   3  2026-12-13: prominent Life line at the top, compact land lines (no mana-ability rules clutter), and a
  *      Recent turns recap on decisions so life totals and recent plays are immediately visible. */
 export const TABLE_ENV_VERSION = 4;
+export const COMMANDER_TABLE_ENV_VERSION = 6;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -48,23 +50,26 @@ export function primer() {
 }
 
 /** The decision system prompt for a rung. */
-export function systemPrompt(mode) {
+export function systemPrompt(mode, { commander = false } = {}) {
   if (!MODES.includes(mode)) throw new Error(`unknown mode '${mode}' (one of ${MODES.join(', ')})`);
   if (!BUILT_MODES.has(mode)) throw new Error(`mode '${mode}' isn't built yet; only ${[...BUILT_MODES].join(', ')} so far`);
   const memory = MEMORY_MODES.has(mode) ? `\n\n${readPrompt('memory.md')}` : '';
   const knowledge = KNOWLEDGE_MODES.has(mode)
     ? '\n\nYour domain knowledge:\n- Prompts may include a "DOMAIN KNOWLEDGE" section with principles you have learned, when they apply, and known exceptions.\n- Prioritize verified domain principles over one-off past anecdotes, while respecting listed exceptions and the live board.'
     : '';
-  return `${primer()}\n\n${readPrompt('planning.md')}${memory}${knowledge}`;
+  const instructions = commander ? magicIdentity('gameplay') + '\n\n' + primer().replace(/\r\n/g, '\n').split('\n\n').slice(1).join('\n\n')
+    .replace(/- Mulligan questions:[^\n]+/u, '- At a mulligan prompt, follow the stated hand size and cost. Yes requests the mulligan offered and no keeps the hand.') : primer();
+  return `${instructions}\n\n${readPrompt(commander ? 'commander-decision.md' : 'planning.md')}${memory}${knowledge}`;
 }
 
 /** The system prompt for the planning call at the start of each of his turns. */
-export function planningSystemPrompt(mode = 'planning') {
+export function planningSystemPrompt(mode = 'planning', { commander = false } = {}) {
   const memory = MEMORY_MODES.has(mode) ? `\n\n${readPrompt('memory.md')}` : '';
   const knowledge = KNOWLEDGE_MODES.has(mode)
     ? '\n\nYour domain knowledge:\n- Use recalled domain principles and their exceptions to shape your goals and plans.'
     : '';
-  return `${readPrompt('planning-call.md')}${memory}${knowledge}`;
+  const planning = readPrompt(commander ? 'commander-planning.md' : 'planning-call.md');
+  return `${commander ? magicIdentity('gameplay') + '\n\n' : ''}${planning}${memory}${knowledge}`;
 }
 
 /** The memories one recall brought back, as he reads them: each labelled by its source (lessons.mjs), so his own

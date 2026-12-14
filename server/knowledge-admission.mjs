@@ -6,6 +6,7 @@
  */
 import { applyKnowledgeOp, getDomainTree, listKnowledge, runInTx, tensionOf } from './knowledge.mjs';
 import { getDb } from './memory.mjs';
+import { magicIdentity } from './magic/identity.mjs';
 
 const VALID_ADMISSION_OPS = new Set([
   'establish',
@@ -57,6 +58,7 @@ export async function proposeKnowledgeOps({
   }).join('\n');
 
   const system = [
+    ...(tree.id === 'mtg' ? [magicIdentity('learning')] : []),
     `You maintain Steve's domain knowledge library for "${tree.label}" (${tree.id}).`,
     'Separate enduring domain principles from one-off anecdotes. Only propose operations directly supported by the provided evidence.',
     'Evidence hierarchy (highest to lowest):',

@@ -23,6 +23,16 @@ Preserve the chain from Brew conversation to admitted memory and its revision, r
 
 ## Current checkpoint
 
+### Commander identity and planning
+
+Steve has a short Commander identity and operational instructions for conversation, brew, gameplay, review, and learning. The charter describes how he uses evidence and leaves strategic choices to the deck and game.
+
+Commander environment 5 starts with the fixed goal of winning. The versioned ledger nests strategy, objective, plan, and task under that goal. Policies can survive a strategy change. Actions are the ordered legal choices from XMage. Mana, timing, and available targets remain engine constraints.
+
+Objectives and tasks support observable criteria such as control of named permanents or a recorded cast. A type-dependent check needs evidence about the current permanent. Missing telemetry leaves the claim unverified. The recorded result settles the game goal. Completed, failed, invalidated, and abandoned are plan endings. Mind & Scoring shows the reason and supporting evidence, and the existing human 0–4 decision ratings remain the only numeric judgment.
+
+Run a fresh Commander baseline before comparing full-game results with environment 5.
+
 Step 3 implemented and verified on December 14, 2026 (`tests/deck-memory.test.mjs`, `tests/workshop.test.mjs`, `tests/commander-runs.test.mjs`, `tests/cockpit.test.mjs`):
 - **Deck-scoped memory, branches, and snapshots:** `ltm_facts`, `memory_proposals`, `training_exchanges`, immutable `deck_memory_revisions`, and per-deck/branch snapshots (`snapshotDeckMemory` / `restoreDeckMemoryRevision`) are scoped to `(deck_id, branch)` with server-side `403` enforcement.
 - **116 Commander decks imported & Setup↔Workshop↔Game unified:** All 116 Commander `.dck` lists are imported in `workshop_decks`, sorted/filtered by color identity, and linked to `workshop:<id>` on Setup; Brew chat recalls active deck memories and extracts new turns incrementally per branch; interactive games dealt from Setup auto-file `workshop-recap.json` and scoped `training_exchanges` (`fileWorkshopGameExchange`). Gameplay `enableThinking` is disabled for responsiveness.

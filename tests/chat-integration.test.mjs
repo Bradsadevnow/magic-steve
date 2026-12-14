@@ -398,7 +398,8 @@ test('cockpit API streams drafts, commits once, persists thinking, and aborts cl
   // The Identity page sees exactly what Steve was last told.
   const identity = await (await fetch(base + '/api/identity')).json();
   assert.equal(identity.ok, true);
-  assert.match(identity.conversationPrompt, /a friend, not a host/);
+  assert.match(identity.conversationPrompt, /Talk about Magic/);
+  assert.match(identity.charter.join(' '), /a Commander player/);
   assert.ok(identity.lastPrompt.systemPrompt.includes(identity.conversationPrompt), 'the last prompt carries the conversation prompt');
   assert.ok(identity.charter.every(line => identity.lastPrompt.systemPrompt.includes(line)), 'and the charter');
   assert.ok(Array.isArray(identity.versions));

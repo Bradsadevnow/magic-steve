@@ -5,6 +5,7 @@
  * no game state. */
 import { burstFrom } from './sparkle.js';
 import { CommanderSetup } from './commander-setup.js';
+import { LiveRecall } from './live-recall.js';
 
 const art = name => `/api/magic/art?name=${encodeURIComponent(name)}`;
 
@@ -78,7 +79,9 @@ export class MagicTable {
     this.overrideBtn = get('table-override');
     this.ledger = get('table-ledger');
     this.ledgerBody = get('table-ledger-body');
-    this.recallList = get('table-recall-list');
+    const recallList = get('table-recall-list');
+    const recallPicker = get('table-recall-prompt');
+    this.liveRecall = recallList && recallPicker ? new LiveRecall(document, recallList, recallPicker) : null;
     this.historyList = get('table-history-list');
     this.scoreSummary = get('table-score-summary');
     this.screenGame = get('table-screen-game');
@@ -286,6 +289,7 @@ export class MagicTable {
     this.review.checked = Boolean(c.review);
     this.root.dataset.paused = String(Boolean(coaching && c.paused));
     this.status.textContent = this.statusText(table);
+    this.liveRecall?.update(g?.id, table.recalls, table.knowledge_recalls, table.decisions, table.plans);
     if (!g) return;
     const canTalk = live && g.status === 'running' && g.run_mode !== 'benchmark';
     this.chatInput.disabled = !canTalk || Boolean(c.talking);
@@ -298,7 +302,6 @@ export class MagicTable {
     this.drawDecision(table.pending, table.proposal);
     this.drawProposal(table.proposal, table.pending);
     this.drawLedger(table.ledger);
-    this.drawRecalls(table.recalls || [], table.knowledge_recalls || []);
     if (g.id !== this.scoreGameId) {
       this.scoreGameId = g.id;
       this.scores = {};
@@ -602,6 +605,31 @@ export class MagicTable {
     this.ledger.hidden = !ledger;
     if (!ledger) return;
     this.ledgerBody.replaceChildren();
+    if (ledger.commander) {
+      const draw = (parent, root) => {
+        for (const entry of entries.filter(item => (item.parent ?? null) === parent)) {
+          const version = entry.versions.at(-1);
+          const row = el('div', `table-intent is-${entry.status}`);
+          const head = el('p', 'table-plan');
+          head.append(el('span', 'table-chip', entry.type),
+            ` ${version.text}${version.v > 1 ? ` · v${version.v}` : ''}`);
+          row.append(head);
+          if (version.criteria?.length && !entry.ending) {
+            const criteria = version.criteria.map(rule => rule.kind === 'cast' ? `Cast ${rule.name}`
+              : `Control ${rule.count} ${rule.untapped ? 'untapped ' : ''}${rule.name ?? rule.type ?? rule.subtype}${rule.exclude ? ` other than ${rule.exclude}` : ''}`);
+            row.append(el('p', 'subtext', criteria.join(' · ')));
+          }
+          if (entry.ending) row.append(this.endingDetail(entry.ending));
+          draw(entry.id, row);
+          root.append(row);
+        }
+      };
+      draw(null, this.ledgerBody);
+      for (const f of (ledger.flags ?? []).filter(flag => !flag.resolved_at)) {
+        this.ledgerBody.append(el('p', 'table-flag', `${f.plan}: ${f.name} ${f.where}`));
+      }
+      return;
+    }
     const goals = entries.filter(e => e.type === 'goal');
     if (!goals.length) { this.ledgerBody.append(el('p', 'subtext', 'No goals yet; he sets them at the start of his turn.')); return; }
     for (const goal of goals) {
@@ -618,6 +646,22 @@ export class MagicTable {
       this.ledgerBody.append(box);
     }
     for (const f of ledger.flags || []) this.ledgerBody.append(el('p', 'table-flag', `⚑ ${f.plan}: ${f.name} ${f.where}`));
+  }
+
+  endingDetail(ending) {
+    const detail = el('details', 'table-plan-ending');
+    const status = ending.status.charAt(0).toUpperCase() + ending.status.slice(1);
+    const label = ending.by === 'cascade' ? 'parent ended' : ending.verification;
+    const moment = ending.decision ? ` · ${ending.planning ? 'before ' : ''}decision #${ending.decision}` : '';
+    detail.append(el('summary', null, `${status} · ${label}${moment}`));
+    if (ending.why) detail.append(el('p', 'subtext', ending.why));
+    for (const proof of ending.evidence ?? []) {
+      const source = proof.source === 'engine_history' ? proof.line
+        : proof.source === 'game_result' ? `Recorded result: ${proof.winner}`
+          : `Visible board: ${proof.cards.map(card => card.name).join(', ')}`;
+      detail.append(el('p', 'subtext', source));
+    }
+    return detail;
   }
 
   applyScoresUpdate({ game, scores } = {}) {
@@ -643,35 +687,6 @@ export class MagicTable {
     if (this.table?.decisions) this.drawHistory(this.table.decisions);
   }
 
-  drawRecalls(recalls = [], knowledgeRecalls = []) {
-    if (!this.recallList) return;
-    this.recallList.replaceChildren();
-    const recentK = knowledgeRecalls.filter(r => (r.nodes || []).length).slice(-5).reverse();
-    for (const r of recentK) {
-      const item = el('li', 'table-recall-item is-knowledge');
-      item.append(el('p', 'table-recall-head', `📚 Knowledge · ${r.kind === 'planning' ? 'Planning' : `Decision #${r.n ?? '?'}`}${r.turn ? ` · T${r.turn}` : ''}`));
-      for (const n of r.nodes || []) {
-        item.append(el('p', 'table-recall-line', `[${n.standing} r${n.revision}] ${n.title}: ${n.principle}`));
-      }
-      this.recallList.append(item);
-    }
-    const recent = recalls.filter(r => (r.memories || r.shown || []).length).slice(-6).reverse();
-    if (!recent.length && !recentK.length) {
-      this.recallList.append(el('li', 'subtext', 'No knowledge or memories recalled yet in this game.'));
-      return;
-    }
-    for (const r of recent) {
-      const item = el('li', 'table-recall-item');
-      const head = el('p', 'table-recall-head', `${r.kind === 'planning' ? 'Planning' : `Decision #${r.n ?? '?'}`}${r.turn ? ` · T${r.turn}` : ''}`);
-      item.append(head);
-      for (const m of r.memories || []) {
-        const icon = m.category === 'instruction' ? '🫶' : m.category === 'game_record' ? '📜' : '💭';
-        item.append(el('p', 'table-recall-line', `${icon} ${m.fact || ''}`));
-      }
-      this.recallList.append(item);
-    }
-  }
-
   drawHistory(decisions) {
     this.historyList.replaceChildren();
     const scoredList = Object.values(this.scores);
@@ -684,13 +699,18 @@ export class MagicTable {
       }
     }
     for (const d of [...decisions].reverse()) {
-      if (d.decided_by === 'auto') continue;
+      if (d.decided_by === 'auto' && !d.planning_evidence?.length) continue;
       const item = el('li', `table-history-item by-${d.decided_by}`);
       const head = el('p', 'table-history-head');
       head.append(el('span', 'table-history-n', `#${d.n}${d.turn ? ` · T${d.turn}` : ''}`), ` ${d.message} → `, el('strong', null, d.move),
         el('span', `table-outcome outcome-${d.outcome}`, OUTCOME_LABEL[d.outcome] || d.outcome));
       item.append(head);
       if (d.why) item.append(el('p', 'table-history-why', d.why));
+      for (const ending of d.planning_evidence ?? []) {
+        const evidence = el('section', 'table-plan-evidence');
+        evidence.append(el('strong', null, ending.text), this.endingDetail(ending));
+        item.append(evidence);
+      }
       const chips = el('p', 'table-history-chips');
       if (d.serves && d.serves !== 'none') chips.append(el('span', 'table-chip', `serves ${d.serves}`));
       for (const v of d.plan_check || []) if (v.verdict !== 'unrelated') chips.append(el('span', `table-chip verdict-${v.verdict}`, `${v.plan} ${v.verdict}`));
@@ -702,7 +722,7 @@ export class MagicTable {
         item.append(el('p', 'table-score-note', [saved.better_play ? `Better: ${saved.better_play}` : '', saved.note || ''].filter(Boolean).join(' — ')));
       }
       const gameId = this.table?.game?.id;
-      if (gameId && d.decided_by !== 'runtime') {
+      if (gameId && !['runtime', 'auto'].includes(d.decided_by)) {
         const actions = el('div', 'table-history-actions');
         const scoreBar = el('div', 'table-score-bar');
         for (const lvl of SCORE_LEVELS) {

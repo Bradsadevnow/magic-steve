@@ -27,8 +27,6 @@ export class CommanderSetup {
     this.get('refresh').addEventListener('click', () => void this.refresh());
     this.get('provider').addEventListener('change', () => this.renderPilot());
     this.get('mode').addEventListener('change', () => this.renderPilot());
-    this.get('memory')?.addEventListener('change', () => void this.syncMemoryOptions());
-    this.get('memory-branch')?.addEventListener('change', () => void this.syncMemoryRevisions());
     for (const seat of ['steve', 'opponent']) {
       this.get(seat).addEventListener('change', () => this.renderSeats());
       this.get(seat + '-workshop').addEventListener('click', () => void this.openWorkshop(seat));
@@ -168,66 +166,7 @@ export class CommanderSetup {
     }
     this.renderTrays();
     this.renderGallery();
-    void this.syncMemoryOptions();
     this.available();
-  }
-
-  deckScopeId(deck) {
-    if (!deck) return null;
-    if (deck.deckId) return deck.deckId;
-    if (deck.source === 'workshop' && deck.id) return `workshop:${deck.id}`;
-    if (deck.name) return `stock:${deck.name.toLowerCase().replace(/[^a-z0-9]+/gu, '-').replace(/^-|-$/gu, '')}`;
-    return null;
-  }
-
-  async syncMemoryOptions() {
-    const modeEl = this.get('memory');
-    const branchWrap = this.get('memory-branch-wrap');
-    const revWrap = this.get('memory-rev-wrap');
-    if (!modeEl) return;
-    const pinned = modeEl.value === 'pinned';
-    if (branchWrap) branchWrap.hidden = !pinned;
-    if (revWrap) revWrap.hidden = !pinned;
-    const footerLabel = this.document.querySelector('.commander-actions span strong');
-    if (!pinned) {
-      if (footerLabel) footerLabel.textContent = 'Empty';
-      return;
-    }
-    const deckId = this.deckScopeId(this.selection('steve'));
-    const branchSel = this.get('memory-branch');
-    if (!deckId || !branchSel) return;
-    try {
-      const data = await this.api(`memory/${encodeURIComponent(deckId)}`);
-      const branches = data.branches?.length ? data.branches : [{ branch: 'main', current_revision: 0 }];
-      this.memoryBranches = branches;
-      const prev = branchSel.value || 'main';
-      branchSel.replaceChildren();
-      for (const b of branches) {
-        const opt = this.el('option', `${b.branch} (r${b.current_revision})`);
-        opt.value = b.branch;
-        branchSel.append(opt);
-      }
-      branchSel.value = branches.some(b => b.branch === prev) ? prev : branches[0].branch;
-      this.syncMemoryRevisions();
-    } catch { /* ignore */ }
-  }
-
-  syncMemoryRevisions() {
-    const branchSel = this.get('memory-branch');
-    const revSel = this.get('memory-revision');
-    const footerLabel = this.document.querySelector('.commander-actions span strong');
-    if (!branchSel || !revSel) return;
-    const active = (this.memoryBranches || []).find(b => b.branch === branchSel.value);
-    const maxRev = Number(active?.current_revision || 0);
-    const prev = revSel.value;
-    revSel.replaceChildren(Object.assign(this.el('option', `Latest (r${maxRev})`), { value: '' }));
-    for (let r = maxRev; r >= 1; r--) {
-      revSel.append(Object.assign(this.el('option', `r${r}`), { value: String(r) }));
-    }
-    revSel.value = prev && Number(prev) <= maxRev ? prev : '';
-    if (footerLabel && this.get('memory')?.value === 'pinned') {
-      footerLabel.textContent = `${branchSel.value}@r${revSel.value || maxRev}`;
-    }
   }
 
   readStoredList(key) {
@@ -550,15 +489,10 @@ export class CommanderSetup {
   }
 
   inputs() {
-    const memMode = this.get('memory')?.value || 'empty';
-    const memBranch = this.get('memory-branch')?.value || 'main';
-    const memRev = this.get('memory-revision')?.value;
     return {
       steve: this.get('steve').value, opponent: this.get('opponent').value, provider: this.get('provider').value,
       run: this.get('mode').value, temperature: Number(this.get('temperature').value), count: Number(this.get('count').value),
       rules: this.get('rules').checked, shared: this.get('shared').checked, review: this.get('review').checked,
-      memory: memMode,
-      ...(memMode === 'pinned' ? { memory_branch: memBranch, ...(memRev ? { memory_revision: Number(memRev) } : {}) } : {}),
     };
   }
 
@@ -629,13 +563,13 @@ export class CommanderSetup {
       this.say('A pinned deck from that run is unavailable in Setup.');
       return;
     }
-    for (const [key, value] of Object.entries(setup)) {
-      if (key === 'rules' || key === 'shared') this.get(key).checked = value;
-      else this.get(key === 'run' ? 'mode' : key).value = value;
-    }
+    for (const key of ['steve', 'opponent', 'provider', 'count', 'temperature']) this.get(key).value = setup[key];
+    this.get('mode').value = setup.run;
+    this.get('rules').checked = setup.rules === true;
+    this.get('shared').checked = setup.shared !== false;
     this.renderSeats();
     this.renderPilot();
-    this.say('Setup copied. The next run will pin the current model and shared knowledge.');
+    this.say('Setup copied. The next run will pin the current deck memory, model, and shared knowledge.');
     this.get('steve-browse')?.focus();
   }
 

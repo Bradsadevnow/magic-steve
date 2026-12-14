@@ -516,8 +516,7 @@ test('OpenAI streams live proposals through the gate and Sleep thinks with GPT t
   const namePrompt = requests.at(-1).body.messages[0].content;
   assert.match(namePrompt, /\[confirmed fact; sources: operator(; you felt [^\]]+)?\] The user's name is Brad\./);
   assert.match(namePrompt, /:\nAbout them:\n  - \[confirmed fact/, 'recalled memories are grouped by who they are about');
-  assert.match(namePrompt, /Confirmed facts are true. Bring them up yourself when they connect to what's being said, not only when asked/,
-    'Steve is told to trust and use a recalled fact like his host’s name');
+  assert.match(namePrompt, /What you remember\. Use only what helps with the current discussion/);
   assert.doesNotMatch(namePrompt, /force them in|background for this reply/);
 
 });
