@@ -462,11 +462,9 @@ export class Workshop {
       const archived = Number(this.deck?.brewArchived?.[branch] ?? 0);
       const pending = Math.max(0, totalTurns - archived);
       trainBtn.disabled = !usable || pending === 0;
-      trainBtn.textContent = !this.deck || totalTurns === 0
-        ? '🧠 Extract to Deck Memory'
-        : pending > 0
-          ? '🧠 Extract to Deck Memory (' + pending + ' new)'
-          : '🧠 Deck Memory synced';
+      // No count on the button: "(9 new)" read like nine new memories, but it counted Brew turns (Brad, 2026-12-14).
+      trainBtn.textContent = pending > 0 || !this.deck || totalTurns === 0 ? '🧠 Extract to Deck Memory' : '🧠 Deck Memory synced';
+      trainBtn.title = pending > 0 ? pending + ' Brew turn' + (pending === 1 ? '' : 's') + ' not extracted yet' : '';
     }
   }
 
