@@ -86,6 +86,21 @@ function startBedtime(trigger = 'extract') {
   return started;
 }
 
+/**
+ * The last step after a review (restored 2026-12-14; cut on 2026-12-13): once a conversation has no suggestions
+ * left to decide, its new memories get a link pass in the background on the jobs' brain. Suggestions wait for review.
+ */
+function linkReviewedConversation(proposalId, indexed) {
+  linkAfterReview(proposalId, { prepare: () => indexed })
+    .then(result => {
+      if (!result) return;
+      if (result.busy) console.log(`Links for conversation #${result.conversation} wait: Steve was already finding links.`);
+      else console.log(`Linked conversation #${result.conversation}: ${result.added} link and ${result.merges ?? 0} merge suggestion(s) for ${result.memories} new memories.`);
+      if (result.added || result.merges) broadcastBrain();
+    })
+    .catch(error => console.warn('Linking after review:', error.message));
+}
+
 /** Why memory can't be swapped out right now, or '' if it can. */
 function memoryBusyReason() {
   if (getConsolidation().running) return 'Steve is consolidating.';
@@ -1237,8 +1252,9 @@ const server = http.createServer(async (req, res) => {
       assertProposalScope(getDb(), body.id, scope);
       const result = reviewProposal(body.id, body.decision, { allowExtraction });
       if (result.forbidden) return sendJson(res, 403, { ok: false, error: result.error });
-      if (result.admittedFact) refreshMemoryIndex().catch(error => console.warn('Memory indexing:', error.message));
+      const indexed = result.admittedFact ? refreshMemoryIndex().catch(error => console.warn('Memory indexing:', error.message)) : null;
       broadcastBrain();
+      if (result.ok && !result.replayed) linkReviewedConversation(result.proposalId, indexed);
       return sendJson(res, result.ok ? 200 : 400, {
         ...result,
         proposals: listProposals('pending', 50, scope),

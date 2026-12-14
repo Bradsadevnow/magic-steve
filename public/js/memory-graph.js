@@ -543,7 +543,7 @@ export class MemoryGraph {
     this.ui['sky-hint'].textContent = !this.all.length ? 'Steve’s sky fills in as you approve memories.'
       : filtered && !this.items.length ? 'No memories match these filters.'
         : this.links.length ? 'Click a star to see its links. Drag to move around, pinch or Ctrl+scroll to zoom.'
-          : 'No links yet. Press ✦ Find links & merges to let Steve suggest some.';
+          : 'No links yet. Steve suggests some after each conversation you finish reviewing.';
     this.renderLegend();
     this.renderList();
     this.renderReview();

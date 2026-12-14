@@ -465,3 +465,69 @@ test('a Brew reply that runs long or is cut off keeps its finished suggestions i
   reply = () => ({ content: '{"proposals":[{"about":"steve","fact":"cut', finish: 'length' });
   await assert.rejects(extraction.extractMemoryExchange(file('nothing')), /incomplete proposal list/u, 'nothing whole is still an error');
 });
+
+test('a fully reviewed conversation gets a link pass, and memories of two different decks never link', async (t) => {
+  const previousKey = process.env.STEVE_OPENAI_API_KEY;
+  const previousBrain = process.env.STEVE_BRAIN;
+  delete process.env.STEVE_OPENAI_API_KEY;
+  process.env.STEVE_BRAIN = 'local';
+  const { load, setCleanup } = makeTempServer(t);
+  const memory = await load('memory.mjs');
+  const { fileWorkshopBrewExchange } = await load('deck-memory.mjs');
+  const extraction = await load('memory-extraction.mjs');
+  const links = await load('memory-links.mjs');
+  const db = memory.initMemoryStore();
+  let reply = () => ({});
+  const mock = http.createServer((req, res) => {
+    let raw = '';
+    req.on('data', chunk => { raw += chunk; });
+    req.on('end', () => {
+      const body = JSON.parse(raw);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(reply(body)) }, finish_reason: 'stop' }], model: 'mock' }));
+    });
+  });
+  await new Promise(resolve => mock.listen(0, '127.0.0.1', resolve));
+  setCleanup(() => {
+    mock.close();
+    if (previousKey !== undefined) process.env.STEVE_OPENAI_API_KEY = previousKey;
+    if (previousBrain === undefined) delete process.env.STEVE_BRAIN; else process.env.STEVE_BRAIN = previousBrain;
+    memory.closeMemoryStore();
+  });
+  memory.saveLlmConfig({ baseUrl: `http://127.0.0.1:${mock.address().port}/v1`, model: 'mock' });
+  const general = memory.admitFact({ key: 'likes_value', fact: 'Steve prioritizes card advantage.', provenance: 'steve_self', category: 'tactics' }).id;
+  const goblins = memory.admitFact({ key: 'goblin_rush', fact: 'Steve rushes with Goblins.', provenance: 'steve_self', category: 'tactics' }).id;
+  db.prepare('UPDATE ltm_facts SET deck_id = ? WHERE id = ?').run('deck-goblins', goblins);
+
+  const STEVE = 'Beast Whisperer refuels us, and after a wipe we fall back to cheap Elves first.';
+  const filed = fileWorkshopBrewExchange({ deckId: 'workshop:elves', deckName: 'Elves', branch: 'main', deckVersion: 1, db,
+    turns: [{ id: 'a', message: 'Tell me the plan.', reply: STEVE }] });
+  reply = body => {
+    const { turns } = JSON.parse(body.messages[1].content);
+    const turnId = turns.find(turn => turn.text === STEVE).id;
+    const belief = (key, fact, category) => ({ about: 'steve', action: 'new', targetId: null, key, fact, category, reason: 'Pilots the deck.', evidence: [{ turnId, quote: STEVE }] });
+    return { proposals: [belief('whisperer', 'Steve believes Beast Whisperer refuels his hand.', 'synergy'),
+      belief('wipe', 'Steve believes he rebuilds with cheap Elves after a wipe.', 'game_plan')] };
+  };
+  const { exchange } = await extraction.extractMemoryExchange(filed.exchangeId);
+  const [first, second] = exchange.proposals.map(item => item.id);
+  memory.reviewProposal(first, 'approved');
+  assert.equal(await links.linkAfterReview(first), null, 'nothing runs while a suggestion still waits');
+  memory.reviewProposal(second, 'approved');
+  const [whisperer, wipe] = [first, second].map(id => db.prepare('SELECT id FROM ltm_facts WHERE proposal_id = ?').get(id).id);
+
+  let linkPrompt = '';
+  reply = body => {
+    linkPrompt = body.messages[0].content;
+    const link = (from, to) => ({ from, to, relation: 'related', reason: 'They go together.', strength: 3 });
+    return { links: [link(whisperer, wipe), link(whisperer, general), link(wipe, goblins)],
+      merges: [{ ids: [whisperer, goblins], fact: 'Steve keeps creatures coming.', reason: 'Same idea.' }] };
+  };
+  const result = await links.linkAfterReview(second);
+  assert.match(linkPrompt, /focus/u, 'a focused pass on the new memories');
+  assert.deepEqual({ memories: result.memories, added: result.added, merges: result.merges }, { memories: 2, added: 2, merges: undefined });
+  const pairs = db.prepare("SELECT from_id, to_id FROM memory_links WHERE status = 'pending' ORDER BY id").all().map(row => [row.from_id, row.to_id]);
+  assert.deepEqual(pairs, [[whisperer, wipe], [whisperer, general]], 'same deck and no-deck links stay; the Goblins one is refused');
+  assert.equal(db.prepare('SELECT count(*) n FROM memory_merges').get().n, 0, 'a merge across decks is refused');
+  assert.equal(await links.linkAfterReview(second), null, 'a conversation is linked once');
+});
