@@ -191,7 +191,6 @@ const memoryScopeNote = document.getElementById('memory-scope-note');
 const memoryScopeBranch = document.getElementById('memory-scope-branch');
 const memoryScopeBranchAdd = document.getElementById('memory-scope-branch-add');
 const memoryScopeRevision = document.getElementById('memory-scope-revision');
-const memoryScopeTrain = document.getElementById('memory-scope-train');
 let memoryScope = { deckId: null, branch: 'main', revision: null, deckName: '', workshopId: null };
 const workshop = workshopPanel ? new Workshop(document, {
   onDeal: table => { showView('table'); magicTable.render(table); magicTable.setScreen('game'); },
@@ -380,7 +379,6 @@ async function setMemoryScope(next) {
     : { deckId: null, branch: 'main', revision: null, deckName: '', workshopId: null };
   if (memoryScopeBar) memoryScopeBar.hidden = !memoryScope.deckId;
   if (memoryScopeTitle && memoryScope.deckId) memoryScopeTitle.textContent = `${memoryScope.deckName || memoryScope.deckId} · Deck Memory`;
-  if (memoryScopeTrain) memoryScopeTrain.hidden = !memoryScope.workshopId;
   memoryGraph.scope = { deckId: memoryScope.deckId, branch: memoryScope.branch };
   memoryConversations.setScope({ deckId: memoryScope.deckId, branch: memoryScope.branch });
   snapshots.setScope({ deckId: memoryScope.deckId, branch: memoryScope.branch });
@@ -433,32 +431,6 @@ memoryScopeBranchAdd?.addEventListener('click', async () => {
     snapshots.load();
   } catch (err) {
     memoryStatus.textContent = err.message;
-  }
-});
-
-memoryScopeTrain?.addEventListener('click', async () => {
-  if (!memoryScope.workshopId) return;
-  memoryScopeTrain.disabled = true;
-  try {
-    const res = await fetch(`/api/workshop/${encodeURIComponent(memoryScope.workshopId)}/train`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ branch: memoryScope.branch || 'main' }),
-    });
-    const data = await res.json();
-    if (!res.ok || !data.ok) throw new Error(data.error || 'Could not train from Brew.');
-    await loadMemoryScopeMeta();
-    memoryConversations.load(data.archived?.exchangeId);
-    reloadMemory();
-    if (memoryScopeNote) {
-      memoryScopeNote.textContent = data.replayed
-        ? 'Brew conversation already extracted (idempotent replay).'
-        : 'Extracted Brew conversation — review proposals below!';
-    }
-  } catch (err) {
-    if (memoryScopeNote) memoryScopeNote.textContent = err.message;
-  } finally {
-    memoryScopeTrain.disabled = false;
   }
 });
 
