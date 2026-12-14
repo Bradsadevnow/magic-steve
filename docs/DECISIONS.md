@@ -195,3 +195,11 @@ This is the Magic Steve fork. D-001 to D-014 were made for main Steve and came w
 **Decision.** `scripts/build-rules.mjs` parses Wizards' Comprehensive Rules text into `data/rules/rules.json` (rules with parent and children, the glossary, a keyword index for 701.x and 702.x). `scripts/build-catalog.mjs` slims Scryfall's Oracle Cards file into `data/cards/catalog.json`, adding whether XMage can play each card (names from `Mage.Sets`), whether it can be a commander, and Scryfall Tagger's function tags. Both live in `data/` and stay out of Git. The chat gets `search_cards` and `rules_lookup`, which read those files and are on with the deck tools. The Table's hover reads the catalog before Scryfall. The **📜 Rules on the table** switch in Setup adds a RULES block to each decision (each keyword's definition, plus Target and Any Target when they apply); it is off by default, recorded as `meta.rules`, and pooled apart by `conditionKey` and Stats.
 
 **Consequence.** With the switch off and the files unbuilt, the Table prompt is unchanged. Undo is reverting the commit and deleting `data/rules` and `data/cards`. ([MAGIC.md](MAGIC.md#how-a-decision-works), [FEATURES.md](../FEATURES.md#steves-tools-his-hands))
+
+## D-024 Workshop decks keep their own history (2026-12-13, status: accepted)
+
+**Context.** Brad wants Steve to edit a draft while they brew together and to pick up the same conversation when the deck is reopened. Players share Magic rules and learned domain principles, while each deck carries its own brewing and play experience.
+
+**Decision.** The Workshop writes draft changes with generation checks and saves immutable versions with source-linked playbooks. Workshop game records bind a deck ID and version to the playbook and shared knowledge revisions captured at Deal. A postgame note stays with its game as Steve’s interpretation. Shared consolidation excludes Workshop game ratings and Workshop transcripts.
+
+**Consequence.** A later brew can build on earlier conversations and evidence without altering the context of a game already dealt. The shared library still learns through existing consolidation outside Workshop. Promotion from Workshop deck evidence into the shared library awaits its own evidence and review path. See [Workshop](MAGIC.md#workshop).

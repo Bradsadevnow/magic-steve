@@ -34,7 +34,8 @@ test('generic domain registration keeps initial MTG library genuinely empty', as
 
   const tree = getDomainTree('mtg', { db });
   assert.equal(tree.total_nodes, 0, 'MTG starts empty');
-  assert.equal(tree.buckets.length, 4);
+  assert.equal(tree.buckets.length, 5);
+  assert.ok(tree.buckets.some(bucket => bucket.id === 'combo'));
   assert.ok(tree.buckets.every((b) => b.count === 0 && b.topics.every((tp) => tp.unpopulated)));
 });
 

@@ -13,6 +13,7 @@ import { RickrollPlayer, toolCard } from './tool-cards.js';
 import { MagicTable } from './magic-table.js';
 import { SteveDock } from './steve-dock.js';
 import { MagicStats } from './magic-stats.js';
+import { Workshop } from './workshop.js';
 import { KnowledgeControls } from './knowledge-controls.js';
 import { feelingLabel } from './feelings.js';
 import { applyMoodTint, chatMascot, newIds, PRESSURE_CAT_TITLES, pressureCatState } from './cockpit-charm.js';
@@ -180,7 +181,28 @@ const magicTable = new MagicTable(document, {
   onLive: running => steveDock.live(running),
   onTalk: open => steveDock.talk(open),
   onTableLine: () => steveDock.notify('table'),
+  onWorkshop: async (id, version) => { showView('workshop'); await workshop.open(id, version); },
 });
+const workshopPanel = document.getElementById('workshop-panel');
+const workshopMemorySubview = document.getElementById('workshop-memory-subview');
+const memoryScopeBar = document.getElementById('memory-scope-bar');
+const memoryScopeTitle = document.getElementById('memory-scope-title');
+const memoryScopeNote = document.getElementById('memory-scope-note');
+const memoryScopeBranch = document.getElementById('memory-scope-branch');
+const memoryScopeBranchAdd = document.getElementById('memory-scope-branch-add');
+const memoryScopeRevision = document.getElementById('memory-scope-revision');
+const memoryScopeTrain = document.getElementById('memory-scope-train');
+let memoryScope = { deckId: null, branch: 'main', revision: null, deckName: '', workshopId: null };
+const workshop = workshopPanel ? new Workshop(document, {
+  onDeal: table => { showView('table'); magicTable.render(table); magicTable.setScreen('game'); },
+  onMemoryScope: scope => void setMemoryScope(scope),
+  getBranch: () => memoryScope.branch || 'main',
+  onTrained: data => {
+    void loadMemoryScopeMeta();
+    memoryConversations.load(data?.archived?.exchangeId);
+    reloadMemory();
+  },
+}) : null;
 const knowledgePanel = document.getElementById('knowledge-panel');
 const knowledgeControls = new KnowledgeControls(document);
 const memoryDreamsPanel = document.getElementById('memory-dreams-panel');
@@ -244,6 +266,7 @@ consolidation.load(); // Light the Identity badge on startup if an update is wai
 const snapshots = new SnapshotsPanel(document, {
   onRestored: brain => {
     if (brain) renderBrain(brain);
+    if (memoryScope.deckId) void loadMemoryScopeMeta();
     reloadMemory();
     memoryConversations.load();
     consolidation.load();
@@ -276,6 +299,24 @@ const memorySubviewButtons = document.querySelectorAll('[data-memory-subview]');
 let memorySubview = 'memory';
 
 function applyMemorySubview() {
+  if (memoryScope.deckId) {
+    const inWorkshopMemory = workspace.dataset.view === 'workshop';
+    if (inWorkshopMemory && workshopMemorySubview && memoryPanel.parentElement !== workshopMemorySubview) {
+      workshopMemorySubview.append(memoryPanel);
+    }
+    memoryPanel.hidden = !inWorkshopMemory;
+    identityPanel.hidden = true;
+    identity.setVisible(false);
+    consolidation.setVisible(false);
+    snapshots.setVisible(inWorkshopMemory);
+    memoryConversations.setVisible(inWorkshopMemory);
+    memoryGraph.setVisible(inWorkshopMemory);
+    if (inWorkshopMemory) reloadMemory();
+    return;
+  }
+  if (memoryDreamsPanel && identityPanel && memoryPanel.parentElement !== memoryDreamsPanel) {
+    memoryDreamsPanel.insertBefore(memoryPanel, identityPanel);
+  }
   const inMemory = workspace.dataset.view === 'memory-dreams';
   memoryPanel.hidden = !inMemory || memorySubview !== 'memory';
   identityPanel.hidden = !inMemory || memorySubview !== 'identity';
@@ -291,6 +332,135 @@ function applyMemorySubview() {
   memoryGraph.setVisible(inMemory && memorySubview === 'memory');
   if (inMemory && memorySubview === 'memory') reloadMemory();
 }
+
+async function loadMemoryScopeMeta() {
+  if (!memoryScope.deckId || !memoryScopeBranch || !memoryScopeRevision) return;
+  try {
+    const qs = new URLSearchParams({ branch: memoryScope.branch || 'main' });
+    const res = await fetch(`/api/commander/memory/${encodeURIComponent(memoryScope.deckId)}?${qs}`);
+    const data = await res.json();
+    if (!res.ok || !data.ok) return;
+    const branches = data.branches?.length ? data.branches : [{ branch: 'main', current_revision: 0 }];
+    if (!branches.some(b => b.branch === memoryScope.branch)) {
+      branches.push({ branch: memoryScope.branch, current_revision: 0 });
+    }
+    memoryScopeBranch.replaceChildren();
+    for (const b of branches) {
+      const opt = document.createElement('option');
+      opt.value = b.branch;
+      opt.textContent = b.parent_branch ? `${b.branch} (from ${b.parent_branch}@r${b.parent_revision}) · r${b.current_revision}` : `${b.branch} · r${b.current_revision}`;
+      memoryScopeBranch.append(opt);
+    }
+    memoryScopeBranch.value = memoryScope.branch;
+    const activeBranch = branches.find(b => b.branch === memoryScope.branch) || branches[0];
+    const maxRev = Number(activeBranch?.current_revision || 0);
+    memoryScopeRevision.replaceChildren();
+    const liveOpt = document.createElement('option');
+    liveOpt.value = '';
+    liveOpt.textContent = `Live (r${maxRev})`;
+    memoryScopeRevision.append(liveOpt);
+    for (let r = maxRev; r >= 1; r--) {
+      const opt = document.createElement('option');
+      opt.value = String(r);
+      opt.textContent = `Pinned r${r}`;
+      memoryScopeRevision.append(opt);
+    }
+    memoryScopeRevision.value = memoryScope.revision == null ? '' : String(memoryScope.revision);
+    if (memoryScopeNote) {
+      memoryScopeNote.textContent = memoryScope.revision != null
+        ? `Viewing immutable snapshot ${memoryScope.branch}@r${memoryScope.revision} (read-only)`
+        : `Scoped to ${memoryScope.deckId} · branch ${memoryScope.branch} (r${maxRev})`;
+    }
+  } catch { /* ignore */ }
+}
+
+async function setMemoryScope(next) {
+  memoryScope = next?.deckId
+    ? { deckId: next.deckId, branch: next.branch || 'main', revision: next.revision ?? null, deckName: next.deckName || '', workshopId: next.workshopId || null }
+    : { deckId: null, branch: 'main', revision: null, deckName: '', workshopId: null };
+  if (memoryScopeBar) memoryScopeBar.hidden = !memoryScope.deckId;
+  if (memoryScopeTitle && memoryScope.deckId) memoryScopeTitle.textContent = `${memoryScope.deckName || memoryScope.deckId} · Deck Memory`;
+  if (memoryScopeTrain) memoryScopeTrain.hidden = !memoryScope.workshopId;
+  memoryGraph.scope = { deckId: memoryScope.deckId, branch: memoryScope.branch };
+  memoryConversations.setScope({ deckId: memoryScope.deckId, branch: memoryScope.branch });
+  snapshots.setScope({ deckId: memoryScope.deckId, branch: memoryScope.branch });
+  applyMemorySubview();
+  if (memoryScope.deckId) await loadMemoryScopeMeta();
+}
+
+memoryScopeBranch?.addEventListener('change', async () => {
+  memoryScope.branch = memoryScopeBranch.value || 'main';
+  memoryScope.revision = null;
+  memoryGraph.scope = { deckId: memoryScope.deckId, branch: memoryScope.branch };
+  memoryConversations.setScope({ deckId: memoryScope.deckId, branch: memoryScope.branch });
+  snapshots.setScope({ deckId: memoryScope.deckId, branch: memoryScope.branch });
+  await loadMemoryScopeMeta();
+  reloadMemory();
+  memoryConversations.load();
+  snapshots.load();
+});
+
+memoryScopeRevision?.addEventListener('change', () => {
+  memoryScope.revision = memoryScopeRevision.value === '' ? null : Number(memoryScopeRevision.value);
+  if (memoryScopeNote) {
+    memoryScopeNote.textContent = memoryScope.revision != null
+      ? `Viewing immutable snapshot ${memoryScope.branch}@r${memoryScope.revision} (read-only)`
+      : `Scoped to ${memoryScope.deckId} · branch ${memoryScope.branch}`;
+  }
+  reloadMemory();
+});
+
+memoryScopeBranchAdd?.addEventListener('click', async () => {
+  if (!memoryScope.deckId) return;
+  const name = window.prompt('New memory branch name (forks from current revision):');
+  if (!name || !name.trim()) return;
+  try {
+    const res = await fetch(`/api/commander/memory/${encodeURIComponent(memoryScope.deckId)}/branch`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ newBranch: name.trim(), fromBranch: memoryScope.branch, fromRevision: memoryScope.revision }),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.ok) throw new Error(data.error || 'Could not create branch.');
+    memoryScope.branch = data.branch.branch;
+    memoryScope.revision = null;
+    memoryGraph.scope = { deckId: memoryScope.deckId, branch: memoryScope.branch };
+    memoryConversations.setScope({ deckId: memoryScope.deckId, branch: memoryScope.branch });
+    snapshots.setScope({ deckId: memoryScope.deckId, branch: memoryScope.branch });
+    await loadMemoryScopeMeta();
+    reloadMemory();
+    memoryConversations.load();
+    snapshots.load();
+  } catch (err) {
+    memoryStatus.textContent = err.message;
+  }
+});
+
+memoryScopeTrain?.addEventListener('click', async () => {
+  if (!memoryScope.workshopId) return;
+  memoryScopeTrain.disabled = true;
+  try {
+    const res = await fetch(`/api/workshop/${encodeURIComponent(memoryScope.workshopId)}/train`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ branch: memoryScope.branch || 'main' }),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.ok) throw new Error(data.error || 'Could not train from Brew.');
+    await loadMemoryScopeMeta();
+    memoryConversations.load(data.archived?.exchangeId);
+    reloadMemory();
+    if (memoryScopeNote) {
+      memoryScopeNote.textContent = data.replayed
+        ? 'Brew conversation already extracted (idempotent replay).'
+        : 'Extracted Brew conversation — review proposals below!';
+    }
+  } catch (err) {
+    if (memoryScopeNote) memoryScopeNote.textContent = err.message;
+  } finally {
+    memoryScopeTrain.disabled = false;
+  }
+});
 
 for (const btn of memorySubviewButtons) {
   btn.addEventListener('click', () => {
@@ -321,6 +491,19 @@ function showView(requestedView) {
   nerdstatsPanel.hidden = view !== 'nerdstats';
   if (tablePanel) tablePanel.hidden = view !== 'table';
   if (knowledgePanel) knowledgePanel.hidden = view !== 'knowledge';
+  if (workshopPanel) workshopPanel.hidden = view !== 'workshop';
+  if (view !== 'workshop' && memoryScope.deckId) {
+    void setMemoryScope(null);
+  }
+  if (view === 'workshop') {
+    steveDock.setChannel('workshop');
+    steveDock.setFolded(window.matchMedia('(max-width: 760px)').matches);
+    void workshop?.refresh();
+  } else if (view === 'table') {
+    if (steveDock.channel !== 'talk') steveDock.setChannel('table');
+  } else {
+    steveDock.setChannel('chat');
+  }
   if (view === 'knowledge') void knowledgeControls.refresh?.();
   behavior.setVisible(view === 'nerdstats');
   if (view === 'nerdstats') void magicStats.load();
@@ -584,11 +767,19 @@ function memoryLineage(row, includeTurns = false) {
 async function reloadMemory() {
   const version = ++libraryRequest;
   try {
-    const response = await fetch('/api/memory/library');
+    const url = memoryScope.deckId
+      ? `/api/memory/library?${new URLSearchParams({
+          deckId: memoryScope.deckId,
+          branch: memoryScope.branch || 'main',
+          ...(memoryScope.revision != null ? { revision: String(memoryScope.revision) } : {}),
+        })}`
+      : '/api/memory/library';
+    const response = await fetch(url);
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || 'Could not open the memory library.');
     if (version !== libraryRequest) return;
     library = data.memories;
+    if (memoryScope.deckId && Array.isArray(data.proposals)) renderProposals(data.proposals);
     recallWindow = data.recallWindow;
     memoryLinks = { links: data.links || [], merges: data.merges || [], replaced: data.replaced || [], dreams: data.dreams || [], retired: data.retired || [], findingLinks: Boolean(data.findingLinks), linkPass: data.linkPass || null };
     const aboutSteve = library.filter(item => item.about === 'steve').length;
@@ -860,7 +1051,7 @@ function renderBrain(brain) {
     thinkingSummary.textContent = thinkingIsSummary ? 'Reasoning summary' : 'Local model thinking';
     thinkingPanel.hidden = !thinkingDraft;
   }
-  renderProposals(brain.proposals || []);
+  if (!memoryScope.deckId) renderProposals(brain.proposals || []);
   if (workspace.dataset.view === 'memory') reloadMemory();
   identityAnchors.innerHTML = '';
   const pinned = brain.identityAnchors || [];
@@ -1002,24 +1193,41 @@ async function celebrateMemoryApproval(factId, origin) {
 }
 
 async function reviewProposal(id, decision, origin) {
+  const payload = memoryScope.deckId
+    ? { id, decision, deckId: memoryScope.deckId, branch: memoryScope.branch || 'main' }
+    : { id, decision };
   const res = await fetch('/api/proposals/review', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ id, decision }),
+    body: JSON.stringify(payload),
   });
   const data = await res.json();
-  if (data.brain) renderBrain(data.brain);
+  if (memoryScope.deckId) {
+    if (Array.isArray(data.proposals)) renderProposals(data.proposals);
+    await loadMemoryScopeMeta();
+    await reloadMemory();
+  } else if (data.brain) {
+    renderBrain(data.brain);
+  }
   if (res.ok && data.ok && !data.replayed) void celebrateMemoryApproval(data.admittedFact?.id, origin);
 }
 
 async function supersedeFact(id) {
+  const payload = memoryScope.deckId
+    ? { id, deckId: memoryScope.deckId, branch: memoryScope.branch || 'main' }
+    : { id };
   const res = await fetch('/api/facts/supersede', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ id }),
+    body: JSON.stringify(payload),
   });
   const data = await res.json();
-  if (data.brain) renderBrain(data.brain);
+  if (memoryScope.deckId) {
+    await loadMemoryScopeMeta();
+    await reloadMemory();
+  } else if (data.brain) {
+    renderBrain(data.brain);
+  }
 }
 
 function syncMemorySettings() {

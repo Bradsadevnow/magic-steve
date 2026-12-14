@@ -44,6 +44,15 @@ export const MTG_DOMAIN = {
       ],
     },
     {
+      id: 'combo',
+      label: 'Combo',
+      topics: [
+        { id: 'combo_requirements', label: 'Combo requirements' },
+        { id: 'combo_protection', label: 'Combo protection' },
+        { id: 'combo_sequencing', label: 'Combo sequencing' },
+      ],
+    },
+    {
       id: 'control',
       label: 'Control',
       topics: [

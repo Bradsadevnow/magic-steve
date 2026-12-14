@@ -178,6 +178,7 @@ export function gatherKnowledgeEvidence(d, scope) {
   const addDecision = (game, n) => {
     const rec = readDecision(game, n, { scores });
     if (!rec) return false;
+    if (rec.workshop) return true;  // A Workshop game is private evidence for its deck.
     const latest = rec.ratings.at(-1);
     add({ ref: `decision:${game}:${n}${latest ? `@${latest.id.slice(0, 8)}` : ''}`, authority: 'authoritative_record',
       summary: decisionEvidenceText(rec, { memories: index.get(`${game}:${n}`) || [] }) });

@@ -1,0 +1,318 @@
+import test from 'node:test';
+import { cumulativeCurve, roleNetwork, roleOverlaps, structureNodes } from '../public/js/workshop-analytics.js';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { analyzeDeck, createWorkshop, workshopDeckFile, workshopRef, COMMANDER_GAME, COMMANDER_DECK } from '../server/magic/workshop.mjs';
+import { createMagicRuntime } from '../server/magic/runtime.mjs';
+import { createGameRecord, readGames } from '../server/magic/record.mjs';
+
+const cards = [
+  { name: 'Token Boss', commander: true, identity: 'R', type: 'Legendary Creature', text: 'Create a token.' },
+  { name: 'Mountain', identity: 'R', type: 'Basic Land', text: '' },
+  { name: 'Red Spell', identity: 'R', type: 'Instant', text: 'Destroy target artifact.' },
+  { name: 'Blue Spell', identity: 'U', type: 'Instant', text: 'Draw a card.' },
+].map(card => ({ legal: ['commander'], xmage: true, cost: '', mv: 0, keywords: [], tags: [], ...card }));
+const catalog = { cards, byName: new Map(cards.map(card => [card.name.toLowerCase(), card])) };
+const printings = new Map(cards.map((card, index) => [card.name.toLowerCase(), { name: card.name, set: 'FIX', number: index + 1 }]));
+const make = (t, callModel = async () => ({ content: '{"playbook":"Make tokens and pressure the Mage."}' })) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'steve-workshop-'));
+  let db = new DatabaseSync(path.join(dir, 'deck.sqlite'));
+  t.after(() => { db.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const create = () => createWorkshop({ db: () => db, callModel, load: () => catalog, directory: () => dir });
+  return { dir, home: create(), reopen() { db.close(); db = new DatabaseSync(path.join(dir, 'deck.sqlite')); return create(); } };
+};
+
+function brew(home, name) {
+  const deck = home.create(name);
+  return home.change(deck.id, { generation: deck.generation, edits: [
+    { action: 'commander', name: 'Token Boss' }, { action: 'add', name: 'Mountain', count: 99 },
+  ] });
+}
+
+test('Printed deck breakdown counts copies, excludes the commander and tracks missing catalog coverage', () => {
+  const fixture = { byName: new Map([
+    ['mountain', { type: 'Basic Land — Mountain', mv: 0 }],
+    ['hybrid spell', { type: 'Artifact Creature — Construct', mv: 2, cost: '{R/G}{G}', tags: ['ramp'] }],
+    ['split spell', { type: 'Instant // Sorcery', mv: 9, cost: '{R} // {U}' }],
+    ['leader', { type: 'Legendary Creature', mv: 4, cost: '{R}', art: 'https://example.test/leader' }],
+  ]) };
+  const stats = analyzeDeck({ commander: 'Leader', cards: [
+    { name: 'Mountain', count: 98 }, { name: 'Hybrid Spell', count: 2 },
+    { name: 'Split Spell', count: 1 }, { name: 'Uncatalogued', count: 1 },
+  ] }, fixture);
+  assert.equal(stats.mainCount, 102);
+  assert.equal(stats.covered, 101);
+  assert.deepEqual(stats.composition.map(bucket => bucket.count), [98, 3]);
+  assert.deepEqual(stats.curve.map(bucket => bucket.count), [0, 0, 2, 0, 0, 0, 0, 1]);
+  assert.deepEqual(stats.colors.map(bucket => bucket.count), [0, 0, 0, 3, 4]);
+  assert.deepEqual(stats.roles.map(bucket => [bucket.label, bucket.count]), [['Ramp', 2]]);
+  assert.deepEqual(stats.types.map(bucket => [bucket.label, bucket.count]), [['Land', 98], ['Creature', 2], ['Instant', 1]]);
+  assert.equal(stats.commanderArt, 'https://example.test/leader');
+  assert.equal(stats.cards['Hybrid Spell'].manaValue, 2);
+  assert.equal(stats.cards.Mountain.isLand, true);
+  assert.equal(Object.hasOwn(stats.cards, 'Uncatalogued'), false);
+});
+
+test('Deck explorer preserves bucket mass and counts shared role tags by copies', () => {
+  const forest = { name: 'Forest', count: 10 };
+  const elf = { name: 'Test Elf', count: 2 };
+  const artifact = { name: 'Test Artifact', count: 1 };
+  const analysis = {
+    covered: 13,
+    composition: [{ label: 'Lands', count: 10, cards: [forest] }, { label: 'Nonlands', count: 3, cards: [elf, artifact] }],
+    types: [{ label: 'Land', count: 10, cards: [forest] }, { label: 'Creature', count: 2, cards: [elf] },
+      { label: 'Artifact', count: 1, cards: [artifact] }],
+    roles: [{ label: 'Ramp', count: 3, cards: [elf, artifact] }, { label: 'Draw', count: 2, cards: [elf] }],
+  };
+  const nodes = structureNodes(analysis);
+  for (const parent of nodes.filter(node => !node.id.startsWith('card:'))) {
+    assert.equal(nodes.filter(node => node.parent === parent.id).reduce((sum, child) => sum + child.count, 0), parent.count);
+  }
+  const graph = roleNetwork(analysis);
+  assert.equal(graph.links.length, 3);
+  assert.equal(graph.cards.length, 2);
+  assert.deepEqual(roleOverlaps(graph).map(({ count, cards }) => ({ count, cards })), [{ count: 2, cards: [elf] }]);
+  assert.deepEqual(cumulativeCurve([{ count: 0 }, { count: 1 }, { count: 3 }]), [0, 25, 100]);
+  assert.deepEqual(cumulativeCurve([{ count: 0 }]), [null]);
+});
+
+test('Workshop chat edits the live draft, then save pins the list while brewing continues after a reopen', async t => {
+  const outputs = [
+    { reply: 'Swap a Mountain for Red Spell.', lookup: { kind: 'cards', query: 'artifact' } },
+    { reply: 'I made the swap for artifact removal.', edits: [{ action: 'remove', name: 'Mountain' }, { action: 'add', name: 'Red Spell' }] },
+    'A prose-only draft response.',
+    { reply: 'I remember why we added it.' },
+  ];
+  const messages = [];
+  const { home, reopen } = make(t, async request => {
+    messages.push(request.messages);
+    return { content: typeof outputs[0] === 'string' ? outputs.shift() : JSON.stringify(outputs.shift()) };
+  });
+  let deck = brew(home, 'Red tokens');
+  const id = deck.id;
+  deck = await home.chat(id, { generation: deck.generation, message: 'Find artifact removal and make the swap.' });
+  assert.deepEqual(deck.turns[0].changes, ['−1 Mountain', '+1 Red Spell']);
+  assert.equal(deck.turns[0].lookup.cards[0].name, 'Red Spell');
+  assert.match(messages[1].at(-1).content, /Red Spell/);
+  deck = await home.save(id, { generation: deck.generation });
+  assert.equal(deck.versions[0].sourceTurns[0], deck.turns[0].id);
+  const resumed = reopen();
+  deck = resumed.detail(id);
+  assert.equal(deck.turns.length, 1);
+  assert.equal(deck.versions[0].draft.cards[1].name, 'Red Spell');
+  deck = await resumed.chat(id, { generation: deck.generation, message: 'What was Red Spell for?' });
+  assert.ok(messages[2].some(item => item.content === 'Find artifact removal and make the swap.'));
+  deck = await resumed.save(id, { generation: deck.generation });
+  assert.match(messages[3].at(-1).content, /one JSON object/);
+  assert.deepEqual(deck.versions[1].sourceTurns, [deck.turns[1].id]);
+  assert.equal(resumed.analysis(id, 1).composition[0].count, 98);
+  assert.throws(() => resumed.analysis(id, 99), /Saved version not found/);
+  assert.match(messages[0][0].content, /printedNonlandManaCurve/);
+  const first = resumed.resolve(workshopRef(id, 1));
+  assert.equal(first.version, 1);
+  assert.equal(first.deckId, `workshop:${id}`);
+  assert.ok(first.currentDeckCards.includes('Red Spell'));
+  const other = resumed.create('Other deck');
+  assert.equal(other.turns.length, 0);
+  assert.throws(() => resumed.resolve(workshopRef(other.id, 1)), /not found/);
+});
+
+test('Workshop validates Commander rules, rejects whole edit batches, refuses stale writes and restores drafts', async t => {
+  const { home } = make(t);
+  let deck = brew(home, 'Validate');
+  const { id, generation } = deck;
+  assert.deepEqual(deck.checks.issues, []);
+  assert.throws(() => home.change(id, { generation, edits: [
+    { action: 'remove', name: 'Mountain' }, { action: 'add', name: 'Invented Card' },
+  ] }), /No playable/);
+  assert.equal(home.detail(id).draft.cards[0].count, 99);
+  deck = home.change(id, { generation, edits: [{ action: 'remove', name: 'Mountain' }, { action: 'add', name: 'Blue Spell' }] });
+  await assert.rejects(home.save(id, { generation: deck.generation }), /color identity/);
+  assert.throws(() => home.change(id, { generation, undo: true }), /draft changed/i);
+  deck = home.change(id, { generation: deck.generation, undo: true });
+  assert.deepEqual(deck.checks.issues, []);
+  deck = await home.save(id, { generation: deck.generation });
+  deck = home.change(id, { generation: deck.generation, name: 'New name' });
+  deck = home.change(id, { generation: deck.generation, version: 1 });
+  assert.equal(deck.draft.name, 'Validate');
+});
+
+test('A Workshop game pins deck memory and shared revisions, deals exported Commander lists, and reopens under its own deck', async t => {
+  const { home, dir, reopen } = make(t);
+  const draft = brew(home, 'Red Workshop');
+  const saved = await home.save(draft.id, { generation: draft.generation });
+  const deck = home.resolve(workshopRef(saved.id, 1));
+  const seen = [];
+  const recallScopes = [];
+  const shared = [{ id: 'k_a', revision: 3 }];
+  const filed = [];
+  let moves = 0;
+  const state = { action_pending: true, action_type: 'GAME_SELECT', message: 'Play spells and abilities', response_type: 'select',
+    context: 'T1 Precombat Main (Steve)', choices: [{ id: 'p8', name: 'Mountain', action: 'land' }], board: [] };
+  const runtime = createMagicRuntime({
+    dir, snapshotKnowledge: () => structuredClone(shared), prepareWorkshopDeck: (item, folder) => workshopDeckFile(item, folder, printings),
+    openTable: async options => {
+      assert.equal(options.gameType, COMMANDER_GAME);
+      assert.equal(options.deckType, COMMANDER_DECK);
+      assert.match(fs.readFileSync(options.deckFile, 'utf8'), /^NAME:Red Workshop\n99 \[FIX:2\] Mountain\nSB: 1 \[FIX:1\] Token Boss\n$/u);
+      shared[0].revision = 4;
+      return { url: 'local-probe', close: async () => {} };
+    },
+    recall: async (_text, scope) => {
+      recallScopes.push(scope);
+      return { memories: [], branch: scope?.memoryBranch || 'main', revision: scope?.pinnedRevision ?? 0 };
+    },
+    recallKnowledge: async ({ library }) => { assert.equal(library[0].revision, 3); return { nodes: [] }; },
+    bridgeFactory: () => ({ async call(name) {
+      if (name === 'pass_priority') return moves ? { game_over: true } : state;
+      if (name === 'choose_action') { moves++; return { game_over: true }; }
+      if (name === 'get_game_history') return { history: 'Steve played Mountain', event_count: 1, cursor: 1 };
+      if (name === 'get_game_log') return { log: 'Steve won', cursor: 1 };
+      return {};
+    } }),
+    callModel: async ({ messages }) => {
+      seen.push(messages);
+      return { content: messages[0].content.includes('goals and plans') ? '{"ops":[]}' : '{"choice":"p8","why":"Make the land drop"}' };
+    },
+    fileGame: async id => {
+      filed.push(id);
+      fs.writeFileSync(path.join(dir, id, 'workshop-recap.json'), '{"recap":"The Mountain came down first."}');
+      return { ok: true, workshop: true };
+    },
+  });
+  await runtime.start({ mode: 'knowledge', run_mode: 'coaching', launch: true, file: true }, { deck, opponent: deck });
+  await runtime.current().done;
+  const [game] = readGames(dir);
+  assert.equal(runtime.current().status, 'finished', runtime.current().error);
+  assert.equal(game.meta.workshop.id, saved.id);
+  assert.equal(game.meta.workshop.deck_memory.mode, 'pinned');
+  assert.deepEqual(game.meta.knowledge_revisions, [{ id: 'k_a', revision: 3 }]);
+  assert.equal(seen.some(messages => /THIS DECK’S PLAYBOOK/.test(messages.at(-1).content)), false);
+  assert.ok(recallScopes.some(s => s?.deckId === deck.deckId && s?.memoryBranch === 'main'));
+  assert.deepEqual(filed, [game.id]);
+
+  const unrelated = createGameRecord({ mode: 'planning', deck: 'Red Workshop' }, { dir });
+  unrelated.finish({ end_reason: 'game_over', winner: 'opponent' });
+  const back = reopen();
+  assert.deepEqual(back.detail(saved.id).games.map(entry => entry.id), [game.id]);
+
+  moves = 0;
+  seen.length = 0;
+  state.board = [{ name: 'Steve', is_you: true, life: 40, commanders: ['Token Boss'], hand: [] }];
+  await runtime.start({ mode: 'planning', run_mode: 'benchmark', file: true }, { deck, opponent: deck });
+  await runtime.current().done;
+  const benchmark = readGames(dir).find(entry => entry.meta.run_mode === 'benchmark');
+  assert.equal(benchmark.meta.workshop.deck_memory.mode, 'empty');
+  assert.deepEqual(benchmark.meta.workshop.commanders, { steve: 'Token Boss', opponent: 'Token Boss' });
+  assert.equal(Object.hasOwn(benchmark.meta.workshop, 'memory'), false);
+  assert.ok(seen.every(messages => !messages.at(-1).content.includes('THIS DECK')));
+  assert.deepEqual(benchmark.decisions[0].visible_state.board, state.board);
+  assert.deepEqual(benchmark.decisions[0].choices, state.choices);
+  assert.deepEqual(filed, [game.id]);
+});
+
+test('A slow model reply cannot overwrite a newer draft edit', async t => {
+  let finish;
+  const { home } = make(t, async () => new Promise(resolve => { finish = resolve; }));
+  const deck = brew(home, 'Race');
+  const chat = home.chat(deck.id, { generation: deck.generation, message: 'Add Red Spell.' });
+  home.change(deck.id, { generation: deck.generation, name: 'Renamed in another window' });
+  while (!finish) await Promise.resolve();
+  finish({ content: '{"reply":"Added.","edits":[{"action":"add","name":"Red Spell"}]}' });
+  await assert.rejects(chat, /draft changed/i);
+  assert.equal(home.detail(deck.id).draft.name, 'Renamed in another window');
+  assert.equal(home.detail(deck.id).turns.length, 0);
+});
+
+test('Workshop imports 100+0, incomplete 96-99+0, and sideboard-commander Commander decks and deduplicates saved precons', async t => {
+  const { home, dir } = make(t);
+  const launchers = path.join(dir, 'launchers');
+  const cmdDir = path.join(launchers, 'mage-bench', 'Mage.Client', 'release', 'sample-decks', 'Commander', 'Set');
+  fs.mkdirSync(cmdDir, { recursive: true });
+  const prevLaunchers = process.env.MAGIC_LAUNCHERS;
+  process.env.MAGIC_LAUNCHERS = launchers;
+  t.after(() => {
+    if (prevLaunchers === undefined) delete process.env.MAGIC_LAUNCHERS;
+    else process.env.MAGIC_LAUNCHERS = prevLaunchers;
+  });
+
+  const preconPath = path.join(cmdDir, 'Precon99.dck');
+  fs.writeFileSync(preconPath, '99 Mountain\nSB: 1 Token Boss\n');
+  const main100Path = path.join(cmdDir, 'Main100.dck');
+  fs.writeFileSync(main100Path, '1 Token Boss\n99 Mountain\n');
+  const short98Path = path.join(cmdDir, 'Short98.dck');
+  fs.writeFileSync(short98Path, '1 Token Boss\n97 Mountain\n');
+  const partnerPath = path.join(cmdDir, 'Partners.dck');
+  fs.writeFileSync(partnerPath, '98 Mountain\nSB: 1 Token Boss\nSB: 1 Red Spell\n');
+
+  const d100 = home.importDeck(main100Path);
+  assert.equal(d100.draft.commander, 'Token Boss');
+  assert.equal(d100.draft.cards.reduce((s, c) => s + c.count, 0), 99);
+
+  const d98 = home.importDeck(short98Path);
+  assert.equal(d98.draft.commander, 'Token Boss');
+  assert.equal(d98.draft.cards.reduce((s, c) => s + c.count, 0), 97);
+
+  const dPartner = home.importDeck(partnerPath);
+  assert.equal(dPartner.draft.commander, 'Token Boss');
+  assert.equal(dPartner.draft.cards.reduce((s, c) => s + c.count, 0), 98);
+
+  const pre = home.importDeck(preconPath);
+  await home.save(pre.id, { generation: pre.generation });
+  const choices = home.commanderChoices();
+  const matching = choices.filter(c => c.name === 'Precon99');
+  assert.equal(matching.length, 1);
+  assert.equal(matching[0].source, 'workshop');
+});
+
+test('Workshop Brew chat recalls deck memories and archiveBrew extracts incrementally', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'steve-workshop-mem-'));
+  const db = new DatabaseSync(path.join(dir, 'deck.sqlite'));
+  t.after(() => { db.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  db.exec(`
+    CREATE TABLE stm_turns (id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT, role TEXT, content TEXT, created_at TEXT, consolidated INTEGER, clear_disposition TEXT, activity_id TEXT, activity_run_id TEXT, activity_context_id TEXT, mode TEXT, conversation_title TEXT);
+    CREATE TABLE training_exchanges (id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT, source_turn_ids TEXT, activity_refs_json TEXT, turns_json TEXT, created_at TEXT, deck_id TEXT, memory_branch TEXT, deck_version INTEGER, source_key TEXT UNIQUE);
+  `);
+
+  const recallCalls = [];
+  const prompts = [];
+  const home = createWorkshop({
+    db: () => db,
+    load: () => catalog,
+    directory: () => dir,
+    callModel: async ({ messages }) => {
+      prompts.push(messages[0].content);
+      return { content: '{"reply":"Keep Mountain count steady."}' };
+    },
+    recall: async (query, scope) => {
+      recallCalls.push({ query, scope });
+      return { memories: [{ fact: 'Token Boss loves haste enablers.', category: 'strategy', cardRelevance: 'current' }] };
+    },
+  });
+
+  const deck = brew(home, 'Brew Memory Link');
+  const afterChat = await home.chat(deck.id, { generation: deck.generation, message: 'Should we cut Mountains?', branch: 'aggro-test' });
+  assert.equal(recallCalls.length, 1);
+  assert.equal(recallCalls[0].scope.deckId, 'workshop:' + deck.id);
+  assert.equal(recallCalls[0].scope.memoryBranch, 'aggro-test');
+  assert.ok(recallCalls[0].scope.currentDeckCards.includes('Token Boss'));
+  assert.match(prompts[0], /Token Boss loves haste enablers\./);
+  assert.equal(afterChat.turns.length, 1);
+
+  const firstArchive = home.archiveBrew(deck.id, { branch: 'aggro-test' });
+  assert.ok(firstArchive.exchangeId);
+  const secondArchive = home.archiveBrew(deck.id, { branch: 'aggro-test' });
+  assert.equal(secondArchive.upToDate, true);
+
+  const afterSecondChat = await home.chat(deck.id, { generation: afterChat.generation + 1, message: 'What about Red Spell?', branch: 'aggro-test' });
+  assert.equal(afterSecondChat.brewArchived['aggro-test'], 1);
+  const thirdArchive = home.archiveBrew(deck.id, { branch: 'aggro-test' });
+  assert.ok(thirdArchive.exchangeId && thirdArchive.exchangeId !== firstArchive.exchangeId);
+  const exchangeRow = db.prepare('SELECT turns_json FROM training_exchanges WHERE id = ?').get(thirdArchive.exchangeId);
+  const parsedTurns = JSON.parse(exchangeRow.turns_json);
+  assert.equal(parsedTurns.length, 2);
+  assert.equal(parsedTurns[0].content, 'What about Red Spell?');
+});

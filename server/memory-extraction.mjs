@@ -90,9 +90,13 @@ function describeExchange(row) {
   };
 }
 
-export function listMemoryExchanges() {
+export function listMemoryExchanges({ deckId = null, memoryBranch = 'main' } = {}) {
+  const scopeDeck = deckId ? String(deckId) : null;
+  const scopeBranch = scopeDeck ? String(memoryBranch || 'main') : null;
   return {
-    exchanges: getDb().prepare(`${exchangeQuery} ORDER BY x.id DESC`).all().map(describeExchange),
+    exchanges: getDb().prepare(`${exchangeQuery}
+      WHERE x.deck_id IS ? AND (x.deck_id IS NULL OR x.memory_branch = ?)
+      ORDER BY x.id DESC`).all(scopeDeck, scopeBranch).map(describeExchange),
     available: Boolean(getJobsConfig()),
   };
 }
@@ -210,7 +214,7 @@ function validateProposals(completion, turns, targets, active, { selfOnly = fals
   }
 }
 
-function commitExtraction(d, id, token, model, proposals) {
+function commitExtraction(d, id, token, model, proposals, deckScope = {}) {
   d.exec('BEGIN IMMEDIATE');
   try {
     const finished = d.prepare(`UPDATE memory_extractions SET finished_at = ?, model = ?
@@ -219,7 +223,7 @@ function commitExtraction(d, id, token, model, proposals) {
     // This extraction already looked for Steve too, so the self pass can skip it.
     d.prepare(`INSERT OR IGNORE INTO self_extractions (exchange_id, finished_at, model, proposal_count) VALUES (?, ?, ?, ?)`)
       .run(id, new Date().toISOString(), model, proposals.filter(item => item.about === 'steve').length);
-    stageProposals(d, id, proposals);
+    stageProposals(d, id, proposals, deckScope);
     d.exec('COMMIT');
   } catch (error) {
     d.exec('ROLLBACK');
@@ -227,13 +231,16 @@ function commitExtraction(d, id, token, model, proposals) {
   }
 }
 
-function stageProposals(d, id, proposals) {
+function stageProposals(d, id, proposals, deckScope = {}) {
   const insert = d.prepare(`INSERT OR IGNORE INTO memory_evidence
     (proposal_id, turn_id, quote, quote_start, turn_at, activity_id, activity_run_id, activity_context_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
   for (const item of proposals) {
     const proposal = stageMemoryProposal({
       ...item, provenance: SUBJECTS[item.about].provenance, extractionId: id, memoryAction: item.action, targetMemoryId: item.targetId,
       sourceTurnIds: [...new Set(item.evidence.map(({ turn }) => turn.id))],
+      deckId: deckScope.deckId ?? null,
+      memoryBranch: deckScope.memoryBranch ?? null,
+      deckVersion: deckScope.deckVersion ?? null,
     });
     if (!proposal) throw new Error('Could not stage a memory proposal.');
     for (const { turn, quote, start } of item.evidence) {
@@ -287,7 +294,7 @@ export function deleteMemoryExchange(id) {
 export async function extractMemoryExchange(id) {
   if (!Number.isSafeInteger(id) || id < 1) throw new Error('Choose a saved conversation.');
   const d = getDb();
-  const archive = d.prepare('SELECT turns_json FROM training_exchanges WHERE id = ?').get(id);
+  const archive = d.prepare('SELECT turns_json, deck_id, memory_branch, deck_version FROM training_exchanges WHERE id = ?').get(id);
   if (!archive) throw new Error('That saved conversation was not found.');
   const now = Date.now();
   const existing = d.prepare('SELECT * FROM memory_extractions WHERE exchange_id = ?').get(id);
@@ -304,7 +311,12 @@ export async function extractMemoryExchange(id) {
   try {
     const turns = archivedTurns(archive.turns_json);
     const game = isGame(turns);
-    const active = listActiveFacts(-1).filter(memory => memory.kind === 'fact');
+    const deckScope = {
+      deckId: archive.deck_id ?? null,
+      memoryBranch: archive.memory_branch ?? null,
+      deckVersion: archive.deck_version ?? null,
+    };
+    const active = listActiveFacts(-1, { deckId: deckScope.deckId, memoryBranch: deckScope.memoryBranch || 'main' }).filter(memory => memory.kind === 'fact');
     const targets = candidateTargets(game ? active.filter(memory => subjectOf(memory) === 'steve') : active, turns);
     const completion = await callChat({
       messages: [
@@ -320,7 +332,7 @@ export async function extractMemoryExchange(id) {
     }, config);
     const dropped = [];
     const proposals = validateProposals(completion, turns, targets, active, { selfOnly: game, lenient: game, dropped });
-    commitExtraction(d, id, token, completion.model, proposals);
+    commitExtraction(d, id, token, completion.model, proposals, deckScope);
     if (dropped.length) console.log(`Game extraction #${id}: dropped ${dropped.length} citation(s) or suggestion(s) that didn't check out:`, dropped);
     return { exchange: getMemoryExchange(id), replayed: false, dropped };
   } catch (error) {

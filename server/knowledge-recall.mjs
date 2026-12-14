@@ -34,11 +34,11 @@ export function recallKnowledge({
   cards = [],
   situation = '',
   limit = 4,
-} = {}, { db } = {}) {
+} = {}, { db, library } = {}) {
   const query = { domain, buckets, topics, cards, situation };
   if (!domain) return { query, nodes: [], rendered: '' };
 
-  const all = listKnowledge({ domain }, db ? { db } : {}).filter((n) => n.standing !== 'gap');
+  const all = (library ?? listKnowledge({ domain }, db ? { db } : {})).filter((n) => n.domain === domain && n.standing !== 'gap');
   if (!all.length) return { query, nodes: [], rendered: '' };
 
   const wantedBuckets = new Set(buckets.map((b) => String(b).toLowerCase()));
@@ -135,6 +135,10 @@ export function buildMtgKnowledgeQuery({ p, ledger } = {}) {
     if (c.name && !cards.includes(c.name)) cards.push(c.name);
   }
   const activeGoals = (ledger?.entries || []).filter((e) => e.status === 'active').map((e) => e.versions?.at(-1)?.text).filter(Boolean);
+  if (activeGoals.some(goal => /\b(combo|infinite|loop)\b/iu.test(goal))) {
+    buckets.add('combo');
+    topics.add('combo_requirements');
+  }
   const situation = [p?.message || p?.action_type || '', opp ? `opponent at ${opp.life} life` : '', ...activeGoals].filter(Boolean).join('; ');
 
   return {

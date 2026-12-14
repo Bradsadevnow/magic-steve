@@ -24,7 +24,7 @@ const PROMPTS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'prompts
  *      Baseline is gone; Planning is the first rung.
  *   3  2026-12-13: prominent Life line at the top, compact land lines (no mana-ability rules clutter), and a
  *      Recent turns recap on decisions so life totals and recent plays are immediately visible. */
-export const TABLE_ENV_VERSION = 3;
+export const TABLE_ENV_VERSION = 4;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who

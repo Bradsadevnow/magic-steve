@@ -1,0 +1,605 @@
+import { WorkshopAnalytics, manaSymbol } from './workshop-analytics.js';
+
+export class Workshop {
+  constructor(document, { onDeal, onMemoryScope, getBranch, onTrained } = {}) {
+    this.document = document;
+    this.onDeal = onDeal;
+    this.onMemoryScope = onMemoryScope;
+    this.getBranch = getBranch;
+    this.onTrained = onTrained;
+    this.subview = 'deck';
+    this.deck = null;
+    this.decks = [];
+    this.deckColorFilter = '';
+    this.busy = false;
+    this.version = null;
+    this.savedAnalysis = null;
+    this.selection = '';
+    try { this.selection = localStorage.getItem('steve.workshop.deck') ?? ''; } catch { /* storage unavailable */ }
+    if (!this.get('panel')) return;
+    this.analytics = new WorkshopAnalytics(this.get('analytics'), (name, card) => this.showCard(name, card));
+    const on = (id, event, fn) => this.get(id).addEventListener(event, fn);
+    const submit = (id, fn) => on(id, 'submit', event => { event.preventDefault(); void fn(); });
+    submit('new', () => this.run(async () => {
+      const data = await this.request('', { name: this.get('new-name').value });
+      this.select(data.deck);
+      this.get('new-name').value = '';
+      await this.refreshList();
+    }));
+    on('import', 'toggle', () => {
+      if (this.get('import').open) void this.run(() => this.loadImports(), 'Looking for Commander decks.');
+    });
+    on('import-deck', 'change', () => void this.run(() => this.loadImportCommanders()));
+    on('import-leader', 'change', () => this.setAvailable());
+    submit('import-form', () => this.run(async () => {
+      const reference = this.get('import-deck').value;
+      const commander = this.get('import-leader').value;
+      if (!reference || !commander) return;
+      const { deck } = await this.request('/import', { reference, commander });
+      this.select(deck);
+      this.get('import').open = false;
+      this.say('Imported ' + deck.draft.name + ' as a new draft.');
+      await this.refreshList();
+    }, 'Importing the deck.'));
+    on('back', 'click', () => void this.open(''));
+    on('reload', 'click', () => void this.refresh());
+    this.get('deck-search')?.addEventListener('input', () => this.renderDeckTiles());
+    const pips = this.get('deck-pips');
+    if (pips) {
+      const pipOpts = [
+        { value: '', label: 'All', title: 'All color identities' },
+        { value: 'W', label: 'W', title: 'White' },
+        { value: 'U', label: 'U', title: 'Blue' },
+        { value: 'B', label: 'B', title: 'Black' },
+        { value: 'R', label: 'R', title: 'Red' },
+        { value: 'G', label: 'G', title: 'Green' },
+        { value: 'multi', label: '✦', title: 'Multicolor' },
+        { value: 'C', label: '◇', title: 'Colorless' },
+      ];
+      const syncPips = () => {
+        for (const b of pips.children) b.classList.toggle('active', b.dataset.color === this.deckColorFilter);
+      };
+      for (const opt of pipOpts) {
+        const btn = this.node('button', opt.label, `deck-pip-btn${opt.value ? ` pip-${opt.value}` : ' pip-all'}`);
+        btn.type = 'button';
+        btn.dataset.color = opt.value;
+        btn.title = opt.title;
+        btn.addEventListener('click', () => {
+          this.deckColorFilter = this.deckColorFilter === opt.value ? '' : opt.value;
+          syncPips();
+          this.renderDeckTiles();
+        });
+        pips.append(btn);
+      }
+      syncPips();
+    }
+    const setup = () => void this.run(async () => {
+      const data = await this.request('/setup', {});
+      await this.refreshList();
+      if (this.deck) this.select((await this.request('/' + this.deck.id)).deck);
+      this.say(data.errors.length ? data.errors.join(' ') : 'Card catalog and rules are ready.');
+    }, 'Building the local cards and rules.');
+    on('setup', 'click', setup);
+    on('editor-setup', 'click', setup);
+    submit('rename', () => this.edit({ name: this.get('name').value }));
+    on('sort', 'change', () => this.renderDecklist());
+    this.dropTarget('deck-board', drag => drag.source === 'brew', drag => [{ action: 'add', name: drag.name }]);
+    this.dropTarget('cut-zone', drag => drag.source === 'deck', drag => [{ action: 'remove', name: drag.name }]);
+    this.dropTarget('command-zone', drag => drag.commander && drag.name !== this.deck.draft.commander, drag => {
+      const edits = [];
+      const previous = this.deck.draft.commander;
+      if (drag.source === 'deck') edits.push({ action: 'remove', name: drag.name });
+      if (drag.source === 'deck' && previous && !this.deck.draft.cards.some(card => card.name === previous)) {
+        edits.push({ action: 'add', name: previous });
+      }
+      edits.push({ action: 'commander', name: drag.name });
+      return edits;
+    });
+    submit('chat-form', () => this.send());
+    on('chat-train', 'click', () => void this.trainFromBrew());
+    on('undo', 'click', () => void this.edit({ undo: true }));
+    on('save', 'click', () => void this.run(async () => {
+      const oldVersion = this.deck.versions.at(-1)?.version;
+      await this.apply('save');
+      const savedVersion = this.deck.versions.at(-1)?.version;
+      this.say(savedVersion === oldVersion ? 'This version is already saved.' : 'Saved version ' + savedVersion + '.');
+      await this.refreshList();
+    }, 'Saving the list and its brewing notes…'));
+    on('versions', 'change', () => void this.run(async () => {
+      const requested = Number(this.get('versions').value) || null;
+      try {
+        this.savedAnalysis = requested ? (await this.request('/' + this.deck.id + '/analysis?version=' + requested)).analysis : null;
+        this.version = requested;
+        this.render();
+      } finally {
+        this.get('versions').value = this.version ?? '';
+      }
+    }));
+    on('restore', 'click', () => void this.run(async () => {
+      await this.apply('edit', { version: this.version });
+      this.version = null;
+      this.savedAnalysis = null;
+      this.render();
+    }));
+    on('deal', 'click', () => void this.run(async () => {
+      const data = await this.request('/' + this.deck.id + '/deal', {
+        version: this.version ?? this.deck.versions.at(-1)?.version, opponent: this.get('opponent').value, run: this.get('run').value, rules: this.get('rules').checked,
+      });
+      this.onDeal?.(data.table);
+    }, 'Opening the Commander table…'));
+    for (const btn of this.document.querySelectorAll('[data-workshop-subview]')) {
+      btn.addEventListener('click', () => this.setSubview(btn.dataset.workshopSubview));
+    }
+  }
+
+  setSubview(subview = 'deck') {
+    this.subview = subview === 'memory' && this.deck ? 'memory' : 'deck';
+    const deckBox = this.get('deck-subview');
+    const memBox = this.get('memory-subview');
+    if (deckBox) deckBox.hidden = this.subview !== 'deck';
+    if (memBox) memBox.hidden = this.subview !== 'memory';
+    for (const btn of this.document.querySelectorAll('[data-workshop-subview]')) {
+      const active = btn.dataset.workshopSubview === this.subview;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    }
+    this.onMemoryScope?.(this.subview === 'memory' && this.deck
+      ? { deckId: 'workshop:' + this.deck.id, branch: 'main', revision: null, deckName: this.deck.draft.name, workshopId: this.deck.id }
+      : null);
+  }
+
+  get(id) { return this.document.getElementById('workshop-' + id); }
+
+  node(tag, text = '', className = '') {
+    const node = this.document.createElement(tag);
+    node.textContent = text;
+    node.className = className;
+    return node;
+  }
+
+  option(value, text) {
+    const item = this.node('option', text);
+    item.value = value;
+    return item;
+  }
+
+  button(text, fn, className = 'btn sm quiet') {
+    const button = this.node('button', text, className);
+    button.type = 'button';
+    button.addEventListener('click', fn);
+    return button;
+  }
+
+  async request(route, body, base = '/api/workshop') {
+    const response = await fetch(base + route, body === undefined ? {} : {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+    const data = await response.json();
+    if (!response.ok || !data.ok) throw new Error(data.error ?? 'Workshop request failed.');
+    return data;
+  }
+
+  say(message, section = 'status') { this.get(section).textContent = message; }
+
+  async run(fn, progress = '', section = 'status') {
+    if (this.busy) return;
+    this.busy = true;
+    this.say(progress, section);
+    this.setAvailable();
+    try {
+      await fn();
+      if (this.get(section).textContent === progress) this.say('', section);
+    } catch (error) {
+      this.say(error.message, section);
+    } finally {
+      this.busy = false;
+      this.setAvailable();
+    }
+  }
+
+  async loadImports() {
+    const { sources } = await this.request('/import');
+    this.get('import-deck').replaceChildren(this.option('', sources.length ? 'Choose a Commander deck' : 'No Commander lists found'),
+      ...sources.map(source => this.option(source.path, source.name + ' (' + source.category + ')')));
+    await this.loadImportCommanders();
+  }
+
+  async loadImportCommanders() {
+    const reference = this.get('import-deck').value;
+    const picker = this.get('import-leader');
+    picker.replaceChildren();
+    this.get('import-leader-label').hidden = true;
+    if (!reference) return;
+    const { commanders, marked } = await this.request('/import?' + new URLSearchParams({ deck: reference }));
+    picker.replaceChildren(...commanders.map(name => this.option(name, name)));
+    if (!marked) {
+      picker.prepend(this.option('', 'Choose a commander'));
+      picker.value = '';
+    }
+    this.get('import-leader-label').hidden = false;
+  }
+
+  renderDeckTiles() {
+    const q = (this.get('deck-search')?.value || '').trim().toLowerCase();
+    const col = this.deckColorFilter;
+    const matchColor = deck => {
+      if (!col) return true;
+      const c = deck.colors || 'C';
+      if (col === 'multi') return c.length > 1;
+      if (col === 'C') return c === 'C';
+      return c.includes(col);
+    };
+    const filtered = this.decks.filter(deck =>
+      matchColor(deck) && (!q || `${deck.name} ${deck.commander || ''} ${deck.colors || ''}`.toLowerCase().includes(q)));
+    const tiles = this.get('deck-tiles');
+    if (!filtered.length) {
+      tiles.replaceChildren(this.node('p', 'No Workshop decks match those filters.', 'subtext'));
+      return;
+    }
+    tiles.replaceChildren(...filtered.map(deck => {
+      const tile = this.button('', () => void this.open(deck.id), 'workshop-deck-tile deck-box-hero');
+      this.setArt(tile, deck.art);
+      const info = this.node('span', '', 'workshop-tile-info');
+      const pips = this.node('span', '', 'deck-box-pips');
+      for (const color of deck.colors ?? '') pips.append(manaSymbol(this.document, color));
+      info.append(this.node('strong', deck.name), this.node('span', deck.commander || 'Choose a commander'), pips);
+      tile.append(info);
+      return tile;
+    }));
+  }
+
+  async refreshList() {
+    const { decks, references } = await this.request('');
+    this.decks = decks;
+    this.get('setup').hidden = Boolean(references?.cards && references?.rules);
+    this.get('editor-setup').hidden = this.get('setup').hidden;
+    this.renderDeckTiles();
+    this.renderVersion();
+  }
+
+  async refresh() {
+    return this.run(async () => {
+      await this.refreshList();
+      if (this.get('import').open) await this.loadImports();
+      const id = this.decks.some(deck => deck.id === this.selection) ? this.selection : '';
+      this.select(id ? (await this.request('/' + id)).deck : null);
+    });
+  }
+
+  async open(id, version) {
+    return this.run(async () => {
+      this.select(id ? (await this.request('/' + id)).deck : null);
+      if (!id || !version) return;
+      this.savedAnalysis = (await this.request('/' + id + '/analysis?version=' + version)).analysis;
+      this.version = version;
+      this.render();
+    });
+  }
+
+  select(deck) {
+    if (deck?.id !== this.deck?.id) {
+      this.say('', 'chat-status');
+      this.get('chat-input').value = '';
+      this.version = null;
+      this.savedAnalysis = null;
+    }
+    this.deck = deck;
+    this.selection = deck?.id ?? '';
+    try { localStorage.setItem('steve.workshop.deck', this.selection); } catch { /* storage unavailable */ }
+    if (!deck && this.subview !== 'deck') this.setSubview('deck');
+    else if (deck && this.subview === 'memory') this.setSubview('memory');
+    this.render();
+  }
+
+  async apply(action, body = {}) {
+    const data = await this.request('/' + this.deck.id + '/' + action, { generation: this.deck.generation, ...body });
+    this.select(data.deck);
+  }
+
+  async edit(body) {
+    if (!this.deck || this.version) return;
+    return this.run(async () => {
+      await this.apply('edit', body);
+      if (body.name) await this.refreshList();
+    });
+  }
+
+  async send() {
+    const input = this.get('chat-input');
+    const message = input.value.trim();
+    if (!message || !this.deck) return;
+    await this.run(async () => {
+      await this.apply('chat', { message, version: this.version, branch: this.getBranch?.() || 'main' });
+      input.value = '';
+    }, 'Steve is brewing…', 'chat-status');
+    input.focus();
+  }
+
+  async trainFromBrew() {
+    if (!this.deck) return;
+    const branch = this.getBranch?.() || 'main';
+    await this.run(async () => {
+      const data = await this.request('/' + this.deck.id + '/train', { branch });
+      this.select((await this.request('/' + this.deck.id)).deck);
+      this.onTrained?.(data);
+      this.say(data.upToDate
+        ? 'All Brew turns on ' + branch + ' are already extracted.'
+        : 'Extracted Brew conversation — review proposals in Deck Memory.', 'chat-status');
+    }, 'Extracting Brew insights…', 'chat-status');
+  }
+
+  card(card) {
+    const item = this.node('article', '', 'workshop-result');
+    if (!this.version) this.makeDraggable(item, { name: card.name, source: 'brew', commander: card.commander });
+    if (card.art) {
+      const img = this.node('img');
+      img.draggable = false;
+      img.src = card.art;
+      img.alt = '';
+      img.loading = 'lazy';
+      item.append(img);
+    }
+    const body = this.node('div');
+    const details = this.node('details');
+    details.append(this.node('summary', card.name), this.node('p', (card.cost + ' ' + card.type).trim()), this.node('p', card.text));
+    const controls = this.node('div', '', 'workshop-inline');
+    const count = this.node('input');
+    count.type = 'number'; count.min = 1; count.max = 99; count.value = 1;
+    count.setAttribute('aria-label', 'Copies of ' + card.name);
+    controls.append(count, this.button('Add', () => void this.edit({ edits: [{ action: 'add', name: card.name, count: count.valueAsNumber }] })));
+    if (card.commander) controls.append(this.button('Lead', () => void this.edit({ edits: [{ action: 'commander', name: card.name }] })));
+    body.append(details);
+    if (!this.version) body.append(controls);
+    item.append(body);
+    return item;
+  }
+
+  setAvailable() {
+    const usable = Boolean(this.deck) && !this.busy;
+    const editable = usable && !this.version;
+    for (const id of ['back', 'versions', 'new-name', 'reload', 'setup', 'editor-setup', 'import-deck', 'import-leader']) this.get(id).disabled = this.busy;
+    this.get('import-submit').disabled = this.busy || !this.get('import-deck').value || !this.get('import-leader').value;
+    for (const id of ['chat-input', 'chat-send', 'name']) this.get(id).disabled = !usable;
+    this.get('undo').disabled = !editable || !this.deck?.canUndo;
+    this.get('save').disabled = !editable || Boolean(this.deck?.checks.issues.length);
+    this.get('restore').hidden = !this.version;
+    for (const id of ['checks', 'undo', 'save', 'drop-tools']) this.get(id).hidden = Boolean(this.version);
+    this.get('restore').disabled = !usable || !this.version;
+    const dealVersion = this.version ?? this.deck?.versions.at(-1)?.version;
+    this.get('deal').disabled = !usable || !dealVersion;
+    this.get('deal').textContent = dealVersion ? 'Deal v' + dealVersion : 'Deal saved version';
+    const trainBtn = this.get('chat-train');
+    if (trainBtn) {
+      const branch = this.getBranch?.() || 'main';
+      const totalTurns = this.deck?.turns?.length ?? 0;
+      const archived = Number(this.deck?.brewArchived?.[branch] ?? 0);
+      const pending = Math.max(0, totalTurns - archived);
+      trainBtn.disabled = !usable || pending === 0;
+      trainBtn.textContent = !this.deck || totalTurns === 0
+        ? '🧠 Extract to Deck Memory'
+        : pending > 0
+          ? '🧠 Extract to Deck Memory (' + pending + ' new)'
+          : '🧠 Deck Memory synced';
+    }
+  }
+
+  renderVersion() {
+    const latest = this.deck?.versions.at(-1);
+    const selected = this.deck?.versions.find(item => item.version === this.version);
+    const versions = this.get('versions');
+    versions.replaceChildren(this.option('', 'Draft'), ...(this.deck?.versions ?? []).slice().reverse().map(item =>
+      this.option(item.version, 'Saved v' + item.version + ' · ' + item.draft.name)));
+    versions.value = this.version ?? '';
+    const opponent = this.get('opponent');
+    const prior = opponent.value;
+    opponent.replaceChildren(this.option('', 'Mirror this version'), ...this.decks.filter(deck => deck.version && deck.id !== this.deck?.id)
+      .map(deck => this.option('workshop:' + deck.id + ':' + deck.version, deck.name + ' · v' + deck.version)));
+    if ([...opponent.options].some(item => item.value === prior)) opponent.value = prior;
+    this.get('playbook').textContent = (selected ?? latest)?.playbook || 'Brewing notes appear here after the first save.';
+    this.setAvailable();
+  }
+
+  setArt(node, url) {
+    const art = typeof url === 'string' && (url.startsWith('https://') || url.startsWith('http://'));
+    node.style.setProperty('--workshop-art', art ? 'url(' + JSON.stringify(url) + ')' : 'none');
+  }
+
+  makeDraggable(element, card) {
+    element.draggable = true;
+    element.addEventListener('dragstart', event => {
+      if (!this.deck || this.version || this.busy || !event.dataTransfer) {
+        event.preventDefault();
+        return;
+      }
+      this.drag = card;
+      event.dataTransfer.effectAllowed = card.source === 'brew' ? 'copyMove' : 'move';
+      event.dataTransfer.setData('text/plain', card.name);
+      this.get('deck-board').dataset.dragging = card.source;
+    });
+    element.addEventListener('dragend', () => this.clearDrag());
+  }
+
+  clearDrag() {
+    this.drag = null;
+    delete this.get('deck-board').dataset.dragging;
+    for (const id of ['deck-board', 'cut-zone', 'command-zone']) this.get(id).classList.remove('workshop-drop-active');
+  }
+
+  dropTarget(id, accepts, edits) {
+    const target = this.get(id);
+    const valid = () => this.drag && this.deck && !this.version && !this.busy && accepts(this.drag);
+    target.addEventListener('dragover', event => {
+      if (id !== 'deck-board') {
+        event.stopPropagation();
+        this.get('deck-board').classList.remove('workshop-drop-active');
+      }
+      if (!valid()) return;
+      event.preventDefault();
+      target.classList.add('workshop-drop-active');
+      if (event.dataTransfer) event.dataTransfer.dropEffect = id === 'deck-board' ? 'copy' : 'move';
+    });
+    target.addEventListener('dragleave', event => {
+      if (!target.contains(event.relatedTarget)) target.classList.remove('workshop-drop-active');
+    });
+    target.addEventListener('drop', event => {
+      if (id !== 'deck-board') event.stopPropagation();
+      if (!valid()) return;
+      event.preventDefault();
+      const changes = edits(this.drag);
+      this.clearDrag();
+      void this.edit({ edits: changes });
+    });
+  }
+
+  showCard(name, card) {
+    this.get('card-title').textContent = name;
+    this.get('card-type').textContent = [card.cost, card.type].filter(Boolean).join(' · ');
+    this.get('card-rules').textContent = card.text || '';
+    const art = this.get('card-art');
+    art.hidden = !card.art;
+    if (card.art) art.src = card.art;
+    else art.removeAttribute('src');
+    this.get('card-detail').showModal();
+  }
+
+  renderDecklist() {
+    const deck = this.deck;
+    if (!deck) return;
+    const saved = deck.versions.find(item => item.version === this.version);
+    const list = saved?.draft ?? deck.draft;
+    const analysis = saved ? this.savedAnalysis : deck.analysis;
+    const byMana = this.get('sort').value === 'mana';
+    const groups = new Map();
+    const alphabetical = [...list.cards].sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of alphabetical) {
+      const card = Object.hasOwn(analysis.cards, entry.name) ? analysis.cards[entry.name] : {};
+      const groupKey = !byMana ? 0 : card.isLand ? Infinity : card.manaValue ?? 'unknown';
+      if (!groups.has(groupKey)) groups.set(groupKey, []);
+      groups.get(groupKey).push({ ...entry, card });
+    }
+    const order = key => key === 'unknown' ? Number.MAX_VALUE : key;
+    const sections = [...groups].sort(([a], [b]) => order(a) === order(b) ? 0 : order(a) < order(b) ? -1 : 1);
+    const rendered = this.get('list');
+    rendered.replaceChildren();
+    if (list.commander) {
+      const cmdSection = this.node('section', '', 'workshop-mana-group');
+      cmdSection.append(this.node('h3', 'Commander'));
+      const cmdTiles = this.node('ul', '', 'workshop-card-grid');
+      const cmdCard = analysis?.commanderCard ?? { art: analysis?.commanderArt ?? null };
+      const tile = this.node('li', '', 'workshop-deck-card');
+      const preview = this.button('', () => this.showCard(list.commander, cmdCard), 'workshop-deck-card-art');
+      preview.setAttribute('aria-label', list.commander + ', Commander');
+      if (cmdCard.art) {
+        const img = this.node('img');
+        img.src = cmdCard.art; img.alt = ''; img.loading = 'lazy'; img.draggable = false;
+        preview.append(img);
+      }
+      preview.append(this.node('strong', list.commander, 'workshop-deck-card-name'));
+      tile.append(preview);
+      cmdTiles.append(tile);
+      cmdSection.append(cmdTiles);
+      rendered.append(cmdSection);
+    }
+    for (const [key, cards] of sections) {
+      const section = this.node('section', '', 'workshop-mana-group');
+      if (byMana) {
+        const name = key === Infinity ? 'Lands' : key === 'unknown' ? 'Unknown mana value' : 'Mana value ' + key;
+        section.append(this.node('h3', name));
+      }
+      const tiles = this.node('ul', '', 'workshop-card-grid');
+      for (const { name, count, card } of cards) {
+        const tile = this.node('li', '', 'workshop-deck-card');
+        const preview = this.button('', () => this.showCard(name, card), 'workshop-deck-card-art');
+        preview.setAttribute('aria-label', count === 1 ? name : name + ', ' + count + ' copies');
+        if (card.art) {
+          const img = this.node('img');
+          img.src = card.art; img.alt = ''; img.loading = 'lazy'; img.draggable = false;
+          preview.append(img);
+        }
+        preview.append(this.node('strong', name, 'workshop-deck-card-name'));
+        if (count > 1) preview.append(this.node('span', '×' + count, 'workshop-copies'));
+        tile.append(preview);
+        if (!saved) {
+          this.makeDraggable(preview, { name, source: 'deck', commander: card.commander });
+          const remove = this.button('×', () => void this.edit({ edits: [{ action: 'remove', name }] }), 'workshop-remove-card');
+          remove.title = 'Remove a copy of ' + name;
+          remove.setAttribute('aria-label', remove.title);
+          tile.append(remove);
+        }
+        tiles.append(tile);
+      }
+      section.append(tiles);
+      rendered.append(section);
+    }
+    if (!sections.length) rendered.append(this.node('p', saved ? 'This list is empty.' : 'Ask Steve for cards in Brew, then drag them here.'));
+  }
+
+  render() {
+    const deck = this.deck;
+    const selected = deck?.versions.find(item => item.version === this.version);
+    const list = selected?.draft ?? deck?.draft;
+    const analysis = selected ? this.savedAnalysis : deck?.analysis;
+    this.get('editor').hidden = !deck;
+    this.get('library').hidden = Boolean(deck);
+    this.get('heading').textContent = list?.name ?? 'Workshop';
+    this.get('chat-deck').textContent = selected ? 'Reviewing ' + list.name + ' v' + selected.version
+      : deck ? 'Brewing ' + list.name : 'Open a deck to brew with Steve.';
+    this.setArt(this.get('hero'), analysis?.commanderArt);
+    const log = this.get('chat-log');
+    log.replaceChildren();
+    if (!deck) { this.analytics.update(null); this.setAvailable(); return; }
+    this.get('name').value = deck.draft.name;
+    this.get('source').hidden = !deck.source;
+    this.get('source').textContent = deck.source ? 'Imported from ' + deck.source.draft.name : '';
+    this.analytics.update(analysis, deck.id + ':' + (this.version ?? 'draft'), list.commander);
+    this.get('commander').textContent = list.commander || 'Ask Steve to find a commander in Brew.';
+    this.get('check-title').textContent = deck.checks.issues.length ? deck.checks.issues.length + ' Commander checks to resolve' : 'Ready to save';
+    this.get('issues').replaceChildren(...deck.checks.issues.map(issue => this.node('li', issue)));
+    this.renderDecklist();
+    for (const turn of deck.turns) {
+      const entry = this.node('li');
+      entry.append(this.node('p', turn.message, 'workshop-line--brad'), this.node('p', turn.reply, 'workshop-line--steve'));
+      if (turn.version != null) entry.append(this.node('small', 'Saved v' + turn.version, 'table-status'));
+      if (turn.changes?.length) entry.append(this.node('small', turn.changes.join(' · '), 'workshop-change'));
+      if (turn.editError) entry.append(this.node('small', 'Draft edit refused: ' + turn.editError, 'workshop-change'));
+      if (turn.lookup?.cards?.length) {
+        const results = this.node('details', '', 'workshop-chat-results');
+        results.append(this.node('summary', 'Cards Steve looked up'));
+        results.append(...turn.lookup.cards.map(card => this.card(card)));
+        entry.append(results);
+      }
+      if (turn.lookup?.found) {
+        const rules = this.node('details', '', 'workshop-chat-results');
+        rules.append(this.node('summary', turn.lookup.found.title), this.node('p', turn.lookup.found.lines.join('\n')));
+        entry.append(rules);
+      }
+      log.append(entry);
+    }
+    log.scrollTop = log.scrollHeight;
+    const games = this.get('games');
+    games.replaceChildren(...deck.games.filter(game => !selected || game.version === selected.version).map(game => {
+      const details = this.node('details', '', 'workshop-game');
+      const result = game.winner === 'steve' ? 'Won' : game.winner === 'opponent' ? 'Lost' : 'Played';
+      details.append(this.node('summary', result + ' · v' + game.version + ' vs ' + game.opponent), this.node('small', game.id));
+      if (game.recap) details.append(this.node('p', game.recap));
+      else details.append(this.button('Ask Steve for a postgame note', () => void this.run(
+        () => this.apply('recap', { game: game.id }), 'Reviewing the recorded game…')));
+      const record = this.node('div', '', 'workshop-game-record');
+      details.append(this.button('Read game record', async () => {
+        if (record.childElementCount) { record.replaceChildren(); return; }
+        try {
+          const data = await this.request('/' + deck.id + '/game?' + new URLSearchParams({ game: game.id }));
+          record.replaceChildren(...data.turns.map(turn => {
+            const line = this.node('article');
+            const who = { table: 'Table', result: 'Result', coach: 'Brad', in_game: 'Steve’s reasoning', coach_reply: 'Steve', recap: 'Steve’s postgame note' };
+            line.append(this.node('strong', who[turn.kind] || 'Record'), this.node('p', turn.content));
+            return line;
+          }));
+        } catch (error) { this.say(error.message); }
+      }), record);
+      return details;
+    }));
+    if (!games.childElementCount) games.append(this.node('p', 'No completed games for this view.', 'table-status'));
+    this.renderVersion();
+  }
+}

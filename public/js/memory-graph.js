@@ -322,6 +322,7 @@ export class MemoryGraph {
       this.hiddenRelations = new Set(Array.isArray(saved) ? saved.filter(relation => relation in RELATIONS) : []);
     } catch { this.hiddenRelations = new Set(); }
     this.matching = new Set();
+    this.scope = { deckId: null, branch: 'main' };
     this.heat = 1;
     this.glitter = [];
     this.bursts = [];
@@ -844,7 +845,8 @@ export class MemoryGraph {
       if (memory.reason) row.append(this.element('p', 'memory-resting-reason', memory.reason));
       const back = this.button('✨ Bring back', async () => {
         back.disabled = true;
-        await this.request(`/api/memory/${memory.id}/revive`, 'POST', null, message => { back.disabled = false; back.textContent = message; });
+        const body = this.scope?.deckId ? { deckId: this.scope.deckId, branch: this.scope.branch || 'main' } : null;
+        await this.request(`/api/memory/${memory.id}/revive`, 'POST', body, message => { back.disabled = false; back.textContent = message; });
       }, 'btn sm quiet');
       row.append(back);
       list.append(row);

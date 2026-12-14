@@ -89,12 +89,33 @@ export class MemoryConversations {
     this.detail = null;
     this.version = 0;
     this.showAll = false;
+    this.scope = { deckId: null, branch: 'main' };
     this.extract.addEventListener('click', () => this.extractSelected());
     this.remove.addEventListener('click', () => this.deleteSelected());
     this.more.addEventListener('click', () => {
       this.showAll = !this.showAll;
       this.renderTranscript();
     });
+  }
+
+  setScope(scope = {}) {
+    this.scope = { deckId: scope?.deckId || null, branch: scope?.branch || 'main' };
+    this.selected = null;
+    this.detail = null;
+    this.exchanges = [];
+  }
+
+  scopedUrl(suffix = '') {
+    const base = `${endpoint}${suffix}`;
+    if (!this.scope?.deckId) return base;
+    const qs = new URLSearchParams({ deckId: this.scope.deckId, branch: this.scope.branch || 'main' });
+    return `${base}?${qs}`;
+  }
+
+  scopeBody(extra = {}) {
+    return this.scope?.deckId
+      ? { ...extra, deckId: this.scope.deckId, branch: this.scope.branch || 'main' }
+      : extra;
   }
 
   setVisible(visible) {
@@ -105,7 +126,7 @@ export class MemoryConversations {
 
   async load(preferred = this.selected) {
     try {
-      const result = await request(endpoint);
+      const result = await request(this.scopedUrl(''));
       if (!this.visible || this.busy) return;
       this.exchanges = result.exchanges;
       this.available = result.available;
@@ -199,7 +220,7 @@ export class MemoryConversations {
     }
     this.updateButtons();
     try {
-      const { exchange } = await request(`${endpoint}/${id}`);
+      const { exchange } = await request(this.scopedUrl(`/${id}`));
       if (version === this.version) this.setDetail(exchange);
     } catch (error) {
       if (version === this.version) {
@@ -352,7 +373,9 @@ export class MemoryConversations {
     this.status.textContent = '';
     this.updateButtons();
     try {
-      const { exchange, consolidation } = await request(`${endpoint}/${id}/extract`, { method: 'POST' });
+      const { exchange, consolidation } = await request(this.scopedUrl(`/${id}/extract`), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(this.scopeBody()),
+      });
       this.busy = false;
       this.setDetail(exchange);
       if (consolidation?.runId) this.status.textContent = `Extracted! Unified consolidation run #${consolidation.runId} started.`;
@@ -374,7 +397,9 @@ export class MemoryConversations {
     this.status.textContent = '';
     this.updateButtons();
     try {
-      await request(`${endpoint}/${id}`, { method: 'DELETE' });
+      await request(this.scopedUrl(`/${id}`), {
+        method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(this.scopeBody()),
+      });
       this.busy = false;
       this.detail = null;
       this.selected = null;
@@ -395,7 +420,7 @@ export class MemoryConversations {
     this.renderContent();
     try {
       const result = await request('/api/proposals/review', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, decision }),
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(this.scopeBody({ id, decision })),
       });
       this.onDecision(result.brain, result, origin);
       this.busy = false;

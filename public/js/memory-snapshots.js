@@ -56,10 +56,20 @@ export class SnapshotsPanel {
     this.more = get('snapshot-more');
     this.status = get('snapshot-status');
     this.snapshots = [];
+    this.scope = { deckId: null, branch: 'main' };
     this.expanded = false;
     this.armed = null; // { name, action }
     this.form.addEventListener('submit', event => { event.preventDefault(); this.take(); });
     this.more.addEventListener('click', () => { this.expanded = !this.expanded; this.render(); });
+  }
+
+  setScope({ deckId = null, branch = 'main' } = {}) {
+    this.scope = { deckId: deckId || null, branch: branch || 'main' };
+    this.armed = null;
+    this.expanded = false;
+    this.snapshots = [];
+    if (this.status) this.status.textContent = '';
+    this.render();
   }
 
   setVisible(visible) {
@@ -68,7 +78,24 @@ export class SnapshotsPanel {
 
   async load() {
     try {
-      this.snapshots = (await request(endpoint)).snapshots;
+      if (this.scope.deckId) {
+        const data = await request(`/api/commander/memory/${encodeURIComponent(this.scope.deckId)}?branch=${encodeURIComponent(this.scope.branch || 'main')}`);
+        this.snapshots = (data.revisions || []).map(r => {
+          const reason = String(r.reason || '');
+          const manual = reason.startsWith('snapshot:');
+          return {
+            name: `r${r.revision}`,
+            revision: r.revision,
+            kind: manual ? 'manual' : 'auto',
+            label: manual ? `r${r.revision} · ${reason.slice('snapshot:'.length)}` : `r${r.revision} · ${reason || 'revision'}`,
+            createdAt: r.createdAt,
+            counts: { memories: r.memories },
+            deckScoped: true,
+          };
+        });
+      } else {
+        this.snapshots = (await request(endpoint)).snapshots;
+      }
       this.render();
     } catch (error) {
       this.status.textContent = error.message;
@@ -129,9 +156,13 @@ export class SnapshotsPanel {
     const actions = doc.createElement('div');
     actions.className = 'snapshot-actions';
     actions.append(
-      this.button(snapshot, 'restore', 'Restore', 'Restore?', 'Put Steve’s memory back to this snapshot. What’s there now is saved first, so you can undo it.'),
-      this.button(snapshot, 'delete', 'Delete', 'Delete?', 'Delete this snapshot for good.'),
+      this.button(snapshot, 'restore', 'Restore', 'Restore?', snapshot.deckScoped
+        ? 'Restore this deck branch to this revision. A new forward revision is recorded so history is preserved.'
+        : 'Put Steve’s memory back to this snapshot. What’s there now is saved first, so you can undo it.'),
     );
+    if (!snapshot.deckScoped) {
+      actions.append(this.button(snapshot, 'delete', 'Delete', 'Delete?', 'Delete this snapshot for good.'));
+    }
     item.append(text, actions);
     return item;
   }
@@ -177,6 +208,16 @@ export class SnapshotsPanel {
 
   take() {
     return this.act(async () => {
+      if (this.scope.deckId) {
+        const label = this.label.value;
+        const res = await request(`/api/commander/memory/${encodeURIComponent(this.scope.deckId)}/snapshot`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ branch: this.scope.branch || 'main', label }),
+        });
+        this.label.value = '';
+        await this.load();
+        this.status.textContent = `Saved deck snapshot r${res.snapshot}.`;
+        return;
+      }
       const data = await request(endpoint, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ label: this.label.value }),
       });
@@ -189,6 +230,16 @@ export class SnapshotsPanel {
   restore(snapshot) {
     return this.act(async () => {
       this.status.textContent = 'Restoring…';
+      if (this.scope.deckId) {
+        const data = await request(`/api/commander/memory/${encodeURIComponent(this.scope.deckId)}/restore`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ branch: this.scope.branch || 'main', revision: snapshot.revision }),
+        });
+        this.expanded = false;
+        await this.load();
+        this.status.textContent = `Restored ${snapshot.name} as new revision r${data.restored.revision}.`;
+        this.onRestored();
+        return;
+      }
       const data = await request(`${endpoint}/${encodeURIComponent(snapshot.name)}/restore`, { method: 'POST' });
       this.snapshots = data.snapshots;
       this.expanded = false;

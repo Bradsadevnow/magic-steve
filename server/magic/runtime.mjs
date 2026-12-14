@@ -24,6 +24,7 @@ import { renderLedger, openFlags } from './plans.mjs';
 import { describeMove } from './file-game.mjs';
 import { openTable as defaultOpenTable } from './launch.mjs';
 import { loadRules, rulesBlock } from './rules.mjs';
+import { COMMANDER_DECK, COMMANDER_GAME, workshopDeckFile } from './workshop.mjs';
 
 export const RUN_MODES = ['benchmark', 'autonomous', 'coaching'];
 
@@ -65,7 +66,7 @@ export function brief(row) {
  */
 export function createMagicRuntime({
   onUpdate = () => {}, fileGame = null, callModel, resolveModel = async () => 'unknown', bridgeFactory = (url) => createBridge({ url }),
-  dir = null, log = () => {}, openTable = defaultOpenTable, talk = null, recall = null, recallKnowledge = null, lessonsFile = null,
+  dir = null, log = () => {}, openTable = defaultOpenTable, talk = null, recall = null, recallKnowledge = null, snapshotKnowledge = null, lessonsFile = null, prepareWorkshopDeck = workshopDeckFile,
 } = {}) {
   const ledgerFile = () => lessonsFile || defaultLessonsFile(dir || gamesDir());
 
@@ -106,6 +107,8 @@ export function createMagicRuntime({
       game: {
         id: game.id, status: game.status, error: game.error, starting: game.starting ?? null, filed: game.filed ?? null, mode: game.opts.mode, run_mode: game.opts.run_mode,
         temperature: game.opts.temperature, opponent: game.opts.opponent, opponent_deck: game.opts.opponent_deck, deck: game.opts.deck,
+        ...(game.workshop && { workshop: { id: game.workshop.id, version: game.workshop.version,
+          commanders: game.workshop.commanders, deck_memory: game.workshop.deck_memory } }),
         model: game.model, started_at: game.started_at, result: game.result,
       },
       controls: { paused: game.paused, review: game.review_mode, coaching: game.opts.run_mode === 'coaching', talking: Boolean(game.talking) },
@@ -190,34 +193,58 @@ export function createMagicRuntime({
     };
   }
 
-  async function start(input = {}) {
-    if (game && (game.status === 'starting' || game.status === 'running')) throw new Error(`Game ${game.id} is still being played.`);
+  async function start(input = {}, workshop = null) {
+    if (game?.busy) throw new Error(`Game ${game.id} is still running or filing.`);
     const opts = { ...defaultOpts, ...input };
     if (!MODES.includes(opts.mode)) throw new Error(`mode must be one of ${MODES.join(', ')}`);
     if (!RUN_MODES.includes(opts.run_mode)) throw new Error(`run_mode must be one of ${RUN_MODES.join(', ')}`);
     opts.temperature = Number(opts.temperature);
     if (!Number.isFinite(opts.temperature)) throw new Error('temperature must be a number');
     opts.rules = Boolean(opts.rules);
-    const rulesData = opts.rules ? loadRules() : null;
+    const rulesData = opts.rules ? (workshop?.rulesData ?? loadRules()) : null;
     if (opts.rules && !rulesData) throw new Error('The rules aren\'t built yet: run node scripts/build-rules.mjs, or deal without them.');
     const system = systemPrompt(opts.mode);   // fails fast on a rung that isn't built
-    const model = await resolveModel();
-    const deckLabel = String(opts.deck || 'boros-aggro').replaceAll('\\', '/').split('/').pop().replace(/\.dck$/iu, '') || 'boros-aggro';
-    const oppLabel = opts.opponent_deck ? String(opts.opponent_deck).replaceAll('\\', '/').split('/').pop().replace(/\.dck$/iu, '') : 'selesnya-landfall';
+    const model = workshop?.pilot?.model ?? await resolveModel();
+    if (game?.busy) throw new Error(`Game ${game.id} is still running or filing.`);
+    const library = opts.mode === 'knowledge' ? (workshop?.library ?? snapshotKnowledge?.()) : undefined;
+    const deckLabel = workshop?.deck.name ?? (String(opts.deck || 'boros-aggro').replaceAll('\\', '/').split('/').pop().replace(/\.dck$/iu, '') || 'boros-aggro');
+    const oppLabel = workshop?.opponent.name ?? (opts.opponent_deck ? String(opts.opponent_deck).replaceAll('\\', '/').split('/').pop().replace(/\.dck$/iu, '') : 'selesnya-landfall');
+    const baseline = Boolean(workshop && (workshop.emptyMemory ?? (opts.run_mode === 'benchmark')));
+    const memoryBranch = workshop?.memoryBranch || 'main';
+    const pinnedRevision = baseline ? 0 : (workshop?.pinnedRevision ?? null);
+    const deckMemoryMeta = workshop
+      ? (baseline
+        ? { mode: 'empty', deck_id: workshop.deck.deckId ?? workshop.deck.id, branch: memoryBranch, revision: 0 }
+        : { mode: 'pinned', deck_id: workshop.deck.deckId ?? workshop.deck.id, branch: memoryBranch, revision: pinnedRevision })
+      : null;
+    const commanders = workshop ? { steve: workshop.deck.draft.commander, opponent: workshop.opponent.draft.commander } : null;
+    if (workshop) { opts.deck = deckLabel; opts.opponent_deck = oppLabel; }
+    if (baseline) opts.file = false;
     const record = createGameRecord({
-      env_version: TABLE_ENV_VERSION, mode: opts.mode, run_mode: opts.run_mode, provider: 'local', model, temperature: opts.temperature,
-      max_tokens: opts.max_tokens, thinking: false, opponent: opts.opponent, opponent_deck: oppLabel, deck: deckLabel, bridge: opts.bridge,
+      env_version: TABLE_ENV_VERSION, mode: opts.mode, run_mode: opts.run_mode, provider: workshop?.pilot?.provider ?? 'local', model, temperature: opts.temperature,
+      max_tokens: workshop?.pilot?.maxTokens ?? opts.max_tokens, thinking: workshop?.pilot?.thinking ?? false,
+      opponent: opts.opponent, opponent_deck: oppLabel, deck: deckLabel, bridge: opts.bridge,
+      ...(workshop?.batchId && { batch_id: workshop.batchId }),
       ...(opts.rules ? { rules: { on: true, effective: rulesData.effective } } : {}),
+      ...(library ? { knowledge_revisions: library.map(node => ({ id: node.id, revision: node.revision })) } : {}),
+      ...(workshop ? { workshop: { id: workshop.deck.id, deck_id: workshop.deck.deckId ?? null, version: workshop.deck.version, commanders,
+        deck_memory: deckMemoryMeta,
+        ...(!baseline && { game_refs: workshop.deck.gameRefs }),
+        ...(workshop.files && { list_sha256: workshop.files.deck.sha256 }),
+        opponent: { id: workshop.opponent.id, version: workshop.opponent.version,
+          ...(workshop.files && { list_sha256: workshop.files.opponent.sha256 }) } } } : {}),
       system_prompt: system, system_prompt_sha: createHash('sha256').update(system).digest('hex').slice(0, 12),
     }, dir ? { dir } : {});
     game = {
-      id: record.id, folder: record.folder, opts, model, record, status: opts.launch ? 'starting' : 'running', error: null, started_at: new Date().toISOString(),
+      id: record.id, folder: record.folder, opts, model, record, status: opts.launch ? 'starting' : 'running', busy: true, error: null, started_at: new Date().toISOString(),
       pending: null, proposal: null, ledger: null, decisions: [], plans: [], chat: [], coach_notes: [], totals: null, result: null,
       paused: opts.run_mode === 'coaching' && Boolean(input.paused), review_mode: opts.run_mode === 'coaching' && Boolean(input.review),
       step_once: false, stop_requested: false,
       recalls: [], knowledge_recalls: [],
     };
     const g = game;
+    if (workshop) g.workshop = { id: workshop.deck.id, deck_id: workshop.deck.deckId ?? null, version: workshop.deck.version, name: workshop.deck.name,
+      commanders, deck_memory: deckMemoryMeta };
     changed();
     g.done = (async () => {
       let table = null;
@@ -227,7 +254,10 @@ export function createMagicRuntime({
           table = await openTable({
             deck: opts.deck,
             opponentDeck: opts.opponent_deck || 'selesnya-landfall',
-            deckType: opts.deck_type || 'Constructed - Freeform',
+            deckType: workshop ? COMMANDER_DECK : opts.deck_type || 'Constructed - Freeform',
+            ...(workshop && { gameType: COMMANDER_GAME,
+              deckFile: workshop.files?.deck.file ?? prepareWorkshopDeck(workshop.deck, path.join(path.dirname(record.folder), 'workshop-lists')),
+              opponentFile: workshop.files?.opponent.file ?? prepareWorkshopDeck(workshop.opponent, path.join(path.dirname(record.folder), 'workshop-lists')) }),
             log: (m) => { g.starting = m; changed(); },
           });
           opts.bridge = table.url;
@@ -236,9 +266,15 @@ export function createMagicRuntime({
         }
         const bridge = bridgeFactory(opts.bridge);
         const control = controlFor(g);
+        const gameRecall = workshop
+          ? (baseline
+            ? async () => ({ memories: [], branch: memoryBranch, revision: 0 })
+            : (recall ? (text) => recall(text, { deckId: workshop.deck.deckId, memoryBranch, pinnedRevision, currentDeckCards: workshop.deck.currentDeckCards }) : null))
+          : recall;
         const res = await playGame({
-          bridge, callModel, record, mode: opts.mode, temperature: opts.temperature, maxTokens: opts.max_tokens, log, control, recall,
-          recallKnowledge: recallKnowledge ? (args) => recallKnowledge({ ...args, gameId: g.id }) : null,
+          bridge, callModel: workshop?.pilot?.call ?? callModel, record, mode: opts.mode, temperature: opts.temperature, maxTokens: opts.max_tokens, log, control, recall: gameRecall,
+          captureVisibleState: Boolean(workshop),
+          recallKnowledge: recallKnowledge ? (args) => recallKnowledge({ ...args, gameId: g.id, library }) : null,
           rules: rulesData ? (p) => rulesBlock(rulesData, p) : null,
         });
         // XMage records events from the first draw on; a game that "ended" with none never ran here. It may be an old
@@ -249,7 +285,7 @@ export function createMagicRuntime({
         g.result = { end_reason: res.endReason, winner: res.winner, events: res.events };
         record.finish({ end_reason: res.endReason, winner: res.winner, events: res.events, totals: finishTotals(res.totals), ...(res.ledger ? { ledger: res.ledger } : {}) });
         g.totals = res.totals;
-        if (res.endReason !== 'stopped') {
+        if (!workshop && res.endReason !== 'stopped') {
           try { g.lessons = await checkLessons(g, res.winner); } catch (e) { g.lessons = { error: e.message }; log(`lesson check failed: ${e.message}`); }
         }
         g.status = 'finished';
@@ -265,7 +301,8 @@ export function createMagicRuntime({
         if (!g.result) fs.writeFileSync(path.join(g.folder, 'failed.json'), `${JSON.stringify({ failed_at: new Date().toISOString(), error: e.message }, null, 2)}\n`);
         changed();
       } finally {
-        await table?.close();
+        try { await table?.close(); }
+        finally { g.busy = false; }
       }
     })();
     return snapshot();
@@ -354,7 +391,7 @@ export function createMagicRuntime({
           parts.push(`Your current proposed move (waiting for Brad): ${g.proposal.describe}${g.proposal.why ? ` — "${g.proposal.why}"` : ''}`);
         }
         const table = parts.filter(Boolean).join('\n\n');
-        const res = await talk({ id: g.id, game: { deck: g.opts.deck, opponent_deck: g.opts.opponent_deck, mode: g.opts.mode, run_mode: g.opts.run_mode }, message: text, table });
+        const res = await talk({ id: g.id, workshop: g.workshop, game: { deck: g.opts.deck, opponent_deck: g.opts.opponent_deck, mode: g.opts.mode, run_mode: g.opts.run_mode }, message: text, table });
         g.talking = false;
         line({ who: 'steve', text: res.reply, reaction: res.reaction ?? null });
         return snapshot();

@@ -497,8 +497,10 @@ export function applySleepPlan(d, accepted, { runId = null, model = null, now = 
 export function listRetiredMemories(d = getDb()) {
   const reasons = new Map(d.prepare("SELECT memory_ids_json, reason, created_at FROM memory_sleep_changes WHERE op = 'retire' ORDER BY id").all()
     .map(row => [JSON.parse(row.memory_ids_json)[0], { reason: row.reason, at: row.created_at }]));
-  return d.prepare("SELECT id, key, fact, provenance, created_at FROM ltm_facts WHERE generation = 2 AND status = 'retired' ORDER BY id DESC").all()
+  // deck_id and memory_branch let the library keep a deck's retired memories in that deck (D-024).
+  return d.prepare("SELECT id, key, fact, provenance, created_at, deck_id, memory_branch FROM ltm_facts WHERE generation = 2 AND status = 'retired' ORDER BY id DESC").all()
     .map(row => ({ id: row.id, title: row.key.replaceAll('_', ' '), fact: row.fact, about: row.provenance === 'steve_self' ? 'steve' : 'user',
+      deck_id: row.deck_id ?? null, memory_branch: row.memory_branch ?? null,
       reason: reasons.get(row.id)?.reason || '', retiredAt: reasons.get(row.id)?.at || null }));
 }
 

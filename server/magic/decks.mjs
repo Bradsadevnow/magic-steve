@@ -44,9 +44,10 @@ export function detectDeckColors(name, text) {
   return ordered || 'C';
 }
 
-function colorSortRank(colors) {
-  if (colors.length === 1) return ['W', 'U', 'B', 'R', 'G', 'C'].indexOf(colors);
-  return 10 + colors.length;
+export function colorSortRank(colors) {
+  const value = colors || 'C';
+  if (value.length === 1) return ['W', 'U', 'B', 'R', 'G', 'C'].indexOf(value);
+  return 10 + value.length;
 }
 export function parseDeck(text) {
   const main = [];
@@ -125,12 +126,14 @@ function walkDecks(baseDir, rootLabel, currentDir = baseDir, out = []) {
       let colors = 'C';
       let cover = null;
       let count = null;
+      let sideCount = null;
       try {
         const text = fs.readFileSync(full, 'utf8');
         colors = detectDeckColors(name, text);
         const parsed = parseDeck(text);
         cover = deckCover(parsed);
         count = parsed.mainCount;
+        sideCount = parsed.sideCount;
       } catch { /* fallback */ }
       out.push({
         name,
@@ -138,6 +141,7 @@ function walkDecks(baseDir, rootLabel, currentDir = baseDir, out = []) {
         colors,
         cover,
         count,
+        sideCount,
         path: full.replaceAll('\\', '/'),
       });
     }
@@ -183,4 +187,12 @@ export function readDeckDetail(nameOrPath, { roots = defaultDeckRoots() } = {}) 
     path: file,
     ...parsed,
   };
+}
+
+export function commanderPrecons() {
+  const sample = defaultDeckRoots()[1];
+  const root = path.join(sample.dir, 'Commander');
+  return listDecks({ roots: [{ label: 'Commander', dir: root }] })
+    .filter(deck => deck.count === 99 && deck.sideCount === 1 && path.relative(root, deck.path).includes(path.sep))
+    .sort((a, b) => a.name.localeCompare(b.name));
 }

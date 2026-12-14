@@ -1,0 +1,312 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+function makeTempServer(t) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'steve-deck-mem-'));
+  fs.cpSync(path.resolve('server'), path.join(root, 'server'), { recursive: true });
+  fs.mkdirSync(path.join(root, 'public', 'js'), { recursive: true });
+  fs.copyFileSync(path.resolve('public/js/sse.js'), path.join(root, 'public/js/sse.js'));
+  fs.mkdirSync(path.join(root, 'data'), { recursive: true });
+  let onCleanup = null;
+  t.after(() => {
+    try { onCleanup?.(); } catch { /* ignore */ }
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  });
+  const load = (rel) => import(pathToFileURL(path.join(root, 'server', rel)).href);
+  return { root, dataDir: path.join(root, 'data'), load, setCleanup: (fn) => { onCleanup = fn; } };
+}
+
+test('cross-deck isolation across admission, recall, and linked-memory expansion', async (t) => {
+  const { load, setCleanup } = makeTempServer(t);
+  const { initMemoryStore, closeMemoryStore, admitFact } = await load('memory.mjs');
+  const { addMemoryLink } = await load('memory-links.mjs');
+  const { searchMemories } = await load('memory-recall.mjs');
+  initMemoryStore();
+  setCleanup(() => closeMemoryStore());
+
+  const g = admitFact({ key: 'global_rule', fact: 'Global fact: Elvish Mystic taps for green mana.' });
+  const a1 = admitFact({ key: 'elf_ramp', fact: 'Elven Empire ramps with Elvish Mystic.', deckId: 'deck-elves', deckVersion: 1, cardNames: ['Elvish Mystic'] });
+  const a2 = admitFact({ key: 'elf_payoff', fact: 'Elven Empire wins with Craterhoof.', deckId: 'deck-elves', deckVersion: 1, cardNames: ['Craterhoof'] });
+  const b1 = admitFact({ key: 'goblin_plan', fact: 'Goblin deck sacrifices Elvish Mystic blockers with Krenko.', deckId: 'deck-goblins', deckVersion: 1, cardNames: ['Krenko'] });
+
+  addMemoryLink({ from: a1.id, to: a2.id, relation: 'related', reason: 'same deck' });
+  addMemoryLink({ from: a1.id, to: b1.id, relation: 'related', reason: 'cross deck should be blocked' });
+  addMemoryLink({ from: a1.id, to: g.id, relation: 'related', reason: 'global should be blocked from deck' });
+
+  const elvesRecall = searchMemories('Elvish Mystic', null, null, null, { deckId: 'deck-elves', memoryBranch: 'main' });
+  const idsElves = elvesRecall.memories.map(m => m.id);
+  assert.ok(idsElves.includes(a1.id));
+  assert.ok(idsElves.includes(a2.id), 'same-deck approved link expands');
+  assert.ok(!idsElves.includes(b1.id), 'other deck memory must not leak via link or topic');
+  assert.ok(!idsElves.includes(g.id), 'global memory must not leak into deck recall');
+
+  const globalRecall = searchMemories('Elvish Mystic', null, null, null, {});
+  const idsGlobal = globalRecall.memories.map(m => m.id);
+  assert.ok(idsGlobal.includes(g.id));
+  assert.ok(!idsGlobal.includes(a1.id), 'deck memory must not leak into global recall');
+  assert.ok(!idsGlobal.includes(b1.id));
+});
+
+test('pinned memory revisions resolve to immutable historical content and membership', async (t) => {
+  const { load, setCleanup } = makeTempServer(t);
+  const { initMemoryStore, closeMemoryStore, admitFact, supersedeFactById } = await load('memory.mjs');
+  const { searchMemories } = await load('memory-recall.mjs');
+  initMemoryStore();
+  setCleanup(() => closeMemoryStore());
+
+  const f1 = admitFact({ key: 'mulligan', fact: 'Keep two-land hands with Llanowar Elves.', deckId: 'deck-elves', deckVersion: 1 });
+  assert.equal(f1.memoryRevision, 1);
+
+  const f2 = admitFact({ key: 'mulligan', fact: 'Only keep two-land hands if you have ramp AND draw.', deckId: 'deck-elves', deckVersion: 1 });
+  assert.equal(f2.memoryRevision, 2);
+  const f3 = admitFact({ key: 'wincon', fact: 'Hold Pact of the Serpent until 6+ elves.', deckId: 'deck-elves', deckVersion: 1 });
+  assert.equal(f3.memoryRevision, 3);
+  supersedeFactById(f3.id);
+
+  const r1 = searchMemories('Keep two-land hands Llanowar Elves Pact', null, null, null, {
+    deckId: 'deck-elves', memoryBranch: 'main', pinnedRevision: 1,
+  });
+  assert.equal(r1.revision, 1);
+  assert.equal(r1.memories.length, 1);
+  assert.equal(r1.memories[0].fact, 'Keep two-land hands with Llanowar Elves.');
+
+  const r3 = searchMemories('Pact of the Serpent', null, null, null, {
+    deckId: 'deck-elves', memoryBranch: 'main', pinnedRevision: 3,
+  });
+  assert.equal(r3.memories.length, 1);
+  assert.equal(r3.memories[0].fact, 'Hold Pact of the Serpent until 6+ elves.');
+});
+
+test('branch isolation and explicit ancestry prevent parent mutations from leaking', async (t) => {
+  const { load, setCleanup } = makeTempServer(t);
+  const { initMemoryStore, closeMemoryStore, admitFact } = await load('memory.mjs');
+  const { createDeckMemoryBranch, listDeckBranches } = await load('deck-memory.mjs');
+  const { searchMemories } = await load('memory-recall.mjs');
+  initMemoryStore();
+  setCleanup(() => closeMemoryStore());
+
+  admitFact({ key: 'core', fact: 'Core Elven Empire ramp plan.', deckId: 'deck-elves', deckVersion: 1 });
+  const branched = createDeckMemoryBranch({
+    deckId: 'deck-elves',
+    newBranch: 'combo-line',
+    fromBranch: 'main',
+    fromRevision: 1,
+  });
+  assert.equal(branched.parentBranch, 'main');
+  assert.equal(branched.parentRevision, 1);
+  assert.equal(branched.revision, 1);
+
+  admitFact({ key: 'main_only', fact: 'Main branch aggro beatdown note.', deckId: 'deck-elves', memoryBranch: 'main', deckVersion: 2 });
+  admitFact({ key: 'combo_only', fact: 'Combo branch Staff of Domination infinite.', deckId: 'deck-elves', memoryBranch: 'combo-line', deckVersion: 2 });
+
+  const mainRecall = searchMemories('Main branch aggro Staff of Domination', null, null, null, { deckId: 'deck-elves', memoryBranch: 'main' });
+  const comboRecall = searchMemories('Main branch aggro Staff of Domination', null, null, null, { deckId: 'deck-elves', memoryBranch: 'combo-line' });
+
+  assert.ok(mainRecall.memories.some(m => m.fact.includes('Main branch aggro')));
+  assert.ok(!mainRecall.memories.some(m => m.fact.includes('Staff of Domination')));
+  assert.ok(comboRecall.memories.some(m => m.fact.includes('Staff of Domination')));
+  assert.ok(!comboRecall.memories.some(m => m.fact.includes('Main branch aggro')));
+
+  const branches = listDeckBranches('deck-elves');
+  assert.equal(branches.length, 2);
+});
+
+test('reprocessing the same Brew conversation is idempotent and commits atomically', async (t) => {
+  const { load, setCleanup } = makeTempServer(t);
+  const { initMemoryStore, closeMemoryStore } = await load('memory.mjs');
+  const { fileWorkshopBrewExchange } = await load('deck-memory.mjs');
+  const db = initMemoryStore();
+  setCleanup(() => closeMemoryStore());
+
+  const turns = [
+    { id: 't1', message: 'Hold Pact of the Serpent for 6 elves.', reply: 'Got it, I will save Pact of the Serpent.' },
+  ];
+  const first = fileWorkshopBrewExchange({ deckId: 'workshop:123', deckName: 'Elves', branch: 'main', deckVersion: 1, turns, db });
+  const second = fileWorkshopBrewExchange({ deckId: 'workshop:123', deckName: 'Elves', branch: 'main', deckVersion: 1, turns, db });
+  assert.equal(first.replayed, false);
+  assert.equal(second.replayed, true);
+  assert.equal(second.exchangeId, first.exchangeId);
+  const count = db.prepare('SELECT count(*) AS n FROM training_exchanges WHERE source_key = ?').get(first.sourceKey).n;
+  assert.equal(count, 1);
+});
+
+test('memory continuity across deck composition changes preserves context and weights current cards', async (t) => {
+  const { load, setCleanup } = makeTempServer(t);
+  const { initMemoryStore, closeMemoryStore, admitFact } = await load('memory.mjs');
+  const { searchMemories } = await load('memory-recall.mjs');
+  initMemoryStore();
+  setCleanup(() => closeMemoryStore());
+
+  admitFact({
+    key: 'old_card',
+    fact: 'Cast Beast Whisperer before chaining one-drop elves.',
+    deckId: 'deck-elves',
+    deckVersion: 1,
+    cardNames: ['Beast Whisperer'],
+  });
+  admitFact({
+    key: 'new_card',
+    fact: 'Cast Guardian Project before chaining one-drop elves.',
+    deckId: 'deck-elves',
+    deckVersion: 2,
+    cardNames: ['Guardian Project'],
+  });
+
+  const found = searchMemories('chaining one-drop elves', null, null, null, {
+    deckId: 'deck-elves',
+    memoryBranch: 'main',
+    currentDeckCards: ['Lathril, Blade of the Elves', 'Guardian Project', 'Forest'],
+  });
+  assert.equal(found.memories.length, 2, 'historical card memory is retained');
+  assert.equal(found.memories[0].key, 'new_card', 'card present in current deck ranks first');
+  assert.equal(found.memories[0].cardRelevant, true);
+  assert.equal(found.memories[1].key, 'old_card');
+  assert.equal(found.memories[1].cardRelevant, false);
+});
+
+test('decision receipts record branch, pinned revision, and retrieved memory revisions without legacy playbook', async (t) => {
+  const { dataDir, load, setCleanup } = makeTempServer(t);
+  const { initMemoryStore, closeMemoryStore, admitFact } = await load('memory.mjs');
+  const { searchMemories } = await load('memory-recall.mjs');
+  const { createGameRecord } = await load('magic/record.mjs');
+  const { playGame } = await load('magic/play.mjs');
+  initMemoryStore();
+  setCleanup(() => closeMemoryStore());
+
+  const admitted = admitFact({ key: 'land_drop', fact: 'Play Forest on turn one.', deckId: 'deck-elves', deckVersion: 1 });
+  let moves = 0;
+  const seenPrompts = [];
+  const state = {
+    action_pending: true, action_type: 'GAME_SELECT', message: 'Play spells and abilities', response_type: 'select',
+    context: 'T1 Precombat Main (Steve)', choices: [{ id: 'p1', name: 'Forest', action: 'land' }], board: [],
+  };
+  const record = createGameRecord({ mode: 'memory', deck: 'Elven Empire' }, { dir: dataDir });
+  const res = await playGame({
+    bridge: {
+      async call(name) {
+        if (name === 'pass_priority') return moves ? { game_over: true } : state;
+        if (name === 'choose_action') { moves++; return { game_over: true }; }
+        if (name === 'get_game_history') return { history: 'Steve played Forest', event_count: 1, cursor: 1 };
+        if (name === 'get_game_log') return { log: 'Steve won', cursor: 1 };
+        return {};
+      },
+    },
+    callModel: async ({ messages }) => {
+      seenPrompts.push(messages.at(-1).content);
+      return { content: '{"choice":"p1","why":"Turn 1 land drop"}' };
+    },
+    record,
+    mode: 'memory',
+    recall: (text) => searchMemories(text, null, null, null, { deckId: 'deck-elves', memoryBranch: 'main', pinnedRevision: admitted.memoryRevision }),
+  });
+  assert.equal(res.winner, 'steve');
+  assert.equal(seenPrompts.some(p => p.includes('THIS DECK’S PLAYBOOK')), false);
+  const decisions = fs.readFileSync(path.join(record.folder, 'decisions.jsonl'), 'utf8')
+    .trim().split('\n').map(l => JSON.parse(l));
+  assert.equal(decisions[0].recall.branch, 'main');
+  assert.equal(decisions[0].recall.pinned_revision, 1);
+  assert.equal(decisions[0].recall.retrieved[0].id, admitted.id);
+  assert.equal(decisions[0].recall.retrieved[0].revision, 1);
+});
+
+test('snapshot and rollback restore deck memory tables and columns cleanly', async (t) => {
+  const { dataDir, load, setCleanup } = makeTempServer(t);
+  const { initMemoryStore, closeMemoryStore, admitFact } = await load('memory.mjs');
+  const { createDeckMemoryBranch, getDeckMemoryRevision, listDeckBranches } = await load('deck-memory.mjs');
+  const { takeSnapshot, restoreSnapshot } = await load('memory-snapshots.mjs');
+  const db = initMemoryStore();
+  setCleanup(() => closeMemoryStore());
+
+  admitFact({ key: 'snap_a', fact: 'Snapshot revision 1 fact.', deckId: 'deck-snap', deckVersion: 1 });
+  const snap = takeSnapshot({ dataDir, db, label: 'before-branch-and-r2' });
+
+  createDeckMemoryBranch({ deckId: 'deck-snap', newBranch: 'alt', fromBranch: 'main', fromRevision: 1 });
+  admitFact({ key: 'snap_b', fact: 'Post-snapshot revision 2 fact.', deckId: 'deck-snap', deckVersion: 2 });
+  assert.equal(listDeckBranches('deck-snap').length, 2);
+
+  closeMemoryStore();
+  restoreSnapshot({ dataDir, name: snap.name });
+  initMemoryStore();
+
+  const branchesAfter = listDeckBranches('deck-snap');
+  assert.equal(branchesAfter.length, 1);
+  assert.equal(branchesAfter[0].current_revision, 1);
+  const rev1 = getDeckMemoryRevision({ deckId: 'deck-snap', branch: 'main' });
+  assert.equal(rev1.items.length, 1);
+  assert.equal(rev1.items[0].fact, 'Snapshot revision 1 fact.');
+});
+
+test('server-side scope enforcement rejects cross-deck and cross-branch reads and mutations', async (t) => {
+  const { load, setCleanup } = makeTempServer(t);
+  const { initMemoryStore, closeMemoryStore, admitFact, stageMemoryProposal, listProposals } = await load('memory.mjs');
+  const { assertFactScope, assertProposalScope, assertExchangeScope, fileWorkshopBrewExchange } = await load('deck-memory.mjs');
+  const { listMemoryExchanges } = await load('memory-extraction.mjs');
+  const db = initMemoryStore();
+  setCleanup(() => closeMemoryStore());
+
+  const gFact = admitFact({ key: 'g_fact', fact: 'Global fact.' });
+  const aFact = admitFact({ key: 'a_fact', fact: 'Deck A fact.', deckId: 'deck-a', memoryBranch: 'main' });
+  const aProp = stageMemoryProposal({ key: 'a_prop', fact: 'Deck A proposal.', deckId: 'deck-a', memoryBranch: 'main' });
+  const gProp = stageMemoryProposal({ key: 'g_prop', fact: 'Global proposal.' });
+  const brew = fileWorkshopBrewExchange({
+    deckId: 'deck-a', deckName: 'Deck A', branch: 'main', deckVersion: 1,
+    turns: [{ id: 't1', message: 'Focus on ramp.', reply: 'Will do.' }], db,
+  });
+
+  // Scoped listing never mixes global and deck items.
+  assert.deepEqual(listProposals('pending', 20, {}).map(p => p.id), [gProp.id]);
+  assert.deepEqual(listProposals('pending', 20, { deckId: 'deck-a' }).map(p => p.id), [aProp.id]);
+  assert.equal(listMemoryExchanges({ deckId: 'deck-a' }).exchanges.length, 1);
+  assert.equal(listMemoryExchanges({}).exchanges.length, 0);
+
+  // Cross-scope mutation assertions reject with 403.
+  assert.throws(() => assertFactScope(db, aFact.id, {}), { status: 403 });
+  assert.throws(() => assertFactScope(db, aFact.id, { deckId: 'deck-b' }), { status: 403 });
+  assert.throws(() => assertFactScope(db, aFact.id, { deckId: 'deck-a', memoryBranch: 'alt' }), { status: 403 });
+  assert.throws(() => assertFactScope(db, gFact.id, { deckId: 'deck-a' }), { status: 403 });
+
+  assert.throws(() => assertProposalScope(db, aProp.id, {}), { status: 403 });
+  assert.throws(() => assertProposalScope(db, gProp.id, { deckId: 'deck-a' }), { status: 403 });
+
+  assert.throws(() => assertExchangeScope(db, brew.exchangeId, {}), { status: 403 });
+  assert.throws(() => assertExchangeScope(db, brew.exchangeId, { deckId: 'deck-b' }), { status: 403 });
+
+  // Matching scope succeeds.
+  assert.equal(assertFactScope(db, aFact.id, { deckId: 'deck-a', memoryBranch: 'main' }).id, aFact.id);
+  assert.equal(assertProposalScope(db, aProp.id, { deckId: 'deck-a', memoryBranch: 'main' }).id, aProp.id);
+  assert.equal(assertExchangeScope(db, brew.exchangeId, { deckId: 'deck-a', memoryBranch: 'main' }).id, brew.exchangeId);
+});
+
+test('deck memory snapshots and restore stay isolated to the deck and branch', async (t) => {
+  const { load, setCleanup } = makeTempServer(t);
+  const { initMemoryStore, closeMemoryStore, getDb, admitFact, listActiveFacts } = await load('memory.mjs');
+  const { listDeckMemoryRevisions, snapshotDeckMemory, restoreDeckMemoryRevision } = await load('deck-memory.mjs');
+  initMemoryStore();
+  setCleanup(() => closeMemoryStore());
+  const db = getDb();
+
+  admitFact({ key: 'a-1', fact: 'Deck A initial fact.', category: 'strategy', deckId: 'deck-a', memoryBranch: 'main' });
+  const snap1 = snapshotDeckMemory({ deckId: 'deck-a', branch: 'main', label: 'before change', db });
+  admitFact({ key: 'a-2', fact: 'Deck A second fact.', category: 'strategy', deckId: 'deck-a', memoryBranch: 'main' });
+  admitFact({ key: 'b-1', fact: 'Deck B fact untouched.', category: 'strategy', deckId: 'deck-b', memoryBranch: 'main' });
+
+  const revs = listDeckMemoryRevisions({ deckId: 'deck-a', branch: 'main', db });
+  assert.equal(revs[0].revision, snap1 + 1);
+  assert.equal(listActiveFacts(-1, { deckId: 'deck-a', memoryBranch: 'main' }).length, 2);
+
+  const restored = restoreDeckMemoryRevision({ deckId: 'deck-a', branch: 'main', revision: snap1, db });
+  assert.equal(restored.restoredFrom, snap1);
+  assert.equal(restored.revision, snap1 + 2, 'the restore is a new revision, and the cockpit names it');
+  const activeA = listActiveFacts(-1, { deckId: 'deck-a', memoryBranch: 'main' });
+  assert.deepEqual(activeA.map(f => f.fact), ['Deck A initial fact.']);
+  assert.equal(listActiveFacts(-1, { deckId: 'deck-b', memoryBranch: 'main' }).length, 1);
+  // What the restore retired belongs to deck A, never to Steve's shared resting memories.
+  const { listRetiredMemories } = await load('memory-sleep.mjs');
+  const retired = listRetiredMemories(db);
+  assert.ok(retired.length >= 2);
+  assert.ok(retired.every(r => r.deck_id === 'deck-a' && r.memory_branch === 'main'));
+});

@@ -40,7 +40,8 @@ export function conditionKey(meta) {
   const run = meta.run_mode && meta.run_mode !== 'benchmark' ? [meta.run_mode] : [];
   // The RULES block (D-023) changes what he reads, so those games pool apart.
   const rules = meta.rules?.on ? ['rules'] : [];
-  return [`env ${meta.env_version ?? '?'}`, meta.mode, ...run, ...rules, `t=${meta.temperature}`, `vs ${meta.opponent}`, meta.model].join(' | ');
+  const workshop = meta.workshop ? ['Workshop ' + meta.workshop.id + ' v' + meta.workshop.version] : [];
+  return [`env ${meta.env_version ?? '?'}`, meta.mode, ...run, ...rules, ...workshop, `t=${meta.temperature}`, `vs ${meta.opponent}`, meta.model].join(' | ');
 }
 
 export function summarize(games) {

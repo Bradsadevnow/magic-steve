@@ -33,6 +33,12 @@ class Element {
   addEventListener(type, fn) { this.listeners[type] = fn; }
   append(...elements) { this.children.push(...elements); }
   appendChild(element) { this.children.push(element); }
+  insertBefore(element, ref) {
+    const i = this.children.indexOf(ref);
+    if (i === -1) this.children.push(element);
+    else this.children.splice(i, 0, element);
+    return element;
+  }
   replaceChildren(...elements) { this.children = elements; }
   get firstChild() { return this.children[0]; }
   set innerHTML(value) { this.children = []; this.html = value; }
@@ -45,6 +51,22 @@ class Element {
   setPointerCapture() {}
   remove() {}
 }
+
+test('Commander Table shows public zone presence and only displays supplied counters', () => {
+  const table = new MagicTable({ getElementById: () => null, createElement: () => new Element() });
+  table.table = { pending: { choices: [] } };
+  table.picked = new Set();
+  const root = new Element();
+  table.drawSide(root, { name: 'Mage', life: 40, library_size: 92, commanders: ['Lathril'], commander_tax: 0 }, false, 'Lathril');
+  const zone = root.children.find(node => node.className === 'table-command-zone');
+  assert.deepEqual(zone.children[0].children.map(node => node.textContent),
+    ['Commander', 'Lathril', 'In command zone', 'Cast tax: 0']);
+  table.drawSide(root, { name: 'Mage', life: 38, library_size: 90 }, false, 'Lathril');
+  assert.equal(root.children.find(node => node.className === 'table-command-zone').children[0].children.at(-1).textContent,
+    'Zone not reported');
+  table.drawSide(root, { name: 'Mage', life: 20, library_size: 50 }, false);
+  assert.equal(root.children.some(node => node.className === 'table-command-zone'), false);
+});
 
 test('the Chat turn sidebar draws the whole story with live playback, follows the newest turn, and ignores stale replies', async (t) => {
   const elements = new Map();
@@ -497,7 +519,7 @@ test('cockpit streams previews and thinking, keeps controls consistent, and hand
   }
   const ctx = vm.createContext({
     readSseEvents, SteveSidebar, BehaviorControls, TurnDrawer, Bedtime, MemoryGraph, memoryLabel,
-    MemoryConversations, appendMemoryEvidence, ConsolidationPanel, SnapshotsPanel, IdentityPanel, ToolsPanel, RickrollPlayer, toolCard, MagicTable, KnowledgeControls, SteveDock, MagicStats, URLSearchParams, console, setTimeout, clearTimeout, setInterval, clearInterval, WebSocket: Socket,
+    MemoryConversations, appendMemoryEvidence, ConsolidationPanel, SnapshotsPanel, IdentityPanel, ToolsPanel, RickrollPlayer, toolCard, MagicTable, KnowledgeControls, SteveDock, MagicStats, Workshop: class {}, URLSearchParams, console, setTimeout, clearTimeout, setInterval, clearInterval, WebSocket: Socket,
     // Glitter is drawn on a canvas the test page doesn't have; the cockpit only needs its calls to exist.
     initSparkle() {}, setSparkleLevel() {}, sparkleLevel: () => 'off', burstFrom() {}, fireworks() {}, sendToSky() {},
     sparklePage: page => pageSweeps.push(page.dataset.view),
@@ -539,15 +561,9 @@ test('cockpit streams previews and thinking, keeps controls consistent, and hand
     affect: { mood: 'rattled', posture: 0.1, momentum: 0.2, confidence: 0.8 },
   });
   assert.equal(el('steve-mood').textContent, 'Rattled');
-  assert.equal(el('steve-affect').hidden, false);
-  assert.equal(el('steve-posture-meter').value, 0.1);
-  assert.equal(el('steve-posture-value').textContent, '0.10');
-  assert.equal(el('steve-momentum-meter').value, 0.2);
-  assert.equal(el('steve-confidence-meter').value, 0.8);
   el('steve-sidebar-toggle').listeners.click();
   assert.equal(el('steve-sidebar-toggle')['aria-expanded'], 'true');
   ctx.renderBrain(brain);
-  assert.equal(el('steve-affect').hidden, true, 'a snapshot without affect hides stale values');
   assert.equal(el('thinking-options').hidden, false);
   assert.equal(el('thinking-effort').value, 'low');
   assert.equal(el('live-model-status').textContent, 'OpenAI');
@@ -623,10 +639,6 @@ test('cockpit streams previews and thinking, keeps controls consistent, and hand
   };
   ctx.renderBrain(brain); // websocket update arriving before the final HTTP event
   assert.equal(el('chat-live').hidden, false);
-  assert.equal(el('steve-affect').hidden, false);
-  assert.equal(el('steve-posture-meter').value, 0.68);
-  assert.equal(el('steve-momentum-value').textContent, '0.41');
-  assert.equal(el('steve-confidence-value').textContent, '0.02');
   emit('done', { ok: true, pose: 'happy', gateDecision: 'ACCEPT', receipt: { finishReason: 'stop' }, brain,
     reasoningSummary: 'Consider a hoodie bit.', traceId: 'hoodie' });
   controller.close(); await pending;

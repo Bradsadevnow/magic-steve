@@ -8,6 +8,7 @@ import { createRequire } from 'node:module';
 import { migrateActivitySchema, sourceLineage, withLineage } from './provenance.mjs';
 // Circular with affect.mjs, which is safe: these are only read inside functions, never at load time.
 import { AFFECT_BASELINE, MIND_KEYS } from './affect.mjs';
+import { commitDeckMemoryRevision } from './deck-memory.mjs';
 import { currentReactionId } from './feelings.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -432,6 +433,74 @@ export function initMemoryStore() {
       processed_at TEXT NOT NULL,
       PRIMARY KEY (domain, ref)
     );
+    CREATE TABLE IF NOT EXISTS deck_memory_branches (
+      deck_id TEXT NOT NULL,
+      branch TEXT NOT NULL,
+      parent_branch TEXT,
+      parent_revision INTEGER,
+      current_revision INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (deck_id, branch)
+    );
+    CREATE TABLE IF NOT EXISTS deck_memory_revisions (
+      deck_id TEXT NOT NULL,
+      branch TEXT NOT NULL,
+      revision INTEGER NOT NULL,
+      parent_branch TEXT,
+      parent_revision INTEGER,
+      reason TEXT,
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (deck_id, branch, revision)
+    );
+    CREATE TABLE IF NOT EXISTS deck_memory_revision_items (
+      deck_id TEXT NOT NULL,
+      branch TEXT NOT NULL,
+      revision INTEGER NOT NULL,
+      fact_id INTEGER NOT NULL,
+      key TEXT NOT NULL,
+      fact TEXT NOT NULL,
+      category TEXT NOT NULL,
+      provenance TEXT NOT NULL,
+      confidence REAL NOT NULL,
+      source_turn_ids TEXT NOT NULL,
+      activity_refs_json TEXT NOT NULL,
+      source_scope TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      affect_json TEXT,
+      moods_json TEXT,
+      deck_version INTEGER,
+      card_names_json TEXT NOT NULL DEFAULT '[]',
+      created_at TEXT NOT NULL,
+      PRIMARY KEY (deck_id, branch, revision, fact_id)
+    );
+  `);
+  const ensureCols = (table, cols) => {
+    const existing = db.prepare(`PRAGMA table_info(${table})`).all();
+    for (const [name, type] of cols) {
+      if (!existing.some(col => col.name === name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${type}`);
+    }
+  };
+  ensureCols('ltm_facts', [
+    ['deck_id', 'TEXT'],
+    ['memory_branch', 'TEXT'],
+    ['deck_version', 'INTEGER'],
+    ['card_names_json', "TEXT DEFAULT '[]'"],
+  ]);
+  ensureCols('memory_proposals', [
+    ['deck_id', 'TEXT'],
+    ['memory_branch', 'TEXT'],
+    ['deck_version', 'INTEGER'],
+  ]);
+  ensureCols('training_exchanges', [
+    ['deck_id', 'TEXT'],
+    ['memory_branch', 'TEXT'],
+    ['deck_version', 'INTEGER'],
+    ['source_key', 'TEXT'],
+  ]);
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS ltm_facts_deck_branch_idx ON ltm_facts(deck_id, memory_branch, status);
+    CREATE UNIQUE INDEX IF NOT EXISTS training_exchanges_source_key ON training_exchanges(source_key) WHERE source_key IS NOT NULL;
   `);
   if (!db.prepare('SELECT id FROM identity_revisions WHERE generation = 2 LIMIT 1').get()) {
     db.prepare('INSERT INTO identity_revisions (content, created_at, generation) VALUES (?, ?, 2)').run(getIdentityContext(), new Date().toISOString());
@@ -707,6 +776,9 @@ export function stageMemoryProposal({
   extractionId = null,
   memoryAction = null,
   targetMemoryId = null,
+  deckId = null,
+  memoryBranch = null,
+  deckVersion = null,
 }) {
   const cleanKey = String(key || '')
     .trim()
@@ -722,14 +794,18 @@ export function stageMemoryProposal({
   }
 
   const d = getDb();
+  const scopeDeck = deckId ? String(deckId) : null;
+  const scopeBranch = scopeDeck ? String(memoryBranch || 'main') : null;
   const categoryName = String(category || 'general');
   const normalized = normalizedMemory(cleanFact);
   const existing = extractionId === null && d
     .prepare(
-      `SELECT * FROM memory_proposals WHERE generation = 2 AND status = 'pending' AND extraction_id IS NULL AND (proposed_key = ? OR category = ?)
+      `SELECT * FROM memory_proposals WHERE generation = 2 AND status = 'pending' AND extraction_id IS NULL
+         AND deck_id IS ? AND (deck_id IS NULL OR memory_branch = ?)
+         AND (proposed_key = ? OR category = ?)
        ORDER BY (proposed_key = ?) DESC, id`,
     )
-    .all(cleanKey, categoryName, cleanKey)
+    .all(scopeDeck, scopeBranch, cleanKey, categoryName, cleanKey)
     .find(row => normalizedMemory(row.fact) === normalized);
   if (existing) {
     saveLineage('memory_proposals', existing.id, [...JSON.parse(existing.source_turn_ids || '[]'), ...sourceTurnIds],
@@ -742,8 +818,8 @@ export function stageMemoryProposal({
   const info = d
     .prepare(
       `INSERT INTO memory_proposals (proposed_key, fact, category, provenance, confidence, rationale, status, created_at, source_turn_ids, activity_refs_json, source_scope, generation,
-         extraction_id, memory_action, target_memory_id)
-       VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, 2, ?, ?, ?)`,
+         extraction_id, memory_action, target_memory_id, deck_id, memory_branch, deck_version)
+       VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, 2, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       cleanKey,
@@ -757,6 +833,9 @@ export function stageMemoryProposal({
       extractionId,
       memoryAction,
       targetMemoryId,
+      scopeDeck,
+      scopeBranch,
+      deckVersion ?? null,
     );
 
   return {
@@ -771,14 +850,20 @@ export function stageMemoryProposal({
   };
 }
 
-export function listProposals(status = 'pending', limit = 30) {
+export function listProposals(status = 'pending', limit = 30, { deckId = null, memoryBranch = 'main' } = {}) {
   const d = getDb();
+  const scopeDeck = deckId ? String(deckId) : null;
+  const scopeBranch = scopeDeck ? String(memoryBranch || 'main') : null;
   if (status === 'all') {
-    return d.prepare(`SELECT * FROM memory_proposals WHERE generation = 2 ORDER BY id DESC LIMIT ?`).all(limit).map(withLineage);
+    return d.prepare(`SELECT * FROM memory_proposals WHERE generation = 2
+      AND deck_id IS ? AND (deck_id IS NULL OR memory_branch = ?)
+      ORDER BY id DESC LIMIT ?`).all(scopeDeck, scopeBranch, limit).map(withLineage);
   }
   return d
-    .prepare(`SELECT * FROM memory_proposals WHERE generation = 2 AND status = ? ORDER BY id DESC LIMIT ?`)
-    .all(status, limit).map(withLineage);
+    .prepare(`SELECT * FROM memory_proposals WHERE generation = 2 AND status = ?
+      AND deck_id IS ? AND (deck_id IS NULL OR memory_branch = ?)
+      ORDER BY id DESC LIMIT ?`)
+    .all(status, scopeDeck, scopeBranch, limit).map(withLineage);
 }
 
 export function reviewProposal(proposalId, decision, { allowExtraction = true } = {}) {
@@ -823,6 +908,9 @@ function applyProposalDecision(d, proposalId, decision, allowExtraction) {
       proposalId: proposal.id,
       sourceTurnIds: JSON.parse(proposal.source_turn_ids || '[]'),
       sourceScope: proposal.source_scope,
+      deckId: proposal.deck_id ?? null,
+      memoryBranch: proposal.memory_branch ?? null,
+      deckVersion: proposal.deck_version ?? null,
     };
     if (proposal.extraction_id) {
       admittedFact = approveExtractedMemory(d, proposal, options);
@@ -843,7 +931,10 @@ function applyProposalDecision(d, proposalId, decision, allowExtraction) {
 }
 
 function approveExtractedMemory(d, proposal, options) {
-  const active = listActiveFacts(-1).filter(row => row.kind === 'fact');
+  const scopeDeck = options.deckId ? String(options.deckId) : null;
+  const scopeBranch = scopeDeck ? String(options.memoryBranch || 'main') : null;
+  const active = d.prepare(`SELECT * FROM ltm_facts WHERE generation = 2 AND kind = 'fact' AND status = 'active'
+    AND deck_id IS ? AND (deck_id IS NULL OR memory_branch = ?) ORDER BY id`).all(scopeDeck, scopeBranch).map(withLineage);
   const target = active.find(row => row.id === proposal.target_memory_id);
   if (proposal.memory_action !== 'new' && !target) return null;
   const same = proposal.memory_action === 'support' ? target
@@ -854,6 +945,7 @@ function approveExtractedMemory(d, proposal, options) {
     if (proposal.memory_action === 'correction' && target.id !== same.id) {
       d.prepare("UPDATE ltm_facts SET status = 'superseded', superseded_by = ? WHERE id = ?").run(same.id, target.id);
     }
+    if (scopeDeck) commitDeckMemoryRevision(d, scopeDeck, scopeBranch, `proposal:${proposal.id}:${proposal.memory_action}`);
     return withLineage(d.prepare('SELECT * FROM ltm_facts WHERE id = ?').get(same.id));
   }
   if (proposal.memory_action === 'correction') options.key = target.key;
@@ -884,6 +976,10 @@ export function admitFact({
   sourceScope = 'operator',
   kind = 'fact',
   affect = undefined,
+  deckId = null,
+  memoryBranch = null,
+  deckVersion = null,
+  cardNames = [],
 }) {
   const d = getDb();
   const cleanKey = String(key || '')
@@ -894,67 +990,91 @@ export function admitFact({
   const cleanFact = String(fact || '').trim();
   if (!cleanKey || !cleanFact) return null;
 
+  const scopeDeck = deckId ? String(deckId) : null;
+  const scopeBranch = scopeDeck ? String(memoryBranch || 'main') : null;
+  const cleanCards = JSON.stringify([...new Set((Array.isArray(cardNames) ? cardNames : []).map(c => String(c || '').trim()).filter(Boolean))]);
   const categoryName = String(category || 'general');
-  const active = d.prepare("SELECT * FROM ltm_facts WHERE generation = 2 AND kind = ? AND status = 'active' ORDER BY id").all(kind);
-  const priorActive = active.filter(row => row.key === cleanKey);
-  const normalized = normalizedMemory(cleanFact);
-  const duplicate = (priorActive.length ? priorActive : active).find(row => normalizedMemory(row.fact) === normalized);
-  if (duplicate) {
-    saveLineage('ltm_facts', duplicate.id, [...JSON.parse(duplicate.source_turn_ids || '[]'), ...sourceTurnIds],
-      duplicate.source_scope === sourceScope ? sourceScope : 'mixed_sources');
-    const saved = withLineage(d.prepare('SELECT * FROM ltm_facts WHERE id = ?').get(duplicate.id));
-    return {
-      id: saved.id, key: saved.key, fact: saved.fact, category: saved.category, provenance: saved.provenance,
-      confidence: saved.confidence, digest: saved.digest, createdAt: saved.created_at, supersededIds: [],
-      source_turn_ids: JSON.parse(saved.source_turn_ids), activity_refs: saved.activity_refs, source_scope: saved.source_scope,
-    };
-  }
 
-  const now = new Date().toISOString();
-  const digest = sha256(`${cleanKey}:${cleanFact}:${provenance}`);
-  const lineage = sourceLineage(d, sourceTurnIds, sourceScope);
-  const affectSnapshot = affect === undefined ? getAffectStateForTurns(sourceTurnIds) : affect;
-  const affectJson = affectSnapshot && typeof affectSnapshot === 'object' ? JSON.stringify(affectSnapshot) : null;
-
-  const info = d
-    .prepare(
-      `INSERT INTO ltm_facts (key, fact, category, provenance, confidence, status, proposal_id, digest, created_at, source_turn_ids, activity_refs_json, source_scope, kind, affect_json, generation)
-       VALUES (?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?, 2)`,
-    )
-    .run(
-      cleanKey,
-      cleanFact,
-      categoryName,
-      String(provenance || 'user_stated'),
-      Math.max(0, Math.min(1, Number(confidence) || 0.85)),
-      proposalId,
-      digest,
-      now,
-      ...lineageValues(lineage),
-      kind,
-      affectJson,
-    );
-
-  const newId = Number(info.lastInsertRowid);
-  if (priorActive.length > 0) {
-    const upd = d.prepare(`UPDATE ltm_facts SET status = 'superseded', superseded_by = ? WHERE id = ?`);
-    for (const row of priorActive) {
-      upd.run(newId, row.id);
+  d.exec('SAVEPOINT admit_fact_sp');
+  try {
+    const active = d.prepare(`SELECT * FROM ltm_facts WHERE generation = 2 AND kind = ? AND status = 'active'
+      AND deck_id IS ? AND (deck_id IS NULL OR memory_branch = ?) ORDER BY id`).all(kind, scopeDeck, scopeBranch);
+    const priorActive = active.filter(row => row.key === cleanKey);
+    const normalized = normalizedMemory(cleanFact);
+    const duplicate = (priorActive.length ? priorActive : active).find(row => normalizedMemory(row.fact) === normalized);
+    if (duplicate) {
+      saveLineage('ltm_facts', duplicate.id, [...JSON.parse(duplicate.source_turn_ids || '[]'), ...sourceTurnIds],
+        duplicate.source_scope === sourceScope ? sourceScope : 'mixed_sources');
+      const rev = scopeDeck ? commitDeckMemoryRevision(d, scopeDeck, scopeBranch, `support:${cleanKey}`) : null;
+      const saved = withLineage(d.prepare('SELECT * FROM ltm_facts WHERE id = ?').get(duplicate.id));
+      d.exec('RELEASE SAVEPOINT admit_fact_sp');
+      return {
+        id: saved.id, key: saved.key, fact: saved.fact, category: saved.category, provenance: saved.provenance,
+        confidence: saved.confidence, digest: saved.digest, createdAt: saved.created_at, supersededIds: [],
+        source_turn_ids: JSON.parse(saved.source_turn_ids), activity_refs: saved.activity_refs, source_scope: saved.source_scope,
+        deckId: scopeDeck, memoryBranch: scopeBranch, deckVersion: saved.deck_version ?? null, memoryRevision: rev,
+      };
     }
-  }
 
-  return {
-    id: newId,
-    ...lineage,
-    key: cleanKey,
-    fact: cleanFact,
-    category,
-    provenance,
-    confidence,
-    digest,
-    supersededIds: priorActive.map((r) => r.id),
-    createdAt: now,
-  };
+    const now = new Date().toISOString();
+    const digest = sha256(`${scopeDeck || 'global'}:${scopeBranch || ''}:${cleanKey}:${cleanFact}:${provenance}`);
+    const lineage = sourceLineage(d, sourceTurnIds, sourceScope);
+    const affectSnapshot = affect === undefined ? getAffectStateForTurns(sourceTurnIds) : affect;
+    const affectJson = affectSnapshot && typeof affectSnapshot === 'object' ? JSON.stringify(affectSnapshot) : null;
+
+    const info = d
+      .prepare(
+        `INSERT INTO ltm_facts (key, fact, category, provenance, confidence, status, proposal_id, digest, created_at, source_turn_ids, activity_refs_json, source_scope, kind, affect_json, generation, deck_id, memory_branch, deck_version, card_names_json)
+         VALUES (?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?, 2, ?, ?, ?, ?)`,
+      )
+      .run(
+        cleanKey,
+        cleanFact,
+        categoryName,
+        String(provenance || 'user_stated'),
+        Math.max(0, Math.min(1, Number(confidence) || 0.85)),
+        proposalId,
+        digest,
+        now,
+        ...lineageValues(lineage),
+        kind,
+        affectJson,
+        scopeDeck,
+        scopeBranch,
+        deckVersion ?? null,
+        cleanCards,
+      );
+
+    const newId = Number(info.lastInsertRowid);
+    if (priorActive.length > 0) {
+      const upd = d.prepare(`UPDATE ltm_facts SET status = 'superseded', superseded_by = ? WHERE id = ?`);
+      for (const row of priorActive) {
+        upd.run(newId, row.id);
+      }
+    }
+    const rev = scopeDeck ? commitDeckMemoryRevision(d, scopeDeck, scopeBranch, `admit:${cleanKey}`) : null;
+    d.exec('RELEASE SAVEPOINT admit_fact_sp');
+
+    return {
+      id: newId,
+      ...lineage,
+      key: cleanKey,
+      fact: cleanFact,
+      category,
+      provenance,
+      confidence,
+      digest,
+      supersededIds: priorActive.map((r) => r.id),
+      createdAt: now,
+      deckId: scopeDeck,
+      memoryBranch: scopeBranch,
+      deckVersion: deckVersion ?? null,
+      memoryRevision: rev,
+    };
+  } catch (err) {
+    try { d.exec('ROLLBACK TO SAVEPOINT admit_fact_sp; RELEASE SAVEPOINT admit_fact_sp'); } catch { /* ignore */ }
+    throw err;
+  }
 }
 
 function parseMood(text) {
@@ -1049,15 +1169,32 @@ export function mergeMemoryRows(d, ids, fact) {
 
 export function supersedeFactById(factId) {
   const d = getDb();
-  const info = d
-    .prepare(`UPDATE ltm_facts SET status = 'superseded' WHERE generation = 2 AND id = ? AND status = 'active'`)
-    .run(Number(factId));
-  return Number(info.changes || 0) > 0;
+  d.exec('SAVEPOINT supersede_fact_sp');
+  try {
+    const row = d.prepare(`SELECT id, key, deck_id, memory_branch FROM ltm_facts WHERE generation = 2 AND id = ? AND status = 'active'`).get(Number(factId));
+    if (!row) {
+      d.exec('RELEASE SAVEPOINT supersede_fact_sp');
+      return false;
+    }
+    const info = d.prepare(`UPDATE ltm_facts SET status = 'superseded' WHERE generation = 2 AND id = ? AND status = 'active'`).run(Number(factId));
+    if (info.changes && row.deck_id) {
+      commitDeckMemoryRevision(d, row.deck_id, row.memory_branch || 'main', `retire:${row.key}`);
+    }
+    d.exec('RELEASE SAVEPOINT supersede_fact_sp');
+    return Number(info.changes || 0) > 0;
+  } catch (err) {
+    try { d.exec('ROLLBACK TO SAVEPOINT supersede_fact_sp; RELEASE SAVEPOINT supersede_fact_sp'); } catch { /* ignore */ }
+    throw err;
+  }
 }
 
-export function listActiveFacts(limit = 50) {
+export function listActiveFacts(limit = 50, { deckId = null, memoryBranch = 'main' } = {}) {
   const d = getDb();
-  return d.prepare(`SELECT * FROM ltm_facts WHERE generation = 2 AND status = 'active' ORDER BY id DESC LIMIT ?`).all(limit).map(withLineage);
+  const scopeDeck = deckId ? String(deckId) : null;
+  const scopeBranch = scopeDeck ? String(memoryBranch || 'main') : null;
+  return d.prepare(`SELECT * FROM ltm_facts WHERE generation = 2 AND status = 'active'
+    AND deck_id IS ? AND (deck_id IS NULL OR memory_branch = ?)
+    ORDER BY id DESC LIMIT ?`).all(scopeDeck, scopeBranch, limit).map(withLineage);
 }
 
 export function recordDream({

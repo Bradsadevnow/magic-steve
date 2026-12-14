@@ -39,6 +39,20 @@ test('cockpit API streams drafts, commits once, persists thinking, and aborts cl
   fs.copyFileSync(path.join(repo, 'package.json'), path.join(root, 'package.json'));
   fs.symlinkSync(path.join(repo, 'node_modules'), path.join(root, 'node_modules'), 'junction');
   fs.mkdirSync(path.join(root, 'data'));
+  const decksDir = path.join(root, 'steve-decks');
+  fs.mkdirSync(decksDir);
+  const markedList = '80 [M13:242] Mountain\n19 [M13:243] Mountain\nSB: 1 [M13:138] Token Boss\n';
+  const markedFile = path.join(decksDir, 'Stock Tokens.dck');
+  fs.writeFileSync(markedFile, markedList);
+  fs.writeFileSync(path.join(decksDir, 'Unmarked Tokens.dck'), '98 Mountain\n1 Token Boss\n1 Second Boss\n');
+  fs.writeFileSync(path.join(decksDir, 'Duel.dck'), '60 Mountain\n');
+  fs.writeFileSync(path.join(root, 'Outside.dck'), markedList);
+  fs.mkdirSync(path.join(root, 'data/cards'));
+  fs.writeFileSync(path.join(root, 'data/cards/catalog.json'), JSON.stringify({ cards: [
+    { name: 'Token Boss', commander: true, type: 'Legendary Creature' },
+    { name: 'Second Boss', commander: true, type: 'Legendary Creature' },
+    { name: 'Mountain', type: 'Basic Land' },
+  ].map(card => ({ ...card, legal: ['commander'], identity: 'R' })) }));
   const dbPath = path.join(root, 'data/steve.db');
   const legacyDb = new DatabaseSync(dbPath);
   legacyDb.exec(`
@@ -105,7 +119,7 @@ test('cockpit API streams drafts, commits once, persists thinking, and aborts cl
   // Reserve an available port, then hand it to the isolated app process.
   const reservation = http.createServer(); reservation.listen(0, '127.0.0.1'); await once(reservation, 'listening');
   const port = reservation.address().port; await new Promise(resolve => reservation.close(resolve));
-  const app = spawn(process.execPath, [path.join(root, 'server/index.mjs')], { cwd: root, env: { ...process.env, STEVE_OPENAI_API_KEY: '', STEVE_VOICE_ENGINE: 'off', HOST: '127.0.0.1', PORT: String(port) }, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  const app = spawn(process.execPath, [path.join(root, 'server/index.mjs')], { cwd: root, env: { ...process.env, STEVE_OPENAI_API_KEY: '', STEVE_VOICE_ENGINE: 'off', MAGIC_LAUNCHERS: root, HOST: '127.0.0.1', PORT: String(port) }, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
   let logs = ''; app.stdout.on('data', b => { logs += b; }); app.stderr.on('data', b => { logs += b; });
   t.after(async () => { app.kill(); await once(app, 'exit').catch(() => {}); model.closeAllConnections(); await new Promise(resolve => model.close(resolve)); });
   const base = `http://127.0.0.1:${port}`;
@@ -117,6 +131,46 @@ test('cockpit API streams drafts, commits once, persists thinking, and aborts cl
   assert.deepEqual({ ...archived }, { content: 'An archived workshop turn.', mode: 'collab',
     activity_id: 'legacy_unknown', activity_run_id: null, activity_context_id: null });
   const post = (route, body, signal) => fetch(base + route, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal });
+  const workshopStart = await (await post('/api/workshop', { name: 'Integration brew' })).json();
+  assert.ok(workshopStart.ok, workshopStart.error);
+  const workshopPath = '/api/workshop/' + workshopStart.deck.id;
+  const workshopEdit = await (await post(workshopPath + '/edit', { name: 'Reopened brew', generation: workshopStart.deck.generation })).json();
+  assert.ok(workshopEdit.ok, workshopEdit.error);
+  const workshopOpen = await (await fetch(base + workshopPath)).json();
+  assert.equal(workshopOpen.deck.draft.name, 'Reopened brew');
+  const importPath = '/api/workshop/import';
+  const imports = await (await fetch(base + importPath)).json();
+  assert.deepEqual(imports.sources.map(source => source.name), ['Stock Tokens', 'Unmarked Tokens']);
+  const [marked, unmarked] = imports.sources;
+  const stock = await (await post(importPath, { reference: marked.path })).json();
+  assert.ok(stock.ok, stock.error);
+  assert.equal(stock.deck.checks.count, 100);
+  assert.equal(stock.deck.draft.commander, 'Token Boss');
+  assert.deepEqual(stock.deck.draft.cards, [{ name: 'Mountain', count: 99 }]);
+  assert.deepEqual(stock.deck.source.draft, stock.deck.draft);
+  assert.equal(stock.deck.versions.length, 0);
+  const edited = await (await post('/api/workshop/' + stock.deck.id + '/edit', {
+    generation: stock.deck.generation, name: 'Upgraded Tokens',
+  })).json();
+  assert.equal(edited.deck.source.draft.name, 'Stock Tokens');
+  assert.equal(fs.readFileSync(markedFile, 'utf8'), markedList);
+  const options = await (await fetch(base + importPath + '?' + new URLSearchParams({ deck: unmarked.path }))).json();
+  assert.deepEqual(options.commanders, ['Token Boss', 'Second Boss']);
+  // With no commander picked, the import takes the deck's first candidate.
+  const defaulted = await (await post(importPath, { reference: unmarked.path })).json();
+  assert.ok(defaulted.ok, defaulted.error);
+  assert.equal(defaulted.deck.draft.commander, 'Token Boss');
+  const picked = await (await post(importPath, { reference: unmarked.path, commander: 'Second Boss' })).json();
+  assert.ok(picked.ok, picked.error);
+  assert.equal(picked.deck.draft.commander, 'Second Boss');
+  assert.equal(picked.deck.checks.count, 100);
+  assert.ok(picked.deck.draft.cards.some(card => card.name === 'Token Boss'));
+  assert.ok(!picked.deck.draft.cards.some(card => card.name === 'Second Boss'));
+  assert.equal((await post(importPath, { reference: path.join(root, 'Outside.dck') })).status, 400);
+  const deniedWorkshop = await fetch(base + workshopPath + '/edit', {
+    method: 'POST', headers: { Origin: 'http://somewhere-else.test', 'Content-Type': 'application/json' }, body: '{}',
+  });
+  assert.equal(deniedWorkshop.status, 403);
   async function chat(body) {
     const events = [];
     const before = (await (await fetch(base + '/api/state')).json()).state.updatedAt;

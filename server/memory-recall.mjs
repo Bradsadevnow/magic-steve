@@ -1,4 +1,5 @@
 import { AFFECT_BASELINE, MIND_KEYS, feelingOf } from './affect.mjs';
+import { getDeckMemoryRevision } from './deck-memory.mjs';
 import { admitFact, estimateTokens, getDb, hasVectorSearch, listActiveFacts, memoryEvidence, memoryMoods, normalizedMemory } from './memory.mjs';
 import { EMBEDDING_VERSION, embedMemoryText } from './memory-embeddings.mjs';
 import fs from 'node:fs';
@@ -112,10 +113,25 @@ function describeMemory(row, traceQuery, recent) {
 
 export const MEMORY_RECALL_WINDOW = 50;
 
-export function listMemoryLibrary({ includeRecallHistory = false } = {}) {
+export function listMemoryLibrary({ includeRecallHistory = false, deckId = null, memoryBranch = 'main', pinnedRevision = null } = {}) {
   const traceQuery = tracesForMemory();
   const recent = recentlyRecalled();
-  const library = listActiveFacts(-1).map(row => describeMemory(row, traceQuery, recent));
+  const scopeDeck = deckId ? String(deckId) : null;
+  const scopeBranch = scopeDeck ? String(memoryBranch || 'main') : null;
+  let rows;
+  if (scopeDeck && pinnedRevision != null) {
+    const snap = getDeckMemoryRevision({ deckId: scopeDeck, branch: scopeBranch, revision: pinnedRevision });
+    rows = (snap?.items || []).map(item => ({
+      ...item,
+      id: item.fact_id,
+      deck_id: scopeDeck,
+      memory_branch: scopeBranch,
+      memoryRevision: snap.revision,
+    }));
+  } else {
+    rows = listActiveFacts(-1, { deckId: scopeDeck, memoryBranch: scopeBranch });
+  }
+  const library = rows.map(row => describeMemory(row, traceQuery, recent));
   if (!includeRecallHistory) return library;
 
   const history = new Map(library.map(memory => [memory.id, []]));
@@ -261,7 +277,13 @@ export function feelingDelta(appraisal) {
   return { lean, strength, feeling: [primary.id, ...(secondary && secondary !== primary ? [secondary.id] : [])].join(', ') };
 }
 
-export function searchMemories(queryText, appraisal, vector = null, currentAffect = null) {
+export function searchMemories(queryText, appraisal, vector = null, currentAffect = null, options = {}) {
+  const { deckId = null, memoryBranch = 'main', pinnedRevision = null, currentDeckCards = null } = options || {};
+  const scopeDeck = deckId ? String(deckId) : null;
+  const scopeBranch = scopeDeck ? String(memoryBranch || 'main') : null;
+  const deckCardSet = currentDeckCards
+    ? new Set([...currentDeckCards].map(c => String(c || '').trim().toLowerCase()).filter(Boolean))
+    : null;
   const query = terms(queryText);
   // The appraisal's search phrases and its short read of the situation both point at the topic.
   const keywords = terms([...(appraisal?.keywords || []), appraisal?.situation || ''].join(' '));
@@ -271,8 +293,9 @@ export function searchMemories(queryText, appraisal, vector = null, currentAffec
   const searchPhrases = terms((appraisal?.keywords || []).join(' '));
   const distances = vector && hasVectorSearch() ? new Map(getDb().prepare(`SELECT v.memory_id,
       vec_distance_cosine(v.embedding, ?) AS distance FROM memory_vectors v
-      JOIN ltm_facts f ON f.id = v.memory_id WHERE f.generation = 2 AND f.status = 'active' AND v.model = ?`)
-    .all(vector, EMBEDDING_VERSION).map(row => [row.memory_id, row.distance])) : new Map();
+      JOIN ltm_facts f ON f.id = v.memory_id WHERE f.generation = 2 AND f.status = 'active'
+        AND f.deck_id IS ? AND (f.deck_id IS NULL OR f.memory_branch = ?) AND v.model = ?`)
+    .all(vector, scopeDeck, scopeBranch, EMBEDDING_VERSION).map(row => [row.memory_id, row.distance])) : new Map();
   const tint = moodTint(currentAffect);
   const delta = feelingDelta(appraisal);
   const T = RECALL_TUNING;
@@ -281,9 +304,18 @@ export function searchMemories(queryText, appraisal, vector = null, currentAffec
   const gateWords = new Set([...queryWords, ...[...searchPhrases].map(fold)]);
   const candidates = [];
   const eligible = new Map();
-  for (const memory of listMemoryLibrary()) {
+  for (const memory of listMemoryLibrary({ deckId: scopeDeck, memoryBranch: scopeBranch, pinnedRevision })) {
     if (!memory.recallEligible) continue;
-    eligible.set(memory.id, memory);
+    let cardRelevant = true;
+    if (deckCardSet) {
+      let cardNames = [];
+      try { cardNames = JSON.parse(memory.card_names_json || '[]'); } catch { cardNames = []; }
+      if (Array.isArray(cardNames) && cardNames.length > 0) {
+        cardRelevant = cardNames.some(c => deckCardSet.has(String(c || '').trim().toLowerCase()));
+      }
+    }
+    const scopedMemory = { ...memory, cardRelevant };
+    eligible.set(memory.id, scopedMemory);
     const label = foldedTerms(memoryLabel(memory));
     const fact = foldedTerms(memory.fact);
     const phrases = foldedTerms(memory.keywords.join(' '));
@@ -299,7 +331,7 @@ export function searchMemories(queryText, appraisal, vector = null, currentAffec
     const counted = words.slice(0, T.maxWords);
     const wordPoints = counted.reduce((sum, word) => sum + word.points, 0);
     const meaningPoints = (similarity || 0) * T.meaning;
-    const relevance = wordPoints + meaningPoints;
+    const relevance = (wordPoints + meaningPoints) * (cardRelevant ? 1 : 0.35);
     // A merged memory matches by whichever of its mood stamps leans most like the mood (or feeling) it is held to.
     const match = bestMoodMatch(tint.lean, memory);
     const feelingMatch = delta ? bestMoodMatch(delta.lean, memory) : 0;
@@ -311,7 +343,7 @@ export function searchMemories(queryText, appraisal, vector = null, currentAffec
     const repetition = 1 - T.repetition * memory.recentlyUsed;
     const score = relevance * emotion * salience * repetition;
     const textWords = [...lookFor].filter(word => label.has(word) || fact.has(word));
-    candidates.push({ memory, similarity, relevance, moodMatch: match, feelingMatch, score,
+    candidates.push({ memory: scopedMemory, similarity, relevance, moodMatch: match, feelingMatch, score,
       matches: textWords.filter(word => queryWords.has(word)).length,
       keywordMatches: textWords.filter(word => !queryWords.has(word)).length,
       matchedWords: words.map(word => word.word),
@@ -408,6 +440,7 @@ export function searchMemories(queryText, appraisal, vector = null, currentAffec
   }));
   return {
     candidates: candidates.length,
+    ...(scopeDeck ? { deckId: scopeDeck, branch: scopeBranch, revision: pinnedRevision } : {}),
     memories: selected.map(item => ({ ...item.memory, recallBucket: item.bucket,
       ...(feelingOf(item.memory.affect) ? { feeling: feelingOf(item.memory.affect) } : {}),
       ...(item.linkNote ? { linkNote: item.linkNote } : {}) })),

@@ -67,7 +67,7 @@ test('a game brings Table talk forward, and a talk-through takes over until it i
   assert.equal(p.buttons[2].hidden, true);
   assert.equal(shown(p), 'table', 'back to where you were');
   dock.live(false);
-  assert.equal(shown(p), 'chat', 'the game over, Chat comes back');
+  assert.equal(shown(p), 'table', 'the game over, Table talk stays where it was');
   assert.notEqual(p.store.get('steve.dock.channel'), 'talk', 'a talk-through is never the remembered channel');
 });
 

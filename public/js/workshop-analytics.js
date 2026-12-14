@@ -1,0 +1,521 @@
+const MANA = {
+  W: { name: 'White', color: '#f2dfa9' }, U: { name: 'Blue', color: '#72c9ef' },
+  B: { name: 'Black', color: '#bba5d5' }, R: { name: 'Red', color: '#f48c76' },
+  G: { name: 'Green', color: '#87d6a4' }, C: { name: 'Colorless', color: '#c2ccd8' },
+};
+const VIEWS = [
+  ['structure', 'Structure'],
+  ['curve', 'Mana curve'],
+  ['colors', 'Color costs'],
+  ['roles', 'Role constellation'],
+];
+const PALETTES = {
+  W: '#ead194', U: '#73bae7', B: '#b695d5', R: '#f08b76', G: '#8bd2a2', C: '#c2ccd8',
+};
+const INK = '#e5dcf2';
+const GRID = '#9790af38';
+let plotlyReady;
+
+function loadPlotly(document) {
+  plotlyReady ??= new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    script.src = '/vendor/workshop/plotly.js';
+    script.onload = () => document.defaultView.Plotly
+      ? resolve(document.defaultView.Plotly) : reject(new Error('Chart engine did not initialize.'));
+    script.onerror = () => { script.remove(); reject(new Error('Chart engine could not load.')); };
+    document.head.append(script);
+  }).catch(error => {
+    plotlyReady = null;
+    throw error;
+  });
+  return plotlyReady;
+}
+
+export function manaSymbol(document, color) {
+  const symbol = MANA[color] ?? MANA.C;
+  const holder = document.createElement('span');
+  holder.className = 'workshop-mana-symbol';
+  holder.title = symbol.name;
+  holder.setAttribute('role', 'img');
+  holder.setAttribute('aria-label', symbol.name);
+  holder.textContent = MANA[color] ? color : 'C';
+  const image = document.createElement('img');
+  image.alt = '';
+  image.src = 'https://svgs.scryfall.io/card-symbols/' + (MANA[color] ? color : 'C') + '.svg';
+  image.addEventListener('error', () => image.remove(), { once: true });
+  holder.append(image);
+  return holder;
+}
+
+const escapeLabel = value => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+const basin = (id, label, bucket, unit = 'cards') => ({ id, label, cards: bucket.cards, count: bucket.count, unit });
+const single = (id, entry) => ({ id, label: entry.name, cards: [entry], count: entry.count, unit: 'cards' });
+
+export function structureNodes(analysis) {
+  const rootCards = analysis.composition.flatMap(bucket => bucket.cards);
+  const nodes = [{ ...basin('root', 'Matched cards', { cards: rootCards, count: analysis.covered }), parent: '' }];
+  for (const pile of analysis.composition.filter(bucket => bucket.count)) {
+    const land = pile.label === 'Lands';
+    const parent = land ? 'lands' : 'nonlands';
+    nodes.push({ ...basin(parent, pile.label, pile), parent: 'root' });
+    for (const type of analysis.types.filter(bucket => (bucket.label === 'Land') === land)) {
+      const typeId = 'type:' + type.label;
+      const cardParent = land ? parent : typeId;
+      if (!land) nodes.push({ ...basin(typeId, type.label, type), parent });
+      for (const entry of type.cards) nodes.push({ ...single('card:' + entry.name, entry), parent: cardParent });
+    }
+  }
+  return nodes;
+}
+
+export function roleNetwork(analysis) {
+  const cards = new Map();
+  const links = [];
+  const roles = analysis.roles.map(role => {
+    const id = 'role:' + role.label;
+    for (const entry of role.cards) {
+      const cardId = 'card:' + entry.name;
+      if (!cards.has(cardId)) cards.set(cardId, { ...single(cardId, entry), roles: [] });
+      cards.get(cardId).roles.push(id);
+      links.push({ source: id, target: cardId });
+    }
+    return basin(id, role.label, role);
+  });
+  return { roles, cards: [...cards.values()], links };
+}
+
+export function roleOverlaps(network) {
+  const pairs = new Map();
+  const roles = new Map(network.roles.map(role => [role.id, role.label]));
+  for (const card of network.cards) {
+    for (let i = 0; i < card.roles.length; i++) {
+      for (const second of card.roles.slice(i + 1)) {
+        const first = card.roles[i];
+        const id = 'overlap:' + first + ':' + second;
+        if (!pairs.has(id)) pairs.set(id, {
+          id, first, second, label: roles.get(first) + ' × ' + roles.get(second), cards: [], count: 0, unit: 'cards',
+        });
+        const pair = pairs.get(id);
+        pair.cards.push({ name: card.label, count: card.count });
+        pair.count += card.count;
+      }
+    }
+  }
+  return [...pairs.values()].sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
+}
+
+const TYPE_TONES = {
+  Land: '#9fd4aa', Creature: '#d9afe8', Artifact: '#9ec7e3', Enchantment: '#f2aebd',
+  Instant: '#91dacc', Sorcery: '#edc39c', Planeswalker: '#f3dcac', Battle: '#eda98f', Other: '#c0c6da',
+};
+
+function blend(base, accent) {
+  const channels = [1, 3, 5].map(index => {
+    const a = Number.parseInt(base.slice(index, index + 2), 16);
+    const b = Number.parseInt(accent.slice(index, index + 2), 16);
+    return Math.round(.7 * a + .3 * b).toString(16).padStart(2, '0');
+  });
+  return '#' + channels.join('');
+}
+
+export function cumulativeCurve(buckets) {
+  const total = buckets.reduce((sum, bucket) => sum + bucket.count, 0);
+  let sum = 0;
+  return buckets.map(bucket => {
+    sum += bucket.count;
+    return total ? (100 * sum / total) : null;
+  });
+}
+
+export class WorkshopAnalytics {
+  constructor(root, onCard) {
+    this.root = root;
+    this.document = root.ownerDocument;
+    this.onCard = onCard;
+    this.details = root.closest('details');
+    this.view = 'structure';
+    this.structure = 'sunburst';
+    this.roleView = 'constellation';
+    this.paintId = 0;
+    this.details.addEventListener('toggle', () => {
+      if (this.details.open) this.render();
+      else this.release();
+    });
+  }
+
+  node(tag, text = '', className = '') {
+    const element = this.document.createElement(tag);
+    element.textContent = text;
+    if (className) element.className = className;
+    return element;
+  }
+
+  button(text, action, className = 'btn sm quiet') {
+    const button = this.node('button', text, className);
+    button.type = 'button';
+    button.addEventListener('click', action);
+    return button;
+  }
+
+  update(analysis, scope, commander) {
+    if (scope !== this.scope) this.selection = null;
+    this.scope = scope;
+    this.analysis = analysis;
+    this.commander = commander;
+    if (this.details.open) void this.render();
+    else if (!analysis) this.release();
+  }
+
+  release() {
+    this.paintId++;
+    this.graph?.destroy();
+    this.plotly?.purge(this.plot);
+    this.graph = null;
+    this.plotly = null;
+    this.plot = null;
+  }
+
+  palette() {
+    const identity = [...(this.analysis.commanderIdentity || 'C')].filter(color => Object.hasOwn(PALETTES, color));
+    return [PALETTES[identity[0]] || PALETTES.C, PALETTES[identity[1]] || '#d4a0d7'];
+  }
+
+  render() {
+    this.release();
+    const paintId = this.paintId;
+    const analysis = this.analysis;
+    this.root.replaceChildren();
+    if (!analysis) return;
+    const [accent, secondary] = this.palette();
+    this.root.style.setProperty('--insight-accent', accent);
+    this.root.style.setProperty('--insight-secondary', secondary);
+    const header = this.node('header', '', 'insight-header');
+    const title = this.node('div');
+    title.append(this.node('h2', 'Deck explorer'),
+      this.node('p', analysis.catalogReady ? analysis.covered + ' / ' + analysis.mainCount + ' main-deck cards matched · Commander excluded'
+        : 'Build the card catalog to explore this list.', 'insight-caption'));
+    header.append(title);
+    const minor = this.node('div', '', 'insight-commander');
+    for (const color of analysis.commanderIdentity || 'C') minor.append(manaSymbol(this.document, color));
+    if (this.commander) minor.append(this.node('span', this.commander));
+    header.append(minor);
+    this.root.append(header);
+    if (!analysis.covered) return;
+    const navigation = this.node('nav', '', 'insight-views');
+    navigation.setAttribute('aria-label', 'Deck visualizations');
+    for (const [key, name] of VIEWS) {
+      const button = this.button(name, () => {
+        this.view = key;
+        this.selection = null;
+        this.render();
+        this.root.querySelector('[data-insight="' + key + '"]')?.focus();
+      }, 'insight-view');
+      button.dataset.insight = key;
+      button.setAttribute('aria-pressed', String(key === this.view));
+      navigation.append(button);
+    }
+    this.root.append(navigation);
+    const main = this.node('div', '', 'insight-stage');
+    const canvas = this.node('section', '', 'insight-canvas');
+    const controls = this.node('div', '', 'insight-controls');
+    const plot = this.node('div', '', 'insight-plot');
+    plot.setAttribute('aria-label', VIEWS.find(([key]) => key === this.view)[1]);
+    const inspector = this.node('aside', '', 'insight-inspector');
+    inspector.setAttribute('aria-label', 'Chart selection');
+    canvas.append(controls, plot);
+    main.append(canvas, inspector);
+    this.root.append(main);
+    const view = this.figure(analysis, accent, secondary, controls);
+    let selected = view.items.find(item => item.id === this.selection) ?? view.items[0];
+    const select = (id, cardFocus) => {
+      const item = view.items.find(entry => entry.id === id);
+      if (!item) return;
+      selected = item;
+      this.selection = id;
+      this.inspect(inspector, view.items, selected, select, cardFocus);
+      this.highlightRole(id);
+      for (const chord of plot.querySelectorAll('[data-insight-pair]')) chord.setAttribute('aria-pressed', String(chord.dataset.insightPair === id));
+    };
+    this.inspect(inspector, view.items, selected, select);
+    void this.draw({ plot, view, paintId, select, selected, accent, secondary }).catch(() => {
+      if (this.paintId === paintId) plot.replaceChildren(this.node('p',
+        'The visualization could not load. Use the inspector to explore the recorded counts.', 'insight-caption'));
+    });
+  }
+
+  figure(analysis, accent, secondary, controls) {
+    if (this.view === 'structure') {
+      const nodes = structureNodes(analysis);
+      for (const [kind, title] of [['sunburst', 'Sunburst'], ['treemap', 'Treemap']]) {
+        const button = this.button(title, () => {
+          this.structure = kind;
+          this.render();
+          this.root.querySelector('[data-structure="' + kind + '"]')?.focus();
+        });
+        button.dataset.structure = kind;
+        button.setAttribute('aria-pressed', String(this.structure === kind));
+        controls.append(button);
+      }
+      controls.append(this.node('span', 'Lands and nonlands → primary type → cards', 'insight-caption'));
+      const tones = new Map([['root', '#c3afdc'], ['lands', blend(TYPE_TONES.Land, secondary)], ['nonlands', blend(TYPE_TONES.Creature, accent)]]);
+      for (const node of nodes.slice(1)) {
+        if (tones.has(node.id)) continue;
+        tones.set(node.id, node.id.startsWith('type:') ? blend(TYPE_TONES[node.label] ?? TYPE_TONES.Other, accent) : tones.get(node.parent));
+      }
+      const hierarchical = {
+        type: this.structure, ids: nodes.map(node => node.id), parents: nodes.map(node => node.parent),
+        labels: nodes.map(node => escapeLabel(node.label)), values: nodes.map(node => node.count), branchvalues: 'total',
+        customdata: nodes.map(node => node.id), sort: false, maxdepth: 3,
+        hovertemplate: '%{label}<br>%{value} cards<extra></extra>',
+        leaf: { opacity: 1 },
+        marker: { colors: nodes.map(node => tones.get(node.id)),
+          line: { width: 2, color: '#151021' } },
+        textfont: { color: '#110d1d', size: 13 },
+        insidetextorientation: this.structure === 'sunburst' ? 'radial' : undefined,
+      };
+      return { items: nodes, traces: [hierarchical], layout: { margin: { t: 12, b: 12, l: 8, r: 8 } } };
+    }
+
+    if (this.view === 'curve') {
+      controls.append(this.node('span', 'Printed nonland mana value · line shows the cumulative share of charted cards', 'insight-caption'));
+      const items = analysis.curve.map(bucket => basin('curve:' + bucket.label, 'Mana value ' + bucket.label, bucket));
+      const x = analysis.curve.map(bucket => bucket.label);
+      const customdata = items.map(item => item.id);
+      return { items, traces: [
+        { type: 'bar', x, y: items.map(item => item.count), customdata, name: 'Copies',
+          marker: { color: accent, line: { width: 1, color: '#ede0ff65' } },
+          hovertemplate: 'Mana value %{x}<br>%{y} copies<extra></extra>' },
+        { type: 'scatter', mode: 'lines+markers', x, y: cumulativeCurve(analysis.curve), customdata, yaxis: 'y2',
+          line: { color: secondary, width: 3, shape: 'hv' }, marker: { size: 7 },
+          name: 'At or below', hovertemplate: '%{y:.0f}% at or below %{x}<extra></extra>' },
+      ], layout: {
+        margin: { t: 28, b: 60, l: 45, r: 55 },
+        xaxis: { type: 'category', title: { text: 'Mana value' }, tickmode: 'array', tickvals: x, fixedrange: true },
+        yaxis: { title: { text: 'Copies' }, rangemode: 'tozero', gridcolor: GRID, fixedrange: true },
+        yaxis2: { range: [0, 105], ticksuffix: '%', overlaying: 'y', side: 'right', showgrid: false, fixedrange: true },
+        legend: { orientation: 'h', x: 0, y: 1.15 }, hovermode: 'x', showlegend: true,
+      } };
+    }
+
+    if (this.view === 'colors') {
+      controls.append(this.node('span', 'Front-face cost symbols · each hybrid contributes to both colors', 'insight-caption'));
+      const items = analysis.colors.map(bucket => basin('color:' + bucket.label, MANA[bucket.label].name, bucket, 'symbols'));
+      return { items, traces: [{
+        type: 'barpolar', r: items.map(item => item.count), theta: [0, 72, 144, 216, 288], width: [54, 54, 54, 54, 54],
+        customdata: items.map(item => item.id), text: items.map(item => item.label), opacity: .86,
+        marker: { color: analysis.colors.map(bucket => MANA[bucket.label].color), line: { color: '#171123', width: 2 } },
+        hovertemplate: '%{text}<br>%{r} cost symbols<extra></extra>',
+      }], layout: {
+        margin: { t: 24, l: 40, r: 40, b: 30 },
+        polar: { bgcolor: 'transparent', angularaxis: { rotation: 90, direction: 'clockwise',
+          tickmode: 'array', tickvals: [0, 72, 144, 216, 288], ticktext: Object.keys(MANA).slice(0, 5), gridcolor: GRID },
+        radialaxis: { rangemode: 'tozero', range: [0, Math.max(1, ...items.map(item => item.count)) * 1.12], gridcolor: GRID } },
+      } };
+    }
+
+    const network = roleNetwork(analysis);
+    for (const [kind, title] of [['constellation', 'Constellation'], ['overlap', 'Overlap chords']]) {
+      const button = this.button(title, () => {
+        this.roleView = kind;
+        this.selection = null;
+        this.render();
+        this.root.querySelector('[data-role-view="' + kind + '"]')?.focus();
+      });
+      button.dataset.roleView = kind;
+      button.setAttribute('aria-pressed', String(this.roleView === kind));
+      controls.append(button);
+    }
+    if (this.roleView === 'overlap') {
+      controls.append(this.node('span', 'Wider chords mean more copies tagged with both roles.', 'insight-caption'));
+      const overlaps = roleOverlaps(network);
+      return { overlapRoles: network.roles, overlaps, items: overlaps };
+    }
+    controls.append(this.node('span', 'Links show catalog tags. A card can fill multiple roles.', 'insight-caption'));
+    controls.append(this.button('Fit view', () => this.graph?.fit(undefined, 28)));
+    return { network, items: [...network.roles, ...network.cards] };
+  }
+
+  inspect(panel, items, selected, select, cardFocus) {
+    panel.replaceChildren();
+    if (!selected) {
+      panel.append(this.node('p', 'There are no matching catalog tags for this view.', 'insight-caption'));
+      return;
+    }
+    const label = this.node('label', 'Inspect', 'insight-label');
+    const menu = this.node('select');
+    for (const item of items) {
+      const option = this.node('option', item.label + ' · ' + item.count);
+      option.value = item.id;
+      menu.append(option);
+    }
+    menu.value = selected.id;
+    menu.addEventListener('change', () => select(menu.value, true));
+    label.append(menu);
+    panel.append(label);
+    if (cardFocus) menu.focus();
+    if (selected.id.startsWith('color:')) {
+      const symbols = this.node('div', '', 'insight-symbols');
+      for (const bucket of this.analysis.colors) {
+        const button = this.button(String(bucket.count), () => select('color:' + bucket.label, true));
+        button.prepend(manaSymbol(this.document, bucket.label));
+        button.setAttribute('aria-label', MANA[bucket.label].name + ', ' + bucket.count + ' symbols');
+        button.setAttribute('aria-pressed', String(selected.id === 'color:' + bucket.label));
+        symbols.append(button);
+      }
+      panel.append(symbols);
+    }
+    const count = this.node('div', '', 'insight-reading');
+    count.append(this.node('strong', String(selected.count)), this.node('span', selected.label + ' · ' + selected.unit));
+    panel.append(count);
+    const list = this.node('ul', '', 'insight-card-links');
+    for (const entry of selected.cards) {
+      const item = this.node('li');
+      const card = Object.hasOwn(this.analysis.cards, entry.name) ? this.analysis.cards[entry.name] : {};
+      const button = this.button('', () => this.onCard(entry.name, card), 'insight-card-link');
+      if (card.art) {
+        const art = this.node('img');
+        art.src = card.art; art.loading = 'lazy'; art.alt = '';
+        button.append(art);
+      }
+      button.append(this.node('span', entry.name));
+      if (entry.count > 1) button.append(this.node('small', selected.unit === 'symbols' ? String(entry.count) : '×' + entry.count));
+      item.append(button);
+      list.append(item);
+    }
+    panel.append(list);
+  }
+
+  async draw({ plot, view, paintId, select, selected, accent, secondary }) {
+    if (view.overlaps) {
+      this.drawOverlap(plot, view, select, selected, accent, secondary);
+      return;
+    }
+    if (view.network) {
+      if (!view.network.roles.length) {
+        plot.append(this.node('p', 'Role tags will appear when the catalog has them for this list.', 'insight-caption'));
+        return;
+      }
+      const { default: cytoscape } = await import('/vendor/workshop/cytoscape.mjs');
+      if (this.paintId !== paintId) return;
+      const graph = this.graph = cytoscape({
+        container: plot, elements: this.graphElements(view.network),
+        layout: { name: 'preset', padding: 36 },
+        minZoom: .2, maxZoom: 3,
+        style: [
+          { selector: 'node', style: {
+            width: 35, height: 35, 'background-color': secondary, 'background-image': 'data(art)',
+            'background-fit': 'cover', 'border-width': 2, 'border-color': accent,
+          } },
+          { selector: 'node.role', style: {
+            width: 66, height: 66, label: 'data(label)', color: '#100d18', 'font-size': 14,
+            'text-valign': 'center', 'text-halign': 'center', 'font-weight': 'bold', 'background-color': accent,
+          } },
+          { selector: 'edge', style: { width: 1.2, 'line-color': accent, opacity: .48, 'curve-style': 'bezier' } },
+          { selector: '.dim', style: { opacity: .19 } },
+          { selector: 'node.highlight', style: { 'border-width': 4, 'border-color': '#ffefba' } },
+          { selector: 'edge.highlight', style: { opacity: .92, width: 2.8 } },
+        ],
+      });
+      graph.on('tap', 'node', event => select(event.target.id()));
+      if (this.selection) this.highlightRole(this.selection);
+      return;
+    }
+
+    const plotly = await loadPlotly(this.document);
+    if (this.paintId !== paintId) return;
+    this.plotly = plotly;
+    this.plot = plot;
+    await plotly.newPlot(plot, view.traces, {
+      autosize: true, paper_bgcolor: 'transparent', plot_bgcolor: 'transparent',
+      font: { color: INK, family: 'system-ui, sans-serif', size: 12 }, ...view.layout,
+    }, { responsive: true, displayModeBar: false, displaylogo: false, scrollZoom: false });
+    if (this.paintId !== paintId) { plotly.purge(plot); return; }
+    const onSelect = event => {
+      const current = event?.points?.[0];
+      if (current?.customdata) select(current.customdata);
+    };
+    plot.on(this.view === 'structure' ? 'plotly_' + this.structure + 'click' : 'plotly_click', onSelect);
+  }
+
+  drawOverlap(plot, view, select, selected, accent, secondary) {
+    if (!view.overlaps.length) {
+      plot.append(this.node('p', 'No cards in this list share two of the supported role tags.', 'insight-caption'));
+      return;
+    }
+    const svgElement = (name, attrs = {}) => {
+      const element = this.document.createElementNS('http://www.w3.org/2000/svg', name);
+      for (const [key, value] of Object.entries(attrs)) element.setAttribute(key, value);
+      return element;
+    };
+    const svg = svgElement('svg', { viewBox: '0 0 420 420', 'aria-label': 'Shared role tags' });
+    svg.classList.add('insight-chord');
+    const center = 210;
+    const radius = 144;
+    svg.append(svgElement('circle', { cx: center, cy: center, r: radius, class: 'insight-chord-ring' }));
+    const anchors = new Map(view.overlapRoles.map((role, index, all) => {
+      const angle = index * 2 * Math.PI / all.length - Math.PI / 2;
+      return [role.id, { angle, x: center + radius * Math.cos(angle), y: center + radius * Math.sin(angle) }];
+    }));
+    for (const pair of [...view.overlaps].reverse()) {
+      const a = anchors.get(pair.first);
+      const b = anchors.get(pair.second);
+      const path = 'M' + a.x + ',' + a.y + ' Q' + center + ',' + center + ' ' + b.x + ',' + b.y;
+      const group = svgElement('g', {
+        role: 'button', tabindex: 0, 'aria-label': pair.label + ', ' + pair.count + (pair.count === 1 ? ' card' : ' cards'),
+        'aria-pressed': String(selected?.id === pair.id),
+      });
+      group.dataset.insightPair = pair.id;
+      const title = svgElement('title');
+      title.textContent = pair.label + ' · ' + pair.count;
+      group.append(title,
+        svgElement('path', { d: path, class: 'insight-chord-path', stroke: blend(accent, secondary), 'stroke-width': 2 + pair.count * 2.2 }),
+        svgElement('path', { d: path, class: 'insight-chord-target', 'stroke-width': Math.max(18, 2 + pair.count * 2.2) }));
+      group.addEventListener('click', () => select(pair.id));
+      group.addEventListener('keydown', event => {
+        if (event.key !== 'Enter' && event.key !== ' ') return;
+        event.preventDefault();
+        select(pair.id);
+      });
+      svg.append(group);
+    }
+    for (const role of view.overlapRoles) {
+      const { x, y, angle } = anchors.get(role.id);
+      const label = svgElement('text', { x: center + (radius + 31) * Math.cos(angle), y: center + (radius + 26) * Math.sin(angle),
+        'text-anchor': 'middle', 'dominant-baseline': 'middle', class: 'insight-chord-label' });
+      label.textContent = role.label;
+      svg.append(svgElement('circle', { cx: x, cy: y, r: 6, fill: accent }), label);
+    }
+    plot.append(svg);
+  }
+
+  graphElements(network) {
+    const roleNodes = network.roles.map((role, index) => {
+      const angle = 2 * Math.PI * index / network.roles.length - Math.PI / 2;
+      const position = { x: 135 * Math.cos(angle), y: 135 * Math.sin(angle) };
+      return { data: { id: role.id, label: role.label }, classes: 'role', position };
+    });
+    const ordered = [...network.cards].sort((a, b) => a.roles.join().localeCompare(b.roles.join()) || a.label.localeCompare(b.label));
+    const cardNodes = ordered.map((card, index) => {
+      const angle = 2 * Math.PI * index / ordered.length - Math.PI / 2;
+      const radius = Math.max(236, ordered.length * 7.5);
+      const art = Object.hasOwn(this.analysis.cards, card.label) ? this.analysis.cards[card.label].art : null;
+      return { data: { id: card.id, art: art || 'none' }, position: { x: radius * Math.cos(angle), y: radius * Math.sin(angle) } };
+    });
+    const edges = network.links.map((link, index) => ({ data: { ...link, id: 'link:' + index } }));
+    return [...roleNodes, ...cardNodes, ...edges];
+  }
+
+  highlightRole(id) {
+    if (!this.graph) return;
+    const node = this.graph.getElementById(id);
+    this.graph.batch(() => {
+      const elements = this.graph.elements();
+      elements.removeClass('highlight dim');
+      if (!node.length) return;
+      const neighbors = node.closedNeighborhood();
+      elements.difference(neighbors).addClass('dim');
+      neighbors.addClass('highlight');
+    });
+  }
+}
+

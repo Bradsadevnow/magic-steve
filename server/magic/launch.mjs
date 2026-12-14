@@ -8,6 +8,7 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { resolveDeckPath } from './decks.mjs';
 
 const LAUNCHERS = () => process.env.MAGIC_LAUNCHERS?.trim() || 'C:/Users/bradl/dev';
@@ -100,10 +101,11 @@ export async function openTable(opts = {}) {
 }
 
 /** Opens a table and seats Steve headlessly in a single Bridge JVM. Resolves once the game has started; `close()` tidies up after. */
-async function seatSteve({ deck = 'boros-aggro', opponentDeck = 'selesnya-landfall', deckType = '', port = 19000, log = () => {} } = {}) {
+async function seatSteve({ deck = 'boros-aggro', opponentDeck = 'selesnya-landfall', deckType = '', gameType = null,
+  deckFile: preparedDeck = null, opponentFile: preparedOpponent = null, port = 19000, log = () => {} } = {}) {
   const dir = LAUNCHERS();
-  const deckFile = (resolveDeckPath(deck) || path.join(dir, 'steve-decks', `${deck}.dck`)).replaceAll('\\', '/');
-  const oppFile = (resolveDeckPath(opponentDeck) || path.join(dir, 'steve-decks', `${opponentDeck}.dck`)).replaceAll('\\', '/');
+  const deckFile = (preparedDeck || resolveDeckPath(deck) || path.join(dir, 'steve-decks', `${deck}.dck`)).replaceAll('\\', '/');
+  const oppFile = (preparedOpponent || resolveDeckPath(opponentDeck) || path.join(dir, 'steve-decks', `${opponentDeck}.dck`)).replaceAll('\\', '/');
   if (!fs.existsSync(path.join(dir, 'run-steve-bridge.sh'))) throw new Error(`No launchers in ${dir} (set MAGIC_LAUNCHERS).`);
   await closeMatchClients();
   await stopBridge(port);   // a bridge left from an earlier game would answer for this one
@@ -113,11 +115,12 @@ async function seatSteve({ deck = 'boros-aggro', opponentDeck = 'selesnya-landfa
   const bridge = spawn(
     BASH(),
     [
-      path.join(dir, 'run-steve-bridge.sh').replaceAll('\\', '/'),
+      (gameType ? fileURLToPath(new URL('../../scripts/run-workshop-bridge.sh', import.meta.url)) : path.join(dir, 'run-steve-bridge.sh')).replaceAll('\\', '/'),
       deckFile,
       String(port),
       oppFile,
       String(deckType || '').trim() || 'Constructed - Freeform',
+      ...(gameType ? [gameType] : []),
     ],
     { cwd: dir, windowsHide: true }
   );

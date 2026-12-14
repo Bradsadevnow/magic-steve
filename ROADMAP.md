@@ -1,5 +1,7 @@
 # Roadmap
 
+See the [Commander learning roadmap](docs/COMMANDER-ROADMAP.md) for the agreed Workshop and experiment sequence.
+
 This is the Magic Steve fork. Phases 1 to 4 are main Steve's, inherited at the fork; the fork's own work is under [Magic Steve](#magic-steve-the-lean-fork). Keep item IDs permanent. Status is `[ ]` open, `[~]` in progress, `[x]` done, or `[-]` dropped with a reason. A new entry identifies its source and what would verify completion. Tracking work here grants no approval to implement it.
 
 ## Phase 1: Optional local voice

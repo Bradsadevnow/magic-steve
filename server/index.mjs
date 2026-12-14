@@ -1,4 +1,6 @@
 import http from 'node:http';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import fs from 'node:fs/promises';
 import fsSync from 'node:fs';
 import path from 'node:path';
@@ -13,6 +15,7 @@ import {
   getIdentityAnchors,
   getIdentityContext,
   getLatestIdentityRevision,
+  getLlmConfig,
   getPublicLlmConfig,
   getRecentReceipts,
   closeMemoryStore,
@@ -38,6 +41,11 @@ import net from 'node:net';
 import { gamesDir, readGames } from './magic/record.mjs';
 import { summarize } from './magic/summarize.mjs';
 import { createMagicRuntime } from './magic/runtime.mjs';
+import { createCommanderRuns } from './magic/commander-runs.mjs';
+import { createWorkshop, workshopRef } from './magic/workshop.mjs';
+import { catalogFile } from './magic/catalog.mjs';
+import { rulesFile } from './magic/rules.mjs';
+import { GAME_ID, gameConversation } from './magic/file-game.mjs';
 import { lessonFor, lessonsFile, readLessons } from './magic/lessons.mjs';
 import { appendScore, latestScoresForGame, readScores, summarizeScores } from './magic/scores.mjs';
 import { magicStats } from './magic/stats.mjs';
@@ -46,18 +54,19 @@ import { groundingStatus, listLessons, startGrounding } from './magic/lesson-che
 import { closeReview, decisionUnderReview, reviewTalk, reviewTranscript } from './magic/review.mjs';
 import { cardArt, cardInfo } from './magic/card-art.mjs';
 import { listDecks, readDeckDetail } from './magic/decks.mjs';
-import { callOpenAiChat, callUnslothChat, getOpenAiConfig, resolveActiveModel } from './llm.mjs';
+import { callChat, callOpenAiChat, callUnslothChat, extractJsonProposal, getOpenAiConfig, resolveActiveModel } from './llm.mjs';
 import { getConversationPrompt, getLastPrompt, runGovernedTurn } from './turn.mjs';
 import { getConversationActivity, getCurrentActivity, changeActivity, listActivities } from './activities.mjs';
 import { getBehaviorDetail, getToolReceipt, latestCommittedBehaviorTurn, listBehaviorTurns, listToolReceipts, recordBehaviorEvent, recoverBehaviorTurns, saveBehaviorFeedback } from './behavior.mjs';
-import { applyDeckAction, setToolFrozen, toolState, undoToolReceipt } from './tools/runtime.mjs';
+import { applyDeckAction, setToolFrozen, toolsEnabled, toolState, undoToolReceipt } from './tools/runtime.mjs';
 import { keepEpisode, listMemoryLibrary, MEMORY_RECALL_WINDOW, prepareMemoryQuery, refreshMemoryIndex, searchMemories } from './memory-recall.mjs';
 import { addMemoryLink, isSuggestingLinks, linkAfterReview, linkPassStatus, listMemoryLinks, listMemoryMerges, listReplacedMemories, removeMemoryLink, reviewMemoryLink, reviewMemoryMerge, startLinkPass } from './memory-links.mjs';
 import { listRetiredMemories, reviveMemory } from './memory-sleep.mjs';
-import { applyKnowledgeOp, getDomainTree, getKnowledgeNode, listDomains, recordApplication } from './knowledge.mjs';
+import { applyKnowledgeOp, getDomainTree, getKnowledgeNode, listDomains, listKnowledge, recordApplication } from './knowledge.mjs';
+import { assertExchangeScope, assertFactScope, assertProposalScope, createDeckMemoryBranch, fileWorkshopGameExchange, getDeckMemoryRevision, listDeckBranches, listDeckMemoryRevisions, restoreDeckMemoryRevision, snapshotDeckMemory } from './deck-memory.mjs';
 import { ensureMtgDomain } from './knowledge-domains/mtg.mjs';
 import { admitKnowledgeFromEvidence } from './knowledge-admission.mjs';
-import { buildMtgKnowledgeQuery, recallKnowledge } from './knowledge-recall.mjs';
+import { buildMtgKnowledgeQuery, recallKnowledge, renderKnowledgeBlock } from './knowledge-recall.mjs';
 
 initMemoryStore();
 ensureMtgDomain();
@@ -133,10 +142,14 @@ let chatsInProgress = 0;
 /** Files a finished game: its postgame runs as a real turn and the conversation is saved for review.
  * Only this server writes Steve's database. Bedtime and one-reply-at-a-time apply as in chat. */
 async function fileMagicGame(id) {
+  if (!GAME_ID.test(id)) throw new Error('That is not a game record.');
   if (chatsInProgress) throw Object.assign(new Error('Wait for Steve to finish his current reply.'), { status: 409 });
   chatsInProgress++;
   try {
-    const filed = await debriefGame(path.join(gamesDir(), id), { runTurn: runGovernedTurn, onBrainUpdate: broadcastBrain });
+    const folder = path.join(gamesDir(), id);
+    const meta = JSON.parse(fsSync.readFileSync(path.join(folder, 'meta.json'), 'utf8'));
+    if (meta.workshop) return await fileWorkshopGame(folder, id, meta.workshop);
+    const filed = await debriefGame(folder, { runTurn: runGovernedTurn, onBrainUpdate: broadcastBrain });
     if (!filed.alreadyFiled) broadcastBrain();
     return { ok: true, ...filed };
   } finally {
@@ -149,6 +162,76 @@ async function fileMagicGame(id) {
 let magicBrain = process.env.STEVE_BRAIN?.trim().toLowerCase() === 'openai' && getOpenAiConfig() ? 'openai' : 'local';
 setChatBrain(magicBrain);
 const magicBrainInfo = () => ({ brain: magicBrain, hasOpenAi: Boolean(getOpenAiConfig()) });
+let workshopBuild;
+function workshopReferences() {
+  return { cards: fsSync.existsSync(catalogFile()), rules: fsSync.existsSync(rulesFile()) };
+}
+
+async function buildWorkshopReferences() {
+  if (workshopBuild) return workshopBuild;
+  const run = promisify(execFile);
+  const ready = workshopReferences();
+  const scripts = [!ready.cards && 'build-catalog.mjs', !ready.rules && 'build-rules.mjs'].filter(Boolean);
+  workshopBuild = Promise.allSettled(scripts.map(script => run(process.execPath,
+    [path.join(ROOT_DIR, 'scripts', script)], { windowsHide: true, timeout: 120000 })))
+    .then(results => {
+      const errors = results.flatMap((result, i) => result.status === 'rejected'
+        ? [scripts[i] + ': ' + String(result.reason.stderr || result.reason.message).trim().split('\n').slice(0, 3).join(' ')] : []);
+      return { references: workshopReferences(), errors };
+    })
+    .finally(() => { workshopBuild = null; });
+  return workshopBuild;
+}
+
+const recallMagicMemory = async (text, deckScope = {}) => {
+  const vector = await Promise.race([prepareMemoryQuery(text).catch(() => null), new Promise(resolve => setTimeout(resolve, 1500, null))]);
+  const found = searchMemories(text, null, vector, null, deckScope);
+  // Each memory carries its standing as a lesson: source, check against the record, track record (lessons.mjs).
+  const rows = readLessons(lessonsFile());
+  // ...and Brad's latest rating of each move it came from: the decision records it indexes (evidence.mjs).
+  const scores = readScores();
+  const ratingsFor = id => decisionRefsForMemory(id).flatMap(ref => {
+    const latest = latestScoresForGame(scores, ref.game)[ref.n];
+    return latest ? [latest] : [];
+  });
+  return { ...found, memories: found.memories.map(memory => ({ ...memory, lesson: lessonFor(memory, rows), ratings: ratingsFor(memory.id) })) };
+};
+
+const workshopModel = ({ messages }) => callChat({ messages, maxTokens: 4096, timeoutMs: 180000, enableThinking: false }, getChatConfig());
+const workshop = createWorkshop({
+  db: getDb, callModel: workshopModel,
+  shared: () => renderKnowledgeBlock(listKnowledge({ domain: 'mtg' }).filter(node => node.standing === 'supported').slice(0, 8)),
+  toolsOn: () => toolsEnabled() && !toolState('main').frozen,
+  recall: recallMagicMemory,
+});
+
+async function fileWorkshopGame(folder, id, deck) {
+  const file = path.join(folder, 'workshop-recap.json');
+  if (fsSync.existsSync(file)) return { ok: true, alreadyFiled: true, workshop: true };
+  const game = gameConversation(folder);
+  if (game.result.end_reason === 'stopped') throw new Error('That game was stopped.');
+  const evidence = game.turns.map(({ kind, content }) => ({ kind, content })).slice(-45);
+  const result = await workshopModel({ messages: [
+    { role: 'system', content: 'Write a short private postgame note for this Commander deck version. Cite specific events or decisions when present, separate observed events and Brad’s coaching from your interpretation, and give one next test. Do not promote any lesson to shared knowledge. Return JSON {"recap":"..."}.' },
+    { role: 'user', content: JSON.stringify({ deck: game.meta.deck, version: deck.version, evidence }) },
+  ] });
+  const parsed = extractJsonProposal(result?.content ?? '');
+  const recap = typeof parsed.parsed?.recap === 'string' ? parsed.parsed.recap.trim().slice(0, 2600) : '';
+  if (!recap) throw new Error('Steve could not summarize this game. Its record is still in the Workshop.');
+  fsSync.writeFileSync(file, JSON.stringify({ recap, game: id, version: deck.version, source: 'game record', interpretation: true }));
+  const deckId = deck?.deck_memory?.deck_id || (deck?.id ? `workshop:${deck.id}` : null);
+  const archived = deckId ? fileWorkshopGameExchange({
+    gameId: id,
+    deckId,
+    deckName: game.meta.deck || 'Commander Deck',
+    branch: deck?.deck_memory?.branch || 'main',
+    deckVersion: Number.isInteger(deck?.version) ? deck.version : null,
+    turns: game.turns,
+  }) : null;
+  if (archived && !archived.replayed) broadcastBrain();
+  return { ok: true, workshop: true, recap, ...(archived && { exchangeId: archived.exchangeId }) };
+}
+
 const magic = createMagicRuntime({
   onUpdate: table => broadcast({ type: 'magic_update', table }),
   fileGame: id => fileMagicGame(id),
@@ -158,35 +241,24 @@ const magic = createMagicRuntime({
     if (magicBrain === 'openai') {
       const cfg = getOpenAiConfig();
       if (!cfg) throw new Error('Set STEVE_OPENAI_API_KEY in .env.local to use OpenAI.');
-      return callOpenAiChat({ messages, maxTokens: budget, timeoutMs: 120000, enableThinking: true, json: true }, cfg);
+      return callOpenAiChat({ messages, maxTokens: budget, timeoutMs: 120000, enableThinking: false, json: true }, cfg);
     }
     return callUnslothChat({
       messages,
       temperature,
       maxTokens: budget,
-      enableThinking: true,
+      enableThinking: false,
       timeoutMs: 120000,
     });
   },
   log: m => console.log(`[magic] ${m}`),
   // The Memory rung: the chat's own search over his reviewed memories, by words and meaning. No appraisal and no
   // mood: feelings shading recall belong to the Affect rung. Read-only; nothing recalled is saved again.
-  recall: async text => {
-    const vector = await Promise.race([prepareMemoryQuery(text).catch(() => null), new Promise(resolve => setTimeout(resolve, 1500, null))]);
-    const found = searchMemories(text, null, vector, null);
-    // Each memory carries its standing as a lesson: source, check against the record, track record (lessons.mjs).
-    const rows = readLessons(lessonsFile());
-    // ...and Brad's latest rating of each move it came from: the decision records it indexes (evidence.mjs).
-    const scores = readScores();
-    const ratingsFor = id => decisionRefsForMemory(id).flatMap(ref => {
-      const latest = latestScoresForGame(scores, ref.game)[ref.n];
-      return latest ? [latest] : [];
-    });
-    return { ...found, memories: found.memories.map(memory => ({ ...memory, lesson: lessonFor(memory, rows), ratings: ratingsFor(memory.id) })) };
-  },
-  recallKnowledge: async ({ p, ledger, row, gameId }) => {
+  recall: recallMagicMemory,
+  snapshotKnowledge: () => listKnowledge({ domain: 'mtg' }),
+  recallKnowledge: async ({ p, ledger, row, gameId, library }) => {
     const query = buildMtgKnowledgeQuery({ p, ledger });
-    const found = recallKnowledge(query);
+    const found = recallKnowledge(query, { library });
     for (const n of found.nodes) {
       try {
         recordApplication({ node_id: n.id, revision: n.revision, domain: 'mtg', ref_id: `${gameId}:d${row.n}`, retrieved: 1 });
@@ -194,8 +266,39 @@ const magic = createMagicRuntime({
     }
     return found;
   },
-  talk: async ({ id, game, message, table }) => {
+  talk: async ({ id, game, message, table, workshop: activeDeck }) => {
+    if (activeDeck) {
+      const result = await workshopModel({ messages: [
+        { role: 'system', content: 'You are Steve, chatting with Brad while piloting this specific Workshop deck. Respond briefly and use the deck and visible table as context. Return JSON {"reply":"..."}.' },
+        { role: 'user', content: JSON.stringify({ playbook: activeDeck.memory, table, message }) },
+      ] });
+      const parsed = extractJsonProposal(result?.content ?? '');
+      const reply = typeof parsed.parsed?.reply === 'string' ? parsed.parsed.reply.trim().slice(0, 3000) : '';
+      if (!reply) throw new Error('Steve could not answer the Table.');
+      return { reply };
+    }
     return talkAtTable({ id, game, message, table, runTurn: runGovernedTurn, onBrainUpdate: broadcastBrain });
+  },
+});
+
+const commanderRuns = createCommanderRuns({
+  magic, workshop, directory: gamesDir, snapshotKnowledge: () => listKnowledge({ domain: 'mtg' }),
+  async pinPilot(provider = magicBrain) {
+    const options = { maxTokens: 4096, timeoutMs: 120000, enableThinking: false };
+    if (provider === 'openai') {
+      const config = getOpenAiConfig();
+      if (!config) throw new Error('OpenAI is not configured for Magic Steve.');
+      return { provider, model: config.chatModel, maxTokens: options.maxTokens, thinking: false,
+        call: request => callOpenAiChat({ ...request, ...options, json: true }, config) };
+    }
+    if (provider !== 'local') throw new Error('Choose a supported pilot provider.');
+    const config = getLlmConfig();
+    const check = await fetchUnslothModels(config);
+    const model = config.model || check.models?.[0];
+    if (!check.ok || !model || !check.models.includes(model)) throw new Error(check.error || 'Load the configured model in Unsloth first.');
+    const pinned = { ...config, model };
+    return { provider, model, maxTokens: options.maxTokens, thinking: false,
+      call: request => callUnslothChat({ ...request, ...options }, pinned) };
   },
 });
 let feedbackTarget = null;
@@ -528,6 +631,11 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 200, { ok: true, grounding });
       }
       const [, game, n, close] = talkThrough;
+      if (req.method === 'POST' && GAME_ID.test(game)) {
+        const metaFile = path.join(gamesDir(), game, 'meta.json');
+        const meta = fsSync.existsSync(metaFile) ? JSON.parse(fsSync.readFileSync(metaFile, 'utf8')) : null;
+        if (meta?.workshop) return sendJson(res, 409, { ok: false, error: 'Review a Workshop game with Steve in that deck’s Brew chat.' });
+      }
       if (req.method === 'GET' && !close) {
         return sendJson(res, 200, { ok: true, decision: decisionUnderReview(game, n), transcript: reviewTranscript(game, n) });
       }
@@ -617,8 +725,13 @@ const server = http.createServer(async (req, res) => {
     });
     const [xmage, unsloth] = await Promise.all([
       checkPort(17171),
-      fetchUnslothModels().then(() => true).catch(() => false),
+      fetchUnslothModels().then(data => data.ok).catch(() => false),
     ]);
+    const readiness = {
+      ok: true, xmage, unsloth, ...magicBrainInfo(), local_model: getPublicLlmConfig().model,
+      openai_model: getOpenAiConfig()?.chatModel ?? null,
+    };
+    if (reqUrl.searchParams.get('ready') === '1') return sendJson(res, 200, readiness);
     const games = readGames().filter((g) => g.result?.winner);
     const recent = games.slice(-8).reverse().map((g) => ({
       id: g.id,
@@ -629,14 +742,131 @@ const server = http.createServer(async (req, res) => {
       turns: g.result?.turns ?? null,
     }));
     return sendJson(res, 200, {
-      ok: true,
-      xmage,
-      unsloth,
-      ...magicBrainInfo(),
+      ...readiness,
       scorecard: summarize(games),
       scores: summarizeScores(readScores()),
       recent,
     });
+  }
+  if (pathname.startsWith('/api/commander/')) {
+    if (!isLocalRequest(req) || (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`)) {
+      return sendJson(res, 403, { ok: false, error: 'Commander Setup is local only.' });
+    }
+    const action = pathname.slice('/api/commander/'.length);
+    const answer = fields => sendJson(res, 200, { ok: true, ...fields });
+    try {
+      if (req.method === 'GET' && action === 'decks') {
+        return answer({ choices: workshop.commanderChoices().map(({ path, ...choice }) => choice) });
+      }
+      if (req.method === 'GET' && action === 'runs') return answer({ runs: commanderRuns.list(), busy: commanderRuns.busy() });
+      const memMatch = action.match(/^memory\/([^/]+?)(?:\/(branch|snapshot|restore))?$/u);
+      if (memMatch) {
+        const deckId = decodeURIComponent(memMatch[1]);
+        if (req.method === 'GET' && !memMatch[2]) {
+          const branch = reqUrl.searchParams.get('branch') || 'main';
+          const rev = reqUrl.searchParams.get('revision');
+          return answer({
+            branches: listDeckBranches(deckId),
+            revisions: listDeckMemoryRevisions({ deckId, branch }),
+            snapshot: getDeckMemoryRevision({ deckId, branch, revision: rev == null ? null : Number(rev) }),
+          });
+        }
+        if (req.method === 'POST' && memMatch[2] === 'branch') {
+          const body = await readJsonBody(req, 4096);
+          return answer({ branch: createDeckMemoryBranch({ deckId, newBranch: body.newBranch, fromBranch: body.fromBranch || 'main', fromRevision: body.fromRevision ?? null }) });
+        }
+        if (req.method === 'POST' && memMatch[2] === 'snapshot') {
+          const body = await readJsonBody(req, 4096);
+          return answer({ snapshot: snapshotDeckMemory({ deckId, branch: body.branch || 'main', label: body.label || '' }) });
+        }
+        if (req.method === 'POST' && memMatch[2] === 'restore') {
+          const body = await readJsonBody(req, 4096);
+          const restored = restoreDeckMemoryRevision({ deckId, branch: body.branch || 'main', revision: body.revision });
+          broadcastBrain();
+          return answer({ restored });
+        }
+      }
+      if (req.method === 'POST') {
+        const body = await readJsonBody(req, 4096);
+        if (action === 'deal') return answer({ table: await commanderRuns.deal(body) });
+        if (action === 'runs') return answer({ run: await commanderRuns.start(body) });
+        if (action === 'stop') return answer({ run: commanderRuns.stop() });
+        if (action === 'workshop') return answer({ id: workshop.openStock(body.ref).id });
+      }
+      return sendJson(res, 405, { ok: false, error: 'Method unavailable.' });
+    } catch (error) {
+      return sendJson(res, 400, { ok: false, error: error.message });
+    }
+  }
+  const workshopRoute = pathname.match(/^\/api\/workshop(?:\/([0-9a-f-]{36})(?:\/(edit|chat|save|deal|recap|game|analysis|train))?)?$/u);
+  if (workshopRoute || pathname === '/api/workshop-cards' || pathname === '/api/workshop/setup' || pathname === '/api/workshop/import') {
+    if (!isLocalRequest(req) || (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`)) {
+      return sendJson(res, 403, { ok: false, error: 'Workshop is local only.' });
+    }
+    const [, id, action] = workshopRoute ?? [];
+    try {
+      const answer = data => sendJson(res, 200, { ok: true, ...data });
+      if (pathname === '/api/workshop/import') {
+        if (req.method === 'GET') {
+          const reference = reqUrl.searchParams.get('deck');
+          if (!reference) return answer({ sources: workshop.importSources() });
+          const { commanders, marked } = workshop.importOptions(reference);
+          return answer({ commanders, marked });
+        }
+        if (req.method === 'POST') {
+          const { reference, commander } = await readJsonBody(req, 24 * 1024);
+          return answer({ deck: workshop.importDeck(reference, commander) });
+        }
+      }
+      if (req.method === 'POST' && pathname === '/api/workshop/setup') return answer(await buildWorkshopReferences());
+      if (req.method === 'GET' && pathname === '/api/workshop-cards') {
+        return answer({ result: workshop.search(Object.fromEntries(reqUrl.searchParams)) });
+      }
+      if (req.method === 'GET' && !action) return answer(id ? { deck: workshop.detail(id) } : { decks: workshop.list(), references: workshopReferences() });
+      if (req.method === 'GET' && action === 'analysis') {
+        const version = reqUrl.searchParams.get('version');
+        return answer({ analysis: workshop.analysis(id, version == null ? null : Number(version)) });
+      }
+      if (req.method === 'GET' && action === 'game') {
+        const game = reqUrl.searchParams.get('game');
+        if (!workshop.history(id).some(entry => entry.id === game)) throw new Error('That game does not belong to this deck.');
+        const record = gameConversation(path.join(gamesDir(), game));
+        return answer({ turns: record.turns });
+      }
+      if (req.method !== 'POST' || !workshopRoute) return sendJson(res, 405, { ok: false, error: 'Method unavailable.' });
+      const body = await readJsonBody(req, 24 * 1024);
+      if (!id) return answer({ deck: workshop.create(body.name) });
+      if (action === 'edit') return answer({ deck: workshop.change(id, body) });
+      if (action === 'chat' || action === 'save') {
+        if (chatsInProgress) return sendJson(res, 409, { ok: false, error: 'Wait for Steve to finish his current reply.' });
+        chatsInProgress++;
+        try { return answer({ deck: await workshop[action](id, body) }); }
+        finally { chatsInProgress--; }
+      }
+      if (action === 'deal') {
+        if (commanderRuns.isActive()) throw new Error('Wait for the active Commander run.');
+        const deck = workshop.resolve(workshopRef(id, body.version));
+        const opponent = body.opponent ? workshop.resolve(body.opponent) : deck;
+        const run = ['coaching', 'autonomous', 'benchmark'].includes(body.run) ? body.run : 'coaching';
+        return answer({ table: await magic.start({ mode: 'knowledge', run_mode: run, launch: true, file: run !== 'benchmark', rules: body.rules === true }, { deck, opponent }) });
+      }
+      if (action === 'recap') {
+        if (!workshop.history(id).some(game => game.id === body.game)) throw new Error('That game does not belong to this deck.');
+        await fileMagicGame(body.game);
+        return answer({ deck: workshop.detail(id) });
+      }
+      if (action === 'train') {
+        const archived = workshop.archiveBrew(id, { branch: body.branch || 'main' });
+        if (archived.upToDate) return answer({ archived, upToDate: true, replayed: true });
+        const extracted = await extractMemoryExchange(archived.exchangeId);
+        if (!extracted.replayed) broadcastBrain();
+        return answer({ archived, ...extracted });
+      }
+      return sendJson(res, 405, { ok: false, error: 'Method unavailable.' });
+    } catch (error) {
+      console.error('[workshop]', action || pathname, error.message);
+      return sendJson(res, error.status || 400, { ok: false, error: error.message });
+    }
   }
   if (pathname === '/api/magic/decks') {
     if (!isLocalRequest(req)) return sendJson(res, 403, { ok: false, error: 'The table is local only.' });
@@ -730,7 +960,10 @@ const server = http.createServer(async (req, res) => {
       }
       if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'Method unavailable.' });
       const body = await readJsonBody(req, 64 * 1024);
-      if (what === 'games') return sendJson(res, 202, { ok: true, ...(await magic.start(body)) });
+      if (what === 'games') {
+        if (commanderRuns.isActive()) throw new Error('Wait for the active Commander run.');
+        return sendJson(res, 202, { ok: true, ...(await magic.start(body)) });
+      }
       if (what === 'pause') return sendJson(res, 200, { ok: true, ...magic.pause() });
       if (what === 'resume') return sendJson(res, 200, { ok: true, ...magic.resume() });
       if (what === 'step') return sendJson(res, 200, { ok: true, ...magic.step() });
@@ -752,18 +985,42 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 403, { ok: false, error: 'Memory controls are available locally.' });
     }
     if (req.method === 'GET' && pathname === '/api/memory/library') {
-      return sendJson(res, 200, { ok: true, memories: listMemoryLibrary({ includeRecallHistory: true }), recallWindow: MEMORY_RECALL_WINDOW,
-        links: listMemoryLinks(), merges: listMemoryMerges(), replaced: listReplacedMemories(), findingLinks: isSuggestingLinks(), linkPass: linkPassStatus(), retired: listRetiredMemories() });
+      const deckId = reqUrl.searchParams.get('deckId') || null;
+      const branch = reqUrl.searchParams.get('branch') || 'main';
+      const revParam = reqUrl.searchParams.get('revision');
+      const pinnedRevision = revParam != null && revParam !== '' ? Number(revParam) : null;
+      const memories = listMemoryLibrary({ includeRecallHistory: true, deckId, memoryBranch: branch, pinnedRevision });
+      const scopedIds = new Set(memories.map(m => m.id));
+      const allLinks = listMemoryLinks().filter(l => scopedIds.has(l.fromId) && scopedIds.has(l.toId));
+      const allMerges = deckId ? [] : listMemoryMerges();
+      const allReplaced = deckId ? [] : listReplacedMemories();
+      const allRetired = listRetiredMemories().filter(r => (r.deck_id || null) === deckId && (!deckId || (r.memory_branch || 'main') === branch));
+      return sendJson(res, 200, {
+        ok: true,
+        scope: { deckId, branch, revision: pinnedRevision },
+        memories,
+        proposals: listProposals('pending', 50, { deckId, memoryBranch: branch }),
+        facts: listActiveFacts(100, { deckId, memoryBranch: branch }),
+        recallWindow: MEMORY_RECALL_WINDOW,
+        links: allLinks,
+        merges: allMerges,
+        replaced: allReplaced,
+        findingLinks: isSuggestingLinks(),
+        linkPass: linkPassStatus(),
+        retired: allRetired,
+      });
     }
     if (memoryRevive) {
       if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'Method unavailable.' });
       try {
+        const body = await readJsonBody(req, 4096).catch(() => ({}));
+        assertFactScope(getDb(), Number(memoryRevive[1]), { deckId: body.deckId ?? null, memoryBranch: body.branch || 'main' });
         const result = reviveMemory(Number(memoryRevive[1]));
         updateMemoryIndex();
         broadcastBrain();
         return sendJson(res, 200, { ok: true, ...result });
       } catch (error) {
-        return sendJson(res, 400, { ok: false, error: error.message });
+        return sendJson(res, error.status || 400, { ok: false, error: error.message });
       }
     }
     if (memoryMerge) {
@@ -804,25 +1061,40 @@ const server = http.createServer(async (req, res) => {
     }
     if (memoryExchange) {
       const [, id, extract] = memoryExchange;
-      if (req.method === 'GET' && !id) return sendJson(res, 200, { ok: true, ...listMemoryExchanges() });
+      const scope = {
+        deckId: reqUrl.searchParams.get('deckId') || null,
+        memoryBranch: reqUrl.searchParams.get('branch') || 'main',
+      };
+      if (req.method === 'GET' && !id) return sendJson(res, 200, { ok: true, ...listMemoryExchanges(scope) });
       if (req.method === 'GET' && !extract) {
-        const exchange = getMemoryExchange(Number(id));
-        return exchange ? sendJson(res, 200, { ok: true, exchange })
-          : sendJson(res, 404, { ok: false, error: 'That saved conversation was not found.' });
+        try {
+          assertExchangeScope(getDb(), Number(id), scope);
+          const exchange = getMemoryExchange(Number(id));
+          return exchange ? sendJson(res, 200, { ok: true, exchange })
+            : sendJson(res, 404, { ok: false, error: 'That saved conversation was not found.' });
+        } catch (error) {
+          return sendJson(res, error.status || 400, { ok: false, error: error.message });
+        }
       }
       if (req.method === 'DELETE' && id && !extract) {
         try {
+          const body = await readJsonBody(req, 4096).catch(() => ({}));
+          const delScope = { deckId: body.deckId ?? scope.deckId, memoryBranch: body.branch || scope.memoryBranch };
+          assertExchangeScope(getDb(), Number(id), delScope);
           return sendJson(res, 200, { ok: true, ...deleteMemoryExchange(Number(id)) });
         } catch (error) {
-          return sendJson(res, 400, { ok: false, error: error.message });
+          return sendJson(res, error.status || 400, { ok: false, error: error.message });
         }
       }
       if (req.method === 'POST' && extract) {
         try {
+          const body = await readJsonBody(req, 4096).catch(() => ({}));
+          const exScope = { deckId: body.deckId ?? scope.deckId, memoryBranch: body.branch || scope.memoryBranch };
+          assertExchangeScope(getDb(), Number(id), exScope);
           const result = await extractMemoryExchange(Number(id));
           if (!result.replayed) broadcastBrain();
           let consolidation = null;
-          if (result.exchange.status === 'complete') {
+          if (!exScope.deckId && result.exchange.status === 'complete') {
             try {
               consolidation = startBedtime('extract');
             } catch (err) {
@@ -831,7 +1103,7 @@ const server = http.createServer(async (req, res) => {
           }
           return sendJson(res, result.exchange.status === 'processing' ? 202 : 200, { ok: true, ...result, consolidation });
         } catch (error) {
-          return sendJson(res, 400, { ok: false, error: error.message });
+          return sendJson(res, error.status || 400, { ok: false, error: error.message });
         }
       }
     }
@@ -955,41 +1227,55 @@ const server = http.createServer(async (req, res) => {
     try {
       const body = await readJsonBody(req);
       const allowExtraction = isLocalRequest(req) && (!req.headers.origin || req.headers.origin === `http://${req.headers.host}`);
+      const scope = { deckId: body.deckId ?? null, memoryBranch: body.branch || 'main' };
+      assertProposalScope(getDb(), body.id, scope);
       const result = reviewProposal(body.id, body.decision, { allowExtraction });
       if (result.forbidden) return sendJson(res, 403, { ok: false, error: result.error });
       if (result.admittedFact) refreshMemoryIndex().catch(error => console.warn('Memory indexing:', error.message));
       broadcastBrain();
-      return sendJson(res, result.ok ? 200 : 400, { ...result, brain: getBrainSnapshot() });
-    } catch {
-      return sendJson(res, 400, { ok: false, error: 'Invalid JSON body.' });
+      return sendJson(res, result.ok ? 200 : 400, {
+        ...result,
+        proposals: listProposals('pending', 50, scope),
+        facts: listActiveFacts(100, scope),
+        brain: getBrainSnapshot(),
+      });
+    } catch (error) {
+      return sendJson(res, error.status || 400, { ok: false, error: error.message || 'Invalid JSON body.' });
     }
   }
   if (req.method === 'POST' && pathname === '/api/facts') {
     try {
       const body = await readJsonBody(req);
+      const scope = { deckId: body.deckId ?? null, memoryBranch: body.branch || 'main' };
       const fact = admitFact({
         key: body.key,
         fact: body.fact,
         category: body.category || 'general',
         provenance: 'operator_confirmed',
         confidence: 1.0,
+        deckId: scope.deckId,
+        memoryBranch: scope.memoryBranch,
+        deckVersion: body.deckVersion ?? null,
+        cardNames: Array.isArray(body.cardNames) ? body.cardNames : [],
       });
       if (!fact) return sendJson(res, 400, { ok: false, error: 'Both key and fact are required.' });
       updateMemoryIndex();
       broadcastBrain();
-      return sendJson(res, 200, { ok: true, fact, brain: getBrainSnapshot() });
-    } catch {
-      return sendJson(res, 400, { ok: false, error: 'Invalid JSON body.' });
+      return sendJson(res, 200, { ok: true, fact, facts: listActiveFacts(100, scope), brain: getBrainSnapshot() });
+    } catch (error) {
+      return sendJson(res, error.status || 400, { ok: false, error: error.message || 'Invalid JSON body.' });
     }
   }
   if (req.method === 'POST' && pathname === '/api/facts/supersede') {
     try {
       const body = await readJsonBody(req);
+      const scope = { deckId: body.deckId ?? null, memoryBranch: body.branch || 'main' };
+      assertFactScope(getDb(), body.id, scope);
       const ok = supersedeFactById(body.id);
       broadcastBrain();
-      return sendJson(res, ok ? 200 : 404, { ok, brain: getBrainSnapshot() });
-    } catch {
-      return sendJson(res, 400, { ok: false, error: 'Invalid JSON body.' });
+      return sendJson(res, ok ? 200 : 404, { ok, facts: listActiveFacts(100, scope), brain: getBrainSnapshot() });
+    } catch (error) {
+      return sendJson(res, error.status || 400, { ok: false, error: error.message || 'Invalid JSON body.' });
     }
   }
   if (req.method === 'POST' && pathname === '/api/llm/config') {
@@ -1010,6 +1296,13 @@ const server = http.createServer(async (req, res) => {
     } catch (err) {
       return sendJson(res, 200, { ok: false, error: err.message || String(err), models: [] });
     }
+  }
+
+  if (req.method === 'GET' && pathname === '/vendor/workshop/plotly.js') {
+    return serveFile(res, path.join(ROOT_DIR, 'node_modules', 'plotly.js-dist-min'), 'plotly.min.js');
+  }
+  if (req.method === 'GET' && pathname === '/vendor/workshop/cytoscape.mjs') {
+    return serveFile(res, path.join(ROOT_DIR, 'node_modules', 'cytoscape', 'dist'), 'cytoscape.esm.min.mjs');
   }
 
   if (req.method === 'GET') {

@@ -21,6 +21,7 @@
         </div>
         <nav class="workspace-nav" aria-label="Cockpit views">
           <button type="button" class="view-btn active" data-view="table" aria-pressed="true" aria-controls="table-panel"><span class="nav-icon table-nav-icon" aria-hidden="true">🃏</span><span>Table</span></button>
+          <button type="button" class="view-btn" data-view="workshop" aria-pressed="false" aria-controls="workshop-panel"><span class="nav-icon table-nav-icon" aria-hidden="true">✦</span><span>Workshop</span></button>
           <button type="button" class="view-btn" data-view="memory-dreams" aria-pressed="false" aria-controls="memory-dreams-panel" aria-label="Memory">
             <span class="nav-icon sticker-glyph" data-sticker="memory" aria-hidden="true"></span><span>Memory</span>
             <span class="nav-badge-group">
@@ -46,6 +47,20 @@
           </nav>
         </header>
       <section id="memory-panel" class="settings memory-page" aria-labelledby="memory-dreams-title" hidden>
+        <div id="memory-scope-bar" class="card memory-scope-bar" hidden>
+          <div class="memory-scope-head">
+            <div>
+              <strong id="memory-scope-title">Deck Memory</strong>
+              <p id="memory-scope-note" class="subtext"></p>
+            </div>
+            <div class="memory-scope-controls">
+              <label>Branch <select id="memory-scope-branch"></select></label>
+              <button id="memory-scope-branch-add" class="btn sm quiet" type="button">+ Branch</button>
+              <label>Revision <select id="memory-scope-revision"></select></label>
+              <button id="memory-scope-train" class="btn sm primary" type="button">🧠 Train Steve on Brew</button>
+            </div>
+          </div>
+        </div>
         <div class="memory-hero-stats" role="group" aria-label="Memory counts">
           <span id="facts-count" class="memory-stat-pill memory-stat-pill--cyan">0 saved</span>
           <a id="proposal-count" class="memory-stat-pill" href="#memory-proposals">0 pending</a>
@@ -295,135 +310,204 @@
           </div>
         </div>
 
-        <div id="table-screen-setup" class="table-screen table-setup-screen" hidden>
-          <form id="table-start" class="card table-start" aria-label="Start a game">
-            <div class="table-setup-head">
-              <div>
-                <h3>Game Setup &amp; Decks</h3>
-                <span id="table-deck-count" class="subtext"></span>
-              </div>
+        <div id="table-screen-setup" class="table-screen table-setup-screen commander-setup" hidden>
+          <form id="commander-setup-form" class="card commander-form" aria-labelledby="commander-setup-title">
+            <header class="commander-setup-head">
+              <div><h3 id="commander-setup-title">Commander Setup</h3><p>Two seats · 40 life</p></div>
               <div class="table-preflight" aria-live="polite">
-                <span id="table-preflight-xmage" class="table-preflight-pill">XMage …</span>
-                <span id="table-preflight-brain" class="table-preflight-pill">Brain …</span>
-                <button id="table-preflight-refresh" class="btn sm quiet" type="button" title="Re-check server status">↻</button>
+                <span id="commander-xmage" class="table-preflight-pill">XMage · checking</span>
+                <span id="commander-model-status" class="table-preflight-pill">Unsloth · checking</span>
+                <button id="commander-refresh" class="btn sm quiet" type="button">Refresh</button>
               </div>
-            </div>
-            <nav class="setup-tabs" role="tablist" aria-label="Setup">
-              <button class="setup-tab is-steve active" type="button" role="tab" data-setup-tab="steve" aria-selected="true">
-                <span class="setup-tab-kicker">🃏 Steve's deck</span><span id="table-setup-tab-steve" class="setup-tab-name">…</span>
-              </button>
-              <button class="setup-tab is-opp" type="button" role="tab" data-setup-tab="opp" aria-selected="false">
-                <span class="setup-tab-kicker">😈 The Mage's deck</span><span id="table-setup-tab-opp" class="setup-tab-name">…</span>
-              </button>
-              <button class="setup-tab is-match" type="button" role="tab" data-setup-tab="match" aria-selected="false">
-                <span class="setup-tab-kicker">⚔️ Match</span><span class="setup-tab-name">Rules &amp; run</span>
-              </button>
-            </nav>
-            <section class="setup-pane" data-setup-pane="steve" role="tabpanel" aria-label="Steve's deck">
-              <div class="deck-browser">
-                <aside class="deck-browser-side">
-                  <p class="deck-browser-kicker">Pick Steve’s deck</p>
-                  <input id="table-deck-steve-search" type="search" placeholder="Search decks…" aria-label="Search Steve's deck">
-                  <select id="table-deck-steve-cat" aria-label="Steve's deck: folder"></select>
-                  <select id="table-deck-steve-color" aria-label="Steve's deck: color" hidden>
-                    <option value="">All colors</option>
-                    <option value="W">W</option>
-                    <option value="U">U</option>
-                    <option value="B">B</option>
-                    <option value="R">R</option>
-                    <option value="G">G</option>
-                    <option value="multi">Multi</option>
-                    <option value="C">C</option>
-                  </select>
-                  <div id="table-deck-steve-pips" class="deck-color-pips" role="group" aria-label="Steve's deck: color"></div>
-                  <div class="deck-browser-btns">
-                    <button id="table-deck-steve-rand" class="btn sm quiet" type="button">🎲 Random</button>
-                    <button id="table-deck-steve-fav" class="btn sm quiet deck-fav-btn" type="button" title="Favorite/unfavorite this deck">☆ Fav</button>
+            </header>
+            <div class="commander-matchup">
+              <section class="commander-seat" aria-labelledby="commander-steve-title">
+                <div id="commander-steve-art" class="commander-seat-art" title="Click to browse decks for Steve · Hover for commander text"></div>
+                <div class="commander-seat-controls">
+                  <div class="commander-seat-head">
+                    <h4 id="commander-steve-title">Steve’s seat</h4>
+                    <div class="commander-seat-btns">
+                      <button id="commander-steve-fav" class="btn sm quiet deck-fav-btn" type="button" title="Star/unstar this Commander deck">☆ Fav</button>
+                      <button id="commander-steve-rand" class="btn sm quiet" type="button" title="Pick a random deck">🎲</button>
+                    </div>
                   </div>
-                  <div id="table-deck-steve-tray" class="deck-quick-tray"></div>
-                  <select id="table-deck-steve" hidden></select>
-                </aside>
-                <div id="table-deck-steve-grid" class="deck-grid" role="listbox" aria-label="Steve's deck"></div>
-                <aside id="table-deck-preview-steve" class="table-deck-preview deck-browser-preview"></aside>
-              </div>
-            </section>
-            <section class="setup-pane" data-setup-pane="opp" role="tabpanel" aria-label="The Mage's deck" hidden>
-              <div class="deck-browser">
-                <aside class="deck-browser-side">
-                  <p class="deck-browser-kicker">Pick what the Mage plays</p>
-                  <input id="table-deck-opp-search" type="search" placeholder="Search decks…" aria-label="Search The Mage's deck">
-                  <select id="table-deck-opp-cat" aria-label="The Mage's deck: folder"></select>
-                  <select id="table-deck-opp-color" aria-label="The Mage's deck: color" hidden>
-                    <option value="">All colors</option>
-                    <option value="W">W</option>
-                    <option value="U">U</option>
-                    <option value="B">B</option>
-                    <option value="R">R</option>
-                    <option value="G">G</option>
-                    <option value="multi">Multi</option>
-                    <option value="C">C</option>
-                  </select>
-                  <div id="table-deck-opp-pips" class="deck-color-pips" role="group" aria-label="The Mage's deck: color"></div>
-                  <div class="deck-browser-btns">
-                    <button id="table-deck-opp-rand" class="btn sm quiet" type="button">🎲 Random</button>
-                    <button id="table-deck-opp-fav" class="btn sm quiet deck-fav-btn" type="button" title="Favorite/unfavorite this deck">☆ Fav</button>
+                  <label hidden>Steve’s deck <select id="commander-steve" required></select></label>
+                  <div id="commander-steve-tray" class="deck-quick-tray"></div>
+                  <div class="commander-seat-footer">
+                    <button id="commander-steve-browse" class="btn sm quiet" type="button">🃏 Browse decks</button>
+                    <button id="commander-steve-workshop" class="btn sm quiet" type="button">Open in Workshop</button>
                   </div>
-                  <div id="table-deck-opp-tray" class="deck-quick-tray"></div>
-                  <select id="table-deck-opp" hidden></select>
-                </aside>
-                <div id="table-deck-opp-grid" class="deck-grid" role="listbox" aria-label="The Mage's deck"></div>
-                <aside id="table-deck-preview-opp" class="table-deck-preview deck-browser-preview"></aside>
-              </div>
-            </section>
-            <section class="setup-pane setup-match" data-setup-pane="match" role="tabpanel" aria-label="Match" hidden>
-              <div class="versus">
-                <button id="table-vs-steve" class="vs-card is-steve" type="button" data-setup-tab="steve" title="Change Steve's deck"></button>
-                <div class="vs-mark" aria-hidden="true"><span>VS</span></div>
-                <button id="table-vs-opp" class="vs-card is-opp" type="button" data-setup-tab="opp" title="Change the Mage's deck"></button>
-              </div>
-            <div class="table-presets" role="group" aria-label="Quick presets">
-              <button class="btn sm active" type="button" data-preset="coaching">🎓 Coaching</button>
-              <button class="btn sm" type="button" data-preset="autonomous">🤖 Autonomous</button>
-              <button class="btn sm" type="button" data-preset="benchmark">🧪 Benchmark</button>
+                </div>
+              </section>
+              <span class="commander-versus" aria-hidden="true">VS</span>
+              <section class="commander-seat" aria-labelledby="commander-opp-title">
+                <div id="commander-opponent-art" class="commander-seat-art" title="Click to browse decks for XMage · Hover for commander text"></div>
+                <div class="commander-seat-controls">
+                  <div class="commander-seat-head">
+                    <h4 id="commander-opp-title">XMage’s seat</h4>
+                    <div class="commander-seat-btns">
+                      <button id="commander-opponent-fav" class="btn sm quiet deck-fav-btn" type="button" title="Star/unstar this Commander deck">☆ Fav</button>
+                      <button id="commander-opponent-rand" class="btn sm quiet" type="button" title="Pick a random deck">🎲</button>
+                    </div>
+                  </div>
+                  <label hidden>Opponent deck <select id="commander-opponent" required></select></label>
+                  <div id="commander-opponent-tray" class="deck-quick-tray"></div>
+                  <div class="commander-seat-footer">
+                    <button id="commander-opponent-browse" class="btn sm quiet" type="button">🃏 Browse decks</button>
+                    <button id="commander-opponent-workshop" class="btn sm quiet" type="button">Open in Workshop</button>
+                  </div>
+                </div>
+              </section>
             </div>
-            <div class="table-start-row">
-              <label>Format
-                <select id="table-start-format">
-                  <option value="Constructed - Freeform" selected>Freeform (any decks)</option>
-                  <option value="Constructed - Standard">Standard</option>
-                  <option value="Constructed - Modern">Modern</option>
-                  <option value="Constructed - Legacy">Legacy</option>
-                </select>
-              </label>
-              <label>Run
-                <select id="table-start-run">
-                  <option value="coaching">Coaching (you at the table)</option>
-                  <option value="autonomous">Autonomous</option>
-                  <option value="benchmark">Benchmark</option>
-                </select>
-              </label>
-              <label>Temperature <input id="table-start-temp" type="number" min="0" max="2" step="0.05" value="0.2"></label>
-              <label class="table-toggle" title="Adds the official rules for the keywords in view to each decision. Games with it are counted apart."><input id="table-start-rules" type="checkbox"> 📜 Rules on the table</label>
-              <label class="table-toggle"><input id="table-start-paused" type="checkbox"> Start paused</label>
-              <label class="table-toggle"><input id="table-start-review" type="checkbox" checked> Review each move</label>
-              <label class="table-toggle"><input id="table-start-file" type="checkbox" checked> File into memory after</label>
-            </div>
+            <section id="commander-gallery" class="commander-gallery" aria-label="Visual Commander deck browser" hidden>
+              <header class="commander-gallery-head">
+                <div class="commander-gallery-target" role="group" aria-label="Assign deck to seat">
+                  <span>Picking for:</span>
+                  <button id="commander-gallery-seat-steve" class="btn sm quiet active" type="button">Steve’s seat</button>
+                  <button id="commander-gallery-seat-opponent" class="btn sm quiet" type="button">XMage’s seat</button>
+                </div>
+                <div class="commander-gallery-filters">
+                  <input id="commander-gallery-search" type="search" placeholder="Search decks or commanders…" aria-label="Search Commander decks">
+                  <select id="commander-gallery-source" aria-label="Filter deck source">
+                    <option value="">All sources</option>
+                    <option value="stock">Stock precons</option>
+                    <option value="workshop">Workshop decks</option>
+                  </select>
+                  <button id="commander-gallery-close" class="btn sm quiet" type="button">Hide</button>
+                </div>
+              </header>
+              <div id="commander-gallery-pips" class="deck-color-pips" role="group" aria-label="Filter by color identity"></div>
+              <div id="commander-gallery-grid" class="commander-gallery-grid"></div>
             </section>
-            <footer class="setup-dealbar">
-              <p id="table-dealbar-summary" class="setup-dealbar-summary"></p>
-              <button id="table-deck-swap" class="btn sm quiet" type="button" title="Swap Steve and Mage decks">⇄ Swap</button>
-              <button id="table-start-go" class="btn primary setup-deal" type="submit">🃏 Deal</button>
+            <fieldset class="commander-settings">
+              <legend>Match settings</legend>
+              <label>Pilot <select id="commander-provider"><option value="local">Local · Unsloth</option><option value="openai">OpenAI</option></select></label>
+              <label>Deal One mode <select id="commander-mode"><option value="coaching">Coaching</option><option value="autonomous">Autonomous</option><option value="benchmark">Benchmark</option></select></label>
+              <label>Local temperature <input id="commander-temperature" type="number" value="0.2" min="0" max="2" step="0.05" required></label>
+              <label>Batch games <input id="commander-count" type="number" value="10" min="1" max="100" step="1" required></label>
+              <label class="table-toggle"><input id="commander-rules" type="checkbox"> Rules on the Table</label>
+              <label class="table-toggle"><input id="commander-shared" type="checkbox" checked> Shared Magic knowledge</label>
+              <label class="table-toggle" id="commander-review-wrap"><input id="commander-review" type="checkbox" checked> Review each move</label>
+              <label>Deck memory <select id="commander-memory"><option value="empty">Empty (baseline)</option><option value="pinned">Pinned deck memory</option></select></label>
+              <label id="commander-memory-branch-wrap" hidden>Branch <select id="commander-memory-branch"><option value="main">main</option></select></label>
+              <label id="commander-memory-rev-wrap" hidden>Revision <select id="commander-memory-revision"><option value="">Latest</option></select></label>
+            </fieldset>
+            <footer class="commander-actions">
+              <span>Deck memory <strong>Empty</strong></span>
+              <span>Batch mode <strong>Benchmark</strong></span>
+              <div>
+                <button class="btn" id="commander-deal" type="submit" disabled>Deal One</button>
+                <button class="btn primary" id="commander-batch" type="button" disabled>Run Batch</button>
+              </div>
             </footer>
-            <p id="table-start-msg" class="table-msg" role="status"></p>
+            <p id="commander-message" class="table-msg" role="status"></p>
           </form>
-
-          <section class="card table-scorecard" aria-labelledby="table-scorecard-title">
-            <div class="table-setup-head">
-              <h3 id="table-scorecard-title">Matchup &amp; Performance Scorecard</h3>
-              <span id="table-scorecard-overall" class="subtext"></span>
-            </div>
-            <div id="table-scorecard-body" class="table-scorecard-body"></div>
+          <section class="card commander-runs" aria-labelledby="commander-runs-title">
+            <header class="commander-setup-head">
+              <h3 id="commander-runs-title">Batch runs</h3>
+              <div class="commander-run-actions">
+                <button id="commander-watch" class="btn sm quiet" type="button" hidden>View live table</button>
+                <button id="commander-stop" class="btn sm" type="button" hidden>Stop After This Game</button>
+              </div>
+            </header>
+            <p id="commander-progress-text" role="status"></p>
+            <progress id="commander-progress" value="0" max="1" hidden></progress>
+            <ul id="commander-run-list"></ul>
           </section>
+        </div>
+      </section>
+
+      <section id="workshop-panel" class="settings workshop-page" aria-label="Workshop" hidden>
+        <div id="workshop-library" class="workshop-library">
+          <header class="workshop-hero workshop-library-hero"><h1>Workshop</h1></header>
+          <div class='commander-gallery-filters'><input id='workshop-deck-search' type='search' placeholder='Search decks or commanders…' aria-label='Search Workshop decks'></div>
+          <div id='workshop-deck-pips' class='deck-color-pips' role='group' aria-label='Filter Workshop decks by color identity'></div>
+          <div id="workshop-deck-tiles" class="workshop-deck-tiles" aria-label="Workshop decks"></div>
+          <form id="workshop-new" class="workshop-inline">
+            <input id="workshop-new-name" aria-label="New deck name" placeholder="Name your deck" maxlength="80" required>
+            <button class="btn sm" type="submit">New deck</button>
+          </form>
+        <div class="workshop-bar">
+          <button type="button" id="workshop-reload" class="btn sm quiet">Refresh</button>
+          <button type="button" id="workshop-setup" class="btn sm quiet" hidden>Build cards &amp; rules</button>
+        </div>
+        <details id="workshop-import" class="workshop-card">
+          <summary>Import from Table</summary>
+          <form id="workshop-import-form" class="workshop-inline">
+            <label>Precon <select id="workshop-import-deck" required><option value="">Choose a Commander deck</option></select></label>
+            <label id="workshop-import-leader-label" hidden>Commander <select id="workshop-import-leader" disabled></select></label>
+            <button type="submit" id="workshop-import-submit" class="btn sm" disabled>Import draft</button>
+          </form>
+        </details>
+        </div>
+        <p id="workshop-status" class="table-status" role="status"></p>
+        <div id="workshop-editor" hidden>
+          <header class="workshop-hero" id="workshop-hero">
+            <div class="workshop-hero-copy">
+              <button type="button" id="workshop-back" class="btn sm quiet">← Decks</button>
+              <h1 id="workshop-title"><span id="workshop-heading">Workshop</span></h1>
+              <p id="workshop-commander"></p>
+              <p id="workshop-source" class="table-status" hidden></p>
+            </div>
+            <div class="workshop-hero-actions">
+              <button type="button" id="workshop-editor-setup" class="btn sm quiet" hidden>Build cards &amp; rules</button>
+              <label class="workshop-version-pick"><select id="workshop-versions" aria-label="Deck revision"></select></label>
+              <button type="button" class="btn sm quiet" id="workshop-restore" hidden>Use as draft</button>
+            </div>
+          </header>
+          <nav class="subview-tabs workshop-subview-tabs" aria-label="Workshop sections">
+            <button type="button" class="subview-btn active" data-workshop-subview="deck" aria-pressed="true">Deck &amp; Brew</button>
+            <button type="button" class="subview-btn" data-workshop-subview="memory" aria-pressed="false">🧠 Deck Memory</button>
+          </nav>
+          <div id="workshop-deck-subview">
+          <section id="workshop-deck-board" class="workshop-card workshop-deck-board" aria-labelledby="workshop-draft-title">
+            <div class="workshop-line">
+              <h2 id="workshop-draft-title">Decklist</h2>
+              <div class="workshop-inline">
+                <label>Sort <select id="workshop-sort"><option value="mana">Mana value</option><option value="name">Name</option></select></label>
+                <button type="button" class="btn sm quiet" id="workshop-undo">Undo</button>
+                <button type="button" class="btn sm" id="workshop-save">Save version</button>
+              </div>
+            </div>
+            <div id="workshop-drop-tools" class="workshop-drop-tools">
+              <span id="workshop-cut-zone" class="workshop-drop-zone">Drop here to remove</span>
+              <span id="workshop-command-zone" class="workshop-drop-zone">Drop here to set commander</span>
+            </div>
+            <div id="workshop-list" class="workshop-list" aria-label="Deck cards"></div>
+            <details id="workshop-checks" class="workshop-checks">
+              <summary id="workshop-check-title">Commander checks</summary>
+              <ul id="workshop-issues"></ul>
+              <form class="workshop-inline" id="workshop-rename">
+                <input id="workshop-name" aria-label="Deck name" maxlength="80" required>
+                <button class="btn sm quiet" type="submit">Rename</button>
+              </form>
+            </details>
+          </section>
+          <dialog id="workshop-card-detail" class="workshop-card-detail" aria-labelledby="workshop-card-title">
+            <form method="dialog" class="workshop-line">
+              <h2 id="workshop-card-title"></h2><button class="btn sm quiet" value="close">Close</button>
+            </form>
+            <img id="workshop-card-art" alt="" hidden>
+            <p id="workshop-card-type"></p>
+            <p id="workshop-card-rules"></p>
+          </dialog>
+          <details class="workshop-insights workshop-card">
+            <summary>Deck breakdown</summary>
+            <div id="workshop-analytics"></div>
+          </details>
+          <details class="workshop-card workshop-history">
+            <summary>Play &amp; history</summary>
+              <div id="workshop-playbook" class="workshop-playbook"></div>
+              <div class="workshop-inline">
+                <label>Mage's deck <select id="workshop-opponent"></select></label>
+                <label>Run <select id="workshop-run"><option value="coaching">Coaching</option><option value="autonomous">Autonomous</option><option value="benchmark">Benchmark · empty deck memory</option></select></label>
+                <label><input type="checkbox" id="workshop-rules"> Rules on the table</label>
+                <button type="button" class="btn sm" id="workshop-deal">Deal version</button>
+              </div>
+              <div id="workshop-games"></div>
+            </details>
+          </div>
+          <div id="workshop-memory-subview" hidden></div>
         </div>
       </section>
 
@@ -642,24 +726,6 @@
             <button id="steve-sidebar-toggle" class="btn quiet steve-sidebar-toggle" type="button" aria-controls="steve-sidebar-body" aria-expanded="false">Steve</button>
             <div id="steve-sidebar-body" class="steve-sidebar-body">
               <h2 id="steve-sidebar-title">Steve <span id="steve-mood" class="pill">Connecting…</span></h2>
-              <div id="steve-affect" class="steve-affect" role="group" aria-label="Ambient mood" hidden>
-                <button id="mood-prism" class="mood-prism" type="button" aria-label="Open Steve's Game Mind" aria-haspopup="dialog"></button>
-                <div id="steve-posture" class="steve-stat" hidden>
-                  <span class="affect-help"><button id="steve-posture-label" class="affect-help-button" type="button" data-affect-help="posture">⚔️ Posture</button></span>
-                  <meter id="steve-posture-meter" aria-labelledby="steve-posture-label" min="0" max="1" value="0"></meter>
-                  <span id="steve-posture-value" class="steve-stat-value" aria-hidden="true"></span>
-                </div>
-                <div id="steve-momentum" class="steve-stat" hidden>
-                  <span class="affect-help"><button id="steve-momentum-label" class="affect-help-button" type="button" data-affect-help="momentum">🌊 Momentum</button></span>
-                  <meter id="steve-momentum-meter" aria-labelledby="steve-momentum-label" min="0" max="1" value="0"></meter>
-                  <span id="steve-momentum-value" class="steve-stat-value" aria-hidden="true"></span>
-                </div>
-                <div id="steve-confidence" class="steve-stat" hidden>
-                  <span class="affect-help"><button id="steve-confidence-label" class="affect-help-button" type="button" data-affect-help="confidence">⭐ Confidence</button></span>
-                  <meter id="steve-confidence-meter" aria-labelledby="steve-confidence-label" min="0" max="1" value="0"></meter>
-                  <span id="steve-confidence-value" class="steve-stat-value" aria-hidden="true"></span>
-                </div>
-              </div>
               <section id="steve-reaction" aria-labelledby="steve-reaction-title" hidden>
                 <div class="steve-reaction-heading">
                   <h3 id="steve-reaction-title" class="field-label">Last reaction</h3>
@@ -672,11 +738,6 @@
               <button id="open-recent-turns" class="turn-link" type="button" aria-controls="turn-drawer">Recent turns <span aria-hidden="true">›</span></button>
             </div>
           </aside>
-        <nav class="dock-channels" aria-label="Talk to Steve">
-          <button type="button" class="dock-channel active" data-channel="chat" aria-pressed="true">💬 Chat<span class="dock-dot" hidden></span></button>
-          <button type="button" class="dock-channel" data-channel="table" aria-pressed="false">🃏 Table talk<span class="dock-dot" hidden></span></button>
-          <button type="button" class="dock-channel" data-channel="talk" aria-pressed="false" hidden>🔎 Talk it through<span class="dock-dot" hidden></span></button>
-        </nav>
         <div id="conversation" class="dock-pane dock-pane--chat" data-channel-pane="chat">
           <section class="chat-panel" aria-labelledby="chat-title">
             <div class="chat-top">
@@ -786,6 +847,16 @@
             </footer>
           </aside>
         </div>
+        <section class="dock-pane workshop-conversation" data-channel-pane="workshop" hidden aria-label="Workshop conversation">
+          <p id="workshop-chat-deck" class="table-status">Open a deck to brew with Steve.</p>
+          <ol id="workshop-chat-log" class="workshop-chat-log" aria-live="polite"></ol>
+          <form id="workshop-chat-form" class="workshop-inline">
+            <input id="workshop-chat-input" aria-label="Message Steve about this deck" placeholder="Ask Steve about this deck" maxlength="3000" required disabled>
+            <button type="submit" class="btn sm" id="workshop-chat-send" disabled>Send</button>
+          </form>
+          <div class='row' style='justify-content:space-between;align-items:center;gap:8px'><button type='button' id='workshop-chat-train' class='btn sm quiet' disabled>🧠 Extract to Deck Memory</button></div>
+          <p id="workshop-chat-status" class="table-status" role="status"></p>
+        </section>
         <div class="dock-pane dock-pane--table" data-channel-pane="table" hidden>
           <section class="card table-chat" aria-labelledby="table-chat-title">
             <h3 id="table-chat-title">Talk to Steve</h3>

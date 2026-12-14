@@ -1,0 +1,149 @@
+import { createHash, randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { workshopDeckFile } from './workshop.mjs';
+import { loadRules } from './rules.mjs';
+import { getDeckMemoryRevision } from '../deck-memory.mjs';
+
+const modes = new Set(['coaching', 'autonomous', 'benchmark']);
+const memoryModes = new Set(['empty', 'pinned']);
+
+export function createCommanderRuns({ magic, workshop, directory, pinPilot, snapshotKnowledge, prepare = workshopDeckFile }) {
+  let active = null;
+  let opening = false;
+  const runDir = () => path.join(directory(), 'commander-runs');
+  const busy = () => opening || Boolean(active) || Boolean(magic.current()?.busy);
+
+  function write(run) {
+    const dir = runDir();
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, run.id + '.json');
+    fs.writeFileSync(file + '.tmp', JSON.stringify(run, null, 2) + '\n');
+    fs.renameSync(file + '.tmp', file);
+  }
+
+  function list() {
+    const dir = runDir();
+    if (!fs.existsSync(dir)) return [];
+    return fs.readdirSync(dir).filter(name => name.endsWith('.json')).flatMap(name => {
+      try {
+        const run = JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8'));
+        if (run.id === active?.id) return [active];
+        return [run.status === 'running' || run.status === 'stopping' ? { ...run, status: 'interrupted' } : run];
+      } catch { return []; }
+    }).sort((a, b) => b.started_at.localeCompare(a.started_at)).slice(0, 12);
+  }
+
+  async function pin(input, batch) {
+    const count = batch ? Number(input.count) : 1;
+    const temperature = Number(input.temperature ?? 0.2);
+    const run = batch ? 'benchmark' : (input.run ?? 'coaching');
+    if (!modes.has(run)) throw new Error('Choose a valid game mode.');
+    if (!Number.isInteger(count) || count < 1 || count > 100) throw new Error('Choose a game count from 1 to 100.');
+    if (!Number.isFinite(temperature) || temperature < 0 || temperature > 2) throw new Error('Temperature must be between 0 and 2.');
+    const choices = workshop.commanderChoices();
+    const steve = workshop.resolveCommander(input.steve, choices);
+    const opponent = input.opponent === 'mirror' ? steve : workshop.resolveCommander(input.opponent, choices);
+    const pilot = await pinPilot(input.provider);
+    const rules = input.rules === true;
+    const rulesData = rules ? loadRules() : null;
+    if (rules && !rulesData) throw new Error('Build the rules index in Workshop or turn off Rules on the Table.');
+    const shared = input.shared !== false;
+    const library = shared ? snapshotKnowledge() : [];
+    const memoryMode = memoryModes.has(input.memory) ? input.memory : 'empty';
+    const memoryBranch = String(input.memory_branch || 'main');
+    const pinnedSnap = memoryMode === 'pinned' && steve.deckId
+      ? getDeckMemoryRevision({ deckId: steve.deckId, branch: memoryBranch, revision: input.memory_revision ?? null })
+      : null;
+    const pinnedRevision = memoryMode === 'empty' ? 0 : (pinnedSnap?.revision ?? 0);
+    const freezeFile = deck => {
+      const file = prepare(deck, path.join(directory(), 'workshop-lists'));
+      return { file, sha256: createHash('sha256').update(fs.readFileSync(file)).digest('hex') };
+    };
+    const files = { deck: freezeFile(steve), opponent: freezeFile(opponent) };
+    const seat = (deck, file, ref) => ({
+      ref, id: deck.id, name: deck.name, commander: deck.draft.commander, version: deck.version, sha256: file.sha256,
+    });
+    const setup = { steve: input.steve, opponent: input.opponent, provider: pilot.provider, count, run, temperature, rules, shared,
+      memory: memoryMode, memory_branch: memoryBranch, memory_revision: pinnedRevision };
+    return {
+      setup,
+      settings: {
+        seats: { steve: seat(steve, files.deck, setup.steve), opponent: seat(opponent, files.opponent, setup.opponent) },
+        format: 'Commander Two Player Duel', starting_life: 40, opponent_pilot: 'XMage',
+        model: pilot.model, provider: pilot.provider, temperature: pilot.provider === 'local' ? temperature : null,
+        thinking: pilot.thinking, max_tokens: pilot.maxTokens,
+        deck_memory: { mode: memoryMode, deck_id: steve.deckId ?? null, branch: memoryBranch, revision: pinnedRevision },
+        knowledge_revisions: library.map(({ id, revision }) => ({ id, revision })),
+        rules: rules ? { effective: rulesData.effective } : null,
+      },
+      input: { mode: 'knowledge', run_mode: run, launch: true, file: false, rules, temperature,
+        paused: input.paused === true, review: input.review !== false },
+      table: { deck: steve, opponent, files, pilot, rulesData, library, emptyMemory: memoryMode === 'empty', memoryBranch, pinnedRevision },
+    };
+  }
+
+  async function deal(input) {
+    if (busy()) throw new Error('The Table is busy.');
+    opening = true;
+    try {
+      const match = await pin(input, false);
+      return await magic.start({ ...match.input, file: match.input.run_mode !== 'benchmark' }, match.table);
+    } finally { opening = false; }
+  }
+
+  async function playBatch(run, match) {
+    try {
+      for (let i = 0; i < run.setup.count && run.status === 'running'; i++) {
+        await magic.start(match.input, { ...match.table, batchId: run.id });
+        const game = magic.current();
+        run.current = game.id;
+        write(run);
+        await game.done;
+        const end = game.result?.end_reason;
+        const completed = game.status === 'finished' && Boolean(game.result?.winner) && Boolean(game.result?.events) &&
+          !['stopped', 'decision_cap', 'bridge_errors'].includes(end);
+        const usage = totals => (totals?.prompt_tokens ?? 0) + (totals?.completion_tokens ?? 0);
+        run.games.push({ id: game.id, status: completed ? 'completed' : 'interrupted',
+          winner: completed ? game.result.winner : null, end: end ?? null, error: game.error,
+          decisions: game.totals?.decisions ?? null, decision_tokens: usage(game.totals), planning_tokens: usage(game.totals?.planning) });
+        run.current = null;
+        write(run);
+        // A launch failure usually affects every remaining game. Keep the trace and let the operator retry.
+        if (game.status === 'failed') { run.status = 'interrupted'; break; }
+        if (i + 1 < run.setup.count && run.status === 'running') await delay(1100);
+      }
+      if (['running', 'stopping'].includes(run.status)) run.status = run.status === 'stopping' ? 'stopped' : 'finished';
+    } catch (err) {
+      run.status = 'interrupted';
+      run.error = err.message;
+    } finally {
+      run.finished_at = new Date().toISOString();
+      try { write(run); } finally { active = null; }
+    }
+  }
+
+  async function start(input) {
+    if (busy()) throw new Error('The Table is busy.');
+    opening = true;
+    try {
+      const match = await pin(input, true);
+      const run = { id: randomUUID(), status: 'running', started_at: new Date().toISOString(), current: null,
+        setup: match.setup, settings: match.settings, games: [] };
+      write(run);
+      active = run;
+      void playBatch(run, match).catch(console.error);
+      return run;
+    } finally { opening = false; }
+  }
+
+  function stop() {
+    if (!active) throw new Error('There is no active batch.');
+    active.status = 'stopping';
+    write(active);
+    return active;
+  }
+
+  return { deal, start, stop, list, busy, isActive: () => Boolean(active) || opening };
+}

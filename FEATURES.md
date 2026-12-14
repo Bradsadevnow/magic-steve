@@ -71,6 +71,14 @@ See [appraisal](server/appraisal.mjs), [the game mind](server/affect.mjs) and [r
 - **📚 His lessons.** Every lesson with where it came from (your teaching, his own read, the game record), whether the record backs his reads, and how it went when he followed it.
 - **Talk to Steve.** Chat during coaching and autonomous games, through his whole chat turn. It never moves a card or changes his plans; in coaching games he hears your last words at his next decisions. Filed games keep what you taught him as instructions, apart from what he experienced or concluded ([MAGIC.md](docs/MAGIC.md#the-table-run-modes-and-coaching)).
 
+## Workshop
+
+- Open a deck tile for the full-screen, commander-art editor. The decklist is an art grid grouped by mana value. Search in Brew and drag results into the draft. The deck breakdown charts land count, printed mana value, types, and color requirements before a game is played. Explore a sunburst or treemap of deck structure, a layered mana curve, radial color costs, and role networks or overlap chords. Select a mark to open its cards. Steve sees the same counts in Brew.
+
+- Open **Workshop** to start a Commander draft, reopen a deck, or use **Import from Table** to brew from a local precon. Pick a commander and add cards through Brew. Steve sees the draft in **Brew** and can search cards, look up rules and make requested edits. **Undo edit** rolls back the last draft change.
+- **Save version** checks the list and preserves it with a playbook updated from the previous playbook and any new brewing turns. Keep chatting after Save, restore an earlier list as your draft, or **Deal version** against a saved Workshop deck or a mirror.
+- **Play & history** keeps each result and Steve’s postgame note under the deck and exact version that played it. If the reference files are missing, **Build cards & rules** prepares them from the Workshop.
+
 ## Body, stage and voice (removed in this fork)
 
 Magic Steve has no avatar, 3D stage, gestures, voice or stage music. Those features live in main Steve (the `main` branch). Here Steve plays Magic; see [the Magic table](docs/MAGIC.md).

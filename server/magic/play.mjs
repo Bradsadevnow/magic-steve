@@ -208,7 +208,7 @@ function retryText(error) {
 export async function playGame({
   bridge, callModel, record, mode = 'planning', temperature = 0.2, maxTokens = 300,
   log = () => {}, clock = () => performance.now(), startRetries = 150, startRetryMs = 2000, planMaxTokens = 600,
-  control = null, recall = null, recallKnowledge = null, rules = null,
+  control = null, recall = null, recallKnowledge = null, rules = null, deckMemory = '', captureVisibleState = false,
 }) {
   // rules (D-023, optional): (p) -> { text, ids } | null, the official rules for the keywords in view. Off unless given.
   // recall (the Memory rung; the server's memory search): async (text) -> searchMemories' result, or null.
@@ -252,6 +252,14 @@ export async function playGame({
     for (const m of memories) recalledIds.set(m.id, (recalledIds.get(m.id) || 0) + 1);
     row.recall = {
       query: text, ms: Math.round(clock() - t0), candidates: found?.candidates ?? 0, strategy: found?.strategy ?? null,
+      ...(found?.branch != null ? { branch: found.branch } : {}),
+      ...(found?.revision !== undefined ? { pinned_revision: found.revision } : {}),
+      retrieved: memories.map((m) => ({
+        id: m.id,
+        key: m.key,
+        revision: m.memoryRevision ?? found?.revision ?? null,
+        card_relevant: m.cardRelevant ?? true,
+      })),
       shown: memories.map((m) => m.id), selected: found?.details || [], skipped: found?.skipped || [], displaced: found?.displaced || [],
     };
     totals.memory.recalls += 1;
@@ -394,6 +402,10 @@ export async function playGame({
       n: totals.decisions + 1, turn, context: p.context, action_type: p.action_type, message: p.message,
       response_type: p.response_type, required: p.required ?? null, can_cancel: p.can_cancel ?? null,
       pass_legal: passIsLegal(p), choices: p.choices || [], attempts: [], calls: [],
+      ...(captureVisibleState && { visible_state: {
+        board: p.board ?? null, stack: p.stack ?? null, combat: p.combat ?? null,
+        incoming_attackers: p.incoming_attackers ?? null, min: p.min ?? null, max: p.max ?? null,
+      } }),
       ...(p.items ? { items: p.items, total_min: p.total_min ?? null, total_max: p.total_max ?? null } : {}),
     };
     let next = null;

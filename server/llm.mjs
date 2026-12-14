@@ -246,9 +246,9 @@ export function extractJsonProposal(rawText) {
   };
 }
 
-export async function callUnslothChat({ messages, temperature, maxTokens, timeoutMs = 45000, enableThinking, onDelta, signal }) {
-  const cfg = getLlmConfig();
-  const model = await resolveActiveModel();
+export async function callUnslothChat({ messages, temperature, maxTokens, timeoutMs = 45000, enableThinking, onDelta, signal }, pinnedConfig = null) {
+  const cfg = pinnedConfig ?? getLlmConfig();
+  const model = cfg.model || await resolveActiveModel();
   const url = `${cfg.baseUrl}/chat/completions`;
 
   const res = await fetch(url, {

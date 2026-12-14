@@ -3,7 +3,7 @@
 // coaching, his proposals, chat at the table) and 🔎 Talk it through (one decision, shown only while one is open).
 // It folds to a slim strip; a channel that speaks while you aren't looking gets a glowing dot.
 
-const INPUTS = { chat: 'chat-input', table: 'table-chat-input', talk: 'table-talk-input' };
+const INPUTS = { chat: 'chat-input', workshop: 'workshop-chat-input', table: 'table-chat-input', talk: 'table-talk-input' };
 
 export class SteveDock {
   constructor(document, { storage = globalThis.localStorage, body = document.body } = {}) {
@@ -72,7 +72,6 @@ export class SteveDock {
   /** A game started or stopped running: Table talk comes forward for it, and Chat comes back after. */
   live(running) {
     if (running) this.setChannel('table');
-    else if (this.channel === 'table') this.setChannel('chat');
   }
 
   /** A talk-through opened or was put away. */

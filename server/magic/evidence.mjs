@@ -93,7 +93,7 @@ export function readDecision(game, n, { dir = gamesDir(), scores = readScores(sc
     game, n: row.n, turn: row.turn ?? null, message: row.message || '', decided_by: row.decided_by || '', move: describeMove(row), why,
     choices: (row.choices || []).map((c) => c.name).filter(Boolean),
     board: boardOf(row.prompt), deck: meta.deck || '', opponent_deck: meta.opponent_deck || '',
-    winner: result?.winner ?? null, ratings: scores.filter((s) => s.game === game && s.n === row.n),
+    winner: result?.winner ?? null, workshop: meta.workshop?.id ?? null, ratings: scores.filter((s) => s.game === game && s.n === row.n),
   };
 }
 
