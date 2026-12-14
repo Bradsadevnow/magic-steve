@@ -4163,3 +4163,6 @@ main#workspace[data-view="workshop"] { width: 100%; max-width: none; min-height:
 /* Deck Memory suggestions from Brew (2026-12-14): the cards a belief names. */
 .memory-card-names { margin: 4px 0 2px; color: #ffd6a8; font: 700 .78rem/1.35 var(--heading-font); text-shadow: 0 0 8px #ff9fd633; }
 .table-chip.lesson-untested { border-color: #d9b8ff80; color: #e5d3ff; }
+
+/* A guest star on the memory map: lives in another view, here for a link (2026-12-14). */
+.memory-popup-guest { margin: 4px 0 6px; color: #d9b8ff; font-size: .78rem; font-style: italic; }

@@ -59,7 +59,7 @@ import { getConversationPrompt, getLastPrompt, runGovernedTurn } from './turn.mj
 import { getConversationActivity, getCurrentActivity, changeActivity, listActivities } from './activities.mjs';
 import { getBehaviorDetail, getToolReceipt, latestCommittedBehaviorTurn, listBehaviorTurns, listToolReceipts, recordBehaviorEvent, recoverBehaviorTurns, saveBehaviorFeedback } from './behavior.mjs';
 import { applyDeckAction, setToolFrozen, toolsEnabled, toolState, undoToolReceipt } from './tools/runtime.mjs';
-import { keepEpisode, listMemoryLibrary, MEMORY_RECALL_WINDOW, prepareMemoryQuery, refreshMemoryIndex, searchMemories } from './memory-recall.mjs';
+import { keepEpisode, listGuestMemories, listMemoryLibrary, MEMORY_RECALL_WINDOW, prepareMemoryQuery, refreshMemoryIndex, searchMemories } from './memory-recall.mjs';
 import { addMemoryLink, isSuggestingLinks, linkAfterReview, linkPassStatus, listMemoryLinks, listMemoryMerges, listReplacedMemories, removeMemoryLink, reviewMemoryLink, reviewMemoryMerge, startLinkPass } from './memory-links.mjs';
 import { listRetiredMemories, reviveMemory } from './memory-sleep.mjs';
 import { applyKnowledgeOp, getDomainTree, getKnowledgeNode, listDomains, listKnowledge, recordApplication } from './knowledge.mjs';
@@ -1012,7 +1012,14 @@ const server = http.createServer(async (req, res) => {
       const pinnedRevision = revParam != null && revParam !== '' ? Number(revParam) : null;
       const memories = listMemoryLibrary({ includeRecallHistory: true, deckId, memoryBranch: branch, pinnedRevision });
       const scopedIds = new Set(memories.map(m => m.id));
-      const allLinks = listMemoryLinks().filter(l => scopedIds.has(l.from) && scopedIds.has(l.to));
+      // A link from this view to a memory that lives elsewhere (a deck's memory and a general one) brings that
+      // memory along as a guest, so the link has both ends on the map. A pinned revision stays as it was.
+      const touching = listMemoryLinks().filter(l => scopedIds.has(l.from) || scopedIds.has(l.to));
+      if (pinnedRevision == null) {
+        memories.push(...listGuestMemories(touching.flatMap(l => [l.from, l.to]).filter(id => !scopedIds.has(id))));
+      }
+      const shownIds = new Set(memories.map(m => m.id));
+      const allLinks = touching.filter(l => shownIds.has(l.from) && shownIds.has(l.to));
       const allMerges = deckId ? [] : listMemoryMerges();
       const allReplaced = deckId ? [] : listReplacedMemories();
       const allRetired = listRetiredMemories().filter(r => (r.deck_id || null) === deckId && (!deckId || (r.memory_branch || 'main') === branch));

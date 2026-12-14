@@ -754,8 +754,10 @@ async function reloadMemory() {
     if (memoryScope.deckId && Array.isArray(data.proposals)) renderProposals(data.proposals);
     recallWindow = data.recallWindow;
     memoryLinks = { links: data.links || [], merges: data.merges || [], replaced: data.replaced || [], dreams: data.dreams || [], retired: data.retired || [], findingLinks: Boolean(data.findingLinks), linkPass: data.linkPass || null };
-    const aboutSteve = library.filter(item => item.about === 'steve').length;
-    factsCount.textContent = `${library.length - aboutSteve} about you · ${aboutSteve} about Steve`;
+    // Guests are another view's memories, here only for a link; the counts are this view's own.
+    const own = library.filter(item => !item.guest);
+    const aboutSteve = own.filter(item => item.about === 'steve').length;
+    factsCount.textContent = `${own.length - aboutSteve} about you · ${aboutSteve} about Steve`;
     for (const [key, options] of [
       ['reaction', [...new Set(library.flatMap(item => memoryFeelings(item).feelings))].sort().map(id => [id, memoryLabel(id)])],
       ['activity', [...new Set(library.flatMap(item => item.activity_refs.map(ref => ref.activity_id)))].sort().map(id => [id, memoryActivityLabel(id)])],

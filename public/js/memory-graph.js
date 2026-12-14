@@ -536,9 +536,13 @@ export class MemoryGraph {
     this.ui.sky.hidden = !map;
     this.list.hidden = map;
     const approved = this.links.filter(link => link.status === 'approved').length;
-    const filtered = this.items.length !== this.all.length;
+    // Guests (memories from another view that a link reaches) aren't counted as this view's own.
+    const own = this.all.filter(memory => !memory.guest).length;
+    const shownOwn = this.items.filter(memory => !memory.guest).length;
+    const filtered = shownOwn !== own;
+    const guests = this.all.length - own;
     this.ui.status.textContent = this.all.length
-      ? `${filtered ? `${this.items.length} of ` : ''}${this.all.length} ${this.all.length === 1 ? 'memory' : 'memories'} · ${approved} ${approved === 1 ? 'link' : 'links'}`
+      ? `${filtered ? `${shownOwn} of ` : ''}${own} ${own === 1 ? 'memory' : 'memories'} · ${approved} ${approved === 1 ? 'link' : 'links'}${guests ? ` · ${guests} linked from elsewhere` : ''}`
       : 'No memories yet';
     this.ui['sky-hint'].textContent = !this.all.length ? 'Steve’s sky fills in as you approve memories.'
       : filtered && !this.items.length ? 'No memories match these filters.'
@@ -617,7 +621,7 @@ export class MemoryGraph {
   renderList() {
     this.list.innerHTML = '';
     for (const [side, heading] of [['user', 'About you'], ['steve', 'About Steve']]) {
-      const memories = this.items.filter(memory => (memory.about === 'steve' ? 'steve' : 'user') === side);
+      const memories = this.items.filter(memory => !memory.guest && (memory.about === 'steve' ? 'steve' : 'user') === side);
       if (!memories.length) continue;
       const label = this.element('p', `memory-list-heading memory-list-heading--${side}`, `${heading} · ${memories.length}`);
       this.list.append(label);
@@ -877,6 +881,10 @@ export class MemoryGraph {
       popup.append(chips);
     }
     popup.append(this.element('p', 'memory-popup-fact', memory.fact));
+    if (memory.guest) {
+      const home = memory.guestDeck?.startsWith('workshop:') ? 'a Workshop deck’s memory' : memory.guestDeck ? `the ${memoryLabel(memory.guestDeck.replace(/^deck-/u, ''))} deck’s memory` : 'Steve’s general memory';
+      popup.append(this.element('p', 'memory-popup-guest', `↗ Lives in ${home}; here because it’s linked to a memory here.`));
+    }
 
     const mine = linksOf(this.links, memory.id);
     const section = this.element('section', 'memory-links');
@@ -1581,13 +1589,14 @@ export class MemoryGraph {
       const [primary, secondary] = this.reactions.get(id) || [];
       const color = reactionColor(primary);
       const loner = !this.degree(id);
+      const guest = this.byId.get(id)?.guest;
       // A soft glow, about 30% richer than the calm pass (Brad, 2026-12-10), still small enough that neighbours don't add up to white.
       const glow = r * (hovered || isSelected ? 4 : loner ? 2 : 2.4) * pulse;
       const halo = ctx.createRadialGradient(x, y, 0, x, y, glow);
       halo.addColorStop(0, hovered || isSelected ? color : `${color}e6`);
       halo.addColorStop(0.35, hovered || isSelected ? `${color}4d` : `${color}33`);
       halo.addColorStop(1, `${color}00`);
-      ctx.globalAlpha = alpha * (loner && !hovered && !isSelected ? 0.6 : 1);
+      ctx.globalAlpha = alpha * (loner && !hovered && !isSelected ? 0.6 : 1) * (guest && !hovered && !isSelected ? 0.55 : 1);
       ctx.fillStyle = halo;
       ctx.beginPath();
       ctx.arc(x, y, glow, 0, Math.PI * 2);
@@ -1598,6 +1607,20 @@ export class MemoryGraph {
         const angle = (this.reduced ? 0 : t * 0.9) + hash(id) * Math.PI * 2;
         const orbit = r * 1.7 + 2;
         this.sparkle(x + Math.cos(angle) * orbit, y + Math.sin(angle) * orbit, Math.max(2.4, r * 0.42), reactionColor(secondary), alpha * 0.9);
+        ctx.globalAlpha = alpha;
+      }
+      if (guest) {
+        // A guest from another view wears a slow dashed ring, a visitor rather than one of this sky's own.
+        ctx.save();
+        ctx.strokeStyle = '#d9b8ff';
+        ctx.globalAlpha = alpha * 0.7;
+        ctx.lineWidth = 1.2;
+        ctx.setLineDash([3, 4]);
+        ctx.lineDashOffset = this.reduced ? 0 : -t * 6;
+        ctx.beginPath();
+        ctx.arc(x, y, r * 1.9, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
         ctx.globalAlpha = alpha;
       }
       if (isSelected) {
@@ -1655,7 +1678,7 @@ export class MemoryGraph {
       const memory = this.byId.get(id);
       if (!memory) continue;
       const { x, y } = screen.get(id);
-      const text = clip(memoryTitle(memory));
+      const text = clip(`${memory.guest ? '↗ ' : ''}${memoryTitle(memory)}`);
       const big = id === this.selected;
       ctx.font = `${big ? 15 : 12}px "Trebuchet MS", ui-rounded, system-ui, sans-serif`;
       ctx.textAlign = 'center';

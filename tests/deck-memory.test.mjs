@@ -531,3 +531,19 @@ test('a fully reviewed conversation gets a link pass, and memories of two differ
   assert.equal(db.prepare('SELECT count(*) n FROM memory_merges').get().n, 0, 'a merge across decks is refused');
   assert.equal(await links.linkAfterReview(second), null, 'a conversation is linked once');
 });
+
+test('a memory linked from outside a map view comes along as a marked guest', async (t) => {
+  const { load, setCleanup } = makeTempServer(t);
+  const memory = await load('memory.mjs');
+  const { listGuestMemories } = await load('memory-recall.mjs');
+  const db = memory.initMemoryStore();
+  setCleanup(() => memory.closeMemoryStore());
+  const general = memory.admitFact({ key: 'biggest_threat', fact: 'Steve fixates on the biggest threat.', provenance: 'steve_self', category: 'tactics' }).id;
+  const deck = memory.admitFact({ key: 'enablers', fact: 'Steve removes enablers first.', provenance: 'steve_self', category: 'tactics' }).id;
+  db.prepare("UPDATE ltm_facts SET deck_id = 'workshop:elves', memory_branch = 'main' WHERE id = ?").run(deck);
+  const guests = listGuestMemories([deck, general, general, 'nope']);
+  assert.deepEqual(guests.map(item => [item.id, item.guest, item.guestDeck]), [[deck, true, 'workshop:elves'], [general, true, null]]);
+  assert.ok(guests.every(item => Array.isArray(item.activity_refs) && Array.isArray(item.recallHistory)), 'the shape the map reads');
+  db.prepare("UPDATE ltm_facts SET status = 'retired' WHERE id = ?").run(general);
+  assert.deepEqual(listGuestMemories([general]), [], 'a retired memory is no guest');
+});

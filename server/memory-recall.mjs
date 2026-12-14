@@ -3,6 +3,7 @@ import { getDeckMemoryRevision } from './deck-memory.mjs';
 import { admitFact, estimateTokens, getDb, hasVectorSearch, listActiveFacts, memoryEvidence, memoryMoods, normalizedMemory } from './memory.mjs';
 import { EMBEDDING_VERSION, embedMemoryText } from './memory-embeddings.mjs';
 import fs from 'node:fs';
+import { withLineage } from './provenance.mjs';
 import { REACTION_FAMILIES, currentReactionId } from './feelings.mjs';
 
 const STOP_WORDS = new Set('and are but can could did does for from had has have here how its just let like more most now one our out really say see she should something steve tell than that the their them then there these they this those too under use user want was were what when where which who why will with would you your'.split(' '));
@@ -112,6 +113,21 @@ function describeMemory(row, traceQuery, recent) {
 }
 
 export const MEMORY_RECALL_WINDOW = 50;
+
+/**
+ * Memories from outside a map view that one of its memories links to (2026-12-14: a deck memory linked to a general
+ * one showed in neither view). Each comes back marked as a guest with the deck it lives in, or null for general.
+ */
+export function listGuestMemories(ids) {
+  const wanted = [...new Set(ids.map(Number))].filter(Number.isInteger);
+  if (!wanted.length) return [];
+  const rows = getDb().prepare(`SELECT * FROM ltm_facts WHERE generation = 2 AND status = 'active'
+    AND id IN (${wanted.map(() => '?').join(', ')}) ORDER BY id DESC`).all(...wanted);
+  const traceQuery = tracesForMemory();
+  const recent = recentlyRecalled();
+  return rows.map(row => ({ ...describeMemory(withLineage(row), traceQuery, recent), guest: true, guestDeck: row.deck_id || null,
+    recallHistory: [], evidence: memoryEvidence('memory', row.id) }));
+}
 
 export function listMemoryLibrary({ includeRecallHistory = false, deckId = null, memoryBranch = 'main', pinnedRevision = null } = {}) {
   const traceQuery = tracesForMemory();
