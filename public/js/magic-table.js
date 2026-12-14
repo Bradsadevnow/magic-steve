@@ -535,13 +535,14 @@ export class MagicTable {
 
   lessonItem(l, { reason = null } = {}) {
     const source = l.lesson?.source || l.source;
-    const icon = { coaching: '🫶', reflection: '💭', record: '📜' }[source] || '•';
+    const icon = { coaching: '🫶', reflection: '💭', record: '📜', brew: '🧪' }[source] || '•';
     const item = el('li', `table-lesson source-${source}${reason ? ' is-refused' : ''}`);
     item.append(el('span', 'table-lesson-icon', icon), el('span', 'table-lesson-text', l.fact || l.lesson));
     const chips = el('span', 'table-lesson-chips');
     const status = l.lesson?.status;
     if (status === 'grounded') chips.append(el('span', 'table-chip lesson-grounded', '✓ the record backs it'));
     if (status === 'contradicted') chips.append(el('span', 'table-chip lesson-contradicted', '✗ the record contradicts it'));
+    if (source === 'brew' && !l.lesson?.followed) chips.append(el('span', 'table-chip lesson-untested', '🧪 untested in play'));
     if (l.lesson?.followed) chips.append(el('span', 'table-chip', `followed in ${l.lesson.followed}: ${l.lesson.won_when_followed} won, ${l.lesson.lost_when_followed} lost`));
     else if (l.lesson?.games_recalled) chips.append(el('span', 'table-chip', `recalled in ${l.lesson.games_recalled} game${l.lesson.games_recalled === 1 ? '' : 's'}`));
     if (reason) chips.append(el('span', 'table-chip lesson-contradicted', `not kept: ${reason}`));

@@ -1,5 +1,6 @@
 import { WorkshopAnalytics, manaSymbol } from './workshop-analytics.js';
 import { renderChatMarkdown } from './chat-markdown.js';
+import { cardMatcher } from './card-mentions.js';
 
 export class Workshop {
   constructor(document, { onDeal, onMemoryScope, getBranch, onTrained } = {}) {
@@ -536,7 +537,54 @@ export class Workshop {
     });
   }
 
+  /** A card Steve named, as a glowing chip: hover for its art and text, click for the full card. */
+  cardChip(name, text, card) {
+    const chip = this.node('button', text, 'card-chip');
+    chip.type = 'button';
+    chip.title = name;
+    const pip = String(card.cost ?? '').match(/[WUBRG]/u)?.[0];
+    chip.dataset.color = pip ?? (/\bLand\b/u.test(card.type ?? '') ? 'land' : 'colorless');
+    chip.addEventListener('click', () => this.showCard(name, card));
+    if (card.art || card.text || card.type) {
+      chip.addEventListener('mouseenter', event => this.previewCard({ name, ...card }, event));
+      chip.addEventListener('mousemove', event => this.previewCard({ name, ...card }, event));
+      chip.addEventListener('mouseleave', () => this.previewCard(null));
+    }
+    return chip;
+  }
+
+  /** The floating card beside the pointer (art, cost and type, rules text), so a hover reads it all; null hides it. */
+  previewCard(card, event) {
+    let preview = this.hoverPreview;
+    if (!preview) {
+      preview = this.hoverPreview = this.node('div', '', 'card-hover-preview');
+      preview.hidden = true;
+      const art = this.node('img', '', 'card-hover-art');
+      art.alt = '';
+      preview.append(art, this.node('strong', '', 'card-hover-name'), this.node('p', '', 'card-hover-type'), this.node('p', '', 'card-hover-text'));
+      this.document.body.append(preview);
+    }
+    if (!card) { preview.hidden = true; return; }
+    if (preview.dataset.card !== card.name) {
+      preview.dataset.card = card.name;
+      const [art, name, type, text] = preview.children;
+      art.hidden = !card.art;
+      if (card.art) art.src = card.art; else art.removeAttribute('src');
+      name.textContent = card.name;
+      type.textContent = [card.cost, card.type].filter(Boolean).join(' · ');
+      text.textContent = card.text || '';
+      text.hidden = !card.text;
+    }
+    preview.hidden = false;
+    const view = this.document.defaultView;
+    const width = preview.offsetWidth || 250, height = preview.offsetHeight || 420;
+    const left = event.clientX + 18 + width > view.innerWidth ? event.clientX - width - 18 : event.clientX + 18;
+    preview.style.left = Math.max(8, left) + 'px';
+    preview.style.top = Math.max(8, Math.min(event.clientY - height / 2, view.innerHeight - height - 8)) + 'px';
+  }
+
   showCard(name, card) {
+    this.previewCard(null);
     this.get('card-title').textContent = name;
     this.get('card-type').textContent = [card.cost, card.type].filter(Boolean).join(' · ');
     this.get('card-rules').textContent = card.text || '';
@@ -641,9 +689,17 @@ export class Workshop {
     this.get('check-title').textContent = deck.checks.issues.length ? deck.checks.issues.length + ' Commander checks to resolve' : 'Ready to save';
     this.get('issues').replaceChildren(...deck.checks.issues.map(issue => this.node('li', issue)));
     this.renderDecklist();
+    // Cards Steve names become chips (2026-12-14): the deck's cards, plus whatever he looked up in that turn.
+    const known = new Map(Object.entries(analysis?.cards ?? {}));
+    if (list.commander && analysis?.commanderCard) known.set(list.commander, analysis.commanderCard);
+    const deckMatcher = cardMatcher([...known.keys()]);
     for (const turn of deck.turns) {
       const entry = this.node('li');
-      entry.append(this.node('p', turn.message, 'workshop-line--brad'), renderChatMarkdown(this.document, turn.reply, 'workshop-line--steve chat-md'));
+      const looked = new Map((turn.lookup?.cards ?? []).filter(card => card?.name).map(card => [card.name, card]));
+      const cards = new Map([...looked, ...known]);
+      const matcher = looked.size ? cardMatcher([...cards.keys()]) : deckMatcher;
+      entry.append(this.node('p', turn.message, 'workshop-line--brad'), renderChatMarkdown(this.document, turn.reply, 'workshop-line--steve chat-md',
+        { cards: { matcher, chip: (name, text) => this.cardChip(name, text, cards.get(name) ?? {}) } }));
       if (turn.version != null) entry.append(this.node('small', 'Saved v' + turn.version, 'table-status'));
       if (turn.changes?.length) entry.append(this.node('small', turn.changes.join(' · '), 'workshop-change'));
       if (turn.editError) entry.append(this.node('small', 'Draft edit refused: ' + turn.editError, 'workshop-change'));

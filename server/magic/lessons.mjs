@@ -7,6 +7,8 @@
  *   record       what actually happened (XMage's events)      "In a past game: ..."
  *   reflection   what Steve believes happened and why         "You thought after a game: ..."
  *   coaching     what Brad taught him                         "Brad taught you: ..."
+ *   brew         what Steve worked out about one deck in the   "While brewing this deck you worked out: ...
+ *                Workshop, before playing it (2026-12-14)        (untested in play)" until a game follows it
  *   later play   whether applying it produced what it said    "[followed 3 times: 2 won, 1 lost]"
  *
  * His memory rows are never rewritten. The source is read from the memory's category; checks and the track record
@@ -25,11 +27,16 @@ export const lessonsFile = (games = gamesDir()) => path.join(path.dirname(games)
 export const SOURCES = ['record', 'reflection', 'coaching'];
 export const CATEGORY_FOR = { record: 'game_record', reflection: 'reflection', coaching: 'instruction' };
 
+// The deck-strategy categories a Brew extraction writes (memory-extraction.mjs), besides instruction.
+const BREW_CATEGORIES = new Set(['synergy', 'mulligan', 'game_plan', 'tactics', 'threats']);
+
 /** Where a memory came from, by its category: Brad's instructions are coaching, game-record lessons are the record,
- * and everything else Steve wrote about himself (mistakes, tendencies, preferences, experiences) is his reflection. */
+ * deck strategy from the Workshop is brew, and everything else Steve wrote about himself (mistakes, tendencies,
+ * preferences, experiences) is his reflection. */
 export function sourceOf(memory) {
   if (memory?.category === 'instruction') return 'coaching';
   if (memory?.category === 'game_record') return 'record';
+  if (BREW_CATEGORIES.has(memory?.category)) return 'brew';
   return 'reflection';
 }
 
@@ -74,10 +81,13 @@ export function lessonFor(memory, rows) {
 export function lessonLine(memory) {
   const lesson = memory.lesson || { source: sourceOf(memory), status: 'unchecked', followed: 0 };
   const fact = String(memory.fact || '').trim();
-  const head = { coaching: 'Brad taught you', record: 'In a past game', reflection: 'You thought after a game' }[lesson.source];
-  const status = lesson.source !== 'reflection' ? ''
-    : lesson.status === 'contradicted' ? ' (the game record contradicts this)'
-      : lesson.status === 'grounded' ? ' (the game record backs this up)' : '';
+  const head = { coaching: 'Brad taught you', record: 'In a past game', reflection: 'You thought after a game',
+    brew: 'While brewing this deck you worked out' }[lesson.source];
+  // A brew belief is untested until a game has followed it; after that its track record speaks for it.
+  const status = lesson.source === 'brew' ? (lesson.followed ? '' : ' (untested in play)')
+    : lesson.source !== 'reflection' ? ''
+      : lesson.status === 'contradicted' ? ' (the game record contradicts this)'
+        : lesson.status === 'grounded' ? ' (the game record backs this up)' : '';
   const track = lesson.followed ? ` [followed in ${lesson.followed} game${lesson.followed === 1 ? '' : 's'}: ${lesson.won_when_followed} won, ${lesson.lost_when_followed} lost]` : '';
   // Brad's latest rating of each move the memory came from (evidence.mjs), the lowest first.
   const rated = [...(memory.ratings || [])].sort((a, b) => a.score - b.score).slice(0, 2);

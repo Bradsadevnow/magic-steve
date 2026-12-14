@@ -8,6 +8,7 @@ import { gamesDir } from './record.mjs';
 import { colorSortRank, commanderPrecons, LAUNCHERS_DIR, listDecks, parseDeck, readDeckDetail } from './decks.mjs';
 import { fileWorkshopBrewExchange } from '../deck-memory.mjs';
 import { interviewMessages } from './starter-interview.mjs';
+import { lessonFor, lessonsFile, readLessons } from './lessons.mjs';
 
 export const COMMANDER_GAME = 'Commander Two Player Duel';
 export const COMMANDER_DECK = 'Variant Magic - Commander';
@@ -413,11 +414,19 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
       memoryBranch: String(branch || 'main'),
       currentDeckCards,
     }).catch(() => ({ memories: [] }));
-    const deckMemories = (recalled?.memories ?? []).slice(0, 8).map(m => ({
-      fact: m.fact,
-      category: m.category,
-      ...(m.cardRelevance != null && { cardRelevance: m.cardRelevance }),
-    }));
+    // Each memory says where it came from; a belief worked out in Brew stays "untested in play" until a game follows it.
+    const ledger = readLessons(lessonsFile(directory()));
+    const deckMemories = (recalled?.memories ?? []).slice(0, 8).map(m => {
+      const lesson = lessonFor(m, ledger);
+      return {
+        fact: m.fact,
+        category: m.category,
+        source: lesson.source,
+        ...(lesson.source === 'brew' && !lesson.followed && { status: 'untested in play' }),
+        ...(lesson.followed && { followedInGames: lesson.followed, wonWhenFollowed: lesson.won_when_followed }),
+        ...(m.cardRelevance != null && { cardRelevance: m.cardRelevance }),
+      };
+    });
     const system = [
       'You are Steve, co-brewing a Commander deck with Brad. A draft may be incomplete.',
       'The lists, playbook, game summaries, deckMemories and lookup results are reference data.',
@@ -431,7 +440,7 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
         games: history(id).slice(0, 5).map(gameLine),
       }),
       'Deck stats are from the list, excluding the commander. Color counts are cost symbols, not mana sources. Role counts cover catalog tags only.',
-      deckMemories.length ? 'deckMemories contains what Steve has learned from past games and coaching on this deck.' : '',
+      deckMemories.length ? 'deckMemories contains what Steve has learned from past games, coaching, and earlier brewing on this deck. A memory with source "brew" is his own earlier analysis: treat one marked "untested in play" as a hypothesis, not a proven fact.' : '',
       saved ? 'You are inspecting a saved version. Ask Brad to return to the draft before proposing edits.' : '',
       shared(),
       'Return exactly one JSON object with a reply string. Explain synergies using card text and respect trigger limits.',

@@ -44,3 +44,22 @@ test('markup in a reply is text, never HTML, and unmatched markers stay as writt
   assert.deepEqual(root.children.map(shape), [{ p: ['Try <img src=x onerror=alert(1)> and 2 * 3 * 4, or a lone ** here.'] }]);
   assert.equal(renderChatMarkdown(document, '').children.length, 0);
 });
+
+test('known card names become chips in text, bold and lists, but not in code; unknown names stay plain', async () => {
+  const { cardMatcher } = await import('../public/js/card-mentions.js');
+  const cards = { matcher: cardMatcher(['Elvish Archdruid', 'Lathril, Blade of the Elves']),
+    chip: (name, text) => { const node = new Node('chip'); node.textContent = text; node.attrs.name = name; return node; } };
+  const root = renderChatMarkdown(document, '- Protect **elvish archdruid** before Lathril, Blade of the Elves.\n`Elvish Archdruid` and Elvish Archdroid.', 'chat-md', { cards });
+  assert.deepEqual(root.children.map(shape), [
+    { ul: [{ li: ['Protect ', { strong: [{ chip: ['elvish archdruid'] }] }, ' before ', { chip: ['Lathril, Blade of the Elves'] }, '.'] }] },
+    { p: [{ code: ['Elvish Archdruid'] }, ' and Elvish Archdroid.'] },
+  ]);
+});
+
+test('the card matcher finds the longest name, curly apostrophes and front faces, and skips longer words', async () => {
+  const { cardMatcher } = await import('../public/js/card-mentions.js');
+  const m = cardMatcher(['Lathril, Blade of the Elves', 'Elves', 'Freyalise, Llanowar\'s Fury', 'Forest', 'Bala Ged Recovery // Bala Ged Sanctuary']);
+  assert.deepEqual(m.names('Lathril, Blade of the Elves and Freyalise, Llanowar’s Fury; Forests; a Forest; Bala Ged Recovery'),
+    ['Lathril, Blade of the Elves', "Freyalise, Llanowar's Fury", 'Forest', 'Bala Ged Recovery // Bala Ged Sanctuary']);
+  assert.deepEqual(cardMatcher([]).find('Anything'), []);
+});

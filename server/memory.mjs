@@ -338,6 +338,8 @@ export function initMemoryStore() {
   for (const [name, type] of [
     ['extraction_id', 'INTEGER REFERENCES memory_extractions(exchange_id)'],
     ['memory_action', 'TEXT'], ['target_memory_id', 'INTEGER REFERENCES ltm_facts(id)'],
+    // The deck cards a Brew suggestion names (2026-12-14), carried onto the memory when Brad approves it.
+    ['card_names_json', "TEXT DEFAULT '[]'"],
   ]) {
     if (!proposalColumns.some(column => column.name === name)) db.exec(`ALTER TABLE memory_proposals ADD COLUMN ${name} ${type}`);
   }
@@ -779,6 +781,7 @@ export function stageMemoryProposal({
   deckId = null,
   memoryBranch = null,
   deckVersion = null,
+  cardNames = [],
 }) {
   const cleanKey = String(key || '')
     .trim()
@@ -818,8 +821,8 @@ export function stageMemoryProposal({
   const info = d
     .prepare(
       `INSERT INTO memory_proposals (proposed_key, fact, category, provenance, confidence, rationale, status, created_at, source_turn_ids, activity_refs_json, source_scope, generation,
-         extraction_id, memory_action, target_memory_id, deck_id, memory_branch, deck_version)
-       VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, 2, ?, ?, ?, ?, ?, ?)`,
+         extraction_id, memory_action, target_memory_id, deck_id, memory_branch, deck_version, card_names_json)
+       VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, 2, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       cleanKey,
@@ -836,6 +839,7 @@ export function stageMemoryProposal({
       scopeDeck,
       scopeBranch,
       deckVersion ?? null,
+      JSON.stringify([...new Set((Array.isArray(cardNames) ? cardNames : []).map(c => String(c || '').trim()).filter(Boolean))]),
     );
 
   return {
@@ -911,6 +915,7 @@ function applyProposalDecision(d, proposalId, decision, allowExtraction) {
       deckId: proposal.deck_id ?? null,
       memoryBranch: proposal.memory_branch ?? null,
       deckVersion: proposal.deck_version ?? null,
+      cardNames: (() => { try { return JSON.parse(proposal.card_names_json || '[]'); } catch { return []; } })(),
     };
     if (proposal.extraction_id) {
       admittedFact = approveExtractedMemory(d, proposal, options);

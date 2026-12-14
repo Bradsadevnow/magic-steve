@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import http from 'node:http';
 import { pathToFileURL } from 'node:url';
 
 function makeTempServer(t) {
@@ -10,6 +11,7 @@ function makeTempServer(t) {
   fs.cpSync(path.resolve('server'), path.join(root, 'server'), { recursive: true });
   fs.mkdirSync(path.join(root, 'public', 'js'), { recursive: true });
   fs.copyFileSync(path.resolve('public/js/sse.js'), path.join(root, 'public/js/sse.js'));
+  fs.copyFileSync(path.resolve('public/js/card-mentions.js'), path.join(root, 'public/js/card-mentions.js'));
   fs.mkdirSync(path.join(root, 'data'), { recursive: true });
   let onCleanup = null;
   t.after(() => {
@@ -309,4 +311,106 @@ test('deck memory snapshots and restore stay isolated to the deck and branch', a
   const retired = listRetiredMemories(db);
   assert.ok(retired.length >= 2);
   assert.ok(retired.every(r => r.deck_id === 'deck-a' && r.memory_branch === 'main'));
+});
+
+test('Brew conversations get their own lenient, Steve-only extraction; ordinary chats stay strict', async (t) => {
+  const { load } = makeTempServer(t);
+  const { extractionMode } = await load('memory-extraction.mjs');
+  const chat = [{ role: 'user', activityId: 'open_conversation' }];
+  assert.deepEqual(extractionMode(chat, 'workshop:f7a77d31'), { game: false, brew: true, selfOnly: true, lenient: true });
+  assert.deepEqual(extractionMode(chat, null), { game: false, brew: false, selfOnly: false, lenient: false });
+  assert.deepEqual(extractionMode(chat, 'stock:elven-empire'), { game: false, brew: false, selfOnly: false, lenient: false });
+  assert.deepEqual(extractionMode([{ role: 'user', activityId: 'magic_match' }], null), { game: true, brew: false, selfOnly: true, lenient: true });
+});
+
+test('a Brew extraction keeps Steve’s deck beliefs and Brad’s coaching, tags real deck cards, and stays untested', async (t) => {
+  const previousKey = process.env.STEVE_OPENAI_API_KEY;
+  const previousBrain = process.env.STEVE_BRAIN;
+  delete process.env.STEVE_OPENAI_API_KEY;
+  process.env.STEVE_BRAIN = 'local';
+  const { load, setCleanup } = makeTempServer(t);
+  const memory = await load('memory.mjs');
+  const { fileWorkshopBrewExchange } = await load('deck-memory.mjs');
+  const extraction = await load('memory-extraction.mjs');
+  const { lessonLine } = await load('magic/lessons.mjs');
+  const db = memory.initMemoryStore();
+  let reply = () => ({ proposals: [] });
+  const seen = [];
+  const mock = http.createServer((req, res) => {
+    let raw = '';
+    req.on('data', chunk => { raw += chunk; });
+    req.on('end', () => {
+      const body = JSON.parse(raw);
+      seen.push(body.messages[0].content);
+      const { turns } = JSON.parse(body.messages[1].content);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(reply(turns)) }, finish_reason: 'stop' }], model: 'mock' }));
+    });
+  });
+  await new Promise(resolve => mock.listen(0, '127.0.0.1', resolve));
+  setCleanup(() => {
+    mock.close();
+    if (previousKey !== undefined) process.env.STEVE_OPENAI_API_KEY = previousKey;
+    if (previousBrain === undefined) delete process.env.STEVE_BRAIN; else process.env.STEVE_BRAIN = previousBrain;
+    memory.closeMemoryStore();
+  });
+  memory.saveLlmConfig({ baseUrl: `http://127.0.0.1:${mock.address().port}/v1`, model: 'mock' });
+  db.exec('CREATE TABLE IF NOT EXISTS workshop_decks (id TEXT PRIMARY KEY, generation INTEGER NOT NULL, data TEXT NOT NULL, updated TEXT NOT NULL)');
+  db.prepare('INSERT INTO workshop_decks VALUES (?, 1, ?, ?)').run('123', JSON.stringify({ draft: { name: 'Elves', commander: 'Lathril, Blade of the Elves',
+    cards: [{ name: 'Elvish Archdruid', count: 1 }, { name: 'Forest', count: 30 }] } }), new Date().toISOString());
+
+  const STEVE = 'Elvish Archdruid is our engine: protect it before casting more Elves, and Lathril turns that mana into tokens.';
+  const BRAD = 'Mulligan any hand with one land, no matter what.';
+  const filed = fileWorkshopBrewExchange({ deckId: 'workshop:123', deckName: 'Elves', branch: 'main', deckVersion: 1, db, turns: [
+    { id: 'a', message: 'Which cards are stronger together?', reply: STEVE },
+    { id: 'b', message: BRAD, reply: 'Got it, one-landers go back.' },
+  ] });
+  const base = { about: 'steve', action: 'new', targetId: null, reason: 'Helps him pilot the deck.' };
+  reply = turns => {
+    const steve = turns.find(turn => turn.text === STEVE).id;
+    const brad = turns.find(turn => turn.text === BRAD).id;
+    assert.deepEqual([...new Set(turns.map(turn => turn.speaker))].sort(), ['Brad', 'Steve']);
+    return { proposals: [
+      { ...base, key: 'archdruid_engine', category: 'synergy', fact: 'Steve believes Elvish Archdruid is the engine and Lathril, Blade of the Elves turns its mana into tokens.',
+        evidence: [{ turnId: steve, quote: STEVE }] },
+      { ...base, key: 'one_land_mulligan', category: 'instruction', fact: 'Brad advised Steve to mulligan one-land hands.', evidence: [{ turnId: brad, quote: BRAD }] },
+      // A fresh fact labelled as support for a memory that isn't there becomes new.
+      { ...base, key: 'protect_engine', category: 'threats', action: 'support', targetId: 999, fact: 'Steve protects Elvish Archdruid before adding more Elves.',
+        evidence: [{ turnId: steve, quote: 'protect it before casting more Elves' }] },
+      // Dropped: a fact about Brad, a belief quoted from Brad, and a chat category.
+      { ...base, about: 'user', key: 'likes_elves', category: 'synergy', fact: 'The user likes Elves.', evidence: [{ turnId: brad, quote: BRAD }] },
+      { ...base, key: 'from_brad', category: 'mulligan', fact: 'Steve mulligans one-landers.', evidence: [{ turnId: brad, quote: BRAD }] },
+      { ...base, key: 'chatty', category: 'opinion', fact: 'Steve likes Elves.', evidence: [{ turnId: steve, quote: STEVE }] },
+    ] };
+  };
+  const { exchange, dropped } = await extraction.extractMemoryExchange(filed.exchangeId);
+  assert.match(seen.at(-1), /Workshop conversation where Brad/u, 'the Brew prompt, not the chat prompt');
+  assert.equal(dropped.length, 4, 'the fact about Brad, the belief quoted from Brad (its quote and then the suggestion), the chat category');
+  assert.deepEqual(exchange.proposals.map(item => [item.key, item.category, item.action]),
+    [['archdruid_engine', 'synergy', 'new'], ['one_land_mulligan', 'instruction', 'new'], ['protect_engine', 'threats', 'new']]);
+  const rows = db.prepare('SELECT proposed_key, card_names_json FROM memory_proposals ORDER BY id').all();
+  assert.deepEqual(rows.map(row => [row.proposed_key, JSON.parse(row.card_names_json)]), [
+    ['archdruid_engine', ['Elvish Archdruid', 'Lathril, Blade of the Elves']],
+    ['one_land_mulligan', []],
+    ['protect_engine', ['Elvish Archdruid']],
+  ]);
+  const approved = memory.reviewProposal(exchange.proposals[0].id, 'approved');
+  assert.equal(approved.ok, true);
+  const fact = db.prepare('SELECT * FROM ltm_facts WHERE id = ?').get(approved.admittedFact.id);
+  assert.deepEqual(JSON.parse(fact.card_names_json), ['Elvish Archdruid', 'Lathril, Blade of the Elves']);
+  assert.equal(fact.deck_id, 'workshop:123');
+  assert.match(lessonLine(fact), /^- While brewing this deck you worked out: Steve believes .* \(untested in play\)$/u);
+  assert.doesNotMatch(lessonLine({ ...fact, lesson: { source: 'brew', status: 'unchecked', followed: 1, won_when_followed: 1, lost_when_followed: 0 } }), /untested/u);
+});
+
+test('a Brew quote copied without its markdown is found again and stored as the turn really reads', async (t) => {
+  const { load } = makeTempServer(t);
+  const { findMarkdownQuote } = await load('memory-extraction.mjs');
+  const turn = '*   **Primary Strategy:** Rapidly generate Elves.\n\nCast her when:\n1.  **We have** Elvish Archdruid’s mana.';
+  const first = findMarkdownQuote(turn, 'Primary Strategy: Rapidly generate Elves.');
+  assert.deepEqual(first, { start: 4, quote: '**Primary Strategy:** Rapidly generate Elves.' });
+  assert.equal(turn.slice(first.start, first.start + first.quote.length), first.quote);
+  assert.equal(findMarkdownQuote(turn, "Cast her when: 1. We have Elvish Archdruid's mana.").quote, 'Cast her when:\n1.  **We have** Elvish Archdruid’s mana.');
+  assert.equal(findMarkdownQuote(turn, 'Cast her when: 2. We have nothing.'), null);
+  assert.equal(findMarkdownQuote(turn, 'Elves.'), null, 'too short to place safely');
 });

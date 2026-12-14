@@ -4125,3 +4125,41 @@ main#workspace[data-view="workshop"] { width: 100%; max-width: none; min-height:
   background-image: linear-gradient(90deg, #ffc98f, #ff9fd6, #d9b8ff, #ff9fd6, #ffc98f); }
 @keyframes interview-shimmer { to { background-position: -200% 0; } }
 @media (prefers-reduced-motion: reduce) { .workshop-interview-btn.is-running, .workshop-interview-progress.is-running span { animation: none; } }
+
+/* Cards Steve names in Brew (2026-12-14): glowing chips with a color gem; hover shows the art, click opens the card. */
+.card-chip {
+  --gem: #c9b8d8;
+  display: inline; padding: 0 7px 1px 5px; margin: 0 1px; border: 1px solid color-mix(in srgb, var(--gem) 55%, transparent); border-radius: 999px;
+  background: linear-gradient(120deg, color-mix(in srgb, var(--gem) 22%, #2a1838), #2a1838cc); color: #ffe6f6;
+  font: inherit; font-weight: 750; line-height: inherit; cursor: pointer; box-decoration-break: clone; -webkit-box-decoration-break: clone;
+  text-shadow: 0 0 8px color-mix(in srgb, var(--gem) 45%, transparent); box-shadow: 0 0 10px color-mix(in srgb, var(--gem) 22%, transparent);
+  transition: box-shadow .2s, background .2s, border-color .2s;
+}
+.card-chip::before { content: ''; display: inline-block; width: .5em; height: .5em; margin-right: .38em; vertical-align: .08em; border-radius: 2px;
+  transform: rotate(45deg); background: var(--gem); box-shadow: 0 0 6px var(--gem); }
+.card-chip:hover, .card-chip:focus-visible { border-color: var(--gem); box-shadow: 0 0 16px color-mix(in srgb, var(--gem) 55%, transparent);
+  background: linear-gradient(120deg, color-mix(in srgb, var(--gem) 34%, #2a1838), #3a2148); }
+.card-chip[data-color="W"] { --gem: #fff1c4; }
+.card-chip[data-color="U"] { --gem: #7cc4ff; }
+.card-chip[data-color="B"] { --gem: #c08cff; }
+.card-chip[data-color="R"] { --gem: #ff7a6b; }
+.card-chip[data-color="G"] { --gem: #6ee59a; }
+.card-chip[data-color="land"] { --gem: #d8b98a; }
+.chat-md strong .card-chip { font-weight: 800; }
+.card-hover-preview {
+  position: fixed; z-index: 200; width: 250px; box-sizing: border-box; padding: 8px 8px 10px; border-radius: 14px; pointer-events: none;
+  background: linear-gradient(160deg, #2b1640f2, #170c24f5); border: 1px solid #ff9fd8;
+  box-shadow: 0 0 26px #ff74c866, 0 14px 40px #09050fcc; animation: card-pop .14s ease-out;
+}
+.card-hover-preview[hidden], .card-hover-preview [hidden] { display: none; }
+.card-hover-art { display: block; width: 100%; height: auto; border-radius: 9px; margin-bottom: 7px; }
+.card-hover-name { display: block; color: #ffe1f3; font: 800 .92rem/1.2 var(--heading-font); text-shadow: 0 0 10px #ff8fd266; }
+.card-hover-type { margin: 2px 0 6px; color: #d9c3ff; font-size: .76rem; }
+.card-hover-text { margin: 0; padding-top: 6px; border-top: 1px solid #ff9fd833; color: #f4ecff; font-size: .8rem; line-height: 1.38; white-space: pre-line; }
+@keyframes card-pop { from { opacity: 0; transform: scale(.96); } }
+@media (prefers-reduced-motion: reduce) { .card-hover-preview { animation: none; } }
+
+
+/* Deck Memory suggestions from Brew (2026-12-14): the cards a belief names. */
+.memory-card-names { margin: 4px 0 2px; color: #ffd6a8; font: 700 .78rem/1.35 var(--heading-font); text-shadow: 0 0 8px #ff9fd633; }
+.table-chip.lesson-untested { border-color: #d9b8ff80; color: #e5d3ff; }

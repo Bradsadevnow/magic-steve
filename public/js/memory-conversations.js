@@ -2,6 +2,7 @@ import { sparkleOrigin } from './sparkle.js';
 
 const endpoint = '/api/memory/exchanges';
 const actionLabel = { new: 'New memory', support: 'More evidence', correction: 'Possible correction' };
+const DECK_KINDS = { synergy: '🔗 Synergy', mulligan: '🖐 Mulligan', game_plan: '🗺 Game plan', tactics: '⚔ Tactics', threats: '🎯 Threats' };
 const dateTime = timestamp => new Date(timestamp).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
 async function request(url, options) {
@@ -339,12 +340,16 @@ export class MemoryConversations {
     const pending = proposal.status === 'pending';
     const row = element(this.document, 'article', undefined, 'memory-item memory-exchange-proposal');
     row.dataset.status = proposal.status;
-    const meta = [proposal.provenance === 'steve_self' ? 'About Steve' : '', actionLabel[proposal.action],
+    // Deck strategy from Brew (2026-12-14) says its kind, and stays untested until a game follows it.
+    const deckKind = DECK_KINDS[proposal.category];
+    const meta = [deckKind ? `${deckKind} · 🧪 untested in play` : proposal.category === 'instruction' && proposal.cardNames ? 'Coaching' : '',
+      !deckKind && proposal.provenance === 'steve_self' ? 'About Steve' : '', actionLabel[proposal.action],
       pending ? '' : proposal.status === 'approved' ? 'Approved' : 'Dismissed'].filter(Boolean);
     if (proposal.provenance === 'steve_self') row.dataset.about = 'steve';
     row.append(element(this.document, 'p', meta.join(' · '), 'memory-meta-tag'),
       element(this.document, 'h3', proposal.fact), element(this.document, 'p', proposal.rationale, 'subtext'));
     if (proposal.action === 'correction') row.append(element(this.document, 'p', `Current memory · ${proposal.target}`, 'subtext'));
+    if (proposal.cardNames?.length) row.append(element(this.document, 'p', `🃏 ${proposal.cardNames.join(' · ')}`, 'memory-card-names'));
     appendMemoryEvidence(this.document, row, proposal.evidence, this.activityLabel);
     if (pending) {
       const actions = element(this.document, 'div', undefined, 'row');
