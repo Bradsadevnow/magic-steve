@@ -881,13 +881,15 @@ test('a dream reads a long conversation from both ends, so its ending survives',
   assert.ok(lines[marker].startsWith(`(${40 - lines.length + 1} turns`), 'the marker counts what was left out');
 });
 
-test('consolidation searches for Steve, links what is new, dreams, and only proposes identity', async (t) => {
+test('consolidation searches for Steve, sleeps on his memory, updates domain knowledge, and only proposes identity', async (t) => {
   const root = makeTempWorkspace();
   const load = name => import(pathToFileURL(path.join(root, 'server', `${name}.mjs`)).href);
   const memory = await load('memory');
   const extraction = await load('memory-extraction');
   const consolidation = await load('consolidation');
   const affect = await load('affect');
+  // The server registers the MTG knowledge domain at start; so does this workspace.
+  (await import(pathToFileURL(path.join(root, 'server', 'knowledge-domains', 'mtg.mjs')).href)).ensureMtgDomain({ db: memory.getDb() });
   const previousKey = process.env.STEVE_OPENAI_API_KEY;
   process.env.STEVE_OPENAI_API_KEY = 'fixture-cloud-key';
   t.after(() => {
@@ -903,7 +905,8 @@ test('consolidation searches for Steve, links what is new, dreams, and only prop
   const userTurn = memory.appendStmTurn({ role: 'user', content: userLine, activity });
   const steveTurn = memory.appendStmTurn({ role: 'assistant', content: `Respect. ${steveLine}`, activity });
   const saved = memory.clearActiveExchange({ disposition: 'saved_for_training' });
-  const calls = { self: 0, sleep: 0, dream: 0, identity: 0 };
+  const calls = { self: 0, sleep: 0, knowledge: 0, identity: 0 };
+  const knowledgeRequests = [];
   let identityReply = null;
   let identityRequest = null;
   let sleepRequest = null;
@@ -912,6 +915,11 @@ test('consolidation searches for Steve, links what is new, dreams, and only prop
     const body = JSON.parse(options.body);
     assertOpenAiJsonRule(body);
     const system = body.messages[0].content;
+    if (system.includes('You maintain Steve\'s domain knowledge library')) {
+      calls.knowledge++;
+      knowledgeRequests.push(body.messages.map(m => m.content).join('\n'));
+      return reply({ ops: [] });
+    }
     const input = JSON.parse(body.messages[1].content);
     if (system.includes('remembers facts about the person')) {
       return reply({ proposals: [{ about: 'user', key: 'elden_ring_completion', fact: 'The user has 100% completed Elden Ring.', category: 'general',
@@ -933,12 +941,6 @@ test('consolidation searches for Steve, links what is new, dreams, and only prop
       const [a, b] = input.memories.map(item => item.id);
       return reply({ links: input.links.length ? [] : [{ from: a, to: b, relation: 'related', reason: 'Both are about Souls games.' }] });
     }
-    if (system.includes('Write one fictional dream')) {
-      calls.dream++;
-      assert.equal(input.conversations.length, 1);
-      assert.ok(input.conversations[0].lines.some(line => line.includes(steveLine)));
-      return reply({ title: 'The Mustard Ladder', dream: 'I climbed a ladder made of yellow paint.', motifs: ['ladders'] });
-    }
     if (system.includes('You write Steve’s identity notes')) {
       calls.identity++;
       identityRequest = input;
@@ -956,43 +958,41 @@ test('consolidation searches for Steve, links what is new, dreams, and only prop
   memory.admitFact({ key: 'souls_games_interest', fact: 'The user plays Dark Souls games.' });
   assert.deepEqual(consolidation.getConsolidation().waiting, { conversations: 1, memories: 2, selfBacklog: 1 });
 
-  // Bedtime: one reviewed conversation doesn't make him due at five; at a threshold of one it does. Nothing starts on its own.
+  // Bedtime never comes due on its own any more: a night starts from Extract memories (the knowledge rework, 2026-12-13).
   assert.deepEqual(consolidation.getConsolidation().auto, { every: 5, ready: 1 });
   assert.equal(consolidation.isBedtimeDue(), false);
-  assert.equal(consolidation.isBedtimeDue({ every: 1 }), true);
+  assert.equal(consolidation.isBedtimeDue({ every: 1 }), false, 'not even at a threshold of one');
   assert.equal(consolidation.getBedtime().running, false, 'being due never starts a run by itself');
   const announced = [];
   consolidation.onRunStep(() => announced.push(consolidation.getBedtime().step));
-  consolidation.onRunDream(dreamId => announced.push(`show for dream ${dreamId}`));
   affect.applyAffectShift({ momentum: 0.3 });
   assert.notDeepEqual(affect.getAffectState(), affect.AFFECT_BASELINE);
   const first = consolidation.startConsolidation({ trigger: 'bedtime' });
   assert.equal(consolidation.getBedtime().running, true);
-  assert.equal(consolidation.isBedtimeDue({ every: 1 }), false, 'asleep is not due');
   assert.equal(consolidation.startConsolidation().busy, true, 'one run at a time');
   const run = await first.done;
   consolidation.onRunStep(null);
-  consolidation.onRunDream(null);
-  assert.deepEqual(announced, ['self', 'self', 'sleep', 'dream', 'imagination', `show for dream ${run.steps.dream.id}`, 'identity', null],
-    'every step reaches the ritual, then the wake; the dream’s show waits until his world has grown, so new pieces get their art');
+  assert.deepEqual(announced, ['self', 'self', 'sleep', 'knowledge', 'identity', null], 'every step reaches the ritual, then the wake');
   assert.equal(run.status, 'complete');
   assert.deepEqual(run.steps.affectReset, affect.AFFECT_BASELINE);
   assert.deepEqual(memory.getLatestAffectState(), affect.AFFECT_BASELINE);
   assert.equal(run.steps.trigger, 'bedtime');
   assert.equal(consolidation.getBedtime().lastRun.id, run.id);
-  assert.equal(consolidation.isBedtimeDue({ every: 1 }), false, 'covered conversations do not make him sleepy again');
   assert.match(run.steps.snapshot, /before-consolidation$/, 'every run snapshots Steve first');
   assert.ok(fs.existsSync(path.join(root, 'data', 'snapshots', run.steps.snapshot, 'steve.db')));
-  assert.deepEqual(calls, { self: 1, sleep: 1, dream: 1, identity: 1 });
+  assert.deepEqual(calls, { self: 1, sleep: 1, knowledge: 1, identity: 1 });
   assert.deepEqual(run.steps.self, { conversations: 1, proposals: 1 });
   assert.equal(run.steps.sleep.read, 2, 'his sleep reads every memory at once');
   assert.equal(run.steps.sleep.links, 1);
   assert.equal(run.steps.sleep.changes[0].op, 'link');
-  assert.equal(run.steps.dream.title, 'The Mustard Ladder');
-  assert.ok(Array.isArray(run.steps.dream.memoryIds), 'the run keeps which memories the dream was made from');
-  const [moon] = consolidation.listDreamMoons().filter(item => item.id === run.steps.dream.id);
-  assert.equal(moon.source, 'exact');
-  assert.deepEqual(moon.memoryIds, run.steps.dream.memoryIds, 'the constellation hangs the dream by exactly those memories');
+  // Domain knowledge reads the night's new memories as evidence, each with its authority; a reply with no ops changes nothing.
+  assert.equal(run.steps.knowledge.processed, 2);
+  assert.equal(run.steps.knowledge.applied, 0);
+  assert.equal(run.steps.knowledge.summary, 'No knowledge changes.');
+  assert.match(knowledgeRequests[0], /memory:\d+/u, 'evidence is cited by ref');
+  assert.match(knowledgeRequests[0], /steve_interpretation/u, 'a memory that is not coaching or the record counts as his interpretation');
+  assert.equal(run.steps.dream, undefined, 'his nights no longer dream');
+  assert.equal(run.steps.imagination, undefined);
 
   // Steve's self-memory waits for review in its conversation, like any other.
   const selfProposal = extraction.getMemoryExchange(saved.archiveId).proposals.find(p => p.provenance === 'steve_self');
@@ -1007,8 +1007,7 @@ test('consolidation searches for Steve, links what is new, dreams, and only prop
   const state = consolidation.getConsolidation();
   assert.deepEqual(state.waiting, { conversations: 0, memories: 0, selfBacklog: 0 });
   assert.match(state.pendingIdentity.content, /## Who you are/);
-  const dream = memory.getDb().prepare('SELECT consolidation_run_id, source_exchange_id FROM dreams').get();
-  assert.deepEqual({ ...dream }, { consolidation_run_id: run.id, source_exchange_id: null });
+  assert.equal(memory.getDb().prepare('SELECT count(*) AS n FROM dreams').get().n, 0);
   assert.equal(memory.getDb().prepare("SELECT count(*) AS n FROM memory_links WHERE status = 'approved'").get().n, 1, 'sleep links without a review');
   assert.equal(memory.getDb().prepare('SELECT count(*) AS n FROM memory_sleep_changes WHERE run_id = ?').get(run.id).n, 1, 'with a receipt');
 
@@ -1016,12 +1015,13 @@ test('consolidation searches for Steve, links what is new, dreams, and only prop
   assert.match(memory.getIdentityContext(), /They finished Elden Ring/);
   assert.throws(() => consolidation.reviewIdentityProposal(state.pendingIdentity.id, 'approved'), /already reviewed/);
 
-  // Next run: Steve's approved self-memory reaches identity; nothing new to link or dream about.
+  // Next run: Steve's approved self-memory reaches identity, and only it is new evidence for domain knowledge.
   memory.reviewProposal(selfProposal.id, 'approved');
   identityReply = { unchanged: true };
   const second = await consolidation.startConsolidation().done;
   assert.equal(second.steps.trigger, 'manual');
-  assert.equal(second.steps.dream.skipped, 'Nothing new to dream about.');
+  assert.equal(second.steps.knowledge.processed, 1, 'evidence already learned from is not read again');
+  assert.equal(calls.knowledge, 2);
   assert.equal(second.steps.self.conversations, 0);
   assert.equal(calls.sleep, 2, 'every night sorts his memory');
   assert.ok(sleepRequest.memories.some(item => item.about === 'steve'), 'the new self-memory is sorted with the rest');
