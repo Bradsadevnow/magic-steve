@@ -32,6 +32,7 @@ import { performance } from 'node:perf_hooks';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createTableWarden } from './table-boundary.mjs';
+import { createSituation, observeWhilePlaying, seatBoard } from './situation.mjs';
 import {
   MODES, PLANNING_MODES, MEMORY_MODES, KNOWLEDGE_MODES, RECALL_SHOWN, renderRecall, systemPrompt, planningSystemPrompt, renderBoard, renderDecision, parseReply, validateReply,
   fallbackMove, onlyPass, passIsLegal, isPriority,
@@ -74,7 +75,7 @@ function startedCasting(p, move, why, by) {
 }
 import {
   createLedger, applyOps, raiseFlags, renderLedger, renderPlanning, openFlags, checkAdherence, checkServes,
-  observeCommander, finishCommanderGoal, estimateTokens as ledgerTokens,
+  observeCommander, reconcileCommander, finishCommanderGoal, estimateTokens as ledgerTokens,
 } from './plans.mjs';
 
 const MAX_DECISIONS = 3000;
@@ -202,6 +203,11 @@ function retryText(error) {
   return `That didn't work: ${error}. Look at the legal choices again and reply with one JSON object.`;
 }
 
+function opportunityKey(p) {
+  return p && JSON.stringify([p.game_seq, p.action_type, p.message, p.response_type, p.required, p.can_cancel,
+    p.choices?.map(choice => [choice.id, choice.index]), p.min, p.max, p.items]);
+}
+
 /**
  * Play one game to its end. Everything external is injected so tests can run
  * it against a fake bridge and a fake model.
@@ -209,11 +215,20 @@ function retryText(error) {
  *   callModel  async ({ messages, temperature, maxTokens }) -> { content, usage }
  *   record     from createGameRecord
  */
-export async function playGame({
+export async function playGame(options) {
+  let observation;
+  try {
+    return await playGameLoop(options, observer => { observation = observer; });
+  } finally {
+    observation?.stop();
+  }
+}
+
+async function playGameLoop({
   bridge, callModel, record, mode = 'planning', temperature = 0.2, maxTokens = 300,
   log = () => {}, clock = () => performance.now(), startRetries = 150, startRetryMs = 2000, planMaxTokens = 600,
   control = null, recall = null, recallKnowledge = null, rules = null, deckMemory = '', captureVisibleState = false, commander = false,
-}) {
+}, keepObserver) {
   // rules (D-023, optional): (p) -> { text, ids } | null, the official rules for the keywords in view. Off unless given.
   // recall (the Memory rung; the server's memory search): async (text) -> searchMemories' result, or null.
   // control (the server's runtime; absent in plain runs): onEvent(type, data), beforeDecision, coachNotes, review, shouldStop.
@@ -229,6 +244,7 @@ export async function playGame({
   const recallFrame = row => ({
     n: row.n, kind: row.at_decision ? 'planning' : 'decision', at_decision: row.at_decision ?? row.n,
     turn: row.turn, context: row.context ?? null, message: row.message ?? null, rules: row.rules ?? null,
+    state_revision: row.prompt_revision ?? row.state_revision ?? null,
   });
 
   async function rememberKnowledge(row, p) {
@@ -310,6 +326,27 @@ export async function playGame({
   };
   // The Planning rung's ledger (every built rung has one).
   let ledger = planningOn ? createLedger({ commander }) : null;
+  const tracksSituation = commander && typeof bridge.readObservation === 'function';
+  const situation = tracksSituation ? createSituation(observation => {
+    const updated = structuredClone(ledger);
+    observation.planning = [
+      ...reconcileCommander(updated, observation),
+      ...observeCommander(updated, { board: observation.board, turn: observation.turn,
+        observation: observation.observation, revision: observation.revision }),
+    ];
+    observation.recall = 'stale';
+    record.observation?.(observation);
+    ledger = updated;
+    emit('observation', { observation, ledger });
+  }) : null;
+  let warnedAboutObservation = false;
+  const observer = situation ? observeWhilePlaying(bridge.readObservation, situation, {
+    onError: error => {
+      if (!warnedAboutObservation) log(`Seat observation unavailable: ${error.message}`);
+      warnedAboutObservation = true;
+    },
+  }) : null;
+  if (observer) keepObserver(observer);
   let lastPlannedTurn = 0;
   if (MEMORY_MODES.has(mode)) totals.memory = { recalls: 0, shown: 0, distinct: 0 };
   if (planningOn) totals.planning = { calls: 0, model_calls: 0, prompt_tokens: 0, completion_tokens: 0, think_ms_total: 0, outcomes: {} };
@@ -319,7 +356,9 @@ export async function playGame({
     const planning = totals.planning.calls + 1;
     const t0 = clock();
     let prompt = renderPlanning({ ledger, boardText: renderBoard(p.board), recent: evidence.takeRecent(), turn });
-    const row = { n: planning, turn, at_decision: totals.decisions + 1, context: p.context, prompt, open_flags_before: openFlags(ledger).map((f) => f.id), attempts: [], calls: [] };
+    const row = { n: planning, turn, at_decision: totals.decisions + 1, context: p.context, prompt,
+      ...(situation && { state_revision: situation.current?.game_seq === p.game_seq ? situation.current.revision : null }),
+      open_flags_before: openFlags(ledger).map((f) => f.id), attempts: [], calls: [] };
     const remembered = await remember(row, planningQuery(p, ledger), knowledgeOn ? 2 : RECALL_SHOWN.planning);
     if (remembered) row.prompt = prompt = `${remembered}\n\n${prompt}`;
     const knowledgeText = await rememberKnowledge(row, p);
@@ -358,7 +397,8 @@ export async function playGame({
         else if (!Array.isArray(parsed.reply.ops)) { a.result = 'unparseable'; a.error = 'the reply needs "ops": a list'; }
         else {
           a.parsed = parsed.reply;
-          const r = applyOps(ledger, parsed.reply.ops, { turn, board: p.board, planning, decision: row.at_decision });
+          const board = situation?.current?.board ?? p.board;
+          const r = applyOps(ledger, parsed.reply.ops, { turn, board, planning, decision: row.at_decision });
           a.applied = r.applied;
           a.rejected = r.rejected;
           if (!r.rejected.length) { a.result = 'ok'; result = r; }
@@ -389,6 +429,7 @@ export async function playGame({
 
   // Wait for the game to start: before it does, the bridge answers with an error.
   let p = null;
+  if (observer) void observer.refresh();
   for (let i = 0; i <= startRetries; i++) {
     p = await bridge.call('pass_priority', {});
     if (!p?.error) break;
@@ -419,6 +460,14 @@ export async function playGame({
     }
     bridgeErrors = 0;
     if (!p?.action_pending) { p = await bridge.call('pass_priority', {}); continue; }
+    if (observer) {
+      await observer.refresh();
+      if (situation.current?.game_seq > p.game_seq && bridge.readChoice) {
+        p = await bridge.readChoice();
+        if (!p?.action_pending) { p = await bridge.call('pass_priority', {}); continue; }
+      }
+      if (Array.isArray(p.board)) p = { ...p, board: seatBoard(p.board) };
+    }
     emit('pending', { p, ledger, recent: evidence.peekRecent() });
 
     const before = { board: p.board, turn: turnOf(p.context), decision: totals.decisions + 1 };
@@ -442,11 +491,14 @@ export async function playGame({
     const t0 = clock();
     fulfillStartedAt = null;
     const turn = turnOf(p.context);
+    let basedOn = situation?.current?.game_seq === p.game_seq ? situation?.current : null;
     if (turn) totals.turns = Math.max(totals.turns, turn);
     const row = {
       n: totals.decisions + 1, turn, context: p.context, action_type: p.action_type, message: p.message,
       response_type: p.response_type, required: p.required ?? null, can_cancel: p.can_cancel ?? null,
       pass_legal: passIsLegal(p), choices: p.choices || [], attempts: [], calls: [],
+      ...(situation && { state_revision: basedOn?.revision ?? null, observation: basedOn?.observation ?? null }),
+      ...(p.incoming_attackers?.length && { incoming_attackers: p.incoming_attackers }),
       ...(captureVisibleState && { visible_state: {
         board: p.board ?? null, stack: p.stack ?? null, combat: p.combat ?? null,
         incoming_attackers: p.incoming_attackers ?? null, min: p.min ?? null, max: p.max ?? null,
@@ -458,49 +510,78 @@ export async function playGame({
     // Back at a priority stop, the spell is on the stack or was cancelled: either way, it's done being put together.
     if (isPriority(p)) casting = null;
     if (onlyPass(p)) {
-      const r = await warden.act('table_runtime', 'mtg_pass', {}, 'Passing is the only legal option.');
-      record.receipt(r.receipt);
-      row.outcome = 'auto_passed';
-      row.decided_by = 'auto';
+      const current = situation?.current?.game_seq > p.game_seq && bridge.readChoice ? await bridge.readChoice() : p;
+        if (opportunityKey(current) !== opportunityKey(p) || !current?.action_pending) {
+        row.outcome = 'situation_superseded';
+        row.decided_by = null;
+        next = current;
+      } else {
+        const r = await warden.act('table_runtime', 'mtg_pass', {}, 'Passing is the only legal option.');
+        record.receipt(r.receipt);
+        row.outcome = 'auto_passed';
+        row.decided_by = 'auto';
+        next = r.decision === 'ACCEPT' && !bridgeRejected(r.fetched) ? r.fetched : null;
+      }
       row.first_attempt_valid = null;
-      next = r.decision === 'ACCEPT' && !bridgeRejected(r.fetched) ? r.fetched : null;
     } else {
       totals.asked += 1;
       // Coaching only: the runtime may hold here (pause, step) before Steve is asked.
       if (control?.beforeDecision) await control.beforeDecision({ p, n: row.n, turn: row.turn });
-      let prompt = renderDecision(p, { recent: evidence.peekRecent() });
-      const rulesFound = rules ? (() => { try { return rules(p); } catch { return null; } })() : null;
-      if (rulesFound?.text) {
-        row.rules = rulesFound.ids;
-        prompt = `=== RULES ===\nThe official rules for keywords in view:\n${rulesFound.text}\n\n${prompt}`;
+      async function decisionPrompt() {
+        if (situation) row.prompt_revision = basedOn?.revision ?? null;
+        const ledgerText = planningOn ? renderLedger(ledger) : '';
+        let prompt = renderDecision(p, { recent: evidence.peekRecent() });
+        const rulesFound = rules ? (() => { try { return rules(p); } catch { return null; } })() : null;
+        if (rulesFound?.text) {
+          row.rules = rulesFound.ids;
+          prompt = `=== RULES ===\nThe official rules for keywords in view:\n${rulesFound.text}\n\n${prompt}`;
+        }
+        if (casting) {
+          row.casting = casting;
+          prompt = `=== IN PROGRESS ===\n${castingLine(casting)}\n\n${prompt}`;
+        }
+        const remembered = await remember(row, decisionQuery(p), knowledgeOn ? 1 : RECALL_SHOWN.decision);
+        if (remembered) prompt = `=== RECALLED LESSONS ===\n${remembered}\n\n${prompt}`;
+        const knowledgeText = await rememberKnowledge(row, p);
+        if (knowledgeText) prompt = `=== DOMAIN KNOWLEDGE ===\n${knowledgeText}\n\n${prompt}`;
+        if (planningOn) {
+          // Only the active ledger goes in; its full history stays in plans.jsonl.
+          row.ledger_tokens = ledgerTokens(ledgerText);
+          prompt = `=== GOALS & PLANS ===\n${ledgerText}\n\n${prompt}`;
+        }
+        // Coaching only: Brad's recent coaching this game, recorded on the row.
+        const coachNotes = control?.coachNotes?.() || '';
+        if (coachNotes) {
+          row.coach_notes = coachNotes;
+          prompt = `=== COACHING ===\n${coachNotes}\n\n${prompt}`;
+        }
+        return prompt;
       }
-      if (casting) {
-        row.casting = casting;
-        prompt = `=== IN PROGRESS ===\n${castingLine(casting)}\n\n${prompt}`;
-      }
-      const remembered = await remember(row, decisionQuery(p), knowledgeOn ? 1 : RECALL_SHOWN.decision);
-      if (remembered) prompt = `=== RECALLED LESSONS ===\n${remembered}\n\n${prompt}`;
-      const knowledgeText = await rememberKnowledge(row, p);
-      if (knowledgeText) prompt = `=== DOMAIN KNOWLEDGE ===\n${knowledgeText}\n\n${prompt}`;
-      if (planningOn) {
-        // Only the active ledger goes in; its full history stays in plans.jsonl.
-        const ledgerText = renderLedger(ledger);
-        row.ledger_tokens = ledgerTokens(ledgerText);
-        prompt = `=== GOALS & PLANS ===\n${ledgerText}\n\n${prompt}`;
-      }
-      // Coaching only: Brad's recent coaching this game, recorded on the row.
-      const coachNotes = control?.coachNotes?.() || '';
-      if (coachNotes) {
-        row.coach_notes = coachNotes;
-        prompt = `=== COACHING ===\n${coachNotes}\n\n${prompt}`;
-      }
-      row.prompt = prompt;
-      const messages = [{ role: 'system', content: system }, { role: 'user', content: prompt }];
+      row.prompt = await decisionPrompt();
+      let messages = [{ role: 'system', content: system }, { role: 'user', content: row.prompt }];
       let moved = null;
       let failures = 0;
+      let reconsideredState = false;
+      let superseded = false;
       let brad = null;          // Brad's own move, when he takes over this decision (coaching)
-      for (let attempt = 1; !moved && !brad && failures < 2; attempt++) {
-        const a = { n: attempt };
+
+      async function revalidate(reply, a) {
+        if (!observer) return null;
+        await observer.refresh();
+        const current = bridge.readChoice ? await bridge.readChoice() : p;
+        const sameOpportunity = current?.action_pending && opportunityKey(current) === opportunityKey(p);
+        const premises = Array.isArray(reply.depends_on) ? reply.depends_on.filter(id =>
+          typeof id === 'string' && /^(?:p\d+|life|stack|combat)$/u.test(id)).slice(0, 8) : [];
+        const freshness = situation.freshness(basedOn, { premises, serves: reply.serves });
+        a.revalidation = { ...freshness, current_revision: situation.current?.revision ?? null,
+          legality: sameOpportunity ? (validateReply(reply, current).ok ? 'legal' : 'illegal') : 'opportunity_changed' };
+        if (a.revalidation.legality !== 'legal') return { current };
+        if (freshness.status === 'stale') return { current, reconsider: true };
+        return null;
+      }
+
+      for (let attempt = 1; !moved && !brad && !superseded && failures < 2; attempt++) {
+        const a = { n: attempt, ...(situation && { state_revision: basedOn?.revision ?? null, observation: basedOn?.observation ?? null }) };
         const callStart = clock();
         let content = '';
         try {
@@ -541,9 +622,19 @@ export async function playGame({
               a.error = v.error;
             } else {
               a.move = { verb: v.verb, args: v.args };
+              let changed = await revalidate(parsed.reply, a);
               // Coaching only: Brad sees the legal proposal before it goes in.
-              const verdict = control?.review ? await control.review({ p, row, attempt: a, move: a.move, why: v.why }) : null;
-              if (verdict?.action === 'reconsider') {
+              const verdict = !changed && control?.review ? await control.review({ p, row, attempt: a, move: a.move, why: v.why }) : null;
+              if (verdict?.action === 'approve') changed = await revalidate(parsed.reply, a);
+              if (changed?.reconsider && !reconsideredState) {
+                a.result = 'situation_reconsider';
+                reconsideredState = true;
+                p = { ...changed.current, board: seatBoard(changed.current.board ?? situation.current.board) };
+              } else if (changed) {
+                a.result = 'situation_superseded';
+                superseded = true;
+                next = changed.current;
+              } else if (verdict?.action === 'reconsider') {
                 a.result = 'reconsider';
                 note = verdict.note || '';
                 (row.coaching ||= []).push({ kind: 'reconsider', at_attempt: attempt, proposed: a.move, note });
@@ -573,13 +664,20 @@ export async function playGame({
             }
           }
         }
-        const failed = !['ok', 'reconsider', 'overridden'].includes(a.result);
+        const nonFailures = ['ok', 'reconsider', 'overridden', 'situation_reconsider', 'situation_superseded'];
+        const failed = !nonFailures.includes(a.result);
         // A repeat of the same failed answer is worth knowing: low temperature doesn't guarantee a new one.
-        const lastFailed = [...row.attempts].reverse().find((x) => !['ok', 'reconsider', 'overridden'].includes(x.result));
+        const lastFailed = [...row.attempts].reverse().find(x => !nonFailures.includes(x.result));
         if (failures === 1 && lastFailed && content.trim() && content.trim() === String(lastFailed.raw || '').trim()) a.repeated_first = true;
         row.attempts.push(a);
         if (failed) failures += 1;
-        if (!moved && !brad && failed && failures === 1) {
+        if (a.result === 'situation_reconsider') {
+          basedOn = situation.current?.game_seq === p.game_seq ? situation.current : null;
+          const refreshedPrompt = await decisionPrompt();
+          a.reconsider_prompt = refreshedPrompt;
+          messages = [{ role: 'system', content: system },
+            { role: 'user', content: `A premise of your earlier move changed. Evaluate this updated situation.\n\n${refreshedPrompt}` }];
+        } else if (!moved && !brad && failed && failures === 1) {
           messages.push({ role: 'assistant', content: content || '(no reply)' }, { role: 'user', content: retryText(a.error) });
         } else if (a.result === 'reconsider') {
           const latestCoach = control?.coachNotes?.() || '';
@@ -587,7 +685,7 @@ export async function playGame({
         }
       }
       // Coaching only: after two failures Brad may pick the move instead of the runtime.
-      if (!moved && !brad && control?.review) {
+      if (!moved && !brad && !superseded && control?.review) {
         const verdict = await control.review({ p, row, attempt: null, move: null, why: '' });
         if (verdict?.action === 'override') {
           brad = verdict;
@@ -595,10 +693,18 @@ export async function playGame({
         }
       }
 
-      const VALID = ['ok', 'reconsider', 'overridden'];
+      const VALID = ['ok', 'reconsider', 'overridden', 'situation_reconsider'];
       row.first_attempt_valid = VALID.includes(row.attempts[0]?.result);
       if (row.first_attempt_valid) totals.first_attempt_valid += 1;
       let bradMoved = null;
+      if (!moved && !superseded && observer && bridge.readChoice) {
+        const current = await bridge.readChoice();
+        if (!current?.action_pending || opportunityKey(current) !== opportunityKey(p)) {
+          brad = null;
+          superseded = true;
+          next = current;
+        }
+      }
       if (brad) {
         // Brad's move goes through the same Warden, under his own name.
         const v = validateReply(brad.reply, p);
@@ -626,6 +732,9 @@ export async function playGame({
           row.plan_check = checkAdherence(ledger, p, ok.move);
           Object.assign(row, checkServes(ledger, ok.parsed?.serves, row.plan_check));
         }
+      } else if (superseded) {
+        row.outcome = 'situation_superseded';
+        row.decided_by = null;
       } else {
         const fb = fallbackMove(p);
         const lastError = row.brad_move?.error || row.attempts.at(-1)?.error || 'no usable answer';

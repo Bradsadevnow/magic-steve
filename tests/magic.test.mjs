@@ -168,10 +168,25 @@ test('legality: passes only where legal, ids must be offered, combat ids are che
   const attack = { ...D.land, choices: [{ id: 'p5', index: 0, name: 'Hired Claw' }] };
   assert.deepEqual(validateReply({ attackers: 'p5' }, attack).args, { attackers: 'p5' });
   assert.match(validateReply({ attackers: 'p5,p9' }, attack).error, /p9 is not/);
-  assert.deepEqual(validateReply({ blockers: 'p5:p1' }, attack).args, { blockers: 'p5:p1' });
   const amount = { action_pending: true, response_type: 'amount', min: 1, max: 3 };
   assert.deepEqual(validateReply({ amount: 2 }, amount).args, { amount: 2 });
   assert.match(validateReply({ amount: 9 }, amount).error, /outside 1..3/);
+});
+
+test('menace permits an unblocked attacker or two distinct blockers in the same declaration', () => {
+  const p = { ...D.land, message: 'Select blockers',
+    choices: [{ id: 'p5', name: 'Elvish Mystic', choice_type: 'blocker' }, { id: 'p6', name: 'Scarblade', choice_type: 'blocker' }],
+    incoming_attackers: [{ id: 'p1', name: 'Abomination of Llanowar' }, { id: 'p2', name: 'Rhys the Exiled' }],
+    board: [{ battlefield: [{ id: 'p1', rules: ["Menace (This creature can't be blocked except by two or more creatures.)"] }] }],
+  };
+  assert.match(renderDecision(p), /Abomination of Llanowar \(menace\)/);
+  assert.match(renderDecision(p), /"blockers":"p5:p1,p6:p1"/);
+  assert.match(validateReply({ blockers: 'p5:p1,p6:p2' }, p).error, /Abomination of Llanowar has menace/);
+  assert.match(validateReply({ blockers: 'p5:p1,p5:p1' }, p).error, /at most one/);
+  assert.match(validateReply({ blockers: 'p5:p9' }, p).error, /Invalid block assignment/);
+  assert.equal(validateReply({ choice: 'p5' }, p).ok, false);
+  assert.equal(validateReply({ choice: 'no' }, p).verb, 'mtg_pass');
+  assert.deepEqual(validateReply({ blockers: 'p5:p1,p6:p1' }, p).args, { blockers: 'p5:p1,p6:p1' });
 });
 
 test('damage splits: listed with limits, validated, never passable, with a legal runtime default', () => {
@@ -299,7 +314,7 @@ test('the bridge client reads plain JSON and SSE replies', () => {
 
 test('env 2: the stack says whose spell it is, and a target question names his own spell; target order is untouched', async () => {
   const { renderDecision, targetsSelf, TABLE_ENV_VERSION } = await import('../server/magic/decide.mjs');
-  assert.equal(TABLE_ENV_VERSION, 4);
+  assert.equal(TABLE_ENV_VERSION, 8);
   const board = [{ name: 'Steve', is_you: true, life: 20, library_size: 52, hand_size: 6 }, { name: 'Mage', life: 20, library_size: 53, hand_size: 5 }];
   const choices = [{ id: 'p2', name: 'Steve', is_you: true, target_type: 'player' }, { id: 'p7', name: 'Llanowar Elves', target_type: 'permanent' }, { id: 'p1', name: 'Mage', target_type: 'player' }];
   const p = { action_type: 'GAME_TARGET', message: 'Select any target', context: 'T1', board, stack: [{ name: 'Shock', owner: 'Steve' }], response_type: 'select', choices };

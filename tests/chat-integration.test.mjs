@@ -125,6 +125,9 @@ test('cockpit API streams drafts, commits once, persists thinking, and aborts cl
   const base = `http://127.0.0.1:${port}`;
   for (let i = 0; i < 100 && !logs.includes('server listening'); i++) await delay(25);
   assert.match(logs, /server listening/, logs);
+  const blockModule = await fetch(`${base}/server/magic/block-assignment.mjs`);
+  assert.match(blockModule.headers.get('content-type'), /javascript/);
+  assert.match(await blockModule.text(), /export function blockError/);
   const migrated = new DatabaseSync(dbPath, { readOnly: true });
   const archived = migrated.prepare('SELECT content, mode, activity_id, activity_run_id, activity_context_id FROM stm_turns WHERE id = 1').get();
   migrated.close();

@@ -42,6 +42,7 @@ export function createGameRecord(meta, { now = new Date(), dir = gamesDir() } = 
     receipt: (row) => append('receipts.jsonl', row),
     plan: (row) => append('plans.jsonl', row),
     events: (rows) => { for (const r of rows) append('events.jsonl', r); },
+    observation: (row) => append('observations.jsonl', row),
     appendLog: (text) => fs.appendFileSync(path.join(folder, 'game-log.txt'), String(text || '')),
     finish: (result) => write('result.json', { finished_at: new Date().toISOString(), ...result }),
   };

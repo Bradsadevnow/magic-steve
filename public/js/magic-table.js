@@ -6,6 +6,7 @@
 import { burstFrom } from './sparkle.js';
 import { CommanderSetup } from './commander-setup.js';
 import { LiveRecall } from './live-recall.js';
+import { blockAttackers, blockerChoices, blockError } from '../../server/magic/block-assignment.mjs';
 
 const art = name => `/api/magic/art?name=${encodeURIComponent(name)}`;
 
@@ -139,6 +140,7 @@ export class MagicTable {
     this.channel?.addEventListener('message', ({ data }) => {
       if (data?.type === 'scores') this.applyScoresUpdate(data);
       if (data?.type === 'picked' && this.table) {
+        if (data.game !== this.table.game?.id || data.decision !== this.table.proposal?.n) return;
         this.picked = new Set(data.picked || []);
         this.render(this.table);
       }
@@ -272,6 +274,7 @@ export class MagicTable {
 
   render(table) {
     if (!this.root) return;
+    if (this.table?.game?.id !== table.game?.id || this.table?.proposal?.n !== table.proposal?.n) this.picked.clear();
     this.table = table;
     const g = table.game;
     const live = table.active;
@@ -295,13 +298,13 @@ export class MagicTable {
     this.chatInput.disabled = !canTalk || Boolean(c.talking);
     this.chatInput.placeholder = !live ? 'The game is over.' : g.run_mode === 'benchmark' ? 'Benchmark games are unassisted: no chat.'
       : c.talking ? 'Steve is answering…' : 'Ask about the board, explain a play, teach him something…';
-    const players = table.pending?.board || [];
+    const players = table.seat_board || table.pending?.board || [];
     this.drawSide(this.them, players.find(p => !p.is_you), false, g.workshop?.commanders?.opponent);
     this.drawSide(this.me, players.find(p => p.is_you), true, g.workshop?.commanders?.steve);
     this.drawMiddle(table.pending);
     this.drawDecision(table.pending, table.proposal);
     this.drawProposal(table.proposal, table.pending);
-    this.drawLedger(table.ledger);
+    this.drawLedger(table.ledger, table.situation);
     if (g.id !== this.scoreGameId) {
       this.scoreGameId = g.id;
       this.scores = {};
@@ -354,6 +357,7 @@ export class MagicTable {
   }
 
   choiceIds() {
+    if (blockerChoices(this.table?.pending || {}).length) return new Set();
     return new Set((this.table?.pending?.choices || []).map(ch => String(ch.id ?? ch.index)));
   }
 
@@ -444,30 +448,68 @@ export class MagicTable {
     this.decisionBody.replaceChildren();
     if (!p) { this.decisionBody.append(el('p', 'subtext', 'Waiting for the game…')); return; }
     this.decisionBody.append(el('p', 'table-ask', p.message || p.action_type));
+    const blockers = blockerChoices(p);
     const list = el('ul', 'table-choices');
-    for (const ch of p.choices || []) {
+    if (blockers.length) {
+      this.decisionBody.append(el('p', 'subtext', 'Choose which creatures block each attacker.'), this.drawBlockChoices(p, blockers, proposal));
+    }
+    for (const ch of blockers.length ? [] : p.choices || []) {
       const key = String(ch.id ?? ch.index);
       const item = el('li');
       const btn = el('button', `table-choice${this.picked.has(key) ? ' is-picked' : ''}`);
       btn.type = 'button';
       btn.disabled = !proposal;
-      btn.textContent = `${ch.description ?? ch.name ?? key}${ch.action ? ` · ${ch.action}` : ch.choice_type ? ` · ${ch.choice_type}` : ''}`;
+      const label = /see screenshot/i.test(ch.description || '') ? ch.name ?? key : ch.description ?? ch.name ?? key;
+      btn.textContent = `${label}${ch.action ? ` · ${ch.action}` : ch.choice_type ? ` · ${ch.choice_type}` : ''}`;
       btn.addEventListener('click', () => this.togglePick(key));
       item.append(btn);
       list.append(item);
     }
     if (!(p.choices || []).length) list.append(el('li', 'subtext', 'Nothing to do but pass.'));
-    this.decisionBody.append(list);
+    if (!blockers.length) this.decisionBody.append(list);
     if (proposal) {
-      const pass = el('button', `table-choice table-choice--pass${this.picked.has('no') ? ' is-picked' : ''}`, 'Pass / no');
+      const pass = el('button', `table-choice table-choice--pass${this.picked.has('no') ? ' is-picked' : ''}`, blockers.length ? 'No blocks' : 'Pass / no');
       pass.type = 'button';
       pass.addEventListener('click', () => {
         this.picked = new Set(['no']);
-        this.channel?.postMessage({ type: 'picked', picked: ['no'] });
-        this.render(this.table);
+        this.updatePicks();
       });
       this.decisionBody.append(pass);
     }
+  }
+
+  drawBlockChoices(p, blockers, proposal) {
+    const groups = el('div', 'table-block-groups');
+    for (const attacker of blockAttackers(p)) {
+      const group = el('fieldset', 'table-block-group');
+      group.append(el('legend', '', `${attacker.name}${attacker.menace ? ' · Menace (2+ blockers)' : ''}`));
+      for (const blocker of blockers) {
+        const key = `${blocker.id ?? blocker.index}:${attacker.id}`;
+        const label = el('label', 'table-block-choice');
+        const check = el('input');
+        check.type = 'checkbox';
+        check.checked = this.picked.has(key);
+        check.disabled = !proposal;
+        check.addEventListener('change', () => this.toggleBlock(key));
+        label.append(check, el('span', '', blocker.name || blocker.id));
+        group.append(label);
+      }
+      groups.append(group);
+    }
+    const picked = [...this.picked];
+    if (picked.length && picked[0] !== 'no') {
+      const error = blockError(p, picked);
+      if (error) groups.append(el('p', 'table-proposal-warn', error));
+    }
+    return groups;
+  }
+
+  toggleBlock(key) {
+    const assigned = this.picked.has(key);
+    const blocker = key.split(':')[0];
+    this.picked = new Set([...this.picked].filter(pair => pair !== 'no' && pair.split(':')[0] !== blocker));
+    if (!assigned) this.picked.add(key);
+    this.updatePicks();
   }
 
   togglePick(key) {
@@ -479,7 +521,11 @@ export class MagicTable {
     } else {
       this.picked = new Set([key]);
     }
-    this.channel?.postMessage({ type: 'picked', picked: [...this.picked] });
+    this.updatePicks();
+  }
+
+  updatePicks() {
+    this.channel?.postMessage({ type: 'picked', picked: [...this.picked], game: this.table.game?.id, decision: this.table.proposal?.n });
     this.render(this.table);
   }
 
@@ -489,6 +535,7 @@ export class MagicTable {
     const p = this.table?.pending || {};
     if (!keys.length) return null;
     if (keys[0] === 'no') return { choice: 'no' };
+    if (blockerChoices(p).length) return blockError(p, keys) ? null : { blockers: keys.join(',') };
     if ((p.choices || []).some(ch => ch.choice_type === 'attacker')) return keys.includes('all') ? { attackers: 'all' } : { attackers: keys.join(',') };
     return { choice: keys[0] };
   }
@@ -582,7 +629,7 @@ export class MagicTable {
 
   drawProposal(proposal) {
     this.proposal.hidden = !proposal;
-    this.overrideBtn.disabled = !this.picked.size;
+    this.overrideBtn.disabled = !this.pickReply();
     if (!proposal) return;
     this.proposalBody.replaceChildren();
     if (proposal.failed) {
@@ -604,11 +651,16 @@ export class MagicTable {
     doc.getElementById('table-approve').disabled = Boolean(proposal.failed);
   }
 
-  drawLedger(ledger) {
+  drawLedger(ledger, situation) {
     const entries = ledger?.entries || [];
     this.ledger.hidden = !ledger;
     if (!ledger) return;
     this.ledgerBody.replaceChildren();
+    if (situation) {
+      const label = [`Seat revision ${situation.revision}`, situation.observation, situation.gap && 'Snapshot gap',
+        situation.recall_stale && 'Recall awaiting this revision'].filter(Boolean).join(' · ');
+      this.ledgerBody.append(el('p', 'subtext', label));
+    }
     if (ledger.commander) {
       const draw = (parent, root) => {
         for (const entry of entries.filter(item => (item.parent ?? null) === parent)) {
@@ -662,7 +714,8 @@ export class MagicTable {
     for (const proof of ending.evidence ?? []) {
       const source = proof.source === 'engine_history' ? proof.line
         : proof.source === 'game_result' ? `Recorded result: ${proof.winner}`
-          : `Visible board: ${proof.cards.map(card => card.name).join(', ')}`;
+          : proof.source === 'snapshot_difference' ? `${proof.observation} · Seat revision ${proof.revision} · Cause unknown`
+            : `Visible board: ${proof.cards.map(card => card.name).join(', ')}${proof.observation ? ` · ${proof.observation}` : ''}`;
       detail.append(el('p', 'subtext', source));
     }
     return detail;
@@ -765,11 +818,18 @@ export class MagicTable {
             box.append(el('p', 'table-msg', full.error));
           } else {
             box.append(el('p', 'table-inspect-label', 'Prompt sent to model'));
+            if (full.state_revision) box.append(el('p', 'subtext', `Seat revision ${full.state_revision} · ${full.observation}`));
             box.append(el('pre', 'table-observation', full.prompt || '(empty)'));
             const attempts = full.attempts || [];
             if (attempts.length) {
               box.append(el('p', 'table-inspect-label', `Model replies (${attempts.length})`));
-              const rawText = attempts.map((a, idx) => `#${idx + 1} [${a.result}]${a.error ? ` ${a.error}` : ''}\n${a.raw || ''}`).join('\n\n---\n\n');
+              const rawText = attempts.map((a, idx) => {
+                const audit = a.revalidation;
+                const status = audit ? `\nLegality ${audit.legality} · Freshness ${audit.status}` +
+                  (audit.observations.length ? ` · ${audit.observations.join(', ')}` : '') : '';
+                return `#${idx + 1} [${a.result}]${a.state_revision ? ` · Seat revision ${a.state_revision}` : ''}${status}` +
+                  `${a.error ? `\n${a.error}` : ''}\n${a.raw || ''}`;
+              }).join('\n\n---\n\n');
               box.append(el('pre', 'table-observation', rawText));
             }
           }

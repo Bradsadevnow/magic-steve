@@ -95,6 +95,27 @@ test('Mind & Scoring renders Commander endings with evidence and the associated 
   assert.match(text(table.ledgerBody), /Completed · confirmed · decision #8.*Steve cast Elvish Mystic/);
 });
 
+test('the Table assigns multiple blockers to a named attacker and moves a blocker between assignments', () => {
+  const table = new MagicTable({ getElementById: () => null, createElement: () => new Element() });
+  const p = {
+    choices: [{ id: 'p5', name: 'Elvish Mystic', choice_type: 'blocker' }, { id: 'p6', name: 'Lys Alana Scarblade', choice_type: 'blocker' }],
+    incoming_attackers: [{ id: 'p1', name: 'Abomination of Llanowar', rules: ['Menace'] }, { id: 'p2', name: 'Rhys the Exiled' }],
+  };
+  table.table = { pending: p };
+  table.picked = new Set();
+  const controls = table.drawBlockChoices(p, p.choices, {});
+  const [abomination, rhys] = controls.children;
+  assert.match(abomination.children[0].textContent, /Abomination of Llanowar.*Menace/);
+  assert.equal(abomination.children[1].children[1].textContent, 'Elvish Mystic');
+  abomination.children[1].children[0].listeners.change();
+  assert.equal(table.pickReply(), null);
+  abomination.children[2].children[0].listeners.change();
+  assert.deepEqual(table.pickReply(), { blockers: 'p5:p1,p6:p1' });
+  rhys.children[1].children[0].listeners.change();
+  assert.deepEqual([...table.picked], ['p6:p1', 'p5:p2']);
+  assert.equal(table.pickReply(), null);
+});
+
 test('Commander Table shows public zone presence and only displays supplied counters', () => {
   const table = new MagicTable({ getElementById: () => null, createElement: () => new Element() });
   table.table = { pending: { choices: [] } };

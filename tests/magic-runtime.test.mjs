@@ -137,6 +137,20 @@ test('coaching: paused at the start, one step at a time, and only real moves rev
   assert.match(summarize(readGames(dir))[0].condition, /\| coaching \|/);
 });
 
+test('coaching can replace no blocks with two blockers and records creature names', async (t) => {
+  const p = { ...decision(1), message: 'Select blockers',
+    choices: [{ id: 'p5', name: 'Elvish Mystic', choice_type: 'blocker' }, { id: 'p6', name: 'Scarblade', choice_type: 'blocker' }],
+    incoming_attackers: [{ id: 'p1', name: 'Abomination of Llanowar', rules: ['Menace'] }] };
+  const { runtime, bridge } = setup(t, ['{"choice":"no"}'], [p, { game_over: true }]);
+  await runtime.start({ mode: 'planning', run_mode: 'coaching', review: true });
+  await until(() => runtime.snapshot().proposal, 'review of no blocks');
+  assert.throws(() => runtime.decide({ action: 'override', reply: { blockers: 'p5:p1' } }), /menace/);
+  runtime.decide({ action: 'override', reply: { blockers: 'p5:p1,p6:p1' } });
+  await runtime.current().done;
+  assert.deepEqual(bridge.moves, [{ blockers: 'p5:p1,p6:p1' }]);
+  assert.match(runtime.snapshot().decisions[0].move, /Elvish Mystic blocks Abomination of Llanowar.*Scarblade blocks Abomination of Llanowar/);
+});
+
 test('stopping a coached game that waits for review ends it as stopped', async (t) => {
   const { runtime } = setup(t, ['{"choice": "p3", "why": "burn"}'], [decision(1), decision(2), { game_over: true }]);
   await runtime.start({ mode: 'planning', run_mode: 'coaching', review: true });

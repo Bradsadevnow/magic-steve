@@ -49,11 +49,15 @@ export function describeMove(row) {
   const ok = row.brad_move?.args && !row.brad_move.error ? { move: row.brad_move }
     : [...(row.attempts || [])].reverse().find(attempt => attempt.result === 'ok');
   const args = ok?.move?.args || {};
-  const name = id => row.choices?.find(choice => choice.id === id)?.name || id;
+  const name = id => row.choices?.find(choice => String(choice.id ?? choice.index) === id)?.name ||
+    (row.incoming_attackers ?? row.visible_state?.incoming_attackers)?.find(attacker => String(attacker.id) === id)?.name || id;
   const names = list => String(list).split(',').map(id => name(id.trim())).join(', ');
   if (ok?.move?.verb === 'mtg_pass' || args.passed) return 'passed';
   if (args.attackers) return args.attackers === 'all' ? 'attacked with everything' : `attacked with ${names(args.attackers)}`;
-  if (args.blockers) return `blocked: ${args.blockers}`;
+  if (args.blockers) return String(args.blockers).split(',').map(pair => {
+    const [blocker, attacker] = pair.trim().split(':');
+    return `${name(blocker)} blocks ${name(attacker)}`;
+  }).join(' · ');
   if (args.amounts) return `split ${args.amounts}`;
   if (args.amount !== undefined) return `chose ${args.amount}`;
   if (args.choice === 'all') return 'chose all';

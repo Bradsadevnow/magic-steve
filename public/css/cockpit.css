@@ -3191,6 +3191,10 @@ main#workspace[data-view="table"] { width: calc(100% - 24px); max-width: none; m
 .recall-fields dt { font-weight: 600; }
 .recall-fields dd { margin: 0; }
 .recall-prompt { margin: 6px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.table-block-groups { display: grid; gap: 8px; margin: 8px 0; }
+.table-block-group { display: flex; flex-wrap: wrap; gap: 8px 14px; min-width: 0; border: 1px solid var(--line); border-radius: 8px; }
+.table-block-group legend { font-weight: 650; }
+.table-block-choice { display: inline-flex; align-items: center; gap: 5px; }
 .table-history-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
 .table-score-bar { display: inline-flex; flex-wrap: wrap; gap: 4px; }
 .table-score-btn {

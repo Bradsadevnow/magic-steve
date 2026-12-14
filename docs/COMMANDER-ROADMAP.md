@@ -31,17 +31,29 @@ Commander environment 5 starts with the fixed goal of winning. The versioned led
 
 Objectives and tasks support observable criteria such as control of named permanents or a recorded cast. A type-dependent check needs evidence about the current permanent. Missing telemetry leaves the claim unverified. The recorded result settles the game goal. Completed, failed, invalidated, and abandoned are plan endings. Mind & Scoring shows the reason and supporting evidence, and the existing human 0–4 decision ratings remain the only numeric judgment.
 
-Commander environment 6 restores the decision prompt's legal-choice and JSON instructions on Windows. Environment 5 games from affected Windows checkouts can record valid choices as formatting failures, including when Brad had to take over. Start the fresh Commander baseline on environment 6.
+Commander environment 6 restores the decision prompt's legal-choice and JSON instructions on Windows. Environment 5 games from affected Windows checkouts can record valid choices as formatting failures, including when Brad had to take over.
 
-Step 3 implemented and verified on December 14, 2026 (`tests/deck-memory.test.mjs`, `tests/workshop.test.mjs`, `tests/commander-runs.test.mjs`, `tests/cockpit.test.mjs`):
+Commander environment 7 teaches and validates complete blocker assignments. Review shows attackers and blockers by name and lets the operator assign several blockers to the same creature.
+
+### State between decisions
+
+Commander environment 9 samples XMage's seat-visible `get_game_state` independently of priority. The runtime commits numbered observations, reconciles explicit battlefield requirements on plans, and marks old recall stale. Mind & Scoring shows the current seat revision. Decision attempts record their reasoning revision and distinguish move legality from the freshness of Steve's stated premises. If a stated premise changes, Steve gets a fresh prompt while the opportunity still exists.
+
+XMage owns observations and legal actions. The runtime owns derived facts. Steve owns intent and judgment. The ledger links each derived change and decision to its observations. Memory remains the accumulated experience used when Steve reasons.
+
+The first slice uses ordered, serialized reads of the latest state. It skips duplicate samples and rejects older game sequences. It marks detected sequence gaps and records snapshot differences with unknown causality. The bridge does not provide an ordered, lossless transition feed to the runtime yet. That feed is needed to recover intermediate states and cite an originating XMage event with certainty. Keep environment 9 runs separate from earlier baseline results.
+
+### Step 3 implementation checkpoint
+
+Deck-scoped memory implementation verified on December 14, 2026 (`tests/deck-memory.test.mjs`, `tests/workshop.test.mjs`, `tests/commander-runs.test.mjs`, `tests/cockpit.test.mjs`):
 - **Deck-scoped memory, branches, and snapshots:** `ltm_facts`, `memory_proposals`, `training_exchanges`, immutable `deck_memory_revisions`, and per-deck/branch snapshots (`snapshotDeckMemory` / `restoreDeckMemoryRevision`) are scoped to `(deck_id, branch)` with server-side `403` enforcement.
 - **116 Commander decks imported & Setup↔Workshop↔Game unified:** All 116 Commander `.dck` lists are imported in `workshop_decks`, sorted/filtered by color identity, and linked to `workshop:<id>` on Setup; Brew chat recalls active deck memories and extracts new turns incrementally per branch; interactive games dealt from Setup auto-file `workshop-recap.json` and scoped `training_exchanges` (`fileWorkshopGameExchange`). Gameplay `enableThinking` is disabled for responsiveness.
 
-Next is Step 4 (replay and run trained batches).
+Before Step 4, verify one live game under environment 9 and confirm the opponent-driven observation path. Then run a fresh stock baseline with empty memory. Train the unchanged list, replay selected decisions under both memory conditions, and run the trained batch.
 
 ### Step 2 implementation checkpoint
 
-The Table displays each Workshop deck's registered commander and any command-zone presence reported by the bridge. **Benchmark · empty deck memory** disables legacy playbook injection and postgame filing for the run. Each Workshop decision saves the visible board, stack and combat data as supplied, along with ordered legal choices, model attempts, Warden receipts, and engine events.
+The Table displays each Workshop deck's registered commander and any command-zone presence reported by the bridge. **Benchmark · empty deck memory** starts without deck memory and skips postgame filing for the run. Each Workshop decision saves the visible board, stack and combat data as supplied, along with ordered legal choices, model attempts, Warden receipts, and engine events.
 
 The isolated runner used Gemma 4 E4B at temperature 0.2 with thinking enabled and a 4,096-token request cap, stock Elven Empire v1 on both seats, and XMage piloting the opposing seat. Deck memory and the shared knowledge snapshot were empty. Rules on the Table was off. Two earlier runs reached saved engine results with authentication errors on their model calls. The comparison uses the two authenticated runs listed below.
 
@@ -67,4 +79,4 @@ The operator-excluded game records repeated Voice of the Woods payment selection
 - **Deck-scoped memory (`deck_id`):** Add a nullable `deck_id` column on `ltm_facts` (and `memory_proposals` / `training_exchanges` where applicable). Global memories stay `deck_id IS NULL`; Commander deck memories use the deck's stable ID (`workshop:<uuid>` or `stock:<slug>`). Scope `admitFact` deduplication, review targets, vector/keyword indexes, retrieval candidates, and memory links to `deck_id` so deck memories never leak across decks or into global memories.
 - **Brew conversations → deck training:** Reuse Steve's existing extraction/review/admission machinery for Workshop Brew `turns`, stamped with `deck_id` (and `deck_version`) so every admitted memory traces back to the supporting Brew message.
 - **Memory revisions & explicit branching:** Track a `memory_revision` (and optional memory branch) per `deck_id` that increments on admission/edit/retire, and record `(deck_id, deck_version, memory_revision)` plus per-decision retrieved item IDs/revisions on every game and batch. Do **not** auto-wipe memory on `v1 → v2` deck-list edits; memory stays attached to `deck_id` (tagged with the `deck_version` it was learned on) and supports explicit branching when testing an alternate build or clean slate.
-- **Legacy playbook removal:** Remove the old Workshop playbook generation/injection path once deck-scoped memory retrieval is wired.
+- **Legacy playbook:** New list saves carry no generated playbook. Old saved data can still contain a playbook field. Gameplay uses scoped retrieval from the pinned memory revision.

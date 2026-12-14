@@ -16,6 +16,13 @@ Use Node.js 24 and install the locked dependencies with `npm ci`. Run `npm test`
 
 Tests that need app state use temporary workspaces. Keep provider fakes and synthetic fixtures out of Steve's actual `data/`. For provider checks, use a synthetic prompt and report precisely which API path ran. See [local-data rules](../AGENTS.md#house-rules) and [security boundaries](SECURITY.md).
 
+## Commander environment 9
+
+- Run `node --test tests/magic-situation.test.mjs tests/magic-runtime.test.mjs tests/cockpit.test.mjs` for isolated observation ordering and duplicate handling, seat privacy, Lathril leaving between choices without a model call, and reconsideration of a legal move after its premise changes.
+- Run `node --test tests/magic.test.mjs tests/commander-runs.test.mjs tests/deck-memory.test.mjs tests/workshop.test.mjs` for Windows prompt formatting, blocker validation, pinned setup, deck scope, and continuing Brew after a save.
+- Run the full `npm test` suite for release verification. The December 14 environment 9 checkpoint passed 278 tests. The recorded menace position was also replayed against live Gemma with the earlier blocker fix. This confirms the model's submitted pairs, while the coaching-path test exercises execution against a fake bridge.
+- Live acceptance is still open. On an isolated table, observe opponent-driven commander removal while Steve has no pending choice. Confirm a new `observations.jsonl` row, a linked plan invalidation and zero new model calls before priority returns. Then inspect a decision's revision, legality and freshness in the cockpit. Run a fresh stock baseline only after this path is checked. Polling can miss intermediate states, so a missing causal event remains unknown.
+
 ## Recall rehearsal
 
 Run `node --env-file=.env.local scripts/run-recall-rehearsal.mjs 3` for three live rounds of the name and subject-change cases. Each trial runs Steve's normal turn in a fresh temporary store seeded with synthetic facts. Each trial calls OpenAI for appraisal and composition. The report lists appraisal clues, the facts sent to composition, and whether the answer matched. The appraisal check can mark ambiguous wording for review. Compare repeated results before changing prompts or ranking. This setup exercises keyword recall and uses exact normalized answers, so use other checks for semantic ranking and open-ended dialogue. [Rehearsal script](../scripts/run-recall-rehearsal.mjs)

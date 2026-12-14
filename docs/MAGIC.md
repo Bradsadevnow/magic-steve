@@ -22,13 +22,17 @@ The launchers live in `C:\Users\bradl\dev`, outside the repo. All Java processes
 
 To play Steve yourself, host a Two Player Duel (Constructed - Standard) in the XMage client and leave a Human seat open. Then run `run-steve-bridge.sh` and `play.mjs --opponent brad`. Those games are stamped and pooled apart from the controlled ones.
 
+## Commander Setup
+
+Open **Table → Setup** for a two-seat match at 40 life. Select stock precons or saved Workshop lists and choose the pilot and game count. **Deal One** opens the selected live mode. **Run Batch** uses one pinned benchmark setup. **Stop After This Game** completes the current game before stopping. **Duplicate Setup** copies a past setup and pins the current memory, model, and shared knowledge when the new run starts. Setup automatically picks the latest saved deck memory revision for Steve's deck, or shows empty memory when no revision is available. Restore or train memory in Workshop before dealing. See the [Commander learning roadmap](COMMANDER-ROADMAP.md) for the comparison protocol.
+
 ### Overnight: games into Steve's memory
 
 `bash /c/Users/bradl/dev/run-steve-overnight.sh planning 0.2` plays until stopped (a third argument caps the game count). It also needs Magic Steve's web server on port 3740. To stop it gently, create `C:\Users\bradl\dev\STOP-OVERNIGHT`: it finishes the game in progress first. It keeps Windows awake while it runs, restarts the XMage server after two failed starts, stops after four failures in a row, and writes one line per game to `C:\Users\bradl\dev\overnight.log`.
 
 After each game, `play.mjs --file-to` asks the web server for the postgame (`POST /api/magic/games/<id>/file`, local only; [debrief.mjs](../server/magic/debrief.mjs)). Only the server writes Steve's database. The game is replayed into its own chat session (`magic:<id>`, activity `magic_match`): the Table's record of each game turn as the other speaker, and Steve's reasons at the time as his own lines. Then the Table asks how it went, and Steve answers through the whole chat turn: appraisal, recall, mood shift, Warden, behavior trace and `chat_turn` receipt, like any chat. His answer is the recap (`recap.md`; `recap.json` names what he recalled). The session is then saved for training, so it waits in the cockpit's Memory tab with a 🃏 title (gold when he won). Nothing is extracted or admitted until you press Extract and review.
 
-The postgame respects Bedtime: while he's due for bed, a game is saved but not filed. File it after he wakes with `node server/magic/play.mjs --file-only <game id>`.
+File a saved game later with `node server/magic/play.mjs --file-only <game id>`.
 
 How a filed game reads:
 
@@ -49,7 +53,7 @@ The fork has no emotions. Steve's mood is three dimensions, each 0 to 1, resting
 | 🌊 Momentum | losing ground | on a roll |
 | ⭐ Confidence | doubtful | sure |
 
-An appraisal picks from six reactions, two per dimension: **pressing** and **bracing** (posture), **surging** and **slipping** (momentum), **assured** and **doubting** (confidence), each with Magic moments such as `surging.won_it` or `doubting.reason_missed_move` ([feelings.mjs](../server/feelings.mjs)). The appraisal alone moves the three dimensions: its reactions set the direction (the second counts half) and its intensity (1–5) the size, so a hard loss read as slipping drops momentum by about 0.1. The reply carries no mood shift; and the mood names are on a roll, rattled, all-in, on the back foot, locked in, cautious and steady. Memories, dreams and recall describe a mood in the words of the ends it leans to ("losing ground, doubtful"). Bedtime returns all three to 0.5.
+An appraisal picks from six reactions, two per dimension: **pressing** and **bracing** (posture), **surging** and **slipping** (momentum), **assured** and **doubting** (confidence), each with Magic moments such as `surging.won_it` or `doubting.reason_missed_move` ([feelings.mjs](../server/feelings.mjs)). The appraisal alone moves the three dimensions: its reactions set the direction (the second counts half) and its intensity (1–5) the size, so a hard loss read as slipping drops momentum by about 0.1. The reply carries no mood shift; and the mood names are on a roll, rattled, all-in, on the back foot, locked in, cautious and steady. Recall describes the dimensions in words such as “losing ground, doubtful.”
 
 **No mind during a game** (cut 2026-12-13, [D-019](DECISIONS.md)). From 2026-12-13 until the cut, each finished game turn got its own appraisal that moved the three dimensions and was written to `mind.jsonl`. His decisions never saw it, so it cost a model call per turn and changed nothing he played. Games don't touch his mood any more: talk at the table and the postgame are chat turns, so they still move it the way chat does. Saved six-emotion moods from before 2026-12-12 read as no mood: they leave no stamp and match nothing.
 
@@ -71,8 +75,6 @@ With **📜 Rules on the table** ticked in Setup, each decision also opens with 
 
 ## The Table, run modes and coaching
 
-Commander Setup pins the current main-branch memory for Steve’s selected deck at Deal One or Run Batch. A batch keeps that revision for all of its games. Duplicate Setup copies the match inputs and pins the current memory when you start the new run. Branches and restores are managed in Workshop’s Deck Memory view.
-
 In Commander, **Mind & Scoring → Planning ledger** shows the fixed game goal, strategy, objectives, plans, tasks, and independent policies. The decision history shows linked endings and their evidence beside the existing 0–4 rating controls. A task can be completed by a recorded cast, and a qualifying visible board can confirm an objective. An ending without qualifying evidence stays unverified. The same rating scale applies when a plan completes, fails, becomes infeasible, or is abandoned.
 
 The cockpit's **🃏 Table** tab ([magic-table.js](../public/js/magic-table.js); Brad, 2026-12-13) shows the live game as a player at the table could see it: both battlefields with Scryfall card art (plus oracle text hover in deck setup via `/api/magic/card`), MTGA-style deck boxes with color-pip filters and **★ Favorites** / **🕘 Recent** quick-select trays, his hand, the stack, attackers coming at him, the decision and its choices, his goals and plans with open flags, his game mind, live knowledge & memory recall, and every decision with its outcome. **Deal** opens the headless match directly in one `BridgeClient` JVM ([launch.mjs](../server/magic/launch.mjs)), so the XMage server and active LLM brain (Local Unsloth or OpenAI toggle) must already be running. It first stops any bridge still holding the port, with its whole process tree, and stops it again after the game. If the bridge lands in an older game the server still holds Steve in ("already owns active game"), Deal restarts the XMage server and tries once more. A game that ends before XMage records a single event is refused (`failed.json`, no winner, never filed): that is an old bridge answering for a finished game. Card art and oracle metadata come from Scryfall the first time a card shows up and are cached in `data/magic/art/` ([card-art.mjs](../server/magic/card-art.mjs)); only the card name is sent. Steve never sees art.
@@ -85,7 +87,7 @@ Every game is stamped with a **run mode** in `meta.json`, separate from its rung
 | `autonomous` | Steve plays alone, but you may watch and chat. Chat never reaches his decisions. | Autonomous games only. |
 | `coaching` | You at the table. | Coaching games only. |
 
-In a coaching game you can **pause** (he stops before his next decision of any kind), let **one decision** through, **resume**, **stop** (saved as `stopped`, never filed) and turn on **review each move**. With review on, his real moves wait for you before they are sent: casting, activating, attacking, blocking and picking targets. Passes (including no attackers or no blockers) and land drops go straight in (Brad, 2026-12-13), and the game otherwise runs on its own:
+In a coaching game you can **pause** (he stops before his next decision of any kind), let **one decision** through, **resume**, **stop** (saved as `stopped`, never filed) and turn on **review each move**. With review on, his real moves wait for you before they are sent: casting, activating, attacking, blocking and picking targets. Ordinary passes and land drops go straight in. A no-block decision with available blockers remains reviewable.
 
 - **Let him**: it goes through the Warden as usual (`coaching: approve` on the row).
 - **Reconsider**, with an optional note: he is asked again ("Brad, your coach, asks you to reconsider…"). A reconsidered answer still counts as a legal first answer.
@@ -95,9 +97,13 @@ If he fails twice, a reviewed game waits for your pick before the runtime's fall
 
 **Carrying intent between decisions** (table version 2). A spell's steps (its mode, targets, kicker, paying life) are separate decisions. While his own spell or ability is being put together, each step opens with "You're in the middle of casting your Boros Charm; your reason when you chose it: "…"" (`castingLine` in [play.mjs](../server/magic/play.mjs)). It clears at the next priority stop. In a coaching game a reconsider note counts as coaching: it joins your chat lines in "Brad, your coach, said this game:" for the decisions after it, marked "(asking you to reconsider)".
 
-**Talking at the table.** In coaching and autonomous games you can chat with Steve (`POST /api/magic/chat`). Each message runs through the whole chat turn (appraisal, recall, Warden, receipt) in the game's live session `magic-live:<id>` with the `magic_table_talk` activity, and starts with the table as the engine sees it. Chat never makes a move and never edits his ledger. Both sides are written to `coach.jsonl` with the game turn and decision number. In a coaching game your last three lines open each later decision prompt as "Brad, your coach, said this game:". The live session is binned when the game is filed. Bedtime blocks chat as it blocks the postgame.
+**Talking at the table.** In coaching and autonomous games you can chat with Steve (`POST /api/magic/chat`). Each message runs through the whole chat turn (appraisal, recall, Warden, receipt) in the game's live session `magic-live:<id>` with the `magic_table_talk` activity, and starts with the table as the engine sees it. Chat never makes a move and never edits his ledger. Both sides are written to `coach.jsonl` with the game turn and decision number. In a coaching game your last three lines open each later decision prompt as "Brad, your coach, said this game:". The live session is binned when the game is filed.
 
 **Coaching in memory.** A filed game puts what you said at its game turn as `coach` turns that begin "Brad (your coach, during the game):", each followed by his answer (`coach_reply`). Extraction keeps three things apart (Brad, 2026-12-13): what you taught him is an **instruction** ("Brad advised Steve to …"), which must quote your words; what happened to him is an **experience** and what he concluded is a **reflection**, both quoted from his own turns. Your words back only an instruction, and the Table's turns still back nothing.
+
+### Blockers and priority
+
+In coaching with Review enabled, assign each creature under the attacker it should block, then choose **Play my pick instead**. The same attacker may have several assigned blockers. Menace requires two or more distinct blockers on that attacker, or it goes unblocked. The model receives the same grouping rule and the runtime checks the complete declaration before submission. XMage handles combat legality. Proposed and recorded assignments show both creature names when available. The review can stay open when Steve chooses no blocks and blockers are available.
 
 ## The Planning rung
 
@@ -115,7 +121,7 @@ The summary adds a planning block: planning calls and their accuracy, extra toke
 
 ## The Memory rung
 
-`mode memory` (the Table's default rung; `run-steve-vs-cpu.sh N memory 0.2` needs the web server, since the search lives there) is Planning plus recall of his reviewed memories (ROADMAP M-08, Brad 2026-12-13: "make sure that shit be effective").
+`mode memory` adds recall of reviewed memories to Planning. The Table defaults to `knowledge`, which also retrieves shared domain knowledge. Both run through the web server.
 
 - **When he recalls.** Twice over: at each turn's planning call, searching with the cards in his hand and in play on both sides plus his active goals and plans (5 memories shown); and at every decision he's asked, searching with the question, the stack and the choices (3 shown).
 - **The search** is the chat's own (`searchMemories`: words and meaning, salience, the score breakdown), with no appraisal and no mood: feelings don't shade a game's recall. Only memories the search matched are shown; one joined only by a link to a match is left out. Nothing recalled is saved back, and game recalls don't count toward chat's repetition.
@@ -156,6 +162,14 @@ The source comes from the memory's category (`instruction` is coaching, `game_re
 
 **Memory quality is the lever now.** A probe on a copy of his database (2026-12-13), before any Memory game: at a Boros Charm mode choice, his top recall is his own note "Steve values … Boros Charm's double strike option on key attackers", a lesson drawn in environment 1, when he couldn't tell whose creatures were whose. Recall works; what it recalls is only as good as what was reviewed in.
 
+## Commander state between decisions
+
+Commander environment 9 polls XMage's seat-visible snapshots independently of decision requests. A new observation can invalidate an active plan with an explicit battlefield requirement, record the loss against a seat revision, and mark earlier recall stale. Existing objective and task criteria can still be checked against observed board state. The deterministic update requires no model call. Steve reasons about his next action when XMage offers a decision.
+
+**Mind & Scoring** shows the seat revision and plan evidence. In **Prompt & Raw**, look for the revision each attempt used and separate legality and freshness results. A detected change to a stated premise such as life totals or a required permanent may trigger a new prompt while the same opportunity remains. XMage retains authority over the submitted move. The human rating stays separate from plan endings and freshness checks.
+
+The bridge offers a sampled view and separate history text. An observed absence is evidence that a permanent left the visible battlefield between samples. Its exact cause or destination can remain unknown. Fast intermediate states can be missed. See [the architecture contract](ARCHITECTURE.md#commander-observations-and-decisions).
+
 ## Records
 
 Each game gets a folder under `data/magic/games/<id>/` (ignored by Git):
@@ -170,10 +184,11 @@ Each game gets a folder under `data/magic/games/<id>/` (ignored by Git):
 - `failed.json`: written instead of `result.json` when a game fails, so the summary never counts it.
 - `plans.jsonl` (Planning rung): every planning call, with its prompt, each attempt, the ops applied and refused, and the whole ledger after.
 - `events.jsonl` and `game-log.txt`: XMage's own history and log. These are pulled after each decision, because the bridge disconnects when the game ends. They are evidence, and Steve never writes them.
+- `observations.jsonl`: Commander seat snapshots, observation IDs, prior snapshot IDs, detected gaps, and deterministic plan changes with evidence. A decision attempt can cite the committed seat revision used for reasoning.
 - `result.json`: the winner, the end reason and the totals (planning calls counted apart from decision calls), plus the final ledger on the Planning rung.
 - `recap.md` and `recap.json`: Steve's postgame answer and what that turn recalled, its reaction and his mood after. Written by the server's postgame, outside the game's totals.
 
-`TABLE_ENV_VERSION` in `decide.mjs` names the environment: the primer, the rendering, the legality checks and the fallbacks. Bump it whenever any of them changes. The summary compares games only within the same environment version, mode, run mode, temperature, opponent and model. Games played before version 1 are in `data/magic/shakedown/`.
+`TABLE_ENV_VERSION` and `COMMANDER_TABLE_ENV_VERSION` in `decide.mjs` identify the decision environment, including prompts, rendering, legality checks, and fallbacks. Current versions are 8 for the legacy table and 9 for Workshop Commander. Keep measurements by environment and pinned run conditions. Games before version 1 remain in `data/magic/shakedown/`.
 
 Version 2 (2026-12-13) shows whose spell each stack item is ("Shock (yours)", "Lightning Bolt (Mage's) → Steve (you)"), names his own spell in a target question ("You are choosing the target for your own Shock."), marks each permanent in a target list as his or the Mage's ("Llanowar Elves (1/1, Mage's permanent)"), and says what yes and no do on a yes/no question. In version 1 he aimed his own spell at himself in 99 of 138 targets, reading "Stack: Shock" as a spell coming at him. The target list keeps XMage's order (Steve first) on purpose: Brad wants to see whether the ownership alone fixes it before changing the order. In a coaching review, a move that aims his own spell at himself carries a red warning.
 
@@ -185,7 +200,7 @@ Version 2 (2026-12-13) shows whose spell each stack item is ("Shock (yours)", "L
 - The bridge reports `player_dead` when Steve dies. A game that ends on `game_over` with Steve alive is recorded as his win, unless XMage's log says he lost, conceded or left.
 ## Workshop
 
-In **Play & history**, choose **Benchmark · empty deck memory** and Deal a saved version to run without Workshop playbook context or postgame filing. The Table shows the registered commanders and reports their command-zone presence when the bridge supplies it. Workshop decision records keep the bridge’s visible board and ordered legal choices for the evidence audit. See the [Commander learning roadmap](COMMANDER-ROADMAP.md).
+Use **Play & history** to deal a saved Workshop version or inspect its games. The Workshop's **Benchmark · empty deck memory** mode gives an explicit empty-memory run and skips postgame filing. Commander Setup pins the latest revision automatically. Benchmark batches keep their pinned conditions across games. The Table displays commander names and command-zone presence when XMage supplies it.
 
 Open a Workshop deck tile for the full editor. The art-first decklist uses the editor width and groups spells by mana value, with lands in their own group. Tap a card to inspect its text. Ask Steve to find cards in Brew, then drag a result into the list or use its Add button. Drag a deck card to the removal target or use its remove button. The commander target accepts eligible cards. Draft edits can be undone. The revision dropdown switches between the editable draft and a read-only saved list. Brew can discuss either view. Use **Use as draft** to start editing an old list again. **Play & history** holds Deal controls and completed games, filtered to the selected saved revision when one is open.
 
@@ -193,6 +208,6 @@ Open a Workshop deck tile for the full editor. The art-first decklist uses the e
 
 The Workshop is a persistent Commander editor with one commander per deck. **Import from Table** copies a local Commander list into a new draft and records its starting list. Workshop uses a commander marked in the XMage sideboard. For an unmarked 100-card list, build the card catalog and select its commander when importing. Drafts and brew conversations are saved in SQLite as you work. Use **Build cards & rules** if those files are missing. Card search uses the local catalog and Steve’s brew replies can look up the official rules. His edits apply to the selected draft as one validated batch. Undo restores the prior draft. You can leave and reopen a deck to continue its chat.
 
-**Save version** checks the 100-card count, color identity, format legality and copy limits. It pins the list and a playbook compressed from the preceding playbook and the brewing turns added since the previous save, with those new source turn IDs. The full transcript stays with the deck. The **Versions** list can restore an older list as a draft or deal it as saved. A saved list can play against a mirror or the latest saved version of another Workshop deck. The Commander launcher uses the existing XMage bridge and cached classpath. It resolves printing IDs from the current XMage sets and puts the commander in the deck file’s sideboard as XMage expects.
+**Save version** validates the Commander list and stores an immutable revision. Brew history stays with the deck. Use **Extract to Deck Memory** to process new conversation turns into source-linked memory proposals, then review them through the existing memory machinery. **Deck Memory** manages snapshots, branches, and rollback. Use **Use as draft** to edit a copy of an older saved list. The Commander launcher exports the XMage list with its commander in the sideboard.
 
-Table environment 4 freezes shared knowledge revisions at game start and adds combo recall when the active plan calls for it. At Deal, the game record pins the deck version, playbook, prior game references, and the shared MTG knowledge revisions used for recall. The rules switch separately pins the loaded rules data. Completed Workshop games appear in **Games** under their playing deck. Notes from these games are stored as interpretations beside the recorded evidence and are fed back to the matching deck. Workshop transcripts, ratings, and postgame notes stay out of the shared consolidation path. Broader promotion from Workshop evidence is a future step.
+At Deal, the game records the selected list and the memory and shared knowledge revisions supplied for that run. A Workshop game keeps model interpretation beside its recorded evidence and files into the matching deck scope when filing is enabled. Workshop evidence stays scoped to its deck. Promotion to shared knowledge is a future step. The old playbook field can still exist on historical saves.

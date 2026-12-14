@@ -1363,6 +1363,9 @@ const server = http.createServer(async (req, res) => {
   if (req.method === 'GET' && pathname === '/vendor/workshop/cytoscape.mjs') {
     return serveFile(res, path.join(ROOT_DIR, 'node_modules', 'cytoscape', 'dist'), 'cytoscape.esm.min.mjs');
   }
+  if (req.method === 'GET' && pathname === '/server/magic/block-assignment.mjs') {
+    return serveFile(res, path.join(__dirname, 'magic'), 'block-assignment.mjs');
+  }
 
   if (req.method === 'GET') {
     const cleanRel = pathname.replace(/^\/+/, '');

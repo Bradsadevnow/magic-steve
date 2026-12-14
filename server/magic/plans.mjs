@@ -120,13 +120,26 @@ function commanderEntry(ledger, op, { turn, board, planning }) {
   if (type === 'policy' && !PLAN_KINDS.includes(kind)) return { error: 'Policy kind must be hold, use, protect, or open.' };
   const cards = type === 'policy' ? checkCards(op, kind, board) : { cards: [] };
   if (cards.error) return cards;
+  const requirements = battlefieldRequirements(type, op.requires, board);
+  if (requirements.error) return { error: requirements.error };
   const id = `${type}${ledger.next[type]++}`;
   const why = words(op.why);
   const version = { v: 1, text: words(op.text), why, turn, criteria: criteria.criteria,
+    ...(requirements.cards.length && { requires: requirements.cards }),
     ...(type === 'policy' && { kind, cards: cards.cards }) };
   const entry = { id, type, parent: parent?.id ?? null, status: 'active', established_turn: turn, closed_turn: null,
     versions: [version], history: [{ op: 'establish', turn, why, by: 'steve', planning }] };
   return { entry, change: { op: 'establish', id, type, text: version.text, why } };
+}
+
+function battlefieldRequirements(type, required, board) {
+  if (required == null) return { cards: [] };
+  const own = myCards(board).cards;
+  if (type !== 'plan' || !Array.isArray(required) || required.length > LIMITS.cards ||
+      required.some(id => typeof id !== 'string' || !CARD_ID.test(id) || own[id]?.zone !== 'battlefield')) {
+    return { error: 'Plan requires must list up to three IDs of permanents you currently control.' };
+  }
+  return { cards: [...new Set(required)].map(id => ({ id, name: own[id].name })) };
 }
 
 function closeCommander(entry, status, { turn, why, by, planning = null, decision = null, evidence = null }) {
@@ -220,6 +233,12 @@ export function applyOps(ledger, ops, { turn = null, board = null, planning = nu
         const criteria = criteriaFor(entry.type, op.criteria ?? before.criteria);
         if (criteria.error) { refuse(op, criteria.error); continue; }
         version.criteria = criteria.criteria;
+        if (op.requires === undefined && before.requires) version.requires = before.requires;
+        if (op.requires !== undefined) {
+          const requirements = battlefieldRequirements(entry.type, op.requires, board);
+          if (requirements.error) { refuse(op, requirements.error); continue; }
+          if (requirements.cards.length) version.requires = requirements.cards;
+        }
       }
       if ((!next.commander && entry.type === 'plan') || entry.type === 'policy') {
         const planKind = op.kind != null ? String(op.kind).trim().toLowerCase() : before.kind;
@@ -233,6 +252,7 @@ export function applyOps(ledger, ops, { turn = null, board = null, planning = nu
         version = { ...version, kind: planKind, cards };
       }
       const same = version.text === before.text && JSON.stringify(version.cards ?? null) === JSON.stringify(before.cards ?? null) &&
+        JSON.stringify(version.requires ?? null) === JSON.stringify(before.requires ?? null) &&
         JSON.stringify(version.criteria ?? null) === JSON.stringify(before.criteria ?? null) && version.kind === before.kind;
       if (same) {
         // The shakedown (2026-12-13): Gemma often "revises" to the same words when he means keep. Count it as a keep,
@@ -300,8 +320,28 @@ export function applyOps(ledger, ops, { turn = null, board = null, planning = nu
   return { ledger: next, applied, rejected };
 }
 
+/** Close a line when an observed permanent it explicitly requires leaves your battlefield. */
+export function reconcileCommander(ledger, observation) {
+  if (!ledger?.commander || !observation.left_battlefield.length) return [];
+  const invalidated = [];
+  for (const plan of active(ledger, 'plan')) {
+    const lost = current(plan).requires?.filter(card => observation.left_battlefield.includes(card.id)) ?? [];
+    if (!lost.length) continue;
+    const evidence = [{
+      source: 'snapshot_difference', observation: observation.observation, revision: observation.revision,
+      before: observation.previous_snapshot_id, after: observation.snapshot_id, causality: observation.causality, cards: lost,
+    }];
+    const why = `Required permanent no longer under your control on the battlefield: ${lost.map(card => card.name).join(', ')}.`;
+    for (const entry of [plan, ...active(ledger, 'task').filter(task => task.parent === plan.id)]) {
+      closeCommander(entry, 'invalidated', { turn: observation.turn, by: 'engine', why, evidence });
+      invalidated.push({ id: entry.id, type: entry.type, text: current(entry).text, ...entry.ending });
+    }
+  }
+  return invalidated;
+}
+
 /** Record only facts visible in the supplied snapshot or new XMage history. */
-export function observeCommander(ledger, { board, history = '', turn, decision }) {
+export function observeCommander(ledger, { board, history = '', turn, decision, observation, revision }) {
   if (!ledger?.commander) return [];
   const player = board?.find(seat => seat.is_you);
   if (!player) return [];
@@ -327,7 +367,8 @@ export function observeCommander(ledger, { board, history = '', turn, decision }
         return Boolean(part?.toLowerCase().split(/\s+/u).includes((rule.type ?? rule.subtype).toLowerCase()));
       });
       if (matching.length < rule.count) return null;
-      return { source: 'visible_board', decision, criterion: rule, cards: matching.map(card => ({ id: card.id, name: card.name })) };
+      return { source: 'visible_board', decision, ...(observation && { observation, revision }),
+        criterion: rule, cards: matching.map(card => ({ id: card.id, name: card.name })) };
     });
     // Preserve a cast across later snapshots, while control conditions must hold in the same snapshot.
     entry.observed ??= {};

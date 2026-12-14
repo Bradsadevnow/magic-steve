@@ -204,6 +204,8 @@ This is the Magic Steve fork. D-001 to D-014 were made for main Steve and came w
 
 **Consequence.** A later brew can build on earlier conversations and evidence without altering the context of a game already dealt. The shared library still learns through existing consolidation outside Workshop. Promotion from Workshop deck evidence into the shared library awaits its own evidence and review path. See [Workshop](MAGIC.md#workshop).
 
+**Update (2026-12-14).** Saved lists and Brew transcripts remain durable. Deck-scoped extraction and memory revisions supersede playbook generation and gameplay injection. At Deal, Commander Setup pins the selected deck's latest memory revision. Workshop manages memory training and rollback. See the [current Workshop flow](MAGIC.md#workshop).
+
 ## D-025 Brew extracts Steve's deck beliefs, kept as untested until play (2026-12-14, status: accepted)
 
 **Context.** Brad seeds a deck's memory with the Brew starter interview. Brew conversations used the chat extractor, which looks for facts about the user and about Steve, so a nine-answer interview yielded four facts about Brad and nothing about the deck. Strict checking also threw away a whole extraction when one suggestion pointed at a memory the new deck did not have. Brad's rule stands: Steve's reads are beliefs, never verified facts.
@@ -219,3 +221,11 @@ This is the Magic Steve fork. D-001 to D-014 were made for main Steve and came w
 **Decision.** Once a game's conversation has nothing left to review, `learnFromReviewedGames` (`server/consolidation.mjs`) gathers every reviewed game's evidence not yet learned from (Workshop conversations and games stay out, D-024), up to 40 items a call, oldest first, and runs the knowledge update on the jobs' brain; then the link pass runs. `proposeKnowledgeOps` makes the model call and throws on an unreadable or cut-off reply; `consolidateDomainKnowledge` applies every change and marks the evidence processed in one transaction (`runInTx` becomes a savepoint inside it), and a reply whose changes all fail rolls back. A clean empty reply consumes its evidence. `refine` may rewrite a supported or contested principle only when it cites Brad's coaching; otherwise disagreement comes in as `contest` or `add_exception`, `reinforce` tags its evidence supporting and never lifts a contested node, and Steve's knowledge block shows "Evidence: N for, M against. Against: …" for a principle with contradicting evidence.
 
 **Consequence.** Knowledge grows game by game without bedtime, and a failed pass is retried by the next one. Changes still apply without review; every node keeps its revisions and **↺ Revert here**. The first pass on a copy of Steve's database (Gemma) learned from 40 of 89 waiting items in 11 s: 4 changes, none rejected. The rest of bedtime stays off. Undo is reverting the commit.
+
+## D-027 Commander state advances with observations (2026-12-14, status: accepted)
+
+**Context.** A decision request creates an opportunity to act. The world can change while the pilot is waiting. A move can stay legal after its reasoning becomes stale.
+
+**Decision.** XMage owns environmental facts and legal actions. The bridge supplies seat-visible observations. The runtime projects committed revisions and computes deterministic consequences. Steve owns interpretation, intent, and judgment. The ledger links observations, derived state, and decisions. Memory provides accumulated experience for later retrieval.
+
+**Invariants.** Apply observations in order, deduplicate repeated updates, isolate each seat's information, bind decisions to committed state where the observation can be correlated, and preserve uncertainty in causal references. Check legality and situational freshness independently. A changed premise can warrant reconsideration without treating the old proposal as illegal. Snapshot-based environment 9 meets this through serialized sampling and explicit uncertainty. The lossless observation feed and live opponent-driven verification remain open. [Architecture](ARCHITECTURE.md#commander-observations-and-decisions)

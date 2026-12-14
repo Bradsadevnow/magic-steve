@@ -50,6 +50,7 @@ export function parseRpcBody(text) {
 export function createBridge({ url = 'http://localhost:19000/mcp', post = httpPost, timeoutMs = BLOCKING_TIMEOUT_MS } = {}) {
   let nextId = 1;
   let initialized = false;
+  let initializing;
 
   async function rpc(method, params, { timeout = timeoutMs, notify = false } = {}) {
     const message = { jsonrpc: '2.0', method, ...(params ? { params } : {}) };
@@ -68,11 +69,14 @@ export function createBridge({ url = 'http://localhost:19000/mcp', post = httpPo
 
   async function init() {
     if (initialized) return;
-    await rpc('initialize', {
-      protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'magic-steve', version: '0.1' },
-    }, { timeout: 15000 });
-    await rpc('notifications/initialized', null, { notify: true });
-    initialized = true;
+    initializing ??= (async () => {
+      await rpc('initialize', {
+        protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'magic-steve', version: '0.1' },
+      }, { timeout: 15000 });
+      await rpc('notifications/initialized', null, { notify: true });
+      initialized = true;
+    })().finally(() => { initializing = null; });
+    await initializing;
   }
 
   /** Call one bridge tool and return its parsed JSON result. A tool-level
@@ -89,5 +93,8 @@ export function createBridge({ url = 'http://localhost:19000/mcp', post = httpPo
     }
   }
 
-  return { call, url };
+  return { call, url,
+    readObservation: (snapshotId) => call('get_game_state', snapshotId == null ? {} : { snapshot_id: snapshotId }, { timeout: 2000 }),
+    readChoice: () => call('get_action_choices', {}, { timeout: 2000 }),
+  };
 }

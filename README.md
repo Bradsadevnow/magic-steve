@@ -1,8 +1,8 @@
 # Magic Steve
 
-Magic Steve is a lean fork of Steve, Brad's catgirl co-host, built to play Magic: The Gathering. He thinks with a local model (Gemma 4 E4B in Unsloth Studio) and plays against XMage's AI through the bridge from [mage-bench](https://github.com/GregorStocks/mage-bench). The goal is to measure what each of Steve's cognitive pipes adds to his play, one rung at a time: Baseline, then Planning, Memory, Affect, and full Steve with sleep.
+Magic Steve is a Commander client and brewing partner. He plays Magic: The Gathering through XMage and the [mage-bench](https://github.com/GregorStocks/mage-bench) bridge. The project measures what planning, deck-scoped memory, and shared Magic knowledge add to his play. The local pilot uses Gemma 4 E4B in Unsloth Studio.
 
-There's no avatar, stage or voice here; those live on main Steve's `main` branch. What stays is the mind: the turn pipeline, memory, a three-dimension game mind (posture, momentum, confidence), Bedtime, and the cockpit to watch it all.
+The cockpit includes a Commander Table, a Workshop for brewing and training deck memories, and Mind & Scoring for reviewing decisions. Steve's Commander seat view can advance between decision requests.
 
 ## Run Magic Steve
 
@@ -17,22 +17,18 @@ On Windows, `Start Steve.bat` does the same and opens the [cockpit](http://127.0
 
 ## Play Magic
 
-The XMage server, mage-bench and the launchers live in `C:\Users\bradl\dev`, outside the repo. The full guide is [the Magic table](docs/MAGIC.md).
+The XMage server, mage-bench and launchers live in `C:\Users\bradl\dev`. Open **Table → Setup**, choose both Commander decks, and use **Deal One** for a live game or **Run Batch** for a recorded comparison. Finish the current game before restarting Steve after a server change. See [the Magic table](docs/MAGIC.md#commander-setup) and the [Commander learning roadmap](docs/COMMANDER-ROADMAP.md).
 
-1. Start the XMage server: `bash /c/Users/bradl/dev/run-xmage-server.sh` and wait for `Started MAGE server`.
-2. Play a batch against XMage's AI: `bash /c/Users/bradl/dev/run-steve-vs-cpu.sh 10 planning 0.2` (game count, rung, temperature). It prints a summary at the end.
-3. Or play overnight and file each game into his memory: `bash /c/Users/bradl/dev/run-steve-overnight.sh planning 0.2`. This one needs the web server on 3740.
-4. Summarize any time with `node server/magic/summarize.mjs`.
-5. Build the rules and the card catalog once (and again when a set comes out): `node scripts/build-rules.mjs` and `node scripts/build-catalog.mjs`. They download from Wizards and Scryfall (about 33 MB) into `data/rules` and `data/cards`.
-
-After a filed game, Steve talks through how it went in a real chat turn: he reacts, recalls, and his game mind moves. The game waits in the cockpit's **Memory** tab with a 🃏 title until you extract and review it. Nothing becomes a memory without your review.
+**Build cards & rules** in Workshop prepares the local card catalog and searchable rules. The [command-line guide](docs/MAGIC.md#running-games) covers the existing launcher scripts and `node server/magic/summarize.mjs`.
 
 ## What's in the cockpit
 
 | Tab | What it's for |
 | --- | --- |
+| **Table** | Commander setup, live play, coaching, and Mind & Scoring with Live Recall. |
+| **Workshop** | Brew and edit decks, save list versions, inspect deck analytics, and train deck memory. |
 | **Steve's dock** (right side, every tab) | Chat with Steve, Table talk during a game, and his **Mood Prism**: a holographic triangle of posture ⚔️, momentum 🌊 and confidence ⭐. Click it for his **Game Mind** river over time. |
-| **Memory** | His memory sky, filed games waiting for review, identity notes, Bedtime, and snapshots. |
+| **Memory** | Memory map, saved conversations and games to review, identity notes, and snapshots. |
 | **Stats** | His record by deck, rung, run and colour, first-try and recovery rates, and your scores over time; every turn's story is folded underneath. |
 | **Settings** | Model, sparkle level, and chat and memory preferences. |
 
@@ -60,4 +56,4 @@ The submodule is only a pointer: `npm ci` and the app never download it. To fetc
 - [Documentation map](docs/README.md)
 - [Guide for coding agents](AGENTS.md)
 
-Runtime data, game records (`data/magic/`), memory and storybook pictures stay local under `data/`, which Git ignores. Run `npm test` to check the turn pipeline, memory, Bedtime, storybooks, the tool gate and the Magic table. Tests run in temporary workspaces and never touch `data/`.
+Runtime data, game records (`data/magic/`), memory and storybook pictures stay local under `data/`, which Git ignores. Run `npm test` for the turn pipeline, memory, Workshop, and the Magic table. Tests use temporary workspaces. See [Testing](docs/TESTING.md) for the live checks that still need a game.

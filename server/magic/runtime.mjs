@@ -14,6 +14,7 @@
  */
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import { blockerChoices } from './block-assignment.mjs';
 import path from 'node:path';
 import { createBridge } from './bridge.mjs';
 import { createGameRecord, gamesDir } from './record.mjs';
@@ -31,7 +32,7 @@ export const RUN_MODES = ['benchmark', 'autonomous', 'coaching'];
 /** Brad reviews real moves only (2026-12-13): a pass (no attackers and no blockers included) or a land drop goes straight in. */
 export function skipsReview(move, p) {
   if (!move) return false;
-  if (move.verb === 'mtg_pass') return true;
+  if (move.verb === 'mtg_pass') return !blockerChoices(p || {}).length;
   const picked = (p?.choices || []).find((ch) => String(ch.id ?? ch.index) === String(move.args?.choice));
   return picked?.action === 'land';
 }
@@ -51,6 +52,8 @@ export function brief(row) {
     move: row.decided_by === 'auto' ? 'passed' : row.brad_move && row.decided_by === 'brad' ? `Brad: ${describeMove({ ...row, attempts: [{ result: 'ok', move: row.brad_move }] })}` : describeMove(row),
     why: ok?.parsed?.why || '', serves: row.serves ?? null, plan_check: row.plan_check ?? null, coaching: row.coaching ?? null,
     planning_evidence: row.planning_evidence ?? null, rules: row.rules ?? null,
+    state_revision: row.state_revision ?? null, observation: row.observation ?? null,
+    revalidation: (row.attempts ?? []).filter(a => a.revalidation).map(a => ({ from: a.state_revision, ...a.revalidation })),
     attempts: (row.attempts || []).length, think_ms: row.think_ms ?? null,
   };
 }
@@ -119,6 +122,8 @@ export function createMagicRuntime({
         incoming_attackers: p.incoming_attackers || [], min: p.min ?? null, max: p.max ?? null, items: p.items || null,
       } : null,
       proposal: game.proposal,
+      situation: game.situation ?? null,
+      seat_board: game.seatBoard ?? null,
       ledger: game.ledger ? { text: renderLedger(game.ledger), entries: game.ledger.entries, flags: openFlags(game.ledger) } : null,
       decisions: game.decisions.map(brief),
       plans: game.plans.slice(-6).map((r) => ({ n: r.n, at_decision: r.at_decision, turn: r.turn, outcome: r.outcome, applied: r.applied, rejected: r.rejected })),
@@ -135,6 +140,13 @@ export function createMagicRuntime({
   function controlFor(g) {
     const control = {
       onEvent(type, data) {
+        if (type === 'observation') {
+          const o = data.observation;
+          g.situation = { revision: o.revision, observation: o.observation, gap: o.gap,
+            recall_stale: true, planning: o.planning };
+          g.seatBoard = o.board;
+          g.ledger = data.ledger;
+        }
         if (type === 'pending') { g.pending = data.p; g.ledger = data.ledger; if (data.recent != null) g.recent = data.recent; }
         if (type === 'decision') {
           g.decisions.push(data.row);
@@ -145,11 +157,13 @@ export function createMagicRuntime({
         }
         if (type === 'plan') { g.plans.push(data.row); g.ledger = data.ledger; }
         if (type === 'knowledge_recall') {
+          if (g.situation && data.state_revision === g.situation.revision) g.situation.recall_stale = false;
           const row = { at: new Date().toISOString(), ...data };
           (g.knowledge_recalls ||= []).push(row);
           if (g.knowledge_recalls.length > 20) g.knowledge_recalls.shift();
         }
         if (type === 'recall') {
+          if (g.situation && data.state_revision === g.situation.revision) g.situation.recall_stale = false;
           const row = { at: new Date().toISOString(), ...data };
           g.recalls.push(row);
           if (g.recalls.length > 20) g.recalls.shift();
@@ -407,7 +421,8 @@ export function createMagicRuntime({
       const folder = id ? path.join(dir || gamesDir(), id) : game?.folder;
       if (!folder || !fs.existsSync(folder)) return null;
       const read = (name) => (fs.existsSync(path.join(folder, name)) ? fs.readFileSync(path.join(folder, name), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
-      return { id: path.basename(folder), decisions: read('decisions.jsonl'), plans: read('plans.jsonl'), events: read('events.jsonl'), coach: read('coach.jsonl'), recalls: read('recall.jsonl') };
+      return { id: path.basename(folder), decisions: read('decisions.jsonl'), plans: read('plans.jsonl'), events: read('events.jsonl'),
+        observations: read('observations.jsonl'), coach: read('coach.jsonl'), recalls: read('recall.jsonl') };
     },
     planningOn: () => Boolean(game && PLANNING_MODES.has(game.opts.mode)),
   };

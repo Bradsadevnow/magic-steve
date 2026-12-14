@@ -7,6 +7,7 @@
  * github.com/GregorStocks/mage-bench, puppeteer/prompts/default.md).
  */
 import fs from 'node:fs';
+import { blockAttackers, blockerChoices, blockError } from './block-assignment.mjs';
 import { lessonLine } from './lessons.mjs';
 import { magicIdentity } from './identity.mjs';
 import path from 'node:path';
@@ -25,8 +26,8 @@ const PROMPTS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'prompts
  *      Baseline is gone; Planning is the first rung.
  *   3  2026-12-13: prominent Life line at the top, compact land lines (no mana-ability rules clutter), and a
  *      Recent turns recap on decisions so life totals and recent plays are immediately visible. */
-export const TABLE_ENV_VERSION = 4;
-export const COMMANDER_TABLE_ENV_VERSION = 6;
+export const TABLE_ENV_VERSION = 8;
+export const COMMANDER_TABLE_ENV_VERSION = 9;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -228,7 +229,7 @@ export function renderDecision(p, { recent = '' } = {}) {
   const isMulligan = msg.includes('mulligan');
   const isMana = p.action_type === 'GAME_PLAY_MANA' || /\bmana\b/u.test(msg) && !isPriority(p);
   const isCombat = (p.choices || []).some((c) => c.choice_type === 'attacker' || c.choice_type === 'blocker');
-  const isBlocker = (p.choices || []).some((c) => c.choice_type === 'blocker');
+  const isBlocker = blockerChoices(p).length > 0;
   const fullContext = isPriority(p) || (isCombat && !isBlocker);
 
   const out = [
@@ -264,9 +265,10 @@ export function renderDecision(p, { recent = '' } = {}) {
   const mine = spellBeingTargeted(p);
   if (mine) out.push(`You are choosing the target for your own ${mine.name || 'spell'}.`);
   if (p.combat?.length) out.push(`Combat: ${JSON.stringify(p.combat)}`);
-  if (p.incoming_attackers?.length) out.push(`Attacking you: ${p.incoming_attackers.map((a) => `${a.id} ${a.name}${a.power != null ? ` ${a.power}/${a.toughness}` : ''}`).join(', ')}`);
+  if (p.incoming_attackers?.length) out.push(`Attacking you: ${blockAttackers(p).map(a => `${a.id} ${a.name}${a.power != null ? ` ${a.power}/${a.toughness}` : ''}${a.menace ? ' (menace)' : ''}`).join(', ')}`);
   if (p.choices?.length) {
-    out.push('', '=== LEGAL CHOICES (answer with the quoted id after the arrow) ===');
+    out.push('', isBlocker ? '=== AVAILABLE BLOCKERS (use these IDs before the colon in each pair) ==='
+      : '=== LEGAL CHOICES (answer with the quoted id after the arrow) ===');
     const owners = permanentOwners(p.board);
     for (const c of p.choices) out.push(choiceLine(c, owners));
   } else {
@@ -281,7 +283,16 @@ export function renderDecision(p, { recent = '' } = {}) {
   if (passIsLegal(p) && (isPriority(p) || p.response_type !== 'boolean')) out.push('You may pass with choice "no".');
   const meaning = yesNoMeaning(p);
   if (meaning) out.push(meaning);
-  if (p.respond_with) out.push(`Answer format: ${p.respond_with}`);
+  if (isBlocker) {
+    out.push('For blocks, use the JSON field "blockers" with a comma-separated list of blocker:attacker IDs. Use "choice" only for "no" (no blocks).');
+    out.push('Menace requires two or more distinct blockers on that same attacker, or leave it unblocked. Repeat the attacker ID for each blocker.');
+    const menace = blockAttackers(p).find(a => a.menace);
+    const blockers = blockerChoices(p);
+    if (menace && blockers.length >= 2) {
+      const example = blockers.slice(0, 2).map(b => `${b.id ?? b.index}:${menace.id}`).join(',');
+      out.push(`Double-block format: ${JSON.stringify({ blockers: example, why: 'Both creatures block the menace attacker.' })}`);
+    }
+  } else if (p.respond_with) out.push(`Answer format: ${p.respond_with}`);
   return out.join('\n');
 }
 
@@ -375,12 +386,12 @@ export function validateReply(reply, p) {
 
   if (reply.blockers != null) {
     const pairs = String(reply.blockers).split(',').map((x) => x.trim()).filter(Boolean);
-    const bad = pairs.filter((pair) => {
-      const [blocker, attacker] = pair.split(':');
-      return !blocker || !attacker || !keys.has(blocker);
-    });
-    if (!pairs.length || bad.length) return { ok: false, error: `blockers must be blocker:attacker pairs whose blocker is a legal choice; ${bad.join(', ') || 'none given'} ${bad.length === 1 ? 'is' : 'are'} not` };
+    const error = blockError(p, pairs);
+    if (error) return { ok: false, error };
     return { ok: true, verb: 'mtg_choose', args: { blockers: pairs.join(',') }, passed: false, why };
+  }
+  if (blockerChoices(p).length && !PASS_WORDS.has(lower)) {
+    return { ok: false, error: 'Declare blocks together with "blockers" using blocker:attacker pairs, or choose "no".' };
   }
 
   if (p.response_type === 'multi_amount') {
