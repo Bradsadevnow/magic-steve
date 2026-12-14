@@ -197,7 +197,7 @@ h3, h4 { color: var(--heading-rose); font-weight: 670; }
 main { width: min(100% - 48px, 1180px); margin: 25px auto 32px; }
 
 /* The Steve face that folds his panel lives in the nav rail on wide screens only (2026-12-14). */
-.rail-steve { display: none; }
+.rail-steve, .dock-sizes { display: none; }
 
 /* Wide screens (Brad, 2026-12-14: "we only need one, and i'd rather have it on the right"): the nav is a slim glowing
    rail on the far right, Steve's panel just inside it, the work area gets the rest. Labels float out as hover tips. */
@@ -234,6 +234,23 @@ main { width: min(100% - 48px, 1180px); margin: 25px auto 32px; }
   body.dock-folded .rail-steve img { animation: dock-bob 3s ease-in-out infinite; }
   body:not(.dock-folded) .rail-steve { background: radial-gradient(circle at 35% 30%, #8a4a96, #3a2148); }
   .rail-steve .dock-unread { top: 0; right: 0; }
+
+  /* The size pill: split, side, hide. The one in use glows. */
+  .dock-sizes {
+    display: flex; flex-direction: column; gap: 3px; padding: 4px; border: 1px solid #ffafd833; border-radius: 999px;
+    background: rgb(20 13 28 / .75); box-shadow: inset 0 1px 0 #ffffff12;
+  }
+  .dock-size {
+    position: relative; display: grid; place-items: center; width: 30px; height: 26px; padding: 0; cursor: pointer;
+    border: 1px solid transparent; border-radius: 999px; background: transparent; color: var(--muted); font-size: .95rem; line-height: 1;
+    transition: color .2s, background .2s, box-shadow .2s, transform .15s;
+  }
+  .dock-size:hover { color: var(--text); transform: scale(1.08); }
+  .dock-size.active {
+    color: #fff; border-color: #ff9fd8; background: linear-gradient(135deg, #7a3a86, #4a2c6e);
+    box-shadow: 0 0 12px #ff74c877;
+  }
+  .dock-size:hover .view-label, .dock-size:focus-visible .view-label { opacity: 1; transform: translate(0, -50%); }
 
   .workspace-nav { flex-direction: column; align-items: center; gap: 6px; padding: 10px 0 0; margin-top: 4px; border-top: 1px solid #ffafd826; }
   .view-btn {
@@ -3496,6 +3513,9 @@ main#workspace[data-view="knowledge"] { width: calc(100% - 24px); max-width: min
 .steve-dock .turn-drawer { position: absolute; inset: 0; z-index: 6; height: auto; }
 .steve-dock .table-chat, .steve-dock .table-talk { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; margin: 0; overflow: auto; }
 .steve-dock .table-chat-log, .steve-dock .table-talk-log { flex: 1 1 auto; min-height: 120px; max-height: none; overflow: auto; }
+/* Brew fills the panel's height too, so a long guide reads in one go (and stretches in split screen). */
+.steve-dock .workshop-conversation:not([hidden]) { display: flex; flex-direction: column; gap: 8px; }
+.steve-dock .workshop-chat-log { flex: 1 1 auto; min-height: 120px; max-height: none; }
 
 /* Wide screens: main | dock | nav rail, the dock pinned to the window's height. */
 @media (min-width: 1140px) {
@@ -3503,6 +3523,8 @@ main#workspace[data-view="knowledge"] { width: calc(100% - 24px); max-width: min
   /* Folded, his panel goes away entirely: the rail's Steve face brings him back. */
   body.dock-folded { grid-template-columns: minmax(0, 1fr) 0 var(--rail-w); }
   body.dock-folded > .steve-dock { visibility: hidden; overflow: hidden; }
+  /* Split screen (2026-12-14): Steve gets half, for long Brew guides or talking a game through beside the board. */
+  body.dock-split:not(.dock-folded) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) var(--rail-w); }
   .steve-dock { position: sticky; top: 0; height: 100dvh; }
   .steve-dock .dock-fold { display: none; }
   main { width: calc(100% - 36px); max-width: 1500px; }

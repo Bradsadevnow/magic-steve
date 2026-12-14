@@ -2,7 +2,8 @@
 // three channels that each keep their own session: 💬 Chat (his main conversation), 🃏 Table talk (the live game:
 // coaching, his proposals, chat at the table) and 🔎 Talk it through (one decision, shown only while one is open).
 // It folds to a slim strip; a channel that speaks while you aren't looking gets a glowing dot. On wide screens the nav
-// rail's Steve face (#rail-steve, 2026-12-14) folds and opens him too, and carries the same dot.
+// rail's Steve face (#rail-steve, 2026-12-14) folds and opens him too, and carries the same dot. The rail's size pill
+// ([data-dock-size], Brad 2026-12-14) picks split (half the screen), side, or hidden; his face reopens at the last size.
 
 const INPUTS = { chat: 'chat-input', workshop: 'workshop-chat-input', table: 'table-chat-input', talk: 'table-talk-input' };
 
@@ -22,6 +23,9 @@ export class SteveDock {
     this.before = 'chat';
     for (const button of this.buttons) button.addEventListener('click', () => this.setChannel(button.dataset.channel, { focus: true }));
     for (const fold of this.folds) fold.addEventListener('click', () => this.setFolded(!this.folded));
+    this.sizes = [...(document.querySelectorAll?.('[data-dock-size]') || [])];
+    for (const button of this.sizes) button.addEventListener('click', () => this.setSize(button.dataset.dockSize));
+    this.setSize(this.read('steve.dock.size') === 'split' ? 'split' : 'side', { open: false });
     const saved = this.read('steve.dock.channel');
     if (saved && saved !== 'talk') this.setChannel(saved);
     this.setFolded(this.read('steve.dock.folded') === '1');
@@ -41,6 +45,28 @@ export class SteveDock {
     }
     this.write('steve.dock.folded', folded ? '1' : '0');
     if (!folded) this.markRead(this.channel);
+    this.showSize();
+  }
+
+  /** The size he opens at: split or side. 'hidden' folds him and keeps the last open size. */
+  get size() { return this.body?.classList?.contains('dock-split') ? 'split' : 'side'; }
+
+  setSize(size, { open = true } = {}) {
+    if (size === 'hidden') return this.setFolded(true);
+    if (size !== 'split' && size !== 'side') return;
+    this.body?.classList?.toggle('dock-split', size === 'split');
+    this.write('steve.dock.size', size);
+    if (open && this.folded) this.setFolded(false);
+    else this.showSize();
+  }
+
+  showSize() {
+    const current = this.folded ? 'hidden' : this.size;
+    for (const button of this.sizes || []) {
+      const active = button.dataset.dockSize === current;
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-pressed', String(active));
+    }
   }
 
   /** Show one channel; the others keep their place and their sessions. */

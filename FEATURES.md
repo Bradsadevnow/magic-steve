@@ -12,7 +12,7 @@ On wide screens the views live in a slim glowing **nav rail** on the far right e
 - **🃏 Table talk**: the live game's chat, his proposals and your coaching. It comes forward when a game starts and hands back to Chat when it ends.
 - **🔎 Talk it through**: one past decision, shown only while a talk-through is open.
 
-A channel that speaks while you're elsewhere gets a twinkling dot. The Steve face at the top of the rail folds the dock away so the work area takes the width, and opens it again; it carries the unread dot. On narrow screens the views stay in a top bar, the ◂ Steve handle folds the dock and it becomes a floating bubble. The dock remembers being folded and its channel.
+A channel that speaks while you're elsewhere gets a twinkling dot. Under the Steve face at the top of the rail, a size pill picks **◫ Split screen** (Steve gets half the width), **▮ Side panel**, or **◌ Hide**; the face toggles hide and reopens at the last size, carries the unread dot, and the choice is remembered. The Brew log fills the panel's height. On narrow screens the views stay in a top bar, the ◂ Steve handle folds the dock and it becomes a floating bubble. The dock remembers being folded and its channel.
 
 | Tab | What you can do |
 | --- | --- |

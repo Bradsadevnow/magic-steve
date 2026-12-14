@@ -99,3 +99,30 @@ test('the nav rail Steve face folds and opens him, and carries the unread dot', 
   assert.equal(p.body.classList.contains('dock-folded'), false);
   assert.equal(p.ids['rail-unread'].hidden, true);
 });
+
+test('the size pill picks split, side or hidden, and Steve reopens at the last size', () => {
+  const p = page();
+  const sizes = ['split', 'side', 'hidden'].map(size => {
+    const listeners = {}; const attrs = {}; const classes = new Set();
+    return { dataset: { dockSize: size }, attrs, classes, addEventListener: (type, fn) => { listeners[type] = fn; }, click() { listeners.click?.(); },
+      setAttribute: (k, v) => { attrs[k] = v; }, classList: { toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)) } };
+  });
+  const all = p.document.querySelectorAll;
+  p.document.querySelectorAll = sel => sel === '[data-dock-size]' ? sizes : all(sel);
+  const active = () => sizes.filter(b => b.classes.has('active')).map(b => b.dataset.dockSize);
+  const dock = new SteveDock(p.document, { storage: p.storage, body: p.body });
+  assert.deepEqual(active(), ['side']);
+  sizes[0].click();
+  assert.equal(p.body.classList.contains('dock-split'), true);
+  assert.equal(p.store.get('steve.dock.size'), 'split');
+  assert.deepEqual(active(), ['split']);
+  sizes[2].click();
+  assert.equal(p.body.classList.contains('dock-folded'), true);
+  assert.deepEqual(active(), ['hidden']);
+  p.ids['dock-fold'].click();
+  assert.equal(p.body.classList.contains('dock-folded'), false);
+  assert.deepEqual(active(), ['split'], 'his face reopens him at the last size');
+  sizes[1].click();
+  assert.equal(p.body.classList.contains('dock-split'), false);
+  assert.equal(dock.size, 'side');
+});
