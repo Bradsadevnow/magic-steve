@@ -347,3 +347,32 @@ test('a Brew answer that labels its reply "response" is read as the reply', asyn
   assert.equal(calls, 1);
   assert.equal(deck.turns.at(-1).reply, 'Keep Lathril home until the wipe is gone.');
 });
+
+test('a long Brew answer, like a pilot\'s guide, is kept whole', async t => {
+  const guide = '## Pilot guide\n' + 'Hold removal for the real threat. '.repeat(400);
+  const { home } = make(t, async () => ({ content: JSON.stringify({ reply: guide }) }));
+  let deck = brew(home, 'Long Brew');
+  deck = await home.chat(deck.id, { generation: deck.generation, message: 'Write a pilot guide.' });
+  assert.ok(guide.length > 13000);
+  assert.equal(deck.turns.at(-1).reply, guide.trim());
+});
+
+test('a structured answer with no reply string becomes readable markdown instead of a retry', async t => {
+  let calls = 0;
+  const guide = { pilot_guide: { overview: 'Go wide with Elves, then swing.', mulligan_rules: ['Keep two lands plus a mana Elf.', 'Ship hands with no green source.'], key_turns: { turn_one: 'Mana Elf.' } } };
+  const { home } = make(t, async () => { calls += 1; return { content: '```json\n' + JSON.stringify(guide) + '\n```' }; });
+  let deck = brew(home, 'Guide Brew');
+  deck = await home.chat(deck.id, { generation: deck.generation, message: 'Write a pilot guide.' });
+  assert.equal(calls, 1);
+  assert.equal(deck.turns.at(-1).reply, [
+    '## Pilot guide',
+    '**Overview:** Go wide with Elves, then swing.',
+    '',
+    '### Mulligan rules',
+    '- Keep two lands plus a mana Elf.',
+    '- Ship hands with no green source.',
+    '',
+    '### Key turns',
+    '**Turn one:** Mana Elf.',
+  ].join('\n'));
+});

@@ -13,6 +13,7 @@ export const COMMANDER_DECK = 'Variant Magic - Commander';
 const refPattern = /^workshop:([0-9a-f-]{36}):([1-9][0-9]*|draft)$/u;
 export const workshopRef = (id, version) => ['workshop', id, version].join(':');
 const label = (value, size) => String(value ?? '').trim().slice(0, size);
+export const BREW_REPLY_MAX = 30000;
 const copies = { two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9 };
 
 function copyLimit(card) {
@@ -322,11 +323,41 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
   // Steve's own chat answers in a "response" field, and Gemma carries the habit here: in a replay half its Brew
   // answers named the field "response" (2026-12-14). Same reply, other label.
   const ALIASES = { reply: ['response', 'answer'] };
+  // Asked for something structured ("a pilot's guide"), Gemma answers with structured JSON instead of a reply
+  // string: {"pilot_guide":{"overview":...,"mulligans":[...]}} (2 of 2 in a replay, 2026-12-14). That is his
+  // answer, so it becomes readable markdown: keys as headings, lists as bullets. Lookups and edits keep their keys.
+  const ACTION_KEYS = new Set(['lookup', 'edits', 'playbook']);
+  const words = key => String(key).replace(/[_-]+/gu, ' ').replace(/^\w/u, c => c.toUpperCase());
+  function asMarkdown(value, depth = 2) {
+    if (value == null) return '';
+    if (typeof value !== 'object') return String(value);
+    if (Array.isArray(value)) {
+      return value.map(item => (item && typeof item === 'object')
+        ? asMarkdown(item, depth)
+        : `- ${String(item)}`).join('\n');
+    }
+    return Object.entries(value).map(([key, item]) => {
+      const body = asMarkdown(item, Math.min(depth + 1, 4));
+      if (item && typeof item === 'object') return `${'#'.repeat(depth)} ${words(key)}\n${body}`;
+      return `**${words(key)}:** ${body}`;
+    }).join('\n\n');
+  }
+  const structuredReply = parsed => {
+    const content = Object.fromEntries(Object.entries(parsed).filter(([key]) => !ACTION_KEYS.has(key)));
+    if (!Object.keys(content).length) return null;
+    const text = asMarkdown(content).trim();
+    return text.length >= 40 ? text : null;
+  };
+
   const readAnswer = (content, field) => {
     const result = extractJsonProposal(content);
     if (result.ok && typeof result.parsed[field] !== 'string') {
       const alias = (ALIASES[field] || []).find(name => typeof result.parsed[name] === 'string' && result.parsed[name].trim());
       if (alias) result.parsed = { ...result.parsed, [field]: result.parsed[alias] };
+      else if (field === 'reply' && typeof result.parsed.reply !== 'string') {
+        const text = structuredReply(result.parsed);
+        if (text) result.parsed = { ...result.parsed, reply: text };
+      }
     }
     return result;
   };
@@ -424,7 +455,9 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
       answer = await modelAnswer([...messages, { role: 'assistant', content: JSON.stringify(answer.lookup) },
         { role: 'user', content: cardResultText(lookup) + '\nAnswer the original request with one JSON object containing a reply string. Use the lookup result and include edits only if I asked for a change.' }], 'reply');
     }
-    const reply = label(answer.reply, 5000);
+    // A pilot's guide runs past 5,000 characters (cut at exactly 5,000 on 2026-12-14); 30,000 holds the most
+    // Gemma can write in one Brew answer (8,192 tokens, set in index.mjs).
+    const reply = label(answer.reply, BREW_REPLY_MAX);
     const turn = { id: randomUUID(), message: text, reply, at: new Date().toISOString(), ...(lookup && { lookup }), ...(saved && { version }) };
     if (enabled && Array.isArray(answer.edits) && answer.edits.length) {
       try {

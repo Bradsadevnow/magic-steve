@@ -197,7 +197,8 @@ const recallMagicMemory = async (text, deckScope = {}) => {
   return { ...found, memories: found.memories.map(memory => ({ ...memory, lesson: lessonFor(memory, rows), ratings: ratingsFor(memory.id) })) };
 };
 
-const workshopModel = ({ messages }) => callChat({ messages, maxTokens: 4096, timeoutMs: 180000, enableThinking: false }, getChatConfig());
+// 8,192 tokens lets a Brew answer be a whole pilot's guide (2026-12-14); Gemma's context is 131k, so it fits.
+const workshopModel = ({ messages }) => callChat({ messages, maxTokens: 8192, timeoutMs: 300000, enableThinking: false }, getChatConfig());
 const workshop = createWorkshop({
   db: getDb, callModel: workshopModel,
   shared: () => renderKnowledgeBlock(listKnowledge({ domain: 'mtg' }).filter(node => node.standing === 'supported').slice(0, 8)),
