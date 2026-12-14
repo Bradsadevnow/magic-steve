@@ -84,7 +84,6 @@ test('Workshop chat edits the live draft, then save pins the list while brewing 
     { reply: 'Swap a Mountain for Red Spell.', lookup: { kind: 'cards', query: 'artifact' } },
     { reply: 'I made the swap for artifact removal.', edits: [{ action: 'remove', name: 'Mountain' }, { action: 'add', name: 'Red Spell' }] },
     'A prose-only draft response.',
-    { reply: 'I remember why we added it.' },
   ];
   const messages = [];
   const { home, reopen } = make(t, async request => {
@@ -105,8 +104,9 @@ test('Workshop chat edits the live draft, then save pins the list while brewing 
   assert.equal(deck.versions[0].draft.cards[1].name, 'Red Spell');
   deck = await resumed.chat(id, { generation: deck.generation, message: 'What was Red Spell for?' });
   assert.ok(messages[2].some(item => item.content === 'Find artifact removal and make the swap.'));
+  assert.equal(deck.turns[1].reply, 'A prose-only draft response.', 'prose is the reply, without a retry');
+  assert.equal(messages.length, 3);
   deck = await resumed.save(id, { generation: deck.generation });
-  assert.match(messages[3].at(-1).content, /one JSON object/);
   assert.deepEqual(deck.versions[1].sourceTurns, [deck.turns[1].id]);
   assert.equal(resumed.analysis(id, 1).composition[0].count, 98);
   assert.throws(() => resumed.analysis(id, 99), /Saved version not found/);
@@ -315,4 +315,35 @@ test('Workshop Brew chat recalls deck memories and archiveBrew extracts incremen
   const parsedTurns = JSON.parse(exchangeRow.turns_json);
   assert.equal(parsedTurns.length, 2);
   assert.equal(parsedTurns[0].content, 'What about Red Spell?');
+});
+
+test('a Brew answer in plain prose is the reply, with no retry; past replies go back as JSON', async t => {
+  const seen = [];
+  const answers = ['### Attacking\n* Swing when Lathril\'s trigger wins the race.\n* Keep her home when a wipe is likely.', 'Second answer, also prose.'];
+  const { home } = make(t, async ({ messages }) => { seen.push(messages); return { content: answers[seen.length - 1] }; });
+  let deck = brew(home, 'Prose Brew');
+  deck = await home.chat(deck.id, { generation: deck.generation, message: 'When should we attack?' });
+  assert.equal(seen.length, 1, 'one call: prose is not retried');
+  assert.equal(deck.turns.at(-1).reply, answers[0], 'the reply keeps his headings and bullets');
+  deck = await home.chat(deck.id, { generation: deck.generation, message: 'And when do we hold back?' });
+  assert.equal(seen.length, 2);
+  const history = seen[1].filter(m => m.role === 'assistant');
+  assert.deepEqual(history.map(m => JSON.parse(m.content)), [{ reply: answers[0] }], 'his earlier reply, in the shape he is asked for');
+});
+
+test('JSON without a reply still gets one retry, and two such answers still say so', async t => {
+  let calls = 0;
+  const { home } = make(t, async () => { calls += 1; return { content: '{"mood": "happy"}' }; });
+  const deck = brew(home, 'Broken Brew');
+  await assert.rejects(home.chat(deck.id, { generation: deck.generation, message: 'Hi' }), /could not return a readable Workshop reply/);
+  assert.equal(calls, 2);
+});
+
+test('a Brew answer that labels its reply "response" is read as the reply', async t => {
+  let calls = 0;
+  const { home } = make(t, async () => { calls += 1; return { content: '{"response": "Keep Lathril home until the wipe is gone."}' }; });
+  let deck = brew(home, 'Response Brew');
+  deck = await home.chat(deck.id, { generation: deck.generation, message: 'When do we attack?' });
+  assert.equal(calls, 1);
+  assert.equal(deck.turns.at(-1).reply, 'Keep Lathril home until the wipe is gone.');
 });

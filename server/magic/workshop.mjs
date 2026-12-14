@@ -311,15 +311,39 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
       commander: args.commander, format: 'commander' }, { load });
   }
 
+  // An answer that isn't JSON at all is plain prose: it can't carry a lookup or edits, so it is simply the reply.
+  // Gemma answered Brew questions in prose 3 times out of 3 in a replay (2026-12-14); retrying cost a second call,
+  // flattened the answer, and errored when the retry slipped too. Broken JSON (an attempt) still gets the retry.
+  const proseAnswer = (content, field) => {
+    const text = String(content ?? '').trim();
+    return text && !/^(?:\{|```)/u.test(text) ? { [field]: text } : null;
+  };
+
+  // Steve's own chat answers in a "response" field, and Gemma carries the habit here: in a replay half its Brew
+  // answers named the field "response" (2026-12-14). Same reply, other label.
+  const ALIASES = { reply: ['response', 'answer'] };
+  const readAnswer = (content, field) => {
+    const result = extractJsonProposal(content);
+    if (result.ok && typeof result.parsed[field] !== 'string') {
+      const alias = (ALIASES[field] || []).find(name => typeof result.parsed[name] === 'string' && result.parsed[name].trim());
+      if (alias) result.parsed = { ...result.parsed, [field]: result.parsed[alias] };
+    }
+    return result;
+  };
+
   async function modelAnswer(messages, field) {
     let content = (await callModel({ messages }))?.content;
-    let result = extractJsonProposal(content);
+    let result = readAnswer(content, field);
+    if (!result.ok) {
+      const prose = proseAnswer(content, field);
+      if (prose) return prose;
+    }
     if (!result.ok || typeof result.parsed[field] !== 'string' || !result.parsed[field].trim()) {
       const last = messages.at(-1);
       const reminder = 'Return one JSON object with a ' + field + ' string. Escape quotes inside the string.';
       const retry = [...messages.slice(0, -1), { ...last, content: last.content + '\n' + reminder }];
       content = (await callModel({ messages: retry }))?.content;
-      result = extractJsonProposal(content);
+      result = readAnswer(content, field);
     }
     if (!result.ok || typeof result.parsed[field] !== 'string' || !result.parsed[field].trim()) {
       throw new Error('Steve could not return a readable Workshop reply. Try again.');
@@ -387,8 +411,10 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
         'Put edits inside the JSON only if Brad asks you to change the deck. The app applies add, remove, or commander actions after you return the JSON.',
       ] : []),
     ].join('\n');
+    // His past replies go back in the shape he is asked to answer in. As plain text, six turns of prose history
+    // outweighed the JSON instruction and he answered in prose every time (2026-12-14).
     const recent = deck.turns.slice(-12).flatMap(turn => [
-      { role: 'user', content: turn.message }, { role: 'assistant', content: turn.reply },
+      { role: 'user', content: turn.message }, { role: 'assistant', content: JSON.stringify({ reply: turn.reply }) },
     ]);
     const messages = [{ role: 'system', content: system }, ...recent, { role: 'user', content: text }];
     let answer = await modelAnswer(messages, 'reply');
