@@ -14,6 +14,7 @@ import { listMemoryLinks } from './memory-links.mjs';
 import { sleepOnMemories } from './memory-sleep.mjs';
 import { consolidateDomainKnowledge } from './knowledge-sleep.mjs';
 import { readScores } from './magic/scores.mjs';
+import { decisionEvidenceText, decisionIndex, decisionRefsForMemory, readDecision } from './magic/evidence.mjs';
 import { extendImaginationFromDream, renderImaginationRecord, sampleDreamScenePacket } from './imagination.mjs';
 
 const DREAM_TIMEOUT_MS = 120_000;
@@ -155,8 +156,16 @@ let dreamListener = null;
 /** Called with each dream a run records, e.g. to make its show. A failing listener never fails the run. */
 export function onRunDream(listener) { dreamListener = listener; }
 
-function gatherKnowledgeEvidence(d, scope) {
+/**
+ * The night's evidence for domain knowledge (Brad, 2026-12-13: "Unify the evidence, not the interpretation"). The
+ * memories made since the last night are the index; each brings the decision records it was made from, read from the
+ * game folders, with Brad's ratings attached. A rating brings its decision's record too, so one given after extraction
+ * enriches that record instead of becoming a memory of its own. A record comes back when it gets a new rating.
+ */
+export function gatherKnowledgeEvidence(d, scope) {
   const evidence = [];
+  const seen = new Set();
+  const add = (item) => { if (item.summary && !seen.has(item.ref)) { seen.add(item.ref); evidence.push(item); } };
   for (const exId of scope.exchanges || []) {
     const row = d.prepare('SELECT id, turns_json FROM training_exchanges WHERE id = ?').get(exId);
     if (!row) continue;
@@ -165,31 +174,42 @@ function gatherKnowledgeEvidence(d, scope) {
       const text = String(t?.content ?? t?.text ?? '').trim();
       if (!text) return;
       if (t.kind === 'coach') {
-        evidence.push({ ref: `exchange:${exId}:coach:${idx}`, authority: 'human_coaching', summary: text.slice(0, 400) });
+        add({ ref: `exchange:${exId}:coach:${idx}`, authority: 'human_coaching', summary: text.slice(0, 400) });
       } else if (t.kind === 'table' || t.kind === 'result') {
-        evidence.push({ ref: `exchange:${exId}:record:${idx}`, authority: 'authoritative_record', summary: text.slice(0, 350) });
+        add({ ref: `exchange:${exId}:record:${idx}`, authority: 'authoritative_record', summary: text.slice(0, 350) });
       } else if (t.kind === 'in_game' || t.kind === 'recap' || t.kind === 'coach_reply') {
-        evidence.push({ ref: `exchange:${exId}:steve:${idx}`, authority: 'steve_interpretation', summary: text.slice(0, 350) });
+        add({ ref: `exchange:${exId}:steve:${idx}`, authority: 'steve_interpretation', summary: text.slice(0, 350) });
       }
     });
   }
-  for (const s of readScores()) {
-    const bits = [`Game ${s.game} #${s.n} (${s.move || 'move'}): scored ${s.score}/4 (${s.label})`];
-    if (s.tags?.length) bits.push(`[${s.tags.join(', ')}]`);
-    if (s.better_play) bits.push(`Better: ${s.better_play}`);
-    if (s.note) bits.push(s.note);
-    evidence.push({
-      ref: `score:${s.game}:${s.n}`,
-      authority: 'human_rating',
-      stance: s.score <= 1 ? 'contradictory' : s.score >= 3 ? 'supporting' : undefined,
-      summary: bits.join(' ').slice(0, 400),
-    });
-  }
+  const index = decisionIndex({ db: d });
+  const scores = readScores();
+  const addDecision = (game, n) => {
+    const rec = readDecision(game, n, { scores });
+    if (!rec) return false;
+    const latest = rec.ratings.at(-1);
+    add({ ref: `decision:${game}:${n}${latest ? `@${latest.id.slice(0, 8)}` : ''}`, authority: 'authoritative_record',
+      summary: decisionEvidenceText(rec, { memories: index.get(`${game}:${n}`) || [] }) });
+    for (const r of rec.ratings) {
+      add({ ref: `score:${r.id}`, authority: 'human_rating', stance: r.score <= 1 ? 'contradictory' : r.score >= 3 ? 'supporting' : undefined,
+        summary: `Brad rated decision #${n} of game ${game} (${rec.move}) ${r.score}/4, ${r.label}${r.tags?.length ? ` [${r.tags.join(', ')}]` : ''}${r.better_play ? `. Better: ${r.better_play}` : ''}${r.note ? `. ${r.note}` : ''}`.slice(0, 400) });
+    }
+    return true;
+  };
   for (const memId of scope.memories || []) {
     const m = d.prepare('SELECT id, fact, category FROM ltm_facts WHERE id = ?').get(memId);
     if (!m) continue;
     const authority = m.category === 'instruction' ? 'human_coaching' : m.category === 'game_record' ? 'authoritative_record' : 'steve_interpretation';
-    evidence.push({ ref: `memory:${m.id}`, authority, summary: String(m.fact || '').slice(0, 400) });
+    const refs = decisionRefsForMemory(m.id, { db: d });
+    const indexes = refs.length ? ` (indexes ${refs.map((r) => `decision #${r.n} of ${r.game}`).join(', ')})` : '';
+    add({ ref: `memory:${m.id}`, authority, summary: `${String(m.fact || '').slice(0, 400)}${indexes}` });
+    for (const ref of refs) addDecision(ref.game, ref.n);
+  }
+  for (const s of scores) {
+    if (addDecision(s.game, s.n)) continue;
+    // A rating whose game is no longer on disk still counts, on its own.
+    add({ ref: `score:${s.id}`, authority: 'human_rating', stance: s.score <= 1 ? 'contradictory' : s.score >= 3 ? 'supporting' : undefined,
+      summary: `Game ${s.game} #${s.n} (${s.move || 'move'}): scored ${s.score}/4 (${s.label})${s.tags?.length ? ` [${s.tags.join(', ')}]` : ''}${s.better_play ? ` Better: ${s.better_play}` : ''}${s.note ? ` ${s.note}` : ''}`.slice(0, 400) });
   }
   return evidence;
 }

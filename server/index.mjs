@@ -45,6 +45,7 @@ import { summarize } from './magic/summarize.mjs';
 import { createMagicRuntime } from './magic/runtime.mjs';
 import { lessonFor, lessonsFile, readLessons } from './magic/lessons.mjs';
 import { appendScore, latestScoresForGame, readScores, summarizeScores } from './magic/scores.mjs';
+import { decisionRefsForMemory } from './magic/evidence.mjs';
 import { groundingStatus, listLessons, startGrounding } from './magic/lesson-checks.mjs';
 import { closeReview, decisionUnderReview, reviewTalk, reviewTranscript } from './magic/review.mjs';
 import { cardArt, cardInfo } from './magic/card-art.mjs';
@@ -183,7 +184,13 @@ const magic = createMagicRuntime({
     const found = searchMemories(text, null, vector, null);
     // Each memory carries its standing as a lesson: source, check against the record, track record (lessons.mjs).
     const rows = readLessons(lessonsFile());
-    return { ...found, memories: found.memories.map(memory => ({ ...memory, lesson: lessonFor(memory, rows) })) };
+    // ...and Brad's latest rating of each move it came from: the decision records it indexes (evidence.mjs).
+    const scores = readScores();
+    const ratingsFor = id => decisionRefsForMemory(id).flatMap(ref => {
+      const latest = latestScoresForGame(scores, ref.game)[ref.n];
+      return latest ? [latest] : [];
+    });
+    return { ...found, memories: found.memories.map(memory => ({ ...memory, lesson: lessonFor(memory, rows), ratings: ratingsFor(memory.id) })) };
   },
   recallKnowledge: async ({ p, ledger, row, gameId }) => {
     const query = buildMtgKnowledgeQuery({ p, ledger });

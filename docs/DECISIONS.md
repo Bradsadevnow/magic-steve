@@ -163,3 +163,11 @@ This is the Magic Steve fork. D-001 to D-014 were made for main Steve and came w
 **Decision.** Cut the per-turn reading, the reset at a game's start, `mind.jsonl`, the Table's mind card, and the Affect and Full rungs. Keep the token and call counters ("those are good"). Chat keeps its moods: talk at the table and the postgame are still chat turns.
 
 **Consequence.** Gemma only plays during a game. Memories filed from a game carry whatever mood the postgame leaves, as chat memories do. Old games keep their `mind.jsonl`.
+
+## D-020 The decision record is the evidence; memories index it (2026-12-13, status: accepted)
+
+**Context.** Extraction never saw Brad's scores, and knowledge sleep read memories plus every score as loose lines. A wrong memory was all the night ever saw of a decision. Brad: "Unify the evidence, not the interpretation… Let memories serve as the index, but allow consolidation to inspect the underlying decision record… scoring a decision after extraction should enrich its existing evidence rather than create a duplicate memory."
+
+**Decision.** Filed games number every decision and carry Brad's ratings as coaching. A memory resolves to its decisions through its cited turns. Knowledge sleep reads each decision record beside the memories and ratings that point at it. A rating made after extraction re-presents the record under a new ref; it never makes a memory. Recall labels memories with their move's rating.
+
+**Consequence.** Sleep evidence grows by one record per indexed decision (capped at 1400 characters each). Memories from games filed earlier index nothing until they are re-extracted, which is fine while memories are disposable. ([MAGIC.md](MAGIC.md))

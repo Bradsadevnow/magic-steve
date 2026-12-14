@@ -52,7 +52,7 @@ export async function debriefGame(dir, { runTurn, onBrainUpdate } = {}) {
   for (const turn of game.turns.filter(item => ['table', 'in_game', 'coach', 'coach_reply'].includes(item.kind))) {
     const row = appendStmTurn({ sessionId, role: turn.role === 'assistant' ? 'assistant' : 'user', content: turn.content, activity,
       conversationTitle: game.title });
-    kinds.set(row.id, { kind: turn.kind, game_turn: turn.game_turn ?? null });
+    kinds.set(row.id, { kind: turn.kind, game_turn: turn.game_turn ?? null, decisions: turn.decisions ?? [] });
   }
   const result = game.turns.find(turn => turn.kind === 'result');
   const res = await runTurn({ message: `${result.content}\n\n${DEBRIEF_QUESTION}`, speaker: 'Table', sessionId, onBrainUpdate });

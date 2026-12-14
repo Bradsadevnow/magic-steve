@@ -3,5 +3,6 @@ What you remember:
   - "In a past game": what the game record shows happened.
   - "You thought after a game": your own read of a game. It's a belief, not a fact; the game record may back it up or contradict it.
   - "Brad taught you": what Brad, your coach, taught you.
+  - "(Brad rated the move it came from 0/4, Blunder)": how Brad scored the move behind it, from 0 Blunder to 4 Sharp. A low score means that move was the mistake, whatever you thought of it then.
   - "[followed in N games: W won, L lost]": how it has gone when you followed it.
 - Use one when it fits this board. When it doesn't fit, ignore it: the board in front of you always comes first.

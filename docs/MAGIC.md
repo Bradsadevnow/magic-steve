@@ -32,8 +32,9 @@ The postgame respects Bedtime: while he's due for bed, a game is saved but not f
 
 How a filed game reads:
 
-- **Table** turns (the "user" in the session) are XMage's record, plus a numbered list of what Steve was asked and his move in card names. They are evidence: extraction can't quote them.
-- **Steve** turns are the reasons he gave at the table (`in_game`), numbered to match, and his postgame answer (`recap`), which is interpretation.
+- **Table** turns (the "user" in the session) are XMage's record, plus a numbered list of what Steve was asked and his move in card names, each with its decision number ("2. #57 Select attackers -> …"). They are evidence: extraction can't quote them.
+- **Steve** turns are the reasons he gave at the table (`in_game`), numbered to match ("2. (#57) Both attack…"), and his postgame answer (`recap`), which is interpretation.
+- **Brad's ratings** (`scores.jsonl`, the latest per move) join as his coaching, after the turn they rate: "Brad (your coach, rating a move): move #57 (…): 0/4, Blunder. Tags: … Better play: …". Every saved turn keeps `decisions`, the numbers it covers.
 - Extraction of a game is Steve-only: there's no user in a game, so every fact is about Steve (mistake, tendency, experience, opinion, preference), quoted from his own turns. For games, a quote that doesn't check out is dropped instead of failing the whole extraction.
 
 The recap is the first place memory touches a game. Recall can echo a memory back into a recap, and extraction can then quote it as new support. Watch recall chips and `recap.json` for that loop.
@@ -129,6 +130,21 @@ The source comes from the memory's category (`instruction` is coaching, `game_re
 - **Checking his reads.** "🔎 Check his reads against the records" on the Table runs each unchecked reflection against the record of the game it came from (XMage's history turn by turn, plus his moves in card names), one model call each, reasoning before the verdict: grounded, contradicted or not addressed.
 - **Later play.** After every game with recalls, one model call judges each lesson shown at one of his decisions: followed, not followed or not relevant to it, next to the game's result. One verdict per lesson per game.
 - **Talking a decision through.** "💬 Talk it through" on any decision opens its own chat (session `magic-review:<game>:<n>`, activity `magic_decision_review`), pinned to what he saw, what he did and why. "✨ Make lessons and close" compresses it into at most 4 lessons, reasoning first, and the code checks the evidence: coaching must cite one of your turns, a reflection one of his, a record lesson must quote the game record word for word. Checked lessons go straight in after a snapshot (the conversation is the evidence); the conversation's rows stay, binned. The pattern is Brad's shitpost-malone review loop.
+
+**The record is the evidence; memories index it** (Brad, 2026-12-13: "Unify the evidence, not the interpretation"; [evidence.mjs](../server/magic/evidence.mjs)).
+
+| Layer | Holds | Where |
+| --- | --- | --- |
+| Decision record | What he saw and could do, what he did, his reason, the result | `decisions.jsonl`, `result.json` |
+| Brad's evaluation | Score, tags, the better play | `scores.jsonl` |
+| His evaluation | Recap, reflections | the filed game, his memories |
+| Episodic memory | What happened and how it was judged, pointing at its decisions | memories |
+| Semantic knowledge | Principles, conditions, exceptions | the knowledge library |
+
+- **A memory finds its decisions** through the turns and quotes it was extracted from: a quote on a numbered line names that decision; otherwise the turn's `decisions` stand. A lesson from talking a decision through names that decision.
+- **Knowledge sleep reads the records.** Each memory brings its decision records, read from the game folder: the board he saw, the legal choices, the move and who made it, his reason then, how the game ended, Brad's ratings, and which memories index it. So an extraction error can't become a lasting misconception: the record sits beside the memory.
+- **A rating enriches, never duplicates.** A rating given after extraction brings its decision's record back to the next night under a new ref (`decision:<game>:<n>@<rating>`), next to the rating itself. It makes no memory.
+- **Recall shows the rating.** A recalled memory whose move Brad rated says so: "(Brad rated the move it came from 0/4, Blunder)", lowest first.
 
 **Memory quality is the lever now.** A probe on a copy of his database (2026-12-13), before any Memory game: at a Boros Charm mode choice, his top recall is his own note "Steve values … Boros Charm's double strike option on key attackers", a lesson drawn in environment 1, when he couldn't tell whose creatures were whose. Recall works; what it recalls is only as good as what was reviewed in.
 

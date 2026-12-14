@@ -57,8 +57,9 @@ test('a game reads as table turns of evidence and Steve turns of his own words',
   const [turn3, mine] = game.turns;
   assert.match(turn3.content, /^Turn 3 \(Steve\):\n- Steve cast Burst Lightning\n- Steve lost 2 life\n- Mage lost 3 life/u);
   // The table shows the move in card names, so a reason that names the Mage beside a move at Steve can be caught.
-  assert.match(turn3.content, /1\. Select any target -> chose Steve\n2\. Select attackers -> attacked with everything/u);
-  assert.equal(mine.content, `1. ${BURN_WHY}\n2. ${ATTACK_WHY}`, 'auto-passes are not Steve speaking');
+  assert.match(turn3.content, /1\. #1 Select any target -> chose Steve\n2\. #3 Select attackers -> attacked with everything/u);
+  assert.equal(mine.content, `1. (#1) ${BURN_WHY}\n2. (#3) ${ATTACK_WHY}`, 'auto-passes are not Steve speaking');
+  assert.deepEqual(mine.decisions, [1, 3], 'his turn names the decision records it covers');
   assert.equal(describeMove({ attempts: [{ result: 'ok', move: { verb: 'mtg_pass', args: { passed: true } } }] }), 'passed');
 });
 

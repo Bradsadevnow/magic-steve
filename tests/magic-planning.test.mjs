@@ -279,6 +279,6 @@ test('a planning game plans once per turn, retries bad ops, checks moves, and re
   // The filed postgame carries his plans as his own words, before his moves.
   const convo = gameConversation(path.join(dir, game.id));
   const t2 = convo.turns.find((x) => x.kind === 'in_game' && x.game_turn === 2).content;
-  assert.match(t2, /^My plans this turn:\n- set goal1: Race them, because fast deck\n- set plan1: Hold the bolt for a flier \(hold Burst Lightning\), because fliers\n\nMy moves:\n1\. land first/);
+  assert.match(t2, /^My plans this turn:\n- set goal1: Race them, because fast deck\n- set plan1: Hold the bolt for a flier \(hold Burst Lightning\), because fliers\n\nMy moves:\n1\. \(#\d+\) land first/);
   assert.match(convo.turns.find((x) => x.kind === 'in_game' && x.game_turn === 4).content, /- gave up on plan1, because I already used it/);
 });

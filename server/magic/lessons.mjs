@@ -79,7 +79,10 @@ export function lessonLine(memory) {
     : lesson.status === 'contradicted' ? ' (the game record contradicts this)'
       : lesson.status === 'grounded' ? ' (the game record backs this up)' : '';
   const track = lesson.followed ? ` [followed in ${lesson.followed} game${lesson.followed === 1 ? '' : 's'}: ${lesson.won_when_followed} won, ${lesson.lost_when_followed} lost]` : '';
-  return `- ${head}: ${fact}${status}${track}`;
+  // Brad's latest rating of each move the memory came from (evidence.mjs), the lowest first.
+  const rated = [...(memory.ratings || [])].sort((a, b) => a.score - b.score).slice(0, 2);
+  const ratings = rated.length ? ` (Brad rated the move it came from ${rated.map((r) => `${r.score}/4, ${r.label}`).join('; and another ')})` : '';
+  return `- ${head}: ${fact}${status}${ratings}${track}`;
 }
 
 /** Memories that still need checking against the record: Steve's reflections with no grounding verdict yet. */

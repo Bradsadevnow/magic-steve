@@ -7,12 +7,15 @@
 // (recap). Extraction may quote Steve's turns only.
 import fs from 'node:fs';
 import path from 'node:path';
+import { latestScoresForGame, readScores, scoresFile } from './scores.mjs';
 // No import of memory.mjs: the game runner reads this module too and must never open Steve's database.
 // The postgame conversation that files a game is debrief.mjs, on the web server.
 
 export const MAGIC_ACTIVITY = 'magic_match';
 /** How Brad's words during a game open his turn in the postgame, so Steve and extraction can tell them from the Table's. */
 export const COACH_PREFIX = 'Brad (your coach, during the game):';
+/** How Brad's rating of one of the game's moves opens its turn: his evaluation, kept as his coaching. */
+export const RATING_PREFIX = 'Brad (your coach, rating a move):';
 export const GAME_ID = /^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}_[a-z]+$/u;
 
 const readJson = (file, fallback) => (fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : fallback);
@@ -76,7 +79,17 @@ const whyOf = row => [...(row.attempts || [])].reverse().find(attempt => attempt
   || row.attempts?.at(-1)?.parsed?.why?.trim() || '';
 
 /** The game as a conversation: table and Steve turns, game turn by game turn, then the result and his recap. */
-export function gameConversation(dir) {
+/** One of Brad's ratings as his words: the move (by its decision number), the score, the tags, the better play. */
+export function ratingLine(row, decision) {
+  const what = decision ? ` (${decision.message} -> ${describeMove(decision)})` : '';
+  return [`${RATING_PREFIX} move #${row.n}${what}: ${row.score}/4, ${row.label}.`,
+    row.tags?.length ? `Tags: ${row.tags.join(', ')}.` : '', row.better_play ? `Better play: ${row.better_play}.` : '',
+    row.note ? `Note: ${row.note}` : ''].filter(Boolean).join(' ');
+}
+
+/** Each turn carries the decision numbers (n in decisions.jsonl) it covers, so a memory made from it can be followed back
+ * to the decision records (Brad, 2026-12-13: memories are the index; the record is the evidence). */
+export function gameConversation(dir, { scores = readScores(scoresFile(path.dirname(dir))) } = {}) {
   const meta = readJson(path.join(dir, 'meta.json'), null);
   if (!meta) throw new Error('That game has no record.');
   const result = readJson(path.join(dir, 'result.json'), null);
@@ -86,11 +99,17 @@ export function gameConversation(dir) {
   const plans = readLines(path.join(dir, 'plans.jsonl'));
   // What Brad and Steve said at the table during the game (coaching and autonomous games), at the game turn it was said.
   const talk = readLines(path.join(dir, 'coach.jsonl'));
+  const at = line => (line.decision_n ? [line.decision_n] : []);
   const talkTurns = n => talk.filter(line => (line.turn ?? null) === n).map(line => (line.who === 'brad'
-    ? { role: 'coach', kind: 'coach', game_turn: n, content: `${COACH_PREFIX} ${line.text}` }
-    : { role: 'assistant', kind: 'coach_reply', game_turn: n, content: line.text }));
+    ? { role: 'coach', kind: 'coach', game_turn: n, decisions: at(line), content: `${COACH_PREFIX} ${line.text}` }
+    : { role: 'assistant', kind: 'coach_reply', game_turn: n, decisions: at(line), content: line.text }));
+  // Brad's ratings (scores.jsonl, the latest per move) join the game as his coaching, after the turn they rate.
+  const everyRow = readLines(path.join(dir, 'decisions.jsonl'));
+  const ratings = Object.values(latestScoresForGame(scores, path.basename(dir)));
+  const ratingTurns = n => ratings.filter(r => everyRow.find(row => row.n === r.n)?.turn === n).sort((a, b) => a.n - b.n)
+    .map(r => ({ role: 'coach', kind: 'coach', game_turn: n, decisions: [r.n], content: ratingLine(r, everyRow.find(row => row.n === r.n)) }));
   const recap = fs.existsSync(path.join(dir, 'recap.md')) ? fs.readFileSync(path.join(dir, 'recap.md'), 'utf8').trim() : '';
-  const gameTurns = [...new Set([...history.keys(), ...asked.map(row => row.turn), ...plans.map(row => row.turn), ...talk.map(line => line.turn)])].filter(Number.isFinite).sort((a, b) => a - b);
+  const gameTurns = [...new Set([...history.keys(), ...asked.map(row => row.turn), ...plans.map(row => row.turn), ...talk.map(line => line.turn), ...ratings.map(r => everyRow.find(row => row.n === r.n)?.turn)])].filter(Number.isFinite).sort((a, b) => a - b);
   const turns = [...talkTurns(null)];
   for (const n of gameTurns) {
     const events = history.get(n);
@@ -98,15 +117,16 @@ export function gameConversation(dir) {
     const table = [`Turn ${n}${events?.player ? ` (${events.player})` : ''}:`, ...(events?.lines || []).map(line => `- ${line}`)];
     if (mine.length) {
       table.push('Steve was asked, in order:');
-      mine.forEach((row, i) => table.push(`${i + 1}. ${row.message} -> ${describeMove(row)}`));
+      mine.forEach((row, i) => table.push(`${i + 1}. #${row.n} ${row.message} -> ${describeMove(row)}`));
     }
-    turns.push({ role: 'table', kind: 'table', game_turn: n, content: table.join('\n') });
-    const reasons = mine.map((row, i) => (whyOf(row) ? `${i + 1}. ${whyOf(row)}` : '')).filter(Boolean);
+    const decisions = mine.map(row => row.n);
+    turns.push({ role: 'table', kind: 'table', game_turn: n, decisions, content: table.join('\n') });
+    const reasons = mine.map((row, i) => (whyOf(row) ? `${i + 1}. (#${row.n}) ${whyOf(row)}` : '')).filter(Boolean);
     // On planning rungs his plans for the turn come first, as his own words; Baseline games have none.
     const planned = describePlanning(plans.filter(row => row.turn === n));
     const mineText = planned.length ? [`My plans this turn:`, ...planned, ...(reasons.length ? ['', 'My moves:', ...reasons] : [])] : reasons;
-    if (mineText.length) turns.push({ role: 'assistant', kind: 'in_game', game_turn: n, content: mineText.join('\n') });
-    turns.push(...talkTurns(n));
+    if (mineText.length) turns.push({ role: 'assistant', kind: 'in_game', game_turn: n, decisions, content: mineText.join('\n') });
+    turns.push(...talkTurns(n), ...ratingTurns(n));
   }
   const won = result.winner === 'steve';
   const outcome = won ? 'Steve won' : result.winner === 'opponent' ? 'Steve lost' : 'The winner is unknown';
