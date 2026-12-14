@@ -31,7 +31,7 @@ Commander environment 5 starts with the fixed goal of winning. The versioned led
 
 Objectives and tasks support observable criteria such as control of named permanents or a recorded cast. A type-dependent check needs evidence about the current permanent. Missing telemetry leaves the claim unverified. The recorded result settles the game goal. Completed, failed, invalidated, and abandoned are plan endings. Mind & Scoring shows the reason and supporting evidence, and the existing human 0–4 decision ratings remain the only numeric judgment.
 
-Run a fresh Commander baseline before comparing full-game results with environment 5.
+Commander environment 6 restores the decision prompt's legal-choice and JSON instructions on Windows. Environment 5 games from affected Windows checkouts can record valid choices as formatting failures, including when Brad had to take over. Start the fresh Commander baseline on environment 6.
 
 Step 3 implemented and verified on December 14, 2026 (`tests/deck-memory.test.mjs`, `tests/workshop.test.mjs`, `tests/commander-runs.test.mjs`, `tests/cockpit.test.mjs`):
 - **Deck-scoped memory, branches, and snapshots:** `ltm_facts`, `memory_proposals`, `training_exchanges`, immutable `deck_memory_revisions`, and per-deck/branch snapshots (`snapshotDeckMemory` / `restoreDeckMemoryRevision`) are scoped to `(deck_id, branch)` with server-side `403` enforcement.

@@ -14,6 +14,20 @@ import { playGame, finishTotals, decideWinner } from '../server/magic/play.mjs';
 import { planningSystemPrompt } from '../server/magic/decide.mjs';
 import { summarize } from '../server/magic/summarize.mjs';
 
+test('Commander keeps the legal choice and JSON instructions with either primer line ending', (t) => {
+  const read = fs.readFileSync;
+  const lf = read(new URL('../server/magic/prompts/primer.md', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  const mock = t.mock.method(fs, 'readFileSync', (file, ...args) => String(file).endsWith('primer.md')
+    ? lf.replace(/\n/g, '\r\n') : read(file, ...args));
+  const windows = systemPrompt('knowledge', { commander: true });
+  mock.mock.restore();
+  t.mock.method(fs, 'readFileSync', (file, ...args) => String(file).endsWith('primer.md') ? lf : read(file, ...args));
+  assert.equal(windows, systemPrompt('knowledge', { commander: true }));
+  assert.match(windows, /Each legal choice ends with its answer in quotes/);
+  assert.match(windows, /At a mulligan prompt, follow the stated hand size and cost/);
+  assert.match(windows, /Reply with ONE JSON object and nothing else/);
+});
+
 // ---- fixtures ----------------------------------------------------------------
 
 const board = [

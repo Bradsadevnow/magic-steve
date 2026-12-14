@@ -586,7 +586,11 @@ export class MagicTable {
     if (!proposal) return;
     this.proposalBody.replaceChildren();
     if (proposal.failed) {
-      this.proposalBody.append(el('p', 'table-proposal-move', 'He couldn’t find a legal move twice. Pick one for him, or the runtime will.'));
+      const attempts = proposal.attempts ?? [];
+      const invalidFormat = attempts.length > 0 && attempts.every(attempt => attempt.result === 'unparseable');
+      const problem = invalidFormat ? 'Neither reply was in the required move format.' : 'Steve didn’t submit a usable move.';
+      this.proposalBody.append(el('p', 'table-proposal-move', `${problem} Pick a move for him.`));
+      if (attempts.at(-1)?.error) this.proposalBody.append(el('p', 'table-proposal-note', attempts.at(-1).error));
     } else {
       this.proposalBody.append(el('p', 'table-proposal-move', `→ ${proposal.describe}`));
       if (proposal.self_target) this.proposalBody.append(el('p', 'table-proposal-warn', '⚠ He’s aiming his own spell at himself.'));

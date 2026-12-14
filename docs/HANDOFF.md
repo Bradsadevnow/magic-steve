@@ -4,6 +4,8 @@ Start with the [agent instructions](../AGENTS.md). See also the [roadmap](../ROA
 
 ## Current state
 
+**Commander decision format on Windows (2026-12-14).** Environment 5 split the primer on LF-only paragraph breaks. In the CRLF checkout this removed the legal-choice and JSON instructions. In a recorded Elven Empire coaching game, both model replies failed parsing at six decisions that Brad then played. Environment 6 normalizes the decision primer before stripping its original identity. The regression check compares the Commander prompt built from LF and CRLF copies.
+
 **Commander identity and planning.** The Commander prompt has a shared charter with role-specific instructions. Environment 5 reuses the planning ledger for strategy, objectives, actionable plans, tasks, and independent policies under the fixed game goal. Engine evidence can confirm accomplishment. Mind & Scoring presents it next to the operator’s existing ratings. The scripted replay verifies a cast and a strategy abandonment, with both recorded beside their decisions. A local Gemma planning probe on recorded Elven Empire decision 77 rejected an unsupported damage criterion on the first prompt. With explicit criteria wording, a fresh call revised its combat strategy in response to the opponent’s blockers and life lead, kept the game goal and policy active, and had no rejected operations. No full match was run under environment 5. See the [Commander learning roadmap](COMMANDER-ROADMAP.md#commander-identity-and-planning) for comparison constraints.
 
 Last updated: 2026-12-14 (Magic Steve). This checkout is the `magic-steve` fork: no body, stage or voice, a local model, and a Magic table ([MAGIC.md](MAGIC.md)). The state described below Session M1 is main Steve's, inherited at the fork.
