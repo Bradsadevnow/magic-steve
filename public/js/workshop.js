@@ -1,4 +1,5 @@
 import { WorkshopAnalytics, manaSymbol } from './workshop-analytics.js';
+import { renderChatMarkdown } from './chat-markdown.js';
 
 export class Workshop {
   constructor(document, { onDeal, onMemoryScope, getBranch, onTrained } = {}) {
@@ -558,7 +559,7 @@ export class Workshop {
     this.renderDecklist();
     for (const turn of deck.turns) {
       const entry = this.node('li');
-      entry.append(this.node('p', turn.message, 'workshop-line--brad'), this.node('p', turn.reply, 'workshop-line--steve'));
+      entry.append(this.node('p', turn.message, 'workshop-line--brad'), renderChatMarkdown(this.document, turn.reply, 'workshop-line--steve chat-md'));
       if (turn.version != null) entry.append(this.node('small', 'Saved v' + turn.version, 'table-status'));
       if (turn.changes?.length) entry.append(this.node('small', turn.changes.join(' · '), 'workshop-change'));
       if (turn.editError) entry.append(this.node('small', 'Draft edit refused: ' + turn.editError, 'workshop-change'));

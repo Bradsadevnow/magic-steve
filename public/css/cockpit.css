@@ -4057,3 +4057,23 @@ main#workspace[data-view="workshop"] { width: 100%; max-width: none; min-height:
   .commander-versus { justify-self: center; }
   .commander-seat-art { min-height: 12rem; }
 }
+
+/* Steve's replies as markdown (2026-12-14): headings in his pink-gold, card names in bold glow, tidy nested lists. */
+.chat-md { padding: 10px 12px; border-radius: 10px; margin: 4px 0; line-height: 1.5; overflow-wrap: anywhere; }
+.workshop-chat-log .chat-md p { white-space: normal; padding: 0; margin: 0 0 8px; border-radius: 0; background: none; }
+.chat-md > :last-child { margin-bottom: 0; }
+.chat-md h4, .chat-md h5 { margin: 12px 0 6px; font-weight: 800; letter-spacing: .01em;
+  background: linear-gradient(90deg, #ffd6a8, #ff9fd6 60%, #d9b8ff); -webkit-background-clip: text; background-clip: text; color: transparent;
+  text-shadow: 0 0 18px #ff9fd633; }
+.chat-md h4 { font-size: 1.02rem; }
+.chat-md h5 { font-size: .92rem; }
+.chat-md > h4:first-child, .chat-md > h5:first-child { margin-top: 2px; }
+.chat-md ul, .chat-md ol { margin: 4px 0 8px; padding-left: 20px; }
+.chat-md li, .workshop-chat-log .chat-md li { margin: 3px 0; padding-left: 2px; }
+.chat-md ul > li::marker { content: '✦  '; color: #ff9fd6; font-size: .8em; }
+.chat-md ol > li::marker { color: #ffc98f; font-weight: 800; }
+.chat-md li > ul, .chat-md li > ol { margin: 3px 0 4px; }
+.chat-md strong { color: #ffe0f3; font-weight: 800; text-shadow: 0 0 10px #ff8fd03d; }
+.chat-md em { color: #e5d3ff; }
+.chat-md code { padding: 1px 5px; border-radius: 5px; background: #ffffff14; font-size: .88em; }
+.chat-md hr { border: 0; height: 1px; margin: 10px 0; background: linear-gradient(90deg, transparent, #ff9fd680, transparent); }
