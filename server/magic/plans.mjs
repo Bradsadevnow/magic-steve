@@ -254,8 +254,9 @@ export function openFlags(ledger) {
 
 /** The user message for a planning call. */
 export function renderPlanning({ ledger, boardText, recent, turn }) {
-  const out = [`Turn ${turn ?? '?'}: your turn is starting. Update your goals and plans.`, '', boardText || 'Board: unknown.'];
-  if (recent?.trim()) out.push('', 'Since your last planning:', recent.trim());
+  // turn is XMage's round; its history counts each player's turn (see whenLine in decide.mjs).
+  const out = [`Round ${turn ?? '?'}: your turn is starting. Update your goals and plans.`, '', boardText || 'Board: unknown.'];
+  if (recent?.trim()) out.push('', 'Since your last planning (each player\'s turn counts: round N is turns 2N-1 and 2N):', recent.trim());
   out.push('', renderLedger(ledger));
   const open = openFlags(ledger);
   if (open.length) out.push(`Answer each flagged plan with any op (keep, revise, achieve, abandon or invalidate).`);

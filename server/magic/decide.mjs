@@ -211,6 +211,13 @@ export function renderBoard(board) {
 }
 
 /** The user message for one decision: what's being asked, the board, the legal choices. */
+/** XMage's context counts rounds ("T6" is round 6, both players' turns), its history counts every player's turn
+ * ("Turn 11"). Say "Round" so the two numbers don't read as the same clock. */
+export function whenLine(context) {
+  return String(context || '?').replace(/^T(\d+)\b/u, 'Round $1');
+}
+const RECENT_NOTE = '(Here each player\'s turn counts: round N is turns 2N-1 and 2N.)';
+
 export function renderDecision(p, { recent = '' } = {}) {
   const msg = String(p.message || p.action_type || '').toLowerCase();
   const isMulligan = msg.includes('mulligan');
@@ -222,12 +229,12 @@ export function renderDecision(p, { recent = '' } = {}) {
   const out = [
     '=== DECISION ===',
     `Decision: ${p.message || p.action_type}`,
-    `When: ${p.context || '?'}`,
+    `When: ${whenLine(p.context)}`,
   ];
   if (!isMulligan && p.board?.length) {
     out.push(`Life: ${p.board.map((pl) => `${pl.is_you ? `${pl.name} (you)` : pl.name} ${pl.life}`).join(' | ')}`);
   }
-  if (recent && fullContext) out.push('', '=== RECENT TURNS ===', recent);
+  if (recent && fullContext) out.push('', '=== RECENT TURNS ===', RECENT_NOTE, recent);
   if (p.board) {
     const you = p.board.find((pl) => pl.is_you);
     if (!isMulligan && !isMana) {

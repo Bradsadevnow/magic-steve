@@ -54,7 +54,7 @@ test('the primer is unchanged and Planning builds on it; Baseline is gone (2026-
       { name: 'Mage', is_you: false, life: 20, library_size: 53, hand_size: 7, battlefield: [] }],
     choices: [{ id: 'p8', index: 0, name: 'Rockface Village', action: 'land' }] };
   // A decision with nothing on the stack renders exactly as it did in table version 1.
-  assert.equal(renderDecision(land), '=== DECISION ===\nDecision: Play spells and abilities\nWhen: T1 Precombat Main (Steve) YOUR_MAIN\nLife: Steve (you) 20 | Mage 20\n\n=== BOARD ===\nSteve (you): life 20, library 53, hand 2\nMage: life 20, library 53, hand 7\n\n=== MANA AVAILABLE ===\nUntapped lands (0): none\n\n=== YOUR HAND (2) ===\n  p3 Burst Lightning {R} [playable] — {this} deals 2 damage to any target.\n  p8 Rockface Village land — {T}: Add {C}.\n\n=== LEGAL CHOICES (answer with the quoted id after the arrow) ===\n  Rockface Village (play land) -> "p8"\nYou may pass with choice "no".');
+  assert.equal(renderDecision(land), '=== DECISION ===\nDecision: Play spells and abilities\nWhen: Round 1 Precombat Main (Steve) YOUR_MAIN\nLife: Steve (you) 20 | Mage 20\n\n=== BOARD ===\nSteve (you): life 20, library 53, hand 2\nMage: life 20, library 53, hand 7\n\n=== MANA AVAILABLE ===\nUntapped lands (0): none\n\n=== YOUR HAND (2) ===\n  p3 Burst Lightning {R} [playable] — {this} deals 2 damage to any target.\n  p8 Rockface Village land — {T}: Add {C}.\n\n=== LEGAL CHOICES (answer with the quoted id after the arrow) ===\n  Rockface Village (play land) -> "p8"\nYou may pass with choice "no".');
 });
 
 // ---- the ledger -----------------------------------------------------------------------------
@@ -244,7 +244,7 @@ test('a planning game plans once per turn, retries bad ops, checks moves, and re
   // The planning call has its own primer and token budget, and was told what went wrong.
   assert.match(seen[0].messages[0].content, /this is your moment to plan/);
   assert.equal(seen[0].maxTokens, 600);
-  assert.match(seen[0].messages[1].content, /Since your last planning:\nTurn 1 \(Mage\):/);
+  assert.match(seen[0].messages[1].content, /Since your last planning \(each player.s turn counts: round N is turns 2N-1 and 2N\):\nTurn 1 \(Mage\):/);
   assert.match(seen[1].messages.at(-1).content, /a hold plan keeps cards in hand/);
   // Decisions carry the active ledger first; the full history never goes in.
   assert.match(seen[2].messages[1].content, /^=== GOALS & PLANS ===\nYour goals and plans:\n {2}goal1: Race them\n {4}plan1 \[hold p3 Burst Lightning\]/);
@@ -281,4 +281,24 @@ test('a planning game plans once per turn, retries bad ops, checks moves, and re
   const t2 = convo.turns.find((x) => x.kind === 'in_game' && x.game_turn === 2).content;
   assert.match(t2, /^My plans this turn:\n- set goal1: Race them, because fast deck\n- set plan1: Hold the bolt for a flier \(hold Burst Lightning\), because fliers\n\nMy moves:\n1\. \(#\d+\) land first/);
   assert.match(convo.turns.find((x) => x.kind === 'in_game' && x.game_turn === 4).content, /- gave up on plan1, because I already used it/);
+});
+
+test('recent turns: no empty notices, one line per turn, whole lines, and rounds named as rounds (2026-12-13)', async () => {
+  const { historyChunk, recentWindow } = await import('../server/magic/play.mjs');
+  const { whenLine } = await import('../server/magic/decide.mjs');
+  // In one real game, 61 of 102 history pulls were this notice, and each one landed in his prompt.
+  assert.equal(historyChunk('No game events recorded yet.'), '');
+  assert.equal(historyChunk('  '), '');
+  // The same turn arriving in two pulls keeps one "Turn 9 (Steve):" line.
+  let text = historyChunk('Turn 9 (Steve):\n  Declare Blockers:\n    - Mage blocked Civic Wayfinder with Squelching Leeches');
+  text += historyChunk('Turn 9 (Steve):\n  Combat Damage:\n    - Mage lost 2 life', text);
+  text += historyChunk('Turn 10 (Mage):\n  Draw:\n    - Mage drew a card', text);
+  assert.equal(text, 'Turn 9 (Steve):\n  Declare Blockers:\n    - Mage blocked Civic Wayfinder with Squelching Leeches\n  Combat Damage:\n    - Mage lost 2 life\nTurn 10 (Mage):\n  Draw:\n    - Mage drew a card\n');
+  // A cut starts at a turn's own line when one fits, else at a whole line; never mid-word ("bat Main:").
+  assert.equal(recentWindow(text, 60), 'Turn 10 (Mage):\n  Draw:\n    - Mage drew a card');
+  assert.equal(recentWindow('Turn 3 (Steve):\n  Precombat Main:\n    - Steve played Forest\n    - Steve cast Llanowar Elves', 50), '    - Steve cast Llanowar Elves');
+  assert.equal(recentWindow(text, 1000), text.trim());
+  // XMage's context counts rounds; its history counts each player's turn.
+  assert.equal(whenLine('T6 Precombat Main/Precombat Main (Steve) YOUR_MAIN'), 'Round 6 Precombat Main/Precombat Main (Steve) YOUR_MAIN');
+  assert.equal(whenLine(''), '?');
 });

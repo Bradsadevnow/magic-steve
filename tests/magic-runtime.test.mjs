@@ -160,7 +160,7 @@ test('chat at the table: refused in benchmark, recorded with its turn, and heard
   await until(() => runtime.snapshot().pending, 'the first decision');
   await assert.rejects(runtime.chat('   '), /Say something first/);
   await runtime.chat('Play your land before you cast anything.');
-  assert.match(talked[0].table, /^=== DECISION ===\nDecision: Play spells and abilities\nWhen: T3 Precombat Main \(Steve\)\nLife: Steve \(you\) 20 \| Mage 20/, 'Steve hears the full decision, life totals, and recent turns');
+  assert.match(talked[0].table, /^=== DECISION ===\nDecision: Play spells and abilities\nWhen: Round 3 Precombat Main \(Steve\)\nLife: Steve \(you\) 20 \| Mage 20/, 'Steve hears the full decision, life totals, and recent turns');
   assert.deepEqual(runtime.snapshot().chat.map((c) => [c.who, c.turn]), [['brad', 3], ['steve', 3]]);
   runtime.resume();
   await runtime.current().done;
@@ -252,7 +252,7 @@ test('the Memory rung recalls at planning and at each decision, shows only match
   assert.match(asked[1], /^Play spells and abilities\. Burst Lightning\. Mountain$/);
   const [planCall, decisionCall] = seen;
   assert.match(planCall[0].content, /What you remember:/);
-  assert.match(planCall[1].content, /^Things you remember from past games:\n- Brad taught you: Brad: cast Boros Charm for 4 damage when nothing can connect\.\n- You thought after a game: Steve likes Burst Lightning\.\n\nTurn 1/);
+  assert.match(planCall[1].content, /^Things you remember from past games:\n- Brad taught you: Brad: cast Boros Charm for 4 damage when nothing can connect\.\n- You thought after a game: Steve likes Burst Lightning\.\n\nRound 1/);
   assert.doesNotMatch(decisionCall[1].content, /linked note/, 'a zero-score linked memory is never shown');
   const g = runtime.history(runtime.snapshot().game.id);
   assert.equal(g.recalls.length, 2);

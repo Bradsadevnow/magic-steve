@@ -99,6 +99,31 @@ function estimateTokens(text) {
   return Math.ceil(String(text || '').length / 4);
 }
 
+/** XMage's answer when nothing happened since the last pull: not history, so it never reaches a prompt. */
+const NO_EVENTS = /^No game events recorded yet\.?$/u;
+
+/** A new history chunk as it joins what came before: none when XMage had nothing new, and without its "Turn N (X):"
+ * line when the text before it already ends inside that same turn (its lines are indented under it). */
+export function historyChunk(text, before = '') {
+  const chunk = String(text || '').trim();
+  if (!chunk || NO_EVENTS.test(chunk)) return '';
+  const lastTurn = [...String(before).matchAll(/^Turn \d+ \([^)]*\):$/gmu)].at(-1)?.[0];
+  const [head, ...rest] = chunk.split('\n');
+  return `${lastTurn && head === lastTurn ? rest.join('\n') : chunk}\n`;
+}
+
+/** The last maxChars of the history, starting at a whole line, and at a turn's own line when one fits, so a turn's
+ * lines are never shown without the turn they belong to. */
+export function recentWindow(text, maxChars) {
+  const all = String(text || '').trim();
+  if (all.length <= maxChars) return all;
+  const cut = all.slice(-maxChars);
+  const turn = cut.search(/^Turn \d+ \(/mu);
+  if (turn > 0) return cut.slice(turn);
+  const line = cut.indexOf('\n');
+  return line >= 0 ? cut.slice(line + 1) : cut;
+}
+
 /** Pulls XMage's game history and log incrementally into the record. Best-effort: evidence
  * gathering never stops a game. */
 export function createEvidence(bridge, record) {
@@ -112,18 +137,20 @@ export function createEvidence(bridge, record) {
     get events() { return events; },
     get logText() { return logText; },
     /** XMage's history since the last call, for the planning call: the newest 1500 characters. */
-    takeRecent() { const out = recent.slice(-1500); recent = ''; return out; },
+    takeRecent() { const out = recentWindow(recent, 1500); recent = ''; return out; },
     /** Rolling recap of the last few turns/events for decisions and table talk (non-destructive). */
-    peekRecent(maxChars = 700) { return rolling.trim().slice(-maxChars); },
+    peekRecent(maxChars = 700) { return recentWindow(rolling, maxChars); },
     async pull(atDecision) {
       try {
         const h = await bridge.call('get_game_history', historyCursor != null ? { cursor: historyCursor } : {});
         if (h?.history && String(h.history).trim()) {
-          const chunk = `${String(h.history).trim()}\n`;
           record.events([{ at_decision: atDecision, event_count: h.event_count ?? null, history: h.history }]);
-          recent += chunk;
-          rolling = (rolling + chunk).slice(-1400);
-          events += h.event_count ?? 1;
+          const chunk = historyChunk(h.history, rolling);
+          if (chunk) {
+            recent += historyChunk(h.history, recent);
+            rolling = recentWindow(rolling + chunk, 1400);
+            events += h.event_count ?? 1;
+          }
         }
         if (h?.cursor != null) historyCursor = h.cursor;
       } catch { /* the game may have just ended */ }
