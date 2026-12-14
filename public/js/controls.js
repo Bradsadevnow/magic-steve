@@ -389,6 +389,13 @@ function renderChatTitle(name) {
   heading.append(chip);
 }
 
+/** A deck or match card in the chat was clicked: fill the Table's setup and show it. Dealing stays Brad's. */
+function setUpFromChat(pick) {
+  if (magicTable.table?.active) { showView('table'); return; }
+  showView('table');
+  magicTable.applySuggestion(pick);
+}
+
 let lastAssistantId = null;
 function renderChat(turns = []) {
   renderChatTitle(currentBrain?.conversationTitle);
@@ -439,7 +446,7 @@ function renderChat(turns = []) {
     bubble.append(head, body);
     const turnReceipts = t.role === 'assistant' && t.trace_number != null ? tools.receiptsForTurn(t.trace_number) : [];
     for (const r of turnReceipts) {
-      bubble.append(toolCard(document, r, { onReplay: from => rickroll.play(from) }));
+      bubble.append(toolCard(document, r, { onReplay: from => rickroll.play(from), onSetup: pick => setUpFromChat(pick) }));
     }
     let inspect;
     if (t.role === 'assistant' && t.trace_id) {

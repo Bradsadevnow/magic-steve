@@ -179,3 +179,11 @@ This is the Magic Steve fork. D-001 to D-014 were made for main Steve and came w
 **Decision.** Remove the starter and premise decks with their content, the Card Round deck, daydreams, the dream step's dead code, Dream Theater, imagination, their routes, panels and tests, and the Stream Deck "draw" command. Old sessions that still point at a starter keep working (`isStarterActivity` knows the retired ids). The database tables stay, so Steve's data is untouched. Bedtime's night is self, sleep, knowledge, identity.
 
 **Consequence.** The cockpit is free to become a Magic client: chat in a side column beside the Table, Memory, Knowledge and Stats. The session sleep's "dream" summary (its log of a consolidation batch) stays. ([FEATURES.md](../FEATURES.md))
+
+## D-022 The deck tools are on by default; the outward tools stay opt-in (2026-12-13, status: accepted)
+
+**Context.** Tools were all off unless `STEVE_TOOLS` was on, because web search reads a hostile edge and the rickroll acts on Brad's screen. Brad wants Steve to help pick decks and set up matches from chat ("make it ai native"), and his launcher never sets `STEVE_TOOLS`.
+
+**Decision.** `find_decks` and `suggest_match` are on unless `STEVE_TOOLS` is off. They only read the deck folders, and a suggestion is a card that fills the Table's setup when Brad clicks it; Brad still deals. `web_search` and `rickroll` keep the old rule: off unless `STEVE_TOOLS` is on (`liveSpec`). Every nomination still goes through the gate. The chat's brain follows the Table's Local/OpenAI toggle; background jobs keep their own.
+
+**Consequence.** Steve's chat prompt now carries a short tools section and a `tool` key by default. `STEVE_TOOLS=off` restores the tool-free prompt exactly. ([FEATURES.md](../FEATURES.md#steves-tools-his-hands), [ARCHITECTURE.md](ARCHITECTURE.md))

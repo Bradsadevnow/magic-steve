@@ -9,7 +9,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  toolsEnabled, nominationIn, promptSection, resultForPrompt, createToolRuntime,
+  toolsEnabled, outwardToolsEnabled, liveSpec, nominationIn, nativeNominationIn, promptSection, resultForPrompt, createToolRuntime,
   toolState, setToolFrozen, extractYouTubeId, pictureFor,
 } from '../server/tools/runtime.mjs';
 import { SPEC, WHIMSY_GENRES_BY_FEELING } from '../server/tools/steve-boundary.mjs';
@@ -23,18 +23,26 @@ EVERY_VERB.policy = [{ id: 'test-every-verb', effect: 'allow', to: ['group:crew'
 const ID = 'abcdefghijk';
 
 // ---- the STEVE_TOOLS flag --------------------------------------------------
-test('toolsEnabled is off unless STEVE_TOOLS is explicitly on', () => {
+test('the Magic tools are on unless STEVE_TOOLS is off; the web and the rickroll need it explicitly on', () => {
   const saved = process.env.STEVE_TOOLS;
+  const permitted = () => Object.entries(liveSpec().verbs).filter(([, d]) => d.permitted).map(([v]) => v).sort();
   try {
-    delete process.env.STEVE_TOOLS;
-    assert.equal(toolsEnabled(), false);
-    process.env.STEVE_TOOLS = 'off';
-    assert.equal(toolsEnabled(), false);
-    process.env.STEVE_TOOLS = '';
-    assert.equal(toolsEnabled(), false);
+    for (const v of [undefined, '']) {
+      if (v === undefined) delete process.env.STEVE_TOOLS; else process.env.STEVE_TOOLS = v;
+      assert.equal(toolsEnabled(), true);
+      assert.equal(outwardToolsEnabled(), false);
+      assert.deepEqual(permitted(), ['find_decks', 'suggest_match']);
+      assert.doesNotMatch(createToolRuntime().promptSection(), /web_search|rickroll|\bBrad\b/);
+    }
+    for (const v of ['off', '0', 'false', 'no']) {
+      process.env.STEVE_TOOLS = v;
+      assert.equal(toolsEnabled(), false, `${v} turns every tool off`);
+    }
     for (const v of ['on', '1', 'true', 'YES']) {
       process.env.STEVE_TOOLS = v;
       assert.equal(toolsEnabled(), true, `${v} should enable`);
+      assert.equal(outwardToolsEnabled(), true);
+      assert.deepEqual(permitted(), ['find_decks', 'rickroll', 'suggest_match', 'web_search']);
     }
   } finally {
     if (saved === undefined) delete process.env.STEVE_TOOLS;
@@ -88,7 +96,7 @@ test('promptSection marks where a verb reads from', () => {
 });
 
 test('a search may carry an optional picture subject, and nothing undeclared', async () => {
-  const rt = createToolRuntime();
+  const rt = createToolRuntime({ spec: SPEC });
   const gate = rt.gate;
   const ok = gate.adjudicate('looking\nNOMINATE what=web verb=web_search args=query:capybara facts;image:capybara');
   assert.equal(ok.decision, 'ACCEPT');
@@ -103,7 +111,7 @@ test('a search may carry an optional picture subject, and nothing undeclared', a
 
 test('the rickroll plays one fixed song and cools down for an hour', async () => {
   let now = 1_000_000;
-  const rt = createToolRuntime({ clock: () => now });
+  const rt = createToolRuntime({ clock: () => now, spec: SPEC });
   rt.startTurn();
   const first = await rt.run('NOMINATE what=prank verb=rickroll args=', 'I have something VERY important to show you');
   assert.equal(first.decision, 'ACCEPT');
@@ -233,7 +241,7 @@ test('the runtime\'s promptSection matches enforcement: a verb not permitted is 
 
 // ---- Step 4: attestation, deck actions, and receipt undo -------------------
 test('snapshot includes attestation summary with protected mind scope', () => {
-  const s = createToolRuntime().snapshot();
+  const s = createToolRuntime({ spec: SPEC }).snapshot();
   assert.ok(s.attestation);
   assert.equal(s.attestation.task, 'steve_tools');
   assert.match(s.attestation.digest, /^[a-f0-9]{64}$/);
@@ -355,4 +363,23 @@ test('naming the conversation picks a new style from the feeling’s group', () 
   const off = rt.applyWhimsyAction({ action: 'score_conversation', phrase: 'Ignored', reaction: 'doubting' }).whimsy;
   assert.equal(off.genre, legacy.genre);
   assert.equal(off.phrase, 'Old name');
+});
+
+test('a Gemma-native call after the JSON becomes one nomination; the same words inside his reply never do', () => {
+  assert.equal(nativeNominationIn('{\n  "response": "Let me look."\n}\ntool_call: find_decks{query:landfall}'),
+    'NOMINATE what=decks verb=find_decks args=query:landfall');
+  assert.equal(nativeNominationIn('{"response":"ok"}\ncall:suggest_match{deck:<|"|>boros-aggro<|"|>,opponent:"selesnya-landfall",run:coaching}'),
+    'NOMINATE what=table verb=suggest_match args=deck:boros-aggro;opponent:selesnya-landfall;run:coaching');
+  assert.equal(nativeNominationIn('{"response":"I could write tool_call: find_decks{query:x} here"}'), null, 'prose inside the JSON is never read');
+  assert.equal(nativeNominationIn('{"response":"hi"}\ntool_call: format_disk{drive:c}'), null, 'an undeclared verb is no nomination');
+  assert.equal(nativeNominationIn(''), null);
+});
+
+test('the tool field also takes a loose shape for a declared verb', () => {
+  assert.equal(nominationIn({ tool: 'find_decks' }), 'NOMINATE what=decks verb=find_decks args=');
+  assert.equal(nominationIn({ tool: 'find_decks query:landfall;colors:G' }), 'NOMINATE what=decks verb=find_decks args=query:landfall;colors:G');
+  assert.equal(nominationIn({ tool: 'suggest_match{deck: "boros-aggro", run: autonomous}' }), 'NOMINATE what=table verb=suggest_match args=deck:boros-aggro;run:autonomous');
+  assert.equal(nominationIn({ tool: 'find_decks(query=landfall)' }), 'NOMINATE what=decks verb=find_decks args=query:landfall');
+  assert.equal(nominationIn({ tool: 'I will look at your decks' }), null, 'sentences are not nominations');
+  assert.equal(nominationIn({ tool: 'delete_everything' }), null, 'only declared verbs');
 });

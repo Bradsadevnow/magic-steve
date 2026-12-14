@@ -45,19 +45,101 @@ function gateDetails(document, r) {
   return more;
 }
 
+const DECK_ART = name => `/api/magic/art?name=${encodeURIComponent(name)}`;
+const RUN_WORD = { coaching: 'Coaching · you at the table', autonomous: 'Autonomous', benchmark: 'Benchmark · unassisted' };
+
+function pips(document, colors) {
+  const box = el(document, 'span', 'deck-tile-pips');
+  for (const c of String(colors || 'C').split('')) box.append(el(document, 'span', `mana-pip pip-${c}`, c));
+  return box;
+}
+
+function deckFace(document, d, className = 'chat-deck') {
+  const face = el(document, 'div', className);
+  if (d.cover) {
+    const img = el(document, 'img', 'chat-deck-art');
+    img.setAttribute('src', DECK_ART(d.cover));
+    img.setAttribute('alt', '');
+    img.setAttribute('loading', 'lazy');
+    img.addEventListener?.('error', () => img.remove(), { once: true });
+    face.append(img);
+  }
+  const info = el(document, 'div', 'chat-deck-info');
+  info.append(pips(document, d.colors), el(document, 'span', 'chat-deck-name', d.name),
+    el(document, 'span', 'chat-deck-cat', `${d.category}${d.count ? ` · ${d.count} cards` : ''}`));
+  face.append(info);
+  return face;
+}
+
+function action(document, label, className, onClick) {
+  const b = el(document, 'button', `btn sm ${className}`, label);
+  b.setAttribute('type', 'button');
+  b.dataset.sparkleClick = 'custom';
+  b.addEventListener('click', event => { burstFrom(event.currentTarget); onClick(); });
+  return b;
+}
+
+/** Decks Steve found: each one can go to Steve or the Mage with a click. */
+function deckList(document, fetched, onSetup) {
+  const box = el(document, 'div', 'chat-decks');
+  if (!fetched.decks?.length) {
+    box.append(el(document, 'p', 'tool-card-note', 'Nothing on the shelf matched.'));
+    return box;
+  }
+  for (const d of fetched.decks) {
+    const row = deckFace(document, d);
+    const buttons = el(document, 'div', 'chat-deck-actions');
+    buttons.append(action(document, '🃏 Steve plays it', 'chat-deck-pick', () => onSetup?.({ steve: d })),
+      action(document, '😈 The Mage plays it', 'chat-deck-pick', () => onSetup?.({ opp: d })));
+    row.append(buttons);
+    box.append(row);
+  }
+  if (fetched.total > fetched.decks.length) box.append(el(document, 'p', 'tool-card-note', `${fetched.total - fetched.decks.length} more on the shelf match.`));
+  return box;
+}
+
+/** A match Steve suggests: one click sets the Table up; dealing stays yours. */
+function matchCard(document, fetched, onSetup) {
+  const box = el(document, 'div', 'chat-match');
+  if (!fetched.deck) {
+    box.append(el(document, 'p', 'tool-card-note', `No deck called “${fetched.missing?.[0] ?? '?'}” is on the shelf.`));
+    return box;
+  }
+  const versus = el(document, 'div', 'chat-match-versus');
+  const side = (who, d) => {
+    const wrap = el(document, 'div', `chat-match-side chat-match-side--${who}`);
+    wrap.append(el(document, 'span', 'chat-match-who', who === 'steve' ? '🃏 Steve' : '😈 The Mage'));
+    wrap.append(d ? deckFace(document, d, 'chat-deck chat-deck--tall') : el(document, 'p', 'tool-card-note', 'whatever is picked'));
+    return wrap;
+  };
+  versus.append(side('steve', fetched.deck), el(document, 'span', 'chat-match-vs', 'VS'), side('opp', fetched.opponent));
+  box.append(versus, el(document, 'p', 'chat-match-run', RUN_WORD[fetched.run] || fetched.run));
+  if (fetched.missing?.length) box.append(el(document, 'p', 'tool-card-note', `Not on the shelf: ${fetched.missing.join(', ')}.`));
+  const go = action(document, '✨ Set it up at the Table', 'primary chat-match-go', () => {
+    onSetup?.({ steve: fetched.deck, opp: fetched.opponent, run: fetched.run });
+    go.textContent = '✓ Set up: deal when ready';
+  });
+  box.append(go);
+  return box;
+}
+
 /** A card for one tool use on one reply. */
-export function toolCard(document, r, { onReplay } = {}) {
+export function toolCard(document, r, { onReplay, onSetup } = {}) {
   const verb = verbOf(r.nomination) || 'tool';
   const d = DECISION[r.decision] || { tag: 'no', word: String(r.decision || 'unknown').toLowerCase() };
   const ok = r.decision === 'ACCEPT';
   const card = el(document, 'div', 'tool-card');
   card.dataset.tag = d.tag;
-  card.dataset.kind = verb === 'web_search' ? 'search' : verb === 'rickroll' ? 'rickroll' : 'tool';
+  card.dataset.kind = verb === 'web_search' ? 'search' : verb === 'rickroll' ? 'rickroll'
+    : verb === 'find_decks' ? 'decks' : verb === 'suggest_match' ? 'match' : 'tool';
 
   const head = el(document, 'div', 'tool-card-head');
-  const icon = verb === 'web_search' ? '🔎' : verb === 'rickroll' ? '🎵' : '🛠';
+  const icon = { web_search: '🔎', rickroll: '🎵', find_decks: '🗃️', suggest_match: '⚔️' }[verb] || '🛠';
+  const asked = [r.fetched?.query && `“${r.fetched.query}”`, r.fetched?.colors && r.fetched.colors].filter(Boolean).join(' · ');
   const title = verb === 'web_search' ? `Looked up “${queryOf(r)}”`
-    : verb === 'rickroll' ? (ok ? 'Rickrolled you' : 'Tried to rickroll you') : verb;
+    : verb === 'rickroll' ? (ok ? 'Rickrolled you' : 'Tried to rickroll you')
+    : verb === 'find_decks' ? `Looked through your decks${asked ? ` for ${asked}` : ''}`
+    : verb === 'suggest_match' ? 'How about this match?' : verb;
   head.append(el(document, 'span', 'tool-card-icon', icon), el(document, 'span', 'tool-card-title', title));
   if (!ok) head.append(el(document, 'span', 'tool-card-badge', d.word));
   card.append(head);
@@ -97,6 +179,10 @@ export function toolCard(document, r, { onReplay } = {}) {
       notes.append(el(document, 'summary', null, 'What he read'), el(document, 'p', 'tool-card-notes', r.fetched.summary));
       card.append(notes);
     }
+  } else if (verb === 'find_decks' && ok && r.fetched) {
+    card.append(deckList(document, r.fetched, onSetup));
+  } else if (verb === 'suggest_match' && ok && r.fetched) {
+    card.append(matchCard(document, r.fetched, onSetup));
   } else if (verb === 'rickroll' && ok) {
     const row = el(document, 'div', 'tool-card-rickroll');
     row.append(el(document, 'span', null, 'Never Gonna Give You Up'));

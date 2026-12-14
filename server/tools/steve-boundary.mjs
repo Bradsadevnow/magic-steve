@@ -61,13 +61,13 @@ export const WHIMSY_GENRES_BY_FEELING = Object.freeze({
 export const SPEC = {
   task: 'steve_tools',
   domain: 'Steve',
-  description: 'Steve can look things up on the web (with a free Wikimedia picture when it helps) and, rarely, rickroll Brad. Music, Whimsy and YouTube verbs stay declared but are not his to use; Brad drives the Whimsy bed music himself. He cannot touch his own mind, and he cannot spend or destroy anything.',
+  description: 'Steve can look through Brad\'s Magic decks and suggest a match for Brad to set up with one click, look things up on the web (with a free Wikimedia picture when it helps) and, rarely, rickroll Brad. Music, Whimsy and YouTube verbs stay declared but are not his to use; Brad drives the Whimsy bed music himself. He cannot touch his own mind, and he cannot spend or destroy anything.',
 
   // Canonical state the gate may write, plus the read surfaces the edge verbs name.
   // `player` is Steve's own music deck. `whimsy` is his stage bed music engine.
   // `web` and `youtube` are read-only labels (edge explorers name them as `what`;
   // no verb writes them).
-  state_scope: ['player/*', 'whimsy/*', 'web', 'youtube', 'prank'],
+  state_scope: ['player/*', 'whimsy/*', 'web', 'youtube', 'prank', 'decks', 'table'],
 
   groups: { crew: {} },
   principals: {
@@ -82,7 +82,7 @@ export const SPEC = {
   policy: [
     {
       id: 'steve-day-to-day', effect: 'allow', to: ['group:crew'],
-      verbs: ['web_search', 'rickroll'],
+      verbs: ['find_decks', 'suggest_match', 'web_search', 'rickroll'],
     },
   ],
 
@@ -108,6 +108,24 @@ export const SPEC = {
     // EDGE EXPLORERS (read the outside world). writes:false, so they change no
     // canonical state; their result is returned in the receipt as quoted data.
     // Real fetch logic lands in later steps; here the effect is a stub.
+    // The Magic client (2026-12-13, D-021): Steve reads Brad's deck folders and suggests a match. A suggestion is
+    // a card in the chat; nothing is set up until Brad clicks it, and nothing starts until he deals.
+    find_decks: {
+      label: 'Look through Brad\'s Magic decks', permitted: true, writes: false,
+      what: 'decks', args: {
+        query: { type: 'str', pattern: '.*\\S.*', max_len: 60, optional: true },
+        colors: { type: 'str', pattern: '[WUBRGCwubrgc]{1,5}', optional: true },
+      },
+    },
+    suggest_match: {
+      label: 'Suggest a match for Brad to set up at the Table', permitted: true, writes: false,
+      what: 'table', args: {
+        deck: { type: 'str', pattern: '.*\\S.*', max_len: 120 },
+        opponent: { type: 'str', pattern: '.*\\S.*', max_len: 120, optional: true },
+        run: { type: 'str', enum: ['coaching', 'autonomous', 'benchmark'], optional: true },
+      },
+    },
+
     web_search: {
       label: 'Search the web', permitted: true, writes: false,
       what: 'web', args: {
@@ -175,6 +193,7 @@ export const SPEC = {
  */
 import { webSearch } from './web-search.mjs';
 import { commonsImage } from './wikimedia.mjs';
+import { findDecks, suggestMatch } from '../magic/deck-tools.mjs';
 
 export const RICKROLL = Object.freeze({ video_id: 'dQw4w9WgXcQ', title: 'Never Gonna Give You Up' });
 
@@ -190,6 +209,16 @@ async function searchWithPicture(a) {
 
 export const TOOLMETA = {
   clock: { kind: 'interior', source: null },
+  find_decks: {
+    kind: 'interior', source: null, fulfill: findDecks,
+    example: 'NOMINATE what=decks verb=find_decks args=query:landfall;colors:G',
+    hint: 'query: a few words from a deck\'s name, archetype or folder (e.g. query:landfall); colors: letters from WUBRG, C for colourless (e.g. colors:RW). Either or both; with neither you get a sample of the shelf.',
+  },
+  suggest_match: {
+    kind: 'interior', source: null, fulfill: suggestMatch,
+    example: 'NOMINATE what=table verb=suggest_match args=deck:boros-aggro;opponent:selesnya-landfall;run:coaching',
+    hint: 'deck is yours, opponent is the Mage\'s; use exact names from find_decks. run is coaching (Brad at the table, the default), autonomous or benchmark. It only puts a card in the chat: Brad clicks it to set the Table up, then deals the game.',
+  },
   // `fulfill` runs AFTER the gate authorizes the read: the coordinator reaches
   // out and returns the data for the follow-up beat. Nothing here writes state.
   web_search: {
@@ -231,6 +260,8 @@ export const VERBS = {
 
   // Stubs until steps 3 and 5 wire the real APIs. They return shaped, clearly
   // attributed data and touch no state.
+  find_decks: (state, what, a) => ({ source: 'decks', query: a.query ?? null, colors: a.colors ?? null }),
+  suggest_match: (state, what, a) => ({ source: 'match', deck: a.deck, opponent: a.opponent ?? null, run: a.run ?? null }),
   web_search: (state, what, a) => ({ source: 'web', query: a.query, image: a.image ?? null }),
   rickroll: () => ({ ...RICKROLL }),
   youtube_lookup: (state, what, a) => ({ source: 'youtube', kind: a.kind, note: 'youtube not connected yet', items: [] }),

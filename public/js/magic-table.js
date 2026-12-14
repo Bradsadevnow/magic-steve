@@ -427,6 +427,18 @@ export class MagicTable {
     this.refreshDeckTrays();
   }
 
+  /** Steve's chat card picked decks or a whole match (2026-12-13): fill the setup and open the Match screen. */
+  applySuggestion({ steve = null, opp = null, run = null } = {}) {
+    for (const d of [steve, opp]) if (d && !this.decks.some(x => x.path === d.path)) this.decks.push(d);
+    if (steve) { this.selectDeckPath('steve', steve.path); this.recordRecentDeck('steve', steve.path); }
+    if (opp) { this.selectDeckPath('opp', opp.path); this.recordRecentDeck('opp', opp.path); }
+    const runSelect = doc.getElementById('table-start-run');
+    if (run && runSelect && [...runSelect.options].some(o => o.value === run)) runSelect.value = run;
+    this.setScreen('setup');
+    this.setSetupTab(steve && opp || run ? 'match' : steve ? 'steve' : 'opp');
+    this.startMsg.textContent = 'Steve set this up from the chat. Deal when you\'re ready ✨';
+  }
+
   setSetupTab(tab) {
     const which = ['steve', 'opp', 'match'].includes(tab) ? tab : 'steve';
     for (const btn of this.root.querySelectorAll('.setup-tab')) {

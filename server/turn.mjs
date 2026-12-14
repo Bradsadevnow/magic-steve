@@ -23,7 +23,7 @@ import { getActivityDefinition, isStarterActivity } from './activity-registry.mj
 import { appraiseTurn, moodFromAppraisal } from './appraisal.mjs';
 import { beginBehaviorTurn, commitBehaviorTurn, interruptBehaviorTurn, linkBehaviorStimulus, recordBehaviorEvent } from './behavior.mjs';
 import { prepareMemoryQuery, searchMemories } from './memory-recall.mjs';
-import { toolsEnabled, toolRuntimeFor, nominationIn, pictureFor, resultForPrompt } from './tools/runtime.mjs';
+import { toolsEnabled, toolRuntimeFor, nominationIn, nativeNominationIn, pictureFor, resultForPrompt } from './tools/runtime.mjs';
 
 const CONVERSATION_CONTRACT = readFileSync(new URL('./prompts/conversation.md', import.meta.url), 'utf8').trim();
 const PROMPT_LAYOUT_VERSION = 25;
@@ -48,6 +48,18 @@ const RESPONSE_CONTRACT = [
   '  "title": ""',
   '}',
   'Leave "title" empty unless you are naming or renaming this conversation.',
+].join('\n');
+// With tools on, the template shows the "tool" key too: Gemma copies the template and never adds a key it
+// doesn't see (2026-12-13: "let me look" with no tool, every time).
+const TOOL_RESPONSE_CONTRACT = [
+  'Start with one JSON object. Put only Steve’s dialogue in "response", with no activity labels.',
+  '{',
+  '  "response": "",',
+  '  "title": "",',
+  '  "tool": ""',
+  '}',
+  'Leave "title" empty unless you are naming or renaming this conversation.',
+  'Leave "tool" empty unless you use a tool this turn (see TOOLS). If "response" says you will look something up or set something up, "tool" must hold that nomination, or nothing happens.',
 ].join('\n');
 
 /** A conversation name Steve proposed, cleaned: plain words, no quotes, at most 60 characters. */
@@ -124,7 +136,7 @@ function buildSystemPrompt({ anchors, identityContext, recalled, affect, moodLab
     activityInstructions,
     titleBrief(conversationTitle),
     CONVERSATION_CONTRACT,
-    RESPONSE_CONTRACT,
+    toolSection ? TOOL_RESPONSE_CONTRACT : RESPONSE_CONTRACT,
     ...(toolSection ? [toolSection] : []),
   ];
 
@@ -133,7 +145,7 @@ function buildSystemPrompt({ anchors, identityContext, recalled, affect, moodLab
     layout: PROMPT_LAYOUT_VERSION,
     identityParagraph,
     conversation: CONVERSATION_CONTRACT,
-    response: RESPONSE_CONTRACT,
+    response: toolSection ? TOOL_RESPONSE_CONTRACT : RESPONSE_CONTRACT,
     ...(toolSection && { toolSection }),
     activityPolicy: [activity.activity_id, activity.definition_version, objective, rules],
   })).digest('hex').slice(0, 16);
@@ -192,7 +204,9 @@ async function runFollowupPass({ systemPrompt, activeMessages, announce, resultT
     { role: 'system', content: systemPrompt },
     ...activeMessages,
     { role: 'assistant', content: announce },
-    { role: 'system', content: note },
+    // The local model's chat template wants no system turn mid-conversation (Gemma answered one with code,
+    // 2026-12-13), so there the note rides as a user message plainly labelled as the tool's.
+    openAi ? { role: 'system', content: note } : { role: 'user', content: `[Tool result, not written by ${speaker}]\n${note}` },
   ];
   // The search's picture, so Steve can react to what is actually in it. Low
   // detail keeps it cheap. Only OpenAI takes images; the local model goes without.
@@ -442,7 +456,7 @@ async function runAttempt({ trace, started, activity, sessionId, speaker, userTe
   // TOOLS — announce, run the nomination in the gap, then a second pass where
   // Steve speaks about what came back. Only ever reached behind STEVE_TOOLS.
   if (tools && g.parsed && gateDecision !== 'DENY') {
-    const nomination = nominationIn(g.parsed);
+    const nomination = nominationIn(g.parsed) ?? nativeNominationIn(rawModelOutput);
     if (nomination) {
       tools.startTurn();
       try {

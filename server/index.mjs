@@ -28,7 +28,7 @@ import {
   listAffectHistory,
 } from './memory.mjs';
 import { AFFECT_BASELINE, getAffectMoodLabel, getAffectState, initAffect } from './affect.mjs';
-import { fetchUnslothModels, getChatConfig } from './llm.mjs';
+import { fetchUnslothModels, getChatConfig, setChatBrain } from './llm.mjs';
 import { isSleepRunning, runSleepCycle } from './sleep.mjs';
 import { getBedtime, getConsolidation, onRunStep, reviewIdentityProposal, startConsolidation } from './consolidation.mjs';
 import { deleteSnapshot, listSnapshots, restoreSnapshot, takeSnapshot } from './memory-snapshots.mjs';
@@ -144,7 +144,9 @@ async function fileMagicGame(id) {
 }
 
 // The Magic table's runtime: one live game, its controls and its records (server/magic/runtime.mjs).
-let magicBrain = 'local';
+// The Table's brain, which the chat follows too. It starts on GPT only when STEVE_BRAIN says so and there's a key.
+let magicBrain = process.env.STEVE_BRAIN?.trim().toLowerCase() === 'openai' && getOpenAiConfig() ? 'openai' : 'local';
+setChatBrain(magicBrain);
 const magicBrainInfo = () => ({ brain: magicBrain, hasOpenAi: Boolean(getOpenAiConfig()) });
 const magic = createMagicRuntime({
   onUpdate: table => broadcast({ type: 'magic_update', table }),
@@ -657,6 +659,7 @@ const server = http.createServer(async (req, res) => {
       const next = body.brain === 'openai' ? 'openai' : 'local';
       if (next === 'openai' && !getOpenAiConfig()) throw new Error('Set STEVE_OPENAI_API_KEY in .env.local first.');
       magicBrain = next;
+      setChatBrain(next);
       const info = magicBrainInfo();
       broadcast({ type: 'magic_brain', ...info });
       return sendJson(res, 200, { ok: true, ...info });

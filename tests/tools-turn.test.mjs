@@ -139,7 +139,7 @@ test('STEVE_TOOLS off: a tool field in the reply is ignored — no fetch, no sec
   const prevKey = process.env.STEVE_OPENAI_API_KEY;
   const prevTools = process.env.STEVE_TOOLS;
   process.env.STEVE_OPENAI_API_KEY = 'fixture-cloud-key';
-  delete process.env.STEVE_TOOLS;
+  process.env.STEVE_TOOLS = 'off';
   const root = makeTempWorkspace();
   const load = (name) => import(pathToFileURL(path.join(root, 'server', `${name}.mjs`)).href);
   const memory = await load('memory');
