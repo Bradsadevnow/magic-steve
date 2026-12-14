@@ -206,6 +206,34 @@ export function gatherKnowledgeEvidence(d, scope) {
   return evidence;
 }
 
+/**
+ * The learning part of bedtime, on its own (2026-12-14, Brad): after a game's conversation is fully reviewed, Steve
+ * updates his domain knowledge from every reviewed game's evidence he hasn't learned from yet. Workshop conversations
+ * and Workshop games stay out (D-024). Up to `maxEvidence` items a call, oldest first; evidence is consumed only when
+ * the update commits (consolidateDomainKnowledge), so a failed pass is retried by the next one.
+ */
+let learning = false;
+export const isLearning = () => learning;
+
+export async function learnFromReviewedGames({ config = getJobsConfig(), maxEvidence = 40, callModel } = {}) {
+  if (learning) return { busy: true };
+  if (!config && !callModel) return null;
+  const d = getDb();
+  learning = true;
+  try {
+    const games = d.prepare("SELECT id FROM training_exchanges WHERE deck_id IS NULL OR deck_id NOT LIKE 'workshop:%' ORDER BY id").all().map(row => row.id);
+    const exchanges = reviewedSinceLastRun(d, { exchanges: games });
+    const memories = d.prepare(`SELECT id FROM ltm_facts WHERE generation = 2 AND status = 'active'
+      AND (deck_id IS NULL OR deck_id NOT LIKE 'workshop:%') ORDER BY id`).all().map(row => row.id);
+    const evidence = gatherKnowledgeEvidence(d, { exchanges, memories });
+    if (!evidence.length) return { domain: null, applied: [], rejected: [], processedCount: 0, remaining: 0, summary: 'No evidence to learn from.' };
+    const ask = callModel ?? (({ messages, maxTokens }) => callChat({ messages, maxTokens, timeoutMs: JOB_TIMEOUT_MS, enableThinking: false }, config));
+    return await consolidateDomainKnowledge({ evidence, callModel: ask, maxEvidence, db: d });
+  } finally {
+    learning = false;
+  }
+}
+
 async function execute(runId, config, snapshot, trigger) {
   const d = getDb();
   const steps = { snapshot, trigger };

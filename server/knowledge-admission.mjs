@@ -4,7 +4,8 @@
  * (coaching transcripts, human 0-4 scores, game decisions) and validates/applies
  * strictly evidenced knowledge operations.
  */
-import { applyKnowledgeOp, getDomainTree, listKnowledge } from './knowledge.mjs';
+import { applyKnowledgeOp, getDomainTree, listKnowledge, runInTx, tensionOf } from './knowledge.mjs';
+import { getDb } from './memory.mjs';
 
 const VALID_ADMISSION_OPS = new Set([
   'establish',
@@ -23,15 +24,18 @@ function firstJson(text) {
   try { return JSON.parse(s.slice(start, end + 1)); } catch { return null; }
 }
 
+// A principle that is already supported or contested changes its wording only on Brad's coaching (2026-12-14):
+// a single game that disagrees contests it or adds an exception, so both sides stay on record.
+const SETTLED = new Set(['supported', 'contested']);
+
 /**
- * Ask the model to propose domain knowledge operations from concrete evidence,
- * then validate every op (must cite at least one provided evidence_ref) and apply atomically.
+ * Ask the model to propose domain knowledge operations from concrete evidence, and check each one against the
+ * evidence and the library. Nothing is written. Throws when the reply can't be read, so no evidence is consumed.
  */
-export async function admitKnowledgeFromEvidence({
+export async function proposeKnowledgeOps({
   domain,
   evidence = [],
   summaryText = '',
-  source = 'coaching',
   callModel,
   db,
 } = {}) {
@@ -42,7 +46,10 @@ export async function admitKnowledgeFromEvidence({
   const existing = listKnowledge({ domain }, db ? { db } : {});
   const bucketList = tree.buckets.map((b) => `${b.id} (${b.label}): ${(b.topics || []).map((t) => t.id).join(', ')}`).join('\n');
   const existingList = existing.length
-    ? existing.map((n) => `- ${n.id} [${n.standing} r${n.revision}] (${n.buckets.join(', ')} / ${n.topic}): ${n.title} — ${n.principle}${n.exceptions.length ? ` | Exceptions: ${n.exceptions.join('; ')}` : ''}`).join('\n')
+    ? existing.map((n) => {
+      const { supporting, contradicting } = tensionOf(n.evidence_refs);
+      return `- ${n.id} [${n.standing} r${n.revision}; ${supporting} for, ${contradicting} against] (${n.buckets.join(', ')} / ${n.topic}): ${n.title} — ${n.principle}${n.exceptions.length ? ` | Exceptions: ${n.exceptions.join('; ')}` : ''}`;
+    }).join('\n')
     : '(none yet — library is empty)';
   const evList = evidence.map((e, i) => {
     const auth = e.authority || 'steve_interpretation';
@@ -60,7 +67,8 @@ export async function admitKnowledgeFromEvidence({
     'Rules:',
     '- If evidence comes only from unscored games / steve_interpretation / authoritative_record, establish new principles as standing="hypothesis".',
     '- Use standing="supported" only when backed by human_coaching, human_rating, or multiple consistent authoritative_record observations.',
-    '- Preserve disagreements rather than silently overwriting: if new evidence contradicts an existing principle, use "contest" or "add_exception".',
+    '- Preserve disagreements rather than silently overwriting: if new evidence contradicts an existing principle, use "contest" or "add_exception". Never use the latest game to replace what earlier evidence supported.',
+    '- "refine" may change a supported or contested principle only when it cites human_coaching; otherwise it is refused.',
     '- Never invent or mutate personal preferences/identity here; focus strictly on domain knowledge.',
     'Available buckets and topics:',
     bucketList,
@@ -88,9 +96,13 @@ export async function admitKnowledgeFromEvidence({
 
   const rawOutput = res?.content ?? '';
   const parsed = firstJson(rawOutput);
-  const rawOps = Array.isArray(parsed?.ops) ? parsed.ops.slice(0, 4) : [];
+  if (res?.finishReason === 'length' || !Array.isArray(parsed?.ops)) {
+    throw new Error('The model’s knowledge update could not be read, so no evidence was used. It will be tried again.');
+  }
+  const rawOps = parsed.ops.slice(0, 4);
   const allowedRefs = new Map(evidence.map((e) => [String(e.ref), e]));
-  const applied = [];
+  const byId = new Map(existing.map((n) => [n.id, n]));
+  const ops = [];
   const rejected = [];
 
   for (const op of rawOps) {
@@ -109,13 +121,39 @@ export async function admitKnowledgeFromEvidence({
       rejected.push({ op, reason: 'No valid evidence_refs citing the provided evidence.' });
       continue;
     }
+    const target = byId.get(String(op.node_id || ''));
+    if (op.op === 'refine' && SETTLED.has(target?.standing) && !refs.some((r) => r.authority === 'human_coaching')) {
+      rejected.push({ op, reason: `“${target.title}” is ${target.standing}: without Brad’s coaching, a disagreement contests it or adds an exception instead of rewriting it.` });
+      continue;
+    }
+    ops.push({ ...op, evidence_refs: refs });
+  }
+  return { ops, rejected, rawOutput, proposed: rawOps.length };
+}
+
+/**
+ * Apply checked operations. Call inside a transaction (see consolidateDomainKnowledge): when the model proposed
+ * changes and none could be applied, it throws, so the caller rolls back and the evidence stays unconsumed.
+ */
+export function applyKnowledgeOps({ domain, proposal, source = 'coaching', db } = {}) {
+  const applied = [];
+  const rejected = [...proposal.rejected];
+  for (const op of proposal.ops) {
     try {
-      const node = applyKnowledgeOp({ ...op, domain, source, evidence_refs: refs }, db ? { db } : {});
+      const node = applyKnowledgeOp({ ...op, domain, source }, db ? { db } : {});
       applied.push({ op: op.op, node });
     } catch (err) {
       rejected.push({ op, reason: err.message });
     }
   }
+  if (proposal.proposed && !applied.length) {
+    throw new Error(`None of the model’s ${proposal.proposed} knowledge change(s) could be applied (${rejected.map((r) => r.reason).join(' ')}), so no evidence was used.`);
+  }
+  return { applied, rejected, rawOutput: proposal.rawOutput };
+}
 
-  return { applied, rejected, rawOutput };
+/** Propose, then apply every change in one transaction. */
+export async function admitKnowledgeFromEvidence({ domain, evidence = [], summaryText = '', source = 'coaching', callModel, db } = {}) {
+  const proposal = await proposeKnowledgeOps({ domain, evidence, summaryText, callModel, db });
+  return runInTx(db ?? getDb(), () => applyKnowledgeOps({ domain, proposal, source, db }));
 }

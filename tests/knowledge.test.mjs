@@ -294,3 +294,74 @@ test('unified consolidation: incremental processing, failure isolation, and unsc
   assert.equal(calls, 1, 'already-processed evidence was skipped');
   assert.equal(r2.processedCount, 0);
 });
+
+test('evidence is consumed only when a knowledge update commits', async (t) => {
+  const { load, setCleanup } = makeTempServer(t);
+  const { closeMemoryStore, initMemoryStore } = await load('memory.mjs');
+  const { listKnowledge } = await load('knowledge.mjs');
+  const { ensureMtgDomain } = await load('knowledge-domains/mtg.mjs');
+  const { consolidateDomainKnowledge } = await load('knowledge-sleep.mjs');
+  const db = initMemoryStore();
+  setCleanup(() => closeMemoryStore());
+  ensureMtgDomain({ db });
+  const evidence = [
+    { ref: 'exchange:1:record:0', authority: 'authoritative_record', summary: 'Game 1: Steve won racing with fliers.' },
+    { ref: 'exchange:1:steve:1', authority: 'steve_interpretation', summary: 'I raced instead of blocking.' },
+  ];
+  const processed = () => db.prepare('SELECT count(*) n FROM knowledge_processed_evidence').get().n;
+  const establish = (refs = ['exchange:1:record:0']) => ({ op: 'establish', buckets: ['aggro'], topic: 'reach', title: 'Race with fliers',
+    principle: 'Race in the air when the ground is stalled.', standing: 'hypothesis', reason: 'Game 1', evidence_refs: refs });
+  const reply = (content, finishReason = 'stop') => async () => ({ content, finishReason });
+
+  await assert.rejects(consolidateDomainKnowledge({ evidence, callModel: reply('I think racing is good!'), db }), /could not be read/u);
+  await assert.rejects(consolidateDomainKnowledge({ evidence, callModel: reply('{"ops":[{"op":"establ', 'length'), db }), /could not be read/u);
+  await assert.rejects(consolidateDomainKnowledge({ evidence, callModel: reply(JSON.stringify({ ops: [establish(['made:up'])] })), db }),
+    /None of the model’s 1 knowledge change/u, 'every change rejected is a failed answer');
+  assert.equal(processed(), 0, 'nothing consumed by an unreadable, cut-off, or all-rejected reply');
+
+  // A crash after the changes apply but before the marks land rolls the whole update back.
+  db.exec("CREATE TRIGGER fail_mark BEFORE INSERT ON knowledge_processed_evidence BEGIN SELECT RAISE(ABORT, 'disk hiccup'); END");
+  await assert.rejects(consolidateDomainKnowledge({ evidence, callModel: reply(JSON.stringify({ ops: [establish()] })), db }), /disk hiccup/u);
+  assert.equal(listKnowledge({ domain: 'mtg' }, { db }).length, 0, 'the applied change rolled back with the failed mark');
+  assert.equal(processed(), 0);
+  db.exec('DROP TRIGGER fail_mark');
+
+  const ok = await consolidateDomainKnowledge({ evidence, maxEvidence: 1, callModel: reply(JSON.stringify({ ops: [establish()] })), db });
+  assert.deepEqual([ok.applied.length, ok.processedCount, ok.remaining], [1, 1, 1], 'one item a call here; the other waits');
+  const quiet = await consolidateDomainKnowledge({ evidence, callModel: reply('{"ops":[]}'), db });
+  assert.equal(quiet.processedCount, 1, 'a clean "nothing to learn" consumes its evidence');
+  assert.equal(processed(), 2);
+});
+
+test('a disagreeing game contests a settled principle instead of rewriting it, and Steve sees both sides', async (t) => {
+  const { load, setCleanup } = makeTempServer(t);
+  const { closeMemoryStore, initMemoryStore } = await load('memory.mjs');
+  const { applyKnowledgeOp, getKnowledgeNode, listKnowledge } = await load('knowledge.mjs');
+  const { ensureMtgDomain } = await load('knowledge-domains/mtg.mjs');
+  const { consolidateDomainKnowledge } = await load('knowledge-sleep.mjs');
+  const { renderKnowledgeBlock } = await load('knowledge-recall.mjs');
+  const db = initMemoryStore();
+  setCleanup(() => closeMemoryStore());
+  ensureMtgDomain({ db });
+  const node = applyKnowledgeOp({ op: 'establish', domain: 'mtg', buckets: ['aggro'], topic: 'reach', title: 'Hold removal',
+    principle: 'Hold removal for the real threat.', standing: 'supported', reason: 'Two wins', evidence_refs: ['g1', 'g2'] }, { db });
+  const run = (ops, evidence) => consolidateDomainKnowledge({ evidence, callModel: async () => ({ content: JSON.stringify({ ops }) }), db });
+
+  const loss = [{ ref: 'g3', authority: 'authoritative_record', summary: 'Held removal and lost to a flier.' }];
+  await assert.rejects(run([{ op: 'refine', node_id: node.id, principle: 'Use removal at once.', reason: 'Game 3', evidence_refs: ['g3'] }], loss),
+    /None of the model’s 1/u, 'a lone game cannot rewrite a supported principle');
+  assert.equal(getKnowledgeNode(node.id, { db }).principle, 'Hold removal for the real threat.');
+
+  await run([{ op: 'contest', node_id: node.id, reason: 'Held removal and lost to a flier', evidence_refs: ['g3'] }], loss);
+  await run([{ op: 'reinforce', node_id: node.id, reason: 'Held removal and won', evidence_refs: ['g4'] }],
+    [{ ref: 'g4', authority: 'authoritative_record', summary: 'Held removal for the bomb and won.' }]);
+  const [kept] = listKnowledge({ domain: 'mtg' }, { db });
+  assert.equal(kept.standing, 'contested', 'later support does not erase the disagreement');
+  assert.equal(kept.principle, 'Hold removal for the real threat.');
+  assert.deepEqual(kept.tension, { supporting: 3, contradicting: 1, reason: 'Held removal and lost to a flier' });
+  assert.match(renderKnowledgeBlock([kept]), /Evidence: 3 for, 1 against\. Against: Held removal and lost to a flier\. Weigh both/u);
+
+  const coaching = [{ ref: 'coach:1', authority: 'human_coaching', summary: 'Brad: hold it unless a flier is racing you.' }];
+  await run([{ op: 'refine', node_id: node.id, conditions: 'Unless a flier is racing you.', reason: 'Brad settled it', evidence_refs: ['coach:1'] }], coaching);
+  assert.equal(getKnowledgeNode(node.id, { db }).conditions, 'Unless a flier is racing you.', 'Brad’s coaching can refine it');
+});

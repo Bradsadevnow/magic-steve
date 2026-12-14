@@ -4,7 +4,8 @@
  * - Incremental: skips evidence already recorded in knowledge_processed_evidence.
  * - Failure-isolated: only marks evidence processed after consolidation completes without throwing.
  */
-import { admitKnowledgeFromEvidence } from './knowledge-admission.mjs';
+import { applyKnowledgeOps, proposeKnowledgeOps } from './knowledge-admission.mjs';
+import { runInTx } from './knowledge.mjs';
 import { listDomains, listKnowledge } from './knowledge.mjs';
 import { getDb } from './memory.mjs';
 
@@ -37,36 +38,46 @@ export function markEvidenceProcessed(domain, evidence = [], { runId = null, db 
   }
 }
 
+/**
+ * Learn from evidence not yet learned from: one model call, then every change and the "processed" marks commit in one
+ * transaction (2026-12-14, Brad). A failed call, an unreadable reply, a reply whose changes all fail, or a crash
+ * mid-apply leaves the evidence unconsumed for the next pass. A clean "nothing to learn" does consume it. At most
+ * `maxEvidence` items go to one call, oldest first; the rest wait for the next pass.
+ */
 export async function consolidateDomainKnowledge({
   domain,
   evidence = [],
   summaryText = '',
   runId = null,
   callModel,
+  maxEvidence = Infinity,
   db = getDb(),
 } = {}) {
   const activeDomain = resolveActiveDomain({ domain, db });
-  if (!activeDomain) return { domain: null, applied: [], rejected: [], processedCount: 0, rawOutput: '', summary: 'No knowledge domain registered.' };
-
-  const fresh = filterUnprocessedEvidence(activeDomain, evidence, { db });
+  if (!activeDomain) return { domain: null, applied: [], rejected: [], processedCount: 0, remaining: 0, rawOutput: '', summary: 'No knowledge domain registered.' };
+  const unprocessed = filterUnprocessedEvidence(activeDomain, evidence, { db });
+  const fresh = unprocessed.slice(0, maxEvidence);
   if (!fresh.length) {
-    return { domain: activeDomain, applied: [], rejected: [], processedCount: 0, rawOutput: '', summary: 'No new evidence to consolidate.' };
+    return { domain: activeDomain, applied: [], rejected: [], processedCount: 0, remaining: 0, rawOutput: '', summary: 'No new evidence to consolidate.' };
   }
-
   const beforeCount = listKnowledge({ domain: activeDomain }, { db }).length;
-  const out = await admitKnowledgeFromEvidence({
+  const proposal = await proposeKnowledgeOps({
     domain: activeDomain,
     evidence: fresh,
     summaryText: summaryText || `Sleep consolidation for domain "${activeDomain}". Review new evidence against existing principles using the evidence hierarchy.`,
-    source: 'sleep',
     callModel,
     db,
   });
-  markEvidenceProcessed(activeDomain, fresh, { runId, db });
+  const out = runInTx(db, () => {
+    const result = applyKnowledgeOps({ domain: activeDomain, proposal, source: 'sleep', db });
+    markEvidenceProcessed(activeDomain, fresh, { runId, db });
+    return result;
+  });
   const afterCount = listKnowledge({ domain: activeDomain }, { db }).length;
   return {
     domain: activeDomain,
     processedCount: fresh.length,
+    remaining: unprocessed.length - fresh.length,
     ...out,
     summary: out.applied.length
       ? `${out.applied.length} knowledge update${out.applied.length === 1 ? '' : 's'} (${afterCount - beforeCount >= 0 ? `+${afterCount - beforeCount}` : afterCount - beforeCount} active nodes).`

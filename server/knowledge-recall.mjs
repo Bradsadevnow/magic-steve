@@ -86,6 +86,11 @@ export function renderKnowledgeBlock(nodes = []) {
     lines.push(`- [${tag}] ${n.title}: ${n.principle}`);
     if (n.conditions) lines.push(`  Applies when: ${n.conditions}`);
     if (n.exceptions?.length) lines.push(`  Exceptions: ${n.exceptions.join('; ')}`);
+    // Both sides stay in view (2026-12-14): a contested principle says what backs it and what went against it.
+    const t = n.tension;
+    if (t?.contradicting) {
+      lines.push(`  Evidence: ${t.supporting} for, ${t.contradicting} against${t.reason ? `. Against: ${t.reason}` : ''}. Weigh both; neither side is settled.`);
+    }
   }
   return lines.join('\n');
 }

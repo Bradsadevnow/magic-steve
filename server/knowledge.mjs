@@ -25,7 +25,23 @@ const parseJson = (text, fallback) => {
   try { return JSON.parse(text); } catch { return fallback; }
 };
 
-function runInTx(db, fn) {
+/**
+ * Runs fn in one transaction. Inside a caller's transaction it becomes a savepoint, so a caller can apply several
+ * operations and mark their evidence as one unit (2026-12-14, Brad: evidence is consumed only when the update commits).
+ */
+export function runInTx(db, fn) {
+  if (db.isTransaction) {
+    const name = `k_${Math.random().toString(36).slice(2, 10)}`;
+    db.exec(`SAVEPOINT ${name}`);
+    try {
+      const out = fn();
+      db.exec(`RELEASE ${name}`);
+      return out;
+    } catch (err) {
+      try { db.exec(`ROLLBACK TO ${name}`); db.exec(`RELEASE ${name}`); } catch { /* the outer transaction decides */ }
+      throw err;
+    }
+  }
   db.exec('BEGIN IMMEDIATE');
   try {
     const out = fn();
@@ -35,6 +51,15 @@ function runInTx(db, fn) {
     try { db.exec('ROLLBACK'); } catch { /* already rolled back */ }
     throw err;
   }
+}
+
+/**
+ * Both sides of a principle (2026-12-14, Brad: keep the tension rather than replacing understanding with the latest
+ * game). Evidence tagged contradictory counts against it; everything else counts for it.
+ */
+export function tensionOf(refs = []) {
+  const against = refs.filter((r) => r && typeof r === 'object' && r.stance === 'contradictory').length;
+  return { supporting: refs.length - against, contradicting: against };
 }
 
 function hydrateNode(row) {
@@ -134,7 +159,9 @@ export function listKnowledge({ domain, bucket, topic, standing, includeSupersed
   const filtered = bucket
     ? rows.filter((n) => n.buckets.some((b) => String(b).toLowerCase() === String(bucket).toLowerCase()))
     : rows;
-  return filtered.map((n) => ({ ...n, track_record: appStatsFor(db, n.id) }));
+  const lastContest = db.prepare("SELECT reason FROM knowledge_revisions WHERE node_id = ? AND op = 'contest' ORDER BY revision DESC, id DESC LIMIT 1");
+  return filtered.map((n) => ({ ...n, track_record: appStatsFor(db, n.id), tension: {
+    ...tensionOf(n.evidence_refs), ...(n.standing === 'contested' && { reason: lastContest.get(n.id)?.reason ?? '' }) } }));
 }
 
 export function getKnowledgeNode(id, { db = getDb() } = {}) {
@@ -303,7 +330,9 @@ export function applyKnowledgeOp(input, { db = getDb() } = {}) {
     let after = { ...before, revision: nextRev, updated_at: now };
 
     if (op === 'reinforce') {
-      after.evidence_refs = mergeRefs(before.evidence_refs, evidenceRefs);
+      // Reinforcing evidence is marked supporting, so a contested principle keeps both sides on record.
+      const tagged = evidenceRefs.map((r) => (typeof r === 'object' ? { stance: 'supporting', ...r } : { ref: r, stance: 'supporting' }));
+      after.evidence_refs = mergeRefs(before.evidence_refs, tagged);
       if (before.standing === 'hypothesis' && input?.promote !== false) after.standing = 'supported';
     } else if (op === 'refine') {
       if (input?.title) after.title = String(input.title).trim();

@@ -33,7 +33,7 @@ import {
 import { AFFECT_BASELINE, getAffectMoodLabel, getAffectState, initAffect } from './affect.mjs';
 import { fetchUnslothModels, getChatConfig, setChatBrain } from './llm.mjs';
 import { isSleepRunning, runSleepCycle } from './sleep.mjs';
-import { getBedtime, getConsolidation, onRunStep, reviewIdentityProposal, startConsolidation } from './consolidation.mjs';
+import { getBedtime, getConsolidation, isLearning, learnFromReviewedGames, onRunStep, reviewIdentityProposal, startConsolidation } from './consolidation.mjs';
 import { deleteSnapshot, listSnapshots, restoreSnapshot, takeSnapshot } from './memory-snapshots.mjs';
 import { deleteMemoryExchange, extractMemoryExchange, getMemoryExchange, listMemoryExchanges } from './memory-extraction.mjs';
 import { debriefGame, talkAtTable } from './magic/debrief.mjs';
@@ -87,11 +87,29 @@ function startBedtime(trigger = 'extract') {
 }
 
 /**
- * The last step after a review (restored 2026-12-14; cut on 2026-12-13): once a conversation has no suggestions
- * left to decide, its new memories get a link pass in the background on the jobs' brain. Suggestions wait for review.
+ * After a review, once a conversation has no suggestions left to decide, two jobs run in the background on the jobs'
+ * brain (2026-12-14): for a game, Steve learns from it (domain knowledge, the learning part of bedtime); then his new
+ * memories get a link pass, whose suggestions wait for review.
  */
+async function learnFromReviewedGame(proposalId) {
+  const d = getDb();
+  const row = d.prepare(`SELECT p.extraction_id AS id, x.deck_id FROM memory_proposals p
+    JOIN training_exchanges x ON x.id = p.extraction_id WHERE p.id = ?`).get(Number(proposalId));
+  if (!row || String(row.deck_id || '').startsWith('workshop:')) return;
+  if (d.prepare("SELECT 1 FROM memory_proposals WHERE extraction_id = ? AND status = 'pending' LIMIT 1").get(row.id)) return;
+  try {
+    const result = await learnFromReviewedGames();
+    if (!result || result.busy || !result.processedCount) return;
+    console.log(`Learned from reviewed games (conversation #${row.id}): ${result.summary} ${result.processedCount} evidence item(s)${result.remaining ? `, ${result.remaining} wait for the next pass` : ''}.`);
+    if (result.applied.length) broadcastBrain();
+  } catch (error) {
+    console.warn('Learning after review (evidence kept for the next pass):', error.message);
+  }
+}
+
 function linkReviewedConversation(proposalId, indexed) {
-  linkAfterReview(proposalId, { prepare: () => indexed })
+  learnFromReviewedGame(proposalId)
+    .then(() => linkAfterReview(proposalId, { prepare: () => indexed }))
     .then(result => {
       if (!result) return;
       if (result.busy) console.log(`Links for conversation #${result.conversation} wait: Steve was already finding links.`);
@@ -106,6 +124,7 @@ function memoryBusyReason() {
   if (getConsolidation().running) return 'Steve is consolidating.';
   if (isSuggestingLinks()) return 'Steve is finding links.';
   if (isSleepRunning()) return 'Steve is sleeping on his notes.';
+  if (isLearning()) return 'Steve is learning from his games.';
   return '';
 }
 
