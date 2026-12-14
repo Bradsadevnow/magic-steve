@@ -201,14 +201,50 @@ export function findMarkdownQuote(text, quote) {
   return { start, quote: source.slice(start, end) };
 }
 
+/** The whole suggestion objects at the start of a `proposals` list, from a reply that may be cut off; null if none. */
+export function salvageProposals(text) {
+  const source = String(text ?? '');
+  const key = source.search(/"proposals"\s*:\s*\[/u);
+  if (key < 0) return null;
+  const found = [];
+  let depth = 0, start = -1, inString = false, escaped = false;
+  for (let i = source.indexOf('[', key) + 1; i < source.length; i += 1) {
+    const ch = source[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') inString = true;
+    else if (ch === '{') { if (depth === 0) start = i; depth += 1; }
+    else if (ch === '}') {
+      depth -= 1;
+      if (depth === 0) { try { found.push(JSON.parse(source.slice(start, i + 1))); } catch { /* a broken one is skipped */ } }
+    } else if (ch === ']' && depth === 0) break;
+  }
+  return found.length ? found : null;
+}
+
 // Lenient (games, read by the local model): a citation that doesn't check out is dropped, and so is a
 // proposal left with none or one that breaks a rule, instead of losing the whole extraction. Every
 // quote that survives is still exact. Chats stay strict.
 function validateProposals(completion, turns, targets, active, { selfOnly = false, lenient = false, brew = false, dropped = [] } = {}) {
   const invalid = reason => new Error(`Extraction could not be saved. ${reason} You can try again.`);
   const parsed = extractJsonProposal(completion.content);
-  const proposals = parsed.parsed?.proposals;
-  if (!parsed.ok || completion.finishReason === 'length' || !Array.isArray(proposals) || proposals.length > (brew ? BREW_MAX_PROPOSALS : MAX_PROPOSALS)) {
+  const cap = brew ? BREW_MAX_PROPOSALS : MAX_PROPOSALS;
+  let proposals = completion.finishReason === 'length' ? null : parsed.parsed?.proposals;
+  // Lenient runs keep what is whole (2026-12-14: a Brew run on the interview failed whole on a list that ran long):
+  // a reply cut off mid-list keeps every suggestion that finished, and one past the cap keeps the first ones.
+  if (lenient && !Array.isArray(proposals)) {
+    proposals = salvageProposals(completion.content);
+    if (proposals?.length) dropped.push({ why: `The reply was cut off; kept the ${proposals.length} suggestion(s) that finished.` });
+  }
+  if (lenient && Array.isArray(proposals) && proposals.length > cap) {
+    for (const item of proposals.slice(cap)) dropped.push({ fact: item?.fact, why: `Past the limit of ${cap} suggestions.` });
+    proposals = proposals.slice(0, cap);
+  }
+  if ((!lenient && (!parsed.ok || completion.finishReason === 'length')) || !Array.isArray(proposals) || proposals.length > cap) {
     throw invalid('GPT returned an incomplete proposal list.');
   }
   const byTurn = new Map(turns.map(turn => [turn.id, turn]));
@@ -423,7 +459,7 @@ export async function extractMemoryExchange(id) {
         }) },
       ],
       // A whole interview is long and yields up to 16 beliefs, so Brew gets more room and time.
-      maxTokens: brew ? 8000 : 3000, timeoutMs: game || brew ? 3 * TIMEOUT_MS : TIMEOUT_MS, enableThinking: false,
+      maxTokens: brew ? 12000 : 3000, timeoutMs: game || brew ? 3 * TIMEOUT_MS : TIMEOUT_MS, enableThinking: false,
     }, config);
     const dropped = [];
     const proposals = validateProposals(completion, turns, targets, active, { selfOnly, lenient, brew, dropped });

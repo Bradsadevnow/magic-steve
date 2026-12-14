@@ -414,3 +414,54 @@ test('a Brew quote copied without its markdown is found again and stored as the 
   assert.equal(findMarkdownQuote(turn, 'Cast her when: 2. We have nothing.'), null);
   assert.equal(findMarkdownQuote(turn, 'Elves.'), null, 'too short to place safely');
 });
+
+test('a Brew reply that runs long or is cut off keeps its finished suggestions instead of failing whole', async (t) => {
+  const previousKey = process.env.STEVE_OPENAI_API_KEY;
+  const previousBrain = process.env.STEVE_BRAIN;
+  delete process.env.STEVE_OPENAI_API_KEY;
+  process.env.STEVE_BRAIN = 'local';
+  const { load, setCleanup } = makeTempServer(t);
+  const memory = await load('memory.mjs');
+  const { fileWorkshopBrewExchange } = await load('deck-memory.mjs');
+  const extraction = await load('memory-extraction.mjs');
+  const db = memory.initMemoryStore();
+  let reply = () => ({ content: '{"proposals":[]}', finish: 'stop' });
+  const mock = http.createServer((req, res) => {
+    let raw = '';
+    req.on('data', chunk => { raw += chunk; });
+    req.on('end', () => {
+      const { turns } = JSON.parse(JSON.parse(raw).messages[1].content);
+      const { content, finish } = reply(turns);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ choices: [{ message: { content }, finish_reason: finish }], model: 'mock' }));
+    });
+  });
+  await new Promise(resolve => mock.listen(0, '127.0.0.1', resolve));
+  setCleanup(() => {
+    mock.close();
+    if (previousKey !== undefined) process.env.STEVE_OPENAI_API_KEY = previousKey;
+    if (previousBrain === undefined) delete process.env.STEVE_BRAIN; else process.env.STEVE_BRAIN = previousBrain;
+    memory.closeMemoryStore();
+  });
+  memory.saveLlmConfig({ baseUrl: `http://127.0.0.1:${mock.address().port}/v1`, model: 'mock' });
+  const STEVE = 'Keep two or three lands, and protect the engines before adding more Elves to the board.';
+  const belief = (turns, n) => ({ about: 'steve', action: 'new', targetId: null, key: `belief_${n}`, category: 'tactics',
+    fact: `Steve believes plan ${n}.`, reason: 'Pilots the deck.', evidence: [{ turnId: turns.find(turn => turn.text === STEVE).id, quote: STEVE }] });
+  const file = deck => fileWorkshopBrewExchange({ deckId: `workshop:${deck}`, deckName: 'Elves', branch: 'main', deckVersion: 1, db,
+    turns: [{ id: `${deck}-a`, message: 'How do we play this?', reply: STEVE }] }).exchangeId;
+
+  reply = turns => ({ content: JSON.stringify({ proposals: Array.from({ length: 18 }, (_, n) => belief(turns, n)) }), finish: 'stop' });
+  const long = await extraction.extractMemoryExchange(file('long'));
+  assert.equal(long.exchange.proposals.length, 16, 'the first 16 are kept');
+  assert.equal(long.dropped.filter(item => /Past the limit/u.test(item.why)).length, 2);
+
+  reply = turns => {
+    const whole = JSON.stringify({ proposals: [belief(turns, 0), belief(turns, 1), belief(turns, 2)] });
+    return { content: whole.slice(0, whole.lastIndexOf('{"about"') + 40), finish: 'length' };
+  };
+  const cut = await extraction.extractMemoryExchange(file('cut'));
+  assert.deepEqual(cut.exchange.proposals.map(item => item.key), ['belief_0', 'belief_1'], 'the unfinished third is left out');
+
+  reply = () => ({ content: '{"proposals":[{"about":"steve","fact":"cut', finish: 'length' });
+  await assert.rejects(extraction.extractMemoryExchange(file('nothing')), /incomplete proposal list/u, 'nothing whole is still an error');
+});
