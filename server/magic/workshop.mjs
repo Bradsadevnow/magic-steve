@@ -7,6 +7,7 @@ import { cardSearch, cardResultText, rulesLookup } from './card-tools.mjs';
 import { gamesDir } from './record.mjs';
 import { colorSortRank, commanderPrecons, LAUNCHERS_DIR, listDecks, parseDeck, readDeckDetail } from './decks.mjs';
 import { fileWorkshopBrewExchange } from '../deck-memory.mjs';
+import { interviewMessages } from './starter-interview.mjs';
 
 export const COMMANDER_GAME = 'Commander Two Player Duel';
 export const COMMANDER_DECK = 'Variant Magic - Commander';
@@ -389,7 +390,7 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
     return analyzeDeck(saved?.draft ?? deck.draft, load());
   }
 
-  async function chat(id, { generation, message, version = null, branch = 'main' } = {}) {
+  async function chat(id, { generation, message, version = null, branch = 'main', interview = false } = {}) {
     const deck = current(id, generation);
     const text = label(message, 3000);
     if (!text) throw new Error('Write a message for Steve.');
@@ -459,7 +460,8 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
     // Gemma can write in one Brew answer (8,192 tokens, set in index.mjs).
     const reply = label(answer.reply, BREW_REPLY_MAX);
     const turn = { id: randomUUID(), message: text, reply, at: new Date().toISOString(), ...(lookup && { lookup }), ...(saved && { version }) };
-    if (enabled && Array.isArray(answer.edits) && answer.edits.length) {
+    // Interview questions ask about the deck, never for changes, so an edit he slips in is dropped.
+    if (enabled && !interview && Array.isArray(answer.edits) && answer.edits.length) {
       try {
         if (saved) throw new Error('Switch to Draft to make changes.');
         const edit = editDraft(deck.draft, answer.edits, catalog);
@@ -569,6 +571,20 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
       currentDeckCards, stockText, memory: '', gameRefs: [] };
   }
 
+  /** The starter interview's messages for this deck's draft, with three hands dealt from it now. */
+  function interview(id) {
+    return interviewMessages(read(id).draft, load());
+  }
+
+  /** Start fresh: clear the Brew conversation. Turns already extracted stay in Deck Memory's records. */
+  function clearBrew(id, { generation } = {}) {
+    const deck = current(id, generation);
+    deck.turns = [];
+    deck.brewArchived = {};
+    write(deck);
+    return detail(id);
+  }
+
   function archiveBrew(id, { branch = 'main' } = {}) {
     const deck = read(id);
     const cleanBranch = String(branch || 'main');
@@ -602,7 +618,7 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
   }
 
   return { create, list, detail, change, search, chat, save, resolve, history, importSources, importOptions, importDeck, analysis,
-    commanderChoices, resolveCommander, openStock, archiveBrew };
+    commanderChoices, resolveCommander, openStock, archiveBrew, interview, clearBrew };
 }
 
 let printingCache;

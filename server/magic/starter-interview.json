@@ -1,0 +1,44 @@
+{
+  "about": "The Brew starter interview (2026-12-14), generalized from Brad's Elven Empire run. Each step is one Brew message. {commander} and {deck} fill in from the deck; a hands step deals real seven-card hands from the current draft into {hand}. Edit freely: the server reads this file each time the interview starts.",
+  "steps": [
+    {
+      "title": "Deck identity",
+      "text": "Let's work out this deck's identity. Commander decks differ a lot, so start by naming the archetype and let it shape every answer that follows.\n- What archetype is {deck} (for example spellslinger, aristocrats, Voltron, control, landfall, combo, tribal, or a blend), and what is its primary strategy?\n- What are its primary and secondary win conditions?\n- How important is {commander} to the overall strategy? Can we win without them?\n- What are the deck's biggest strengths and vulnerabilities?\n- Which cards are essential engines rather than simply good cards?"
+    },
+    {
+      "title": "Opening hands and mulligans",
+      "text": "Now opening hands and mulligans.\n- What makes an ideal opening hand for this deck?\n- How many lands should we generally keep?\n- Which ramp or card-draw pieces make a two-land hand acceptable?\n- Which cards are undesirable in an opening hand?\n- When should we mulligan an otherwise playable hand?"
+    },
+    {
+      "kind": "hand",
+      "title": "Keep or mulligan: hand 1",
+      "text": "Here is a real seven-card opening hand dealt from the current list:\n{hand}\nKeep or mulligan? Justify it with these specific cards: what would our first three turns look like, and what are we hoping to draw?"
+    },
+    {
+      "kind": "hand",
+      "title": "Keep or mulligan: hand 2",
+      "text": "Another hand from the same shuffle routine:\n{hand}\nKeep or mulligan? Justify it with these specific cards, and say what would change your answer (being on the play or the draw, or facing a fast opponent)."
+    },
+    {
+      "kind": "hand",
+      "title": "Keep or mulligan: hand 3",
+      "text": "Last practice hand:\n{hand}\nKeep or mulligan? Justify it, and compare it with the two hands before it."
+    },
+    {
+      "title": "Game progression",
+      "text": "Let's walk through how a game should progress.\n- Early game: what should we accomplish during turns 1 to 3?\n- Development: when should we prioritize casting {commander} over developing our board?\n- Midgame: how do we turn our early resources into a meaningful advantage?\n- Late game: how do we convert our position into a win?\n- Recovery: how do we rebuild after a board wipe or after losing our key pieces?"
+    },
+    {
+      "title": "Card relationships and synergies",
+      "text": "Now the relationships between cards. I care about pairs and packages, not what each card does alone.\n- Which cards become significantly stronger when played together?\n- Which pieces (permanents, spells or resources) should we prioritize protecting?\n- Which cards should we sequence before committing more resources?\n- Which cards are situational rather than universally useful?\n- Are there interactions in this deck that could produce unexpected value?\n- Which cards help enable {commander}'s abilities?"
+    },
+    {
+      "title": "Tactical judgment",
+      "text": "Now tactical judgment, answered for this deck's archetype.\n- When should we deploy or use {commander} versus holding them back?\n- When should we hold removal instead of using it immediately?\n- When should we stop committing more resources to the battlefield?\n- When is trading resources worthwhile, whether in combat, through removal, or by sacrificing our own pieces?\n- When should we leave mana open rather than spending everything?\n- How do we identify the biggest threat at a four-player Commander table, and how does that change in a one-on-one duel (how our test games run)?\n- How do we choose between our routes to winning in a given game, and what signals tell us to switch?"
+    },
+    {
+      "title": "Pilot's guide",
+      "text": "Based on our discussion and the current {deck} decklist, develop a practical pilot's guide for this deck.\n\nIdentify:\n- Opening hand and mulligan criteria.\n- Early, middle, and late-game priorities.\n- Important card synergies and sequencing decisions.\n- Primary and alternative win conditions.\n- Common piloting mistakes to avoid.\n- Threat assessment and removal priorities.\n- Recovery strategies following disruption.\n- Strategic assumptions that need to be tested through actual gameplay.\n\nBe specific about the cards currently in the deck. Express strategic advice as conditional decision-making principles rather than absolute rules.\n\nDistinguish established card interactions from your own strategic hypotheses. Do not invent game experiences or assume that untested strategies are proven."
+    }
+  ]
+}

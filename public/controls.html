@@ -854,7 +854,12 @@
             <input id="workshop-chat-input" aria-label="Message Steve about this deck" placeholder="Ask Steve about this deck" maxlength="3000" required disabled>
             <button type="submit" class="btn sm" id="workshop-chat-send" disabled>Send</button>
           </form>
-          <div class='row' style='justify-content:space-between;align-items:center;gap:8px'><button type='button' id='workshop-chat-train' class='btn sm quiet' disabled>🧠 Extract to Deck Memory</button></div>
+          <div class="workshop-brew-tools">
+            <button type="button" id="workshop-chat-interview" class="btn sm workshop-interview-btn" disabled title="Steve answers a scripted set of questions about this deck, plays three real opening hands, and writes a pilot's guide">🎓 Starter interview</button>
+            <button type="button" id="workshop-chat-clear" class="btn sm quiet" disabled title="Clear this deck's Brew conversation">🧹 Start fresh</button>
+            <button type="button" id="workshop-chat-train" class="btn sm quiet" disabled>🧠 Extract to Deck Memory</button>
+          </div>
+          <div id="workshop-interview-progress" class="workshop-interview-progress" hidden aria-hidden="true"><span></span></div>
           <p id="workshop-chat-status" class="table-status" role="status"></p>
         </section>
         <div class="dock-pane dock-pane--table" data-channel-pane="table" hidden>

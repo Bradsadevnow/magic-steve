@@ -376,3 +376,49 @@ test('a structured answer with no reply string becomes readable markdown instead
     '**Turn one:** Mana Elf.',
   ].join('\n'));
 });
+
+test('the starter interview fills in the deck, deals real hands, and never edits the deck', async t => {
+  const { home } = make(t, async () => ({ content: JSON.stringify({ reply: 'Keep it.', edits: [{ action: 'remove', name: 'Mountain' }] }) }));
+  let deck = brew(home, 'Interview Brew');
+  deck = home.change(deck.id, { generation: deck.generation, edits: [{ action: 'remove', name: 'Mountain', count: 1 }, { action: 'add', name: 'Red Spell', count: 1 }] });
+  const steps = home.interview(deck.id);
+  assert.ok(steps.length >= 5);
+  const all = steps.map(step => step.message).join('\n');
+  assert.match(all, /Token Boss/u);
+  assert.match(all, /Interview Brew/u);
+  assert.doesNotMatch(all, /\{(?:commander|deck|hand)\}|Lathril|Elves?\b/u);
+  const hands = steps.filter(step => /seven-card|hand from|practice hand/u.test(step.message));
+  assert.equal(hands.length, 3);
+  for (const hand of hands) {
+    const lines = hand.message.split('\n').filter(line => line.startsWith('- '));
+    assert.equal(lines.length, 7);
+    for (const line of lines) assert.match(line, /^- (Mountain \(Basic Land\)|Red Spell \(Instant\))$/u);
+    const lands = lines.filter(line => line.startsWith('- Mountain')).length;
+    assert.match(hand.message, new RegExp(`\\nLands: ${lands} of 7\\.\\n`, 'u'));
+  }
+  deck = await home.chat(deck.id, { generation: deck.generation, message: hands[0].message, interview: true });
+  assert.equal(deck.turns.length, 1);
+  assert.equal(deck.draft.cards.find(card => card.name === 'Mountain').count, 98);
+  assert.equal(deck.turns[0].changes, undefined);
+});
+
+test('the dealer shuffles single copies and deals seven', async () => {
+  const { dealHand } = await import('../server/magic/starter-interview.mjs');
+  let seed = 7;
+  const random = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const hand = dealHand([{ name: 'A', count: 3 }, { name: 'B', count: 4 }, { name: 'C', count: 1 }], random);
+  assert.equal(hand.length, 7);
+  assert.ok(hand.filter(name => name === 'A').length <= 3 && hand.filter(name => name === 'C').length <= 1);
+});
+
+test('Start fresh clears the Brew conversation and its extraction marks, and refuses a stale draft', async t => {
+  const { home } = make(t, async () => ({ content: JSON.stringify({ reply: 'Sure.' }) }));
+  let deck = brew(home, 'Fresh Brew');
+  deck = await home.chat(deck.id, { generation: deck.generation, message: 'Hello?' });
+  deck = await home.chat(deck.id, { generation: deck.generation, message: 'Still there?' });
+  assert.equal(deck.turns.length, 2);
+  assert.throws(() => home.clearBrew(deck.id, { generation: deck.generation - 1 }), /draft changed/u);
+  deck = home.clearBrew(deck.id, { generation: deck.generation });
+  assert.equal(deck.turns.length, 0);
+  assert.deepEqual(deck.brewArchived, {});
+});

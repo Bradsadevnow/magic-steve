@@ -4077,3 +4077,18 @@ main#workspace[data-view="workshop"] { width: 100%; max-width: none; min-height:
 .chat-md em { color: #e5d3ff; }
 .chat-md code { padding: 1px 5px; border-radius: 5px; background: #ffffff14; font-size: .88em; }
 .chat-md hr { border: 0; height: 1px; margin: 10px 0; background: linear-gradient(90deg, transparent, #ff9fd680, transparent); }
+
+/* Brew starter interview (2026-12-14): a glowing button, and a shimmering progress bar while Steve answers. */
+.workshop-brew-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.workshop-interview-btn { background: linear-gradient(135deg, #7a3d8f, #b44d8f 55%, #d98a5c); color: #fff4fb; border-color: #ff9fd680;
+  box-shadow: 0 0 14px #ff8fd033; }
+.workshop-interview-btn:not(:disabled):hover { box-shadow: 0 0 20px #ff8fd066; }
+.workshop-interview-btn.is-running { background: linear-gradient(135deg, #4d2861, #7a3d8f); animation: interview-pulse 1.8s ease-in-out infinite; }
+@keyframes interview-pulse { 50% { box-shadow: 0 0 22px #ff8fd077; } }
+.workshop-interview-progress { height: 6px; border-radius: 99px; background: #ffffff12; overflow: hidden; }
+.workshop-interview-progress span { display: block; height: 100%; width: 0; border-radius: inherit; transition: width .6s ease;
+  background: linear-gradient(90deg, #ffc98f, #ff9fd6, #d9b8ff); box-shadow: 0 0 10px #ff9fd699; }
+.workshop-interview-progress.is-running span { background-size: 200% 100%; animation: interview-shimmer 1.6s linear infinite;
+  background-image: linear-gradient(90deg, #ffc98f, #ff9fd6, #d9b8ff, #ff9fd6, #ffc98f); }
+@keyframes interview-shimmer { to { background-position: -200% 0; } }
+@media (prefers-reduced-motion: reduce) { .workshop-interview-btn.is-running, .workshop-interview-progress.is-running span { animation: none; } }

@@ -98,6 +98,8 @@ export class Workshop {
     });
     submit('chat-form', () => this.send());
     on('chat-train', 'click', () => void this.trainFromBrew());
+    on('chat-interview', 'click', () => void this.interview());
+    on('chat-clear', 'click', () => void this.clearBrew());
     on('undo', 'click', () => void this.edit({ undo: true }));
     on('save', 'click', () => void this.run(async () => {
       const oldVersion = this.deck.versions.at(-1)?.version;
@@ -316,6 +318,80 @@ export class Workshop {
     input.focus();
   }
 
+  /**
+   * The starter interview: each scripted question goes to Steve as an ordinary Brew message, one at a time.
+   * Pressing the button again stops after the current answer; a stopped or failed interview resumes where it left off.
+   */
+  async interview() {
+    if (this.interviewing) {
+      this.stopInterview = true;
+      this.say('Stopping after Steve finishes this answer…', 'chat-status');
+      this.setAvailable();
+      return;
+    }
+    if (!this.deck || this.version || this.busy) return;
+    const deckId = this.deck.id;
+    if (this.interviewPlan?.deckId !== deckId) {
+      try {
+        const { steps } = await this.request('/' + deckId + '/interview', {});
+        this.interviewPlan = { deckId, steps, next: 0 };
+      } catch (error) { this.say(error.message, 'chat-status'); return; }
+    }
+    const plan = this.interviewPlan;
+    this.busy = true;
+    this.interviewing = true;
+    this.stopInterview = false;
+    this.setAvailable();
+    try {
+      while (plan.next < plan.steps.length && !this.stopInterview && this.deck?.id === deckId) {
+        const step = plan.steps[plan.next];
+        this.showInterviewProgress(plan);
+        this.say('Question ' + (plan.next + 1) + ' of ' + plan.steps.length + ' · ' + step.title + ' · Steve is thinking…', 'chat-status');
+        await this.apply('chat', { message: step.message, branch: this.getBranch?.() || 'main', interview: true });
+        plan.next += 1;
+      }
+      if (plan.next >= plan.steps.length) {
+        this.interviewPlan = null;
+        this.say('Interview done ✨ Read his pilot\'s guide, then Extract to Deck Memory to review what he should keep.', 'chat-status');
+      } else {
+        this.say('Interview paused at question ' + (plan.next + 1) + ' of ' + plan.steps.length + '. Press Resume to carry on.', 'chat-status');
+      }
+    } catch (error) {
+      this.say('Question ' + (plan.next + 1) + ' failed: ' + error.message + ' Press Resume to try it again.', 'chat-status');
+    } finally {
+      this.busy = false;
+      this.interviewing = false;
+      this.stopInterview = false;
+      this.showInterviewProgress(this.interviewPlan);
+      this.setAvailable();
+    }
+  }
+
+  showInterviewProgress(plan) {
+    const bar = this.get('interview-progress');
+    if (!bar) return;
+    const live = Boolean(plan && this.deck?.id === plan.deckId);
+    bar.hidden = !live;
+    if (live) bar.firstElementChild.style.width = Math.round(100 * plan.next / plan.steps.length) + '%';
+    bar.classList.toggle('is-running', Boolean(this.interviewing));
+  }
+
+  async clearBrew() {
+    if (!this.deck || this.busy) return;
+    const turns = this.deck.turns.length;
+    const branch = this.getBranch?.() || 'main';
+    const unextracted = Math.max(0, turns - Number(this.deck.brewArchived?.[branch] ?? 0));
+    const warning = 'Clear all ' + turns + ' Brew turns on ' + this.deck.draft.name + '?'
+      + (unextracted ? '\n\n' + unextracted + ' of them are not extracted to Deck Memory yet and will be lost.' : '\n\nEverything is already extracted, so Deck Memory keeps it.');
+    if (!this.document.defaultView?.confirm(warning)) return;
+    await this.run(async () => {
+      await this.apply('clear');
+      this.interviewPlan = null;
+      this.showInterviewProgress(null);
+      this.say('Fresh start. Try the 🎓 Starter interview.', 'chat-status');
+    }, 'Clearing the conversation…', 'chat-status');
+  }
+
   async trainFromBrew() {
     if (!this.deck) return;
     const branch = this.getBranch?.() || 'main';
@@ -369,6 +445,16 @@ export class Workshop {
     const dealVersion = this.version ?? this.deck?.versions.at(-1)?.version;
     this.get('deal').disabled = !usable || !dealVersion;
     this.get('deal').textContent = dealVersion ? 'Deal v' + dealVersion : 'Deal saved version';
+    const interviewBtn = this.get('chat-interview');
+    if (interviewBtn) {
+      const plan = this.interviewPlan?.deckId === this.deck?.id ? this.interviewPlan : null;
+      interviewBtn.disabled = this.interviewing ? Boolean(this.stopInterview) : !usable || Boolean(this.version);
+      interviewBtn.textContent = this.interviewing
+        ? (this.stopInterview ? '⏳ Stopping…' : '⏹ Stop interview')
+        : plan ? '🎓 Resume interview (' + (plan.next + 1) + '/' + plan.steps.length + ')' : '🎓 Starter interview';
+      interviewBtn.classList.toggle('is-running', Boolean(this.interviewing));
+      this.get('chat-clear').disabled = !usable || !this.deck?.turns?.length;
+    }
     const trainBtn = this.get('chat-train');
     if (trainBtn) {
       const branch = this.getBranch?.() || 'main';

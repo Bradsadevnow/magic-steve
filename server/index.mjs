@@ -799,7 +799,7 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 400, { ok: false, error: error.message });
     }
   }
-  const workshopRoute = pathname.match(/^\/api\/workshop(?:\/([0-9a-f-]{36})(?:\/(edit|chat|save|deal|recap|game|analysis|train))?)?$/u);
+  const workshopRoute = pathname.match(/^\/api\/workshop(?:\/([0-9a-f-]{36})(?:\/(edit|chat|save|deal|recap|game|analysis|train|interview|clear))?)?$/u);
   if (workshopRoute || pathname === '/api/workshop-cards' || pathname === '/api/workshop/setup' || pathname === '/api/workshop/import') {
     if (!isLocalRequest(req) || (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`)) {
       return sendJson(res, 403, { ok: false, error: 'Workshop is local only.' });
@@ -838,6 +838,11 @@ const server = http.createServer(async (req, res) => {
       const body = await readJsonBody(req, 24 * 1024);
       if (!id) return answer({ deck: workshop.create(body.name) });
       if (action === 'edit') return answer({ deck: workshop.change(id, body) });
+      if (action === 'interview') return answer({ steps: workshop.interview(id) });
+      if (action === 'clear') {
+        if (chatsInProgress) return sendJson(res, 409, { ok: false, error: 'Wait for Steve to finish his current reply.' });
+        return answer({ deck: workshop.clearBrew(id, body) });
+      }
       if (action === 'chat' || action === 'save') {
         if (chatsInProgress) return sendJson(res, 409, { ok: false, error: 'Wait for Steve to finish his current reply.' });
         chatsInProgress++;
