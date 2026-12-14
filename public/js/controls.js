@@ -1341,6 +1341,7 @@ function connectWebSocket() {
   ws.addEventListener('open', () => {
     connDot.className = 'dot ok';
     connText.textContent = 'Connected';
+    connText.parentElement.title = 'Connected';
     sendWs({ type: 'hello', role: 'controls', focused: document.hasFocus() });
   });
 
@@ -1411,6 +1412,7 @@ function connectWebSocket() {
   ws.addEventListener('close', () => {
     connDot.className = 'dot err';
     connText.textContent = 'Reconnecting…';
+    connText.parentElement.title = 'Reconnecting…';
     setTimeout(connectWebSocket, 1500);
   });
 }
@@ -1432,14 +1434,6 @@ llmThreshold.addEventListener('input', () => editMemorySetting('sleepThresholdTo
 toggleAutoSleep.addEventListener('change', () => editMemorySetting('autoSleep', toggleAutoSleep.checked));
 memoryPreferences.addEventListener('submit', saveMemorySettings);
 syncMemorySettings();
-
-const navCollapse = document.getElementById('nav-collapse');
-navCollapse?.addEventListener('click', () => {
-  const collapsed = document.body.classList.toggle('nav-collapsed');
-  navCollapse.textContent = collapsed ? '▶' : '◀';
-  navCollapse.setAttribute('aria-expanded', String(!collapsed));
-  navCollapse.title = collapsed ? 'Expand sidebar' : 'Collapse sidebar';
-});
 
 // The Table is home; ?view= opens another tab.
 const startParams = new URLSearchParams(window.location.search);

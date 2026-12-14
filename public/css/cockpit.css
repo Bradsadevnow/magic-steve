@@ -196,62 +196,72 @@ h3, h4 { color: var(--heading-rose); font-weight: 670; }
 
 main { width: min(100% - 48px, 1180px); margin: 25px auto 32px; }
 
-.nav-collapse { display: none; }
+/* The Steve face that folds his panel lives in the nav rail on wide screens only (2026-12-14). */
+.rail-steve { display: none; }
 
+/* Wide screens (Brad, 2026-12-14: "we only need one, and i'd rather have it on the right"): the nav is a slim glowing
+   rail on the far right, Steve's panel just inside it, the work area gets the rest. Labels float out as hover tips. */
 @media (min-width: 1140px) {
-  body {
-    display: grid;
-    grid-template-columns: 204px minmax(0, 1fr);
-    align-items: start;
-  }
-  body.nav-collapsed { grid-template-columns: 42px minmax(0, 1fr); }
-  .nav-collapse { display: inline-flex; position: absolute; top: 8px; right: 8px; z-index: 2; padding: 2px 7px; }
-  body.nav-collapsed .masthead-inner { padding: 12px 4px; align-items: center; }
-  body.nav-collapsed .cockpit-brand,
-  body.nav-collapsed .workspace-nav,
-  body.nav-collapsed .connection { display: none; }
-  body.nav-collapsed .nav-collapse { position: static; }
+  :root { --rail-w: 68px; }
+  body { display: grid; align-items: start; }
+  body > .masthead { grid-column: 3; grid-row: 1; }
+  body > main { grid-column: 1; grid-row: 1; }
+  body > .steve-dock { grid-column: 2; grid-row: 1; }
 
   .masthead {
-    position: sticky;
-    top: 0;
-    height: 100dvh;
-    overflow: auto;
-    border: 0;
-    border-inline-end: 1px solid var(--border);
-    background: linear-gradient(rgb(37 25 46 / .84), rgb(28 20 36 / .65));
+    position: sticky; top: 0; z-index: 30; height: 100dvh; overflow: visible; border: 0;
+    border-inline-start: 1px solid #6b4a7a;
+    background: linear-gradient(180deg, rgb(52 30 64 / .96), rgb(26 17 35 / .98) 45%, rgb(20 13 28 / .98));
+    box-shadow: inset 1px 0 0 #ffafd833, -10px 0 30px #0a051280;
   }
-
-  .masthead::before {
-    content: "";
-    position: absolute;
-    inset: auto 0 0;
-    height: 46%;
-    pointer-events: none;
-    background: url("/assets/midnight-observatory.jpg") right bottom / auto 100% no-repeat;
-    mask-image: linear-gradient(transparent, #000 56%, #000 79%, #0005);
-    opacity: .72;
+  .masthead::before { /* a soft glow behind the active icon column */
+    content: ""; position: absolute; inset: 0; pointer-events: none; opacity: .55;
+    background: radial-gradient(circle at 50% 8%, #ff74c833, transparent 40%), radial-gradient(circle at 50% 95%, #4ee6c922, transparent 35%);
   }
-
   .masthead-inner {
-    position: relative;
-    display: flex;
-    flex-direction: column;
-    align-items: stretch;
-    width: auto;
-    min-height: 100%;
-    padding: 20px 13px 16px;
+    position: relative; display: flex; flex-direction: column; align-items: center; gap: 10px;
+    width: auto; min-height: 100%; padding: 14px 0 14px;
   }
+  .cockpit-brand { display: none; }
 
-  .cockpit-brand { display: grid; place-items: center; min-height: 86px; }
-  .workspace-nav { flex-direction: column; align-items: stretch; }
-  .view-btn { justify-content: flex-start; min-height: 44px; }
-  .connection {
-    align-self: flex-start;
-    margin-top: auto;
-    padding: 5px 10px;
-    border-radius: 999px;
-    background: #19121fe8;
+  .rail-steve {
+    position: relative; display: grid; place-items: center; width: 52px; height: 52px; padding: 0; cursor: pointer;
+    border: 1px solid #ff9fd8; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #6a3b7a, #2a1c33);
+    box-shadow: 0 0 18px #ff74c866, inset 0 1px 0 #ffffff2a; transition: transform .25s ease, box-shadow .25s ease;
+  }
+  .rail-steve img { width: 40px; height: auto; filter: drop-shadow(0 0 5px #ff74c8aa); }
+  .rail-steve:hover, .rail-steve:focus-visible { transform: scale(1.08) rotate(-6deg); box-shadow: 0 0 26px #ff74c8aa; }
+  body.dock-folded .rail-steve img { animation: dock-bob 3s ease-in-out infinite; }
+  body:not(.dock-folded) .rail-steve { background: radial-gradient(circle at 35% 30%, #8a4a96, #3a2148); }
+  .rail-steve .dock-unread { top: 0; right: 0; }
+
+  .workspace-nav { flex-direction: column; align-items: center; gap: 6px; padding: 10px 0 0; margin-top: 4px; border-top: 1px solid #ffafd826; }
+  .view-btn {
+    position: relative; justify-content: center; width: 48px; height: 48px; min-height: 0; padding: 0; gap: 0;
+    border-radius: 15px; transition: background .2s, box-shadow .2s, transform .15s;
+  }
+  .view-btn .nav-icon { flex: none; font-size: 1.35rem; }
+  .view-btn:hover { transform: translateY(-1px); }
+  .view-btn[aria-pressed="true"] {
+    border-color: #ff9fd8; background: linear-gradient(135deg, #7a3a86, #4a2c6e 60%, #2e5a6a);
+    box-shadow: 0 0 16px #ff74c866, inset 0 1px 0 #ffffff33;
+  }
+  .view-btn[aria-pressed="true"]::before { /* a little glowing tick on the rail's inner edge */
+    content: ""; position: absolute; left: -10px; top: 12px; bottom: 12px; width: 3px; border-radius: 3px;
+    background: linear-gradient(#ffd166, #ff74c8); box-shadow: 0 0 8px #ff74c8;
+  }
+  .view-label {
+    position: absolute; right: calc(100% + 12px); top: 50%; transform: translate(6px, -50%); opacity: 0; pointer-events: none;
+    white-space: nowrap; padding: 5px 11px; border: 1px solid #ff9fd8; border-radius: 999px; z-index: 50;
+    background: linear-gradient(120deg, #4a2758, #2b1a38); color: #ffe6f6; font: 700 .8rem/1.2 var(--heading-font);
+    box-shadow: 0 0 14px #ff74c855; transition: opacity .15s ease, transform .15s ease;
+  }
+  .view-btn:hover .view-label, .view-btn:focus-visible .view-label { opacity: 1; transform: translate(0, -50%); }
+  .view-btn .nav-badge-group { position: absolute; top: -3px; right: -4px; }
+
+  .connection { margin-top: auto; padding: 8px; border-radius: 50%; background: #19121fe8; }
+  .connection #conn-text {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
   }
 }
 
@@ -3487,13 +3497,14 @@ main#workspace[data-view="knowledge"] { width: calc(100% - 24px); max-width: min
 .steve-dock .table-chat, .steve-dock .table-talk { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; margin: 0; overflow: auto; }
 .steve-dock .table-chat-log, .steve-dock .table-talk-log { flex: 1 1 auto; min-height: 120px; max-height: none; overflow: auto; }
 
-/* Wide screens: nav | main | dock, the dock pinned to the window's height. */
+/* Wide screens: main | dock | nav rail, the dock pinned to the window's height. */
 @media (min-width: 1140px) {
-  body { grid-template-columns: 204px minmax(0, 1fr) var(--dock-w); }
-  body.nav-collapsed { grid-template-columns: 42px minmax(0, 1fr) var(--dock-w); }
-  body.dock-folded { grid-template-columns: 204px minmax(0, 1fr) var(--dock-folded); }
-  body.nav-collapsed.dock-folded { grid-template-columns: 42px minmax(0, 1fr) var(--dock-folded); }
+  body { grid-template-columns: minmax(0, 1fr) var(--dock-w) var(--rail-w); }
+  /* Folded, his panel goes away entirely: the rail's Steve face brings him back. */
+  body.dock-folded { grid-template-columns: minmax(0, 1fr) 0 var(--rail-w); }
+  body.dock-folded > .steve-dock { visibility: hidden; overflow: hidden; }
   .steve-dock { position: sticky; top: 0; height: 100dvh; }
+  .steve-dock .dock-fold { display: none; }
   main { width: calc(100% - 36px); max-width: 1500px; }
 }
 

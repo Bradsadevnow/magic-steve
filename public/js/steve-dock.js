@@ -1,7 +1,8 @@
 // The Steve dock (Brad, 2026-12-13: "i like chat on the side"): Steve's column beside every tab. His mood on top, then
 // three channels that each keep their own session: 💬 Chat (his main conversation), 🃏 Table talk (the live game:
 // coaching, his proposals, chat at the table) and 🔎 Talk it through (one decision, shown only while one is open).
-// It folds to a slim strip; a channel that speaks while you aren't looking gets a glowing dot.
+// It folds to a slim strip; a channel that speaks while you aren't looking gets a glowing dot. On wide screens the nav
+// rail's Steve face (#rail-steve, 2026-12-14) folds and opens him too, and carries the same dot.
 
 const INPUTS = { chat: 'chat-input', workshop: 'workshop-chat-input', table: 'table-chat-input', talk: 'table-talk-input' };
 
@@ -13,12 +14,14 @@ export class SteveDock {
     const get = (id) => document.getElementById(id);
     this.fold = get('dock-fold');
     this.unread = get('dock-unread');
+    this.folds = [this.fold, get('rail-steve')].filter(Boolean);
+    this.unreads = [this.unread, get('rail-unread')].filter(Boolean);
     this.buttons = [...(document.querySelectorAll?.('[data-channel]') || [])];
     this.panes = [...(document.querySelectorAll?.('[data-channel-pane]') || [])];
     this.channel = 'chat';
     this.before = 'chat';
     for (const button of this.buttons) button.addEventListener('click', () => this.setChannel(button.dataset.channel, { focus: true }));
-    this.fold?.addEventListener('click', () => this.setFolded(!this.folded));
+    for (const fold of this.folds) fold.addEventListener('click', () => this.setFolded(!this.folded));
     const saved = this.read('steve.dock.channel');
     if (saved && saved !== 'talk') this.setChannel(saved);
     this.setFolded(this.read('steve.dock.folded') === '1');
@@ -32,8 +35,10 @@ export class SteveDock {
 
   setFolded(folded) {
     this.body?.classList?.toggle('dock-folded', folded);
-    this.fold?.setAttribute('aria-expanded', String(!folded));
-    if (this.fold) this.fold.title = folded ? 'Open Steve' : 'Fold Steve away';
+    for (const fold of this.folds) {
+      fold.setAttribute('aria-expanded', String(!folded));
+      fold.title = folded ? 'Open Steve' : 'Fold Steve away';
+    }
     this.write('steve.dock.folded', folded ? '1' : '0');
     if (!folded) this.markRead(this.channel);
   }
@@ -58,7 +63,8 @@ export class SteveDock {
   markRead(name) {
     const dot = this.button(name)?.querySelector?.('.dock-dot');
     if (dot) dot.hidden = true;
-    if (this.unread) this.unread.hidden = !this.buttons.some((b) => b.querySelector?.('.dock-dot')?.hidden === false);
+    const hidden = !this.buttons.some((b) => b.querySelector?.('.dock-dot')?.hidden === false);
+    for (const unread of this.unreads) unread.hidden = hidden;
   }
 
   /** Something new in a channel: a dot on it when you're elsewhere or folded. */
@@ -66,7 +72,7 @@ export class SteveDock {
     if (name === this.channel && !this.folded) return;
     const dot = this.button(name)?.querySelector?.('.dock-dot');
     if (dot) dot.hidden = false;
-    if (this.unread) this.unread.hidden = false;
+    for (const unread of this.unreads) unread.hidden = false;
   }
 
   /** A game started or stopped running: Table talk comes forward for it, and Chat comes back after. */

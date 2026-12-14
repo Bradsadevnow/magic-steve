@@ -79,3 +79,23 @@ test('the dock remembers being folded and its channel across reloads', () => {
   assert.equal(p.body.classList.contains('dock-folded'), true);
   assert.equal(shown(p), 'table');
 });
+
+test('the nav rail Steve face folds and opens him, and carries the unread dot', () => {
+  const p = page();
+  p.ids['rail-steve'] = { ...p.ids['dock-fold'] };
+  const listeners = {};
+  const attrs = {};
+  Object.assign(p.ids['rail-steve'], { title: '', addEventListener: (type, fn) => { listeners[type] = fn; }, click() { listeners.click?.(); },
+    setAttribute: (k, v) => { attrs[k] = v; } });
+  p.ids['rail-unread'] = { hidden: true };
+  const dock = new SteveDock(p.document, { storage: p.storage, body: p.body });
+  p.ids['rail-steve'].click();
+  assert.equal(p.body.classList.contains('dock-folded'), true);
+  assert.equal(attrs['aria-expanded'], 'false');
+  assert.equal(p.ids['rail-steve'].title, 'Open Steve');
+  dock.notify('chat');
+  assert.equal(p.ids['rail-unread'].hidden, false);
+  p.ids['rail-steve'].click();
+  assert.equal(p.body.classList.contains('dock-folded'), false);
+  assert.equal(p.ids['rail-unread'].hidden, true);
+});

@@ -6,13 +6,13 @@ Magic Steve is the lean fork of Steve that plays Magic: The Gathering on a local
 
 The cockpit uses a left navigation rail on wide screens and a top navigation bar in smaller windows. The **Table** opens first (`?view=memory` and the like open another tab).
 
-**Steve's dock** sits on the right beside every tab: his holographic **Mood Prism** (click it for his **Game Mind**) and three channels, each keeping its own session.
+On wide screens the views live in a slim glowing **nav rail** on the far right edge (labels float out on hover), with **Steve's dock** just inside it. **Steve's dock** sits on the right beside every tab: his holographic **Mood Prism** (click it for his **Game Mind**) and three channels, each keeping its own session.
 
 - **💬 Chat**: his main conversation, saved for review as before, with a card for each search or rickroll and the token pressure bar above the composer.
 - **🃏 Table talk**: the live game's chat, his proposals and your coaching. It comes forward when a game starts and hands back to Chat when it ends.
 - **🔎 Talk it through**: one past decision, shown only while a talk-through is open.
 
-A channel that speaks while you're elsewhere gets a twinkling dot. The ◂ Steve handle folds the dock to a slim glowing strip (a floating bubble on narrow screens); it remembers being folded and its channel.
+A channel that speaks while you're elsewhere gets a twinkling dot. The Steve face at the top of the rail folds the dock away so the work area takes the width, and opens it again; it carries the unread dot. On narrow screens the views stay in a top bar, the ◂ Steve handle folds the dock and it becomes a floating bubble. The dock remembers being folded and its channel.
 
 | Tab | What you can do |
 | --- | --- |

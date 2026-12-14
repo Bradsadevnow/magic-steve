@@ -15,23 +15,26 @@
   <body>
     <header class="masthead">
       <div class="masthead-inner">
-        <button id="nav-collapse" class="btn sm quiet nav-collapse" type="button" aria-expanded="true" title="Collapse sidebar">◀</button>
+        <button id="rail-steve" class="rail-steve" type="button" aria-expanded="true" aria-controls="steve-dock-body" title="Fold Steve away">
+          <img src="/assets/steve-sticker.png" alt="Steve" width="44" height="22" />
+          <span id="rail-unread" class="dock-unread" hidden aria-label="New messages"></span>
+        </button>
         <div class="cockpit-brand">
           <img class="steve-logo" src="/assets/steve-sticker.png" alt="Steve" width="176" height="88" />
         </div>
         <nav class="workspace-nav" aria-label="Cockpit views">
-          <button type="button" class="view-btn active" data-view="table" aria-pressed="true" aria-controls="table-panel"><span class="nav-icon table-nav-icon" aria-hidden="true">🃏</span><span>Table</span></button>
-          <button type="button" class="view-btn" data-view="workshop" aria-pressed="false" aria-controls="workshop-panel"><span class="nav-icon table-nav-icon" aria-hidden="true">✦</span><span>Workshop</span></button>
+          <button type="button" class="view-btn active" data-view="table" aria-pressed="true" aria-controls="table-panel"><span class="nav-icon table-nav-icon" aria-hidden="true">🃏</span><span class="view-label">Table</span></button>
+          <button type="button" class="view-btn" data-view="workshop" aria-pressed="false" aria-controls="workshop-panel"><span class="nav-icon table-nav-icon" aria-hidden="true">✦</span><span class="view-label">Workshop</span></button>
           <button type="button" class="view-btn" data-view="memory-dreams" aria-pressed="false" aria-controls="memory-dreams-panel" aria-label="Memory">
-            <span class="nav-icon sticker-glyph" data-sticker="memory" aria-hidden="true"></span><span>Memory</span>
+            <span class="nav-icon sticker-glyph" data-sticker="memory" aria-hidden="true"></span><span class="view-label">Memory</span>
             <span class="nav-badge-group">
               <span id="nav-proposal-badge" class="nav-badge" aria-hidden="true" hidden>0</span>
               <span id="nav-identity-badge" class="nav-badge" aria-hidden="true" hidden>1</span>
             </span>
           </button>
-          <button type="button" class="view-btn" data-view="knowledge" aria-pressed="false" aria-controls="knowledge-panel"><span class="nav-icon table-nav-icon" aria-hidden="true">📚</span><span>Knowledge</span></button>
-          <button type="button" class="view-btn" data-view="nerdstats" aria-pressed="false" aria-controls="nerdstats-panel"><span class="nav-icon sticker-glyph" data-sticker="stats" aria-hidden="true"></span><span>Stats</span></button>
-          <button type="button" class="view-btn" data-view="settings" aria-pressed="false"><span class="nav-icon sticker-glyph" data-sticker="settings" aria-hidden="true"></span><span>Settings</span></button>
+          <button type="button" class="view-btn" data-view="knowledge" aria-pressed="false" aria-controls="knowledge-panel"><span class="nav-icon table-nav-icon" aria-hidden="true">📚</span><span class="view-label">Knowledge</span></button>
+          <button type="button" class="view-btn" data-view="nerdstats" aria-pressed="false" aria-controls="nerdstats-panel"><span class="nav-icon sticker-glyph" data-sticker="stats" aria-hidden="true"></span><span class="view-label">Stats</span></button>
+          <button type="button" class="view-btn" data-view="settings" aria-pressed="false"><span class="nav-icon sticker-glyph" data-sticker="settings" aria-hidden="true"></span><span class="view-label">Settings</span></button>
         </nav>
         <span class="connection" role="status"><span id="conn-dot" class="dot"></span><span id="conn-text">Connecting…</span></span>
       </div>
