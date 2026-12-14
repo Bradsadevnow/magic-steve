@@ -58,6 +58,14 @@ test('preserves valid JSON envelopes with inner code fences and rejects raw JSON
   assert.equal(salvaged.extractedBy, 'truncated_salvage');
   assert.equal(salvaged.parsed.response, 'Halfway through say');
 
+  // Unescaped quotes and raw line breaks inside the string: the reply runs to the real end, not the first quote.
+  const looseQuotes = '{"response": "Holding removal means the spell is not "spent" yet.\nThe "win this turn" line waits.", "pose": "thinking"}';
+  const loose = extractJsonProposal(looseQuotes);
+  assert.equal(loose.ok, true);
+  assert.equal(loose.extractedBy, 'truncated_salvage');
+  assert.equal(loose.parsed.response, 'Holding removal means the spell is not "spent" yet.\nThe "win this turn" line waits.');
+  assert.equal(loose.parsed.pose, 'thinking');
+
   const unusable = '{"pose":"happy","affect_shift":{"momentum":';
   const rejected = extractJsonProposal(unusable);
   assert.equal(rejected.ok, false);

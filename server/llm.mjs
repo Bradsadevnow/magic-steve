@@ -150,7 +150,15 @@ function extractJsonStringField(text, fieldName, allowUnclosed = false) {
       continue;
     }
     if (ch === '"') {
-      return unescapePartialJsonString(rawInner);
+      // Gemma sometimes leaves quotes inside the string unescaped (now "spent" and...). A quote ends the string
+      // only where a JSON field could end: before a comma and the next key, a closing brace, or the end of the
+      // text. Any other quote is part of what he said (2026-12-14: Brew replies were cut at the first quoted word).
+      if (/^\s*(?:,\s*"[A-Za-z_]\w*"\s*:|[}\]]|$)/u.test(text.slice(i + 1))) {
+        return unescapePartialJsonString(rawInner);
+      }
+      rawInner += '\\"';
+      i += 1;
+      continue;
     }
     rawInner += ch;
     i += 1;
