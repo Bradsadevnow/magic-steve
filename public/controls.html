@@ -20,8 +20,7 @@
           <img class="steve-logo" src="/assets/steve-sticker.png" alt="Steve" width="176" height="88" />
         </div>
         <nav class="workspace-nav" aria-label="Cockpit views">
-          <button type="button" class="view-btn active" data-view="chat" aria-pressed="true"><span class="nav-icon sticker-glyph" data-sticker="chat" aria-hidden="true"></span><span>Chat</span></button>
-          <button type="button" class="view-btn" data-view="table" aria-pressed="false" aria-controls="table-panel"><span class="nav-icon table-nav-icon" aria-hidden="true">🃏</span><span>Table</span></button>
+          <button type="button" class="view-btn active" data-view="table" aria-pressed="true" aria-controls="table-panel"><span class="nav-icon table-nav-icon" aria-hidden="true">🃏</span><span>Table</span></button>
           <button type="button" class="view-btn" data-view="memory-dreams" aria-pressed="false" aria-controls="memory-dreams-panel" aria-label="Memory">
             <span class="nav-icon sticker-glyph" data-sticker="memory" aria-hidden="true"></span><span>Memory</span>
             <span class="nav-badge-group">
@@ -37,155 +36,7 @@
       </div>
     </header>
 
-    <main id="workspace" data-view="chat">
-      <div id="conversation" class="conversation">
-        <div class="steve-column">
-        <aside id="steve-sidebar" class="steve-sidebar" aria-labelledby="steve-sidebar-title">
-          <button id="steve-sidebar-toggle" class="btn quiet steve-sidebar-toggle" type="button" aria-controls="steve-sidebar-body" aria-expanded="false">Steve</button>
-          <div id="steve-sidebar-body" class="steve-sidebar-body">
-            <h2 id="steve-sidebar-title">Steve <span id="steve-mood" class="pill">Connecting…</span></h2>
-            <div id="steve-affect" class="steve-affect" role="group" aria-label="Ambient mood" hidden>
-              <button id="mood-prism" class="mood-prism" type="button" aria-label="Open Steve's Game Mind" aria-haspopup="dialog"></button>
-              <div id="steve-posture" class="steve-stat" hidden>
-                <span class="affect-help"><button id="steve-posture-label" class="affect-help-button" type="button" data-affect-help="posture">⚔️ Posture</button></span>
-                <meter id="steve-posture-meter" aria-labelledby="steve-posture-label" min="0" max="1" value="0"></meter>
-                <span id="steve-posture-value" class="steve-stat-value" aria-hidden="true"></span>
-              </div>
-              <div id="steve-momentum" class="steve-stat" hidden>
-                <span class="affect-help"><button id="steve-momentum-label" class="affect-help-button" type="button" data-affect-help="momentum">🌊 Momentum</button></span>
-                <meter id="steve-momentum-meter" aria-labelledby="steve-momentum-label" min="0" max="1" value="0"></meter>
-                <span id="steve-momentum-value" class="steve-stat-value" aria-hidden="true"></span>
-              </div>
-              <div id="steve-confidence" class="steve-stat" hidden>
-                <span class="affect-help"><button id="steve-confidence-label" class="affect-help-button" type="button" data-affect-help="confidence">⭐ Confidence</button></span>
-                <meter id="steve-confidence-meter" aria-labelledby="steve-confidence-label" min="0" max="1" value="0"></meter>
-                <span id="steve-confidence-value" class="steve-stat-value" aria-hidden="true"></span>
-              </div>
-            </div>
-            <section id="steve-reaction" aria-labelledby="steve-reaction-title" hidden>
-              <div class="steve-reaction-heading">
-                <h3 id="steve-reaction-title" class="field-label">Last reaction</h3>
-                <button id="steve-reaction-turn" class="turn-inspect" type="button" aria-controls="turn-drawer"></button>
-              </div>
-              <div class="steve-reaction-body" role="status">
-                <span id="steve-reaction-appraisal" class="activity-pill"></span>
-              </div>
-            </section>
-            <button id="open-recent-turns" class="turn-link" type="button" aria-controls="turn-drawer">Recent turns <span aria-hidden="true">›</span></button>
-          </div>
-        </aside>
-        </div>
-
-        <section class="chat-panel" aria-labelledby="chat-title">
-          <div class="chat-top">
-            <div class="chat-heading">
-              <h2 id="chat-title">Chat</h2>
-              <span id="activity-label" class="activity-pill" hidden></span>
-            </div>
-            <div class="row">
-              <button id="save-exchange" data-sticker="save" class="btn quiet sm" type="button" title="Save this exchange for later review and clear the chat" disabled>Save for training</button>
-              <button id="bin-exchange" data-sticker="trash" class="btn quiet sm" type="button" title="Clear the chat without saving a training copy" disabled>Bin exchange</button>
-              <div id="thinking-options" class="thinking-switch">
-                <label for="thinking-effort" class="thinking-label">Thinking level</label>
-                <div class="thinking-level">
-                  <select id="thinking-effort" aria-describedby="thinking-level-note" disabled>
-                    <option value="none" data-note="Paste is good." data-effort="Off">1 · Steve Stifler</option>
-                    <option value="low" data-note="Intelligence overridden by impulse." data-effort="Low">2 · Steve-O</option>
-                    <option value="medium" data-note="Functional adult." data-effort="Medium">3 · Steve Harvey</option>
-                    <option value="high" data-note="Visionary." data-effort="High">4 · Steve Jobs</option>
-                    <option value="xhigh" data-note="Engineering wizard." data-effort="Extra high">5 · Steve Wozniak</option>
-                    <option value="max" data-note="Smartest in the cosmos." data-effort="Max">6 · Stephen Hawking</option>
-                  </select>
-                  <span id="thinking-level-note">Off · Paste is good.</span>
-                </div>
-              </div>
-            </div>
-          </div>
-          <div id="chat-scroll" class="chat-scroll">
-            <div id="chat-log" class="chat-log">
-              <div class="chat-empty">Say hey to Steve.</div>
-            </div>
-            <div id="chat-live" class="chat-live" hidden aria-busy="false">
-              <div id="live-user-bubble" class="chat-bubble user"><div id="live-user-label" class="chat-head">You</div><div id="live-user" class="chat-body"></div></div>
-              <div class="chat-bubble assistant"><div class="chat-head"><span id="live-label">Steve · replying…</span><span class="thinking-sparkles waiting-paws" aria-hidden="true"><i class="paw"><svg viewBox="0 0 20 20"><ellipse cx="10" cy="13.5" rx="5" ry="4.2"/><circle cx="4.2" cy="8" r="2.2"/><circle cx="8" cy="4.6" r="2.2"/><circle cx="12.4" cy="4.6" r="2.2"/><circle cx="16" cy="8" r="2.2"/></svg></i><i class="paw"><svg viewBox="0 0 20 20"><ellipse cx="10" cy="13.5" rx="5" ry="4.2"/><circle cx="4.2" cy="8" r="2.2"/><circle cx="8" cy="4.6" r="2.2"/><circle cx="12.4" cy="4.6" r="2.2"/><circle cx="16" cy="8" r="2.2"/></svg></i><i class="paw"><svg viewBox="0 0 20 20"><ellipse cx="10" cy="13.5" rx="5" ry="4.2"/><circle cx="4.2" cy="8" r="2.2"/><circle cx="8" cy="4.6" r="2.2"/><circle cx="12.4" cy="4.6" r="2.2"/><circle cx="16" cy="8" r="2.2"/></svg></i><i class="tail"><svg viewBox="0 0 34 22"><path d="M3 19 C 12 19, 14 6, 22 6 S 31 12, 30 4"/></svg></i></span></div><div id="live-dialogue" class="chat-body"></div></div>
-            </div>
-          </div>
-          <div class="composer">
-            <div id="token-pressure" class="token-pressure" hidden>
-              <div class="token-pressure-head">
-                <span id="pressure-label" class="token-pressure-label">Token pressure</span>
-                <span id="pressure-detail" class="subtext"></span>
-              </div>
-              <div class="token-pressure-row">
-              <div id="pressure-meter" class="token-pressure-track" role="meter" aria-labelledby="pressure-label"
-                aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
-                <div id="pressure-fill" class="token-pressure-fill"></div>
-              </div>
-              <button id="pressure-cat" class="pressure-cat" type="button" data-state="awake" data-sparkle-click="custom" title="Steve is wide awake" aria-label="Steve is wide awake">
-                <svg viewBox="0 0 40 34" aria-hidden="true">
-                  <path class="cat-head" d="M6 30 Q3 14 8 4 L15 11 Q20 9 25 11 L32 4 Q37 14 34 30 Q20 36 6 30 Z"/>
-                  <path class="cat-ear-in" d="M9 8 L13 12 L9.5 14 Z M31 8 L27 12 L30.5 14 Z"/>
-                  <g class="cat-eyes-open"><ellipse cx="14" cy="20" rx="2.6" ry="3.2"/><ellipse cx="26" cy="20" rx="2.6" ry="3.2"/></g>
-                  <g class="cat-eyes-drowsy"><path d="M11 20 h6 M23 20 h6"/><path d="M11.5 20 a2.5 2 0 0 0 5 0 M23.5 20 a2.5 2 0 0 0 5 0"/></g>
-                  <g class="cat-eyes-asleep"><path d="M11 19 q3 3 6 0 M23 19 q3 3 6 0"/></g>
-                  <path class="cat-mouth" d="M18 25 q2 2 4 0"/>
-                  <ellipse class="cat-yawn" cx="20" cy="26.5" rx="2.4" ry="3"/>
-                </svg>
-                <span class="cat-z" aria-hidden="true"><i>z</i><i>z</i><i>Z</i></span>
-              </button>
-              </div>
-            </div>
-            <details id="thinking-panel" class="thinking-panel" hidden>
-              <summary id="thinking-summary">Reasoning summary</summary>
-              <div id="thinking-text"></div>
-            </details>
-            <section id="bedtime-lock" class="bedtime-lock" aria-labelledby="bedtime-lock-title" hidden>
-              <div class="bedtime-lock-moon" aria-hidden="true">🌙</div>
-              <div class="bedtime-lock-text">
-                <h3 id="bedtime-lock-title">Steve’s eyes are getting heavy…</h3>
-                <p class="subtext"><span id="bedtime-ready"></span>. Tuck him in so he can sleep and dream on them.</p>
-                <p id="bedtime-lock-status" class="error-msg" role="alert"></p>
-              </div>
-              <button id="bedtime-tuck" data-sticker="moon" class="btn bedtime-tuck" type="button">💤 Tuck him in</button>
-            </section>
-            <div class="chat-input-row">
-              <input id="chat-input" type="text" aria-label="Message Steve" placeholder="Message Steve…" autocomplete="off" />
-              <button id="ptt-btn" class="btn quiet sm" type="button" aria-pressed="false" title="Push to Talk">Mic</button>
-              <button id="send-chat-btn" data-sparkle-click="custom" data-sticker="send" class="btn primary" type="button">Send</button>
-            </div>
-            <div id="chat-status" class="chat-status" role="status" aria-live="polite"></div>
-            <div class="row">
-              <div id="chat-error" class="error-msg" role="alert"></div>
-              <button id="retry-chat-btn" class="btn quiet sm" type="button" aria-describedby="chat-error" hidden>Retry reply</button>
-            </div>
-          </div>
-        </section>
-        <aside id="turn-drawer" class="turn-drawer" aria-labelledby="turn-drawer-title" hidden>
-          <header class="turn-drawer-head">
-            <div>
-              <h2 id="turn-drawer-title">Turn details</h2>
-              <span id="turn-drawer-number" class="subtext"></span>
-            </div>
-            <button id="turn-drawer-close" data-sticker="close" class="btn quiet sm" type="button" aria-label="Close turn details">Close</button>
-          </header>
-          <div class="turn-drawer-body" id="turn-drawer-scroll">
-            <div id="turn-drawer-detail" class="turn-drawer-content">
-              <p id="turn-drawer-status" class="subtext" role="status"></p>
-              <details id="turn-drawer-thinking" class="turn-drawer-thinking" hidden>
-                <summary id="turn-drawer-thinking-title">Reasoning summary</summary>
-                <p id="turn-drawer-thinking-text"></p>
-              </details>
-              <div id="turn-drawer-story" class="behavior-detail-body turn-drawer-story" aria-label="How this turn happened" hidden></div>
-            </div>
-            <div id="turn-drawer-history" class="turn-drawer-content" hidden></div>
-          </div>
-          <footer id="turn-drawer-footer" class="turn-drawer-footer">
-            <button id="turn-drawer-recent" class="turn-link" type="button">Recent turns <span aria-hidden="true">›</span></button>
-          </footer>
-        </aside>
-      </div>
-
-
+    <main id="workspace" data-view="table">
       <section id="memory-dreams-panel" class="settings memory-dreams-page" aria-labelledby="memory-dreams-title" hidden>
         <header class="memory-dreams-head">
           <h1 id="memory-dreams-title">Memory</h1>
@@ -384,7 +235,7 @@
       </section>
 
 
-      <section id="table-panel" class="settings table-page" aria-labelledby="table-title" hidden>
+      <section id="table-panel" class="settings table-page" aria-labelledby="table-title">
         <header class="table-head">
           <div class="table-title-wrap">
             <h2 id="table-title" class="table-title">The Table <span class="table-sparkle" aria-hidden="true">✦</span></h2>
@@ -431,30 +282,6 @@
                 <h3 id="table-recall-title">Live recall</h3>
                 <ul id="table-recall-list" class="table-recall-list"></ul>
               </section>
-              <section class="card table-chat" aria-labelledby="table-chat-title">
-                <h3 id="table-chat-title">Talk to Steve</h3>
-                <div id="table-decision" class="table-decision table-decision--inline" aria-labelledby="table-decision-title">
-                  <h4 id="table-decision-title">Decision</h4>
-                  <div id="table-decision-body"></div>
-                </div>
-                <div id="table-proposal" class="table-proposal table-proposal--inline" aria-labelledby="table-proposal-title" hidden>
-                  <h4 id="table-proposal-title">Steve wants to…</h4>
-                  <div id="table-proposal-body"></div>
-                  <div class="table-proposal-actions">
-                    <button id="table-approve" class="btn primary sm" type="button">✓ Let him</button>
-                    <button id="table-reconsider-btn" class="btn sm" type="button">↺ Reconsider</button>
-                    <button id="table-override" class="btn sm" type="button" disabled>🫵 Play my pick instead</button>
-                  </div>
-                  <details class="table-raw"><summary>What he saw and said</summary><pre id="table-proposal-prompt"></pre><pre id="table-proposal-raw"></pre></details>
-                  <p id="table-proposal-msg" class="table-msg" role="status"></p>
-                </div>
-                <ol id="table-chat-log" class="table-chat-log" aria-live="polite"></ol>
-                <form id="table-chat-form" class="table-chat-form">
-                  <input id="table-chat-input" type="text" maxlength="1200" placeholder="Ask him to explain his play, talk it through, or coach him…" aria-label="Message Steve">
-                  <button class="btn sm" type="submit" data-sticker="send">Send</button>
-                </form>
-                <p class="subtext">Talk to Steve here anytime; click ↺ Reconsider when you want him to pick a new move using what you discussed.</p>
-              </section>
             </div>
             <div class="table-mind-col">
               <section class="card table-history" aria-labelledby="table-history-title">
@@ -463,23 +290,6 @@
                   <span id="table-score-summary" class="subtext"></span>
                 </div>
                 <ol id="table-history-list" class="table-history-list" reversed></ol>
-              </section>
-              <section id="table-talk" class="card table-talk" aria-labelledby="table-talk-title" hidden>
-                <h3 id="table-talk-title">💬 Talking it through</h3>
-                <p id="table-talk-decision" class="table-talk-decision"></p>
-                <details class="table-proposal-details"><summary>What he saw</summary><pre id="table-talk-prompt" class="table-observation"></pre></details>
-                <ol id="table-talk-log" class="table-talk-log" aria-live="polite"></ol>
-                <form id="table-talk-form" class="table-chat-form">
-                  <label class="visually-hidden" for="table-talk-input">Your message</label>
-                  <input id="table-talk-input" type="text" maxlength="1200" autocomplete="off" placeholder="Why that move? What would you do now?" />
-                  <button type="submit">Send</button>
-                </form>
-                <div class="table-talk-actions">
-                  <button id="table-talk-close" type="button" class="table-talk-make">✨ Make lessons and close</button>
-                  <button id="table-talk-hide" type="button" class="secondary">Not now</button>
-                </div>
-                <p id="table-talk-msg" class="table-start-msg" role="status"></p>
-                <ul id="table-talk-result" class="table-lesson-list"></ul>
               </section>
             </div>
           </div>
@@ -794,6 +604,209 @@
         </div>
       </section>
     </main>
+
+    <aside id="steve-dock" class="steve-dock" aria-label="Steve">
+      <button id="dock-fold" class="dock-fold" type="button" aria-expanded="true" aria-controls="steve-dock-body" title="Fold Steve away">
+        <span class="dock-fold-face" aria-hidden="true"><img src="/assets/steve-sticker.png" alt="" width="40" height="20" /></span>
+        <span class="dock-fold-label">Steve</span>
+        <span id="dock-unread" class="dock-unread" hidden aria-label="New messages"></span>
+      </button>
+      <div id="steve-dock-body" class="steve-dock-body">
+          <aside id="steve-sidebar" class="steve-sidebar" aria-labelledby="steve-sidebar-title">
+            <button id="steve-sidebar-toggle" class="btn quiet steve-sidebar-toggle" type="button" aria-controls="steve-sidebar-body" aria-expanded="false">Steve</button>
+            <div id="steve-sidebar-body" class="steve-sidebar-body">
+              <h2 id="steve-sidebar-title">Steve <span id="steve-mood" class="pill">Connecting…</span></h2>
+              <div id="steve-affect" class="steve-affect" role="group" aria-label="Ambient mood" hidden>
+                <button id="mood-prism" class="mood-prism" type="button" aria-label="Open Steve's Game Mind" aria-haspopup="dialog"></button>
+                <div id="steve-posture" class="steve-stat" hidden>
+                  <span class="affect-help"><button id="steve-posture-label" class="affect-help-button" type="button" data-affect-help="posture">⚔️ Posture</button></span>
+                  <meter id="steve-posture-meter" aria-labelledby="steve-posture-label" min="0" max="1" value="0"></meter>
+                  <span id="steve-posture-value" class="steve-stat-value" aria-hidden="true"></span>
+                </div>
+                <div id="steve-momentum" class="steve-stat" hidden>
+                  <span class="affect-help"><button id="steve-momentum-label" class="affect-help-button" type="button" data-affect-help="momentum">🌊 Momentum</button></span>
+                  <meter id="steve-momentum-meter" aria-labelledby="steve-momentum-label" min="0" max="1" value="0"></meter>
+                  <span id="steve-momentum-value" class="steve-stat-value" aria-hidden="true"></span>
+                </div>
+                <div id="steve-confidence" class="steve-stat" hidden>
+                  <span class="affect-help"><button id="steve-confidence-label" class="affect-help-button" type="button" data-affect-help="confidence">⭐ Confidence</button></span>
+                  <meter id="steve-confidence-meter" aria-labelledby="steve-confidence-label" min="0" max="1" value="0"></meter>
+                  <span id="steve-confidence-value" class="steve-stat-value" aria-hidden="true"></span>
+                </div>
+              </div>
+              <section id="steve-reaction" aria-labelledby="steve-reaction-title" hidden>
+                <div class="steve-reaction-heading">
+                  <h3 id="steve-reaction-title" class="field-label">Last reaction</h3>
+                  <button id="steve-reaction-turn" class="turn-inspect" type="button" aria-controls="turn-drawer"></button>
+                </div>
+                <div class="steve-reaction-body" role="status">
+                  <span id="steve-reaction-appraisal" class="activity-pill"></span>
+                </div>
+              </section>
+              <button id="open-recent-turns" class="turn-link" type="button" aria-controls="turn-drawer">Recent turns <span aria-hidden="true">›</span></button>
+            </div>
+          </aside>
+        <nav class="dock-channels" aria-label="Talk to Steve">
+          <button type="button" class="dock-channel active" data-channel="chat" aria-pressed="true">💬 Chat<span class="dock-dot" hidden></span></button>
+          <button type="button" class="dock-channel" data-channel="table" aria-pressed="false">🃏 Table talk<span class="dock-dot" hidden></span></button>
+          <button type="button" class="dock-channel" data-channel="talk" aria-pressed="false" hidden>🔎 Talk it through<span class="dock-dot" hidden></span></button>
+        </nav>
+        <div id="conversation" class="dock-pane dock-pane--chat" data-channel-pane="chat">
+          <section class="chat-panel" aria-labelledby="chat-title">
+            <div class="chat-top">
+              <div class="chat-heading">
+                <h2 id="chat-title">Chat</h2>
+                <span id="activity-label" class="activity-pill" hidden></span>
+              </div>
+              <div class="row">
+                <button id="save-exchange" data-sticker="save" class="btn quiet sm" type="button" title="Save this exchange for later review and clear the chat" disabled>Save for training</button>
+                <button id="bin-exchange" data-sticker="trash" class="btn quiet sm" type="button" title="Clear the chat without saving a training copy" disabled>Bin exchange</button>
+                <div id="thinking-options" class="thinking-switch">
+                  <label for="thinking-effort" class="thinking-label">Thinking level</label>
+                  <div class="thinking-level">
+                    <select id="thinking-effort" aria-describedby="thinking-level-note" disabled>
+                      <option value="none" data-note="Paste is good." data-effort="Off">1 · Steve Stifler</option>
+                      <option value="low" data-note="Intelligence overridden by impulse." data-effort="Low">2 · Steve-O</option>
+                      <option value="medium" data-note="Functional adult." data-effort="Medium">3 · Steve Harvey</option>
+                      <option value="high" data-note="Visionary." data-effort="High">4 · Steve Jobs</option>
+                      <option value="xhigh" data-note="Engineering wizard." data-effort="Extra high">5 · Steve Wozniak</option>
+                      <option value="max" data-note="Smartest in the cosmos." data-effort="Max">6 · Stephen Hawking</option>
+                    </select>
+                    <span id="thinking-level-note">Off · Paste is good.</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div id="chat-scroll" class="chat-scroll">
+              <div id="chat-log" class="chat-log">
+                <div class="chat-empty">Say hey to Steve.</div>
+              </div>
+              <div id="chat-live" class="chat-live" hidden aria-busy="false">
+                <div id="live-user-bubble" class="chat-bubble user"><div id="live-user-label" class="chat-head">You</div><div id="live-user" class="chat-body"></div></div>
+                <div class="chat-bubble assistant"><div class="chat-head"><span id="live-label">Steve · replying…</span><span class="thinking-sparkles waiting-paws" aria-hidden="true"><i class="paw"><svg viewBox="0 0 20 20"><ellipse cx="10" cy="13.5" rx="5" ry="4.2"/><circle cx="4.2" cy="8" r="2.2"/><circle cx="8" cy="4.6" r="2.2"/><circle cx="12.4" cy="4.6" r="2.2"/><circle cx="16" cy="8" r="2.2"/></svg></i><i class="paw"><svg viewBox="0 0 20 20"><ellipse cx="10" cy="13.5" rx="5" ry="4.2"/><circle cx="4.2" cy="8" r="2.2"/><circle cx="8" cy="4.6" r="2.2"/><circle cx="12.4" cy="4.6" r="2.2"/><circle cx="16" cy="8" r="2.2"/></svg></i><i class="paw"><svg viewBox="0 0 20 20"><ellipse cx="10" cy="13.5" rx="5" ry="4.2"/><circle cx="4.2" cy="8" r="2.2"/><circle cx="8" cy="4.6" r="2.2"/><circle cx="12.4" cy="4.6" r="2.2"/><circle cx="16" cy="8" r="2.2"/></svg></i><i class="tail"><svg viewBox="0 0 34 22"><path d="M3 19 C 12 19, 14 6, 22 6 S 31 12, 30 4"/></svg></i></span></div><div id="live-dialogue" class="chat-body"></div></div>
+              </div>
+            </div>
+            <div class="composer">
+              <div id="token-pressure" class="token-pressure" hidden>
+                <div class="token-pressure-head">
+                  <span id="pressure-label" class="token-pressure-label">Token pressure</span>
+                  <span id="pressure-detail" class="subtext"></span>
+                </div>
+                <div class="token-pressure-row">
+                <div id="pressure-meter" class="token-pressure-track" role="meter" aria-labelledby="pressure-label"
+                  aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+                  <div id="pressure-fill" class="token-pressure-fill"></div>
+                </div>
+                <button id="pressure-cat" class="pressure-cat" type="button" data-state="awake" data-sparkle-click="custom" title="Steve is wide awake" aria-label="Steve is wide awake">
+                  <svg viewBox="0 0 40 34" aria-hidden="true">
+                    <path class="cat-head" d="M6 30 Q3 14 8 4 L15 11 Q20 9 25 11 L32 4 Q37 14 34 30 Q20 36 6 30 Z"/>
+                    <path class="cat-ear-in" d="M9 8 L13 12 L9.5 14 Z M31 8 L27 12 L30.5 14 Z"/>
+                    <g class="cat-eyes-open"><ellipse cx="14" cy="20" rx="2.6" ry="3.2"/><ellipse cx="26" cy="20" rx="2.6" ry="3.2"/></g>
+                    <g class="cat-eyes-drowsy"><path d="M11 20 h6 M23 20 h6"/><path d="M11.5 20 a2.5 2 0 0 0 5 0 M23.5 20 a2.5 2 0 0 0 5 0"/></g>
+                    <g class="cat-eyes-asleep"><path d="M11 19 q3 3 6 0 M23 19 q3 3 6 0"/></g>
+                    <path class="cat-mouth" d="M18 25 q2 2 4 0"/>
+                    <ellipse class="cat-yawn" cx="20" cy="26.5" rx="2.4" ry="3"/>
+                  </svg>
+                  <span class="cat-z" aria-hidden="true"><i>z</i><i>z</i><i>Z</i></span>
+                </button>
+                </div>
+              </div>
+              <details id="thinking-panel" class="thinking-panel" hidden>
+                <summary id="thinking-summary">Reasoning summary</summary>
+                <div id="thinking-text"></div>
+              </details>
+              <section id="bedtime-lock" class="bedtime-lock" aria-labelledby="bedtime-lock-title" hidden>
+                <div class="bedtime-lock-moon" aria-hidden="true">🌙</div>
+                <div class="bedtime-lock-text">
+                  <h3 id="bedtime-lock-title">Steve’s eyes are getting heavy…</h3>
+                  <p class="subtext"><span id="bedtime-ready"></span>. Tuck him in so he can sleep and dream on them.</p>
+                  <p id="bedtime-lock-status" class="error-msg" role="alert"></p>
+                </div>
+                <button id="bedtime-tuck" data-sticker="moon" class="btn bedtime-tuck" type="button">💤 Tuck him in</button>
+              </section>
+              <div class="chat-input-row">
+                <input id="chat-input" type="text" aria-label="Message Steve" placeholder="Message Steve…" autocomplete="off" />
+                <button id="ptt-btn" class="btn quiet sm" type="button" aria-pressed="false" title="Push to Talk">Mic</button>
+                <button id="send-chat-btn" data-sparkle-click="custom" data-sticker="send" class="btn primary" type="button">Send</button>
+              </div>
+              <div id="chat-status" class="chat-status" role="status" aria-live="polite"></div>
+              <div class="row">
+                <div id="chat-error" class="error-msg" role="alert"></div>
+                <button id="retry-chat-btn" class="btn quiet sm" type="button" aria-describedby="chat-error" hidden>Retry reply</button>
+              </div>
+            </div>
+          </section>
+          <aside id="turn-drawer" class="turn-drawer" aria-labelledby="turn-drawer-title" hidden>
+            <header class="turn-drawer-head">
+              <div>
+                <h2 id="turn-drawer-title">Turn details</h2>
+                <span id="turn-drawer-number" class="subtext"></span>
+              </div>
+              <button id="turn-drawer-close" data-sticker="close" class="btn quiet sm" type="button" aria-label="Close turn details">Close</button>
+            </header>
+            <div class="turn-drawer-body" id="turn-drawer-scroll">
+              <div id="turn-drawer-detail" class="turn-drawer-content">
+                <p id="turn-drawer-status" class="subtext" role="status"></p>
+                <details id="turn-drawer-thinking" class="turn-drawer-thinking" hidden>
+                  <summary id="turn-drawer-thinking-title">Reasoning summary</summary>
+                  <p id="turn-drawer-thinking-text"></p>
+                </details>
+                <div id="turn-drawer-story" class="behavior-detail-body turn-drawer-story" aria-label="How this turn happened" hidden></div>
+              </div>
+              <div id="turn-drawer-history" class="turn-drawer-content" hidden></div>
+            </div>
+            <footer id="turn-drawer-footer" class="turn-drawer-footer">
+              <button id="turn-drawer-recent" class="turn-link" type="button">Recent turns <span aria-hidden="true">›</span></button>
+            </footer>
+          </aside>
+        </div>
+        <div class="dock-pane dock-pane--table" data-channel-pane="table" hidden>
+          <section class="card table-chat" aria-labelledby="table-chat-title">
+            <h3 id="table-chat-title">Talk to Steve</h3>
+            <div id="table-decision" class="table-decision table-decision--inline" aria-labelledby="table-decision-title">
+              <h4 id="table-decision-title">Decision</h4>
+              <div id="table-decision-body"></div>
+            </div>
+            <div id="table-proposal" class="table-proposal table-proposal--inline" aria-labelledby="table-proposal-title" hidden>
+              <h4 id="table-proposal-title">Steve wants to…</h4>
+              <div id="table-proposal-body"></div>
+              <div class="table-proposal-actions">
+                <button id="table-approve" class="btn primary sm" type="button">✓ Let him</button>
+                <button id="table-reconsider-btn" class="btn sm" type="button">↺ Reconsider</button>
+                <button id="table-override" class="btn sm" type="button" disabled>🫵 Play my pick instead</button>
+              </div>
+              <details class="table-raw"><summary>What he saw and said</summary><pre id="table-proposal-prompt"></pre><pre id="table-proposal-raw"></pre></details>
+              <p id="table-proposal-msg" class="table-msg" role="status"></p>
+            </div>
+            <ol id="table-chat-log" class="table-chat-log" aria-live="polite"></ol>
+            <form id="table-chat-form" class="table-chat-form">
+              <input id="table-chat-input" type="text" maxlength="1200" placeholder="Ask him to explain his play, talk it through, or coach him…" aria-label="Message Steve">
+              <button class="btn sm" type="submit" data-sticker="send">Send</button>
+            </form>
+            <p class="subtext">Talk to Steve here anytime; click ↺ Reconsider when you want him to pick a new move using what you discussed.</p>
+          </section>
+        </div>
+        <div class="dock-pane dock-pane--talk" data-channel-pane="talk" hidden>
+          <section id="table-talk" class="card table-talk" aria-labelledby="table-talk-title" hidden>
+            <h3 id="table-talk-title">💬 Talking it through</h3>
+            <p id="table-talk-decision" class="table-talk-decision"></p>
+            <details class="table-proposal-details"><summary>What he saw</summary><pre id="table-talk-prompt" class="table-observation"></pre></details>
+            <ol id="table-talk-log" class="table-talk-log" aria-live="polite"></ol>
+            <form id="table-talk-form" class="table-chat-form">
+              <label class="visually-hidden" for="table-talk-input">Your message</label>
+              <input id="table-talk-input" type="text" maxlength="1200" autocomplete="off" placeholder="Why that move? What would you do now?" />
+              <button type="submit">Send</button>
+            </form>
+            <div class="table-talk-actions">
+              <button id="table-talk-close" type="button" class="table-talk-make">✨ Make lessons and close</button>
+              <button id="table-talk-hide" type="button" class="secondary">Not now</button>
+            </div>
+            <p id="table-talk-msg" class="table-start-msg" role="status"></p>
+            <ul id="table-talk-result" class="table-lesson-list"></ul>
+          </section>
+        </div>
+      </div>
+    </aside>
 
     <dialog id="mood-universe" class="mood-universe" aria-labelledby="mood-universe-title">
       <span class="universe-sticker universe-sticker-a" aria-hidden="true"></span>

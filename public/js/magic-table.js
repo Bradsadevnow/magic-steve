@@ -63,8 +63,13 @@ const QUICK_TAGS = [
 ];
 
 export class MagicTable {
-  constructor(document) {
+  /** hooks (2026-12-13, the Steve dock): onLive(running) when a game starts or stops running, onTalk(open) when a
+   * talk-through opens or is put away, onTableLine() when the table chat gains a line. */
+  constructor(document, { onLive = null, onTalk = null, onTableLine = null } = {}) {
     doc = document;
+    this.hooks = { onLive, onTalk, onTableLine };
+    this.wasLive = false;
+    this.chatLines = 0;
     const get = id => document.getElementById(id);
     this.root = get('table-panel');
     if (!this.root) return;
@@ -186,7 +191,7 @@ export class MagicTable {
       form: get('table-talk-form'), input: get('table-talk-input'), msg: get('table-talk-msg'), result: get('table-talk-result'), at: null };
     this.talk.form?.addEventListener('submit', event => { event.preventDefault(); void this.sendTalk(); });
     get('table-talk-close')?.addEventListener('click', event => { burstFrom(event.currentTarget); void this.closeTalk(); });
-    get('table-talk-hide')?.addEventListener('click', () => { this.talk.panel.hidden = true; });
+    get('table-talk-hide')?.addEventListener('click', () => { this.talk.panel.hidden = true; this.hooks.onTalk?.(false); });
     void this.refresh();
   }
 
@@ -866,6 +871,8 @@ export class MagicTable {
     this.table = table;
     const g = table.game;
     const live = table.active;
+    const running = Boolean(live && g?.status === 'running');
+    if (running !== this.wasLive) { this.wasLive = running; this.hooks.onLive?.(running); }
     this.startForm.hidden = live;
     this.gameEl.hidden = !g;
     const c = table.controls || {};
@@ -1071,6 +1078,7 @@ export class MagicTable {
   async openTalk(game, n) {
     this.talk.at = { game, n };
     this.talk.panel.hidden = false;
+    this.hooks.onTalk?.(true);
     this.talk.msg.textContent = '';
     this.talk.result.replaceChildren();
     const data = await this.api(this.talkUrl());
@@ -1375,5 +1383,7 @@ export class MagicTable {
       this.chatLog.append(item);
     }
     this.chatLog.scrollTop = this.chatLog.scrollHeight;
+    if (chat.length > this.chatLines) this.hooks.onTableLine?.();
+    this.chatLines = chat.length;
   }
 }

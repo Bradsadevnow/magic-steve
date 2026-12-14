@@ -11,6 +11,7 @@ import { IdentityPanel } from './identity-panel.js';
 import { ToolsPanel } from './tools-panel.js';
 import { RickrollPlayer, toolCard } from './tool-cards.js';
 import { MagicTable } from './magic-table.js';
+import { SteveDock } from './steve-dock.js';
 import { KnowledgeControls } from './knowledge-controls.js';
 import { feelingLabel } from './feelings.js';
 import { applyMoodTint, chatMascot, newIds, PRESSURE_CAT_TITLES, pressureCatState } from './cockpit-charm.js';
@@ -171,7 +172,13 @@ const conversation = document.getElementById('conversation');
 const memoryPanel = document.getElementById('memory-panel');
 const nerdstatsPanel = document.getElementById('nerdstats-panel');
 const tablePanel = document.getElementById('table-panel');
-const magicTable = new MagicTable(document);
+// Steve's column beside every tab: Chat, Table talk and Talk it through (steve-dock.js).
+const steveDock = new SteveDock(document);
+const magicTable = new MagicTable(document, {
+  onLive: running => steveDock.live(running),
+  onTalk: open => steveDock.talk(open),
+  onTableLine: () => steveDock.notify('table'),
+});
 const knowledgePanel = document.getElementById('knowledge-panel');
 const knowledgeControls = new KnowledgeControls(document);
 const memoryDreamsPanel = document.getElementById('memory-dreams-panel');
@@ -301,20 +308,20 @@ function showView(requestedView) {
     view = 'memory-dreams';
   } else if (view === 'behavior') {
     view = 'nerdstats';
-  } else if (view === 'tools') {
-    view = 'chat';
+  } else if (view === 'tools' || view === 'chat') {
+    // Chat lives in Steve's dock now, beside every tab.
+    steveDock.setChannel('chat', { focus: true });
+    return;
   }
-  const atBottom = conversation.hidden || isChatAtBottom();
-  if (view !== 'chat') turnDrawer.close({ focus: false });
+  const atBottom = isChatAtBottom();
   workspace.dataset.view = view;
-  conversation.hidden = view !== 'chat';
   memoryDreamsPanel.hidden = view !== 'memory-dreams';
   nerdstatsPanel.hidden = view !== 'nerdstats';
   if (tablePanel) tablePanel.hidden = view !== 'table';
   if (knowledgePanel) knowledgePanel.hidden = view !== 'knowledge';
   if (view === 'knowledge') void knowledgeControls.refresh?.();
   behavior.setVisible(view === 'nerdstats');
-  tools.setVisible(view === 'chat' || view === 'nerdstats');
+  tools.setVisible(true);
   settingsPanel.hidden = view !== 'settings';
   applyMemorySubview();
   for (const button of viewButtons) {
@@ -327,7 +334,7 @@ function showView(requestedView) {
     button.classList.toggle('active', active);
     button.setAttribute('aria-pressed', String(active));
   }
-  if (atBottom && !conversation.hidden) scrollToLatest();
+  if (atBottom) scrollToLatest();
   if (previousView !== view || (view === 'memory-dreams' && previousMemorySubview !== memorySubview)) sparklePage(workspace);
 }
 
@@ -349,7 +356,7 @@ for (const button of viewButtons) {
   button.addEventListener('click', () => showView(button.dataset.view));
 }
 for (const button of document.querySelectorAll('[data-open-chat]')) {
-  button.addEventListener('click', () => showView('chat'));
+  button.addEventListener('click', () => steveDock.setChannel('chat', { focus: true }));
 }
 
 function renderState(state) {
@@ -382,8 +389,13 @@ function renderChatTitle(name) {
   heading.append(chip);
 }
 
+let lastAssistantId = null;
 function renderChat(turns = []) {
   renderChatTitle(currentBrain?.conversationTitle);
+  // A new reply from Steve lights the Chat dot when you're on another channel or folded.
+  const newest = turns.findLast(turn => turn.role === 'assistant')?.id ?? null;
+  if (newest !== null && lastAssistantId !== null && newest !== lastAssistantId) steveDock.notify('chat');
+  lastAssistantId = newest ?? lastAssistantId;
   const atBottom = isChatAtBottom();
   const focusedTurnId = document.activeElement?.dataset.turnId;
   const hasTurns = turns.some(turn => !(turn.role === 'system'
@@ -1211,9 +1223,8 @@ navCollapse?.addEventListener('click', () => {
   navCollapse.title = collapsed ? 'Expand sidebar' : 'Collapse sidebar';
 });
 
+// The Table is home; ?view= opens another tab.
 const startParams = new URLSearchParams(window.location.search);
-if (startParams.get('view') === 'table' || startParams.has('table')) {
-  showView('table');
-}
+showView(startParams.get('view') || 'table');
 
 connectWebSocket();

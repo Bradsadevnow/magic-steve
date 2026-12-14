@@ -3399,3 +3399,115 @@ main#workspace[data-view="knowledge"] { width: calc(100% - 24px); max-width: min
 @media (prefers-reduced-motion: reduce) {
   .deck-tile.is-selected::before, .vs-art, .vs-mark span, .setup-deal { animation: none; }
 }
+
+/* ---------- The Steve dock (2026-12-13): Steve's column beside every tab ---------- */
+:root { --dock-w: clamp(330px, 27vw, 430px); --dock-folded: 58px; }
+.steve-dock {
+  position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0;
+  background: linear-gradient(180deg, rgb(48 28 60 / .9), rgb(24 16 32 / .94) 42%, rgb(20 13 28 / .96));
+  border-inline-start: 1px solid #6b4a7a;
+  box-shadow: -18px 0 50px #0a0512a8, inset 1px 0 0 #ffafd833;
+  isolation: isolate;
+}
+.steve-dock::before { /* a slow aurora down his edge */
+  content: ""; position: absolute; inset: 0 auto 0 -1px; width: 2px; z-index: 1; pointer-events: none;
+  background: linear-gradient(180deg, transparent, #ff74c8, #4ee6c9, #ffd166, #ff74c8, transparent);
+  background-size: 100% 300%; animation: dock-aurora 9s linear infinite; opacity: .8;
+}
+.steve-dock::after { /* drifting glitter behind everything */
+  content: ""; position: absolute; inset: 0; z-index: -1; pointer-events: none; opacity: .5;
+  background-image: radial-gradient(1.4px 1.4px at 12% 18%, #fff 50%, transparent), radial-gradient(1px 1px at 72% 9%, #ffd6f0 50%, transparent),
+    radial-gradient(1.6px 1.6px at 38% 64%, #c9fff4 50%, transparent), radial-gradient(1px 1px at 86% 47%, #fff 50%, transparent),
+    radial-gradient(1.2px 1.2px at 22% 88%, #ffe9a8 50%, transparent), radial-gradient(1px 1px at 58% 33%, #fff 50%, transparent);
+  animation: dock-glitter 14s ease-in-out infinite alternate;
+}
+@keyframes dock-aurora { to { background-position: 0 300%; } }
+@keyframes dock-glitter { from { transform: translateY(0); opacity: .35; } to { transform: translateY(-14px); opacity: .6; } }
+
+.steve-dock-body { display: flex; flex-direction: column; gap: 10px; flex: 1 1 auto; min-height: 0; padding: 10px 12px 12px; }
+
+/* The fold handle: a little Steve tab on the dock's edge. */
+.dock-fold {
+  position: absolute; top: 14px; left: -15px; z-index: 5; display: grid; place-items: center; width: 30px; height: 30px; padding: 0;
+  border: 1px solid #8d5f9c; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #5a3569, #2a1c33); color: var(--accent);
+  box-shadow: 0 0 14px #ff74c855; cursor: pointer; transition: transform .25s ease, box-shadow .25s ease;
+}
+.dock-fold:hover, .dock-fold:focus-visible { transform: scale(1.12) rotate(-8deg); box-shadow: 0 0 22px #ff74c8aa; }
+.dock-fold-face img { width: 26px; height: auto; display: block; filter: drop-shadow(0 0 4px #ff74c8aa); }
+.dock-fold-label { display: none; }
+.dock-unread {
+  position: absolute; top: -2px; right: -2px; width: 10px; height: 10px; border-radius: 50%;
+  background: #ff5fb8; box-shadow: 0 0 0 2px #2a1c33, 0 0 12px #ff5fb8; animation: dock-ping 1.6s ease-out infinite;
+}
+@keyframes dock-ping { 0% { box-shadow: 0 0 0 2px #2a1c33, 0 0 0 0 #ff5fb8aa; } 80%, 100% { box-shadow: 0 0 0 2px #2a1c33, 0 0 0 10px #ff5fb800; } }
+
+/* His mood, compact: pill and prism side by side, the three bars under it. */
+.steve-dock .steve-sidebar { border-radius: 16px; background: linear-gradient(140deg, rgb(74 42 88 / .7), rgb(34 23 44 / .7)); box-shadow: inset 0 1px 0 #ffffff14; }
+.steve-dock .steve-sidebar-body { gap: 8px; padding: 10px 12px; }
+.steve-dock .steve-sidebar h2 { font-size: 1rem; }
+.steve-dock .steve-affect { grid-template-columns: 92px minmax(0, 1fr); align-items: center; column-gap: 10px; row-gap: 4px; padding: 8px; }
+.steve-dock .mood-prism { grid-column: 1; grid-row: 1 / span 3; max-width: 92px; margin: 0; }
+.steve-dock .steve-stat { grid-column: 2; grid-template-columns: 5.6rem minmax(30px, 1fr) 2.4rem; font-size: .72rem; }
+.steve-dock #steve-reaction { display: none; }
+.steve-dock .turn-link { font-size: .76rem; }
+
+/* Channels: glowing pills, a sparkle dot when one speaks while you're elsewhere. */
+.dock-channels { display: flex; gap: 6px; flex-wrap: wrap; }
+.dock-channel {
+  position: relative; display: inline-flex; align-items: center; gap: 4px; padding: 6px 12px; border: 1px solid var(--border); border-radius: 999px;
+  background: rgb(25 17 33 / .7); color: var(--muted); font: 650 .8rem/1.2 var(--heading-font); cursor: pointer;
+  transition: color .2s, background .2s, border-color .2s, box-shadow .2s, transform .15s;
+}
+.dock-channel:hover { color: var(--text); border-color: #a06fb0; transform: translateY(-1px); }
+.dock-channel.active {
+  color: #fff; border-color: #ff9fd8; background: linear-gradient(120deg, #7a3a86, #4a2c6e 60%, #2e5a6a);
+  box-shadow: 0 0 16px #ff74c866, inset 0 1px 0 #ffffff33;
+}
+.dock-dot { width: 7px; height: 7px; margin-left: 3px; border-radius: 50%; background: #ffd166; box-shadow: 0 0 8px #ffd166; animation: dock-twinkle 1.2s ease-in-out infinite; }
+@keyframes dock-twinkle { 50% { transform: scale(1.5); opacity: .6; } }
+
+/* Panes fill the rest of the column. */
+.dock-pane { position: relative; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.dock-pane[hidden] { display: none; }
+.steve-dock .chat-panel { height: 100%; min-height: 0; border-radius: 18px; box-shadow: 0 12px 40px #09050f73; }
+.steve-dock .chat-top { padding: 8px 10px; gap: 6px; }
+.steve-dock .chat-top .row { gap: 6px; }
+.steve-dock .thinking-switch { flex-wrap: wrap; }
+.steve-dock .turn-drawer { position: absolute; inset: 0; z-index: 6; height: auto; }
+.steve-dock .table-chat, .steve-dock .table-talk { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; margin: 0; overflow: auto; }
+.steve-dock .table-chat-log, .steve-dock .table-talk-log { flex: 1 1 auto; min-height: 120px; max-height: none; overflow: auto; }
+
+/* Wide screens: nav | main | dock, the dock pinned to the window's height. */
+@media (min-width: 1140px) {
+  body { grid-template-columns: 204px minmax(0, 1fr) var(--dock-w); }
+  body.nav-collapsed { grid-template-columns: 42px minmax(0, 1fr) var(--dock-w); }
+  body.dock-folded { grid-template-columns: 204px minmax(0, 1fr) var(--dock-folded); }
+  body.nav-collapsed.dock-folded { grid-template-columns: 42px minmax(0, 1fr) var(--dock-folded); }
+  .steve-dock { position: sticky; top: 0; height: 100dvh; }
+  main { width: calc(100% - 36px); max-width: 1500px; }
+}
+
+/* Folded: a slim glowing strip with Steve on it. */
+body.dock-folded .steve-dock-body { display: none; }
+body.dock-folded .dock-fold {
+  position: static; width: 100%; height: 100%; border: 0; border-radius: 0; background: transparent; box-shadow: none;
+  display: flex; flex-direction: column; justify-content: flex-start; gap: 14px; padding-top: 18px;
+}
+body.dock-folded .dock-fold:hover { transform: none; background: linear-gradient(180deg, #ff74c81f, transparent 60%); }
+body.dock-folded .dock-fold-face img { width: 36px; animation: dock-bob 3s ease-in-out infinite; }
+body.dock-folded .dock-fold-label { display: block; writing-mode: vertical-rl; color: var(--accent); font: 700 .9rem/1 var(--heading-font); letter-spacing: .2em; text-shadow: 0 0 10px #ff74c8aa; }
+body.dock-folded .dock-unread { top: 12px; right: 12px; }
+@keyframes dock-bob { 50% { transform: translateY(-4px) rotate(-4deg); } }
+
+/* Narrow screens: the dock slides over from the right; folded, it's a floating Steve bubble. */
+@media (max-width: 1139px) {
+  .steve-dock { position: fixed; z-index: 40; top: 0; right: 0; bottom: 0; width: min(430px, 94vw); }
+  body.dock-folded .steve-dock { top: auto; bottom: 16px; right: 16px; width: 62px; height: 62px; border: 1px solid #ff9fd8; border-radius: 50%; box-shadow: 0 0 24px #ff74c888; }
+  body.dock-folded .steve-dock::before, body.dock-folded .steve-dock::after { display: none; }
+  body.dock-folded .dock-fold { padding: 0; justify-content: center; border-radius: 50%; }
+  body.dock-folded .dock-fold-label { display: none; }
+  body.dock-folded .dock-unread { top: 4px; right: 4px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .steve-dock::before, .steve-dock::after, .dock-unread, .dock-dot, body.dock-folded .dock-fold-face img { animation: none; }
+}

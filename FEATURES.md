@@ -4,11 +4,18 @@ Magic Steve is the lean fork of Steve that plays Magic: The Gathering on a local
 
 ## Cockpit at a glance
 
-The cockpit uses a left navigation rail on wide screens and a top navigation bar in smaller windows.
+The cockpit uses a left navigation rail on wide screens and a top navigation bar in smaller windows. The **Table** opens first (`?view=memory` and the like open another tab).
+
+**Steve's dock** sits on the right beside every tab: his holographic **Mood Prism** (click it for his **Game Mind**) and three channels, each keeping its own session.
+
+- **💬 Chat**: his main conversation, saved for review as before, with a card for each search or rickroll and the token pressure bar above the composer.
+- **🃏 Table talk**: the live game's chat, his proposals and your coaching. It comes forward when a game starts and hands back to Chat when it ends.
+- **🔎 Talk it through**: one past decision, shown only while a talk-through is open.
+
+A channel that speaks while you're elsewhere gets a twinkling dot. The ◂ Steve handle folds the dock to a slim glowing strip (a floating bubble on narrow screens); it remembers being folded and its channel.
 
 | Tab | What you can do |
 | --- | --- |
-| **Chat** | Talk to Steve, watch his holographic **Mood Prism** (click it for his **Game Mind**), see a card for each search or rickroll, and check the token pressure bar above the composer. |
 | **Table** | Set up a match in three full-width tabs: **🃏 Steve's deck** and **😈 the Mage's deck** as grids of glowing deck boxes with their cover card's art (search, folder, mana-pip filters, **★ Favorites** / **🕘 Recent**, decklist with oracle-text hover), and **⚔️ Match**, a versus screen with the rules; a **Deal** bar on every tab; toggle Local vs OpenAI brain; watch/coach live XMage games, review moves, inspect prompts, and see Live Knowledge & Memory Recall. |
 | **Memory** | Browse the memory sky (each star glows in the feeling Steve had in the chat it came from; a seeded memory with no chat glows in its mood stamp's strongest lean; links are quiet threads until you pick a star or feeling), extract conversations with **✦ Extract memories** (which also triggers unified consolidation), review suggestions and links, approve **Identity** notes, and manage snapshots. |
 | **Knowledge** | Browse Steve's semantic domain knowledge library (MTG buckets: Fundamentals, Aggro, Midrange, Control), inspect principles, conditions, exceptions, standing (`hypothesis`/`supported`/`contested`/`gap`), evidence references, revision history, and application track records. |
@@ -103,7 +110,7 @@ See [memory storage](server/memory.mjs), [recall and episode admission](server/m
 - **Turn IDs and receipts.** A turn record connects the incoming stimulus, activity, appraisal, memories sent to composition, reply model and prompt version, validation decision and mood change. The server also tracks interrupted attempts and supports retrying an uncommitted turn by ID.
 - **Turn by turn.** NerdStats loads up to 500 recent turns into five glowing bands in the order a turn happens. **Reads**: turn count, most frequent reaction, big reactions, reaction fit, and the candy heatmap of reaction × intensity. **Remembers**: how often memories came up and how many, average mood match, recall ratings, back-to-back reuse, and the memories brought up most (memories no longer in the library are counted, not listed). **Feels**: a ribbon of his game mind after each reply, with today's values. **Speaks**: time to first words and to a saved reply, tokens, and gate fixes. (A **Performs** band with movement charts is left over from main Steve and stays empty.) Pick a heatmap square to scope every band and the turn list to that reaction and intensity; pick it again or **Show every reaction** to clear.
 - **A turn's whole story.** Each turn card opens one popup in pipeline order: the exchange, how he read it, what he remembered (with mood tint and each memory's match), how he answered and what the gate checked, how his game mind moved, and private feedback. **Keep an episode** lives there too. Every part folds, and the cockpit remembers which parts you folded.
-- **The whole story beside the chat.** The Chat tab's turn sidebar (a reply's details link, or **Recent turns**) draws the same story with the same renderer, minus the exchange the chat already shows, plus his reasoning summary. Open on the newest turn, it follows each new reply; open an older reply to pin that turn. You never need to leave Chat for NerdStats.
+- **The whole story beside the chat.** The dock's turn drawer (over the Chat channel) (a reply's details link, or **Recent turns**) draws the same story with the same renderer, minus the exchange the chat already shows, plus his reasoning summary. Open on the newest turn, it follows each new reply; open an older reply to pin that turn. You never need to leave Chat for NerdStats.
 - **Tool receipts fold.** Long tool results (search notes) show a short preview with **Show all**.
 - **Saved feedback.** Existing private notes and ratings remain attached to their turns and stay out of model recall and training exports.
 
