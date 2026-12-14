@@ -3614,3 +3614,35 @@ body.dock-folded .dock-unread { top: 12px; right: 12px; }
 .stats-game-meta { font-size: .74rem; color: var(--muted); }
 .stats-hood { font-size: 1rem; color: var(--muted); margin: 6px 0 8px; }
 @media (prefers-reduced-motion: reduce) { .stats-tile::after { animation: none; } }
+
+/* Cards and rules from the chat (2026-12-13, D-023): catalog cards as little foil cards, rules as a parchment slip. */
+.chat-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin-top: 6px; }
+.chat-cards > .tool-card-note { grid-column: 1 / -1; }
+.chat-card { --ident: #c9b6ff; position: relative; border-radius: 12px; overflow: hidden; background: linear-gradient(160deg, #241a3a, #140e22);
+  border: 1px solid color-mix(in srgb, var(--ident) 55%, transparent); box-shadow: 0 0 0 1px #ffffff10, 0 6px 16px #0007, 0 0 14px color-mix(in srgb, var(--ident) 22%, transparent);
+  transition: transform .18s ease, box-shadow .18s ease; }
+.chat-card:hover { transform: translateY(-2px) rotate(-.4deg); box-shadow: 0 0 0 1px #ffffff22, 0 10px 22px #0009, 0 0 22px color-mix(in srgb, var(--ident) 45%, transparent); }
+.chat-card::after { content: ''; position: absolute; inset: 0; pointer-events: none; border-radius: inherit;
+  background: linear-gradient(115deg, transparent 30%, #ffffff26 45%, #ffd6f520 52%, transparent 65%); background-size: 260% 100%; background-position: 120% 0; transition: background-position .7s ease; }
+.chat-card:hover::after { background-position: -40% 0; }
+.chat-card[data-identity="W"] { --ident: #f5ebc4; } .chat-card[data-identity="U"] { --ident: #7ad0ff; } .chat-card[data-identity="B"] { --ident: #b49bd0; }
+.chat-card[data-identity="R"] { --ident: #ff8b6b; } .chat-card[data-identity="G"] { --ident: #6ce08e; } .chat-card[data-identity="C"] { --ident: #cbd3df; }
+.chat-card-top { display: grid; gap: 4px; padding: 0 0 6px; cursor: pointer; list-style: none; }
+.chat-card-top::-webkit-details-marker { display: none; }
+.chat-card-art { width: 100%; height: 78px; object-fit: cover; object-position: center 30%; display: block; }
+.chat-card-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 0 8px; }
+.chat-card-name { font-weight: 800; font-size: .8rem; line-height: 1.15; }
+.chat-card-cost { display: inline-flex; gap: 2px; flex: none; }
+.chat-card-cost .mana-pip { min-width: 16px; height: 16px; padding: 0 3px; font-size: .58rem; }
+.pip-N { background: radial-gradient(circle at 30% 30%, #e4dcef, #8b819c); color: #161020; border-color: #ece4f6; }
+.chat-card-type { padding: 0 8px; font-size: .68rem; color: var(--muted, #b9aed0); }
+.chat-card-text { margin: 0; padding: 6px 8px; font-size: .72rem; line-height: 1.35; white-space: pre-line; border-top: 1px solid #ffffff14; background: #0000002e; }
+.chat-card-badges { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 8px 8px; }
+.chat-card:not([open]) .chat-card-badges { padding-top: 0; }
+.chat-card-badge { font-size: .6rem; padding: 2px 6px; border-radius: 999px; background: #ffffff12; color: var(--muted, #b9aed0); }
+.chat-card-badge.is-commander { background: linear-gradient(135deg, #ffe3a3, #ffb3e1); color: #2a1730; font-weight: 800; }
+.chat-rule { margin-top: 6px; padding: 10px 12px; border-radius: 12px; background: linear-gradient(170deg, #2b2240, #1a1428);
+  border: 1px solid #f5d9a855; box-shadow: inset 0 0 18px #f5d9a812, 0 0 14px #f5d9a81c; }
+.chat-rule-title { font-weight: 800; color: #ffe3b0; margin-bottom: 4px; text-shadow: 0 0 10px #ffcf8a66; }
+.chat-rule-line { margin: 4px 0; font-size: .78rem; line-height: 1.4; }
+.chat-rule-example { margin: 2px 0 6px 12px; font-size: .72rem; font-style: italic; color: var(--muted, #b9aed0); }

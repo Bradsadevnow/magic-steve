@@ -67,7 +67,7 @@ export const SPEC = {
   // `player` is Steve's own music deck. `whimsy` is his stage bed music engine.
   // `web` and `youtube` are read-only labels (edge explorers name them as `what`;
   // no verb writes them).
-  state_scope: ['player/*', 'whimsy/*', 'web', 'youtube', 'prank', 'decks', 'table'],
+  state_scope: ['player/*', 'whimsy/*', 'web', 'youtube', 'prank', 'decks', 'table', 'cards', 'rules'],
 
   groups: { crew: {} },
   principals: {
@@ -82,7 +82,7 @@ export const SPEC = {
   policy: [
     {
       id: 'steve-day-to-day', effect: 'allow', to: ['group:crew'],
-      verbs: ['find_decks', 'suggest_match', 'web_search', 'rickroll'],
+      verbs: ['find_decks', 'suggest_match', 'search_cards', 'rules_lookup', 'web_search', 'rickroll'],
     },
   ],
 
@@ -123,6 +123,24 @@ export const SPEC = {
         deck: { type: 'str', pattern: '.*\\S.*', max_len: 120 },
         opponent: { type: 'str', pattern: '.*\\S.*', max_len: 120, optional: true },
         run: { type: 'str', enum: ['coaching', 'autonomous', 'benchmark'], optional: true },
+      },
+    },
+    // Cards and rules (2026-12-13, D-023): local files built from Scryfall and Wizards; read only.
+    search_cards: {
+      label: 'Search every Magic card', permitted: true, writes: false,
+      what: 'cards', args: {
+        query: { type: 'str', pattern: '.*\\S.*', max_len: 80, optional: true },
+        colors: { type: 'str', pattern: '[WUBRGCwubrgc]{1,5}', optional: true },
+        type: { type: 'str', pattern: '.*\\S.*', max_len: 40, optional: true },
+        format: { type: 'str', enum: ['standard', 'pioneer', 'modern', 'legacy', 'vintage', 'pauper', 'commander', 'brawl'], optional: true },
+        mv: { type: 'str', pattern: '\\d{1,2}', optional: true },
+        commander: { type: 'str', enum: ['yes', 'no'], optional: true },
+      },
+    },
+    rules_lookup: {
+      label: 'Look up the official Magic rules', permitted: true, writes: false,
+      what: 'rules', args: {
+        query: { type: 'str', pattern: '.*\\S.*', max_len: 60 },
       },
     },
 
@@ -194,6 +212,7 @@ export const SPEC = {
 import { webSearch } from './web-search.mjs';
 import { commonsImage } from './wikimedia.mjs';
 import { findDecks, suggestMatch } from '../magic/deck-tools.mjs';
+import { cardSearch, rulesLookup } from '../magic/card-tools.mjs';
 
 export const RICKROLL = Object.freeze({ video_id: 'dQw4w9WgXcQ', title: 'Never Gonna Give You Up' });
 
@@ -218,6 +237,16 @@ export const TOOLMETA = {
     kind: 'interior', source: null, fulfill: suggestMatch,
     example: 'NOMINATE what=table verb=suggest_match args=deck:boros-aggro;opponent:selesnya-landfall;run:coaching',
     hint: 'deck is yours, opponent is the Mage\'s; use exact names from find_decks. run is coaching (Brad at the table, the default), autonomous or benchmark. It only puts a card in the chat: Brad clicks it to set the Table up, then deals the game.',
+  },
+  search_cards: {
+    kind: 'interior', source: null, fulfill: a => cardSearch(a),
+    example: 'NOMINATE what=cards verb=search_cards args=query:equipment;colors:RW;type:creature',
+    hint: 'query: words from what the card does, its name or its role (equipment, ramp, removal, draw, counterspell, tokens...); colors: the deck\'s colours (cards outside them are left out); type: creature, artifact, instant...; format: commander, modern...; mv: the most mana value; commander:yes for cards that can lead a Commander deck. Only cards XMage can play come back, most-played first.',
+  },
+  rules_lookup: {
+    kind: 'interior', source: null, fulfill: a => rulesLookup(a),
+    example: 'NOMINATE what=rules verb=rules_lookup args=query:ward',
+    hint: 'query: a keyword (ward, equip, trample), a game term (any target, mana value) or a rule number (702.6). Quote the rules rather than guess.',
   },
   // `fulfill` runs AFTER the gate authorizes the read: the coordinator reaches
   // out and returns the data for the follow-up beat. Nothing here writes state.
@@ -262,6 +291,8 @@ export const VERBS = {
   // attributed data and touch no state.
   find_decks: (state, what, a) => ({ source: 'decks', query: a.query ?? null, colors: a.colors ?? null }),
   suggest_match: (state, what, a) => ({ source: 'match', deck: a.deck, opponent: a.opponent ?? null, run: a.run ?? null }),
+  search_cards: (state, what, a) => ({ source: 'cards', query: a.query ?? null }),
+  rules_lookup: (state, what, a) => ({ source: 'rules', query: a.query }),
   web_search: (state, what, a) => ({ source: 'web', query: a.query, image: a.image ?? null }),
   rickroll: () => ({ ...RICKROLL }),
   youtube_lookup: (state, what, a) => ({ source: 'youtube', kind: a.kind, note: 'youtube not connected yet', items: [] }),

@@ -28,7 +28,7 @@ function gameLine(g, scoresByGame, deckInfo) {
     colors: info?.colors ?? null,
     cover: info?.cover ?? null,
     opponent_deck: g.meta.opponent_deck ?? '?',
-    rung: g.meta.mode ?? '?',
+    rung: `${g.meta.mode ?? '?'}${g.meta.rules?.on ? ' + rules' : ''}`,   // D-023: the RULES block is an agent change
     run: g.meta.run_mode || 'benchmark',
     model: g.meta.model ?? null,
     winner: g.result.winner ?? null,

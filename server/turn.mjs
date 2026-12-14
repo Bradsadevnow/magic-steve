@@ -23,7 +23,7 @@ import { getActivityDefinition, isStarterActivity } from './activity-registry.mj
 import { appraiseTurn, moodFromAppraisal } from './appraisal.mjs';
 import { beginBehaviorTurn, commitBehaviorTurn, interruptBehaviorTurn, linkBehaviorStimulus, recordBehaviorEvent } from './behavior.mjs';
 import { prepareMemoryQuery, searchMemories } from './memory-recall.mjs';
-import { toolsEnabled, toolRuntimeFor, nominationIn, nativeNominationIn, pictureFor, resultForPrompt } from './tools/runtime.mjs';
+import { toolsEnabled, toolRuntimeFor, nominationIn, nativeNominationIn, leadingNominationIn, pictureFor, resultForPrompt } from './tools/runtime.mjs';
 
 const CONVERSATION_CONTRACT = readFileSync(new URL('./prompts/conversation.md', import.meta.url), 'utf8').trim();
 const PROMPT_LAYOUT_VERSION = 25;
@@ -455,8 +455,10 @@ async function runAttempt({ trace, started, activity, sessionId, speaker, userTe
 
   // TOOLS — announce, run the nomination in the gap, then a second pass where
   // Steve speaks about what came back. Only ever reached behind STEVE_TOOLS.
-  if (tools && g.parsed && gateDecision !== 'DENY') {
-    const nomination = nominationIn(g.parsed) ?? nativeNominationIn(rawModelOutput);
+  const leading = tools && !g.parsed && gateDecision !== 'DENY' ? leadingNominationIn(rawModelOutput) : null;
+  if (leading) finalResponse = leading.rest || finalResponse;
+  if (tools && (g.parsed || leading) && gateDecision !== 'DENY') {
+    const nomination = (g.parsed && (nominationIn(g.parsed) ?? nativeNominationIn(rawModelOutput))) || leading?.nomination;
     if (nomination) {
       tools.startTurn();
       try {

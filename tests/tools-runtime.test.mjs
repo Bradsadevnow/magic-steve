@@ -31,7 +31,7 @@ test('the Magic tools are on unless STEVE_TOOLS is off; the web and the rickroll
       if (v === undefined) delete process.env.STEVE_TOOLS; else process.env.STEVE_TOOLS = v;
       assert.equal(toolsEnabled(), true);
       assert.equal(outwardToolsEnabled(), false);
-      assert.deepEqual(permitted(), ['find_decks', 'suggest_match']);
+      assert.deepEqual(permitted(), ['find_decks', 'rules_lookup', 'search_cards', 'suggest_match']);
       assert.doesNotMatch(createToolRuntime().promptSection(), /web_search|rickroll|\bBrad\b/);
     }
     for (const v of ['off', '0', 'false', 'no']) {
@@ -42,7 +42,7 @@ test('the Magic tools are on unless STEVE_TOOLS is off; the web and the rickroll
       process.env.STEVE_TOOLS = v;
       assert.equal(toolsEnabled(), true, `${v} should enable`);
       assert.equal(outwardToolsEnabled(), true);
-      assert.deepEqual(permitted(), ['find_decks', 'rickroll', 'suggest_match', 'web_search']);
+      assert.deepEqual(permitted(), ['find_decks', 'rickroll', 'rules_lookup', 'search_cards', 'suggest_match', 'web_search']);
     }
   } finally {
     if (saved === undefined) delete process.env.STEVE_TOOLS;

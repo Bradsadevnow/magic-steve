@@ -5,8 +5,8 @@
  * do cannot drift from what the gate enforces) and a way to run a nomination
  * and format its result for Steve's follow-up.
  *
- * The Magic verbs (find_decks, suggest_match) are on unless STEVE_TOOLS=off: they
- * only read Brad's deck folders. The web and the rickroll stay off unless STEVE_TOOLS
+ * The Magic verbs (find_decks, suggest_match, search_cards, rules_lookup) are on unless STEVE_TOOLS=off: they
+ * only read Brad's deck folders and the local card and rules files. The web and the rickroll stay off unless STEVE_TOOLS
  * is explicitly on (2026-12-13, D-021). This module is the only place the turn
  * pipeline touches tools.
  */
@@ -15,6 +15,7 @@ import { SPEC, TOOLMETA, VERBS, WHIMSY_GENRES, WHIMSY_GENRES_BY_FEELING, seed } 
 import { reactionFamilyOf } from '../feelings.mjs';
 import { Coordinator } from './coordinator.mjs';
 import { deckResultText } from '../magic/deck-tools.mjs';
+import { cardResultText } from '../magic/card-tools.mjs';
 
 const toolSwitch = () => String(process.env.STEVE_TOOLS ?? '').trim().toLowerCase();
 const OUTWARD = ['web_search', 'rickroll'];
@@ -83,6 +84,21 @@ export function nativeNominationIn(raw, spec = SPEC) {
   if (!m) return null;
   const [, verb, body] = m;
   return looseNomination(`${verb}{${body}}`, spec);
+}
+
+// Gemma sometimes drops the JSON and opens a plain reply with the tool field as a line of its own (2026-12-13):
+//   tool: NOMINATE what=rules verb=rules_lookup args=query:equip
+// Only the very first line counts, and only in a reply that isn't JSON: a call inside what he says never runs.
+const LEADING_TOOL = /^\s*"?tool"?\s*:\s*"?([^\n"]+?)"?\s*,?\s*(?:\n|$)/u;
+
+/** A tool line opening a non-JSON reply: { nomination, rest } where rest is the reply without it, or null. */
+export function leadingNominationIn(raw, spec = SPEC) {
+  const text = String(raw ?? '');
+  if (/^\s*[{`]/u.test(text)) return null;
+  const m = LEADING_TOOL.exec(text);
+  if (!m) return null;
+  const nomination = nominationIn({ tool: m[1] }, spec);
+  return nomination ? { nomination, rest: text.slice(m[0].length).trim() } : null;
 }
 
 function argHint(rule) {
@@ -160,6 +176,7 @@ export function resultForPrompt(outcome) {
     ].filter(Boolean).join('\n');
   }
   if (fetched && (fetched.source === 'decks' || fetched.source === 'match')) return deckResultText(fetched);
+  if (fetched && (fetched.source === 'cards' || fetched.source === 'rules')) return cardResultText(fetched);
   if (outcome.receipt?.claim?.verb === 'rickroll') {
     return `TOOL DONE (rickroll): "${outcome.receipt.result?.title || 'Never Gonna Give You Up'}" is now playing on Brad's screen. The prank landed.`;
   }

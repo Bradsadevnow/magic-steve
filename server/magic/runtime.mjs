@@ -23,6 +23,7 @@ import { MODES, TABLE_ENV_VERSION, systemPrompt, renderDecision, renderBoard, va
 import { renderLedger, openFlags } from './plans.mjs';
 import { describeMove } from './file-game.mjs';
 import { openTable as defaultOpenTable } from './launch.mjs';
+import { loadRules, rulesBlock } from './rules.mjs';
 
 export const RUN_MODES = ['benchmark', 'autonomous', 'coaching'];
 
@@ -38,6 +39,7 @@ const KEEP_DECISIONS = 40;
 const defaultOpts = {
   mode: 'knowledge', run_mode: 'benchmark', temperature: 0.2, max_tokens: 300, opponent: 'cpu', opponent_deck: null,
   deck: 'boros-aggro', bridge: 'http://localhost:19000/mcp', file: false, launch: false,
+  rules: false,   // D-023: the RULES block. An agent change, so it's recorded and never pooled with games without it.
 };
 
 /** A decision, cut down for the Table: what was asked, what happened, and why. */
@@ -195,6 +197,9 @@ export function createMagicRuntime({
     if (!RUN_MODES.includes(opts.run_mode)) throw new Error(`run_mode must be one of ${RUN_MODES.join(', ')}`);
     opts.temperature = Number(opts.temperature);
     if (!Number.isFinite(opts.temperature)) throw new Error('temperature must be a number');
+    opts.rules = Boolean(opts.rules);
+    const rulesData = opts.rules ? loadRules() : null;
+    if (opts.rules && !rulesData) throw new Error('The rules aren\'t built yet: run node scripts/build-rules.mjs, or deal without them.');
     const system = systemPrompt(opts.mode);   // fails fast on a rung that isn't built
     const model = await resolveModel();
     const deckLabel = String(opts.deck || 'boros-aggro').replaceAll('\\', '/').split('/').pop().replace(/\.dck$/iu, '') || 'boros-aggro';
@@ -202,6 +207,7 @@ export function createMagicRuntime({
     const record = createGameRecord({
       env_version: TABLE_ENV_VERSION, mode: opts.mode, run_mode: opts.run_mode, provider: 'local', model, temperature: opts.temperature,
       max_tokens: opts.max_tokens, thinking: false, opponent: opts.opponent, opponent_deck: oppLabel, deck: deckLabel, bridge: opts.bridge,
+      ...(opts.rules ? { rules: { on: true, effective: rulesData.effective } } : {}),
       system_prompt: system, system_prompt_sha: createHash('sha256').update(system).digest('hex').slice(0, 12),
     }, dir ? { dir } : {});
     game = {
@@ -233,6 +239,7 @@ export function createMagicRuntime({
         const res = await playGame({
           bridge, callModel, record, mode: opts.mode, temperature: opts.temperature, maxTokens: opts.max_tokens, log, control, recall,
           recallKnowledge: recallKnowledge ? (args) => recallKnowledge({ ...args, gameId: g.id }) : null,
+          rules: rulesData ? (p) => rulesBlock(rulesData, p) : null,
         });
         // XMage records events from the first draw on; a game that "ended" with none never ran here. It may be an old
         // bridge answering for a finished game. Never record a winner for it, and never file it.

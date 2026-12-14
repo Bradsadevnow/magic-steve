@@ -79,6 +79,59 @@ function action(document, label, className, onClick) {
   return b;
 }
 
+const cardsAsked = f => [f?.query && `“${f.query}”`, f?.colors, f?.type, f?.format, f?.mv != null && `≤ ${f.mv} mana`, f?.commander && 'commanders']
+  .filter(Boolean).join(' · ');
+
+/** "{2}{W}" → mana pips. */
+function costPips(document, cost) {
+  const box = el(document, 'span', 'chat-card-cost');
+  // A double-faced card's cost is "{2}{W}{W} // {1}{W}": the front face's is what you pay to cast it.
+  for (const [, sym] of String(cost || '').split(' // ')[0].matchAll(/\{([^}]+)\}/g)) {
+    const s = sym.replace('/', '');
+    box.append(el(document, 'span', `mana-pip ${/^[WUBRGC]$/.test(s) ? `pip-${s}` : 'pip-N'}`, s));
+  }
+  return box;
+}
+
+/** Cards from the catalog: art, cost, type and text, each one flips open on a click. */
+function cardGrid(document, fetched) {
+  const box = el(document, 'div', 'chat-cards');
+  if (fetched.missing) { box.append(el(document, 'p', 'tool-card-note', 'The card catalog isn’t built yet: run node scripts/build-catalog.mjs.')); return box; }
+  if (!fetched.cards?.length) { box.append(el(document, 'p', 'tool-card-note', 'No card XMage can play matched.')); return box; }
+  for (const c of fetched.cards) {
+    const face = el(document, 'details', 'chat-card');
+    face.dataset.identity = c.identity || 'C';
+    const top = el(document, 'summary', 'chat-card-top');
+    const img = el(document, 'img', 'chat-card-art');
+    img.setAttribute('src', DECK_ART(c.name));
+    img.setAttribute('alt', '');
+    img.setAttribute('loading', 'lazy');
+    img.addEventListener?.('error', () => img.remove(), { once: true });
+    const head = el(document, 'div', 'chat-card-head');
+    head.append(el(document, 'span', 'chat-card-name', c.name), costPips(document, c.cost));
+    top.append(img, head, el(document, 'span', 'chat-card-type', `${c.type}${c.pt ? ` · ${c.pt}` : ''}${c.loyalty ? ` · ✦${c.loyalty}` : ''}`));
+    face.append(top, el(document, 'p', 'chat-card-text', c.text));
+    const badges = el(document, 'div', 'chat-card-badges');
+    if (c.commander) badges.append(el(document, 'span', 'chat-card-badge is-commander', '👑 Commander'));
+    if (c.legal?.length) badges.append(el(document, 'span', 'chat-card-badge', c.legal.join(' · ')));
+    face.append(badges);
+    box.append(face);
+  }
+  if (fetched.total > fetched.cards.length) box.append(el(document, 'p', 'tool-card-note', `${fetched.total - fetched.cards.length} more cards match.`));
+  return box;
+}
+
+/** The rule as written: its number, title and lines. */
+function rulesCard(document, fetched) {
+  const box = el(document, 'div', 'chat-rule');
+  if (fetched.missing) { box.append(el(document, 'p', 'tool-card-note', 'The rules aren’t built yet: run node scripts/build-rules.mjs.')); return box; }
+  if (!fetched.found) { box.append(el(document, 'p', 'tool-card-note', 'Nothing in the Comprehensive Rules matched.')); return box; }
+  box.append(el(document, 'div', 'chat-rule-title', fetched.found.title));
+  for (const line of fetched.found.lines) box.append(el(document, 'p', line.trimStart().startsWith('Example:') ? 'chat-rule-example' : 'chat-rule-line', line.trim()));
+  if (fetched.effective) box.append(el(document, 'p', 'tool-card-note', `Comprehensive Rules, effective ${fetched.effective}`));
+  return box;
+}
+
 /** Decks Steve found: each one can go to Steve or the Mage with a click. */
 function deckList(document, fetched, onSetup) {
   const box = el(document, 'div', 'chat-decks');
@@ -131,15 +184,18 @@ export function toolCard(document, r, { onReplay, onSetup } = {}) {
   const card = el(document, 'div', 'tool-card');
   card.dataset.tag = d.tag;
   card.dataset.kind = verb === 'web_search' ? 'search' : verb === 'rickroll' ? 'rickroll'
-    : verb === 'find_decks' ? 'decks' : verb === 'suggest_match' ? 'match' : 'tool';
+    : verb === 'find_decks' ? 'decks' : verb === 'suggest_match' ? 'match'
+    : verb === 'search_cards' ? 'cards' : verb === 'rules_lookup' ? 'rules' : 'tool';
 
   const head = el(document, 'div', 'tool-card-head');
-  const icon = { web_search: '🔎', rickroll: '🎵', find_decks: '🗃️', suggest_match: '⚔️' }[verb] || '🛠';
+  const icon = { web_search: '🔎', rickroll: '🎵', find_decks: '🗃️', suggest_match: '⚔️', search_cards: '🃏', rules_lookup: '📜' }[verb] || '🛠';
   const asked = [r.fetched?.query && `“${r.fetched.query}”`, r.fetched?.colors && r.fetched.colors].filter(Boolean).join(' · ');
   const title = verb === 'web_search' ? `Looked up “${queryOf(r)}”`
     : verb === 'rickroll' ? (ok ? 'Rickrolled you' : 'Tried to rickroll you')
     : verb === 'find_decks' ? `Looked through your decks${asked ? ` for ${asked}` : ''}`
-    : verb === 'suggest_match' ? 'How about this match?' : verb;
+    : verb === 'suggest_match' ? 'How about this match?'
+    : verb === 'search_cards' ? `Dug through every card${cardsAsked(r.fetched) ? ` for ${cardsAsked(r.fetched)}` : ''}`
+    : verb === 'rules_lookup' ? `Checked the rules on “${r.fetched?.query || ''}”` : verb;
   head.append(el(document, 'span', 'tool-card-icon', icon), el(document, 'span', 'tool-card-title', title));
   if (!ok) head.append(el(document, 'span', 'tool-card-badge', d.word));
   card.append(head);
@@ -183,6 +239,10 @@ export function toolCard(document, r, { onReplay, onSetup } = {}) {
     card.append(deckList(document, r.fetched, onSetup));
   } else if (verb === 'suggest_match' && ok && r.fetched) {
     card.append(matchCard(document, r.fetched, onSetup));
+  } else if (verb === 'search_cards' && ok && r.fetched) {
+    card.append(cardGrid(document, r.fetched));
+  } else if (verb === 'rules_lookup' && ok && r.fetched) {
+    card.append(rulesCard(document, r.fetched));
   } else if (verb === 'rickroll' && ok) {
     const row = el(document, 'div', 'tool-card-rickroll');
     row.append(el(document, 'span', null, 'Never Gonna Give You Up'));

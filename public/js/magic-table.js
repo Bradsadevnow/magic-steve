@@ -223,6 +223,7 @@ export class MagicTable {
       opponent_deck: oppDeck,
       deck_type: get('table-start-format')?.value || 'Constructed - Freeform',
       paused: get('table-start-paused').checked, review: get('table-start-review').checked, file: get('table-start-file').checked, launch: true,
+      rules: Boolean(get('table-start-rules')?.checked),
     });
     this.startMsg.textContent = data.ok ? '' : data.error;
     if (data.ok) { burstFrom(get('table-start-go')); this.setScreen('game'); }

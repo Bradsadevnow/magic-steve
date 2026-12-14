@@ -23,6 +23,7 @@ The XMage server, mage-bench and the launchers live in `C:\Users\bradl\dev`, out
 2. Play a batch against XMage's AI: `bash /c/Users/bradl/dev/run-steve-vs-cpu.sh 10 planning 0.2` (game count, rung, temperature). It prints a summary at the end.
 3. Or play overnight and file each game into his memory: `bash /c/Users/bradl/dev/run-steve-overnight.sh planning 0.2`. This one needs the web server on 3740.
 4. Summarize any time with `node server/magic/summarize.mjs`.
+5. Build the rules and the card catalog once (and again when a set comes out): `node scripts/build-rules.mjs` and `node scripts/build-catalog.mjs`. They download from Wizards and Scryfall (about 33 MB) into `data/rules` and `data/cards`.
 
 After a filed game, Steve talks through how it went in a real chat turn: he reacts, recalls, and his game mind moves. The game waits in the cockpit's **Memory** tab with a 🃏 title until you extract and review it. Nothing becomes a memory without your review.
 

@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DATA_DIR } from '../memory.mjs';
+import { cardByName, loadCatalog } from './catalog.mjs';
 
 const ART_DIR = () => path.join(DATA_DIR, 'magic', 'art');
 const misses = new Set();
@@ -77,10 +78,19 @@ function summarizeCard(raw) {
   };
 }
 
-/** Returns cached Scryfall card metadata/oracle text, fetching once if needed, or null. */
-export async function cardInfo(name, { fetchImpl = fetch } = {}) {
+/** A catalog entry in the shape the Table's hover reads. */
+function fromCatalog(c) {
+  const [power, toughness] = c.pt ? c.pt.split('/') : [null, null];
+  return { name: c.name, mana_cost: c.cost, type_line: c.type, oracle_text: c.text.replaceAll(' // ', '\n—\n'), power, toughness };
+}
+
+/** Card text for the hover: the local catalog when it's built (2026-12-13, D-023), else Scryfall, fetched once and kept. */
+export async function cardInfo(name, { fetchImpl = fetch, catalog = loadCatalog } = {}) {
   const clean = String(name || '').trim().slice(0, 141);
-  if (!clean || infoMisses.has(clean.toLowerCase())) return null;
+  if (!clean) return null;
+  const known = cardByName(catalog(), clean);
+  if (known) return fromCatalog(known);
+  if (infoMisses.has(clean.toLowerCase())) return null;
   const file = infoFileFor(clean);
   if (fs.existsSync(file)) {
     try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { /* re-fetch */ }

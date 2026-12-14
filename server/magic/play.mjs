@@ -208,8 +208,9 @@ function retryText(error) {
 export async function playGame({
   bridge, callModel, record, mode = 'planning', temperature = 0.2, maxTokens = 300,
   log = () => {}, clock = () => performance.now(), startRetries = 150, startRetryMs = 2000, planMaxTokens = 600,
-  control = null, recall = null, recallKnowledge = null,
+  control = null, recall = null, recallKnowledge = null, rules = null,
 }) {
+  // rules (D-023, optional): (p) -> { text, ids } | null, the official rules for the keywords in view. Off unless given.
   // recall (the Memory rung; the server's memory search): async (text) -> searchMemories' result, or null.
   // control (the server's runtime; absent in plain runs): onEvent(type, data), beforeDecision, coachNotes, review, shouldStop.
   // Every hook is optional, and with none the loop is exactly the benchmark loop.
@@ -411,6 +412,11 @@ export async function playGame({
       // Coaching only: the runtime may hold here (pause, step) before Steve is asked.
       if (control?.beforeDecision) await control.beforeDecision({ p, n: row.n, turn: row.turn });
       let prompt = renderDecision(p, { recent: evidence.peekRecent() });
+      const rulesFound = rules ? (() => { try { return rules(p); } catch { return null; } })() : null;
+      if (rulesFound?.text) {
+        row.rules = rulesFound.ids;
+        prompt = `=== RULES ===\nThe official rules for keywords in view:\n${rulesFound.text}\n\n${prompt}`;
+      }
       if (casting) {
         row.casting = casting;
         prompt = `=== IN PROGRESS ===\n${castingLine(casting)}\n\n${prompt}`;

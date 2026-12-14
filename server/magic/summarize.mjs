@@ -38,7 +38,9 @@ function median(xs) {
 export function conditionKey(meta) {
   // Games before run modes existed were all unassisted batch games: benchmark. Coached and autonomous games pool apart.
   const run = meta.run_mode && meta.run_mode !== 'benchmark' ? [meta.run_mode] : [];
-  return [`env ${meta.env_version ?? '?'}`, meta.mode, ...run, `t=${meta.temperature}`, `vs ${meta.opponent}`, meta.model].join(' | ');
+  // The RULES block (D-023) changes what he reads, so those games pool apart.
+  const rules = meta.rules?.on ? ['rules'] : [];
+  return [`env ${meta.env_version ?? '?'}`, meta.mode, ...run, ...rules, `t=${meta.temperature}`, `vs ${meta.opponent}`, meta.model].join(' | ');
 }
 
 export function summarize(games) {
