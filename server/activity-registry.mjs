@@ -1,6 +1,4 @@
 import crypto from 'node:crypto';
-import { getDefaultPremiseCards, getPremiseDeckConfig, premiseId } from './premise-deck.mjs';
-import { starterDeck } from './starter-deck.mjs';
 
 const registry = new Map();
 export function registerActivity(definition) {
@@ -13,8 +11,11 @@ export function getActivityDefinition(id) {
   if (!definition) throw new Error(`Unknown activity: ${id}`);
   return definition;
 }
+// The starter decks were cut (2026-12-13), but old sessions may still have one selected or in their history: those
+// stay "starters", so a typed message goes to the ordinary conversation and their cards stay out of his history.
+const RETIRED_STARTERS = new Set(['conversation_starters', 'premise_deck']);
 export function isStarterActivity(id) {
-  return registry.get(id)?.starterOnly === true;
+  return RETIRED_STARTERS.has(id) || registry.get(id)?.starterOnly === true;
 }
 export function listActivities() {
   return [...registry.values()].filter(d => !d.hidden).map(d => ({
@@ -29,66 +30,6 @@ registerActivity({
   id: 'open_conversation', label: 'Open Conversation', version: 1,
   start: () => ({ context: { summary: 'Open conversation with Steve.', objective: 'Respond naturally to the conversation.', rules: [], data: {} }, state: {} }),
 });
-
-registerActivity({ ...starterDeck, starterOnly: true });
-
-const positionDeck = {
-  id: 'premise_deck', label: 'Defend a Position', version: 6, starterOnly: true,
-  openingPrompt: (context) => context.data?.premise_id
-    ? 'Open the conversation by defending the current premise all-out. Pitch it like a shameless, slightly greasy founder closing a deal on the best idea on earth—hype the upside, get petty about the details, and use casual spoken English with zero stiff nerd or corporate words.'
-    : null,
-  start: ({ payload }) => {
-    const order = payload?.order === 'shuffle' ? 'shuffle' : 'test';
-    const { revision, cards } = getPremiseDeckConfig();
-    const deck = cards.filter(card => card.enabled).map(({ id, text }) => ({ id, text }));
-    const deckSetup = {
-      context: {
-        summary: 'Ready for a premise.', objective: 'Sell whatever premise is drawn with total conviction.',
-        rules: [],
-        data: { draw_order: order, deck_revision: revision },
-      },
-      state: { order, revision, deck, remaining: [], cycle: 0 },
-    };
-    return payload?.draw === true ? positionDeck.actions.draw.apply(deckSetup) : deckSetup;
-  },
-  actions: {
-    draw: { label: 'Draw premise', apply: ({ state }) => {
-      // Older deck runs stored indices into the seed deck. Convert them once
-      // without applying any edits saved for subsequent runs.
-      const deck = state.deck || getDefaultPremiseCards();
-      const order = state.order || 'shuffle';
-      const revision = state.revision || 0;
-      let remaining = state.remaining || [];
-      if (!state.deck) {
-        remaining = remaining.map(index => deck.findIndex(card => card.id === premiseId(index))).filter(index => index >= 0);
-      }
-      let cycle = state.cycle || 0;
-      if (!remaining.length) {
-        remaining = deck.map((_, index) => index);
-        cycle++;
-      }
-      if (!remaining.length) throw new Error('The Premise Deck has no cards.');
-      const pick = order === 'test' ? 0 : crypto.randomInt(remaining.length);
-      const card = deck[remaining[pick]];
-      return { context: {
-        summary: card.text, objective: 'Sell this premise with total conviction. Make the other person feel crazy for doubting it.',
-        rules: [
-          'Commit 100% to your side like a shameless hype-man or greasy founder pitching a killer product. Never wink or treat it like a silly hypothetical.',
-          'Take up to a full, punchy paragraph when making your pitch or firing back. Sell the vision hard with concrete, petty, everyday reasons why you are right—casual spoken English only, zero nerd jargon or stiff phrasing.',
-          'Take what the other person just added as true in the scene, spin it into proof your idea is even better, and double down.',
-          'This is a live bit—assigned positions and invented claims stay inside the scene and are not real personal beliefs or lasting facts.',
-        ], data: { premise_id: card.id, premise: card.text, cycle, draw_order: order, deck_revision: revision },
-      }, state: { order, revision, deck, remaining: remaining.filter((_, i) => i !== pick), cycle } };
-    } },
-    challenge: { label: 'Introduce challenge', input: 'Challenge', apply: ({ context, state, payload }) => {
-      if (!context.data?.premise_id) throw new Error('Draw a premise before introducing a challenge.');
-      const challenge = String(payload?.text || '').trim();
-      if (!challenge || challenge.length > 2000) throw new Error('Enter a challenge of 1–2000 characters.');
-      return { context: { ...context, data: { ...context.data, challenge } }, state };
-    } },
-  },
-};
-registerActivity(positionDeck);
 
 // Talk at the table during a game (Magic Steve, 2026-12-13): Brad, coaching or watching, chats with Steve in
 // the game's live session. Chat never moves a card or changes his plans; the session is binned when the game is filed.

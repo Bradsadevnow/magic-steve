@@ -1,8 +1,6 @@
 import { readSseEvents } from './sse.js';
 import { SteveSidebar } from './steve-sidebar.js';
-import { StarterControls } from './starter-controls.js';
 import { BehaviorControls } from './behavior-controls.js';
-import { DreamControls } from './dream-controls.js';
 import { TurnDrawer } from './turn-drawer.js';
 import { Bedtime } from './bedtime.js';
 import { MemoryGraph, memoryFeelings, memoryLabel } from './memory-graph.js';
@@ -12,8 +10,6 @@ import { SnapshotsPanel } from './memory-snapshots.js';
 import { IdentityPanel } from './identity-panel.js';
 import { ToolsPanel } from './tools-panel.js';
 import { RickrollPlayer, toolCard } from './tool-cards.js';
-import { ImaginationPanel } from './imagination-panel.js';
-import { DaydreamDeck } from './daydream-deck.js';
 import { MagicTable } from './magic-table.js';
 import { KnowledgeControls } from './knowledge-controls.js';
 import { feelingLabel } from './feelings.js';
@@ -61,7 +57,6 @@ const retryChatBtn = document.getElementById('retry-chat-btn');
 const saveExchange = document.getElementById('save-exchange');
 const binExchange = document.getElementById('bin-exchange');
 const activityLabel = document.getElementById('activity-label');
-const starterError = document.getElementById('starter-error');
 let activityBusy = false;
 let clearBusy = false;
 const thinkingEffort = document.getElementById('thinking-effort');
@@ -140,7 +135,6 @@ function syncChatAvailability() {
   saveExchange.disabled = binExchange.disabled = sendChatBtn.disabled || !currentBrain?.stmTurns?.length || Boolean(currentBrain.sleepRunning);
   chatInput.disabled = chatInFlight || bedtime.locked;
   thinkingEffort.disabled = chatInFlight || preferencesBusy || !currentBrain?.llm;
-  starterControls.setBusy(chatInFlight || preferencesBusy || activityBusy || clearBusy || bedtime.locked);
 }
 
 function flushPreview() {
@@ -171,213 +165,19 @@ function sendWs(payload) {
   }
 }
 
-const starterControls = new StarterControls(document, {
-  changeActivity,
-  ask: openingContextId => sendChat({ openingContextId }),
-});
-
 
 const workspace = document.getElementById('workspace');
 const conversation = document.getElementById('conversation');
-const startersPanel = document.getElementById('starters-panel');
 const memoryPanel = document.getElementById('memory-panel');
 const nerdstatsPanel = document.getElementById('nerdstats-panel');
 const tablePanel = document.getElementById('table-panel');
 const magicTable = new MagicTable(document);
 const knowledgePanel = document.getElementById('knowledge-panel');
 const knowledgeControls = new KnowledgeControls(document);
-const imaginationPanel = document.getElementById('imagination-panel');
 const memoryDreamsPanel = document.getElementById('memory-dreams-panel');
-const dreamsImaginationPanel = document.getElementById('dreams-imagination-panel');
-const dreamsPanel = document.getElementById('dreams-panel');
 const behavior = new BehaviorControls(document);
 // Every five reviewed conversations Steve gets sleepy; chat locks until he's tucked in and wakes up.
 const bedtime = new Bedtime(document, { onLockChange: () => syncChatAvailability() });
-const dreams = new DreamControls(document, {
-  onSelectDream: dream => {
-    imagination.setDreamFilter(dream?.id ?? null, dream?.title ?? '');
-    if (imaginationDreamClearBtn) imaginationDreamClearBtn.hidden = !dream;
-    renderImaginationDreamList();
-    renderImaginationDreamAssets();
-  },
-});
-const imaginationSideDreamsBtn = document.getElementById('imagination-side-dreams');
-const imaginationSideInspectorBtn = document.getElementById('imagination-side-inspector');
-const imaginationSideDaydreamsBtn = document.getElementById('imagination-side-daydreams');
-const imaginationDrawerLabel = document.getElementById('imagination-drawer-label');
-const imaginationAssetsLabel = document.getElementById('imagination-assets-label');
-const imaginationDreamDrawer = document.getElementById('imagination-dream-drawer');
-const imaginationInspector = document.getElementById('imagination-inspector');
-const imaginationDreamList = document.getElementById('imagination-dream-list');
-const imaginationDreamClearBtn = document.getElementById('imagination-dream-clear');
-const imaginationDreamAssetsWrap = document.getElementById('imagination-dream-assets-wrap');
-const imaginationDreamAssetsCount = document.getElementById('imagination-dream-assets-count');
-const imaginationDreamAssets = document.getElementById('imagination-dream-assets');
-let imaginationSidebarMode = 'dreams';
-
-// The sidebar beside the constellation: the Dream library, the Daydreams (played cards), or the Inspector.
-// Dreams and daydreams share one drawer, each listing only its own kind.
-function setImaginationSidebar(mode) {
-  const previous = imaginationSidebarMode;
-  imaginationSidebarMode = ['inspector', 'daydreams'].includes(mode) ? mode : 'dreams';
-  const drawer = imaginationSidebarMode !== 'inspector';
-  if (imaginationDreamDrawer) imaginationDreamDrawer.hidden = !drawer;
-  if (imaginationInspector) imaginationInspector.hidden = drawer;
-  for (const [btn, name] of [[imaginationSideDreamsBtn, 'dreams'], [imaginationSideDaydreamsBtn, 'daydreams'], [imaginationSideInspectorBtn, 'inspector']]) {
-    btn?.classList.toggle('active', imaginationSidebarMode === name);
-    btn?.setAttribute('aria-pressed', String(imaginationSidebarMode === name));
-  }
-  const daydreams = imaginationSidebarMode === 'daydreams';
-  if (imaginationDrawerLabel) imaginationDrawerLabel.textContent = daydreams ? 'Select a daydream' : 'Select a dream';
-  if (imaginationAssetsLabel) imaginationAssetsLabel.textContent = daydreams ? 'Cast of this daydream' : 'Assets in this dream';
-  if (drawer && previous !== imaginationSidebarMode) renderImaginationDreamList();
-}
-
-imaginationSideDreamsBtn?.addEventListener('click', () => setImaginationSidebar('dreams'));
-imaginationSideDaydreamsBtn?.addEventListener('click', () => setImaginationSidebar('daydreams'));
-imaginationSideInspectorBtn?.addEventListener('click', () => setImaginationSidebar('inspector'));
-
-const imagination = new ImaginationPanel(document, {
-  onSelectNode: () => setImaginationSidebar('inspector'),
-});
-// The card game lives under the constellation now, as the Daydream deck (2026-12-09).
-new DaydreamDeck(document, { onChanged: () => void dreams.load().then(() => renderImaginationDreamList()) });
-
-function renderImaginationDreamList() {
-  if (!imaginationDreamList) return;
-  const daydreams = imaginationSidebarMode === 'daydreams';
-  const list = (dreams.state?.dreams || []).filter(dream => Boolean(dream.daydream) === daydreams);
-  const shows = dreams.state?.shows || [];
-  imaginationDreamList.innerHTML = '';
-  if (!list.length) {
-    const empty = document.createElement('p');
-    empty.className = 'subtext cute-empty';
-    empty.textContent = daydreams ? 'No daydreams yet. Play a card in the Daydream deck below ✨' : 'No dreams yet. Sweet ones are coming.';
-    imaginationDreamList.append(empty);
-  }
-  for (const dream of list) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = daydreams ? 'dream-choice daydream-choice' : 'dream-choice';
-    const active = imagination.activeDreamId === dream.id;
-    btn.setAttribute('aria-pressed', String(active));
-    const title = document.createElement('strong');
-    title.textContent = dream.title || `Dream #${dream.id}`;
-    const meta = document.createElement('span');
-    meta.className = 'subtext';
-    meta.textContent = new Date(dream.createdAt).toLocaleDateString(undefined, { dateStyle: 'medium' });
-    btn.append(title, meta);
-    if (daydreams) {
-      if (dream.card) {
-        const card = document.createElement('span');
-        card.className = 'daydream-choice-card';
-        card.textContent = dream.card;
-        btn.append(card);
-      }
-      const show = shows.find(item => item.dreamId === dream.id);
-      if (show) {
-        const badge = document.createElement('span');
-        badge.className = 'dream-choice-badge';
-        badge.dataset.status = show.status === 'ready' ? 'ready' : '';
-        badge.textContent = show.status === 'ready' ? 'Storybook ready' : show.status === 'failed' ? 'Storybook failed' : 'Storybook in progress';
-        meta.append(' · ', badge);
-      }
-    }
-    btn.addEventListener('click', () => {
-      imagination.setDreamFilter(dream.id, dream.title || '');
-      dreams.dreamId = dream.id;
-      if (dreams.state) dreams.render();
-      if (imaginationDreamClearBtn) imaginationDreamClearBtn.hidden = false;
-      renderImaginationDreamList();
-      renderImaginationDreamAssets();
-    });
-    imaginationDreamList.append(btn);
-  }
-  renderImaginationDreamAssets();
-}
-
-function renderImaginationDreamAssets() {
-  if (!imaginationDreamAssetsWrap || !imaginationDreamAssets) return;
-  const dreamId = imagination.activeDreamId;
-  if (dreamId == null) {
-    imaginationDreamAssetsWrap.hidden = true;
-    imaginationDreamAssets.innerHTML = '';
-    return;
-  }
-  const nodes = (imagination.data?.nodes || []).filter(
-    n => (n.dreamIds || []).includes(dreamId) || n.sourceDreamId === dreamId,
-  );
-  imaginationDreamAssetsWrap.hidden = false;
-  if (imaginationDreamAssetsCount) {
-    imaginationDreamAssetsCount.textContent = `(${nodes.length})`;
-  }
-  imaginationDreamAssets.innerHTML = '';
-  if (!nodes.length) {
-    const empty = document.createElement('p');
-    empty.className = 'subtext';
-    empty.textContent = 'No imagination nodes linked to this dream yet.';
-    imaginationDreamAssets.append(empty);
-    return;
-  }
-  const groups = [
-    { type: 'place', label: 'Places' },
-    { type: 'character', label: 'Characters' },
-    { type: 'artifact', label: 'Artifacts' },
-  ];
-  const knownTypes = new Set(groups.map(g => g.type));
-  const extraTypes = [...new Set(nodes.map(n => n.type).filter(t => t && !knownTypes.has(t)))];
-  for (const t of extraTypes) groups.push({ type: t, label: t });
-
-  for (const group of groups) {
-    const groupNodes = nodes.filter(n => n.type === group.type);
-    if (!groupNodes.length) continue;
-    const heading = document.createElement('div');
-    heading.className = 'imagination-asset-group-title';
-    heading.textContent = `${group.label} (${groupNodes.length})`;
-    imaginationDreamAssets.append(heading);
-    for (const node of groupNodes) {
-      const item = document.createElement('button');
-      item.type = 'button';
-      item.className = 'imagination-asset-row';
-      item.dataset.type = node.type;
-      if (node.anchorUrl) {
-        const thumb = document.createElement('img');
-        thumb.src = node.anchorUrl;
-        thumb.alt = '';
-        thumb.className = 'imagination-asset-thumb';
-        item.append(thumb);
-      } else {
-        const dot = document.createElement('span');
-        dot.className = 'imagination-asset-dot';
-        dot.dataset.type = node.type;
-        item.append(dot);
-      }
-      const text = document.createElement('div');
-      text.className = 'imagination-asset-text';
-      const name = document.createElement('strong');
-      name.textContent = node.name;
-      const roleInfo = (node.dreamRoles || []).find(r => r.dreamId === dreamId)?.role;
-      if (roleInfo) {
-        const meta = document.createElement('span');
-        meta.className = 'subtext';
-        meta.textContent = roleInfo;
-        text.append(name, meta);
-      } else {
-        text.append(name);
-      }
-      item.append(text);
-      item.addEventListener('click', () => imagination.selectNode(node.id));
-      imaginationDreamAssets.append(item);
-    }
-  }
-}
-
-imaginationDreamClearBtn?.addEventListener('click', () => {
-  imagination.setDreamFilter(null);
-  if (imaginationDreamClearBtn) imaginationDreamClearBtn.hidden = true;
-  renderImaginationDreamList();
-  renderImaginationDreamAssets();
-});
 const rickroll = new RickrollPlayer(document);
 const tools = new ToolsPanel(document, {
   onUpdate: state => {
@@ -404,11 +204,6 @@ const turnDrawer = new TurnDrawer(document, {
 const memoryGraph = new MemoryGraph(document, {
   renderDetails: renderMemoryDetails,
   reload: () => reloadMemory(),
-  // A moon's card can jump to the same dream in Dreams & Imagination.
-  openDream: id => {
-    document.querySelector('[data-view="imagination"]')?.click();
-    dreams.showDream(id);
-  },
 });
 // A review can start a consolidation run on its own, so the Consolidation card checks in after each one.
 const memoryConversations = new MemoryConversations(document, {
@@ -426,7 +221,6 @@ const consolidation = new ConsolidationPanel(document, {
     const sky = document.getElementById('memory-sky');
     fireworks(sky && !sky.closest('[hidden]') ? sky : document.querySelector('.consolidate-card') || document.body);
     memoryConversations.load();
-    dreams.load();
     snapshots.load();
   },
   onIdentityReviewed: brain => { if (brain) renderBrain(brain); identity.load(); },
@@ -444,7 +238,6 @@ const snapshots = new SnapshotsPanel(document, {
     reloadMemory();
     memoryConversations.load();
     consolidation.load();
-    dreams.load();
   },
 });
 // Cards that fold down to their heading. The choice is remembered.
@@ -471,9 +264,7 @@ const steveSidebar = new SteveSidebar(document, (id, number, opener) => turnDraw
 const settingsPanel = document.getElementById('settings-panel');
 const viewButtons = document.querySelectorAll('.view-btn');
 const memorySubviewButtons = document.querySelectorAll('[data-memory-subview]');
-const dreamsSubviewButtons = document.querySelectorAll('[data-dreams-subview]');
 let memorySubview = 'memory';
-let dreamsSubview = 'dreams';
 
 function applyMemorySubview() {
   const inMemory = workspace.dataset.view === 'memory-dreams';
@@ -492,29 +283,12 @@ function applyMemorySubview() {
   if (inMemory && memorySubview === 'memory') reloadMemory();
 }
 
-function applyDreamsSubview() {
-  const inDreams = workspace.dataset.view === 'imagination';
-  dreamsPanel.hidden = !inDreams;
-  imaginationPanel.hidden = !inDreams;
-  imagination.setVisible(inDreams);
-  if (inDreams) {
-    void dreams.load().then(() => renderImaginationDreamList());
-  }
-}
-
 for (const btn of memorySubviewButtons) {
   btn.addEventListener('click', () => {
     const changed = memorySubview !== btn.dataset.memorySubview;
     memorySubview = btn.dataset.memorySubview;
     applyMemorySubview();
     if (changed) sparklePage(workspace);
-  });
-}
-
-for (const btn of dreamsSubviewButtons) {
-  btn.addEventListener('click', () => {
-    dreamsSubview = btn.dataset.dreamsSubview;
-    applyDreamsSubview();
   });
 }
 
@@ -525,9 +299,6 @@ function showView(requestedView) {
   if (view === 'memory' || view === 'identity') {
     memorySubview = view;
     view = 'memory-dreams';
-  } else if (view === 'dreams' || view === 'imagination') {
-    dreamsSubview = view;
-    view = 'imagination';
   } else if (view === 'behavior') {
     view = 'nerdstats';
   } else if (view === 'tools') {
@@ -538,7 +309,6 @@ function showView(requestedView) {
   workspace.dataset.view = view;
   conversation.hidden = view !== 'chat';
   memoryDreamsPanel.hidden = view !== 'memory-dreams';
-  if (dreamsImaginationPanel) dreamsImaginationPanel.hidden = view !== 'imagination';
   nerdstatsPanel.hidden = view !== 'nerdstats';
   if (tablePanel) tablePanel.hidden = view !== 'table';
   if (knowledgePanel) knowledgePanel.hidden = view !== 'knowledge';
@@ -546,9 +316,7 @@ function showView(requestedView) {
   behavior.setVisible(view === 'nerdstats');
   tools.setVisible(view === 'chat' || view === 'nerdstats');
   settingsPanel.hidden = view !== 'settings';
-  startersPanel.hidden = view !== 'starters';
   applyMemorySubview();
-  applyDreamsSubview();
   for (const button of viewButtons) {
     const active = button.dataset.view === view;
     // The page sweep and button click already supply the stars.
@@ -580,8 +348,8 @@ proposalCount.addEventListener('click', event => {
 for (const button of viewButtons) {
   button.addEventListener('click', () => showView(button.dataset.view));
 }
-for (const button of document.querySelectorAll('[data-open-starters], [data-open-chat]')) {
-  button.addEventListener('click', () => showView(button.hasAttribute('data-open-starters') ? 'starters' : 'chat'));
+for (const button of document.querySelectorAll('[data-open-chat]')) {
+  button.addEventListener('click', () => showView('chat'));
 }
 
 function renderState(state) {
@@ -943,45 +711,10 @@ function renderIdentityDossier(markdown = '') {
 function renderActivity(brain) {
   const activity = brain.conversationActivity || brain.activity;
   if (!activity) return;
-  starterControls.render(brain);
   activityLabel.hidden = ['open_conversation', 'conversation_starters', 'premise_deck'].includes(activity.activity_id);
   activityLabel.textContent = activity.label;
   activityLabel.title = activity.label;
   syncChatAvailability();
-}
-
-async function changeActivity(...requests) {
-  if (activityBusy || clearBusy || !currentBrain?.activity) return false;
-  const notice = starterError;
-  activityBusy = true;
-  syncChatAvailability();
-  notice.textContent = '';
-  notice.hidden = true;
-  renderActivity(currentBrain);
-  try {
-    let activity = currentBrain.activity;
-    for (const request of requests) {
-      const res = await fetch('/api/activity', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...request, expected_context_id: activity.activity_context_id }),
-      });
-      const data = await res.json();
-      if (!res.ok || !data.ok) throw new Error(data.error || 'Could not change activity.');
-      activity = data.activity || data.brain?.activity;
-      if (!activity) throw new Error('The activity update is missing.');
-      if (data.brain) renderBrain(data.brain);
-    }
-    return activity;
-  } catch (err) {
-    notice.textContent = err.message || String(err);
-    notice.hidden = false;
-    return false;
-  } finally {
-    activityBusy = false;
-    syncChatAvailability();
-    if (currentBrain) renderActivity(currentBrain);
-  }
 }
 
 async function clearChat(disposition) {
@@ -1440,11 +1173,6 @@ function connectWebSocket() {
       return;
     }
 
-    if (msg.type === 'deck_draw') {
-      void starterControls.drawNext();
-      return;
-    }
-
     if (msg.type === 'error') {
       console.warn('Server rejected a command:', msg.error);
     }
@@ -1458,7 +1186,6 @@ function connectWebSocket() {
 }
 
 pttBtn.addEventListener('click', () => togglePtt());
-window.addEventListener('focus', () => sendWs({ type: 'deck_focus' }));
 sendChatBtn.addEventListener('click', () => sendChat());
 retryChatBtn.addEventListener('click', () => { if (failedChat) return sendChat({ retry: failedChat }); });
 saveExchange.addEventListener('click', () => clearChat('saved_for_training'));

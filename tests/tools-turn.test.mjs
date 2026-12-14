@@ -16,8 +16,6 @@ function makeTempWorkspace() {
   const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'steve-tools-turn-'));
   fs.cpSync(path.join(repo, 'server'), path.join(root, 'server'), { recursive: true });
-  fs.cpSync(path.join(repo, 'content/starters'), path.join(root, 'content/starters'), { recursive: true });
-  fs.cpSync(path.join(repo, 'content/debate'), path.join(root, 'content/debate'), { recursive: true });
   fs.mkdirSync(path.join(root, 'public/js'), { recursive: true });
   fs.copyFileSync(path.join(repo, 'public/js/sse.js'), path.join(root, 'public/js/sse.js'));
   fs.copyFileSync(path.join(repo, 'package.json'), path.join(root, 'package.json'));

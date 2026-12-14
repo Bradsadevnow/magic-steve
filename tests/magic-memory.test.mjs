@@ -14,7 +14,6 @@ const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 function makeTempWorkspace() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'steve-magic-memory-'));
   fs.cpSync(path.join(repo, 'server'), path.join(root, 'server'), { recursive: true });
-  for (const dir of ['content/starters', 'content/debate']) fs.cpSync(path.join(repo, dir), path.join(root, dir), { recursive: true });
   fs.mkdirSync(path.join(root, 'public/js'), { recursive: true });
   fs.copyFileSync(path.join(repo, 'public/js/sse.js'), path.join(root, 'public/js/sse.js'));
   fs.copyFileSync(path.join(repo, 'package.json'), path.join(root, 'package.json'));

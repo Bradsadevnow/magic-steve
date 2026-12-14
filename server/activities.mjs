@@ -118,13 +118,3 @@ export function changeActivity({ sessionId = 'main', activityId, action, payload
 export function describeActivity(snapshot) {
   return snapshot ? JSON.stringify({ ...activityRef(snapshot), label: snapshot.label, context: snapshot.context }) : 'Legacy activity unknown';
 }
-
-export function listStarterDraws(activity) {
-  if (activity.activity_id !== 'conversation_starters') return [];
-  return getDb().prepare(`SELECT context_json FROM activity_contexts
-    WHERE activity_run_id = ? AND json_extract(context_json, '$.context.data.question_id') IS NOT NULL
-    ORDER BY rowid DESC LIMIT 12`).all(activity.activity_run_id).map(({ context_json }) => {
-    const { question, topic_label, draw_number, question_id } = JSON.parse(context_json).context.data;
-    return { question, topic_label, draw_number, question_id };
-  });
-}

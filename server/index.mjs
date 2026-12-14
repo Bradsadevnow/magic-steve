@@ -14,7 +14,6 @@ import {
   getIdentityContext,
   getLatestIdentityRevision,
   getPublicLlmConfig,
-  getRecentDreams,
   getRecentReceipts,
   closeMemoryStore,
   DATA_DIR,
@@ -31,11 +30,7 @@ import {
 import { AFFECT_BASELINE, getAffectMoodLabel, getAffectState, initAffect } from './affect.mjs';
 import { fetchUnslothModels, getChatConfig } from './llm.mjs';
 import { isSleepRunning, runSleepCycle } from './sleep.mjs';
-import { getDreamConsole } from './dream-preview.mjs';
-import { getBedtime, getConsolidation, listDreamMoons, onRunDream, onRunStep, reviewIdentityProposal, startConsolidation } from './consolidation.mjs';
-import { anchorImagePath, getImaginationSnapshot, isFleshingOut, paintImaginationAnchor, seedImaginationFromDreams, startFleshOut, startPaintAnchors } from './imagination.mjs';
-import { dealDaydream, getDaydream, playDaydream, redrawDaydreamHand } from './daydream.mjs';
-import { deleteShow, getShowConsole, queueShowForDream, scenePicturePath, startPainting, startShow } from './dream-show.mjs';
+import { getBedtime, getConsolidation, onRunStep, reviewIdentityProposal, startConsolidation } from './consolidation.mjs';
 import { deleteSnapshot, listSnapshots, restoreSnapshot, takeSnapshot } from './memory-snapshots.mjs';
 import { deleteMemoryExchange, extractMemoryExchange, getMemoryExchange, listMemoryExchanges } from './memory-extraction.mjs';
 import { debriefGame, talkAtTable } from './magic/debrief.mjs';
@@ -52,9 +47,7 @@ import { cardArt, cardInfo } from './magic/card-art.mjs';
 import { listDecks, readDeckDetail } from './magic/decks.mjs';
 import { callOpenAiChat, callUnslothChat, getOpenAiConfig, resolveActiveModel } from './llm.mjs';
 import { getConversationPrompt, getLastPrompt, runGovernedTurn } from './turn.mjs';
-import { getConversationActivity, getCurrentActivity, changeActivity, listActivities, listStarterDraws } from './activities.mjs';
-import { getPremiseDeckConfig, savePremiseDeckConfig } from './premise-deck.mjs';
-import { getStarterDeckConfig, saveStarterDeckConfig } from './starter-deck.mjs';
+import { getConversationActivity, getCurrentActivity, changeActivity, listActivities } from './activities.mjs';
 import { getBehaviorDetail, getToolReceipt, latestCommittedBehaviorTurn, listBehaviorTurns, listToolReceipts, recordBehaviorEvent, recoverBehaviorTurns, saveBehaviorFeedback } from './behavior.mjs';
 import { applyDeckAction, setToolFrozen, toolState, undoToolReceipt } from './tools/runtime.mjs';
 import { keepEpisode, listMemoryLibrary, MEMORY_RECALL_WINDOW, prepareMemoryQuery, refreshMemoryIndex, searchMemories } from './memory-recall.mjs';
@@ -87,7 +80,6 @@ function startBedtime(trigger = 'extract') {
 function memoryBusyReason() {
   if (getConsolidation().running) return 'Steve is consolidating.';
   if (isSuggestingLinks()) return 'Steve is finding links.';
-  if (isFleshingOut()) return 'Steve is fleshing out his imagination.';
   if (isSleepRunning()) return 'Steve is sleeping on his notes.';
   return '';
 }
@@ -133,9 +125,6 @@ const state = {
 };
 
 const clients = new Set();
-let deckCockpit = null;
-// Dream Theater: every consolidation dream gets a storybook; Brad starts each one himself.
-onRunDream(dreamId => queueShowForDream(dreamId));
 // Each step of a run reaches the cockpit as it happens, so bedtime plays out live.
 onRunStep(() => broadcastBrain());
 let chatsInProgress = 0;
@@ -282,7 +271,6 @@ function getBrainSnapshot() {
   return {
     activity,
     conversationActivity: getConversationActivity('main', activity),
-    ...(activity.activity_id === 'conversation_starters' ? { starterDraws: listStarterDraws(activity) } : {}),
     activities: listActivities(),
     llm: { ...getPublicLlmConfig(), liveProvider: openAi ? 'openai' : 'unsloth' },
     affect: {
@@ -295,7 +283,6 @@ function getBrainSnapshot() {
     conversationTitle: getConversationTitle('main'),
     proposals: listProposals('pending', 25),
     facts: listActiveFacts(40),
-    dreams: getRecentDreams(8),
     identityContext: getIdentityContext(),
     identityAnchors: getIdentityAnchors().immutable_charter,
     identityRevision: getLatestIdentityRevision(),
@@ -750,8 +737,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === 'GET' && pathname === '/api/memory/library') {
       return sendJson(res, 200, { ok: true, memories: listMemoryLibrary({ includeRecallHistory: true }), recallWindow: MEMORY_RECALL_WINDOW,
-        links: listMemoryLinks(), merges: listMemoryMerges(), replaced: listReplacedMemories(), findingLinks: isSuggestingLinks(), linkPass: linkPassStatus(),
-        dreams: listDreamMoons(), retired: listRetiredMemories() });
+        links: listMemoryLinks(), merges: listMemoryMerges(), replaced: listReplacedMemories(), findingLinks: isSuggestingLinks(), linkPass: linkPassStatus(), retired: listRetiredMemories() });
     }
     if (memoryRevive) {
       if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'Method unavailable.' });
@@ -846,47 +832,6 @@ const server = http.createServer(async (req, res) => {
     }
     return sendJson(res, 405, { ok: false, error: 'Method unavailable.' });
   }
-  if (pathname === '/api/imagination' || pathname === '/api/imagination/seed' || pathname.startsWith('/api/imagination/')) {
-    try {
-      if (req.method === 'GET' && pathname === '/api/imagination') {
-        return sendJson(res, 200, { ok: true, ...getImaginationSnapshot() });
-      }
-      if (req.method === 'POST' && pathname === '/api/imagination/seed') {
-        const body = await readJsonBody(req).catch(() => ({}));
-        const result = await seedImaginationFromDreams({ reset: Boolean(body?.reset) });
-        return sendJson(res, 200, { ok: true, ...result, ...getImaginationSnapshot() });
-      }
-      const anchorGet = /^\/api\/imagination\/anchors\/(\d+)$/.exec(pathname);
-      if (req.method === 'GET' && anchorGet) {
-        const filePath = anchorImagePath(Number(anchorGet[1]));
-        if (!fsSync.existsSync(filePath)) return sendJson(res, 404, { ok: false, error: 'Anchor image not found.' });
-        const bytes = await fs.readFile(filePath);
-        res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'no-store' });
-        res.end(bytes);
-        return;
-      }
-      if (req.method === 'POST' && pathname === '/api/imagination/flesh-out') {
-        const started = startFleshOut();
-        started.finished?.then(() => broadcastBrain()).catch(error => console.warn('Imagination flesh-out:', error.message));
-        const { finished: _, ...status } = started;
-        return sendJson(res, started.started ? 202 : 200, { ok: true, ...status, ...getImaginationSnapshot() });
-      }
-      if (req.method === 'POST' && pathname === '/api/imagination/paint-anchors') {
-        const started = startPaintAnchors();
-        started.finished?.then(() => broadcastBrain()).catch(error => console.warn('Imagination anchors:', error.message));
-        const { finished: _, ...status } = started;
-        return sendJson(res, started.started ? 202 : 200, { ok: true, ...status, ...getImaginationSnapshot() });
-      }
-      const anchorPost = /^\/api\/imagination\/nodes\/(\d+)\/anchor$/.exec(pathname);
-      if (req.method === 'POST' && anchorPost) {
-        const painted = await paintImaginationAnchor(Number(anchorPost[1]));
-        return sendJson(res, 200, { ok: true, ...painted, ...getImaginationSnapshot() });
-      }
-      return sendJson(res, 404, { ok: false, error: 'Imagination route not found.' });
-    } catch (error) {
-      return sendJson(res, 400, { ok: false, error: error.message });
-    }
-  }
   if (req.method === 'GET' && pathname === '/api/state') {
     return sendJson(res, 200, {
       state,
@@ -898,71 +843,6 @@ const server = http.createServer(async (req, res) => {
   }
   if (req.method === 'GET' && pathname === '/api/training-exchanges') {
     return sendJson(res, 200, { ok: true, exchanges: listTrainingExchanges() });
-  }
-  if (pathname === '/api/daydream' || pathname.startsWith('/api/daydream/')) {
-    if (!isLocalRequest(req) || (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`)) {
-      return sendJson(res, 403, { ok: false, error: 'Daydreams are available locally.' });
-    }
-    try {
-      if (req.method === 'GET' && pathname === '/api/daydream') return sendJson(res, 200, { ok: true, ...getDaydream() });
-      if (req.method === 'POST' && pathname === '/api/daydream/deal') {
-        const { pack } = await readJsonBody(req);
-        return sendJson(res, 200, { ok: true, ...dealDaydream({ pack }) });
-      }
-      if (req.method === 'POST' && pathname === '/api/daydream/redraw') return sendJson(res, 200, { ok: true, ...redrawDaydreamHand() });
-      if (req.method === 'POST' && pathname === '/api/daydream/play') {
-        const { card } = await readJsonBody(req);
-        const { done, ...state } = playDaydream(card);
-        done.finally(() => broadcastBrain());
-        return sendJson(res, 202, { ok: true, ...state });
-      }
-      return sendJson(res, 404, { ok: false, error: 'Daydream route not found.' });
-    } catch (error) {
-      return sendJson(res, 400, { ok: false, error: error.message });
-    }
-  }
-  if (pathname === '/api/dreams' || pathname.startsWith('/api/dreams/')) {
-    if (!isLocalRequest(req) || (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`)) {
-      return sendJson(res, 403, { ok: false, error: 'Dream controls are available locally.' });
-    }
-    try {
-      if (req.method === 'GET' && pathname === '/api/dreams') {
-        return sendJson(res, 200, { ok: true, ...getDreamConsole(), ...getShowConsole() });
-      }
-      const makeShow = /^\/api\/dreams\/(\d+)\/show$/.exec(pathname);
-      if (req.method === 'POST' && makeShow) {
-        const { showId } = startShow(Number(makeShow[1]));
-        return sendJson(res, 202, { ok: true, showId });
-      }
-      const media = /^\/api\/dreams\/shows\/(\d+)\/scene-([1-4])(-detail)?\.png$/.exec(pathname);
-      if (req.method === 'GET' && media) {
-        const id = Number(media[1]), n = Number(media[2]);
-        const file = scenePicturePath(id, n, media[3] ? 'detail' : 'wide');
-        if (!fsSync.existsSync(file)) return sendJson(res, 404, { ok: false, error: 'Nothing saved for that scene yet.' });
-        const bytes = fsSync.readFileSync(file);
-        res.writeHead(200, { 'Content-Type': 'image/png', 'Content-Length': bytes.length, 'Cache-Control': 'no-store' });
-        return res.end(bytes);
-      }
-      const show = /^\/api\/dreams\/shows\/(\d+)(?:\/(pictures|scenes\/([1-4])\/(image)(\/detail)?))?$/.exec(pathname);
-      if (show) {
-        const id = Number(show[1]);
-        if (req.method === 'DELETE' && !show[2]) {
-          deleteShow(id);
-          return sendJson(res, 200, { ok: true });
-        }
-        if (req.method === 'POST' && show[2] === 'pictures') {
-          startPainting(id);
-          return sendJson(res, 202, { ok: true });
-        }
-        if (req.method === 'POST' && show[4] === 'image') {
-          startPainting(id, Number(show[3]), show[5] ? 'detail' : 'wide');
-          return sendJson(res, 202, { ok: true });
-        }
-      }
-      return sendJson(res, 404, { ok: false, error: 'Dream route not found.' });
-    } catch (error) {
-      return sendJson(res, 400, { ok: false, error: error.message });
-    }
   }
   if (req.method === 'POST' && pathname === '/api/chat/clear') {
     try {
@@ -1038,22 +918,6 @@ const server = http.createServer(async (req, res) => {
   if (req.method === 'GET' && pathname === '/api/activities') {
     return sendJson(res, 200, { ok: true, activities: listActivities(), activity: getCurrentActivity() });
   }
-  if (pathname === '/api/premise-deck' || pathname === '/api/starter-deck') {
-    const isQuestionDeck = pathname === '/api/starter-deck';
-    const readDeck = isQuestionDeck ? getStarterDeckConfig : getPremiseDeckConfig;
-    const saveDeck = isQuestionDeck ? saveStarterDeckConfig : savePremiseDeckConfig;
-    if (req.method === 'GET') return sendJson(res, 200, { ok: true, ...readDeck() });
-    if (req.method === 'POST') {
-      try {
-        const { revision, cards, deletedIds } = await readJsonBody(req);
-        const result = saveDeck(revision, cards, deletedIds);
-        if (result.ok && isQuestionDeck) broadcastBrain();
-        return sendJson(res, result.conflict ? 409 : 200, result);
-      } catch (err) {
-        return sendJson(res, 400, { ok: false, error: err.message || 'Could not save the deck.' });
-      }
-    }
-  }
   if (req.method === 'POST' && pathname === '/api/activity') {
     try {
       const body = await readJsonBody(req);
@@ -1070,23 +934,6 @@ const server = http.createServer(async (req, res) => {
     const result = await runSleepCycle({ trigger: 'manual' });
     broadcastBrain();
     return sendJson(res, result.ok ? 200 : 400, { ...result, brain: getBrainSnapshot() });
-  }
-  if (req.method === 'GET' && pathname === '/api/stream-deck') {
-    if (!isLocalDeckRequest(req)) return sendJson(res, 403, { ok: false, error: 'Stream Deck commands are local only.' });
-    try {
-      const action = reqUrl.searchParams.get('action');
-      if (action !== 'draw') return sendJson(res, 400, { ok: false, error: 'Unknown Stream Deck command.' });
-      if (chatsInProgress) {
-        return sendJson(res, 409, { ok: false, error: 'Wait for Steve to finish before drawing.' });
-      }
-      const cockpit = deckCockpit?.readyState === 1 && deckCockpit.role === 'controls' ? deckCockpit
-        : [...clients].findLast(client => client.role === 'controls' && client.readyState === 1);
-      if (!cockpit) return sendJson(res, 409, { ok: false, error: 'Open Steve’s cockpit first.' });
-      cockpit.send(JSON.stringify({ type: 'deck_draw', source: 'streamdeck' }));
-      return sendJson(res, 202, { ok: true });
-    } catch (err) {
-      return sendJson(res, 400, { ok: false, error: err.message || 'Invalid Stream Deck command.' });
-    }
   }
   if (req.method === 'POST' && pathname === '/api/proposals/review') {
     try {
@@ -1185,20 +1032,13 @@ wss.on('connection', (ws) => {
 
     if (msg.type === 'hello') {
       ws.role = ['controls', 'agent'].includes(msg.role) ? msg.role : 'unknown';
-      if (ws.role === 'controls' && msg.focused === true) deckCockpit = ws;
       broadcast({ type: 'presence', state });
-      return;
-    }
-
-    if (msg.type === 'deck_focus' && ws.role === 'controls') {
-      deckCockpit = ws;
       return;
     }
 
   });
 
   ws.on('close', () => {
-    if (ws === deckCockpit) deckCockpit = null;
     clients.delete(ws);
     broadcast({ type: 'presence', state });
   });

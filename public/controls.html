@@ -22,7 +22,6 @@
         <nav class="workspace-nav" aria-label="Cockpit views">
           <button type="button" class="view-btn active" data-view="chat" aria-pressed="true"><span class="nav-icon sticker-glyph" data-sticker="chat" aria-hidden="true"></span><span>Chat</span></button>
           <button type="button" class="view-btn" data-view="table" aria-pressed="false" aria-controls="table-panel"><span class="nav-icon table-nav-icon" aria-hidden="true">🃏</span><span>Table</span></button>
-          <button type="button" class="view-btn" data-view="starters" aria-pressed="false" aria-controls="starters-panel"><span class="nav-icon sticker-glyph" data-sticker="deck" aria-hidden="true"></span><span>Starters</span></button>
           <button type="button" class="view-btn" data-view="memory-dreams" aria-pressed="false" aria-controls="memory-dreams-panel" aria-label="Memory">
             <span class="nav-icon sticker-glyph" data-sticker="memory" aria-hidden="true"></span><span>Memory</span>
             <span class="nav-badge-group">
@@ -31,7 +30,6 @@
             </span>
           </button>
           <button type="button" class="view-btn" data-view="knowledge" aria-pressed="false" aria-controls="knowledge-panel"><span class="nav-icon table-nav-icon" aria-hidden="true">📚</span><span>Knowledge</span></button>
-          <button type="button" class="view-btn" data-view="imagination" aria-pressed="false" aria-controls="dreams-imagination-panel"><span class="nav-icon sticker-glyph" data-sticker="moon" aria-hidden="true"></span><span>Dreams &amp; Imagination</span></button>
           <button type="button" class="view-btn" data-view="nerdstats" aria-pressed="false" aria-controls="nerdstats-panel"><span class="nav-icon sticker-glyph" data-sticker="stats" aria-hidden="true"></span><span>NerdStats</span></button>
           <button type="button" class="view-btn" data-view="settings" aria-pressed="false"><span class="nav-icon sticker-glyph" data-sticker="settings" aria-hidden="true"></span><span>Settings</span></button>
         </nav>
@@ -64,14 +62,6 @@
                 <span id="steve-confidence-value" class="steve-stat-value" aria-hidden="true"></span>
               </div>
             </div>
-            <section id="chat-activity-strip" class="chat-activity-strip" aria-labelledby="current-starter-title">
-              <div class="row starter-card-meta">
-                <h3 id="current-starter-title" class="field-label">Activity</h3>
-                <button class="btn quiet sm" data-sticker="deck" data-open-starters type="button">Starters</button>
-              </div>
-              <p id="starter-configuration" class="subtext"></p>
-              <button id="chat-starter-draw" data-sparkle-click="custom" data-sticker="deck" class="btn primary sm" type="button" disabled hidden>Draw</button>
-            </section>
             <section id="steve-reaction" aria-labelledby="steve-reaction-title" hidden>
               <div class="steve-reaction-heading">
                 <h3 id="steve-reaction-title" class="field-label">Last reaction</h3>
@@ -195,68 +185,6 @@
         </aside>
       </div>
 
-
-      <section id="starters-panel" class="settings starter-setup" aria-labelledby="starters-title" hidden>
-        <div class="reactions-header">
-          <h1 id="starters-title">Starters</h1>
-          <button class="btn quiet" data-sticker="chat" data-open-chat type="button">Back to chat</button>
-        </div>
-        <div class="card stack">
-          <div class="row starter-card-meta">
-            <h2 class="field-label">Active deck &amp; opener</h2>
-            <button id="starter-draw" data-sparkle-click="custom" data-sticker="deck" class="btn primary" type="button" disabled>Draw</button>
-          </div>
-          <div id="starter-controls" hidden>
-            <div class="starter-current" id="starter-current" hidden>
-              <div class="row starter-card-meta">
-                <span id="starter-topic" class="activity-pill"></span>
-                <span id="starter-progress" class="subtext"></span>
-              </div>
-              <p id="starter-question"></p>
-              <p id="activity-challenge" class="challenge" hidden></p>
-            </div>
-            <div class="row">
-              <button id="starter-repeat" data-sticker="deck" class="btn quiet sm" type="button">Repeat opener</button>
-              <button id="starter-reset" class="btn quiet sm" type="button">Reset deck</button>
-            </div>
-            <form id="challenge-form" class="row" hidden>
-              <input id="challenge-input" aria-label="Opener twist" type="text" placeholder="Twist for the next repeat…" maxlength="2000" required />
-              <button class="btn quiet sm" type="submit">Set twist</button>
-            </form>
-          </div>
-          <p id="starter-error" class="error-msg" role="alert" hidden></p>
-        </div>
-        <div class="card stack">
-          <div class="row starter-card-meta">
-            <label><span class="field-label">Opening format</span>
-              <select id="starter-format">
-                <option value="conversation_starters">Ask a question</option>
-                <option value="premise_deck">Defend a position</option>
-              </select>
-            </label>
-            <button id="manage-premises" class="btn quiet sm" type="button" aria-haspopup="dialog"><span class="sticker sticker-manage-cards"><span>Manage cards</span></span></button>
-          </div>
-          <p class="subtext">Drawing in Chat gives Steve the first move.</p>
-          <section class="stack" id="starter-topic-panel" aria-label="Question topics">
-            <div class="row starter-card-meta">
-              <span id="starter-topic-count" class="subtext"></span>
-              <div class="row">
-                <button id="starter-all-topics" data-sticker="save" class="btn quiet sm" type="button">Select all</button>
-                <button id="starter-clear-topics" data-sticker="close" class="btn quiet sm" type="button">Clear topics</button>
-              </div>
-            </div>
-            <fieldset id="starter-topics" class="starter-topics" aria-label="Question topics"></fieldset>
-          </section>
-          <label id="draw-order-options" hidden>
-            <span class="field-label">Draw order</span>
-            <select id="draw-order"><option value="test">Test order</option><option value="shuffle">Shuffle</option></select>
-          </label>
-        </div>
-        <details class="settings-group" id="starter-history-panel" hidden>
-          <summary>Recent questions</summary>
-          <ol id="starter-history" class="settings-content starter-history"></ol>
-        </details>
-      </section>
 
       <section id="memory-dreams-panel" class="settings memory-dreams-page" aria-labelledby="memory-dreams-title" hidden>
         <header class="memory-dreams-head">
@@ -456,172 +384,6 @@
       </section>
 
 
-      <section id="dreams-imagination-panel" class="settings memory-dreams-page" aria-label="Dreams &amp; Imagination" hidden>
-      <section id="imagination-panel" class="settings imagination-page" aria-labelledby="imagination-title" hidden>
-        <header class="imagination-head">
-          <div>
-            <h1 id="imagination-title">Imagination</h1>
-            <p id="imagination-status" class="subtext" role="status">Steve’s dream-world scene builder — separate from factual memory.</p>
-          </div>
-          <div class="row">
-            <input id="imagination-search" type="search" placeholder="Filter places, cast, props…" aria-label="Search imagination" />
-            <button id="imagination-seed" data-sticker="wand" class="btn primary sm" type="button">Re-seed from dreams</button>
-          </div>
-        </header>
-        <div class="imagination-toolbar">
-          <div class="memory-view-switch" role="group" aria-label="Imagination view">
-            <button id="imagination-view-tree" class="btn sm quiet" type="button" aria-pressed="false">Tree</button>
-            <button id="imagination-view-sky" data-sticker="moon" class="btn sm quiet" type="button" aria-pressed="true">Sky</button>
-          </div>
-          <div class="subview-nav" role="group" aria-label="Node types">
-            <button type="button" class="subview-btn active" data-imagination-type="all" aria-pressed="true">All</button>
-            <button type="button" class="subview-btn" data-imagination-type="place" aria-pressed="false">Places</button>
-            <button type="button" class="subview-btn" data-imagination-type="character" aria-pressed="false">Characters</button>
-            <button type="button" class="subview-btn" data-imagination-type="artifact" aria-pressed="false">Artifacts</button>
-          </div>
-        </div>
-        <div class="imagination-layout">
-          <div id="imagination-tree" class="imagination-tree" aria-label="Imagination scene hierarchy" hidden></div>
-          <div id="imagination-sky-wrap" class="card imagination-sky">
-            <canvas id="imagination-canvas" aria-label="Imagination constellation"></canvas>
-            <ul class="imagination-legend" aria-label="Node types">
-              <li data-type="place">Places</li>
-              <li data-type="character">Characters</li>
-              <li data-type="artifact">Artifacts</li>
-              <li data-type="anchor">Concept art ready</li>
-            </ul>
-            <div class="memory-sky-zoom" role="group" aria-label="Zoom">
-              <button id="imagination-zoom-in" class="btn sm quiet" type="button" aria-label="Zoom in">+</button>
-              <button id="imagination-zoom-out" class="btn sm quiet" type="button" aria-label="Zoom out">−</button>
-              <button id="imagination-fit" data-sticker="search" class="btn sm quiet" type="button">Fit</button>
-            </div>
-          </div>
-          <div class="imagination-side-wrap">
-            <div class="imagination-side-toggle" role="group" aria-label="Sidebar view">
-              <button id="imagination-side-dreams" data-sticker="moon" class="btn sm quiet active" type="button" aria-pressed="true">Dream library</button>
-              <button id="imagination-side-daydreams" data-sticker="moon" class="btn sm quiet" type="button" aria-pressed="false">✨ Daydreams</button>
-              <button id="imagination-side-inspector" data-sticker="search" class="btn sm quiet" type="button" aria-pressed="false">Inspector</button>
-            </div>
-            <aside id="imagination-dream-drawer" class="card imagination-dream-drawer" aria-label="Dream library filter">
-              <div class="row" style="justify-content: space-between; align-items: center;">
-                <span id="imagination-drawer-label" class="field-label">Select a dream</span>
-                <button id="imagination-dream-clear" class="btn sm quiet" type="button" hidden>Show all</button>
-              </div>
-              <div id="imagination-dream-list" class="dream-archive"></div>
-              <div id="imagination-dream-assets-wrap" class="imagination-dream-assets-wrap" hidden>
-                <div class="field-label"><span id="imagination-assets-label">Assets in this dream</span> <span id="imagination-dream-assets-count" class="subtext"></span></div>
-                <div id="imagination-dream-assets" class="imagination-dream-assets"></div>
-              </div>
-            </aside>
-            <aside id="imagination-inspector" class="card imagination-inspector" aria-label="Selected imagination node" hidden></aside>
-          </div>
-        </div>
-        <section id="daydream-deck" class="card daydream-deck" aria-labelledby="daydream-title" data-working="false">
-          <header class="daydream-head">
-            <div>
-              <h2 id="daydream-title" class="daydream-title">✨ Daydream deck</h2>
-              <p class="subtext">Fill in the black card and Steve daydreams it into a storybook, painted from his world.</p>
-            </div>
-            <div class="row">
-              <select id="daydream-pack" aria-label="Card pack">
-                <option value="all">All cards</option>
-                <option value="uw">Unicorn Warehouse</option>
-                <option value="standard">Standard</option>
-              </select>
-              <button id="daydream-draw" data-sticker="deck" class="btn primary sm" type="button">Draw black card</button>
-              <button id="daydream-redraw" data-sticker="deck" class="btn quiet sm" type="button" disabled>Redraw hand</button>
-            </div>
-          </header>
-          <div class="cards-tabletop daydream-table">
-            <button id="daydream-stack" class="cards-deck-stack" type="button" title="Draw black card">
-              <img src="/assets/uw/unicorn-mascot.webp" alt="" class="cards-deck-emblem" />
-              <span class="cards-deck-label">Draw</span>
-            </button>
-            <article class="cards-black-card" aria-label="Black prompt card">
-              <span class="cards-tag">Black card</span>
-              <img id="daydream-black-art" class="cards-card-art" alt="" hidden />
-              <p id="daydream-black">Draw a black card to start a daydream.</p>
-            </article>
-            <article class="cards-played-slot" aria-label="Your filled-in card">
-              <span class="cards-tag">Your daydream</span>
-              <p id="daydream-picked" data-empty="true">Your card goes here.</p>
-              <button id="daydream-go" data-sticker="wand" class="btn primary sm daydream-go" type="button" hidden>✨ Daydream it</button>
-            </article>
-            <article class="cards-steve-card daydream-steve-card" aria-label="Steve's daydream">
-              <span class="cards-tag">Steve</span>
-              <p id="daydream-steve" class="cards-steve-reply" role="status">Steve is waiting for a card…</p>
-              <div id="daydream-bar" class="daydream-bar" hidden><span></span></div>
-              <button id="daydream-play" data-sticker="play" class="btn sm sticker-action" type="button" hidden>▶ Play on stage</button>
-            </article>
-          </div>
-          <p id="daydream-message" class="subtext" role="status"></p>
-          <section class="cards-hand-section" aria-label="Your hand">
-            <div class="row daydream-hand-head">
-              <span class="field-label">Your hand · pick one</span>
-              <form id="daydream-custom-form" class="row">
-                <input id="daydream-custom" type="text" maxlength="200" placeholder="Or write your own white card…" aria-label="Your own white card" />
-                <button class="btn sm quiet" type="submit">Use mine</button>
-              </form>
-            </div>
-            <div id="daydream-hand" class="cards-hand-grid"></div>
-          </section>
-        </section>
-      </section>
-      <section id="dreams-panel" class="settings dream-page" aria-labelledby="dreams-title" hidden>
-        <header class="dream-page-head">
-          <h1 id="dreams-title">Dreams</h1>
-          <div class="dream-page-status">
-            <p id="dream-status" class="subtext" role="status"></p>
-          </div>
-        </header>
-        <div class="dream-workspace">
-          <nav class="dream-library" aria-labelledby="dream-library-title">
-            <h2 id="dream-library-title">Dream library</h2>
-            <div id="dream-archive" class="dream-archive"></div>
-          </nav>
-          <div class="dream-workspace-body">
-            <p id="dream-empty" class="dream-empty cute-empty" hidden>No dreams yet. Sweet ones are coming.</p>
-            <section id="dream-selected" class="dream-selected" aria-labelledby="dream-selected-title" hidden>
-              <header class="dream-selected-head">
-                <div>
-                  <h2 id="dream-selected-title"></h2>
-                  <p id="dream-date" class="subtext"></p>
-                </div>
-                <button id="dream-make" data-sticker="wand" class="btn sm sticker-action" type="button" hidden>Make a storybook</button>
-              </header>
-              <details id="dream-story-disclosure" class="dream-story-disclosure">
-                <summary>Read dream</summary>
-                <p id="dream-provenance" class="subtext"></p>
-                <div id="dream-story" class="dream-story"></div>
-                <p id="dream-motifs" class="subtext"></p>
-              </details>
-            </section>
-            <section id="dream-theater" class="dream-show" aria-labelledby="dream-theater-title" hidden>
-              <header class="dream-show-head">
-                <div class="dream-show-heading">
-                  <h2 id="dream-theater-title">Dream Theater</h2>
-                  <p id="dream-show-status" class="subtext" role="status"></p>
-                </div>
-                <div class="dream-show-tools">
-                  <div id="dream-version-picker" class="dream-version" hidden>
-                    <label for="dream-version">Version</label>
-                    <select id="dream-version"></select>
-                  </div>
-                  <div id="dream-show-actions" class="dream-show-actions"></div>
-                </div>
-              </header>
-              <p id="dream-show-error" class="subtext dream-show-error" hidden></p>
-              <ol id="dream-scenes" class="dream-scenes"></ol>
-              <details id="dream-show-options" class="dream-show-options" hidden>
-                <summary>Storybook options</summary>
-                <p id="dream-palette" class="subtext"></p>
-                <div id="dream-show-secondary" class="dream-show-actions"></div>
-              </details>
-            </section>
-          </div>
-        </div>
-      </section>
-      </section>
       <section id="table-panel" class="settings table-page" aria-labelledby="table-title" hidden>
         <header class="table-head">
           <div class="table-title-wrap">
@@ -1057,47 +819,6 @@
         <div id="mood-universe-readout" class="universe-readout" aria-live="polite"></div>
       </div>
     </dialog>
-    <dialog id="premise-editor" class="premise-editor" aria-labelledby="premise-editor-title">
-      <header class="premise-editor-header">
-        <div>
-          <h2 id="premise-editor-title">Manage cards</h2>
-          <p id="premise-editor-help" class="subtext">Saved changes apply after a deck reset.</p>
-        </div>
-        <button id="premise-add" data-sticker="add" class="btn primary" type="button" disabled>Add card</button>
-      </header>
-      <div class="premise-editor-layout">
-        <div class="premise-browser">
-          <div class="premise-filters">
-            <label><span id="premise-search-label" class="field-label">Find a card</span><input id="premise-search" type="search" placeholder="Search the deck" autofocus /></label>
-            <label id="premise-filter-field" hidden><span class="field-label">Filter by topic</span><select id="premise-topic-filter"><option value="">All topics</option></select></label>
-          </div>
-          <div id="premise-list" class="premise-list" role="group" aria-label="Cards"></div>
-          <p id="premise-count" class="subtext"></p>
-        </div>
-        <fieldset id="premise-fields" class="stack" disabled>
-          <label id="premise-text-label" for="premise-text" class="premise-field-label">Card text</label>
-          <textarea id="premise-text" rows="4" maxlength="500"></textarea>
-          <label id="premise-topic-field" hidden><span class="field-label">Topic</span><select id="premise-topic"></select></label>
-          <label class="toggle"><span>Include in deck</span><input id="premise-enabled" type="checkbox" /></label>
-          <div class="row" id="premise-order-buttons">
-            <button id="premise-first" class="btn sm" type="button">Move to first</button>
-            <button id="premise-earlier" class="btn sm" type="button">Move up</button>
-            <button id="premise-later" class="btn sm" type="button">Move down</button>
-          </div>
-          <button id="premise-remove-draft" data-sticker="trash" class="btn quiet sm" type="button" hidden>Delete card</button>
-        </fieldset>
-      </div>
-      <footer class="premise-editor-footer">
-        <div class="premise-feedback">
-          <p id="premise-error" class="error-msg" role="alert"></p>
-          <p id="premise-status" class="subtext" role="status"></p>
-        </div>
-        <div class="row">
-          <button id="premise-close" data-sticker="close" class="btn quiet" type="button">Close</button>
-          <button id="premise-save" data-sticker="save" class="btn primary" type="button" disabled>Save changes</button>
-        </div>
-      </footer>
-    </dialog>
     <div id="bedtime-overlay" class="bedtime-overlay" role="dialog" aria-modal="false" aria-labelledby="bedtime-title" hidden>
       <div class="bedtime-sky" aria-hidden="true">
         <div class="bedtime-fx bedtime-fx--night"><i></i><i></i><i></i></div>
@@ -1110,7 +831,6 @@
         <p id="bedtime-subtitle" class="bedtime-subtitle"></p>
         <ol id="bedtime-steps" class="bedtime-steps"></ol>
         <div id="bedtime-wake" class="bedtime-wake" hidden>
-          <p id="bedtime-dream-title" class="bedtime-dream-title"></p>
           <div id="bedtime-chips" class="bedtime-chips"></div>
           <details id="bedtime-changes" class="bedtime-changes" hidden>
             <summary id="bedtime-changes-count">What changed tonight</summary>
@@ -1118,10 +838,6 @@
             <details id="bedtime-changes-refused" class="bedtime-changes-refused" hidden></details>
           </details>
           <p id="bedtime-missed" class="subtext"></p>
-          <div class="row bedtime-wake-actions">
-            <button id="bedtime-watch" data-sticker="moon" class="btn bedtime-tuck" type="button" disabled>▶ Watch his dream</button>
-            <span id="bedtime-watch-status" class="subtext" role="status"></span>
-          </div>
         </div>
         <div class="row bedtime-actions">
           <button id="bedtime-minimize" data-sticker="moon" class="btn quiet sm" type="button">Watch from the corner</button>
@@ -1131,6 +847,5 @@
       <button id="bedtime-pill" class="bedtime-pill" type="button" hidden><span id="bedtime-pill-text">💤 Steve is asleep</span></button>
     </div>
     <script type="module" src="/js/controls.js"></script>
-    <script type="module" src="/js/premise-editor.js"></script>
   </body>
 </html>

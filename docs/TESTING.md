@@ -5,7 +5,7 @@ Use Node.js 24 and install the locked dependencies with `npm ci`. Run `npm test`
 | Change | Focused check | What still needs a live check |
 | --- | --- | --- |
 | Chat or turn contracts | `node --test tests/chat-integration.test.mjs tests/streaming.test.mjs` | Provider account access and model output quality |
-| Memory, imagination, or storybooks | `node --test tests/governance-guards.test.mjs tests/imagination.test.mjs tests/dream-show.test.mjs tests/daydream.test.mjs` | Live image quality |
+| Memory and consolidation | `node --test tests/governance-guards.test.mjs tests/magic-evidence.test.mjs` | Real-data consolidation |
 | Bedtime or the memory constellation | `node --test tests/governance-guards.test.mjs tests/memory-sleep.test.mjs tests/cockpit.test.mjs` | Whether a real night's plan is wise (try it on a database copy and read the receipts), a moon's shooting-star arrival |
 | The Magic table (`server/magic/`) and its rungs | `node --test tests/magic.test.mjs tests/magic-lessons.test.mjs tests/magic-planning.test.mjs tests/magic-runtime.test.mjs tests/magic-memory.test.mjs tests/governance-guards.test.mjs tests/cockpit.test.mjs` | A live game: `run-steve-vs-cpu.sh 1 baseline 0.2` against the XMage server ([MAGIC.md](MAGIC.md)). Bump `TABLE_ENV_VERSION` if the primer, rendering, legality or fallbacks changed. |
 | Agent documentation | `python3 tools/check_docs.py` and `git diff --check` | Whether each claim accurately reflects its source |

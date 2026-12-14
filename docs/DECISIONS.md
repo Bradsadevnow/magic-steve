@@ -171,3 +171,11 @@ This is the Magic Steve fork. D-001 to D-014 were made for main Steve and came w
 **Decision.** Filed games number every decision and carry Brad's ratings as coaching. A memory resolves to its decisions through its cited turns. Knowledge sleep reads each decision record beside the memories and ratings that point at it. A rating made after extraction re-presents the record under a new ref; it never makes a memory. Recall labels memories with their move's rating.
 
 **Consequence.** Sleep evidence grows by one record per indexed decision (capped at 1400 characters each). Memories from games filed earlier index nothing until they are re-extracted, which is fine while memories are disposable. ([MAGIC.md](MAGIC.md))
+
+## D-021 Starters, dreams and imagination are cut; Magic Steve becomes a Magic client (2026-12-13, status: accepted)
+
+**Context.** The fork plays Magic. The starter decks, the Daydream deck, dreams, Dream Theater and the imagination world were chat-era content pipelines, kept only because tests leaned on them (M-04). Brad: "we can cut the chat feature and just make it that. we can cut the starters, dreams, and imagination. i can add content pipelines later."
+
+**Decision.** Remove the starter and premise decks with their content, the Card Round deck, daydreams, the dream step's dead code, Dream Theater, imagination, their routes, panels and tests, and the Stream Deck "draw" command. Old sessions that still point at a starter keep working (`isStarterActivity` knows the retired ids). The database tables stay, so Steve's data is untouched. Bedtime's night is self, sleep, knowledge, identity.
+
+**Consequence.** The cockpit is free to become a Magic client: chat in a side column beside the Table, Memory, Knowledge and Stats. The session sleep's "dream" summary (its log of a consolidation batch) stays. ([FEATURES.md](../FEATURES.md))

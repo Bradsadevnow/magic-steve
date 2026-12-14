@@ -13,7 +13,7 @@ export function getOpenAiConfig() {
 }
 
 // Who Steve thinks with. STEVE_BRAIN picks the live chat's brain, STEVE_JOBS_BRAIN the background
-// jobs' (sleep, memories, links, dreams, storybooks, imagination); the jobs follow STEVE_BRAIN unless
+// jobs' (sleep, memories, links, knowledge); the jobs follow STEVE_BRAIN unless
 // told otherwise. 'local' is the model loaded in Unsloth Studio; 'openai' is GPT. Left unset, Steve
 // uses GPT when there is an OpenAI key, as he always has. Pictures and web search use the OpenAI key
 // whichever brain is chosen, so a local config still carries the key for painting.

@@ -2,7 +2,7 @@
 
 Magic Steve is a lean fork of Steve, Brad's catgirl co-host, built to play Magic: The Gathering. He thinks with a local model (Gemma 4 E4B in Unsloth Studio) and plays against XMage's AI through the bridge from [mage-bench](https://github.com/GregorStocks/mage-bench). The goal is to measure what each of Steve's cognitive pipes adds to his play, one rung at a time: Baseline, then Planning, Memory, Affect, and full Steve with sleep.
 
-There's no avatar, stage or voice here; those live on main Steve's `main` branch. What stays is the mind: the turn pipeline, memory, a three-dimension game mind (posture, momentum, confidence), Bedtime, dreams and storybooks, and the cockpit to watch it all.
+There's no avatar, stage or voice here; those live on main Steve's `main` branch. What stays is the mind: the turn pipeline, memory, a three-dimension game mind (posture, momentum, confidence), Bedtime, and the cockpit to watch it all.
 
 ## Run Magic Steve
 
@@ -32,7 +32,6 @@ After a filed game, Steve talks through how it went in a real chat turn: he reac
 | --- | --- |
 | **Chat** | Talk to Steve, and watch his **Mood Prism**: a holographic triangle of posture ⚔️, momentum 🌊 and confidence ⭐. Click it for his **Game Mind** river over time. |
 | **Memory** | His memory sky, filed games waiting for review, identity notes, Bedtime, and snapshots. |
-| **Dreams & Imagination** | His imagination world, the daydream deck, and dreams turned into four-page storybooks. |
 | **NerdStats** | Every turn's story: what he read, recalled and felt, and how the gate checked his reply. |
 | **Settings** | Model, sparkle level, and chat and memory preferences. |
 

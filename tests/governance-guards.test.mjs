@@ -10,8 +10,6 @@ function makeTempWorkspace() {
   const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'steve-guards-test-'));
   fs.cpSync(path.join(repo, 'server'), path.join(root, 'server'), { recursive: true });
-  fs.cpSync(path.join(repo, 'content/starters'), path.join(root, 'content/starters'), { recursive: true });
-  fs.cpSync(path.join(repo, 'content/debate'), path.join(root, 'content/debate'), { recursive: true });
   fs.mkdirSync(path.join(root, 'public/js'), { recursive: true });
   fs.copyFileSync(path.join(repo, 'public/js/sse.js'), path.join(root, 'public/js/sse.js'));
   fs.copyFileSync(path.join(repo, 'package.json'), path.join(root, 'package.json'));
@@ -499,43 +497,11 @@ test('OpenAI streams live proposals through the gate and Sleep thinks with GPT t
   assert.equal(requests.at(-1).body.messages.length, 2);
   assert.equal(requests.at(-1).body.messages.at(-1).content, oversized.trim());
 
-  const archived = memory.clearActiveExchange({ disposition: 'saved_for_training' });
-  const active = memory.appendStmTurn({ role: 'user', content: 'Fresh conversation.' });
-  const { getDreamConsole, writeTrainingDream } = await import(modulePath('dream-preview'));
-  const identity = memory.getIdentityContext();
-  assert.deepEqual(getDreamConsole().dreams, [], 'Sleep summaries stay out of the Dreams tab');
-  const callsBefore = requests.length;
-  const kept = await writeTrainingDream(archived.archiveId);
-  const dreamCall = requests.at(-1);
-  assert.equal(requests.length, callsBefore + 1);
-  assert.equal(dreamCall.url, cloud);
-  assert.equal(dreamCall.body.model, 'gpt-5.6-terra');
-  const source = JSON.parse(dreamCall.body.messages[1].content);
-  assert.equal(source.savedExchange, archived.archiveId);
-  assert.ok(source.turns.some(item => item.text === earlyLine));
-  assert.ok(source.turns.every(item => item.id !== active.id));
-  const dreamTab = getDreamConsole();
-  assert.equal(dreamTab.dreams.length, 1, 'the dream is kept without review');
-  assert.equal(dreamTab.dreams[0].title, 'Night Shift');
-  assert.equal(dreamTab.dreams[0].sourceExchangeId, archived.archiveId);
-  assert.deepEqual(dreamTab.dreaming, []);
-  assert.equal(await writeTrainingDream(archived.archiveId), null, 'one dream per saved conversation');
-  assert.equal(requests.length, callsBefore + 1);
-  assert.equal(kept.title, 'Night Shift');
-  const stored = memory.getRecentDreams(1)[0];
-  assert.deepEqual(JSON.parse(stored.source_turn_ids), source.turns.map(item => item.id));
-  assert.match(fs.readFileSync(path.join(root, 'data/dreams', stored.dream_file), 'utf8'), /Fictional dream from saved exchange/);
-  assert.equal(memory.getIdentityContext(), identity);
-  assert.deepEqual(memory.getActiveStmTurns().map(t => t.id), [active.id]);
-
-  const { changeActivity } = await import(modulePath('activities'));
-  const round = changeActivity({ activityId: 'premise_deck', payload: { draw: true, order: 'test' } });
-  assert.match(round.context.summary, /middle seat on an airplane/i);
-  const cardMemory = memory.admitFact({ key: 'airplane_seat', fact: 'Airplane middle seat passengers were discussed.' });
+  memory.clearActiveExchange({ disposition: 'saved_for_training' });
+  memory.appendStmTurn({ role: 'user', content: 'Fresh conversation.' });
   const nameMemory = memory.admitFact({ key: 'user_name', fact: "The user's name is Brad." });
   const nameTurn = await runGovernedTurn({ message: "What's my name?" });
   assert.ok(nameTurn.receipt.recalledFactIds.includes(nameMemory.id));
-  assert.ok(!nameTurn.receipt.recalledFactIds.includes(cardMemory.id), 'the active card does not become a search term for a typed question');
   const appraisalInput = JSON.parse(appraisals.at(-1).messages[1].content);
   assert.equal(appraisalInput.latest, "What's my name?");
   assert.equal(appraisalInput.activity, 'Open Conversation');
@@ -753,132 +719,6 @@ test('a reviewed conversation links its new memories to their likeliest partners
 
   assert.equal(await links.linkAfterReview(steveProposal.id), null, 'a conversation is linked once');
   assert.equal(linkCalls, 1);
-});
-
-test('dreams keep their own memories first, follow links, and add mood-matched callbacks with feelings', async (t) => {
-  const root = makeTempWorkspace();
-  const load = name => import(pathToFileURL(path.join(root, 'server', `${name}.mjs`)).href);
-  const memory = await load('memory');
-  const links = await load('memory-links');
-  const consolidation = await load('consolidation');
-  t.after(() => {
-    memory.getDb().close();
-    fs.rmSync(root, { recursive: true, force: true });
-  });
-  const d = memory.getDb();
-  const glad = JSON.stringify({ posture: 0.55, momentum: 0.8, confidence: 0.7 });
-  const flat = JSON.stringify({ posture: 0.5, momentum: 0.5, confidence: 0.5 });
-  assert.equal(consolidation.feelingOf(JSON.parse(glad)), 'on a roll, sure', 'the two clearest lifts above resting');
-  assert.equal(consolidation.feelingOf(JSON.parse(flat)), null, 'a resting mood names no feeling');
-
-  const add = (key, fact, extra = {}) => memory.admitFact({ key, fact, ...extra }).id;
-  const telescope = add('owns_telescope', 'The user owns a backyard telescope for looking at galaxies.', { affect: JSON.parse(glad) });
-  const honest = add('steve_galaxy_takes', 'Steve has strong opinions about galaxies and dark matter.', { provenance: 'steve_self' });
-  const unrelated = add('likes_soup', 'The user likes tomato soup.');
-  const userLine = 'Those JWST galaxies are too big to exist.';
-  const userTurn = memory.appendStmTurn({ role: 'user', content: userLine });
-  memory.appendStmTurn({ role: 'assistant', content: 'Cosmology is having a week.' });
-  const saved = memory.clearActiveExchange({ disposition: 'saved_for_training' });
-  const turnIds = JSON.parse(d.prepare('SELECT source_turn_ids FROM training_exchanges WHERE id = ?').get(saved.archiveId).source_turn_ids);
-  const fresh = add('loves_odd_galaxies', 'The user loves reading about galaxies that should not exist.', { sourceTurnIds: [userTurn.id], affect: JSON.parse(glad) });
-  // Evidence ties a memory to the turns it was saved from (the proposal row is not needed here).
-  d.exec('PRAGMA foreign_keys = OFF');
-  d.prepare("INSERT INTO memory_evidence (proposal_id, turn_id, quote_start, quote, memory_id, turn_at, activity_id) VALUES (0, ?, 0, ?, ?, 'now', 'open_conversation')").run(userTurn.id, userLine, fresh);
-  const conversations = [{ conversation: saved.archiveId, lines: [`User: ${userLine}`], turnIds }];
-
-  const plain = await consolidation.selectDreamMemories(d, turnIds, conversations);
-  assert.equal(plain[0].id, fresh, 'the dreamed conversation’s own memory leads');
-  assert.equal(plain[0].feeling, 'on a roll, sure', 'each memory carries what Steve felt');
-  const callbacks = plain.filter(item => item.callback).map(item => item.id);
-  assert.deepEqual(callbacks, [honest, telescope], 'callbacks really arrive, Steve’s own first');
-  assert.ok(!callbacks.includes(unrelated), 'an off-topic memory is not a callback');
-
-  // A busy conversation: more linked memories than the limit never pushes its own memory out.
-  const many = Array.from({ length: 14 }, (_, i) => add(`older_${i}`, `An older memory number ${i}.`));
-  for (const id of many) links.addMemoryLink({ from: id, to: fresh, relation: 'related', reason: 'Old friend.' });
-  const busy = await consolidation.selectDreamMemories(d, turnIds, conversations);
-  assert.equal(busy.length, 12);
-  assert.equal(busy[0].id, fresh);
-  assert.ok(busy.slice(1).every(item => item.linked), 'linked memories fill the rest; callbacks only get spare room');
-});
-
-test('a dream made from memories alone uses the dream writer and hangs exactly among its memories', async (t) => {
-  const root = makeTempWorkspace();
-  const load = name => import(pathToFileURL(path.join(root, 'server', `${name}.mjs`)).href);
-  const memory = await load('memory');
-  const consolidation = await load('consolidation');
-  t.after(() => {
-    memory.getDb().close();
-    fs.rmSync(root, { recursive: true, force: true });
-  });
-  const glad = { posture: 0.55, momentum: 0.8, confidence: 0.7 };
-  const cake = memory.admitFact({ key: 'loves_breakfast', fact: 'The user loves cinnamon rolls and breakfast.', affect: glad }).id;
-  const glaze = memory.admitFact({ key: 'steve_glaze_side', fact: 'Steve wants cream cheese glaze on the side.', provenance: 'steve_self' }).id;
-  const other = memory.admitFact({ key: 'likes_soup', fact: 'The user likes tomato soup.' }).id;
-  let request = null;
-  t.mock.method(globalThis, 'fetch', async (url, options) => {
-    request = JSON.parse(options.body);
-    assertOpenAiJsonRule(request);
-    return Response.json({ choices: [{ message: { content: JSON.stringify({ title: 'The Glaze Treaty', dream: 'A roll on a plate.', motifs: ['glaze'] }) }, finish_reason: 'stop' }] });
-  });
-  const config = { apiKey: 'fixture', chatModel: 'fixture-model' };
-
-  const dream = await consolidation.writeMemoryDream([cake, glaze], config);
-  assert.match(request.messages[0].content, /sleeping on a handful of his memories/);
-  assert.match(request.messages[0].content, /Return one JSON object/, 'it shares the sleep dream rules');
-  const sent = JSON.parse(request.messages[1].content);
-  assert.deepEqual(sent.memories.map(item => [item.id, item.about]), [[cake, 'the user'], [glaze, 'Steve']]);
-  assert.equal(sent.memories[0].feeling, 'on a roll, sure', 'each memory carries what Steve felt');
-  assert.ok(!('conversations' in sent));
-  assert.equal(dream.title, 'The Glaze Treaty');
-  const [moon] = consolidation.listDreamMoons().filter(item => item.id === dream.id);
-  assert.equal(moon.source, 'exact');
-  assert.deepEqual(moon.memoryIds, [cake, glaze], 'the moon hangs by exactly the memories it was made from');
-  assert.deepEqual([moon.origin, moon.motifs, moon.model], [{ kind: 'memories' }, ['glaze'], 'fixture-model'], 'the moon carries what the Dreams tab shows');
-  const imagination = await load('imagination');
-  imagination.applyAisfMutations('CREATE(artifact, The Glaze Treaty)', { source: 'test' });
-  imagination.applyAisfMutations('CREATE(place, Soup Kitchen)', { source: 'test' });
-  const named = await consolidation.writeMemoryDream([cake, glaze], config);
-  const [namedMoon] = consolidation.listDreamMoons().filter(item => item.id === named.id);
-  assert.deepEqual(namedMoon.pieces.map(piece => [piece.type, piece.name]), [['artifact', 'The Glaze Treaty']],
-    'a dream his world never recorded shows the pieces its story names, and only those');
-  assert.equal(memory.getDb().prepare('SELECT count(*) n FROM dream_shows').get()?.n ?? 0, 0, 'no show is made');
-  const { getDreamConsole } = await load('dream-preview');
-  const listed = getDreamConsole().dreams.find(item => item.id === dream.id);
-  assert.deepEqual(listed?.memoryIds, [cake, glaze], 'the Dreams page lists it, with the memories it came from');
-
-  await assert.rejects(consolidation.writeMemoryDream([cake], config), /two or more/);
-  memory.getDb().prepare("UPDATE ltm_facts SET status = 'retired' WHERE id = ?").run(other);
-  await assert.rejects(consolidation.writeMemoryDream([cake, other], config), /two or more active/, 'a retired memory cannot be dreamed');
-});
-
-test('a dream reads a long conversation from both ends, so its ending survives', async (t) => {
-  const root = makeTempWorkspace();
-  const load = name => import(pathToFileURL(path.join(root, 'server', `${name}.mjs`)).href);
-  const memory = await load('memory');
-  const consolidation = await load('consolidation');
-  t.after(() => {
-    memory.getDb().close();
-    fs.rmSync(root, { recursive: true, force: true });
-  });
-  const say = (role, i, size) => memory.appendStmTurn({ role, content: `turn ${i} ${'x'.repeat(size)}` });
-  for (let i = 0; i < 4; i++) say(i % 2 ? 'assistant' : 'user', i, 50);
-  const short = memory.clearActiveExchange({ disposition: 'saved_for_training' });
-  const brief = consolidation.conversationExcerpt(memory.getDb(), short.archiveId);
-  assert.equal(brief.lines.length, 4, 'a short conversation is read whole');
-  assert.ok(!brief.lines.some(line => line.includes('left out')));
-
-  for (let i = 0; i < 40; i++) say(i % 2 ? 'assistant' : 'user', i, 1000);
-  const long = memory.clearActiveExchange({ disposition: 'saved_for_training' });
-  const { lines, turnIds } = consolidation.conversationExcerpt(memory.getDb(), long.archiveId);
-  assert.equal(turnIds.length, 40, 'every turn still counts as dreamed');
-  assert.match(lines[0], /^User: turn 0 /);
-  assert.match(lines.at(-1), /^Steve: turn 39 /, 'the ending survives');
-  const marker = lines.findIndex(line => line.includes('from the middle left out'));
-  assert.ok(marker > 0 && marker < lines.length - 1, 'the gap is marked where it is');
-  assert.ok(lines.filter((_, i) => i !== marker).every(line => line.length <= 'Steve: '.length + 900), 'each turn is clipped');
-  assert.ok(lines.join('').length <= 12000 + 60, 'the conversation stays within its budget');
-  assert.ok(lines[marker].startsWith(`(${40 - lines.length + 1} turns`), 'the marker counts what was left out');
 });
 
 test('consolidation searches for Steve, sleeps on his memory, updates domain knowledge, and only proposes identity', async (t) => {

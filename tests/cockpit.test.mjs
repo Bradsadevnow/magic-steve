@@ -5,9 +5,7 @@ import vm from 'node:vm';
 import { readSseEvents } from '../public/js/sse.js';
 import { SteveSidebar } from '../public/js/steve-sidebar.js';
 import { RickrollPlayer, toolCard } from '../public/js/tool-cards.js';
-import { StarterControls } from '../public/js/starter-controls.js';
 import { BehaviorControls, moodRibbon, movementStats, movePattern, peakOverlap } from '../public/js/behavior-controls.js';
-import { DreamControls } from '../public/js/dream-controls.js';
 import { TurnDrawer } from '../public/js/turn-drawer.js';
 import { Bedtime, stepOutcome, wakeSummary } from '../public/js/bedtime.js';
 import { MOON_GAP, MemoryGraph, dreamFeeling, feelingThreads, linksOf, memoryFeelings, memoryLabel, moonTarget, seedPosition, spreadMoons, stepLayout } from '../public/js/memory-graph.js';
@@ -19,8 +17,6 @@ import { feelingLabel } from '../public/js/feelings.js';
 import { applyMoodTint, chatMascot, MASCOT_LINES, moodTint, newIds, PRESSURE_CAT_TITLES, pressureCatState } from '../public/js/cockpit-charm.js';
 import { describeSnapshot, snapshotCounts, snapshotTime, SnapshotsPanel } from '../public/js/memory-snapshots.js';
 import { ToolsPanel } from '../public/js/tools-panel.js';
-import { ImaginationPanel } from '../public/js/imagination-panel.js';
-import { DaydreamDeck } from '../public/js/daydream-deck.js';
 import { MagicTable } from '../public/js/magic-table.js';
 import { KnowledgeControls } from '../public/js/knowledge-controls.js';
 
@@ -126,7 +122,7 @@ test('the Chat turn sidebar draws the whole story with live playback, follows th
   assert.equal(drawer.shown, null, 'a closed sidebar never opens itself');
 });
 
-test('bedtime locks chat when Steve is due, plays each step, and wakes him with what he dreamed', async (t) => {
+test('bedtime locks chat when Steve is due, plays each step, and wakes him with what he learned', async (t) => {
   const elements = new Map();
   const get = id => {
     if (!elements.has(id)) elements.set(id, new Element());
@@ -135,7 +131,7 @@ test('bedtime locks chat when Steve is due, plays each step, and wakes him with 
   const locks = [];
   const bedtime = new Bedtime({ getElementById: get, createElement: () => new Element() }, { onLockChange: locked => locks.push(locked) });
   get('bedtime-lock').hidden = get('bedtime-overlay').hidden = true;
-  const base = { every: 5, steps: ['self', 'links', 'dream', 'imagination', 'identity'], lastRun: null };
+  const base = { every: 5, steps: ['self', 'sleep', 'knowledge', 'identity'], lastRun: null };
 
   bedtime.render({ ...base, ready: 4, due: false, running: false, step: null });
   assert.equal(bedtime.locked, false);
@@ -146,13 +142,13 @@ test('bedtime locks chat when Steve is due, plays each step, and wakes him with 
   assert.equal(bedtime.locked, true);
   assert.deepEqual(locks, [true]);
   assert.equal(get('bedtime-lock').hidden, false);
-  assert.equal(get('bedtime-ready').textContent, '5 conversations since his last dream');
+  assert.equal(get('bedtime-ready').textContent, '5 conversations since he last slept');
 
   const posted = [];
   t.mock.method(globalThis, 'fetch', (url, options) => {
     posted.push([url, options?.method || 'GET']);
     if (url === '/api/bedtime') return Promise.resolve(Response.json({ ok: true, bedtime: { ...base, ready: 5, due: false, running: true, step: 'self' } }));
-    return Promise.resolve(Response.json({ ok: true, shows: [{ id: 12, dreamId: 40, status: 'ready' }], making: null }));
+    return Promise.resolve(Response.json({ ok: true }));
   });
   // Tucking him in no longer starts a run from here: consolidation runs from Extract memories.
   await get('bedtime-tuck').listeners.click();
@@ -164,35 +160,30 @@ test('bedtime locks chat when Steve is due, plays each step, and wakes him with 
   assert.equal(get('bedtime-lock').hidden, true);
   assert.equal(bedtime.locked, true, 'still no chat while he sleeps');
 
-  // The night is now: sorting, tidying, domain knowledge, who he's becoming (dreams and his world are out of the fork).
+  // The night: sorting, tidying, domain knowledge, who he's becoming (dreams were cut, 2026-12-13).
   bedtime.render({ ...base, ready: 5, due: false, running: true, step: 'knowledge' });
   const states = get('bedtime-steps').children.map(row => row.dataset.state);
   assert.deepEqual(states, ['done', 'done', 'now', 'waiting']);
   assert.equal(get('bedtime-steps').children[2].children[1].textContent, 'Updating domain knowledge…');
   assert.equal(get('bedtime-pill-text').textContent, '💤 Steve is asleep · Updating domain knowledge');
 
-  // He wakes: chat opens, the card shows the dream and what changed, and Watch waits for the show.
+  // He wakes: chat opens and the card shows what changed.
   const run = { id: 7, status: 'complete', exchanges: 5, steps: {
-    self: { conversations: 1, proposals: 2 }, links: { added: 3, merges: 1 }, dream: { id: 40, title: 'The Mustard Ladder' },
-    imagination: { applied: 2, rejected: 0 }, identity: { error: 'GPT timed out' } } };
+    self: { conversations: 1, proposals: 2 }, links: { added: 3, merges: 1 }, identity: { error: 'GPT timed out' } } };
   bedtime.render({ ...base, ready: 0, due: false, running: false, step: null, lastRun: run });
   assert.equal(bedtime.locked, false);
   assert.deepEqual(locks, [true, false]);
   assert.equal(get('bedtime-title').textContent, '☀️ Good morning, Steve!');
-  assert.equal(get('bedtime-dream-title').textContent, 'He dreamed “The Mustard Ladder”');
   assert.equal(get('bedtime-overlay').dataset.celebrate, 'true');
   assert.deepEqual(get('bedtime-steps').children.map(row => row.dataset.state), ['done', 'done', 'done', 'failed']);
   assert.equal(get('bedtime-missed').textContent, 'Didn’t finish: Who he’s becoming');
-  await new Promise(resolve => setImmediate(resolve));
-  assert.equal(get('bedtime-watch').disabled, false, 'the show is ready');
-  await get('bedtime-watch').listeners.click();
-  assert.deepEqual(posted.at(-1), ['/api/dreams/shows/12/play', 'POST']);
+  assert.deepEqual(posted, [], 'nothing waits on a dream show');
+  bedtime.close();
   assert.equal(get('bedtime-overlay').hidden, true);
   assert.equal(get('bedtime-overlay').dataset.celebrate, undefined);
-  bedtime.close();
 
   assert.deepEqual(wakeSummary(run).chips.map(chip => chip.text), ['Slept on 5 conversations', '3 new links', '1 merge to review',
-    '2 world pieces grew', '2 self-memories to review']);
+    '2 self-memories to review']);
   assert.equal(stepOutcome('links', { skipped: 'Every memory has already been through a link pass.' }).text, 'Nothing new');
   assert.equal(stepOutcome('identity', { unchanged: true }).text, 'Still himself');
   assert.equal(wakeSummary({ status: 'failed', steps: {} }).failed, true);
@@ -219,53 +210,6 @@ test('bedtime locks chat when Steve is due, plays each step, and wakes him with 
   assert.equal(corrected.title, 'Corrected #59');
   assert.equal(corrected.detail, '“Played with his cousin.”');
   assert.equal(corrected.source, 'It was my cousin.');
-});
-
-test('Dreams keeps the selected version and an open page’s details during refreshes', () => {
-  const elements = new Map();
-  const get = id => {
-    if (!elements.has(id)) elements.set(id, new Element());
-    return elements.get(id);
-  };
-  const dreams = new DreamControls({ getElementById: get, createElement: () => new Element() });
-  const createdAt = '2026-12-05T18:30:00.000Z';
-  const dream = (id, title) => ({ id, title, createdAt, dream: 'Somewhere among the stars.', motifs: [], runId: id, turnCount: 12 });
-  const scene = { n: 1, image: 'Stars riding a ferry', imageStatus: 'ready', paintedAt: createdAt,
-    lines: 'The stars had their own ferry.', reaction: 'amused', intensity: 3 };
-  const show = (id, dreamId, shot) => ({ id, dreamId, createdAt, status: 'ready', scenes: [shot] });
-  const current = show(5, 3, { ...scene, detailShot: { imageStatus: 'pending', painting: true } });
-  const legacy = show(4, 3, scene);
-  dreams.state = { dreams: [dream(3, 'Star ferry'), dream(2, 'Quieter dream')], shows: [current, legacy],
-    available: true, dreaming: [], failures: [] };
-  dreams.render();
-  assert.equal(get('dream-selected-title').textContent, 'Star ferry');
-  assert.equal(get('dream-version-picker').hidden, false);
-  assert.equal(get('dream-version').value, '5');
-  assert.equal(get('dream-scenes').children[0].children[1].children.length, 2);
-  get('dream-version').value = '4';
-  get('dream-version').listeners.change();
-  const row = get('dream-scenes').children[0];
-  const [top, , words, details] = row.children;
-  assert.equal(top.children[0].textContent, 'Page 1');
-  assert.equal(words.textContent, 'The stars had their own ferry.', 'the story’s words sit under its pictures');
-  assert.equal(details.children[1].textContent, 'Stars riding a ferry');
-  details.open = true;
-  assert.equal(row.children[1].children.length, 1, 'older versions keep their single picture');
-
-  dreams.state = { ...dreams.state, dreams: [dream(6, 'New dream'), ...dreams.state.dreams],
-    shows: [show(7, 3, scene), current, legacy] };
-  dreams.render();
-  assert.equal(get('dream-selected-title').textContent, 'Star ferry', 'new dreams do not steal selection');
-  assert.equal(get('dream-version').value, '4', 'new versions do not steal selection');
-  assert.equal(get('dream-scenes').children[0], row);
-  assert.equal(details.open, true);
-
-  get('dream-archive').children[2].listeners.click();
-  assert.equal(get('dream-selected-title').textContent, 'Quieter dream');
-  assert.match(get('dream-show-status').textContent, /No storybook/);
-  assert.equal(get('dream-version-picker').hidden, true);
-  get('dream-archive').children[1].listeners.click();
-  assert.equal(get('dream-version').value, '4');
 });
 
 test('the memory constellation pulls linked memories together and grows from its neighbors', () => {
@@ -532,11 +476,10 @@ test('cockpit streams previews and thinking, keeps controls consistent, and hand
   let brain = { llm: { thinkingEnabled: true, liveProvider: 'openai', sleepThresholdTokens: 10000, autoSleep: false }, stmTurns: [], proposals: [], facts: [], dreams: [], receipts: [],
     identityContext: 'Fixture identity notes',
     activity: { activity_id: 'open_conversation', activity_context_id: 'first', label: 'Open Conversation', context: { summary: 'Open conversation.', data: {} } },
-    activities: [{ id: 'open_conversation', label: 'Open Conversation', actions: [] }, { id: 'premise_deck', label: 'Premise Deck', version: 3, canOpen: true, actions: [{ id: 'draw', label: 'Draw premise' }] }, { id: 'conversation_starters', version: 1, topicOptions: { defaults: ['space'], topics: [{ id: 'space', label: 'Space', count: 10 }] } }] };
+    activities: [{ id: 'open_conversation', label: 'Open Conversation', actions: [] }] };
   let controller;
   let chatCalls = 0;
   let sent;
-  const activityCalls = [];
   const clearCalls = [];
   const settingsCalls = [];
   const sparkleEvents = [];
@@ -551,8 +494,8 @@ test('cockpit streams previews and thinking, keeps controls consistent, and hand
     send(payload) { stageCommands.push(JSON.parse(payload)); }
   }
   const ctx = vm.createContext({
-    readSseEvents, SteveSidebar, StarterControls, BehaviorControls, DreamControls, TurnDrawer, Bedtime, MemoryGraph, memoryLabel,
-    MemoryConversations, appendMemoryEvidence, ConsolidationPanel, SnapshotsPanel, IdentityPanel, ToolsPanel, RickrollPlayer, toolCard, ImaginationPanel, DaydreamDeck, MagicTable, KnowledgeControls, URLSearchParams, console, setTimeout, clearTimeout, setInterval, clearInterval, WebSocket: Socket,
+    readSseEvents, SteveSidebar, BehaviorControls, TurnDrawer, Bedtime, MemoryGraph, memoryLabel,
+    MemoryConversations, appendMemoryEvidence, ConsolidationPanel, SnapshotsPanel, IdentityPanel, ToolsPanel, RickrollPlayer, toolCard, MagicTable, KnowledgeControls, URLSearchParams, console, setTimeout, clearTimeout, setInterval, clearInterval, WebSocket: Socket,
     // Glitter is drawn on a canvas the test page doesn't have; the cockpit only needs its calls to exist.
     initSparkle() {}, setSparkleLevel() {}, sparkleLevel: () => 'off', burstFrom() {}, fireworks() {}, sendToSky() {},
     sparklePage: page => pageSweeps.push(page.dataset.view),
@@ -582,21 +525,6 @@ test('cockpit streams previews and thinking, keeps controls consistent, and hand
         clearCalls.push(body);
         brain = { ...brain, stmTurns: [] };
         return Response.json({ ok: true, brain, archiveId: body.disposition === 'saved_for_training' ? 1 : null });
-      }
-      if (url === '/api/activity') {
-        assert.equal(body.expected_context_id, brain.activity.activity_context_id);
-        activityCalls.push(body);
-        const id = body.end ? 'open_conversation' : body.activity_id || brain.activity.activity_id;
-        const data = body.action ? { ...brain.activity.context.data } : { draw_order: body.payload?.order };
-        if (body.action === 'draw' || body.payload?.draw) {
-          Object.assign(data, id === 'conversation_starters'
-            ? { question_id: 'question-card', question: 'What chore would you give a robot?' }
-            : { premise_id: 'test-card', premise: 'All coffee mugs should have names.' });
-        }
-        if (body.action === 'challenge') data.challenge = body.payload.text;
-        brain = { ...brain, activity: { activity_id: id, activity_context_id: `context-${activityCalls.length}`,
-          label: brain.activities.find(d => d.id === id).label, context: { data } } };
-        return Response.json({ ok: true, brain, activity: brain.activity });
       }
       assert.equal(url, '/api/chat'); chatCalls++; sent = body;
       return new Response(new ReadableStream({ start(c) { controller = c; } }), { headers: { 'Content-Type': 'text/event-stream' } });
@@ -666,32 +594,17 @@ test('cockpit streams previews and thinking, keeps controls consistent, and hand
   assert.equal(el('settings-panel').hidden, true);
   assert.equal(el('conversation').hidden, true);
   assert.equal(el('identity-dossier').children[0].children[1].textContent, 'Fixture identity notes');
-  ctx.showView('dreams');
-  assert.equal(el('dreams-imagination-panel').hidden, false);
-  assert.equal(el('dreams-panel').hidden, false);
-  assert.equal(el('imagination-panel').hidden, false);
-  ctx.showView('imagination');
-  assert.equal(el('dreams-imagination-panel').hidden, false);
-  assert.equal(el('imagination-panel').hidden, false);
-  assert.equal(el('dreams-panel').hidden, false);
   ctx.showView('nerdstats');
-  assert.equal(el('dreams-imagination-panel').hidden, true);
-  assert.equal(el('imagination-panel').hidden, true);
-  assert.equal(el('dreams-panel').hidden, true);
   assert.equal(el('memory-dreams-panel').hidden, true);
   assert.equal(el('nerdstats-panel').hidden, false);
-  assert.deepEqual(pageSweeps.slice(0, 3), ['memory-dreams', 'imagination', 'nerdstats'],
+  assert.deepEqual(pageSweeps.slice(0, 2), ['memory-dreams', 'nerdstats'],
     'the page sweep plays on navigation and skips repeat views and aliases');
   ctx.showView('settings');
   assert.equal(el('nerdstats-panel').hidden, true);
   assert.equal(el('memory-panel').hidden, true);
   assert.equal(el('settings-panel').hidden, false);
-  ctx.showView('starters');
-  assert.equal(el('settings-panel').hidden, true);
-  assert.equal(el('conversation').hidden, true);
-  assert.equal(el('starters-panel').hidden, false);
   ctx.showView('chat');
-  assert.equal(el('starters-panel').hidden, true);
+  assert.equal(el('settings-panel').hidden, true);
   assert.equal(el('conversation').hidden, false);
   assert.equal(el('chat-live').hidden, false, 'tab changes keep the stream in the same composer');
   assert.equal(el('live-dialogue').textContent, 'We could try something.');
@@ -739,47 +652,9 @@ test('cockpit streams previews and thinking, keeps controls consistent, and hand
   assert.equal(el('send-chat-btn').disabled, false);
   assert.equal(el('chat-log').children.length, 2, 'partial reply is not a saved bubble');
 
-  ctx.showView('starters');
-  el('starter-format').value = 'premise_deck';
-  el('starter-format').listeners.change();
-  assert.equal(el('draw-order-options').hidden, false);
-  ctx.showView('chat');
-  const automatic = el('starter-draw').listeners.click();
-  await paint();
-  assert.equal(chatCalls, 3, 'the draw requests one streamed opening');
-  assert.equal(sent.opening_context_id, brain.activity.activity_context_id);
-  assert.equal(sent.message, undefined);
-  assert.equal(sent.thinking_effort, 'none');
-  assert.equal(el('starter-draw').disabled, true);
-  assert.equal(el('starter-repeat').disabled, true);
-  assert.equal(el('live-user-bubble').hidden, true, 'Steve opens without flashing the card in chat');
-  assert.equal(el('activity-label').hidden, true, 'a selected starter is not a chat mode');
-  assert.equal(el('starter-question').textContent, 'All coffee mugs should have names.');
-  assert.equal(activityCalls[0].payload.draw, true);
-  emit('dialogue', { text: 'Obviously mugs deserve names.' });
-  emit('done', { ok: true, pose: 'happy', gateDecision: 'ACCEPT', brain });
-  controller.close();
-  await automatic;
-  assert.equal(el('chat-input').value, 'Try another idea', 'auto-opening preserves the operator draft');
-  assert.equal(el('starter-draw').disabled, false);
-  assert.equal(el('starter-draw').textContent, 'Draw next');
-
-  const callsBeforeResend = activityCalls.length;
-  const currentCardContext = brain.activity.activity_context_id;
-  const resend = el('starter-repeat').listeners.click();
-  assert.equal(chatCalls, 4);
-  assert.equal(sent.opening_context_id, currentCardContext);
-  assert.equal(activityCalls.length, callsBeforeResend, 'resend does not change the activity');
-  emit('done', { ok: true, pose: 'happy', gateDecision: 'ACCEPT', brain });
-  controller.close();
-  await resend;
-  assert.equal(el('chat-input').value, 'Try another idea');
-
   await el('save-exchange').listeners.click();
   assert.equal(clearCalls[0].disposition, 'saved_for_training');
   assert.equal(clearCalls[0].expected_turn_id, 2);
-  assert.equal(brain.activity.activity_context_id, currentCardContext);
-  assert.equal(el('starter-controls').hidden, false, 'the last draw remains available after clearing chat');
   assert.equal(el('chat-input').value, 'Try another idea');
   assert.equal(el('chat-status').textContent, 'Saved for training. Chat cleared.');
 
@@ -789,31 +664,6 @@ test('cockpit streams previews and thinking, keeps controls consistent, and hand
   assert.equal(clearCalls[1].disposition, 'binned');
   assert.equal(clearCalls[1].expected_turn_id, 3);
   assert.equal(el('chat-status').textContent, 'Exchange binned.');
-
-  await el('starter-reset').listeners.click();
-  assert.equal(activityCalls.at(-1).activity_id, 'premise_deck');
-  assert.equal(activityCalls.at(-1).payload.order, 'test');
-  assert.equal(el('starter-current').hidden, true);
-  assert.equal(chatCalls, 4, 'deck reset waits for a draw');
-
-  el('starter-format').value = 'conversation_starters';
-  el('starter-format').listeners.change();
-  const questionOpening = el('starter-draw').listeners.click();
-  await paint();
-  assert.equal(chatCalls, 5);
-  assert.equal(el('live-user-bubble').hidden, true);
-  assert.equal(el('live-user').textContent, '');
-  assert.equal(el('starter-question').hidden, true);
-  brain = { ...brain, stmTurns: [
-    { role: 'system', activity: brain.activity, content: 'What chore would you give a robot?' },
-    { role: 'system', activity: brain.activity, content: 'Internal opener instructions.' },
-    { role: 'assistant', activity: brain.activity, content: 'I’m handing it the wet socks. What job are you giving your robot?' },
-  ] };
-  emit('done', { ok: true, brain });
-  controller.close();
-  await questionOpening;
-  assert.equal(el('chat-log').children.length, 1, 'only Steve’s opener appears as dialogue');
-  assert.match(el('chat-log').children[0].children[1].textContent, /handing it the wet socks/);
 
   el('chat-input').value = 'Try this once';
   const failed = el('send-chat-btn').listeners.click();
@@ -938,41 +788,6 @@ test('Behavior keeps a draft on its turn and drills into the heatmap count', asy
   el('behavior-reset-cell').listeners.click();
   assert.equal(el('behavior-reset-cell').hidden, true);
   assert.equal(el('behavior-turn-list').children.length, 3);
-});
-
-test('Starters sends the drawn card to Steve while keeping its raw text in history', async () => {
-  const elements = new Map();
-  const get = id => { if (!elements.has(id)) elements.set(id, new Element()); return elements.get(id); };
-  const commands = [];
-  const requests = [];
-  const ui = new StarterControls({ getElementById: get, createElement: () => new Element(), createTextNode: text => ({ textContent: text }) }, {
-    changeActivity: async command => { commands.push(command); return { activity_context_id: 'card' }; },
-    ask: contextId => requests.push(contextId),
-  });
-  const definition = { id: 'conversation_starters', version: 1, canOpen: true, topicOptions: {
-    defaults: ['space'], topics: [{ id: 'space', label: 'Space', count: 10 }, { id: 'governance', label: 'Governance', count: 10 }],
-  } };
-  ui.render({ activities: [definition], activity: { activity_id: 'open_conversation' } });
-  assert.equal(get('starter-topic-count').textContent, '1 selected · 10 questions');
-  // With no starter running (open chat, or the retired card round), Chat still offers a draw.
-  assert.equal(get('chat-starter-draw').hidden, false);
-  assert.equal(get('chat-starter-draw').textContent, 'Draw a starter');
-  assert.equal(get('chat-starter-draw').disabled, false);
-  await get('starter-draw').listeners.click();
-  assert.deepEqual(commands, [{ activity_id: 'conversation_starters', payload: { topic_ids: ['space'], draw: true } }]);
-  assert.deepEqual(requests, ['card']);
-  const card = { question_id: 'steve-space-001', question: 'A space question?', topic_label: 'Space', draw_number: 1, deck_size: 10,
-    remaining_count: 9, topic_ids: ['space'] };
-  ui.render({ activities: [definition], activity: { activity_id: 'conversation_starters', activity_run_id: 'run', activity_context_id: 'card',
-    context: { data: card } }, starterDraws: [card] });
-  assert.equal(get('starter-question').hidden, true);
-  assert.equal(get('starter-question').textContent, '');
-  assert.equal(get('starter-progress').textContent, '1 of 10 drawn');
-  assert.equal(get('chat-starter-draw').textContent, 'Draw next');
-  assert.equal(get('starter-history').children.length, 1);
-  assert.match(get('starter-history').children[0].textContent, /A space question\?/);
-  get('starter-repeat').listeners.click();
-  assert.deepEqual(requests, ['card', 'card']);
 });
 
 test('Behavior tracks stacked moves, holds, waits, and repeated patterns', () => {

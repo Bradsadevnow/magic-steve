@@ -161,54 +161,27 @@ test('cockpit API streams drafts, commits once, persists thinking, and aborts cl
   assert.equal(fast.at(-1).data.receipt.speaker, 'Display Name Only');
   assert.ok(requests.at(-1).messages.every(m => !m.content.includes('Display Name Only')));
   assert.equal(fast.at(-1).data.activity.activity_id, 'open_conversation');
+  // The starter decks were cut (2026-12-13): only the open conversation is left to pick.
   const activityList = await (await fetch(base + '/api/activities')).json();
-  const starters = activityList.activities.find(def => def.id === 'conversation_starters');
-  assert.equal(starters.topicOptions.topics.reduce((sum, topic) => sum + topic.count, 0), 300);
-  assert.ok(starters.topicOptions.defaults.includes('conspiracies'));
-  assert.equal(activityList.activities.find(def => def.id === 'premise_deck').canOpen, true);
-  const start = await (await post('/api/activity', { activity_id: 'premise_deck' })).json();
-  assert.equal(start.ok, true);
-  assert.equal(start.activity.context.data.draw_order, 'test');
-  const draw = await (await post('/api/activity', { action: 'draw', expected_context_id: start.activity.activity_context_id })).json();
-  assert.equal(draw.ok, true);
-  assert.equal(draw.activity.context.data.premise_id, 'premise-042');
-  assert.equal(draw.activity.activity_run_id, start.activity.activity_run_id);
-  assert.notEqual(draw.activity.activity_context_id, start.activity.activity_context_id);
-  assert.equal(draw.brain.stmTurns.at(-1).id, fast.at(-1).data.assistantTurn.id, 'drawing a card leaves chat untouched until the opener');
-  const opening = await chat({ opening_context_id: draw.activity.activity_context_id });
-  const reply = opening.at(-1).data;
-  assert.ok(opening.some(e => e.event === 'dialogue'));
-  assert.equal(reply.userTurn.role, 'system', 'the draw is not attributed to the operator');
-  assert.equal(reply.receipt.trigger, 'activity_opening');
-  assert.equal(reply.receipt.activity_context_id, draw.activity.activity_context_id);
-  assert.ok(requests.at(-1).messages[0].content.includes(draw.activity.context.data.premise));
-  assert.match(requests.at(-1).messages.at(-1).content, /Open the conversation by defending/);
-  assert.doesNotMatch(requests.at(-1).messages[0].content, /memory_nominations/, 'a reply never nominates memories');
-  const openingCalls = requests.length;
-  const stale = await chat({ opening_context_id: start.activity.activity_context_id });
-  assert.equal(stale.at(-1).data.ok, false);
-  assert.equal(requests.length, openingCalls);
-  const deckChat = await chat({ thinking: true });
-  const ordinaryReply = deckChat.at(-1).data;
-  assert.equal(ordinaryReply.receipt.activity_context_id, fast.at(-1).data.activity.activity_context_id);
+  assert.deepEqual(activityList.activities.map(def => def.id), ['open_conversation']);
+  assert.equal((await post('/api/activity', { activity_id: 'premise_deck' })).status, 400);
+  for (const gone of ['/api/premise-deck', '/api/starter-deck', '/api/dreams', '/api/daydream', '/api/imagination', '/api/stream-deck?action=draw']) {
+    assert.equal((await fetch(base + gone)).status, 404, `${gone} is gone`);
+  }
+  const ordinaryReply = (await chat({ thinking: true })).at(-1).data;
   assert.equal(ordinaryReply.receipt.promptVersion, openChatPromptVersion);
   assert.equal(ordinaryReply.brain.conversationActivity.activity_id, 'open_conversation');
-  assert.equal(ordinaryReply.brain.activity.activity_context_id, draw.activity.activity_context_id, 'the deck keeps its place');
-  assert.notEqual(reply.receipt.promptVersion, openChatPromptVersion);
   assert.equal(requests.at(-1).enable_thinking, true);
-  assert.ok(requests.at(-1).messages.some(m => m.role === 'assistant' && m.content === reply.response), 'Steve’s spoken opener remains in the conversation');
-  assert.ok(requests.at(-1).messages.every(m => !m.content.includes(draw.activity.context.data.premise)));
-  assert.ok(requests.at(-1).messages.every(m => !m.content.includes('Open the conversation by defending')));
   const held = await post('/api/chat', { message: 'hold-for-draw', stream: true });
   let heldResult;
-  let newDraw;
+  let busyChecked = false;
   try {
     for await (const event of readSseEvents(held.body)) {
-      if (event.event === 'dialogue' && !newDraw) {
+      if (event.event === 'dialogue' && !busyChecked) {
         try {
           const busyClear = await post('/api/chat/clear', { disposition: 'binned' });
           assert.equal(busyClear.status, 409);
-          newDraw = await (await post('/api/activity', { action: 'draw' })).json();
+          busyChecked = true;
         } finally {
           releaseReply();
         }
@@ -217,28 +190,15 @@ test('cockpit API streams drafts, commits once, persists thinking, and aborts cl
   } finally {
     releaseReply?.();
   }
-  assert.equal(newDraw.ok, true);
-  assert.equal(newDraw.activity.activity_run_id, draw.activity.activity_run_id);
-  assert.equal(newDraw.activity.context.data.premise_id, 'premise-054');
+  assert.equal(busyChecked, true);
   assert.equal(heldResult.userTurn.activity_context_id, ordinaryReply.activity.activity_context_id);
   assert.equal(heldResult.assistantTurn.activity_context_id, ordinaryReply.activity.activity_context_id);
   assert.equal(heldResult.receipt.activity_context_id, ordinaryReply.activity.activity_context_id);
-  assert.equal(heldResult.brain.activity.activity_context_id, newDraw.activity.activity_context_id);
   assert.ok(requests.at(-1).messages.some(m => m.role === 'assistant' && m.content.includes('A live reply.')));
-  const repeated = (await chat({ opening_context_id: newDraw.activity.activity_context_id })).at(-1).data;
-  assert.equal(repeated.receipt.activity_context_id, newDraw.activity.activity_context_id);
-  assert.ok(requests.at(-1).messages[0].content.includes(newDraw.activity.context.data.premise));
-  const thirdDraw = await (await post('/api/activity', { action: 'draw' })).json();
-  assert.equal(thirdDraw.activity.context.data.premise_id, 'premise-046');
-  const end = await (await post('/api/activity', { end: true })).json();
-  assert.equal(end.activity.activity_id, 'open_conversation');
-  assert.equal(end.brain.stmTurns.at(-1).id, repeated.assistantTurn.id, 'leaving the deck from the legacy API adds no chat line');
-  assert.deepEqual(end.brain.affect, repeated.brain.affect, 'deck controls preserve affect');
   sleepProposalSources = { users: [stream.at(-1).data.userTurn.id, heldResult.userTurn.id], assistants: [heldResult.assistantTurn.id] };
   const sleep = await (await post('/api/sleep', {})).json();
   assert.equal(sleep.ok, true);
-  assert.deepEqual(new Set(sleep.dream.activity_refs.map(ref => ref.activity_id)), new Set(['open_conversation', 'premise_deck']));
-  assert.ok(sleep.dream.activity_refs.some(ref => ref.activity_context_id === newDraw.activity.activity_context_id));
+  assert.deepEqual(new Set(sleep.dream.activity_refs.map(ref => ref.activity_id)), new Set(['open_conversation']));
   assert.match(sleep.brain.identityContext, /No sleep-cycle notes yet/, 'Sleep no longer rewrites identity; only a reviewed proposal does');
   assert.deepEqual(sleep.brain.receipts[0].activity_refs, sleep.dream.activity_refs);
   const cited = sleep.brain.proposals.find(p => p.proposed_key === 'test_preference');
@@ -249,44 +209,6 @@ test('cockpit API streams drafts, commits once, persists thinking, and aborts cl
   assert.equal(batch.source_scope, 'consolidation_batch');
   const review = await (await post('/api/proposals/review', { id: cited.id, decision: 'approved' })).json();
   assert.deepEqual(review.admittedFact.activity_refs, cited.activity_refs);
-  await post('/api/activity', { activity_id: 'premise_deck' });
-  const restartDraw = await (await post('/api/activity', { action: 'draw' })).json();
-  assert.equal(restartDraw.activity.context.data.premise_id, draw.activity.context.data.premise_id);
-  await post('/api/activity', { activity_id: 'premise_deck', payload: { order: 'shuffle' } });
-  const shuffled = await (await post('/api/activity', { action: 'draw' })).json();
-  const shuffledNext = await (await post('/api/activity', { action: 'draw' })).json();
-  assert.equal(shuffled.activity.context.data.draw_order, 'shuffle');
-  assert.notEqual(shuffled.activity.context.data.premise_id, shuffledNext.activity.context.data.premise_id);
-  await post('/api/activity', { end: true });
-
-  const originalDeck = await (await fetch(base + '/api/premise-deck')).json();
-  const gymCard = originalDeck.cards.find(card => card.id === 'premise-054');
-  const editedGymCard = { ...gymCard, text: 'Every gym should assign a rival and a commentator.' };
-  await post('/api/activity', { activity_id: 'premise_deck' });
-  await post('/api/activity', { action: 'draw' });
-  const cards = [
-    editedGymCard,
-    { id: null, text: 'Every lunch break needs a referee.', enabled: true },
-    ...originalDeck.cards.filter(card => card.id !== gymCard.id)
-      .map(card => card.id === 'premise-046' ? { ...card, enabled: false } : card),
-  ];
-  const savedDeck = await (await post('/api/premise-deck', { revision: originalDeck.revision, cards })).json();
-  assert.equal(savedDeck.ok, true);
-  assert.match(savedDeck.cards[1].id, /^custom-/);
-  assert.equal((await post('/api/premise-deck', { revision: originalDeck.revision, cards })).status, 409);
-  const allSkipped = savedDeck.cards.map(card => ({ ...card, enabled: false }));
-  assert.equal((await post('/api/premise-deck', { revision: savedDeck.revision, cards: allSkipped })).status, 400);
-  const stillPinned = await (await post('/api/activity', { action: 'draw' })).json();
-  assert.equal(stillPinned.activity.context.data.premise, gymCard.text, 'card edits wait for the next round');
-  await post('/api/activity', { end: true });
-  await post('/api/activity', { activity_id: 'premise_deck' });
-  const editedDraw = await (await post('/api/activity', { action: 'draw' })).json();
-  const customDraw = await (await post('/api/activity', { action: 'draw' })).json();
-  assert.equal(editedDraw.activity.context.data.premise, editedGymCard.text);
-  assert.equal(editedDraw.activity.context.data.deck_revision, savedDeck.revision);
-  assert.equal(customDraw.activity.context.data.premise_id, savedDeck.cards[1].id);
-  assert.equal(customDraw.activity.context.data.premise, cards[1].text);
-  await post('/api/activity', { end: true });
   const legacy = await (await post('/api/chat', { message: 'legacy', mode: 'stream' })).json();
   assert.equal(legacy.ok, true);
   assert.equal(requests.at(-1).stream, false);
@@ -332,9 +254,7 @@ test('cockpit API streams drafts, commits once, persists thinking, and aborts cl
   const empty = await chat({ message: '   ', mode: 'stream' });
   assert.equal(empty.at(-1).data.ok, false);
 
-  const setup = await (await post('/api/activity', { activity_id: 'premise_deck' })).json();
-  const firstCard = await (await post('/api/activity', { action: 'draw' })).json();
-  const archiveOpener = (await chat({ opening_context_id: firstCard.activity.activity_context_id })).at(-1).data;
+  const archiveOpener = (await chat({ message: 'Here is something worth keeping.' })).at(-1).data;
   assert.equal(archiveOpener.ok, true);
   const archiveMe = await (await post('/api/chat', { message: 'Keep this for training.' })).json();
   const saved = await (await post('/api/chat/clear', { disposition: 'saved_for_training', expected_turn_id: archiveMe.assistantTurn.id })).json();
@@ -342,17 +262,11 @@ test('cockpit API streams drafts, commits once, persists thinking, and aborts cl
   assert.equal(saved.brain.stmTurns.length, 0);
   assert.deepEqual(saved.brain.affect, archiveMe.brain.affect);
   assert.deepEqual(saved.brain.facts, archiveMe.brain.facts);
-  assert.equal(saved.brain.activity.activity_context_id, firstCard.activity.activity_context_id);
+  assert.equal(saved.brain.activity.activity_id, 'open_conversation');
   const { exchanges } = await (await fetch(base + '/api/training-exchanges')).json();
   assert.equal(exchanges.length, 1);
-  const dreamConsole = await (await fetch(base + '/api/dreams')).json();
-  assert.deepEqual(dreamConsole.dreams, []);
-  assert.deepEqual(dreamConsole.dreaming, [], 'no GPT connection means no dream after saving');
-  assert.equal(dreamConsole.available, false);
-  assert.equal((await post('/api/dreams/preview', { exchangeId: saved.archiveId })).status, 404, 'the Dreams tab cannot generate');
-  assert.equal((await fetch(base + '/api/dreams', { headers: { 'Sec-Fetch-Site': 'cross-site' } })).status, 403);
   assert.equal(exchanges[0].id, saved.archiveId);
-  assert.ok(exchanges[0].activity_refs.some(ref => ref.activity_context_id === firstCard.activity.activity_context_id));
+  assert.ok(exchanges[0].activity_refs.some(ref => ref.activity_id === 'open_conversation'));
   assert.ok(exchanges[0].turns.some(turn => turn.content === 'Keep this for training.'));
   assert.equal(exchanges[0].turns.at(-1).generation.promptVersion, archiveMe.receipt.promptVersion);
   const memoryConversations = await (await fetch(base + '/api/memory/exchanges')).json();
@@ -363,9 +277,6 @@ test('cockpit API streams drafts, commits once, persists thinking, and aborts cl
   assert.ok(memoryConversation.exchange.turns.some(item => item.text === 'Keep this for training.'));
   assert.equal((await post(conversationPath + '/extract', {})).status, 400, 'extraction needs the configured GPT connection');
   assert.equal((await fetch(base + conversationPath, { headers: { 'Sec-Fetch-Site': 'cross-site' } })).status, 403);
-  const endedAfterSave = await (await post('/api/activity', { end: true })).json();
-  assert.deepEqual(endedAfterSave.brain.stmTurns, [], 'ending a round that was saved away leaves the new chat empty');
-  await post('/api/activity', { activity_id: 'premise_deck' });
 
   const binMe = await (await post('/api/chat', { message: 'This should never reach training.' })).json();
   const delayed = await (await post(`/api/behavior/${archiveMe.traceId}/feedback`, { note: 'This note belongs to the earlier turn.', ratings: { expression: 'worked' } })).json();
@@ -401,24 +312,10 @@ test('cockpit API streams drafts, commits once, persists thinking, and aborts cl
   await post('/api/chat', { message: 'Now we start fresh.' });
   assert.ok(!requests.at(-1).messages.some(message => message.content === 'This should never reach training.'));
 
-  const reset = await (await post('/api/activity', { activity_id: 'premise_deck', payload: { order: setup.activity.context.data.draw_order } })).json();
-  assert.notEqual(reset.activity.activity_run_id, setup.activity.activity_run_id);
-  assert.equal(reset.activity.context.data.premise_id, undefined);
-  assert.ok(reset.brain.stmTurns.some(turn => turn.content === 'Now we start fresh.'), 'resetting the deck does not clear chat');
-  const afterReset = await (await post('/api/activity', { action: 'draw' })).json();
-  assert.equal(afterReset.activity.context.data.premise_id, firstCard.activity.context.data.premise_id);
-
   const controls = new WebSocket(`ws://127.0.0.1:${port}/ws`);
   await once(controls, 'open');
   try {
     controls.send(JSON.stringify({ type: 'hello', role: 'controls' }));
-    const key = nextStageEvent(controls, 'deck_draw');
-    assert.equal((await fetch(`${base}/api/stream-deck?action=draw`)).status, 202);
-    assert.equal((await key).source, 'streamdeck');
-    assert.equal((await fetch(base + '/api/stream-deck?action=ptt')).status, 400, 'the Stream Deck only draws cards now');
-    assert.equal((await fetch(base + '/api/stream-deck?action=draw', {
-      headers: { Origin: 'https://example.invalid' },
-    })).status, 403);
     assert.equal((await fetch(base + '/stage')).status, 404, 'there is no stage to open');
     const chatMood = nextStageEvent(controls, 'brain_update');
     const committed = (await chat({ message: 'Commit this reply.' })).at(-1).data;
@@ -432,80 +329,6 @@ test('cockpit API streams drafts, commits once, persists thinking, and aborts cl
   } finally {
     controls.close();
   }
-
-  const beforeQuestion = requests.length;
-  assert.equal((await post('/api/activity', { activity_id: 'conversation_starters', payload: { topic_ids: [] } })).status, 400);
-  const firstQuestion = await (await post('/api/activity', { activity_id: 'conversation_starters', payload: { topic_ids: ['space'], draw: true } })).json();
-  assert.equal(firstQuestion.ok, true);
-  const firstCardData = firstQuestion.activity.context.data;
-  assert.equal(firstCardData.topic_id, 'space');
-  assert.equal(firstCardData.question_source, 'steve');
-  assert.equal(firstCardData.deck_size, 10);
-  assert.equal(firstQuestion.brain.starterDraws[0].question, firstCardData.question);
-  assert.equal(requests.length, beforeQuestion, 'drawing a starter waits for the operator');
-
-  const steveAsks = (await chat({ opening_context_id: firstQuestion.activity.activity_context_id })).at(-1).data;
-  assert.equal(steveAsks.userTurn.role, 'system');
-  assert.equal(steveAsks.receipt.activity_context_id, firstQuestion.activity.activity_context_id);
-  assert.ok(requests.at(-1).messages[0].content.includes(firstCardData.question));
-  assert.match(requests.at(-1).messages.at(-1).content, /one quick beat tied to the subject/);
-  assert.match(requests.at(-1).messages.at(-1).content, /one clear question in your own everyday words/);
-  const hostAnswers = (await chat({ message: 'I save the old ticket stubs from each planetarium visit.' })).at(-1).data;
-  assert.equal(hostAnswers.userTurn.role, 'user');
-  assert.equal(hostAnswers.activity.activity_id, 'open_conversation');
-  assert.ok(requests.at(-1).messages.some(m => m.role === 'assistant' && m.content === steveAsks.response));
-  assert.ok(requests.at(-1).messages.every(m => !m.content.includes(firstCardData.question)));
-
-  const ids = new Set([firstCardData.question_id]);
-  const modelCallsAfterAnswer = requests.length;
-  for (let i = 1; i < firstCardData.deck_size; i++) {
-    const next = await (await post('/api/activity', { action: 'draw' })).json();
-    assert.equal(next.ok, true);
-    assert.equal(next.activity.activity_run_id, firstQuestion.activity.activity_run_id);
-    ids.add(next.activity.context.data.question_id);
-  }
-  assert.equal(ids.size, 10);
-  assert.equal((await post('/api/activity', { action: 'draw' })).status, 400);
-  assert.equal(requests.length, modelCallsAfterAnswer);
-  sleepProposalSources = { users: [hostAnswers.userTurn.id], assistants: [] };
-  const starterSleep = await (await post('/api/sleep', {})).json();
-  assert.equal(starterSleep.ok, true);
-  assert.ok(starterSleep.dream.activity_refs.some(ref => ref.activity_context_id === firstQuestion.activity.activity_context_id));
-  const answerProposal = starterSleep.brain.proposals.find(p => p.proposed_key === 'test_preference');
-  assert.ok(answerProposal.activity_refs.some(ref => ref.activity_context_id === hostAnswers.activity.activity_context_id));
-  const originalQuestion = await (await post('/api/activity', { activity_id: 'conversation_starters', payload: { topic_ids: ['roots'], draw: true } })).json();
-  assert.equal(originalQuestion.activity.context.data.bank_version, '2026-11-19-concrete-1');
-  assert.equal(originalQuestion.activity.context.data.question_source, 'ssp');
-  const endStarters = await (await post('/api/activity', { end: true })).json();
-  assert.equal(endStarters.activity.activity_id, 'open_conversation');
-
-  const questions = await (await fetch(base + '/api/starter-deck')).json();
-  const removed = questions.cards.find(card => card.topic_id === 'space');
-  const edited = questions.cards.find(card => card.topic_id === 'space' && card.id !== removed.id);
-  const kept = questions.cards.filter(card => card.id !== removed.id)
-    .map(card => card.id === edited.id ? { ...card, text: 'What would you cook on Mars?' } : card);
-  kept.push({ id: null, text: 'What would you name your Moon rover?', topic_id: 'space', enabled: true });
-  const savedQuestions = await (await post('/api/starter-deck', { revision: questions.revision, cards: kept })).json();
-  assert.equal(savedQuestions.ok, true);
-  assert.equal(savedQuestions.cards.some(card => card.id === removed.id), false);
-  assert.equal(savedQuestions.cards.find(card => card.id === edited.id).text, 'What would you cook on Mars?');
-  assert.match(savedQuestions.cards.at(-1).id, /^question-/);
-  assert.equal((await post('/api/starter-deck', { revision: questions.revision, cards: kept })).status, 409);
-  const restoredContext = new DatabaseSync(dbPath, { readOnly: true });
-  const { context_json } = restoredContext.prepare('SELECT context_json FROM activity_contexts WHERE id = ?').get(firstQuestion.activity.activity_context_id);
-  restoredContext.close();
-  assert.equal(JSON.parse(context_json).context.data.question, firstCardData.question, 'edits preserve the original source card in an older context');
-
-  const positions = await (await fetch(base + '/api/premise-deck')).json();
-  const deletedPosition = positions.cards[0].id;
-  const updatedPositions = await (await post('/api/premise-deck', {
-    revision: positions.revision, cards: positions.cards.slice(1), deletedIds: [deletedPosition],
-  })).json();
-  assert.equal(updatedPositions.ok, true);
-  const opened = await (await post('/api/activity', { activity_id: 'premise_deck', payload: { order: 'test', draw: true } })).json();
-  assert.equal(opened.ok, true);
-  assert.equal(opened.activity.context.data.premise_id, updatedPositions.cards.find(card => card.enabled).id);
-  assert.notEqual(opened.activity.context.data.premise_id, deletedPosition);
 
   const mapFact = await (await post('/api/facts', { key: 'planetarium_ticket_stubs', fact: 'I keep planetarium ticket stubs.' })).json();
   assert.equal(mapFact.ok, true);

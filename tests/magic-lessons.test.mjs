@@ -62,7 +62,6 @@ test('later play: lessons shown at his decisions become pairs, judged in one cal
 function workspace() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'steve-magic-lessons-'));
   fs.cpSync(path.join(repo, 'server'), path.join(root, 'server'), { recursive: true });
-  for (const dir of ['content/starters', 'content/debate']) fs.cpSync(path.join(repo, dir), path.join(root, dir), { recursive: true });
   return root;
 }
 

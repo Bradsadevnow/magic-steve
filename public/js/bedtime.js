@@ -1,6 +1,6 @@
 // Bedtime (Brad, 2026-12-09): every five reviewed conversations Steve gets sleepy. Chat locks until someone tucks him in,
 // then the consolidation run plays out as an event: a night sky with each step lighting up, and a good-morning card with
-// what he dreamed and learned when he wakes. The stage stages the same night (stage-bedtime.js).
+// what he learned when he wakes. (Dreams were cut, 2026-12-13.)
 import { fireworks } from './sparkle.js';
 
 /** The run's steps as the ritual names them, in the order they happen. */
@@ -22,8 +22,6 @@ export function stepOutcome(id, result) {
   if (id === 'sleep') return { text: result.summary || 'Left everything as it was' };
   if (id === 'links') return { text: [result.added ? plural(result.added, 'new link') : 'No new links', result.merges ? plural(result.merges, 'merge') : null].filter(Boolean).join(' · ') };
   if (id === 'knowledge') return { text: result.summary || `${plural(result.applied || 0, 'update')}` };
-  if (id === 'dream') return { text: result.title ? `“${result.title}”` : 'Dreamed' };
-  if (id === 'imagination') return { text: result.applied ? `${plural(result.applied, 'piece')} added or grown` : 'His world held still' };
   if (id === 'identity') return { text: result.unchanged ? 'Still himself' : result.proposalId ? 'New notes to review' : 'Done' };
   return null;
 }
@@ -54,13 +52,11 @@ export function wakeSummary(run) {
   if (steps.sleep?.summary && !steps.sleep.error) chips.push({ glyph: '🫧', text: steps.sleep.summary });
   if (steps.links?.added) chips.push({ glyph: '🔗', text: plural(steps.links.added, 'new link') });
   if (steps.links?.merges) chips.push({ glyph: '🫧', text: plural(steps.links.merges, 'merge') + ' to review' });
-  if (steps.imagination?.applied) chips.push({ glyph: '✨', text: `${plural(steps.imagination.applied, 'world piece')} grew` });
   if (steps.self?.proposals) chips.push({ glyph: '🧠', text: `${plural(steps.self.proposals, 'self-memory', 'self-memories')} to review` });
   if (steps.identity?.proposalId) chips.push({ glyph: '🪞', text: 'New identity notes to review' });
   if (steps.affectReset) chips.push({ glyph: '☀️', text: 'Mood back to baseline' });
   const missed = BEDTIME_STEPS.filter(step => steps[step.id]?.error).map(step => step.label);
   return {
-    dream: steps.dream?.id ? { id: steps.dream.id, title: steps.dream.title } : null,
     chips, missed, failed: run?.status === 'failed',
     changes: (steps.sleep?.changes || []).map(describeChange),
     refused: steps.sleep?.refused || [],
@@ -81,7 +77,6 @@ export class Bedtime {
     get('minimize').addEventListener('click', () => this.setMini(true));
     get('pill').addEventListener('click', () => this.setMini(false));
     get('done').addEventListener('click', () => this.close());
-    get('watch').addEventListener('click', () => this.watch());
   }
 
   /** Chat waits while he's due for bed or asleep. */
@@ -102,7 +97,7 @@ export class Bedtime {
     this.state = bedtime;
     const get = this.get;
     this.lock.hidden = !bedtime.due || bedtime.running;
-    get('ready').textContent = `${plural(bedtime.ready, 'conversation')} since his last dream`;
+    get('ready').textContent = `${plural(bedtime.ready, 'conversation')} since he last slept`;
     if (bedtime.running) {
       if (!this.wasRunning) this.fallAsleep();
       this.renderSteps(bedtime.step, null);
@@ -118,7 +113,6 @@ export class Bedtime {
   }
 
   fallAsleep() {
-    this.stopWatching();
     this.overlay.hidden = false;
     this.overlay.dataset.phase = 'asleep';
     delete this.overlay.dataset.celebrate;
@@ -160,7 +154,6 @@ export class Bedtime {
       : 'He slept on everything you talked about.';
     const wakeCard = this.get('wake');
     wakeCard.hidden = false;
-    this.get('dream-title').textContent = summary.dream ? `He dreamed “${summary.dream.title}”` : 'No new dream this time.';
     const chips = this.get('chips');
     chips.replaceChildren(...summary.chips.map(chip => {
       const node = this.el('span', null, 'bedtime-chip');
@@ -171,12 +164,6 @@ export class Bedtime {
     this.get('missed').textContent = summary.missed.length ? `Didn’t finish: ${summary.missed.join(', ')}` : '';
     this.get('minimize').hidden = true;
     this.get('done').hidden = false;
-    this.dreamId = summary.dream?.id ?? null;
-    this.showId = null;
-    this.get('watch').hidden = !this.dreamId;
-    this.get('watch').disabled = true;
-    this.get('watch-status').textContent = '';
-    if (this.dreamId) this.watchForShow();
     if (!summary.failed) {
       fireworks(this.get('card'));
       setTimeout(() => fireworks(this.get('card')), 900);
@@ -215,62 +202,12 @@ export class Bedtime {
     }
   }
 
-  /** The dream's show is made after he wakes: pictures, then his voice. Watch lights up when it's ready. */
-  watchForShow() {
-    this.stopWatching();
-    const check = async () => {
-      try {
-        const response = await fetch('/api/dreams');
-        const data = await response.json();
-        const show = data.shows?.find(item => item.dreamId === this.dreamId);
-        const making = data.making?.dreamId === this.dreamId ? data.making : null;
-        const status = this.get('watch-status');
-        if (show?.status === 'ready') {
-          this.showId = show.id;
-          this.get('watch').disabled = false;
-          status.textContent = 'His dream is ready to watch.';
-          this.stopWatching();
-          return;
-        }
-        status.textContent = show?.status === 'failed' ? 'His dream show couldn’t be made. Try it from Dreams.'
-          : making ? `Painting his dream… ${making.step || ''}`.trim() : 'Getting his dream ready…';
-        if (show?.status === 'failed') this.stopWatching();
-      } catch {
-        this.get('watch-status').textContent = 'Getting his dream ready…';
-      }
-    };
-    void check();
-    this.showTimer = setInterval(check, 4000);
-  }
-
-  stopWatching() {
-    clearInterval(this.showTimer);
-    this.showTimer = null;
-  }
-
-  async watch() {
-    if (!this.showId) return;
-    const button = this.get('watch');
-    button.disabled = true;
-    try {
-      const response = await fetch(`/api/dreams/shows/${this.showId}/play`, { method: 'POST' });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok || data.ok === false) throw new Error(data.error || 'The show couldn’t start.');
-      this.get('watch-status').textContent = 'Playing on the stage ✨';
-      this.close();
-    } catch (error) {
-      this.get('watch-status').textContent = error.message;
-      button.disabled = false;
-    }
-  }
-
   setMini(mini) {
     this.overlay.classList.toggle('is-mini', mini);
     this.get('pill').hidden = !mini;
   }
 
   close() {
-    this.stopWatching();
     this.overlay.hidden = true;
     this.overlay.dataset.phase = '';
     delete this.overlay.dataset.celebrate;
