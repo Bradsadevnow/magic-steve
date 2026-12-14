@@ -29,14 +29,14 @@ export const TABLE_ENV_VERSION = 3;
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
 // can't hold an intent from one decision to the next isn't worth measuring or coaching. Its games stay on disk.
-export const MODES = ['planning', 'memory', 'knowledge', 'affect', 'full'];
+export const MODES = ['planning', 'memory', 'knowledge'];
 export const BUILT_MODES = new Set(['planning', 'memory', 'knowledge']);
 /** Rungs that keep a goal and plan ledger: Planning and every rung above it. */
-export const PLANNING_MODES = new Set(['planning', 'memory', 'knowledge', 'affect', 'full']);
+export const PLANNING_MODES = new Set(['planning', 'memory', 'knowledge']);
 /** Rungs that recall his reviewed memories: Memory and every rung above it (M-08). */
-export const MEMORY_MODES = new Set(['memory', 'knowledge', 'affect', 'full']);
+export const MEMORY_MODES = new Set(['memory', 'knowledge']);
 /** Rungs that prioritize structured Domain Knowledge (Phase 4+). */
-export const KNOWLEDGE_MODES = new Set(['knowledge', 'affect', 'full']);
+export const KNOWLEDGE_MODES = new Set(['knowledge']);
 /** How many recalled memories each prompt shows: the turn's planning call sees more than one decision. */
 export const RECALL_SHOWN = { planning: 5, decision: 3 };
 

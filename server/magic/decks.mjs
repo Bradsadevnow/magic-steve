@@ -99,6 +99,19 @@ const CATEGORY_ORDER = [
   'Starter & Intro',
 ];
 
+const BASIC_LANDS = new Set(['Plains', 'Island', 'Swamp', 'Mountain', 'Forest', 'Wastes']);
+const LANDISH = /\b(Plains|Island|Swamp|Mountain|Forest|Wastes|Foundry|Shrine|Fountain|Garden|Vantage|Verge|Retreat|Fortress|Chapel|Grove|Strand|Heath|Flats|Mesa|Koilos|Forge|Brushland|Grave|Vents|Pool|Canal|Shores|Catacombs?|Falls|Harbor|Delta|Tarn|Rainforest|River|Reef|Coast|Crypt|Tomb|Cliffs|Summit|Cemetery|Mire|Springs|Ground|Thicket|Gorge|Crag|Foothills|Lair|Passage|Temple|Sanctum|Gate|Bog|Fen|Cavern|Tower|Citadel|Campus|Triome|Meadow|Bivouac|Monastery|Outpost|Palace|Frontier|Grotto|Quarry|Marsh|Heathland)\b/iu;
+
+/** A deck's cover for the deck picker: the spell it runs the most copies of (the first listed on a tie), never a land. */
+export function deckCover(parsed) {
+  let best = null;
+  for (const c of parsed.main || []) {
+    if (BASIC_LANDS.has(c.name) || /^Snow-Covered /u.test(c.name) || LANDISH.test(c.name)) continue;
+    if (!best || c.count > best.count) best = c;
+  }
+  return best?.name ?? null;
+}
+
 function walkDecks(baseDir, rootLabel, currentDir = baseDir, out = []) {
   if (!fs.existsSync(currentDir)) return out;
   for (const ent of fs.readdirSync(currentDir, { withFileTypes: true })) {
@@ -110,11 +123,21 @@ function walkDecks(baseDir, rootLabel, currentDir = baseDir, out = []) {
       const category = normalizeCategory(rootLabel, rel);
       const name = ent.name.replace(/\.dck$/iu, '');
       let colors = 'C';
-      try { colors = detectDeckColors(name, fs.readFileSync(full, 'utf8')); } catch { /* fallback */ }
+      let cover = null;
+      let count = null;
+      try {
+        const text = fs.readFileSync(full, 'utf8');
+        colors = detectDeckColors(name, text);
+        const parsed = parseDeck(text);
+        cover = deckCover(parsed);
+        count = parsed.mainCount;
+      } catch { /* fallback */ }
       out.push({
         name,
         category,
         colors,
+        cover,
+        count,
         path: full.replaceAll('\\', '/'),
       });
     }

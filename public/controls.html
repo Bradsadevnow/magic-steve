@@ -661,10 +661,6 @@
             <button id="table-mind-reopen" class="btn sm quiet table-mind-reopen" type="button" hidden title="Expand sidebar">▸</button>
             <div id="table-mind-col" class="table-mind-col">
               <button id="table-toggle-mind-col" class="btn sm quiet table-sidebar-collapse" type="button" aria-expanded="true" title="Collapse sidebar">◂</button>
-              <section class="card table-mind" aria-labelledby="table-mind-title">
-                <h3 id="table-mind-title">Game mind</h3>
-                <div id="table-mind-body"></div>
-              </section>
               <section id="table-ledger" class="card table-ledger" aria-labelledby="table-ledger-title" hidden>
                 <h3 id="table-ledger-title">Goals &amp; plans</h3>
                 <div id="table-ledger-body"></div>
@@ -740,6 +736,79 @@
                 <button id="table-preflight-refresh" class="btn sm quiet" type="button" title="Re-check server status">↻</button>
               </div>
             </div>
+            <nav class="setup-tabs" role="tablist" aria-label="Setup">
+              <button class="setup-tab is-steve active" type="button" role="tab" data-setup-tab="steve" aria-selected="true">
+                <span class="setup-tab-kicker">🃏 Steve's deck</span><span id="table-setup-tab-steve" class="setup-tab-name">…</span>
+              </button>
+              <button class="setup-tab is-opp" type="button" role="tab" data-setup-tab="opp" aria-selected="false">
+                <span class="setup-tab-kicker">😈 The Mage's deck</span><span id="table-setup-tab-opp" class="setup-tab-name">…</span>
+              </button>
+              <button class="setup-tab is-match" type="button" role="tab" data-setup-tab="match" aria-selected="false">
+                <span class="setup-tab-kicker">⚔️ Match</span><span class="setup-tab-name">Rules &amp; run</span>
+              </button>
+            </nav>
+            <section class="setup-pane" data-setup-pane="steve" role="tabpanel" aria-label="Steve's deck">
+              <div class="deck-browser">
+                <aside class="deck-browser-side">
+                  <p class="deck-browser-kicker">Pick Steve’s deck</p>
+                  <input id="table-deck-steve-search" type="search" placeholder="Search decks…" aria-label="Search Steve's deck">
+                  <select id="table-deck-steve-cat" aria-label="Steve's deck: folder"></select>
+                  <select id="table-deck-steve-color" aria-label="Steve's deck: color" hidden>
+                    <option value="">All colors</option>
+                    <option value="W">W</option>
+                    <option value="U">U</option>
+                    <option value="B">B</option>
+                    <option value="R">R</option>
+                    <option value="G">G</option>
+                    <option value="multi">Multi</option>
+                    <option value="C">C</option>
+                  </select>
+                  <div id="table-deck-steve-pips" class="deck-color-pips" role="group" aria-label="Steve's deck: color"></div>
+                  <div class="deck-browser-btns">
+                    <button id="table-deck-steve-rand" class="btn sm quiet" type="button">🎲 Random</button>
+                    <button id="table-deck-steve-fav" class="btn sm quiet deck-fav-btn" type="button" title="Favorite/unfavorite this deck">☆ Fav</button>
+                  </div>
+                  <div id="table-deck-steve-tray" class="deck-quick-tray"></div>
+                  <select id="table-deck-steve" hidden></select>
+                </aside>
+                <div id="table-deck-steve-grid" class="deck-grid" role="listbox" aria-label="Steve's deck"></div>
+                <aside id="table-deck-preview-steve" class="table-deck-preview deck-browser-preview"></aside>
+              </div>
+            </section>
+            <section class="setup-pane" data-setup-pane="opp" role="tabpanel" aria-label="The Mage's deck" hidden>
+              <div class="deck-browser">
+                <aside class="deck-browser-side">
+                  <p class="deck-browser-kicker">Pick what the Mage plays</p>
+                  <input id="table-deck-opp-search" type="search" placeholder="Search decks…" aria-label="Search The Mage's deck">
+                  <select id="table-deck-opp-cat" aria-label="The Mage's deck: folder"></select>
+                  <select id="table-deck-opp-color" aria-label="The Mage's deck: color" hidden>
+                    <option value="">All colors</option>
+                    <option value="W">W</option>
+                    <option value="U">U</option>
+                    <option value="B">B</option>
+                    <option value="R">R</option>
+                    <option value="G">G</option>
+                    <option value="multi">Multi</option>
+                    <option value="C">C</option>
+                  </select>
+                  <div id="table-deck-opp-pips" class="deck-color-pips" role="group" aria-label="The Mage's deck: color"></div>
+                  <div class="deck-browser-btns">
+                    <button id="table-deck-opp-rand" class="btn sm quiet" type="button">🎲 Random</button>
+                    <button id="table-deck-opp-fav" class="btn sm quiet deck-fav-btn" type="button" title="Favorite/unfavorite this deck">☆ Fav</button>
+                  </div>
+                  <div id="table-deck-opp-tray" class="deck-quick-tray"></div>
+                  <select id="table-deck-opp" hidden></select>
+                </aside>
+                <div id="table-deck-opp-grid" class="deck-grid" role="listbox" aria-label="The Mage's deck"></div>
+                <aside id="table-deck-preview-opp" class="table-deck-preview deck-browser-preview"></aside>
+              </div>
+            </section>
+            <section class="setup-pane setup-match" data-setup-pane="match" role="tabpanel" aria-label="Match" hidden>
+              <div class="versus">
+                <button id="table-vs-steve" class="vs-card is-steve" type="button" data-setup-tab="steve" title="Change Steve's deck"></button>
+                <div class="vs-mark" aria-hidden="true"><span>VS</span></div>
+                <button id="table-vs-opp" class="vs-card is-opp" type="button" data-setup-tab="opp" title="Change the Mage's deck"></button>
+              </div>
             <div class="table-presets" role="group" aria-label="Quick presets">
               <button class="btn sm active" type="button" data-preset="coaching">🎓 Coaching</button>
               <button class="btn sm" type="button" data-preset="autonomous">🤖 Autonomous</button>
@@ -766,64 +835,12 @@
               <label class="table-toggle"><input id="table-start-review" type="checkbox" checked> Review each move</label>
               <label class="table-toggle"><input id="table-start-file" type="checkbox" checked> File into memory after</label>
             </div>
-            <div class="table-setup-decks">
-              <div class="table-deck-picker">
-                <div class="table-deck-picker-head">
-                  <strong>Steve's Deck</strong>
-                  <div class="table-deck-picker-btns">
-                    <button id="table-deck-swap" class="btn sm quiet" type="button" title="Swap Steve and Mage decks">⇄ Swap</button>
-                    <button id="table-deck-steve-fav" class="btn sm quiet deck-fav-btn" type="button" title="Favorite/unfavorite this deck">☆ Fav</button>
-                    <button id="table-deck-steve-rand" class="btn sm quiet" type="button">🎲 Random</button>
-                  </div>
-                </div>
-                <div class="table-deck-filters">
-                  <select id="table-deck-steve-cat" aria-label="Filter Steve's deck folder"></select>
-                  <input id="table-deck-steve-search" type="search" placeholder="Search decks…" aria-label="Search Steve's decks">
-                  <select id="table-deck-steve-color" aria-label="Filter Steve's deck color" hidden>
-                    <option value="">All colors</option>
-                    <option value="W">W</option>
-                    <option value="U">U</option>
-                    <option value="B">B</option>
-                    <option value="R">R</option>
-                    <option value="G">G</option>
-                    <option value="multi">Multi</option>
-                    <option value="C">C</option>
-                  </select>
-                </div>
-                <div id="table-deck-steve-pips" class="deck-color-pips" role="group" aria-label="Filter Steve's deck color"></div>
-                <select id="table-deck-steve"></select>
-                <div id="table-deck-steve-tray" class="deck-quick-tray"></div>
-                <div id="table-deck-preview-steve" class="table-deck-preview"></div>
-              </div>
-              <div class="table-deck-picker">
-                <div class="table-deck-picker-head">
-                  <strong>Opponent's Deck (Mage)</strong>
-                  <div class="table-deck-picker-btns">
-                    <button id="table-deck-opp-fav" class="btn sm quiet deck-fav-btn" type="button" title="Favorite/unfavorite this deck">☆ Fav</button>
-                    <button id="table-deck-opp-rand" class="btn sm quiet" type="button">🎲 Random</button>
-                  </div>
-                </div>
-                <div class="table-deck-filters">
-                  <select id="table-deck-opp-cat" aria-label="Filter opponent deck folder"></select>
-                  <input id="table-deck-opp-search" type="search" placeholder="Search decks…" aria-label="Search opponent decks">
-                  <select id="table-deck-opp-color" aria-label="Filter opponent deck color" hidden>
-                    <option value="">All colors</option>
-                    <option value="W">W</option>
-                    <option value="U">U</option>
-                    <option value="B">B</option>
-                    <option value="R">R</option>
-                    <option value="G">G</option>
-                    <option value="multi">Multi</option>
-                    <option value="C">C</option>
-                  </select>
-                </div>
-                <div id="table-deck-opp-pips" class="deck-color-pips" role="group" aria-label="Filter opponent deck color"></div>
-                <select id="table-deck-opp"></select>
-                <div id="table-deck-opp-tray" class="deck-quick-tray"></div>
-                <div id="table-deck-preview-opp" class="table-deck-preview"></div>
-              </div>
-            </div>
-            <button id="table-start-go" class="btn primary" type="submit">🃏 Deal</button>
+            </section>
+            <footer class="setup-dealbar">
+              <p id="table-dealbar-summary" class="setup-dealbar-summary"></p>
+              <button id="table-deck-swap" class="btn sm quiet" type="button" title="Swap Steve and Mage decks">⇄ Swap</button>
+              <button id="table-start-go" class="btn primary setup-deal" type="submit">🃏 Deal</button>
+            </footer>
             <p id="table-start-msg" class="table-msg" role="status"></p>
           </form>
 

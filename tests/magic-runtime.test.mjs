@@ -74,7 +74,7 @@ test('a benchmark game runs the plain loop: no pausing, no review, stamped bench
   assert.equal(game.decisions[0].coaching, undefined);
   assert.ok(updates.some((u) => u.pending?.choices?.length === 2), 'the Table saw the pending decision');
   assert.equal(runtime.snapshot().game.status, 'finished');
-  await assert.rejects(runtime.start({ mode: 'affect' }), /isn't built yet/);
+  await assert.rejects(runtime.start({ mode: 'affect' }), /mode must be one of planning, memory, knowledge/);
 });
 
 test('coaching: paused at the start, one step at a time, and only real moves reviewed', async (t) => {
@@ -171,48 +171,15 @@ test('chat at the table: refused in benchmark, recorded with its turn, and heard
   await assert.rejects(runtime.chat('gg'), /No game is being played/);
 });
 
-test('the game mind is per game: reset at the start, one reading per finished turn, done before the postgame', async (t) => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'magic-runtime-mind-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const script = [decision(1), decision(1), decision(2), decision(3), { game_over: true }];
-  let i = 0;
-  let pulls = 0;
-  const bridge = {
-    async call(name) {
-      if (name === 'pass_priority') return script[i];
-      if (name === 'choose_action') { i++; return script[i]; }
-      if (name === 'get_game_history') { pulls++; return { history: `event ${pulls}`, cursor: pulls, event_count: 1 }; }
-      return {};
-    },
-  };
-  const calls = [];
-  const mind = {
-    reset: (id) => { calls.push(['reset', id]); return { posture: 0.5, momentum: 0.5, confidence: 0.5 }; },
-    appraise: async ({ turn, text }) => {
-      calls.push(['appraise', turn, text]);
-      await new Promise((r) => setTimeout(r, 40));   // slower than the game: filing must still wait for it
-      return { appraisal: { status: 'selected', reaction: 'surging', secondaryReaction: 'assured', intensity: 3, situation: `turn ${turn}` },
-        state: { posture: 0.5, momentum: 0.5 + turn / 10, confidence: 0.55 } };
-    },
-  };
-  let movesAtFiling = null;
-  const runtime = createMagicRuntime({
-    dir, bridgeFactory: () => bridge, resolveModel: async () => 'fake-model', mind,
-    callModel: async () => ({ content: '{"choice": "no", "why": "pass"}', usage: {} }),
-    fileGame: async () => { movesAtFiling = runtime.snapshot().mind.moves.length; return { ok: true, archiveId: 1 }; },
-  });
-  await runtime.start({ mode: 'planning', run_mode: 'benchmark', file: true });
+test('a game has no game mind (cut 2026-12-13): nothing reads its turns, and no mind.jsonl is written', async (t) => {
+  const { dir, runtime } = setup(t, ['{"choice": "no", "why": "pass"}', '{"choice": "no", "why": "pass"}'],
+    [decision(1), decision(2), { game_over: true }]);
+  await runtime.start({ mode: 'planning', run_mode: 'benchmark' });
   await runtime.current().done;
-  assert.equal(calls[0][0], 'reset', 'the mind starts from rest before the first decision');
-  assert.deepEqual(calls.slice(1).map((c) => c[1]), [1, 2], 'turns 1 and 2 ended; turn 3 ends with the game, which the postgame reads');
-  assert.match(calls[1][2], /^event 1\nevent 2\n/, "turn 1's reading holds the history from before the game through turn 1");
-  assert.doesNotMatch(calls[2][2], /event 1\n/, 'each turn is read once');
-  assert.equal(movesAtFiling, 2, 'the postgame starts after the last reading landed');
   const id = runtime.current().id;
-  const rows = fs.readFileSync(path.join(dir, id, 'mind.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
-  assert.deepEqual(rows.map((r) => [r.turn, r.reaction, r.intensity]), [[1, 'surging', 3], [2, 'surging', 3]]);
-  assert.equal(runtime.snapshot().mind.state.momentum, 0.7);
-  assert.deepEqual(runtime.history(id).mind.length, 2);
+  assert.equal(fs.existsSync(path.join(dir, id, 'mind.jsonl')), false);
+  assert.equal('mind' in runtime.snapshot(), false);
+  assert.equal('mind' in runtime.history(id), false);
 });
 
 test('a game that ends before XMage records anything is refused: no winner, no result, never filed', async (t) => {

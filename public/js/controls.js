@@ -1056,7 +1056,6 @@ function renderBrain(brain) {
   bedtime.render(brain.bedtime);
   if (!latest && currentBrain?.stmTurns?.some(turn => turn.trace_id)) turnDrawer.close({ focus: false });
   currentBrain = brain;
-  magicTable.setMind?.(brain?.affect);
   if (latest) updateChatCueCount(latest.trace_id, brain.replyPlayback?.cues?.length);
   renderActivity(brain);
 
@@ -1487,7 +1486,7 @@ navCollapse?.addEventListener('click', () => {
 
 const startParams = new URLSearchParams(window.location.search);
 if (startParams.get('view') === 'table' || startParams.has('table')) {
-  setView('table');
+  showView('table');
 }
 
 connectWebSocket();

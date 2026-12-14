@@ -107,7 +107,6 @@ export function createEvidence(bridge, record) {
   let events = 0;
   let logText = '';
   let recent = '';
-  let turnText = '';
   let rolling = '';
   return {
     get events() { return events; },
@@ -116,8 +115,6 @@ export function createEvidence(bridge, record) {
     takeRecent() { const out = recent.slice(-1500); recent = ''; return out; },
     /** Rolling recap of the last few turns/events for decisions and table talk (non-destructive). */
     peekRecent(maxChars = 700) { return rolling.trim().slice(-maxChars); },
-    /** XMage's history since the last game turn ended, for the game mind's appraisal of that turn. */
-    takeTurn() { const out = turnText.slice(-3000); turnText = ''; return out; },
     async pull(atDecision) {
       try {
         const h = await bridge.call('get_game_history', historyCursor != null ? { cursor: historyCursor } : {});
@@ -125,7 +122,6 @@ export function createEvidence(bridge, record) {
           const chunk = `${String(h.history).trim()}\n`;
           record.events([{ at_decision: atDecision, event_count: h.event_count ?? null, history: h.history }]);
           recent += chunk;
-          turnText += chunk;
           rolling = (rolling + chunk).slice(-1400);
           events += h.event_count ?? 1;
         }
@@ -334,7 +330,6 @@ export async function playGame({
 
   let bridgeErrors = 0;
   let endReason = null;
-  let lastTurnSeen = 0;
   let casting = null;   // his spell or ability being put together, and why he started it
   await evidence.pull(0);
   while (true) {
@@ -351,12 +346,6 @@ export async function playGame({
     }
     bridgeErrors = 0;
     if (!p?.action_pending) { p = await bridge.call('pass_priority', {}); continue; }
-    // A new game turn: the one before it is over, so the game mind can read it (never awaited; decisions don't see it).
-    const turnSeen = turnOf(p.context);
-    if (turnSeen && turnSeen > lastTurnSeen) {
-      if (lastTurnSeen) emit('turn_end', { turn: lastTurnSeen, history: evidence.takeTurn() });
-      lastTurnSeen = turnSeen;
-    }
     emit('pending', { p, ledger, recent: evidence.peekRecent() });
 
     if (planningOn) {

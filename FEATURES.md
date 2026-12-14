@@ -10,7 +10,7 @@ The cockpit uses a left navigation rail on wide screens and a top navigation bar
 | --- | --- |
 | **Chat** | Talk to Steve, draw a starter, watch his holographic **Mood Prism** (click it for his **Game Mind**), see a card for each search or rickroll, and check the token pressure bar above the composer. |
 | **Starters** | Choose a format (**Ask a question** or **Defend a position**), pick topics or draw order, edit cards, and look up recent questions. |
-| **Table** | Set up decks with Scryfall art & oracle-text hover, clickable mana pips, and **★ Favorites** / **🕘 Recent** trays; toggle Local vs OpenAI brain; watch/coach live XMage games, review moves, inspect prompts, and see Live Knowledge & Memory Recall. |
+| **Table** | Set up a match in three full-width tabs: **🃏 Steve's deck** and **😈 the Mage's deck** as grids of glowing deck boxes with their cover card's art (search, folder, mana-pip filters, **★ Favorites** / **🕘 Recent**, decklist with oracle-text hover), and **⚔️ Match**, a versus screen with the rules; a **Deal** bar on every tab; toggle Local vs OpenAI brain; watch/coach live XMage games, review moves, inspect prompts, and see Live Knowledge & Memory Recall. |
 | **Memory** | Browse the memory sky (each star glows in the feeling Steve had in the chat it came from; a seeded memory with no chat glows in its mood stamp's strongest lean; historical dreams hang as moons; links are quiet threads until you pick a star or feeling), extract conversations with **✦ Extract memories** (which also triggers unified consolidation), review suggestions and links, approve **Identity** notes, and manage snapshots. |
 | **Knowledge** | Browse Steve's semantic domain knowledge library (MTG buckets: Fundamentals, Aggro, Midrange, Control), inspect principles, conditions, exceptions, standing (`hypothesis`/`supported`/`contested`/`gap`), evidence references, revision history, and application track records. |
 | **Dreams & Imagination** | Play the **✨ Daydream deck** under the constellation, explore Steve’s **Imagination** constellation/tree (expands live on new consolidation dreams) with a toggleable **Dream library** (highlighting linked Places/Characters/Artifacts grouped by type) & **Inspector**, plus **Dream Theater** storybooks directly below (using up to 16 labeled UW anchor PNGs via `gpt-image-2` `/v1/images/edits`). |
@@ -79,7 +79,6 @@ The same activity identifiers follow a turn into receipts, archived exchanges, a
 - **Six game reactions, two per dimension.** Pressing and bracing (posture), surging and slipping (momentum), assured and doubting (confidence), each with four Magic moments such as `surging.won_it` or `doubting.reason_missed_move`.
 - **The appraisal moves his mood.** Its two reactions set the direction (the second counts half) and its intensity sets the size: a hard loss read as slipping and doubting at 4/5 drops momentum by 0.1 and confidence by 0.08. The reply carries no mood shift of its own ([D-015](docs/DECISIONS.md)).
 - **Where it shows.** The Mood Prism and Game Mind river in Chat, star colours in the memory sky, and the "you felt losing ground, doubtful" line on each recalled memory. Saved six-emotion moods from before 2026-12-12 read as no mood.
-- **Per game.** Every game starts his game mind at rest, and each finished game turn moves it through its own appraisal, shown live on the Table. Talk at the table and the postgame move it too. Planning and Memory decisions never see it; that waits for the Affect rung ([ROADMAP M-09](ROADMAP.md)).
 
 See [appraisal](server/appraisal.mjs), [the game mind](server/affect.mjs) and [reactions](server/feelings.mjs).
 
@@ -90,7 +89,6 @@ See [appraisal](server/appraisal.mjs), [the game mind](server/affect.mjs) and [r
 - **Memory rung (the Table's default).** He recalls his reviewed memories at each turn's planning and at every decision, and reads the matches as "Things you remember from past games" (your teaching as "Brad taught you"). Every recall, with its score breakdown, is kept in the game's `recall.jsonl`.
 - **💬 Talk it through.** Any decision opens its own chat with Steve beside what he saw and did; closing it turns the conversation into lessons, each with its source and checked evidence.
 - **📚 His lessons.** Every lesson with where it came from (your teaching, his own read, the game record), whether the record backs his reads, and how it went when he followed it.
-- **Game mind.** Posture, momentum and confidence for this game, with his reading of the last few turns (reactions, intensity and what he made of it).
 - **Talk to Steve.** Chat during coaching and autonomous games, through his whole chat turn. It never moves a card or changes his plans; in coaching games he hears your last words at his next decisions. Filed games keep what you taught him as instructions, apart from what he experienced or concluded ([MAGIC.md](docs/MAGIC.md#the-table-run-modes-and-coaching)).
 
 ## Body, stage and voice (removed in this fork)

@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { listDecks, parseDeck, readDeckDetail, resolveDeckPath } from '../server/magic/decks.mjs';
+import { deckCover, listDecks, parseDeck, readDeckDetail, resolveDeckPath } from '../server/magic/decks.mjs';
 
 test('parseDeck parses maindeck and sideboard counts', () => {
   const parsed = parseDeck('NAME: Test\n4 [FDN:721] Boros Charm\n9 Mountain\nSB: 2 [TDC:203] Abrade\n');
@@ -29,6 +29,9 @@ test('listDecks and resolveDeckPath discover decks and block outside paths', () 
     assert.equal(decks[0].name, 'boros-aggro');
     assert.equal(decks[0].colors, 'R');
     assert.equal(decks[1].category, 'Modern');
+    assert.equal(decks[0].cover, null, 'a deck of only lands has no cover');
+    assert.equal(decks[1].cover, 'Lightning Bolt');
+    assert.equal(decks[1].count, 4);
 
     assert.ok(resolveDeckPath('Burn', { roots })?.endsWith('/Burn.dck'));
     assert.equal(resolveDeckPath('C:/Windows/win.ini', { roots }), null);
@@ -36,4 +39,38 @@ test('listDecks and resolveDeckPath discover decks and block outside paths', () 
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('a deck\'s cover is its most-played spell, never a land', () => {
+  assert.equal(deckCover(parseDeck('20 Mountain\n4 Sacred Foundry\n3 Shock\n4 Boros Charm\n4 Lightning Helix\n')), 'Boros Charm');
+  assert.equal(deckCover(parseDeck('10 Snow-Covered Island\n4 Steam Vents\n')), null);
+});
+
+
+test('card art waits out Scryfall\'s "slow down", and only a card that doesn\'t exist is remembered as missing', async (t) => {
+  // A scratch copy of server/, so the art lands in a temp data/ folder and never in Steve's.
+  const { fileURLToPath, pathToFileURL } = await import('node:url');
+  const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'magic-art-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.cpSync(path.join(repo, 'server'), path.join(root, 'server'), { recursive: true });
+  const { cardArt } = await import(pathToFileURL(path.join(root, 'server', 'magic', 'card-art.mjs')).href);
+  const image = () => new Response(new Uint8Array([1, 2, 3]), { status: 200, headers: { 'content-type': 'image/jpeg' } });
+  const calls = {};
+  const fetchImpl = async (url) => {
+    const name = new URL(url).searchParams.get('exact');
+    calls[name] = (calls[name] || 0) + 1;
+    if (name === 'Busy Card' && calls[name] === 1) return new Response('', { status: 429, headers: { 'retry-after': '0' } });
+    if (name === 'Flaky Card' && calls[name] === 1) return new Response('', { status: 503 });
+    if (name === 'Not A Card') return new Response('', { status: 404 });
+    return image();
+  };
+  assert.ok(await cardArt('Busy Card', { fetchImpl }), 'a 429 is waited out and retried');
+  assert.equal(calls['Busy Card'], 2);
+  assert.equal(await cardArt('Flaky Card', { fetchImpl }), null, 'a failing Scryfall gives no art this time');
+  assert.ok(await cardArt('Flaky Card', { fetchImpl }), '...and is asked again next time');
+  assert.equal(await cardArt('Not A Card', { fetchImpl }), null);
+  assert.equal(await cardArt('Not A Card', { fetchImpl }), null);
+  assert.equal(calls['Not A Card'], 1, 'a card that does not exist is asked about once');
+  assert.ok(fs.existsSync(path.join(root, 'data', 'magic', 'art')), 'art is kept in the copy\'s own data folder');
 });

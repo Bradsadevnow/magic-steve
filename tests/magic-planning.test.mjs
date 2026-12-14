@@ -44,7 +44,7 @@ test('the primer is unchanged and Planning builds on it; Baseline is gone (2026-
   assert.ok(planning.startsWith(primer()));
   assert.match(planning, /"serves"/);
   assert.throws(() => systemPrompt('baseline'), /unknown mode/);
-  assert.throws(() => systemPrompt('affect'), /isn't built yet/);
+  assert.throws(() => systemPrompt('affect'), /unknown mode 'affect'/);
 
   const land = { action_pending: true, action_type: 'GAME_SELECT', message: 'Play spells and abilities', response_type: 'select',
     context: 'T1 Precombat Main (Steve) YOUR_MAIN', board: [

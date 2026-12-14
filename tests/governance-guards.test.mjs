@@ -1208,12 +1208,6 @@ test('mood history lists game-mind points with what was said, marks Sleep, and s
   assert.equal(points[1].sleep, true);
   assert.equal(points[1].said, '', 'Sleep carries no conversation clip');
   assert.deepEqual(points[1].state, { ...affect.AFFECT_BASELINE });
-
-  // A new game starts his game mind from rest too (Brad, 2026-12-13: the feelings belong to one game).
-  affect.applyAffectShift({ momentum: -0.3 }, 'game_turn');
-  assert.deepEqual(affect.resetAffectForGame(), { ...affect.AFFECT_BASELINE });
-  assert.deepEqual(affect.getAffectState(), { ...affect.AFFECT_BASELINE });
-  assert.deepEqual(memory.listAffectHistory().at(-1).state, { ...affect.AFFECT_BASELINE });
 });
 
 test('his mood moves the way the appraisal says, from its reactions and intensity alone', async (t) => {

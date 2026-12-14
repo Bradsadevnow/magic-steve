@@ -155,3 +155,11 @@ This is the Magic Steve fork. D-001 to D-014 were made for main Steve and came w
 **Decision.** Four sources: the game record (what happened), Steve's reflection (what he believes), Brad's coaching (what Brad taught), and later play (whether following it worked). Recall labels every lesson by its source. Reflections are checked against their game's record. After each game, lessons shown at his decisions are judged followed or not beside the result. Talking a decision through compresses into lessons whose evidence the code checks (coaching cites Brad, a reflection cites Steve, the record is quoted word for word) and admits them straight in after a snapshot, as Brad chose.
 
 **Consequence.** No memory row is rewritten: standing lives in `data/magic/lessons.jsonl`. Recall doesn't yet weigh a lesson's track record or a contradicted read; that is a tuning knob for later, once real games give it numbers.
+
+## D-019 No game mind during a game; the Affect and Full rungs are cut (2026-12-13, status: accepted)
+
+**Context.** Since D-015's amendment, every finished game turn got its own appraisal: about one model call and 770 tokens per turn on the same local Gemma that plays, writing `mind.jsonl` and moving posture, momentum and confidence. His decisions never saw it; reading it into them was the Affect rung, never built. Across the games on disk it read 21 turns, 14 of them "assured". Brad: "i suspect they don't do shit, and we can just cut them."
+
+**Decision.** Cut the per-turn reading, the reset at a game's start, `mind.jsonl`, the Table's mind card, and the Affect and Full rungs. Keep the token and call counters ("those are good"). Chat keeps its moods: talk at the table and the postgame are still chat turns.
+
+**Consequence.** Gemma only plays during a game. Memories filed from a game carry whatever mood the postgame leaves, as chat memories do. Old games keep their `mind.jsonl`.

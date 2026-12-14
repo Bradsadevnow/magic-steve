@@ -121,7 +121,7 @@ test('Planning and Memory are built; Baseline is gone and the rungs above say so
   assert.doesNotMatch(systemPrompt('planning'), /What you remember:/);
   assert.match(systemPrompt('planning'), /Reply with ONE JSON object/);
   assert.throws(() => systemPrompt('baseline'), /unknown mode/);
-  assert.throws(() => systemPrompt('affect'), /isn't built yet/);
+  assert.throws(() => systemPrompt('affect'), /unknown mode 'affect'/);
   assert.throws(() => systemPrompt('chaos'), /unknown mode/);
 });
 

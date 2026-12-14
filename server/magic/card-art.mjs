@@ -1,8 +1,8 @@
 /**
  * Card art for the Table, fetched from Scryfall the first time a card shows up and kept under
  * data/magic/art/ (Brad, 2026-12-13). Only the card's name is sent. Requests go one at a time with a
- * pause between them, as Scryfall asks, and a card Scryfall can't find is not asked about again until
- * the server restarts. Art is a UI concern only: Steve never sees it.
+ * pause between them, as Scryfall asks; a "slow down" is waited out, and only a card Scryfall can't find is not
+ * asked about again until the server restarts. Art is a UI concern only: Steve never sees it.
  */
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -25,8 +25,18 @@ export async function cardArt(name, { fetchImpl = fetch } = {}) {
     if (fs.existsSync(file)) return file;
     try {
       const url = `https://api.scryfall.com/cards/named?exact=${encodeURIComponent(clean)}&format=image&version=art_crop`;
-      const res = await fetchImpl(url, { headers: { 'User-Agent': 'MagicSteve/1.0', Accept: 'image/*' }, signal: AbortSignal.timeout(15000) });
-      if (!res.ok || !String(res.headers.get('content-type') || '').startsWith('image/')) { misses.add(clean.toLowerCase()); return null; }
+      let res;
+      // Scryfall says "slow down" with 429: wait as it asks (a second at most) and try again, twice at most.
+      for (let tries = 0; ; tries++) {
+        res = await fetchImpl(url, { headers: { 'User-Agent': 'MagicSteve/1.0', Accept: 'image/*' }, signal: AbortSignal.timeout(15000) });
+        if (res.status !== 429 || tries === 2) break;
+        const wait = Math.min(1000, Math.max(250, Number(res.headers.get('retry-after')) * 1000 || 500));
+        await new Promise((r) => setTimeout(r, wait));
+      }
+      // Only "no such card" is remembered: a busy or failing Scryfall is asked again next time (the deck grid asks for
+      // dozens of covers at once, and a remembered failure left them blank until a restart).
+      if (res.status === 404) { misses.add(clean.toLowerCase()); return null; }
+      if (!res.ok || !String(res.headers.get('content-type') || '').startsWith('image/')) return null;
       fs.mkdirSync(ART_DIR(), { recursive: true });
       fs.writeFileSync(file, Buffer.from(await res.arrayBuffer()));
       return file;

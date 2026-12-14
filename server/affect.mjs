@@ -96,13 +96,6 @@ export function resetAffectOnSleep(lineage = {}) {
   return getAffectState();
 }
 
-/** The game mind belongs to one game (Brad, 2026-12-13): every game starts from rest. */
-export function resetAffectForGame() {
-  affectState = { ...BASELINE };
-  recordAffectEvent({ kind: 'signal.decay', cause: 'game_start_reset', delta: zeroDelta(), resultingState: affectState });
-  return getAffectState();
-}
-
 export function moodLabelOf(s) {
   if (s.momentum >= 0.65 && s.confidence >= 0.6) return 'on a roll';
   if (s.momentum <= 0.35 && s.confidence <= 0.4) return 'rattled';

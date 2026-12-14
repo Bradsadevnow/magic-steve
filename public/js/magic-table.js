@@ -1,12 +1,19 @@
 /** The Table: Steve's live Magic game in the cockpit (server/magic/runtime.mjs). It draws what a player at the
- * table could see (both battlefields, his hand, the stack, the decision), his goals and plans, his game mind and
+ * table could see (both battlefields, his hand, the stack, the decision), his goals and plans, and
  * every decision, and in a coaching game it holds the controls: pause, one decision at a time, and a review of
  * each move (let him, ask him to reconsider, or play your own pick). It renders the server's snapshot and owns
  * no game state. */
-import { MIND, MIND_ICONS, MIND_POLES, moodLabel } from './feelings.js';
 import { burstFrom } from './sparkle.js';
 
 const art = name => `/api/magic/art?name=${encodeURIComponent(name)}`;
+
+/** A deck's colours as one glow for its box: two colours blend, five (or none) shimmer. */
+const PIP_GLOW = { W: '#fff3c4', U: '#6cc4ff', B: '#b58cff', R: '#ff7a5c', G: '#6fe39a', C: '#c9c3d8' };
+function deckGlow(colors = 'C') {
+  const list = String(colors || 'C').split('').map(c => PIP_GLOW[c]).filter(Boolean);
+  if (list.length <= 1) return list[0] || PIP_GLOW.C;
+  return `linear-gradient(135deg, ${list.join(', ')})`;
+}
 let doc = globalThis.document;   // the page this Table draws in (set by the constructor)
 const el = (tag, cls, text) => {
   const node = doc.createElement(tag);
@@ -29,6 +36,9 @@ export function isLand(c) {
   if (c.power != null) return false;
   return BASICS.has(c.name) || (c.rules || []).some(r => /^\{T\}: Add \{/u.test(r));
 }
+
+/** How many deck boxes the grid draws at a time; "Show more" adds another page. */
+const GRID_PAGE = 60;
 
 const OUTCOME_LABEL = {
   chose: 'chose', passed: 'passed', chose_after_retry: 'chose on retry', passed_after_retry: 'passed on retry',
@@ -74,7 +84,6 @@ export class MagicTable {
     this.overrideBtn = get('table-override');
     this.ledger = get('table-ledger');
     this.ledgerBody = get('table-ledger-body');
-    this.mindBody = get('table-mind-body');
     this.recallList = get('table-recall-list');
     this.historyList = get('table-history-list');
     this.scoreSummary = get('table-score-summary');
@@ -94,6 +103,11 @@ export class MagicTable {
     this.cardCache = new Map();
     this.hoverCardName = '';
     this.recentFromScorecard = { steve: [], opp: [] };
+    this.gridLimit = { steve: GRID_PAGE, opp: GRID_PAGE };
+    // Setup's own tabs: each deck gets the whole width; the versus cards jump back to their deck.
+    for (const btn of this.root.querySelectorAll('[data-setup-tab]')) {
+      btn.addEventListener('click', () => this.setSetupTab(btn.dataset.setupTab));
+    }
     this.setupDeckPicker('steve', 'boros-aggro');
     this.setupDeckPicker('opp', 'selesnya-landfall');
     get('table-deck-swap')?.addEventListener('click', () => this.swapDecks());
@@ -124,7 +138,6 @@ export class MagicTable {
     this.review = get('table-review');
     this.table = null;
     this.picked = new Set();   // your pick, for "play my pick instead"
-    this.mind = null;
     this.lastDecision = 0;
     this.scores = {};
     this.scoreGameId = null;
@@ -232,11 +245,6 @@ export class MagicTable {
       this.chatInput.disabled = false;
     }
     this.chatInput.focus();
-  }
-
-  setMind(affect) {
-    this.mind = affect;
-    this.renderMind();
   }
 
   setScreen(screen) {
@@ -414,6 +422,83 @@ export class MagicTable {
     this.refreshDeckTrays();
   }
 
+  setSetupTab(tab) {
+    const which = ['steve', 'opp', 'match'].includes(tab) ? tab : 'steve';
+    for (const btn of this.root.querySelectorAll('.setup-tab')) {
+      const on = btn.dataset.setupTab === which;
+      btn.classList.toggle('active', on);
+      btn.setAttribute('aria-selected', String(on));
+    }
+    for (const pane of this.root.querySelectorAll('[data-setup-pane]')) pane.hidden = pane.dataset.setupPane !== which;
+    if (which !== 'match') doc.querySelector?.(`#table-deck-${which}-grid .deck-tile.is-selected`)?.scrollIntoView?.({ block: 'nearest' });
+  }
+
+  /** One deck box in the grid: its cover card's art, its colours as a glow, its name and pips. */
+  deckTile(who, d) {
+    const tile = el('button', `deck-tile${d.cover ? '' : ' no-art'}`);
+    tile.type = 'button';
+    tile.dataset.path = d.path;
+    tile.style.setProperty('--deck-glow', deckGlow(d.colors));
+    tile.title = `${d.name} · ${d.category}${d.cover ? ` · cover: ${d.cover}` : ''}`;
+    if (d.cover) {
+      const img = el('img', 'deck-tile-art');
+      img.alt = '';
+      img.loading = 'lazy';
+      img.src = art(d.cover);
+      img.addEventListener('error', () => { img.remove(); tile.classList.add('no-art'); }, { once: true });
+      tile.append(img);
+    }
+    const info = el('span', 'deck-tile-info');
+    const pips = el('span', 'deck-tile-pips');
+    for (const c of (d.colors || 'C').split('')) pips.append(el('span', `mana-pip pip-${c}`, c));
+    info.append(pips, el('span', 'deck-tile-name', d.name), el('span', 'deck-tile-cat', d.category));
+    tile.append(el('span', 'deck-tile-scrim'), info, el('span', 'deck-tile-check', '✦'));
+    tile.addEventListener('click', event => {
+      this.selectDeckPath(who, d.path);
+      burstFrom(event.currentTarget);
+    });
+    return tile;
+  }
+
+  /** The face of a chosen deck on the Match screen. */
+  versusFace(target, meta, who) {
+    if (!target) return;
+    target.replaceChildren();
+    target.style.setProperty('--deck-glow', deckGlow(meta?.colors));
+    if (meta?.cover) {
+      const img = el('img', 'vs-art');
+      img.alt = '';
+      img.src = art(meta.cover);
+      img.addEventListener('error', () => img.remove(), { once: true });
+      target.append(img);
+    }
+    const info = el('span', 'vs-info');
+    const pips = el('span', 'deck-tile-pips');
+    for (const c of (meta?.colors || 'C').split('')) pips.append(el('span', `mana-pip pip-${c}`, c));
+    info.append(el('span', 'vs-who', who === 'steve' ? 'Steve' : 'The Mage'), el('span', 'vs-name', meta?.name || 'No deck yet'), pips,
+      el('span', 'vs-cat', meta ? `${meta.category}${meta.count ? ` · ${meta.count} cards` : ''}` : 'Pick one'));
+    target.append(el('span', 'vs-scrim'), info);
+  }
+
+  /** After any pick, swap or filter: mark the chosen tile, name it on its tab, and redraw the versus cards and Deal bar. */
+  refreshDeckChoice() {
+    const chosen = {};
+    for (const who of ['steve', 'opp']) {
+      const value = doc.getElementById(`table-deck-${who}`)?.value || '';
+      const meta = this.decks.find(d => d.path === value) || null;
+      chosen[who] = meta;
+      const grid = doc.getElementById(`table-deck-${who}-grid`);
+      for (const tile of grid?.querySelectorAll?.('.deck-tile') || []) tile.classList.toggle('is-selected', tile.dataset.path === value);
+      const tab = doc.getElementById(`table-setup-tab-${who}`);
+      if (tab) tab.textContent = meta?.name || '…';
+      this.versusFace(doc.getElementById(`table-vs-${who}`), meta, who);
+    }
+    const summary = doc.getElementById('table-dealbar-summary');
+    if (summary) {
+      summary.replaceChildren(el('strong', null, chosen.steve?.name || '…'), el('span', 'setup-dealbar-vs', ' vs '), el('strong', null, chosen.opp?.name || '…'));
+    }
+  }
+
   refreshDeckTrays() {
     doc.getElementById('table-deck-steve')?._renderTray?.();
     doc.getElementById('table-deck-opp')?._renderTray?.();
@@ -500,8 +585,24 @@ export class MagicTable {
         if (def) select.value = def.path;
       }
       void this.previewDeck(select.value, preview);
+      renderGrid();
       renderTray();
     };
+    const renderGrid = () => {
+      const grid = get(`table-deck-${who}-grid`);
+      if (!grid) return;
+      const list = filteredDecks();
+      const shown = list.slice(0, this.gridLimit[who]);
+      grid.replaceChildren(...shown.map(d => this.deckTile(who, d)));
+      if (!list.length) grid.append(el('p', 'deck-grid-empty', 'No decks match. Try another folder or colour.'));
+      if (list.length > shown.length) {
+        const more = el('button', 'btn sm quiet deck-grid-more', `Show more (${list.length - shown.length} left)`);
+        more.type = 'button';
+        more.addEventListener('click', () => { this.gridLimit[who] += GRID_PAGE; renderGrid(); this.refreshDeckChoice(); });
+        grid.append(more);
+      }
+    };
+    const resetGrid = () => { this.gridLimit[who] = GRID_PAGE; };
     const renderTray = () => {
       const current = select.value;
       const favs = this.getFavoriteDecks();
@@ -562,13 +663,14 @@ export class MagicTable {
         recRow.append(recChips);
         tray.append(recRow);
       }
+      this.refreshDeckChoice();
     };
     select._renderCategories = renderCategories;
     select._renderOptions = renderOptions;
     select._renderTray = renderTray;
-    catSelect?.addEventListener('change', renderOptions);
-    colorSelect?.addEventListener('change', renderOptions);
-    search?.addEventListener('input', renderOptions);
+    catSelect?.addEventListener('change', () => { resetGrid(); renderOptions(); });
+    colorSelect?.addEventListener('change', () => { resetGrid(); renderOptions(); });
+    search?.addEventListener('input', () => { resetGrid(); renderOptions(); });
     select.addEventListener('change', () => {
       void this.previewDeck(select.value, preview);
       renderTray();
@@ -799,8 +901,6 @@ export class MagicTable {
     }
     this.drawHistory(table.decisions || []);
     this.drawChat(table.chat || []);
-    this.moves = table.mind?.moves || [];
-    this.renderMind();
   }
 
   statusText(table) {
@@ -1275,55 +1375,5 @@ export class MagicTable {
       this.chatLog.append(item);
     }
     this.chatLog.scrollTop = this.chatLog.scrollHeight;
-  }
-
-  renderMind() {
-    if (!this.mindBody) return;
-    const m = this.table?.mind?.state || this.mind;
-    this.mindBody.replaceChildren();
-    if (!m) return;
-    const allMoves = this.moves || [];
-    const lastState = allMoves.at(-1)?.state || null;
-    const prevState = allMoves.length > 1 ? allMoves.at(-2)?.state : (lastState ? { posture: 0.5, momentum: 0.5, confidence: 0.5 } : null);
-    const fmtDelta = (d) => `${d >= 0 ? '+' : ''}${d.toFixed(2)}`;
-    this.mindBody.append(el('p', 'table-mood', moodLabel(m)));
-    for (const key of MIND) {
-      const v = Number(m[key] ?? 0.5);
-      const row = el('div', 'table-mind-row');
-      row.append(el('span', 'table-mind-label', `${MIND_ICONS[key]} ${key}`));
-      const bar = el('span', `table-mind-bar mind-${key}`);
-      const fill = el('span', 'table-mind-fill');
-      fill.style.width = `${Math.round(v * 100)}%`;
-      bar.append(fill);
-      const valSpan = el('span', 'table-mind-val', v.toFixed(2));
-      if (lastState && prevState && lastState[key] != null && prevState[key] != null) {
-        const d = Number(lastState[key]) - Number(prevState[key]);
-        if (Math.abs(d) >= 0.005) {
-          valSpan.append(' ', el('span', `table-mind-delta ${d > 0 ? 'is-up' : 'is-down'}`, `(${fmtDelta(d)})`));
-        }
-      }
-      row.append(bar, valSpan, el('span', 'table-mind-poles', `${MIND_POLES[key][0]} ↔ ${MIND_POLES[key][1]}`));
-      this.mindBody.append(row);
-    }
-    const moves = allMoves.filter(mv => mv.reaction).slice(-5).reverse();
-    if (moves.length) {
-      const list = el('ol', 'table-mind-moves');
-      for (const mv of moves) {
-        const idx = allMoves.indexOf(mv);
-        const before = idx > 0 ? allMoves[idx - 1]?.state : { posture: 0.5, momentum: 0.5, confidence: 0.5 };
-        const deltas = mv.state && before ? MIND.map((k) => {
-          const d = Number(mv.state[k] ?? 0.5) - Number(before[k] ?? 0.5);
-          return Math.abs(d) >= 0.005 ? `${MIND_ICONS[k]} ${fmtDelta(d)}` : null;
-        }).filter(Boolean) : [];
-        const item = el('li', `table-mind-move feel-${mv.reaction}`);
-        const feelLine = el('span', 'table-mind-feel', `${mv.reaction}${mv.secondary ? ` · ${mv.secondary}` : ''} ${'✦'.repeat(mv.intensity || 0)}`);
-        if (deltas.length) feelLine.append(' ', el('span', 'table-mind-move-deltas', deltas.join(' · ')));
-        item.append(el('span', 'table-mind-turn', `T${mv.turn}`), feelLine);
-        if (mv.situation) item.append(el('span', 'table-mind-why', mv.situation));
-        list.append(item);
-      }
-      this.mindBody.append(list);
-    }
-    this.mindBody.append(el('p', 'subtext', 'These feelings belong to this game: they start at rest when it starts and move as each turn ends. Baseline and Planning decisions never see them.'));
   }
 }

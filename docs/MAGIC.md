@@ -50,7 +50,7 @@ The fork has no emotions. Steve's mood is three dimensions, each 0 to 1, resting
 
 An appraisal picks from six reactions, two per dimension: **pressing** and **bracing** (posture), **surging** and **slipping** (momentum), **assured** and **doubting** (confidence), each with Magic moments such as `surging.won_it` or `doubting.reason_missed_move` ([feelings.mjs](../server/feelings.mjs)). The appraisal alone moves the three dimensions: its reactions set the direction (the second counts half) and its intensity (1–5) the size, so a hard loss read as slipping drops momentum by about 0.1. The reply carries no mood shift; and the mood names are on a roll, rattled, all-in, on the back foot, locked in, cautious and steady. Memories, dreams and recall describe a mood in the words of the ends it leans to ("losing ground, doubtful"). Bedtime returns all three to 0.5.
 
-**The game mind belongs to one game** (Brad, 2026-12-13: "those are per game feelings"). Every game played through the server starts it at rest (`game_start_reset`). When a game turn ends, XMage's account of that turn is appraised like a chat turn, beside the game and never awaited by it, and moves the three dimensions (`game_turn`). Each reading is one line in the game's `mind.jsonl`: turn, reactions, intensity, situation, the resulting mind, time and tokens. That's about one small model call per game turn, in every run mode. Talk at the table moves it the same way, and the postgame's appraisal is its last move; the postgame starts only after the last turn's reading has landed. The Table draws the bars and the last few readings. Baseline and Planning decisions never see it: reading it into decisions is the Affect rung (M-09). A game filed later with `--file-only` gets its postgame move on whatever mind is current then. Saved six-emotion moods from before 2026-12-12 read as no mood: they leave no stamp and match nothing.
+**No mind during a game** (cut 2026-12-13, [D-019](DECISIONS.md)). From 2026-12-13 until the cut, each finished game turn got its own appraisal that moved the three dimensions and was written to `mind.jsonl`. His decisions never saw it, so it cost a model call per turn and changed nothing he played. Games don't touch his mood any more: talk at the table and the postgame are chat turns, so they still move it the way chat does. Saved six-emotion moods from before 2026-12-12 read as no mood: they leave no stamp and match nothing.
 
 Memories form from every game, and only the Memory rung reads them (below). Planning prompts never include memories or mood, so their measurements stay clean.
 
@@ -111,7 +111,7 @@ The summary adds a planning block: planning calls and their accuracy, extra toke
 `mode memory` (the Table's default rung; `run-steve-vs-cpu.sh N memory 0.2` needs the web server, since the search lives there) is Planning plus recall of his reviewed memories (ROADMAP M-08, Brad 2026-12-13: "make sure that shit be effective").
 
 - **When he recalls.** Twice over: at each turn's planning call, searching with the cards in his hand and in play on both sides plus his active goals and plans (5 memories shown); and at every decision he's asked, searching with the question, the stack and the choices (3 shown).
-- **The search** is the chat's own (`searchMemories`: words and meaning, salience, the score breakdown), with no appraisal and no mood: feelings shading recall belong to the Affect rung. Only memories the search matched are shown; one joined only by a link to a match is left out. Nothing recalled is saved back, and game recalls don't count toward chat's repetition.
+- **The search** is the chat's own (`searchMemories`: words and meaning, salience, the score breakdown), with no appraisal and no mood: feelings don't shade a game's recall. Only memories the search matched are shown; one joined only by a link to a match is left out. Nothing recalled is saved back, and game recalls don't count toward chat's repetition.
 - **What he reads.** "Things you remember from past games:", one line each: "Brad taught you: …" for an instruction (your teaching stays under your name, D-016), "your note (mistake): …" for his own. The primer gains a short section: use one when it fits the board, ignore it when it doesn't.
 - **Records.** Every recall is a line in `recall.jsonl` (query, candidates, the memories shown, and the full selected / skipped / displaced breakdown), and on its decision or planning row as `recall`. `result.json` totals count recalls, memories shown and how often each memory id came up. The Table keeps the last 20 for the mind screen.
 
@@ -141,7 +141,7 @@ Each game gets a folder under `data/magic/games/<id>/` (ignored by Git):
 - `receipts.jsonl`: every Warden receipt.
 - `data/magic/lessons.jsonl` (beside the games): each lesson's origin, its checks against the record and its later-play verdicts.
 - `recall.jsonl` (Memory rung): every recall, with what it searched with, what came back and why.
-- `mind.jsonl`: the game mind's reading of each finished game turn, and the mind after it (interpretation, kept apart from XMage's evidence).
+- `mind.jsonl` (games from 2026-12-13 before the cut only): the game mind's reading of each finished game turn.
 - `coach.jsonl` (coaching and autonomous games): what you and Steve said at the table, each line with its game turn and decision number.
 - `failed.json`: written instead of `result.json` when a game fails, so the summary never counts it.
 - `plans.jsonl` (Planning rung): every planning call, with its prompt, each attempt, the ops applied and refused, and the whole ledger after.
@@ -155,7 +155,7 @@ Version 2 (2026-12-13) shows whose spell each stack item is ("Shock (yours)", "L
 
 ## Known limits
 
-- Planning and Memory are built; Affect and Full are not. Baseline was dropped on 2026-12-13 ([D-017](DECISIONS.md)); its games stay on disk and in the summary under environment 1.
+- Planning, Memory and Knowledge are the rungs. Affect and Full were cut on 2026-12-13 ([D-019](DECISIONS.md)). Baseline was dropped on 2026-12-13 ([D-017](DECISIONS.md)); its games stay on disk and in the summary under environment 1.
 - Adherence covers hold, use and protect plans only. Open plans are measured by his `serves` claims alone.
 - XMage shuffles randomly and can't be seeded from outside, so compare rates across many games rather than replaying the same game.
 - The bridge reports `player_dead` when Steve dies. A game that ends on `game_over` with Steve alive is recorded as his win, unless XMage's log says he lost, conceded or left.

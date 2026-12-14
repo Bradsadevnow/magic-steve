@@ -28,8 +28,7 @@ import {
   supersedeFactById,
   listAffectHistory,
 } from './memory.mjs';
-import { AFFECT_BASELINE, applyAffectShift, getAffectMoodLabel, getAffectState, initAffect, resetAffectForGame } from './affect.mjs';
-import { appraiseTurn, moodFromAppraisal } from './appraisal.mjs';
+import { AFFECT_BASELINE, getAffectMoodLabel, getAffectState, initAffect } from './affect.mjs';
 import { fetchUnslothModels, getChatConfig } from './llm.mjs';
 import { isSleepRunning, runSleepCycle } from './sleep.mjs';
 import { getDreamConsole } from './dream-preview.mjs';
@@ -195,20 +194,6 @@ const magic = createMagicRuntime({
       } catch { /* best-effort tracking */ }
     }
     return found;
-  },
-  // The game mind is per game (Brad, 2026-12-13): it starts from rest, and each finished game turn is appraised like a
-  // chat turn is, moving posture, momentum and confidence. Decisions never see it until the Affect rung.
-  mind: {
-    reset: () => { const state = resetAffectForGame(); broadcastBrain(); return state; },
-    appraise: async ({ turn, text, game }) => {
-      if (getBedtime().running) return { appraisal: { status: 'asleep' }, state: getAffectState() };
-      const activity = { label: 'Magic game', context: { summary: `Playing Magic: ${game.deck} vs ${game.opponent_deck}, in the middle of the game. The latest event is the Table's account of game turn ${turn}; the game is not over.` } };
-      const appraisal = await appraiseTurn({ openAi: getChatConfig(), activity, history: [], text: `The Table, game turn ${turn}:\n${text}` });
-      if (!appraisal.reaction) return { appraisal, state: getAffectState() };
-      const state = applyAffectShift(moodFromAppraisal(appraisal), 'game_turn');
-      broadcastBrain();
-      return { appraisal, state };
-    },
   },
   talk: async ({ id, game, message, table }) => {
     return talkAtTable({ id, game, message, table, runTurn: runGovernedTurn, onBrainUpdate: broadcastBrain });
