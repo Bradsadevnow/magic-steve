@@ -1012,7 +1012,7 @@ const server = http.createServer(async (req, res) => {
       const pinnedRevision = revParam != null && revParam !== '' ? Number(revParam) : null;
       const memories = listMemoryLibrary({ includeRecallHistory: true, deckId, memoryBranch: branch, pinnedRevision });
       const scopedIds = new Set(memories.map(m => m.id));
-      const allLinks = listMemoryLinks().filter(l => scopedIds.has(l.fromId) && scopedIds.has(l.toId));
+      const allLinks = listMemoryLinks().filter(l => scopedIds.has(l.from) && scopedIds.has(l.to));
       const allMerges = deckId ? [] : listMemoryMerges();
       const allReplaced = deckId ? [] : listReplacedMemories();
       const allRetired = listRetiredMemories().filter(r => (r.deck_id || null) === deckId && (!deckId || (r.memory_branch || 'main') === branch));
