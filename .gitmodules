@@ -1,0 +1,4 @@
+[submodule "vendor/mage-bench"]
+	path = vendor/mage-bench
+	url = https://github.com/Bradsadevnow/mage-bench.git
+	branch = headless-cpu-match

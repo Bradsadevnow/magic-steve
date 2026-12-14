@@ -36,6 +36,22 @@ After a filed game, Steve talks through how it went in a real chat turn: he reac
 | **Stats** | His record by deck, rung, run and colour, first-try and recovery rates, and your scores over time; every turn's story is folded underneath. |
 | **Settings** | Model, sparkle level, and chat and memory preferences. |
 
+## Built on
+
+Magic Steve stands on other people's work. Thank you to all of them.
+
+| Project | What Steve uses it for |
+| --- | --- |
+| [XMage](https://github.com/magefree/mage) ([fork](https://github.com/Bradsadevnow/mage)) | The rules engine Steve plays in, and the AI he plays against. MIT. |
+| [mage-bench](https://github.com/GregorStocks/mage-bench) by Gregor Stocks ([fork](https://github.com/Bradsadevnow/mage-bench)) | The bridge that lets a language model sit at an XMage table. Steve runs on the fork's [`headless-cpu-match`](https://github.com/Bradsadevnow/mage-bench/tree/headless-cpu-match) branch, which lets the bridge deal its own match against the CPU. MIT. Linked here as the submodule `vendor/mage-bench`, pinned to the commit Steve plays on. |
+| [Scryfall](https://scryfall.com) | Card data, art and community function tags for the card catalog (`scripts/build-catalog.mjs`). |
+| [The Comprehensive Rules](https://magic.wizards.com/en/rules) by Wizards of the Coast | The rules Steve looks up and reads at the table (`scripts/build-rules.mjs`). |
+| [Karn](https://github.com/karn-mtg/karn) ([fork](https://github.com/Bradsadevnow/karn)) | Inspiration for the rules-as-JSON and card intelligence ideas. No code is used. |
+
+Magic: The Gathering is a trademark of Wizards of the Coast. Magic Steve is an unofficial fan project, not affiliated with or endorsed by Wizards of the Coast.
+
+The submodule is only a pointer: `npm ci` and the app never download it. To fetch the bridge's source, run `git submodule update --init vendor/mage-bench` (it is the whole XMage tree, several gigabytes).
+
 ## Project details
 
 - [The Magic table](docs/MAGIC.md): running games, how a decision works, records, and his game mind
