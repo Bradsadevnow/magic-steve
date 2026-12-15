@@ -165,6 +165,27 @@ export class KnowledgeControls {
     );
     card.append(stats);
 
+    // Transfer (M-17): the decks its evidence came from, the deck memories it generalizes, and the situations behind it.
+    const refs = (node.evidence_refs || []).filter((r) => r && typeof r === 'object');
+    const decks = [...new Set(refs.filter((r) => r.deck).map((r) => r.deck))];
+    const examples = refs.filter((r) => /^memory:\d+$/u.test(String(r.ref)) && r.stance !== 'contradictory');
+    const tags = new Map();
+    for (const r of refs) for (const t of r.situation?.tags || []) tags.set(t, (tags.get(t) || 0) + 1);
+    if (decks.length || examples.length || tags.size) {
+      const transfer = this.el('div', 'knowledge-transfer');
+      transfer.append(this.el('h4', 'knowledge-subhead', decks.length >= 2 ? `✨ Transfers · seen with ${decks.length} decks` : decks.length ? 'One deck so far · a hypothesis until a second deck or Brad backs it' : 'Where it came from'));
+      const pills = this.el('p', 'knowledge-transfer-pills');
+      for (const d of decks) pills.append(this.el('span', 'knowledge-deck-pill', d.replace(/^(workshop:[0-9a-f]{8})[0-9a-f-]*$/u, '$1').replace(/^stock:/u, '')));
+      for (const r of examples) pills.append(this.el('span', 'knowledge-example-pill', `example ${r.ref.replace('memory:', '#')}`));
+      if (pills.childElementCount) transfer.append(pills);
+      if (tags.size) {
+        const sit = this.el('p', 'knowledge-transfer-pills');
+        for (const [t, c] of [...tags].sort((a, b) => b[1] - a[1]).slice(0, 8)) sit.append(this.el('span', 'knowledge-situation-pill', `${t.replace(/_/gu, ' ')} ×${c}`));
+        transfer.append(this.el('p', 'subtext', 'Situations its decisions happened in:'), sit);
+      }
+      card.append(transfer);
+    }
+
     const evDet = this.el('details', 'knowledge-details');
     evDet.append(this.el('summary', null, `Supporting & contradictory evidence (${node.evidence_refs?.length || 0})`));
     const evList = this.el('ul', 'knowledge-ev-list');

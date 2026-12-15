@@ -1,9 +1,9 @@
 // The Magic table's memory search, shared by the server's games and the decision replay tool
 // (tools/replay-decisions.mjs), so a replay recalls exactly as a live game would. Moved out of index.mjs 2026-12-15.
-import { getMagicRecallConfig, memoryEvidence } from '../memory.mjs';
+import { getDb, getMagicRecallConfig, memoryEvidence } from '../memory.mjs';
 import { prepareMemoryQuery, searchMemories } from '../memory-recall.mjs';
 import { decisionRefsForMemory } from './evidence.mjs';
-import { lessonFor, lessonsFile, readLessons } from './lessons.mjs';
+import { lessonFor, lessonsFile, readLessons, trackRecordScore } from './lessons.mjs';
 import { latestScoresForGame, readScores } from './scores.mjs';
 
 export const recallMagicMemory = async (text, deckScope = {}) => {
@@ -16,19 +16,17 @@ export const recallMagicMemory = async (text, deckScope = {}) => {
     const latest = latestScoresForGame(scores, ref.game)[ref.n];
     return latest ? [latest] : [];
   });
+  // A deck belief extracted from a game reads as "From your games with this deck", not as brew (lessons.mjs).
+  const fromPlay = new Set(getDb().prepare(`SELECT id FROM ltm_facts WHERE activity_refs_json LIKE '%"magic_play"%'`).all().map(r => r.id));
+  const tagged = memory => (fromPlay.has(memory.id) ? { ...memory, from_play: true } : memory);
   // Situated ranking passes a memory's id (memory-recall.mjs); before 2026-12-15 this read memory.id from it and threw,
   // so every situated recall in a game failed and Steve played without lessons. Either an id or a memory works now.
+  // The score itself lives in lessons.mjs (trackRecordScore): until 2026-12-15 this read the wrong field names and
+  // ignored later play, so every memory scored 0.5.
   const trackRecordFn = memoryOrId => {
     const memory = typeof memoryOrId === 'object' && memoryOrId ? memoryOrId : { id: memoryOrId };
-    const lesson = lessonFor(memory, rows);
-    const decisions = decisionRefsForMemory(memory.id);
-    const ratings = ratingsFor(decisions).map(r => Number(r.rating)).filter(Number.isFinite);
-    const parts = [];
-    if (ratings.length) parts.push(ratings.reduce((a, b) => a + b, 0) / (ratings.length * 4));
-    if (lesson?.status === 'supported' || lesson?.status === 'verified') parts.push(0.85);
-    else if (lesson?.status === 'contested' || lesson?.status === 'contradicted') parts.push(0.15);
-    else if (lesson?.status === 'mixed') parts.push(0.5);
-    return parts.length ? parts.reduce((a, b) => a + b, 0) / parts.length : 0.5;
+    const ratings = ratingsFor(decisionRefsForMemory(memory.id)).map(r => r.score);
+    return trackRecordScore(lessonFor(memory, rows), ratings);
   };
   const found = searchMemories(text, null, vector, null, {
     ...deckScope,
@@ -37,7 +35,7 @@ export const recallMagicMemory = async (text, deckScope = {}) => {
   });
   return { ...found, memories: found.memories.map(memory => {
     const decisions = decisionRefsForMemory(memory.id);
-    return { ...memory, lesson: lessonFor(memory, rows), ratings: ratingsFor(decisions),
+    return { ...memory, lesson: lessonFor(tagged(memory), rows), ratings: ratingsFor(decisions),
       recallOrigins: {
         decisions,
         turns: memory.sources?.slice(0, 4),

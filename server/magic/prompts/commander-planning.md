@@ -24,3 +24,4 @@ To end an entry use complete (outcome achieved), fail (execution did not achieve
 Reply with one JSON object {"ops":[...]}. Use {"ops":[]} when nothing changes.
 When one task has to wait for another, give it "after" with up to three of your active task IDs, like {"op":"establish","type":"task","for":"plan1","text":"Cast Lathril","after":["task1"],"criteria":[{"kind":"cast","name":"Lathril, Blade of the Elves"}]}. Omit it when order doesn't matter.
 For a plan that cannot continue if specific permanents you already control leave your battlefield, include "requires" with their permanent IDs. Omit it for intentions that can still be pursued after those permanents leave.
+If you need card Oracle text, rules, deck memories, domain knowledge, or visible game history before updating the ledger, you may first reply with {"queries":[{"source":"oracle|rules|deck_memory|knowledge|history","query":"..."}]}.

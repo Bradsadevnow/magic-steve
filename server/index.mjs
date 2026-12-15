@@ -35,13 +35,14 @@ import {
 import { AFFECT_BASELINE, getAffectMoodLabel, getAffectState, initAffect } from './affect.mjs';
 import { fetchUnslothModels, getChatConfig, setChatBrain } from './llm.mjs';
 import { isSleepRunning, runSleepCycle } from './sleep.mjs';
-import { getBedtime, getConsolidation, isLearning, learnFromReviewedGames, onRunStep, reviewIdentityProposal, startConsolidation } from './consolidation.mjs';
+import { getConsolidation, isLearning, learnFromReviewedGames, onRunStep, reviewIdentityProposal, startConsolidation } from './consolidation.mjs';
 import { deleteSnapshot, listSnapshots, restoreSnapshot, takeSnapshot } from './memory-snapshots.mjs';
 import { deleteMemoryExchange, extractMemoryExchange, getMemoryExchange, listMemoryExchanges } from './memory-extraction.mjs';
 import { debriefGame, talkAtTable } from './magic/debrief.mjs';
 import net from 'node:net';
 import { gamesDir, readGames } from './magic/record.mjs';
 import { judgeMemoryUse, listRecentGames } from './magic/memory-use.mjs';
+import { trackedDecks, trackRecords } from './magic/track-records.mjs';
 import { summarize } from './magic/summarize.mjs';
 import { createMagicRuntime } from './magic/runtime.mjs';
 import { COMMANDER_IDENTITY, magicIdentity } from './magic/identity.mjs';
@@ -59,37 +60,25 @@ import { groundingStatus, listLessons, startGrounding } from './magic/lesson-che
 import { closeReview, decisionUnderReview, reviewTalk, reviewTranscript } from './magic/review.mjs';
 import { cardArt, cardInfo } from './magic/card-art.mjs';
 import { listDecks, readDeckDetail } from './magic/decks.mjs';
-import { callChat, callOpenAiChat, callUnslothChat, extractJsonProposal, getOpenAiConfig, resolveActiveModel } from './llm.mjs';
+import { callChat, callOpenAiChat, callUnslothChat, extractJsonProposal, getJobsConfig, getOpenAiConfig, resolveActiveModel } from './llm.mjs';
 import { getConversationPrompt, getLastPrompt, runGovernedTurn } from './turn.mjs';
 import { getConversationActivity, getCurrentActivity, changeActivity, listActivities } from './activities.mjs';
 import { getBehaviorDetail, getToolReceipt, latestCommittedBehaviorTurn, listBehaviorTurns, listToolReceipts, recordBehaviorEvent, recoverBehaviorTurns, saveBehaviorFeedback } from './behavior.mjs';
-import { applyDeckAction, setToolFrozen, toolsEnabled, toolState, undoToolReceipt } from './tools/runtime.mjs';
+import { setToolFrozen, toolsEnabled, toolState } from './tools/runtime.mjs';
 import { keepEpisode, listGuestMemories, listMemoryLibrary, MEMORY_RECALL_WINDOW, prepareMemoryQuery, refreshMemoryIndex, searchMemories } from './memory-recall.mjs';
 import { addMemoryLink, isSuggestingLinks, linkAfterReview, linkPassStatus, listMemoryLinks, listMemoryMerges, listReplacedMemories, removeMemoryLink, reviewMemoryLink, reviewMemoryMerge, startLinkPass } from './memory-links.mjs';
-import { listRetiredMemories, reviveMemory } from './memory-sleep.mjs';
+import { listRetiredMemories, reviveMemory, sleepOnMemories } from './memory-sleep.mjs';
 import { applyKnowledgeOp, getDomainTree, getKnowledgeNode, listDomains, listKnowledge, recordApplication } from './knowledge.mjs';
 import { assertExchangeScope, assertFactScope, assertProposalScope, clearDeckMemory, createDeckMemoryBranch, fileWorkshopGameExchange, getDeckMemoryRevision, listDeckBranches, listDeckMemoryRevisions, restoreDeckMemoryRevision, snapshotDeckMemory } from './deck-memory.mjs';
 import { ensureMtgDomain } from './knowledge-domains/mtg.mjs';
 import { admitKnowledgeFromEvidence } from './knowledge-admission.mjs';
 import { buildMtgKnowledgeQuery, recallKnowledge, renderKnowledgeBlock } from './knowledge-recall.mjs';
+import { knowledgeSituation } from './knowledge-context.mjs';
 
 initMemoryStore();
 ensureMtgDomain();
 initAffect();
 recoverBehaviorTurns();
-
-/** Start unified consolidation after extraction: the cockpit and stage both follow. */
-function startBedtime(trigger = 'extract') {
-  const started = startConsolidation({ trigger });
-  if (started.busy) return started;
-  console.log(`Consolidation run #${started.runId} started (${trigger}).`);
-  started.done.then(run => {
-    updateMemoryIndex();
-    broadcastBrain();
-    broadcast({ type: 'bedtime_wake', run });
-  });
-  return started;
-}
 
 /**
  * After a review, once a conversation has no suggestions left to decide, two jobs run in the background on the jobs'
@@ -98,9 +87,10 @@ function startBedtime(trigger = 'extract') {
  */
 async function learnFromReviewedGame(proposalId) {
   const d = getDb();
-  const row = d.prepare(`SELECT p.extraction_id AS id, x.deck_id FROM memory_proposals p
+  const row = d.prepare(`SELECT p.extraction_id AS id, x.deck_id, x.source_key FROM memory_proposals p
     JOIN training_exchanges x ON x.id = p.extraction_id WHERE p.id = ?`).get(Number(proposalId));
-  if (!row || String(row.deck_id || '').startsWith('workshop:')) return;
+  // A Commander game teaches shared knowledge too (M-17); a brew conversation stays with its deck.
+  if (!row || (String(row.deck_id || '').startsWith('workshop:') && !String(row.source_key || '').startsWith('workshop_game:'))) return;
   if (d.prepare("SELECT 1 FROM memory_proposals WHERE extraction_id = ? AND status = 'pending' LIMIT 1").get(row.id)) return;
   try {
     const result = await learnFromReviewedGames();
@@ -109,6 +99,36 @@ async function learnFromReviewedGame(proposalId) {
     if (result.applied.length) broadcastBrain();
   } catch (error) {
     console.warn('Learning after review (evidence kept for the next pass):', error.message);
+  }
+}
+
+let reviewSleepRunning = false;
+async function sleepAfterReview(proposalId) {
+  if (reviewSleepRunning) return;
+  const config = getJobsConfig();
+  if (!config) return;
+  const d = getDb();
+  const row = d.prepare(`SELECT p.extraction_id AS id, x.deck_id, x.memory_branch FROM memory_proposals p
+    JOIN training_exchanges x ON x.id = p.extraction_id WHERE p.id = ?`).get(Number(proposalId));
+  if (!row) return;
+  if (d.prepare("SELECT 1 FROM memory_proposals WHERE extraction_id = ? AND status = 'pending' LIMIT 1").get(row.id)) return;
+  reviewSleepRunning = true;
+  try {
+    const result = await sleepOnMemories({
+      exchangeIds: [row.id],
+      deckId: row.deck_id ?? null,
+      memoryBranch: row.memory_branch || 'main',
+      config,
+    });
+    if (result && !result.skipped) {
+      await refreshMemoryIndex().catch(() => {});
+      broadcastBrain();
+      console.log(`Post-review sleep (conversation #${row.id}): ${result.summary}`);
+    }
+  } catch (error) {
+    console.warn('Post-review sleep:', error.message);
+  } finally {
+    reviewSleepRunning = false;
   }
 }
 
@@ -121,6 +141,7 @@ function linkReviewedConversation(proposalId, indexed) {
       else console.log(`Linked conversation #${result.conversation}: ${result.added} link and ${result.merges ?? 0} merge suggestion(s) for ${result.memories} new memories.`);
       if (result.added || result.merges) broadcastBrain();
     })
+    .then(() => sleepAfterReview(proposalId))
     .catch(error => console.warn('Linking after review:', error.message));
 }
 
@@ -254,6 +275,7 @@ async function fileWorkshopGame(folder, id, deck) {
     branch: deck?.deck_memory?.branch || 'main',
     deckVersion: Number.isInteger(deck?.version) ? deck.version : null,
     turns: game.turns,
+    title: game.title,
   }) : null;
   if (archived && !archived.replayed) broadcastBrain();
   return { ok: true, workshop: true, recap, ...(archived && { exchangeId: archived.exchangeId }) };
@@ -283,9 +305,12 @@ const magic = createMagicRuntime({
   // mood: feelings shading recall belong to the Affect rung. Read-only; nothing recalled is saved again.
   recall: recallMagicMemory,
   snapshotKnowledge: () => listKnowledge({ domain: 'mtg' }),
-  recallKnowledge: async ({ p, ledger, row, gameId, library, limit }) => {
+  // Situated (M-17): with the decision's situated context, knowledge is gated and scored like memory; without one
+  // (an investigation's free-text search), the older topic and keyword match.
+  recallKnowledge: async ({ p, ledger, row, gameId, library, limit, situated, weights }) => {
     const query = buildMtgKnowledgeQuery({ p, ledger });
-    const found = recallKnowledge({ ...query, ...(Number.isInteger(limit) ? { limit } : {}) }, { library });
+    const found = recallKnowledge({ ...query, ...(Number.isInteger(limit) ? { limit } : {}),
+      ...(situated && { situated: knowledgeSituation(p, situated), weights }) }, { library });
     for (const n of found.nodes) {
       try {
         recordApplication({ node_id: n.id, revision: n.revision, domain: 'mtg', ref_id: `${gameId}:${row.at_decision ? 'p' : 'd'}${row.n}`, retrieved: 1 });
@@ -425,7 +450,6 @@ function getBrainSnapshot() {
     identityRevision: getLatestIdentityRevision(),
     receipts: getRecentReceipts(15),
     sleepRunning: isSleepRunning(),
-    bedtime: getBedtime(),
   };
 }
 
@@ -529,21 +553,6 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'POST' && pathname === '/api/tools/freeze') {
         const { frozen } = await readJsonBody(req);
         const state = setToolFrozen('main', Boolean(frozen));
-        return sendJson(res, 200, { ok: true, ...state, receipts: listToolReceipts(20) });
-      }
-      if (req.method === 'POST' && pathname === '/api/tools/deck') {
-        const payload = await readJsonBody(req);
-        const state = applyDeckAction('main', payload);
-        return sendJson(res, 200, { ok: true, ...state, receipts: listToolReceipts(20) });
-      }
-      if (req.method === 'POST' && pathname === '/api/tools/undo') {
-        const { receiptId } = await readJsonBody(req);
-        const row = getToolReceipt(receiptId);
-        if (!row) return sendJson(res, 404, { ok: false, error: 'Tool receipt not found.' });
-        if (row.decision !== 'ACCEPT' || !row.receipt?.result?.undo) {
-          return sendJson(res, 400, { ok: false, error: 'That receipt cannot be undone.' });
-        }
-        const state = undoToolReceipt('main', row.id, row.receipt.result.undo);
         return sendJson(res, 200, { ok: true, ...state, receipts: listToolReceipts(20) });
       }
       return sendJson(res, 404, { ok: false, error: 'Tools route not found.' });
@@ -966,6 +975,29 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 500, { ok: false, error: error.message });
     }
   }
+  // Track records (M-14): per deck, what recall did with each memory, read from the game records (GET only). The
+  // "did he follow it?" check was retired the same day (Brad: "that's theater").
+  if (pathname === '/api/magic/track-records') {
+    if (!isLocalRequest(req) || (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`)) {
+      return sendJson(res, 403, { ok: false, error: 'The table is local only.' });
+    }
+    try {
+      if (req.method === 'GET') {
+        const decks = trackedDecks(gamesDir());
+        const deckId = reqUrl.searchParams.get('deck') || decks[0]?.deck_id || null;
+        if (!deckId) return sendJson(res, 200, { ok: true, decks, records: null });
+        const memories = getDb().prepare(`SELECT id, fact, category, confidence, status, activity_refs_json FROM ltm_facts
+          WHERE deck_id = ? AND generation = 2 AND status = 'active' ORDER BY id`).all(deckId)
+          .map(({ activity_refs_json, ...m }) => ({ ...m, from_play: String(activity_refs_json || '').includes('"magic_play"') }));
+        const records = trackRecords({ dir: gamesDir(), deckId, memories, scores: readScores(), ledger: readLessons(lessonsFile()),
+          knowledge: listKnowledge({ domain: 'mtg' }) });
+        return sendJson(res, 200, { ok: true, decks, records });
+      }
+      return sendJson(res, 405, { ok: false, error: 'Method unavailable.' });
+    } catch (error) {
+      return sendJson(res, 400, { ok: false, error: error.message });
+    }
+  }
   if (pathname === '/api/magic/scores') {
     if (!isLocalRequest(req) || (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`)) {
       return sendJson(res, 403, { ok: false, error: 'The table is local only.' });
@@ -1164,15 +1196,7 @@ const server = http.createServer(async (req, res) => {
           assertExchangeScope(getDb(), Number(id), exScope);
           const result = await extractMemoryExchange(Number(id), { again: body.again === true });
           if (!result.replayed) broadcastBrain();
-          let consolidation = null;
-          if (!exScope.deckId && result.exchange.status === 'complete') {
-            try {
-              consolidation = startBedtime('extract');
-            } catch (err) {
-              console.warn('Unified consolidation after extract:', err.message);
-            }
-          }
-          return sendJson(res, result.exchange.status === 'processing' ? 202 : 200, { ok: true, ...result, consolidation });
+          return sendJson(res, result.exchange.status === 'processing' ? 202 : 200, { ok: true, ...result });
         } catch (error) {
           return sendJson(res, error.status || 400, { ok: false, error: error.message });
         }

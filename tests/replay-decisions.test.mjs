@@ -82,7 +82,7 @@ test('a replay asks the recorded question under each condition and records what 
   assert.ok(trained.every(r => r.score === 'right' && r.quadrant === 'transfer candidate' && r.result === 'legal'));
   assert.deepEqual(recallCalls.map(c => [c.pinnedRevision, c.recallConfig.algorithm, c.deckId]),
     [[7, 'situated', 'workshop:deck1'], [7, 'semantic', 'workshop:deck1']], 'recall runs once per recall style, at the game’s pinned revision');
-  assert.equal(recallCalls[0].situated.activeStrategy, 'Win the current game');
+  assert.equal(recallCalls[0].situated.activeStrategy, 'Go wide with elves, then swing', 'the strategy, not the bare win goal (M-17)');
   assert.deepEqual(trained[0].recorded_choice, { verb: 'mtg_choose', args: { choice: 'p48' } });
   const systems = new Set(seen.map(m => m[0].content));
   assert.ok(systems.size >= 2, 'modular and monolithic send different system prompts');

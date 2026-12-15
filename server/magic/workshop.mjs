@@ -415,16 +415,16 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
       memoryBranch: String(branch || 'main'),
       currentDeckCards,
     }).catch(() => ({ memories: [] }));
-    // Each memory says where it came from; a belief worked out in Brew stays "untested in play" until a game follows it.
+    // Each memory says where it came from; a belief worked out in Brew stays "untested in play".
     const ledger = readLessons(lessonsFile(directory()));
     const deckMemories = (recalled?.memories ?? []).slice(0, 8).map(m => {
-      const lesson = lessonFor(m, ledger);
+      // recallMagicMemory already knows whether a belief came from play (lessons.mjs, source "play").
+      const lesson = m.lesson?.source === 'play' ? lessonFor({ ...m, from_play: true }, ledger) : lessonFor(m, ledger);
       return {
         fact: m.fact,
         category: m.category,
         source: lesson.source,
-        ...(lesson.source === 'brew' && !lesson.followed && { status: 'untested in play' }),
-        ...(lesson.followed && { followedInGames: lesson.followed, wonWhenFollowed: lesson.won_when_followed }),
+        ...(lesson.source === 'brew' && { status: 'untested in play' }),
         ...(m.cardRelevance != null && { cardRelevance: m.cardRelevance }),
       };
     });

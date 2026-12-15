@@ -2,17 +2,16 @@ import { readSseEvents } from './sse.js';
 import { SteveSidebar } from './steve-sidebar.js';
 import { BehaviorControls } from './behavior-controls.js';
 import { TurnDrawer } from './turn-drawer.js';
-import { Bedtime } from './bedtime.js';
 import { MemoryGraph, memoryFeelings, memoryLabel } from './memory-graph.js';
 import { appendMemoryEvidence, MemoryConversations } from './memory-conversations.js';
 import { ConsolidationPanel } from './consolidation-panel.js';
 import { SnapshotsPanel } from './memory-snapshots.js';
 import { IdentityPanel } from './identity-panel.js';
 import { ToolsPanel } from './tools-panel.js';
-import { RickrollPlayer, toolCard } from './tool-cards.js';
 import { MagicTable } from './magic-table.js';
 import { SteveDock } from './steve-dock.js';
 import { MagicStats } from './magic-stats.js';
+import { TrackRecords } from './track-records.js';
 import { Workshop } from './workshop.js';
 import { KnowledgeControls } from './knowledge-controls.js';
 import { feelingLabel } from './feelings.js';
@@ -91,17 +90,8 @@ const pressureMeter = document.getElementById('pressure-meter');
 const pressureDetail = document.getElementById('pressure-detail');
 const pressureFill = document.getElementById('pressure-fill');
 const pressureCat = document.getElementById('pressure-cat');
-// The sleepy cat points you to "Tuck him in" instead of pressing it, so bedtime only ever starts from its own button.
 pressureCat?.addEventListener('click', () => {
-  const tuck = document.getElementById('bedtime-tuck');
-  const lock = document.getElementById('bedtime-lock');
-  if (pressureCat.dataset.state === 'asleep' && tuck && lock && !lock.hidden) {
-    tuck.focus();
-    sparkleMotion(tuck, 'sparkle-catch');
-    burstFrom(tuck, { count: 10, speed: 70, size: 3, colors: ['#cbb8ff', '#ffe9a8', '#fff3ff'] });
-  } else {
-    sparkleMotion(pressureCat, 'is-purring');
-  }
+  sparkleMotion(pressureCat, 'is-purring');
 });
 const proposalCount = document.getElementById('proposal-count');
 const navProposalBadge = document.getElementById('nav-proposal-badge');
@@ -131,12 +121,11 @@ let dialogueDraft = '';
 let previewFrame = null;
 
 function syncChatAvailability() {
-  // Bedtime: chat waits while Steve is due for bed or asleep.
-  sendChatBtn.disabled = chatInFlight || preferencesBusy || activityBusy || clearBusy || bedtime.locked;
+  sendChatBtn.disabled = chatInFlight || preferencesBusy || activityBusy || clearBusy;
   retryChatBtn.disabled = sendChatBtn.disabled;
   retryChatBtn.hidden = failedChat === null;
   saveExchange.disabled = binExchange.disabled = sendChatBtn.disabled || !currentBrain?.stmTurns?.length || Boolean(currentBrain.sleepRunning);
-  chatInput.disabled = chatInFlight || bedtime.locked;
+  chatInput.disabled = chatInFlight;
   thinkingEffort.disabled = chatInFlight || preferencesBusy || !currentBrain?.llm;
 }
 
@@ -177,10 +166,11 @@ const tablePanel = document.getElementById('table-panel');
 // Steve's column beside every tab: Chat, Table talk and Talk it through (steve-dock.js).
 const steveDock = new SteveDock(document);
 const magicStats = new MagicStats(document);
+const trackRecords = new TrackRecords(document);
 const magicTable = new MagicTable(document, {
   onLive: running => steveDock.live(running),
   onTalk: open => steveDock.talk(open),
-  onFeedback: () => steveDock.setChannel('table', { focus: true }),
+  onFeedback: () => { if (magicTable.screen !== 'coach') steveDock.setChannel('table', { focus: true }); },
   onTableLine: () => steveDock.notify('table'),
   onWorkshop: async (id, version) => { showView('workshop'); await workshop.open(id, version); },
 });
@@ -206,13 +196,9 @@ const knowledgePanel = document.getElementById('knowledge-panel');
 const knowledgeControls = new KnowledgeControls(document);
 const memoryDreamsPanel = document.getElementById('memory-dreams-panel');
 const behavior = new BehaviorControls(document);
-// Every five reviewed conversations Steve gets sleepy; chat locks until he's tucked in and wakes up.
-const bedtime = new Bedtime(document, { onLockChange: () => syncChatAvailability() });
-const rickroll = new RickrollPlayer(document);
 const tools = new ToolsPanel(document, {
-  onUpdate: state => {
+  onUpdate: () => {
     if (currentBrain) renderChat(currentBrain.stmTurns || []);
-    rickroll.check(state?.receipts);
   },
 });
 tools.setVisible(true);
@@ -441,6 +427,7 @@ function showView(requestedView) {
   memoryDreamsPanel.hidden = view !== 'memory-dreams';
   nerdstatsPanel.hidden = view !== 'nerdstats';
   if (tablePanel) tablePanel.hidden = view !== 'table';
+  magicTable.syncCoachHost();  // the dock comes back off the Table's full-width screens
   if (knowledgePanel) knowledgePanel.hidden = view !== 'knowledge';
   if (workshopPanel) workshopPanel.hidden = view !== 'workshop';
   if (view !== 'workshop' && memoryScope.deckId) {
@@ -457,7 +444,7 @@ function showView(requestedView) {
   }
   if (view === 'knowledge') void knowledgeControls.refresh?.();
   behavior.setVisible(view === 'nerdstats');
-  if (view === 'nerdstats') void magicStats.load();
+  if (view === 'nerdstats') { void magicStats.load(); void trackRecords.load(); }
   tools.setVisible(true);
   settingsPanel.hidden = view !== 'settings';
   applyMemorySubview();
@@ -583,7 +570,7 @@ function renderChat(turns = []) {
     bubble.append(head, body);
     const turnReceipts = t.role === 'assistant' && t.trace_number != null ? tools.receiptsForTurn(t.trace_number) : [];
     for (const r of turnReceipts) {
-      bubble.append(toolCard(document, r, { onReplay: from => rickroll.play(from), onSetup: pick => setUpFromChat(pick) }));
+      bubble.append(toolCard(document, r, { onSetup: pick => setUpFromChat(pick) }));
     }
     let inspect;
     if (t.role === 'assistant' && t.trace_id) {
@@ -954,7 +941,6 @@ function renderBrain(brain) {
   const latest = brain.stmTurns?.findLast(turn => turn.role === 'assistant' && turn.trace_id);
   if (latest) turnDrawer.followLatest({ id: latest.trace_id, number: latest.trace_number });
   steveSidebar.setBrain(brain);
-  bedtime.render(brain.bedtime);
   if (!latest && currentBrain?.stmTurns?.some(turn => turn.trace_id)) turnDrawer.close({ focus: false });
   currentBrain = brain;
   if (latest) updateChatCueCount(latest.trace_id, brain.replyPlayback?.cues?.length);
@@ -1021,7 +1007,7 @@ function renderBrain(brain) {
 }
 
 async function sendChat({ openingContextId, retry } = {}) {
-  if (chatInFlight || preferencesBusy || activityBusy || clearBusy || bedtime.locked) return;
+  if (chatInFlight || preferencesBusy || activityBusy || clearBusy) return;
   const isOpening = retry?.isOpening ?? (openingContextId !== undefined);
   const message = retry?.message ?? chatInput.value.trim();
   const speaker = retry?.speaker ?? (speakerInput.value.trim() || 'Brad');
@@ -1393,5 +1379,6 @@ syncMemorySettings();
 // The Table is home; ?view= opens another tab.
 const startParams = new URLSearchParams(window.location.search);
 showView(startParams.get('view') || 'table');
+if (startParams.get('table')) magicTable.setScreen(startParams.get('table'));
 
 connectWebSocket();

@@ -18,7 +18,6 @@ import { blockerChoices } from './block-assignment.mjs';
 import path from 'node:path';
 import { createBridge } from './bridge.mjs';
 import { createGameRecord, gamesDir } from './record.mjs';
-import { appendLesson, appliedPairs, judgeApplied, lessonsFile as defaultLessonsFile } from './lessons.mjs';
 import { playGame, finishTotals } from './play.mjs';
 import { MODES, TABLE_ENV_VERSION, COMMANDER_TABLE_ENV_VERSION, systemPrompt, renderDecision, renderBoard, validateReply, PLANNING_MODES, targetsSelf } from './decide.mjs';
 import { renderLedger, openFlags } from './plans.mjs';
@@ -72,30 +71,7 @@ export function createMagicRuntime({
   onUpdate = () => {}, fileGame = null, callModel, resolveModel = async () => 'unknown', bridgeFactory = (url) => createBridge({ url }),
   dir = null, log = () => {}, openTable = defaultOpenTable, talk = null, recall = null, recallKnowledge = null, snapshotKnowledge = null, lessonsFile = null, prepareWorkshopDeck = workshopDeckFile,
 } = {}) {
-  const ledgerFile = () => lessonsFile || defaultLessonsFile(dir || gamesDir());
 
-  /**
-   * Later play, the fourth source (Brad, 2026-12-13): after a game, each lesson shown at one of his decisions is
-   * judged followed or not (one model call for the game), and the game's result is written beside it. The verdicts
-   * go to the lessons ledger, where they become the lesson's track record. The game itself is the evidence, not his recap.
-   */
-  async function checkLessons(g, winner) {
-    const read = (name) => {
-      const file = path.join(g.folder, name);
-      return fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : [];
-    };
-    const pairs = appliedPairs({ recalls: read('recall.jsonl'), decisions: read('decisions.jsonl') });
-    if (!pairs.length) return null;
-    const judged = await judgeApplied({ pairs, callModel });
-    const result = winner === 'steve' ? 'won' : winner === 'opponent' ? 'lost' : null;
-    let followed = 0;
-    for (const p of judged) {
-      if (!p.followed) continue;
-      if (p.followed === 'yes') followed += 1;
-      appendLesson(ledgerFile(), { type: 'applied', memory_id: p.memory_id, game: g.id, n: p.n, followed: p.followed, reasoning: p.reasoning, result });
-    }
-    return { pairs: judged.length, followed };
-  }
   let game = null;          // the live game, or the last one to finish
   let waiter = null;        // resolves when a paused game may go on
   let reviewWaiter = null;  // resolves with Brad's verdict on a proposal
@@ -238,6 +214,7 @@ export function createMagicRuntime({
     const commanders = workshop ? { steve: workshop.deck.draft.commander, opponent: workshop.opponent.draft.commander } : null;
     const recallConfig = workshop?.recallConfig ?? opts.recall_config ?? null;
     const promptMode = workshop?.promptMode ?? recallConfig?.promptMode ?? opts.prompt_mode ?? 'modular';
+    const retrievalMode = workshop?.retrievalMode ?? recallConfig?.retrievalMode ?? opts.retrieval_mode ?? 'hybrid';
     if (workshop) { opts.deck = deckLabel; opts.opponent_deck = oppLabel; }
     if (baseline) opts.file = false;
     const record = createGameRecord({
@@ -247,6 +224,7 @@ export function createMagicRuntime({
       ...(workshop?.batchId && { batch_id: workshop.batchId }),
       ...(recallConfig ? { recall_config: recallConfig } : {}),
       prompt_mode: promptMode,
+      retrieval_mode: retrievalMode,
       ...(opts.rules ? { rules: { on: true, effective: rulesData.effective } } : {}),
       ...(library ? { knowledge_revisions: library.map(node => ({ id: node.id, revision: node.revision })) } : {}),
       ...(workshop ? { workshop: { id: workshop.deck.id, deck_id: workshop.deck.deckId ?? null, version: workshop.deck.version, commanders,
@@ -295,8 +273,8 @@ export function createMagicRuntime({
           : (recall ? (text, extra = {}) => recall(text, { ...extra, recallConfig }) : null);
         const res = await playGame({
           bridge, callModel: workshop?.pilot?.call ?? callModel, record, mode: opts.mode, temperature: opts.temperature, maxTokens: opts.max_tokens, log, control, recall: gameRecall,
-          captureVisibleState: Boolean(workshop), commander: Boolean(workshop), promptMode, context: recallConfig?.context ?? null, scheduler: workshop ? 'shadow' : 'off',
-          recallKnowledge: recallKnowledge ? (args) => recallKnowledge({ ...args, gameId: g.id, library }) : null,
+          captureVisibleState: Boolean(workshop), commander: Boolean(workshop), promptMode, retrievalMode, context: recallConfig?.context ?? null, scheduler: workshop ? 'shadow' : 'off',
+          recallKnowledge: recallKnowledge ? (args) => recallKnowledge({ ...args, gameId: g.id, library, weights: recallConfig?.knowledgeWeights ?? null }) : null,
           rules: rulesData ? (p) => rulesBlock(rulesData, p) : null,
         });
         // XMage records events from the first draw on; a game that "ended" with none never ran here. It may be an old
@@ -308,9 +286,7 @@ export function createMagicRuntime({
         g.ledger = res.ledger;
         record.finish({ end_reason: res.endReason, winner: res.winner, events: res.events, totals: finishTotals(res.totals), ...(res.ledger ? { ledger: res.ledger } : {}) });
         g.totals = res.totals;
-        if (!workshop && res.endReason !== 'stopped') {
-          try { g.lessons = await checkLessons(g, res.winner); } catch (e) { g.lessons = { error: e.message }; log(`lesson check failed: ${e.message}`); }
-        }
+        // No post-game "did he follow it?" check (retired 2026-12-15, Brad: "that's theater"; lessons.mjs).
         g.status = 'finished';
         changed();
         if (opts.file && fileGame && res.endReason !== 'stopped') {

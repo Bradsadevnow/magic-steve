@@ -28,7 +28,8 @@ test('a lesson\'s source comes from its category, and only his own reads are lab
   const mine = { id: 1, category: 'preference', fact: 'Steve values Boros Charm\'s double strike.' };
   const lesson = lessonFor(mine, rows);
   assert.deepEqual(lesson, { source: 'reflection', status: 'contradicted', games_recalled: 3, followed: 2, won_when_followed: 1, lost_when_followed: 1 });
-  assert.equal(lessonLine({ ...mine, lesson }), '- You thought after a game: Steve values Boros Charm\'s double strike. (the game record contradicts this) [followed in 2 games: 1 won, 1 lost]');
+  // A model's "followed" verdicts stay in the ledger but never reach his prompt (retired 2026-12-15: "that's theater").
+  assert.equal(lessonLine({ ...mine, lesson }), '- You thought after a game: Steve values Boros Charm\'s double strike. (the game record contradicts this)');
   assert.equal(lessonLine({ id: 2, category: 'instruction', fact: 'Take the 4 damage.' }), '- Brad taught you: Take the 4 damage.');
   assert.equal(lessonLine({ id: 3, category: 'game_record', fact: 'He gave double strike to the Mage\'s elf.' }), '- In a past game: He gave double strike to the Mage\'s elf.');
   assert.deepEqual(needsGrounding([mine, { id: 2, category: 'instruction' }, { id: 4, category: 'mistake' }], rows).map((m) => m.id), [4],

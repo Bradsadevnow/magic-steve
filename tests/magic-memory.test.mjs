@@ -50,7 +50,7 @@ test('a game reads as table turns of evidence and Steve turns of his own words',
   const dir = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'steve-game-')), '2026-12-12_17-28-05_baseline');
   writeGame(dir);
   const game = gameConversation(dir);
-  assert.equal(game.title, '🃏 Won vs selesnya-landfall');
+  assert.equal(game.title, '🏆 Won vs selesnya-landfall', 'its name says how it went');
   assert.deepEqual(game.turns.map(turn => `${turn.role}/${turn.kind}`),
     ['table/table', 'assistant/in_game', 'table/table', 'table/result', 'assistant/recap']);
   const [turn3, mine] = game.turns;

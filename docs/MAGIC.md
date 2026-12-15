@@ -132,6 +132,18 @@ The summary adds a planning block: planning calls and their accuracy, extra toke
 
 On the Table's Memory screen, **Live recall** follows the newest prompt. Pick a numbered decision or planning prompt to hold it open while play continues. The panel groups recalled lessons and shared Magic knowledge, with the text Steve received, the retrieval scores and filters, and any recorded conversation, game, or knowledge evidence. The picker shows recent prompts and keeps the one you're inspecting available as new prompts arrive.
 
+### Situated domain knowledge
+
+Shared Magic knowledge is one library for every deck and is recalled the way memories are (Brad, 2026-12-15; [D-028](DECISIONS.md#d-028-domain-knowledge-is-global-situated-and-learns-from-commander-practice-games-2026-12-15-status-accepted)). At each planning call and decision, knowledge recall gets the same situated context as memory: the decision type, his active strategy and objectives, and the board.
+
+- **The gate.** A principle whose topic doesn't fit the decision is kept out: opening-hand principles appear only at a mulligan, and only mulligan topics (opening hand, mana and curve, top end, combo requirements) appear there.
+- **Situation tags** come off the board: early, mid or late game; his life or the opponent's low (12 or less); ahead or behind on board (4 power or 3 creatures apart); a wide board (5 creatures) on either side; an open board; an empty or full hand; short on lands or flush with them; attackers coming; something on the stack.
+- **Seven factors**, each 0–1 times its weight (`knowledgeWeights` in the recall config, set with the 📚 sliders in Recall tuning): shared words; decision fit (racing is made for declaring attackers); his objectives; conditions, meaning the tags the principle's "Applies when" and the situations it was learned in name, and how many hold now, lowered when one of its exceptions holds; the archetype his strategy describes (combat and swarm read as aggro; Workshop decks store no archetype); standing (supported 1, hypothesis 0.7, contested 0.5); and evidence for against evidence against. A principle nothing in the moment speaks to is kept out and recorded.
+- **Examples, not repeats.** When a recalled deck memory is the example a recalled principle was learned from, it is shown under the principle as "Your example with this deck: [m96] …" instead of in RECALLED LESSONS. It still counts as shown, so he can cite it.
+- **Learning from play.** Once a Commander practice game's conversation is reviewed, the deck memories drawn from it, the decision records they index and Brad's ratings teach the library (the transcript isn't read again: it was read once, to make the memories), each stamped with its deck and each decision with its situation. Brew conversations and the memories from them stay deck memory; benchmark games never teach. Knowledge holds general principles only: no card names, and nothing a card's rules text already says. A principle drawn from one deck's games stays a hypothesis until Brad coaches or rates it, or a second deck's games back it.
+- **Frozen for experiments.** A game snapshots the library at Deal and records each principle's revision; a batch reads one snapshot for all its games. **Shared knowledge** off in Setup plays with none.
+- **Where to look.** Mind & Scoring's Recall stage lists the principles below the memories: the situation it was checked against, each principle's factors, which conditions hold, the memory folded under it, and what was kept out. The Knowledge page shows each principle's decks, examples and the situations behind it.
+
 **Lessons and their sources** (Brad, 2026-12-13: Steve may learn from his own experience, but never treat his own interpretation as independently verified evidence; [lessons.mjs](../server/magic/lessons.mjs)). Each memory he recalls is labelled by where it came from:
 
 | Source | What it establishes | He reads |
@@ -139,12 +151,14 @@ On the Table's Memory screen, **Live recall** follows the newest prompt. Pick a 
 | Game record | What actually happened | "In a past game: …" |
 | His reflection | What he believes happened and why | "You thought after a game: …", plus "(the game record backs this up)" or "(… contradicts this)" once checked |
 | Brad's coaching | What Brad taught him | "Brad taught you: …" |
-| Later play | Whether following it worked | "[followed in N games: W won, L lost]" |
+| Later play | Retired 2026-12-15 (a model's guess, below) | nothing |
 
 The source comes from the memory's category (`instruction` is coaching, `game_record` is the record, everything else is his reflection). His memory rows are never rewritten: checks and track records go to an append-only ledger, `data/magic/lessons.jsonl`.
 
 - **Checking his reads.** "🔎 Check his reads against the records" on the Table runs each unchecked reflection against the record of the game it came from (XMage's history turn by turn, plus his moves in card names), one model call each, reasoning before the verdict: grounded, contradicted or not addressed.
-- **Later play.** After every game with recalls, one model call judges each lesson shown at one of his decisions: followed, not followed or not relevant to it, next to the game's result. One verdict per lesson per game.
+- **Later play (retired 2026-12-15).** A model used to judge, after each game, whether each move "followed" each lesson shown for it, and credit the game's result to every lesson it said he followed; Steve read the count ("[followed in 2 games: 1 won, 1 lost]"). Brad retired it the day Commander games started feeding it: "that's theater". The judge sees one line of a move, vague lessons pass every time, and one game's result lands on every lesson at once. Old rows stay in `lessons.jsonl` and nothing reads them. Whether a memory changes a move belongs to replaying the decision without it ([decision replays](TESTING.md#decision-replays)).
+- **The track-record factor** in situated recall mixes Brad's ratings of the moves a memory came from and the record check of a reflection (grounded 0.8, contradicted 0.15), each weighted by how much of it there is; 0.5 when nothing is known (`trackRecordScore` in [lessons.mjs](../server/magic/lessons.mjs)). Before environment 16 it read both under the wrong field names, so every memory scored 0.5.
+- **A belief from play** (a deck memory extracted from a game) reads "From your games with this deck: …", not "While brewing this deck you worked out … (untested in play)".
 - **Talking a decision through.** "💬 Talk it through" on any decision opens its own chat (session `magic-review:<game>:<n>`, activity `magic_decision_review`), pinned to what he saw, what he did and why. "✨ Make lessons and close" compresses it into at most 4 lessons, reasoning first, and the code checks the evidence: coaching must cite one of your turns, a reflection one of his, a record lesson must quote the game record word for word. Checked lessons go straight in after a snapshot (the conversation is the evidence); the conversation's rows stay, binned. The pattern is Brad's shitpost-malone review loop.
 
 **The record is the evidence; memories index it** (Brad, 2026-12-13: "Unify the evidence, not the interpretation"; [evidence.mjs](../server/magic/evidence.mjs)).
@@ -155,7 +169,7 @@ The source comes from the memory's category (`instruction` is coaching, `game_re
 | Brad's evaluation | Score, tags, the better play | `scores.jsonl` |
 | His evaluation | Recap, reflections | the filed game, his memories |
 | Episodic memory | What happened and how it was judged, pointing at its decisions | memories |
-| Semantic knowledge | Principles, conditions, exceptions | the knowledge library |
+| Semantic knowledge | Principles, conditions, exceptions, the decks and situations behind them | the knowledge library |
 
 - **A memory finds its decisions** through the turns and quotes it was extracted from: a quote on a numbered line names that decision; otherwise the turn's `decisions` stand. A lesson from talking a decision through names that decision.
 - **Knowledge sleep reads the records.** Each memory brings its decision records, read from the game folder: the board he saw, the legal choices, the move and who made it, his reason then, how the game ended, Brad's ratings, and which memories index it. So an extraction error can't become a lasting misconception: the record sits beside the memory.

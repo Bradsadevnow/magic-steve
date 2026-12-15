@@ -84,3 +84,34 @@ test('Commander batch pins both lists, stops at a game boundary, and persists it
   assert.equal(empty.pinnedRevision, 0);
   assert.equal((await runs.deal(input)).pinnedRevision, 5, 'latest stays the default');
 });
+
+test('a batch reads one knowledge snapshot for every game, so learning mid-batch can\'t change an arm (M-17)', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'steve-commander-freeze-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const deck = { id: 'elf', deckId: 'workshop:elf', name: 'Elven Empire', version: 1, draft: { commander: 'Lathril' } };
+  let revision = 2;
+  let snapshots = 0;
+  const seen = [];
+  let game = null;
+  const runs = createCommanderRuns({
+    directory: () => root,
+    workshop: { commanderChoices: () => [], resolveCommander: () => deck },
+    pinPilot: async provider => ({ provider, model: 'Test', thinking: false, maxTokens: 4096 }),
+    snapshotKnowledge: () => { snapshots++; return [{ id: 'k_pressure', revision }]; },
+    readDeckMemory: () => ({ revision: 3 }),
+    prepare: () => { const file = path.join(root, 'elf.dck'); fs.writeFileSync(file, 'Elf deck'); return file; },
+    magic: {
+      current: () => game,
+      async start(input, table) {
+        seen.push(table.library.map(n => n.revision));
+        revision += 1;   // a reviewed practice game teaches knowledge while the batch runs
+        game = { id: `g${seen.length}`, busy: false, status: 'finished', done: Promise.resolve(),
+          result: { end_reason: 'player_dead', winner: 'opponent', events: 1 }, totals: { decisions: 1 } };
+      },
+    },
+  });
+  await runs.start({ steve: 'elf-v1', opponent: 'mirror', count: 2, provider: 'local', temperature: 0.2 });
+  for (let i = 0; i < 300 && runs.busy(); i++) await delay(10);   // the batch rests 1.1 s between games
+  assert.deepEqual(seen, [[2], [2]], 'both games read the revision pinned when the batch began');
+  assert.equal(snapshots, 1);
+});

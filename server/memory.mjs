@@ -57,6 +57,16 @@ export const DEFAULT_MAGIC_RECALL_CONFIG = Object.freeze({
     provenance: 1.0,
     trackRecord: 1.0,
   },
+  // Situated knowledge recall's factors (M-17, 2026-12-15): the same 0–5 range as memory's.
+  knowledgeWeights: {
+    semantic: 1.0,
+    decision: 1.0,
+    objective: 1.0,
+    conditions: 1.0,
+    archetype: 1.0,
+    standing: 1.0,
+    evidence: 1.0,
+  },
   // How much context each prompt gets (2026-12-15). The old numbers kept Gemma E4B's prompts small (1 memory per
   // decision and 2 per plan in knowledge mode, 4 principles, 700 and 1,500 characters of recent turns); GPT can use more.
   context: {
@@ -613,17 +623,25 @@ export function getMagicRecallConfig() {
     const raw = saved?.magicRecall || {};
     const algorithm = raw.algorithm === 'semantic' ? 'semantic' : 'situated';
     const promptMode = raw.promptMode === 'monolithic' ? 'monolithic' : 'modular';
+    const retrievalMode = ['automatic', 'active', 'hybrid'].includes(raw.retrievalMode) ? raw.retrievalMode : 'hybrid';
     const weights = {};
     for (const [k, def] of Object.entries(DEFAULT_MAGIC_RECALL_CONFIG.weights)) {
       const val = Number(raw.weights?.[k]);
       weights[k] = Number.isFinite(val) && val >= 0 && val <= 5 ? val : def;
     }
-    return { algorithm, promptMode, weights, context: contextCaps(raw.context) };
+    const knowledgeWeights = {};
+    for (const [k, def] of Object.entries(DEFAULT_MAGIC_RECALL_CONFIG.knowledgeWeights)) {
+      const val = Number(raw.knowledgeWeights?.[k]);
+      knowledgeWeights[k] = Number.isFinite(val) && val >= 0 && val <= 5 ? val : def;
+    }
+    return { algorithm, promptMode, retrievalMode, weights, knowledgeWeights, context: contextCaps(raw.context) };
   } catch {
     return {
       algorithm: DEFAULT_MAGIC_RECALL_CONFIG.algorithm,
       promptMode: DEFAULT_MAGIC_RECALL_CONFIG.promptMode,
+      retrievalMode: DEFAULT_MAGIC_RECALL_CONFIG.retrievalMode,
       weights: { ...DEFAULT_MAGIC_RECALL_CONFIG.weights },
+      knowledgeWeights: { ...DEFAULT_MAGIC_RECALL_CONFIG.knowledgeWeights },
       context: { ...DEFAULT_MAGIC_RECALL_CONFIG.context },
     };
   }
@@ -639,6 +657,9 @@ export function saveMagicRecallConfig(patch = {}) {
   const promptMode = patch.promptMode === 'monolithic' ? 'monolithic'
     : patch.promptMode === 'modular' ? 'modular'
       : current.promptMode;
+  const retrievalMode = ['automatic', 'active', 'hybrid'].includes(patch.retrievalMode)
+    ? patch.retrievalMode
+    : current.retrievalMode;
   const weights = { ...current.weights };
   if (patch.weights && typeof patch.weights === 'object') {
     for (const key of Object.keys(DEFAULT_MAGIC_RECALL_CONFIG.weights)) {
@@ -648,8 +669,17 @@ export function saveMagicRecallConfig(patch = {}) {
       weights[key] = Math.round(val * 100) / 100;
     }
   }
+  const knowledgeWeights = { ...current.knowledgeWeights };
+  if (patch.knowledgeWeights && typeof patch.knowledgeWeights === 'object') {
+    for (const key of Object.keys(DEFAULT_MAGIC_RECALL_CONFIG.knowledgeWeights)) {
+      if (patch.knowledgeWeights[key] === undefined) continue;
+      const val = Number(patch.knowledgeWeights[key]);
+      if (!Number.isFinite(val) || val < 0 || val > 5) throw new Error(`Invalid knowledge weight for ${key} (0–5).`);
+      knowledgeWeights[key] = Math.round(val * 100) / 100;
+    }
+  }
   const context = patch.context && typeof patch.context === 'object' ? contextCaps(patch.context, current.context, true) : current.context;
-  const magicRecall = { algorithm, promptMode, weights, context };
+  const magicRecall = { algorithm, promptMode, retrievalMode, weights, knowledgeWeights, context };
   fs.mkdirSync(path.dirname(LLM_CONFIG_PATH), { recursive: true });
   fs.writeFileSync(LLM_CONFIG_PATH, JSON.stringify({ ...saved, magicRecall }, null, 2));
   return magicRecall;

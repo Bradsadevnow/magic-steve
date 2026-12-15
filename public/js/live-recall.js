@@ -216,13 +216,18 @@ const DEFAULT_RECALL_WEIGHTS = {
   trackRecord: 0.05,
 };
 
+/** Situated knowledge recall's factors (M-17): all 1 by default, like the server's. */
+export const DEFAULT_KNOWLEDGE_WEIGHTS = { semantic: 1, decision: 1, objective: 1, conditions: 1, archetype: 1, standing: 1, evidence: 1 };
+
 export class RecallTuning {
   constructor(document, request) {
     this.document = document;
     this.request = request;
     this.algorithmEl = document.getElementById('table-recall-algorithm');
     this.promptModeEl = document.getElementById('table-prompt-mode');
+    this.retrievalModeEl = document.getElementById('table-retrieval-mode');
     this.weightsEl = document.getElementById('table-recall-weights');
+    this.knowledgeEl = document.getElementById('table-knowledge-weights');
     this.resetBtn = document.getElementById('table-recall-reset');
     this.statusEl = document.getElementById('table-recall-status');
     this.saveTimer = null;
@@ -231,6 +236,9 @@ export class RecallTuning {
       void this.save();
     });
     this.promptModeEl?.addEventListener('change', () => {
+      void this.save();
+    });
+    this.retrievalModeEl?.addEventListener('change', () => {
       void this.save();
     });
     for (const input of this.weightsEl?.querySelectorAll('[data-weight-input]') ?? []) {
@@ -242,8 +250,16 @@ export class RecallTuning {
         this.saveTimer = setTimeout(() => void this.save(), 180);
       });
     }
+    for (const input of this.knowledgeEl?.querySelectorAll('[data-kweight-input]') ?? []) {
+      input.addEventListener('input', () => {
+        const out = this.knowledgeEl.querySelector(`[data-kweight-out="${input.dataset.kweightInput}"]`);
+        if (out) out.textContent = Number(input.value).toFixed(2);
+        clearTimeout(this.saveTimer);
+        this.saveTimer = setTimeout(() => void this.save(), 180);
+      });
+    }
     this.resetBtn?.addEventListener('click', () => {
-      this.apply({ algorithm: 'situated', promptMode: 'modular', weights: DEFAULT_RECALL_WEIGHTS });
+      this.apply({ algorithm: 'situated', promptMode: 'modular', retrievalMode: 'hybrid', weights: DEFAULT_RECALL_WEIGHTS, knowledgeWeights: DEFAULT_KNOWLEDGE_WEIGHTS });
       void this.save();
     });
     void this.load();
@@ -257,10 +273,18 @@ export class RecallTuning {
   apply(config) {
     if (this.algorithmEl && config?.algorithm) this.algorithmEl.value = config.algorithm;
     if (this.promptModeEl && config?.promptMode) this.promptModeEl.value = config.promptMode;
+    if (this.retrievalModeEl && config?.retrievalMode) this.retrievalModeEl.value = config.retrievalMode;
     const weights = { ...DEFAULT_RECALL_WEIGHTS, ...(config?.weights || {}) };
     for (const [key, value] of Object.entries(weights)) {
       const input = this.weightsEl?.querySelector(`[data-weight-input="${key}"]`);
       const out = this.weightsEl?.querySelector(`[data-weight-out="${key}"]`);
+      const num = Number(value);
+      if (input && Number.isFinite(num)) input.value = String(num);
+      if (out && Number.isFinite(num)) out.textContent = num.toFixed(2);
+    }
+    for (const [key, value] of Object.entries({ ...DEFAULT_KNOWLEDGE_WEIGHTS, ...(config?.knowledgeWeights || {}) })) {
+      const input = this.knowledgeEl?.querySelector(`[data-kweight-input="${key}"]`);
+      const out = this.knowledgeEl?.querySelector(`[data-kweight-out="${key}"]`);
       const num = Number(value);
       if (input && Number.isFinite(num)) input.value = String(num);
       if (out && Number.isFinite(num)) out.textContent = num.toFixed(2);
@@ -276,7 +300,9 @@ export class RecallTuning {
     return {
       algorithm: this.algorithmEl?.value || 'situated',
       promptMode: this.promptModeEl?.value || 'modular',
+      retrievalMode: this.retrievalModeEl?.value || 'hybrid',
       weights,
+      ...(this.knowledgeEl && { knowledgeWeights: Object.fromEntries([...this.knowledgeEl.querySelectorAll('[data-kweight-input]')].map((i) => [i.dataset.kweightInput, Number(i.value)])) }),
     };
   }
 

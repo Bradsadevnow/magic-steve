@@ -8,7 +8,6 @@
     <title>Steve · Cockpit</title>
     <link rel="icon" href="/assets/steve-sticker.png" />
     <link rel="stylesheet" href="/css/headings.css" />
-    <link rel="stylesheet" href="/css/bedtime-effects.css" />
     <link rel="stylesheet" href="/css/cockpit.css" />
     <link rel="stylesheet" href="/css/sticker-controls.css" />
   </head>
@@ -267,10 +266,12 @@
             <div class="table-screen-tabs" role="group" aria-label="Table screens">
               <button id="table-screen-btn-game" class="btn sm active" type="button" data-table-screen="game" aria-pressed="true">🃏 Game Table</button>
               <button id="table-screen-btn-mind" class="btn sm" type="button" data-table-screen="mind" aria-pressed="false">🧠 Mind &amp; Scoring</button>
+              <button id="table-screen-btn-coach" class="btn sm" type="button" data-table-screen="coach" aria-pressed="false">💬 Coach &amp; Score</button>
               <button id="table-screen-btn-memory" class="btn sm" type="button" data-table-screen="memory" aria-pressed="false">🔮 Memory</button>
               <button id="table-screen-btn-setup" class="btn sm" type="button" data-table-screen="setup" aria-pressed="false">🎲 Setup</button>
               <button id="table-brain-toggle" class="btn sm" type="button" title="Switch Magic gameplay brain between Local (Unsloth) and OpenAI">🏠 Local</button>
               <a id="table-popout-mind" class="btn sm quiet" href="?view=table&amp;table=mind" target="_blank" rel="noopener" title="Open Mind &amp; Scoring in a second window">↗ 2nd screen</a>
+              <a id="table-popout-coach" class="btn sm quiet" href="?view=table&amp;table=coach" target="steve-coach" rel="noopener" title="Open Coach &amp; Score in its own window">↗ Coach</a>
               <a id="table-popout-planner" class="btn sm quiet glitter-btn" href="/planner.html" target="steve-planner" rel="noopener" title="Open Steve's planner in its own live window (works as an OBS browser source)">↗ Planner</a>
             </div>
             <div id="table-controls" class="table-controls" role="toolbar" aria-label="Game controls">
@@ -279,11 +280,16 @@
               <button id="table-resume" class="btn sm" type="button" hidden>▶ Resume</button>
               <label id="table-review-wrap" class="table-toggle" hidden><input id="table-review" type="checkbox"> Review each move</label>
               <button id="table-stop" class="btn sm quiet" type="button" hidden>■ Stop game</button>
+              <button id="table-exit-sample" class="btn sm quiet" type="button" hidden>↩ Return to live game</button>
             </div>
           </div>
         </header>
 
         <div id="table-screen-game" class="table-screen">
+          <div id="table-empty" class="card table-empty">
+            <p class="subtext">No active game on the table.</p>
+            <button id="table-load-sample" class="btn sm quiet" type="button">🧪 Preview sample board (Turn 13)</button>
+          </div>
           <div id="table-game" class="table-game" hidden>
             <div class="table-board">
               <section id="table-turn-banner" class="table-turn-banner" aria-label="Turn and priority" aria-live="polite"></section>
@@ -329,6 +335,14 @@
                     <option value="monolithic">Monolithic (baseline)</option>
                   </select>
                 </label>
+                <label class="recall-tuning-row">
+                  <span>Retrieval</span>
+                  <select id="table-retrieval-mode">
+                    <option value="hybrid">Hybrid (auto + active)</option>
+                    <option value="active">Active (on-demand only)</option>
+                    <option value="automatic">Automatic (pre-inject only)</option>
+                  </select>
+                </label>
                 <div id="table-recall-weights" class="recall-tuning-grid">
                   <label class="recall-weight-row" data-weight="semantic"><span>Semantic</span><input type="range" min="0" max="2" step="0.05" data-weight-input="semantic"><output data-weight-out="semantic">0.20</output></label>
                   <label class="recall-weight-row" data-weight="card"><span>Card</span><input type="range" min="0" max="2" step="0.05" data-weight-input="card"><output data-weight-out="card">0.25</output></label>
@@ -337,6 +351,16 @@
                   <label class="recall-weight-row" data-weight="confidence"><span>Confidence</span><input type="range" min="0" max="2" step="0.05" data-weight-input="confidence"><output data-weight-out="confidence">0.10</output></label>
                   <label class="recall-weight-row" data-weight="provenance"><span>Provenance</span><input type="range" min="0" max="2" step="0.05" data-weight-input="provenance"><output data-weight-out="provenance">0.10</output></label>
                   <label class="recall-weight-row" data-weight="trackRecord"><span>Track record</span><input type="range" min="0" max="2" step="0.05" data-weight-input="trackRecord"><output data-weight-out="trackRecord">0.05</output></label>
+                </div>
+                <p class="recall-tuning-sub">📚 Shared knowledge · situated</p>
+                <div id="table-knowledge-weights" class="recall-tuning-grid knowledge-weights">
+                  <label class="recall-weight-row" data-weight="k-semantic"><span>Shared words</span><input type="range" min="0" max="2" step="0.05" data-kweight-input="semantic"><output data-kweight-out="semantic">1.00</output></label>
+                  <label class="recall-weight-row" data-weight="k-decision"><span>Decision fit</span><input type="range" min="0" max="2" step="0.05" data-kweight-input="decision"><output data-kweight-out="decision">1.00</output></label>
+                  <label class="recall-weight-row" data-weight="k-objective"><span>Objectives</span><input type="range" min="0" max="2" step="0.05" data-kweight-input="objective"><output data-kweight-out="objective">1.00</output></label>
+                  <label class="recall-weight-row" data-weight="k-conditions"><span>Conditions hold</span><input type="range" min="0" max="2" step="0.05" data-kweight-input="conditions"><output data-kweight-out="conditions">1.00</output></label>
+                  <label class="recall-weight-row" data-weight="k-archetype"><span>Archetype</span><input type="range" min="0" max="2" step="0.05" data-kweight-input="archetype"><output data-kweight-out="archetype">1.00</output></label>
+                  <label class="recall-weight-row" data-weight="k-standing"><span>Standing</span><input type="range" min="0" max="2" step="0.05" data-kweight-input="standing"><output data-kweight-out="standing">1.00</output></label>
+                  <label class="recall-weight-row" data-weight="k-evidence"><span>Evidence for</span><input type="range" min="0" max="2" step="0.05" data-kweight-input="evidence"><output data-kweight-out="evidence">1.00</output></label>
                 </div>
                 <div class="recall-tuning-actions">
                   <button id="table-recall-reset" type="button" class="btn-ghost">Reset defaults</button>
@@ -448,6 +472,17 @@
             <progress id="commander-progress" value="0" max="1" hidden></progress>
             <ul id="commander-run-list"></ul>
           </section>
+        </div>
+        <div id="table-screen-coach" class="table-screen table-coach-screen" hidden>
+          <div class="table-coach-grid">
+            <section class="card table-coach-col table-coach-col--chat" aria-label="Talk to Steve">
+              <h3 class="table-coach-chat-title">Talk to Steve</h3>
+              <div id="table-coach-right"></div>
+            </section>
+            <section class="card table-coach-col table-coach-col--decision" aria-label="Decision and scoring">
+              <div id="table-coach-left"></div>
+            </section>
+          </div>
         </div>
       </section>
 
@@ -571,6 +606,26 @@
 
         <section id="magic-stats" class="magic-stats" aria-label="Steve's record">
           <div id="stats-hero" class="stats-hero"></div>
+          <section id="track-records" class="card stats-card track-records" aria-labelledby="track-records-title">
+            <header class="track-head">
+              <h2 id="track-records-title">🧠 Track records</h2>
+              <label class="track-deck">Deck <select id="track-deck" aria-label="Deck to show"></select></label>
+            </header>
+            <p class="subtext">Facts from his game records: how often recall put each memory in his prompt and how often he named it, your ratings of the moves it came from, and the score recall ranks it by. Whether a memory changed his move is for replays, not a model's guess.</p>
+            <ol id="track-games" class="track-games" aria-label="Games with this deck"></ol>
+            <div class="track-tools">
+              <div class="track-filters" role="group" aria-label="Show">
+                <button type="button" class="btn sm track-filter is-on" data-track-filter="all" aria-pressed="true">All</button>
+                <button type="button" class="btn sm track-filter" data-track-filter="crowding" aria-pressed="false">🔥 Crowding</button>
+                <button type="button" class="btn sm track-filter" data-track-filter="untested" aria-pressed="false">🌱 Untested</button>
+                <button type="button" class="btn sm track-filter" data-track-filter="tested" aria-pressed="false">✨ Tested</button>
+              </div>
+              <p id="track-status" class="subtext" role="status"></p>
+            </div>
+            <div class="track-table-wrap"><table id="track-table" class="track-table"></table></div>
+            <h3 class="field-label">📚 Principles he was shown</h3>
+            <ol id="track-principles" class="track-principles"></ol>
+          </section>
           <div class="stats-grid">
             <section class="card stats-card stats-decks" aria-labelledby="stats-decks-title">
               <h2 id="stats-decks-title">🃏 By deck</h2>
@@ -836,15 +891,6 @@
                 <summary id="thinking-summary">Reasoning summary</summary>
                 <div id="thinking-text"></div>
               </details>
-              <section id="bedtime-lock" class="bedtime-lock" aria-labelledby="bedtime-lock-title" hidden>
-                <div class="bedtime-lock-moon" aria-hidden="true">🌙</div>
-                <div class="bedtime-lock-text">
-                  <h3 id="bedtime-lock-title">Steve’s eyes are getting heavy…</h3>
-                  <p class="subtext"><span id="bedtime-ready"></span>. Tuck him in so he can sleep and dream on them.</p>
-                  <p id="bedtime-lock-status" class="error-msg" role="alert"></p>
-                </div>
-                <button id="bedtime-tuck" data-sticker="moon" class="btn bedtime-tuck" type="button">💤 Tuck him in</button>
-              </section>
               <div class="chat-input-row">
                 <input id="chat-input" type="text" aria-label="Message Steve" placeholder="Message Steve…" autocomplete="off" />
                 <button id="ptt-btn" class="btn quiet sm" type="button" aria-pressed="false" title="Push to Talk">Mic</button>
@@ -899,11 +945,9 @@
         <div class="dock-pane dock-pane--table" data-channel-pane="table" hidden>
           <section class="card table-chat" aria-labelledby="table-chat-title">
             <h3 id="table-chat-title">Talk to Steve</h3>
-            <div id="table-decision" class="table-decision table-decision--inline" aria-labelledby="table-decision-title">
-              <h4 id="table-decision-title">Decision</h4>
-              <div id="table-decision-feedback" class="decision-feedback"></div>
-              <h5 class="table-live-action-title">Current action · live</h5>
+            <div id="table-decision" class="table-decision table-decision--inline" aria-label="Decision and feedback">
               <div id="table-decision-body"></div>
+              <div id="table-decision-feedback" class="decision-feedback"></div>
             </div>
             <div id="table-proposal" class="table-proposal table-proposal--inline" aria-labelledby="table-proposal-title" hidden>
               <h4 id="table-proposal-title">Steve wants to…</h4>
@@ -921,7 +965,7 @@
               <input id="table-chat-input" type="text" maxlength="1200" placeholder="Ask him to explain his play, talk it through, or coach him…" aria-label="Message Steve">
               <button class="btn sm" type="submit" data-sticker="send">Send</button>
             </form>
-            <p class="subtext">Talk to Steve here anytime; click ↺ Reconsider when you want him to pick a new move using what you discussed.</p>
+            <p id="table-chat-hint" class="subtext">Talk to Steve here anytime; click ↺ Reconsider when you want him to pick a new move using what you discussed.</p>
           </section>
         </div>
         <div class="dock-pane dock-pane--talk" data-channel-pane="talk" hidden>
@@ -970,33 +1014,6 @@
         <div id="mood-universe-readout" class="universe-readout" aria-live="polite"></div>
       </div>
     </dialog>
-    <div id="bedtime-overlay" class="bedtime-overlay" role="dialog" aria-modal="false" aria-labelledby="bedtime-title" hidden>
-      <div class="bedtime-sky" aria-hidden="true">
-        <div class="bedtime-fx bedtime-fx--night"><i></i><i></i><i></i></div>
-        <span class="bedtime-moon">🌙</span>
-        <span class="bedtime-zzz">z</span><span class="bedtime-zzz">z</span><span class="bedtime-zzz">Z</span>
-      </div>
-      <div class="bedtime-fx bedtime-fx--dawn" aria-hidden="true"><i></i><i></i><i></i></div>
-      <div id="bedtime-card" class="bedtime-card">
-        <h2 id="bedtime-title">Shhh… Steve is sleeping</h2>
-        <p id="bedtime-subtitle" class="bedtime-subtitle"></p>
-        <ol id="bedtime-steps" class="bedtime-steps"></ol>
-        <div id="bedtime-wake" class="bedtime-wake" hidden>
-          <div id="bedtime-chips" class="bedtime-chips"></div>
-          <details id="bedtime-changes" class="bedtime-changes" hidden>
-            <summary id="bedtime-changes-count">What changed tonight</summary>
-            <ol id="bedtime-changes-list" class="bedtime-changes-list"></ol>
-            <details id="bedtime-changes-refused" class="bedtime-changes-refused" hidden></details>
-          </details>
-          <p id="bedtime-missed" class="subtext"></p>
-        </div>
-        <div class="row bedtime-actions">
-          <button id="bedtime-minimize" data-sticker="moon" class="btn quiet sm" type="button">Watch from the corner</button>
-          <button id="bedtime-done" data-sticker="chat" class="btn quiet sm" type="button" hidden>Back to chat</button>
-        </div>
-      </div>
-      <button id="bedtime-pill" class="bedtime-pill" type="button" hidden><span id="bedtime-pill-text">💤 Steve is asleep</span></button>
-    </div>
     <script type="module" src="/js/controls.js"></script>
   </body>
 </html>

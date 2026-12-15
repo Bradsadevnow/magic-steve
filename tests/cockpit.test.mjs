@@ -4,10 +4,9 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import { readSseEvents } from '../public/js/sse.js';
 import { SteveSidebar } from '../public/js/steve-sidebar.js';
-import { RickrollPlayer, toolCard } from '../public/js/tool-cards.js';
+import { toolCard } from '../public/js/tool-cards.js';
 import { BehaviorControls, moodRibbon, movementStats, movePattern, peakOverlap } from '../public/js/behavior-controls.js';
 import { TurnDrawer } from '../public/js/turn-drawer.js';
-import { Bedtime, stepOutcome, wakeSummary } from '../public/js/bedtime.js';
 import { MOON_GAP, MemoryGraph, dreamFeeling, feelingThreads, linksOf, memoryFeelings, memoryLabel, moonTarget, seedPosition, spreadMoons, stepLayout } from '../public/js/memory-graph.js';
 import { MemoryConversations, appendMemoryEvidence } from '../public/js/memory-conversations.js';
 import { ConsolidationPanel, stepResult } from '../public/js/consolidation-panel.js';
@@ -17,12 +16,14 @@ import { feelingLabel } from '../public/js/feelings.js';
 import { applyMoodTint, chatMascot, MASCOT_LINES, moodTint, newIds, PRESSURE_CAT_TITLES, pressureCatState } from '../public/js/cockpit-charm.js';
 import { describeSnapshot, snapshotCounts, snapshotTime, SnapshotsPanel } from '../public/js/memory-snapshots.js';
 import { ToolsPanel } from '../public/js/tools-panel.js';
-import { MagicTable, readContext } from '../public/js/magic-table.js';
+import { MagicTable, buildCombatMap, classifyPermanent, readContext } from '../public/js/magic-table.js';
 import { LiveRecall } from '../public/js/live-recall.js';
+import { DecisionFeedback } from '../public/js/decision-feedback.js';
 import { renderChatMarkdown } from '../public/js/chat-markdown.js';
 import { KnowledgeControls } from '../public/js/knowledge-controls.js';
 import { SteveDock } from '../public/js/steve-dock.js';
 import { MagicStats } from '../public/js/magic-stats.js';
+import { TrackRecords } from '../public/js/track-records.js';
 
 // Exercise the real cockpit handlers without opening a browser or sending a
 // test conversation to the user's real memory. This does not test layout.
@@ -105,6 +106,76 @@ test('renderChatMarkdown turns LaTeX arrows and JSON-mangled carriage returns in
   assert.equal(text(node), 'In short: Ramp → Draw → Build → Overwhelm.');
 });
 
+test('DecisionFeedback targets the current proposal in the decision window before falling back to completed moves', () => {
+  const root = Object.assign(new Element(), { tag: 'div' });
+  const doc = {
+    createElement: tag => Object.assign(new Element(), { tag, setAttribute() {} }),
+  };
+  const fb = new DecisionFeedback(doc, root, { load: async () => null, save: async () => {} });
+  fb.update(
+    'game1',
+    [{ n: 215, turn: 13, message: 'Old decision', move: 'no', decided_by: 'steve' }],
+    { n: 216, describe: 'Activate Timberwatch Elf', why: 'Pump Lathril.' },
+    { turn: 13, message: 'Play instants and activated abilities' },
+  );
+  assert.equal(fb.latest.decision.n, 216);
+  assert.equal(fb.latest.decision.isCurrentProposal, true);
+  assert.match(fb.status.textContent, /Current decision #216/);
+  fb.update('game1', [{ n: 216, turn: 13, message: 'Play instants and activated abilities', move: 'p112', decided_by: 'steve' }], null, null);
+  assert.equal(fb.latest.decision.n, 216);
+  assert.equal(fb.latest.decision.isCurrentProposal, undefined);
+  assert.match(fb.status.textContent, /Latest completed move/);
+});
+
+test('MagicTable Coach & Score screen hosts proposal, decision, and chat in two columns and hides the side dock', () => {
+  const els = new Map();
+  const make = id => {
+    const el = Object.assign(new Element(), { id, setAttribute() {} });
+    els.set(id, el);
+    return el;
+  };
+  for (const id of [
+    'table-panel', 'table-screen-game', 'table-screen-mind', 'table-screen-coach',
+    'table-screen-setup', 'table-screen-memory', 'table-coach-left', 'table-coach-right',
+    'table-decision', 'table-proposal', 'table-chat-log', 'table-chat-form', 'table-chat-hint',
+    'steve-dock', 'table-screen-btn-game', 'table-screen-btn-coach',
+    'table-pause', 'table-step', 'table-resume', 'table-stop', 'table-review', 'table-approve', 'table-override',
+  ]) make(id);
+  const dockChatCard = make('dock-chat-card');
+  dockChatCard.append(els.get('table-decision'), els.get('table-proposal'), els.get('table-chat-log'), els.get('table-chat-form'), els.get('table-chat-hint'));
+  const doc = {
+    getElementById: id => els.get(id) ?? null,
+    querySelector: sel => (sel === '.dock-pane--table .table-chat' ? dockChatCard : null),
+    createElement: tag => Object.assign(new Element(), { tag, setAttribute() {} }),
+  };
+  const table = new MagicTable(doc);
+  table.setScreen('coach');
+  assert.equal(els.get('table-screen-coach').hidden, false);
+  assert.equal(els.get('steve-dock').hidden, true);
+  assert.equal(els.get('table-coach-left').children[0], els.get('table-proposal'));
+  assert.equal(els.get('table-coach-left').children[1], els.get('table-decision'));
+  assert.equal(els.get('table-coach-right').children[0], els.get('table-chat-log'));
+  assert.equal(els.get('table-coach-right').children[1], els.get('table-chat-form'));
+
+  table.setScreen('game');
+  assert.equal(els.get('table-screen-coach').hidden, true);
+  assert.equal(els.get('steve-dock').hidden, true, 'Game Table hides the side dock for full-width board');
+  assert.equal(dockChatCard.children[0], els.get('table-decision'));
+  assert.equal(dockChatCard.children[1], els.get('table-proposal'));
+
+  table.setScreen('mind');
+  assert.equal(els.get('steve-dock').hidden, false);
+
+  // Another page is showing while the Table sits on Game: the dock (chat for every page) stays.
+  table.setScreen('game');
+  els.get('table-panel').hidden = true;
+  table.syncCoachHost();
+  assert.equal(els.get('steve-dock').hidden, false, 'leaving the Table brings the dock back');
+  els.get('table-panel').hidden = false;
+  table.syncCoachHost();
+  assert.equal(els.get('steve-dock').hidden, true, 'and the Game Table puts it away again');
+});
+
 test('Mind & Scoring renders Commander endings with evidence and the associated decision', () => {
   const table = new MagicTable({ getElementById: () => null, createElement: () => new Element() });
   table.ledger = new Element();
@@ -151,7 +222,9 @@ test('stack hover shows the specific ability beside its owner and target', () =>
   }, {
     name: 'Putrefy', rules: ['Destroy target artifact or creature.'],
   }] });
-  const entries = table.middle.children[0].children[1].children;
+  const drawer = table.middle.children[0];
+  assert.match(drawer.children[0].textContent, /Stack \(2\): Nullmage Shepherd/);
+  const entries = drawer.children[1].children[1].children;
   const [trigger, spell] = entries.map(item => item.children[0]);
   assert.equal(trigger.title, `Nullmage Shepherd\nAbility: ${ability}\nOwner: Mage\nTargets: Prowess of the Fair`);
   assert.equal(spell.title, 'Putrefy\nDestroy target artifact or creature.');
@@ -208,20 +281,81 @@ test('history opens dock feedback and a late save cannot contaminate the next ga
   assert.deepEqual(table.scores, {}, 'old game feedback stays out of the current game cache');
 });
 
-test('Commander Table shows public zone presence and only displays supplied counters', () => {
+test('Commander Table shows public zone presence on the battlefield and only displays supplied counters', () => {
   const table = new MagicTable({ getElementById: () => null, createElement: () => new Element() });
   table.table = { pending: { choices: [] } };
   table.picked = new Set();
   const root = new Element();
   table.drawSide(root, { name: 'Mage', life: 40, library_size: 92, commanders: ['Lathril'], commander_tax: 0 }, false, 'Lathril');
-  const zone = root.children.find(node => node.className === 'table-command-zone');
-  assert.deepEqual(zone.children[0].children.map(node => node.textContent),
-    ['Commander', 'Lathril', 'In command zone', 'Cast tax: 0']);
-  table.drawSide(root, { name: 'Mage', life: 38, library_size: 90 }, false, 'Lathril');
-  assert.equal(root.children.find(node => node.className === 'table-command-zone').children[0].children.at(-1).textContent,
-    'Zone not reported');
+  const field = root.children.find(node => node.className === 'table-row table-battlefield');
+  const resourcesBand = root.children.find(node => node.className.includes('table-resources-band'));
+  const cmdGroup = resourcesBand.children.find(node => node.className.includes('table-type-group--command'));
+  const cmdrCard = cmdGroup.children[1].children[0];
+  assert.ok(cmdrCard.className.includes('is-commander-zone'));
+  assert.ok(cmdrCard.children.some(n => n.textContent === '👑 Cmdr'));
+  assert.ok(!field.children.some(node => node.className.includes('table-type-group--command')), 'command zone stays anchored to resources, not battlefield');
+  assert.ok(!field.children.some(node => node.className.includes('table-type-group--creature')), 'command zone card stays out of Creatures');
+  table.drawSide(root, { name: 'Mage', life: 38, library_size: 90, battlefield: [{ name: 'Lathril', power: 2, toughness: 3 }] }, false, 'Lathril');
+  const castField = root.children.find(node => node.className === 'table-row table-battlefield');
+  const castResources = root.children.find(node => node.className.includes('table-resources-band'));
+  const castCmdGroup = castResources.children.find(node => node.className.includes('table-type-group--command'));
+  assert.ok(castCmdGroup.children[1].children[0].children[0].textContent.includes('Lathril · on battlefield'));
+  const castCreatures = castField.children.find(node => node.className.includes('table-type-group--creature'));
+  assert.ok(castCreatures.children[1].children[0].className.includes('is-commander-zone'), 'battlefield commander also gets commander badge');
+  table.drawSide(root, { name: 'Steve', life: 40, library_size: 92, commanders: ['Lathril'], hand: [{ id: 'h1', name: 'Sol Ring' }] }, true, 'Lathril');
+  const handBand = root.children.find(node => node.className.includes('table-hand-band'));
+  assert.ok(handBand.children.some(node => node.className.includes('table-type-group--command')), 'Steve command zone is anchored to Hand');
+  assert.ok(handBand.children.some(node => node.className === 'table-hand-group'));
   table.drawSide(root, { name: 'Mage', life: 20, library_size: 50 }, false);
-  assert.equal(root.children.some(node => node.className === 'table-command-zone'), false);
+  assert.equal(root.children.find(node => node.className === 'table-row table-battlefield').children.length, 0);
+});
+
+test('Table highlights combat attackers/blockers, card state flags, and exile/library drawers', () => {
+  const table = new MagicTable({ getElementById: () => null, createElement: () => new Element() });
+  table.table = { pending: { choices: [] } };
+  table.picked = new Set();
+  const combatMap = buildCombatMap({
+    combat: [{ attackers: [{ id: 'a1', name: 'Llanowar Tribe' }], blockers: [{ id: 'b1', name: 'Timberwatch Elf' }], defending: 'Steve' }],
+  });
+  const root = new Element();
+  table.drawSide(root, {
+    name: 'Mage',
+    life: 18,
+    library_size: 79,
+    exile: [{ name: 'Sol Ring' }],
+    battlefield: [{
+      id: 'a1', name: 'Llanowar Tribe', power: 5, toughness: 5, base_power: 3, base_toughness: 3,
+      summoning_sick: true, counters: { '+1/+1': 2 }, attachments: [{ name: 'Skullclamp' }],
+    }],
+  }, false, null, combatMap);
+  const head = root.children.find(n => n.className === 'table-side-head');
+  assert.ok(head.children.some(n => n.className === 'table-zone-drawer' && n.children[0].textContent === '✨ 1'));
+  assert.ok(head.children.some(n => n.className === 'table-zone-drawer' && n.children[0].textContent === '📚 79'));
+  const field = root.children.find(n => n.className === 'table-row table-battlefield');
+  const attackerCard = field.children[0].children[1].children[0];
+  assert.ok(attackerCard.className.includes('is-attacker'));
+  assert.ok(attackerCard.children.some(n => n.className === 'mtg-card-combat is-attacker' && n.textContent === '⚔ → Steve'));
+  const flags = attackerCard.children.find(n => n.className === 'mtg-card-flags');
+  assert.equal(flags.textContent, '💤 · +1/+1 ×2 · 🔗1 · +2/+2');
+
+  const myRoot = new Element();
+  table.drawSide(myRoot, {
+    name: 'Steve', life: 38, library_size: 76,
+    battlefield: [{ id: 'b1', name: 'Timberwatch Elf', power: 1, toughness: 2 }],
+  }, true, null, combatMap);
+  const myField = myRoot.children.find(n => n.className === 'table-row table-battlefield');
+  const blockerCard = myField.children[0].children[1].children[0];
+  assert.ok(blockerCard.className.includes('is-blocker'));
+  assert.ok(blockerCard.children.some(n => n.className === 'mtg-card-combat is-blocker' && n.textContent === '🛡 Llanowar Tribe'));
+});
+
+test('classifyPermanent assigns one primary display group from card types without duplicating', () => {
+  assert.equal(classifyPermanent({ name: 'Solemn Simulacrum', card_types: ['Artifact', 'Creature'], power: 2, toughness: 2 }), 'creature');
+  assert.equal(classifyPermanent({ name: 'Courser of Kruphix', type: 'Enchantment Creature — Centaur', power: 2, toughness: 4 }), 'creature');
+  assert.equal(classifyPermanent({ name: 'Dryad Arbor', is_land: true, type: 'Land Creature — Forest Dryad', power: 1, toughness: 1 }), 'land');
+  assert.equal(classifyPermanent({ name: 'Arcane Signet', type: 'Artifact' }), 'artifact');
+  assert.equal(classifyPermanent({ name: 'Prowess of the Fair', type: 'Kindred Enchantment — Elf' }), 'enchantment');
+  assert.equal(classifyPermanent({ name: 'Tyvar Kell', type: 'Legendary Planeswalker — Tyvar' }), 'planeswalker');
 });
 
 test('the Chat turn sidebar draws the whole story with live playback, follows the newest turn, and ignores stale replies', async (t) => {
@@ -300,96 +434,6 @@ test('the Chat turn sidebar draws the whole story with live playback, follows th
   assert.equal(get('turn-drawer-story').hidden, true);
   drawer.followLatest({ id: 'newest', number: 31 });
   assert.equal(drawer.shown, null, 'a closed sidebar never opens itself');
-});
-
-test('bedtime locks chat when Steve is due, plays each step, and wakes him with what he learned', async (t) => {
-  const elements = new Map();
-  const get = id => {
-    if (!elements.has(id)) elements.set(id, new Element());
-    return elements.get(id);
-  };
-  const locks = [];
-  const bedtime = new Bedtime({ getElementById: get, createElement: () => new Element() }, { onLockChange: locked => locks.push(locked) });
-  get('bedtime-lock').hidden = get('bedtime-overlay').hidden = true;
-  const base = { every: 5, steps: ['self', 'sleep', 'knowledge', 'identity'], lastRun: null };
-
-  bedtime.render({ ...base, ready: 4, due: false, running: false, step: null });
-  assert.equal(bedtime.locked, false);
-  assert.equal(get('bedtime-lock').hidden, true);
-
-  // The fifth reviewed conversation makes him sleepy: chat locks and the card offers to tuck him in.
-  bedtime.render({ ...base, ready: 5, due: true, running: false, step: null });
-  assert.equal(bedtime.locked, true);
-  assert.deepEqual(locks, [true]);
-  assert.equal(get('bedtime-lock').hidden, false);
-  assert.equal(get('bedtime-ready').textContent, '5 conversations since he last slept');
-
-  const posted = [];
-  t.mock.method(globalThis, 'fetch', (url, options) => {
-    posted.push([url, options?.method || 'GET']);
-    if (url === '/api/bedtime') return Promise.resolve(Response.json({ ok: true, bedtime: { ...base, ready: 5, due: false, running: true, step: 'self' } }));
-    return Promise.resolve(Response.json({ ok: true }));
-  });
-  // Tucking him in no longer starts a run from here: consolidation runs from Extract memories.
-  await get('bedtime-tuck').listeners.click();
-  assert.deepEqual(posted, [], 'the tuck-in button posts nothing');
-  assert.equal(get('bedtime-lock-status').textContent, 'Consolidation runs from Extract memories.');
-  bedtime.render({ ...base, ready: 5, due: false, running: true, step: 'self' });
-  assert.equal(get('bedtime-overlay').hidden, false, 'the night sky comes up');
-  assert.equal(get('bedtime-overlay').dataset.phase, 'asleep');
-  assert.equal(get('bedtime-lock').hidden, true);
-  assert.equal(bedtime.locked, true, 'still no chat while he sleeps');
-
-  // The night: sorting, tidying, domain knowledge, who he's becoming (dreams were cut, 2026-12-13).
-  bedtime.render({ ...base, ready: 5, due: false, running: true, step: 'knowledge' });
-  const states = get('bedtime-steps').children.map(row => row.dataset.state);
-  assert.deepEqual(states, ['done', 'done', 'now', 'waiting']);
-  assert.equal(get('bedtime-steps').children[2].children[1].textContent, 'Updating domain knowledge…');
-  assert.equal(get('bedtime-pill-text').textContent, '💤 Steve is asleep · Updating domain knowledge');
-
-  // He wakes: chat opens and the card shows what changed.
-  const run = { id: 7, status: 'complete', exchanges: 5, steps: {
-    self: { conversations: 1, proposals: 2 }, links: { added: 3, merges: 1 }, identity: { error: 'GPT timed out' } } };
-  bedtime.render({ ...base, ready: 0, due: false, running: false, step: null, lastRun: run });
-  assert.equal(bedtime.locked, false);
-  assert.deepEqual(locks, [true, false]);
-  assert.equal(get('bedtime-title').textContent, '☀️ Good morning, Steve!');
-  assert.equal(get('bedtime-overlay').dataset.celebrate, 'true');
-  assert.deepEqual(get('bedtime-steps').children.map(row => row.dataset.state), ['done', 'done', 'done', 'failed']);
-  assert.equal(get('bedtime-missed').textContent, 'Didn’t finish: Who he’s becoming');
-  assert.deepEqual(posted, [], 'nothing waits on a dream show');
-  bedtime.close();
-  assert.equal(get('bedtime-overlay').hidden, true);
-  assert.equal(get('bedtime-overlay').dataset.celebrate, undefined);
-
-  assert.deepEqual(wakeSummary(run).chips.map(chip => chip.text), ['Slept on 5 conversations', '3 new links', '1 merge to review',
-    '2 self-memories to review']);
-  assert.equal(stepOutcome('links', { skipped: 'Every memory has already been through a link pass.' }).text, 'Nothing new');
-  assert.equal(stepOutcome('identity', { unchanged: true }).text, 'Still himself');
-  assert.equal(wakeSummary({ status: 'failed', steps: {} }).failed, true);
-
-  // His sleep's receipts: a chip with the night's summary, then each change with what it was, and what was turned down.
-  const slept = wakeSummary({ status: 'complete', steps: { sleep: {
-    summary: 'merged 2 → 1 · rested 1',
-    changes: [
-      { op: 'merge', ids: [59, 60], fact: 'The user played Guitar Hero on Expert with a Navy friend.', was: ['Played on Expert.', 'Did antics.'], reason: 'One memory.' },
-      { op: 'retire', ids: [9], was: ['The user said hello once.'], reason: 'Trivial noise.' },
-    ],
-    refused: [{ op: 'merge', ids: [60, 62], why: '#60 and #62 were felt differently' }],
-  } } });
-  assert.deepEqual(slept.chips.map(chip => chip.text), ['merged 2 → 1 · rested 1']);
-  assert.deepEqual(slept.changes.map(change => [change.glyph, change.title]), [['🫧', 'Merged #59 + #60'], ['💤', '#9 is resting']]);
-  assert.deepEqual(slept.changes[0].was, ['Played on Expert.', 'Did antics.']);
-  assert.equal(slept.changes[1].detail, '“The user said hello once.”');
-  assert.equal(slept.refused.length, 1);
-  assert.equal(stepOutcome('sleep', { summary: 'reworded 3' }).text, 'reworded 3');
-  const corrected = wakeSummary({ steps: { sleep: { changes: [{
-    op: 'correct', ids: [59], was: ['Played with a Navy friend.'], fact: 'Played with his cousin.',
-    reason: 'He corrected who he played with.', evidence: { quote: 'It was my cousin.' },
-  }] } } }).changes[0];
-  assert.equal(corrected.title, 'Corrected #59');
-  assert.equal(corrected.detail, '“Played with his cousin.”');
-  assert.equal(corrected.source, 'It was my cousin.');
 });
 
 test('the memory constellation pulls linked memories together and grows from its neighbors', () => {
@@ -674,8 +718,8 @@ test('cockpit streams previews and thinking, keeps controls consistent, and hand
     send(payload) { stageCommands.push(JSON.parse(payload)); }
   }
   const ctx = vm.createContext({
-    readSseEvents, SteveSidebar, BehaviorControls, TurnDrawer, Bedtime, MemoryGraph, memoryLabel,
-    MemoryConversations, appendMemoryEvidence, ConsolidationPanel, SnapshotsPanel, IdentityPanel, ToolsPanel, RickrollPlayer, toolCard, MagicTable, KnowledgeControls, SteveDock, MagicStats, Workshop: class {}, URLSearchParams, console, setTimeout, clearTimeout, setInterval, clearInterval, WebSocket: Socket,
+    readSseEvents, SteveSidebar, BehaviorControls, TurnDrawer, MemoryGraph, memoryLabel,
+    MemoryConversations, appendMemoryEvidence, ConsolidationPanel, SnapshotsPanel, IdentityPanel, ToolsPanel, toolCard, MagicTable, KnowledgeControls, SteveDock, MagicStats, TrackRecords, Workshop: class {}, URLSearchParams, console, setTimeout, clearTimeout, setInterval, clearInterval, WebSocket: Socket,
     // Glitter is drawn on a canvas the test page doesn't have; the cockpit only needs its calls to exist.
     initSparkle() {}, setSparkleLevel() {}, sparkleLevel: () => 'off', burstFrom() {}, fireworks() {}, sendToSky() {},
     sparklePage: page => pageSweeps.push(page.dataset.view),
@@ -1213,63 +1257,26 @@ test('the Mood Prism and Emotional Universe draw Steve\'s mood without changing 
   }
 });
 
-test('tool cards show the search picture with its credit, the sources, and a replayable rickroll', () => {
+test('tool cards show Magic rules lookups and match suggestions', () => {
   const doc = { createElement: () => new Element() };
   const walk = (node, out = []) => { out.push(node); for (const child of node.children || []) walk(child, out); return out; };
-  const search = toolCard(doc, {
-    decision: 'ACCEPT', nomination: 'NOMINATE what=web verb=web_search args=query:capybara facts;image:capybara',
-    fetched: { source: 'web', query: 'capybara facts', summary: '- They love hot springs.', imageWanted: 'capybara',
-      links: [{ url: 'https://www.example.org/capy', title: 'Capy facts' }, { url: 'javascript:alert(1)', title: 'nope' }],
-      image: { thumb: 'https://upload.wikimedia.org/capy.jpg', title: 'Capybara', author: 'Jo', license: 'CC BY 2.0', page: 'https://commons.wikimedia.org/wiki/File:Capy.jpg' } },
+  const rules = toolCard(doc, {
+    decision: 'ACCEPT', nomination: 'NOMINATE what=rules verb=rules_lookup args=query:ward',
+    fetched: { source: 'rules', query: 'ward', entries: [{ id: '702.21', text: 'Ward is a triggered ability.' }] },
   });
-  const nodes = walk(search);
-  assert.equal(search.dataset.kind, 'search');
-  assert.ok(nodes.some(n => n.textContent === 'Looked up “capybara facts”'));
-  const img = nodes.find(n => n.src);
-  assert.equal(img.src, 'https://upload.wikimedia.org/capy.jpg');
-  assert.equal(img.referrerpolicy, 'no-referrer');
-  assert.ok(nodes.some(n => n.textContent === 'Capybara · Jo · CC BY 2.0 · Wikimedia Commons'), 'the licence credit shows');
-  const sources = nodes.filter(n => n.className === 'tool-card-source');
-  assert.deepEqual(sources.map(n => n.textContent), ['example.org'], 'only web links become source chips');
-  assert.equal(sources[0].rel, 'noopener noreferrer');
+  const nodes = walk(rules);
+  assert.equal(rules.dataset.kind, 'rules');
+  assert.ok(nodes.some(n => n.textContent === 'Checked the rules on “ward”'));
 
-  const foreign = walk(toolCard(doc, { decision: 'ACCEPT', nomination: 'NOMINATE what=web verb=web_search args=query:x',
-    fetched: { source: 'web', query: 'x', summary: '', links: [], image: { thumb: 'https://evil.example/x.jpg', title: 't', author: 'a', license: 'l' } } }));
-  assert.equal(foreign.some(n => n.src), false, 'a picture from anywhere but Wikimedia is never shown');
-
-  const replays = [];
-  const roll = toolCard(doc, { decision: 'ACCEPT', nomination: 'NOMINATE what=prank verb=rickroll args=', receipt: { result: { video_id: 'dQw4w9WgXcQ' } } },
-    { onReplay: from => replays.push(from) });
-  const replay = walk(roll).find(n => n.textContent === 'Replay 🎵');
-  replay.listeners.click();
-  assert.equal(replays.length, 1);
-
-  const refused = walk(toolCard(doc, { decision: 'DENY', nomination: 'NOMINATE what=prank verb=rickroll args=',
-    feedback: { reason: 'already used 20 min ago', hint: 'too soon' } }));
-  assert.ok(refused.some(n => n.textContent === 'Tried to rickroll you'));
-  assert.ok(refused.some(n => n.textContent === 'already used 20 min ago — too soon'));
-});
-
-test('the rickroll pops up once for a fresh prank, never for old ones or twice', () => {
-  const body = new Element();
-  const doc = { body, createElement: () => new Element() };
-  const store = new Map();
-  const storage = { getItem: key => store.get(key) ?? null, setItem: (key, value) => store.set(key, value) };
-  let now = 5000;
-  const player = new RickrollPlayer(doc, { storage, now: () => now });
-  const roll = (id, ts) => ({ id, decision: 'ACCEPT', nomination: 'NOMINATE what=prank verb=rickroll args=', receipt: { ts } });
-
-  assert.equal(player.check([roll(1, 1000)]), false, 'an old rickroll from before this page loaded stays quiet');
-  assert.equal(player.check([roll(2, 4990)]), true);
-  const pop = body.children.at(-1);
-  assert.equal(pop.className, 'rickroll-pop');
-  assert.equal(pop.children[1].src, 'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ?autoplay=1&rel=0&playsinline=1');
-  assert.equal(pop.children[2].href, 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', 'a plain link backs up a blocked embed');
-  assert.equal(player.check([roll(2, 4990)]), false, 'the same prank never plays twice');
-  assert.deepEqual(JSON.parse(store.get('steve.rickrolled')), ['1', '2']);
-  const reloaded = new RickrollPlayer(doc, { storage, now: () => now });
-  assert.equal(reloaded.check([roll(2, 4990)]), false, 'a reload remembers what already played');
-  assert.equal(player.check([{ ...roll(3, 4999), decision: 'DENY' }]), false, 'a refused rickroll plays nothing');
+  const setups = [];
+  const match = toolCard(doc, {
+    decision: 'ACCEPT', nomination: 'NOMINATE what=table verb=suggest_match args=deck:elven-empire',
+    fetched: { source: 'match', deck: { id: 'elven-empire', name: 'Elven Empire' }, opponent: { id: 'elven-empire', name: 'Elven Empire' }, run: 'coaching' },
+  }, { onSetup: pick => setups.push(pick) });
+  const setupBtn = walk(match).find(n => n.textContent === '✨ Set it up at the Table');
+  assert.ok(setupBtn, 'suggest_match renders a setup button');
+  setupBtn.listeners.click({ currentTarget: setupBtn });
+  assert.equal(setups.length, 1);
 });
 
 test('the NerdStats mood ribbon draws one glowing line per dimension, newest point dotted', () => {

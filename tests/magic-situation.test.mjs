@@ -37,6 +37,64 @@ test('seat revisions ignore duplicate and late snapshots and preserve uncertain 
   assert.equal(returned.revision, 3, 'a content hash can recur when the visible state returns');
 });
 
+test('ordered transitions drain intermediate states with XMage event causality and no gap', () => {
+  const committed = [];
+  const state = createSituation(revision => committed.push(revision));
+  state.observe(snapshot(1, board()));
+  const latest = state.observe({
+    ...snapshot(3, board(false, 37)),
+    transitions: [
+      { ...snapshot(2, board(true, 40)), events: [{ seq: 1, type: 'SPELL_CAST', card: 'Murder' }] },
+      { ...snapshot(3, board(false, 37)), events: [{ seq: 2, type: 'ZONE_CHANGE', card: 'Lathril' }, { seq: 3, type: 'DAMAGED_PLAYER', amount: 3 }] },
+    ],
+  });
+  assert.equal(committed.length, 3);
+  assert.equal(committed[1].source, 'xmage_transition');
+  assert.equal(committed[1].causality, 'xmage_events:SPELL_CAST');
+  assert.equal(committed[1].gap, false);
+  assert.equal(latest.revision, 3);
+  assert.equal(latest.causality, 'xmage_events:ZONE_CHANGE,DAMAGED_PLAYER');
+  assert.equal(latest.events.length, 2);
+  assert.equal(latest.gap, false);
+
+  const overflow = state.observe({
+    ...snapshot(300, board(true, 30)),
+    transitions_truncated: true,
+    earliest_transition_snapshot_id: 45,
+    transitions: [
+      { ...snapshot(300, [{ is_you: true, name: 'Steve', life: 30, battlefield: [] }, { name: 'Mage', life: 40, commander_damage_from: { Lathril: 5 }, commander_damage_received: 5 }]), events: [{ seq: 9, type: 'DAMAGED_PLAYER', amount: 5 }] },
+    ],
+  });
+  assert.equal(overflow.gap, true, 'truncated transition buffer marks gap');
+  assert.deepEqual(overflow.board[1].commander_damage_from, { Lathril: 5 });
+});
+
+test('snapshot ids are content hashes: game_seq orders states, and the live board is never held back by its id', () => {
+  // Game 2026-12-15_22-00-15: after a state with a large hash, the bridge sent old states whose hashes were larger
+  // still, and the live board (a smaller hash) was refused, so the board froze through turns 2 and 3.
+  const committed = [];
+  const state = createSituation(revision => committed.push(revision));
+  const at = (id, seq, life) => ({ ...snapshot(id, board(false, life)), game_seq: seq });
+  state.observe(at(1078435841672, 63, 40));
+  const live = state.observe({
+    ...at(532721369385, 141, 31),
+    transitions: [at(1090000000000, 20, 40), at(1095000000000, 30, 40)],   // stale history with larger hashes
+  });
+  assert.equal(live.game_seq, 141, 'the live board is taken');
+  assert.equal(live.gap, true, 'nothing covered seq 63 → 141, so it says so');
+  assert.equal(committed.length, 2, 'stale history is not replayed');
+
+  // Out-of-order transitions with arbitrary hashes are applied by game_seq, then the live repeat is skipped.
+  const next = state.observe({
+    ...at(7, 150, 25),
+    transitions: [at(7, 150, 25), at(5, 143, 29), at(1200000000000, 146, 27)],
+  });
+  assert.deepEqual(committed.slice(2).map(o => o.game_seq), [143, 146, 150]);
+  assert.ok(committed.slice(2).every(o => o.gap === false), 'covered transitions are no gap');
+  assert.equal(next.game_seq, 150);
+  assert.equal(committed.length, 5, 'the live board equal to the last transition is not a new revision');
+});
+
 const ops = [
   { op: 'establish', type: 'strategy', for: 'goal1', text: 'Win with Lathril' },
   { op: 'establish', type: 'objective', for: 'strategy1', text: 'Make ten Elves',

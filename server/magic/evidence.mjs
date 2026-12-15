@@ -11,10 +11,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { getDb } from '../memory.mjs';
 import { gamesDir } from './record.mjs';
-import { describeMove, GAME_ID } from './file-game.mjs';
+import { describeMove, GAME_ID, gameConversation } from './file-game.mjs';
 import { readScores, scoresFile } from './scores.mjs';
+import { recordedSituation } from '../knowledge-context.mjs';
 
-const GAME_SESSION = /^magic:(.+)$/u;
+// A Commander (Workshop) game is archived as "workshop_game:<id>" (M-17: its memories trace to decisions too).
+const GAME_SESSION = /^(?:magic|workshop_game):(.+)$/u;
 const REVIEW_SESSION = /^magic-review:([^:]+):(\d+)$/u;
 const squash = (text) => String(text || '').replace(/\s+/gu, ' ').trim().toLowerCase();
 const parse = (text, fallback) => { try { return JSON.parse(text); } catch { return fallback; } };
@@ -31,6 +33,34 @@ export function refsInTurn(turn, quote = null) {
     if (found.length) return found;
   }
   return [...new Set((turn.decisions || []).map(Number).filter(Number.isInteger))];
+}
+
+/** Which deck a game's seat played, as knowledge counts decks: the Workshop deck's id, or the stock list's name. */
+export function gameDeck(meta = {}) {
+  const id = meta?.workshop?.deck_id || (meta?.workshop?.id ? `workshop:${meta.workshop.id}` : null);
+  if (id) return id;
+  const name = String(meta?.deck || '').trim().toLowerCase().replace(/[^a-z0-9]+/gu, '-').replace(/^-|-$/gu, '');
+  return name ? `stock:${name}` : null;
+}
+
+/** A game's meta.json, or null. */
+export function readGameMeta(game, dir = gamesDir()) {
+  if (!GAME_ID.test(String(game))) return null;
+  try { return JSON.parse(fs.readFileSync(path.join(dir, game, 'meta.json'), 'utf8')); } catch { return null; }
+}
+
+/**
+ * A Workshop game's archived turns keep only their role and text (deck-memory.mjs), so their kind and decisions are
+ * recovered by matching the text against the game's conversation rebuilt from its folder. Null when nothing matches.
+ */
+export function recoverGameTurn(game, content, { dir = gamesDir(), cache = new Map() } = {}) {
+  if (!GAME_ID.test(String(game))) return null;
+  if (!cache.has(game)) {
+    let turns = [];
+    try { turns = gameConversation(path.join(dir, game)).turns; } catch { /* unfinished or missing game */ }
+    cache.set(game, new Map(turns.map((t) => [squash(t.content), t])));
+  }
+  return cache.get(game).get(squash(content)) ?? null;
 }
 
 /** The decision records a memory indexes: [{ game, n }], from its evidence quotes and its source turns. */
@@ -50,14 +80,19 @@ export function decisionRefsForMemory(memoryId, { db = getDb() } = {}) {
     return archives.get(sessionId);
   };
   const out = new Map();
+  const recovered_ = new Map();
   for (const { id, quote } of cited) {
     const session = sessionOf.get(id)?.session_id || '';
     const review = REVIEW_SESSION.exec(session);
     if (review) { const ref = { game: review[1], n: Number(review[2]) }; out.set(key(ref), ref); continue; }
     const game = GAME_SESSION.exec(session)?.[1];
     if (!game || !GAME_ID.test(game)) continue;
-    const turn = archived(session).find((t) => t.id === id);
+    let turn = archived(session).find((t) => t.id === id);
     if (!turn) continue;
+    if (!turn.decisions) {
+      const recovered = recoverGameTurn(game, turn.content, { cache: recovered_ });
+      if (recovered) turn = { ...turn, decisions: recovered.decisions };
+    }
     for (const n of refsInTurn(turn, quote)) out.set(key({ game, n }), { game, n });
   }
   return [...out.values()].sort((a, b) => a.game.localeCompare(b.game) || a.n - b.n);
@@ -94,6 +129,7 @@ export function readDecision(game, n, { dir = gamesDir(), scores = readScores(sc
     choices: (row.choices || []).map((c) => c.name).filter(Boolean),
     board: boardOf(row.prompt), deck: meta.deck || '', opponent_deck: meta.opponent_deck || '',
     winner: result?.winner ?? null, workshop: meta.workshop?.id ?? null, planning_evidence: row.planning_evidence ?? [],
+    deck_id: gameDeck(meta), run_mode: meta.run_mode ?? null, situation: recordedSituation(row),
     ratings: scores.filter((s) => s.game === game && s.n === row.n),
   };
 }

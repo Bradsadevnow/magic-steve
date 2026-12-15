@@ -27,6 +27,11 @@
       "description": "How to apply recalled domain knowledge principles when present",
       "text": "Your domain knowledge:\n- Prompts may include a \"DOMAIN KNOWLEDGE\" section with principles you have learned, when they apply, and known exceptions.\n- Prioritize verified domain principles over one-off past anecdotes, while respecting listed exceptions and the live board."
     },
+    "investigation_contract": {
+      "layer": "domain",
+      "description": "On-demand investigation protocol for Oracle text, rules, deck memory, domain knowledge, and visible history",
+      "text": "On-demand investigation (optional): if you need card Oracle text, rules, deck memories, domain knowledge, or visible game history before choosing, you may reply ONCE with:\n{\"queries\":[{\"source\":\"oracle|rules|deck_memory|knowledge|history\",\"query\":\"...\"}]}\nOtherwise answer directly with your action JSON."
+    },
     "mulligan": {
       "layer": "situation",
       "description": "Opening hand evaluation and mulligan yes/no contract",

@@ -400,7 +400,8 @@ test('a Brew extraction keeps Steve’s deck beliefs and Brad’s coaching, tags
   assert.deepEqual(JSON.parse(fact.card_names_json), ['Elvish Archdruid', 'Lathril, Blade of the Elves']);
   assert.equal(fact.deck_id, 'workshop:123');
   assert.match(lessonLine(fact), /^- While brewing this deck you worked out: Steve believes .* \(untested in play\)$/u);
-  assert.doesNotMatch(lessonLine({ ...fact, lesson: { source: 'brew', status: 'unchecked', followed: 1, won_when_followed: 1, lost_when_followed: 0 } }), /untested/u);
+  // A model's "followed" verdict no longer tests a brew belief (retired 2026-12-15, Brad: "that's theater").
+  assert.match(lessonLine({ ...fact, lesson: { source: 'brew', status: 'unchecked', followed: 1, won_when_followed: 1, lost_when_followed: 0 } }), /\(untested in play\)$/u);
 });
 
 test('a Brew quote copied without its markdown is found again and stored as the turn really reads', async (t) => {
@@ -649,6 +650,12 @@ test('Brew catalog grounding rejects contradicting card mechanics, flags multi-c
   assert.equal(saveMagicRecallConfig({ context: { decisionMemories: 2 } }).context.decisionMemories, 2);
   assert.equal(getMagicRecallConfig().context.planningMemories, 6, 'a partial change keeps the other caps');
   assert.throws(() => saveMagicRecallConfig({ context: { decisionRecentChars: 99999 } }), /Invalid decisionRecentChars/u);
+  // Situated knowledge recall's weights (M-17) save beside memory's, all 1 until tuned.
+  assert.deepEqual(getMagicRecallConfig().knowledgeWeights, { semantic: 1, decision: 1, objective: 1, conditions: 1, archetype: 1, standing: 1, evidence: 1 });
+  const tuned = saveMagicRecallConfig({ knowledgeWeights: { conditions: 1.75 } });
+  assert.equal(tuned.knowledgeWeights.conditions, 1.75);
+  assert.equal(tuned.weights.card, 0.5, 'memory weights untouched');
+  assert.throws(() => saveMagicRecallConfig({ knowledgeWeights: { standing: 9 } }), /Invalid knowledge weight for standing/u);
 });
 
 test('situated recall filters ineligible categories, ranks with 7 factors, and preserves semantic control', async (t) => {

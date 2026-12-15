@@ -34,9 +34,21 @@ const PROMPTS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'prompts
  *  12      2026-12-15 (both tables; Commander skips 11 so no number is shared): each recalled memory starts with its id
  *      ([m96]) and a reply may list the ones he relied on ("lessons"), for the memory inspector.
  *  13      2026-12-15 (Commander only): a task may wait on others ("after"), shown in the ledger as "| after task1",
- *      and the shadow scheduler records which tasks were ready at each decision (recorded only; not in his prompt). */
+ *      and the shadow scheduler records which tasks were ready at each decision (recorded only; not in his prompt).
+ *  14      2026-12-15 (Commander only, M-17): domain knowledge is recalled situated, like memory: gated by decision type
+ *      and scored on decision fit, objectives, conditions checked against the board, the archetype his strategy
+ *      describes, standing and evidence. A recalled deck memory that is an example of a recalled principle is shown
+ *      under it ("Your example with this deck: [m96] …") instead of in RECALLED LESSONS.
+ *  15      2026-12-15 (Commander only): the first live game on 14 (2026-12-15_21-10-48_knowledge) showed two phrase
+ *      mistakes: the objective "Control ten creatures" made an elf swarm read as a control deck, and "helps reach those
+ *      spells" read as the opponent being at low life, and "the opponent cannot profitably block" read as Steve facing an
+ *      attack. The archetype now comes from the strategy first, and the three patterns are narrower.
+ *  16      2026-12-15 (Commander only): track records (M-14). Recall's track-record factor reads Brad's ratings and the
+ *      record check (it scored every memory 0.5 before); a model's "did he follow it?" verdicts don't count and no game
+ *      is judged after it ends (Brad: "that's theater"). A deck belief from a game reads "From your games with this
+ *      deck", not "While brewing … (untested)", and no lesson line shows "[followed in N games]". */
 export const TABLE_ENV_VERSION = 12;
-export const COMMANDER_TABLE_ENV_VERSION = 13;
+export const COMMANDER_TABLE_ENV_VERSION = 16;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -81,7 +93,7 @@ export function systemPrompt(mode, { commander = false } = {}) {
 }
 
 /** Route a decision to composable instruction modules (structured fields first, message regex only as fallback). */
-export function selectDecisionModules(p, { mode = 'knowledge', commander = false, planningOn = false, hasMemories = false, hasKnowledge = false } = {}) {
+export function selectDecisionModules(p, { mode = 'knowledge', commander = false, planningOn = false, hasMemories = false, hasKnowledge = false, investigationOn = false } = {}) {
   const selected = [];
   const reasons = {};
   const add = (id, reason) => {
@@ -101,6 +113,10 @@ export function selectDecisionModules(p, { mode = 'knowledge', commander = false
   const rt = String(p?.response_type || '').toLowerCase();
   const choices = p?.choices || [];
   const msg = String(p?.message || '').toLowerCase();
+  const trivialChoice = rt === 'boolean' && !isPriority(p);
+  if (investigationOn && !trivialChoice && at !== 'GAME_PLAY_MANA') {
+    add('investigation_contract', 'active/hybrid investigation enabled');
+  }
   const situation = [];
   const addSit = (id, reason) => {
     situation.push(id);
@@ -153,7 +169,7 @@ function renderDecisionModule(id, mod, { commander }) {
 }
 
 /** Assemble modular or monolithic decision system prompt with per-module estimated token counts. */
-export function assembleDecisionSystemPrompt(p, { mode = 'knowledge', commander = false, planningOn = false, hasMemories = false, hasKnowledge = false, promptMode = 'modular', library: candidate = null } = {}) {
+export function assembleDecisionSystemPrompt(p, { mode = 'knowledge', commander = false, planningOn = false, hasMemories = false, hasKnowledge = false, investigationOn = false, promptMode = 'modular', library: candidate = null } = {}) {
   // candidate: another module library (a rewrite under test in the replay tool); games use the file in prompts/.
   const library = candidate || loadDecisionModules();
   if (promptMode === 'monolithic') {
@@ -173,7 +189,7 @@ export function assembleDecisionSystemPrompt(p, { mode = 'knowledge', commander 
     };
   }
 
-  const sel = selectDecisionModules(p, { mode, commander, planningOn, hasMemories, hasKnowledge });
+  const sel = selectDecisionModules(p, { mode, commander, planningOn, hasMemories, hasKnowledge, investigationOn });
   if (sel.fallbackToMonolithic) {
     const monolithic = systemPrompt(mode, { commander });
     return {
@@ -243,20 +259,26 @@ function cleanRules(rules) {
     .filter((r) => r && r !== ':');
 }
 
-function cardLine(c, { showRules = true } = {}) {
+function cardStatusFlags(c, { showTapState = false } = {}) {
+  const flags = [];
+  if (showTapState) flags.push(c.tapped ? 'TAPPED' : 'UNTAPPED');
+  else if (c.tapped) flags.push('TAPPED');
+  if (c.summoning_sick) flags.push('SUMMONING SICK');
+  if (c.playable) flags.push('playable');
+  if (c.counters && Object.keys(c.counters).length) flags.push(`counters ${JSON.stringify(c.counters)}`);
+  return flags;
+}
+
+function cardLine(c, { showRules = true, showTapState = false } = {}) {
+  const flags = cardStatusFlags(c, { showTapState });
+  const prefix = flags.length ? `[${flags.join(', ')}] ` : '';
   const bits = [`${c.id} ${c.name}`];
   if (c.mana_cost) bits.push(c.mana_cost);
   if (c.power != null && c.toughness != null) bits.push(`${c.power}/${c.toughness}`);
   if (c.is_land) bits.push('land');
-  const flags = [];
-  if (c.tapped) flags.push('tapped');
-  if (c.summoning_sick) flags.push('summoning sick');
-  if (c.playable) flags.push('playable');
-  if (c.counters && Object.keys(c.counters).length) flags.push(`counters ${JSON.stringify(c.counters)}`);
-  if (flags.length) bits.push(`[${flags.join(', ')}]`);
   const isBasicLand = /^(Plains|Island|Swamp|Mountain|Forest|Wastes)$/u.test(String(c.name || ''));
   const rules = showRules && !isBasicLand ? cleanRules(c.rules) : [];
-  return `  ${bits.join(' ')}${rules.length ? ` — ${rules.join(' / ')}` : ''}`;
+  return `  ${prefix}${bits.join(' ')}${rules.length ? ` — ${rules.join(' / ')}` : ''}`;
 }
 
 /** The card catalog's facts for a name (type, rules text), or null without a catalog. Fills what XMage leaves out. */
@@ -270,6 +292,9 @@ function catalogCard(name) {
 export const isLandCard = (c) => Boolean(c?.is_land) || /^(Plains|Island|Swamp|Mountain|Forest|Wastes)$/u.test(String(c?.name || ''))
   || /\bLand\b/u.test(String(catalogCard(c?.name)?.type || '').split(' // ')[0]);
 
+const isCreatureCard = (c) => c?.power != null && c?.toughness != null && !isLandCard(c);
+const isManaPermanent = (c) => !isLandCard(c) && (cleanRules(c?.rules).some((r) => /\bAdd\b|\bmana\b/iu.test(r)));
+
 function manaBlock(you) {
   if (!you) return '';
   const lands = (you.battlefield || []).filter(isLandCard);
@@ -278,22 +303,38 @@ function manaBlock(you) {
   const fmt = (c) => `${c.id} ${c.name}`;
   const lines = [`Untapped lands (${untapped.length}): ${untapped.length ? untapped.map(fmt).join(', ') : 'none'}`];
   if (tapped.length) lines.push(`Tapped lands (${tapped.length}): ${tapped.map(fmt).join(', ')}`);
+  const manaPerms = (you.battlefield || []).filter(isManaPermanent)
+    .sort((a, b) => Number(Boolean(a.tapped)) - Number(Boolean(b.tapped)));
+  if (manaPerms.length) {
+    lines.push(`Nonland mana sources (${manaPerms.length}):`);
+    for (const c of manaPerms) lines.push(cardLine(c, { showRules: false, showTapState: true }));
+  }
   return lines.join('\n');
 }
 
 function playerBlock(p, { includeHand = true } = {}) {
   const who = p.is_you ? `${p.name} (you)` : p.name;
   const lines = [`${who}: life ${p.life}, library ${p.library_size}, hand ${p.hand_size ?? (p.hand || []).length}${p.is_active ? ', active player' : ''}`];
+  if (p.command_zone?.length) {
+    lines.push(` Command zone: ${p.command_zone.map((c) => c.name || c.id).join(', ')}`);
+  }
   if (includeHand && p.is_you && p.hand?.length) {
     lines.push(' Hand:');
     for (const c of p.hand) lines.push(cardLine(c));
   }
   if (p.battlefield?.length) {
-    const nonlands = p.battlefield.filter((c) => !isLandCard(c));
+    const creatures = p.battlefield.filter(isCreatureCard)
+      .sort((a, b) => Number(Boolean(a.tapped)) - Number(Boolean(b.tapped)));
+    const otherNonlands = p.battlefield.filter((c) => !isLandCard(c) && !isCreatureCard(c))
+      .sort((a, b) => Number(Boolean(a.tapped)) - Number(Boolean(b.tapped)));
     const lands = p.battlefield.filter(isLandCard);
-    if (nonlands.length) {
-      lines.push(' Battlefield:');
-      for (const c of nonlands) lines.push(cardLine(c));
+    if (creatures.length) {
+      lines.push(` Creatures (${creatures.length}):`);
+      for (const c of creatures) lines.push(cardLine(c, { showTapState: true }));
+    }
+    if (otherNonlands.length) {
+      lines.push(` Other permanents (${otherNonlands.length}):`);
+      for (const c of otherNonlands) lines.push(cardLine(c, { showTapState: true }));
     }
     if (lands.length) {
       const untapped = lands.filter((c) => !c.tapped).map((c) => `${c.id} ${c.name}`);
@@ -377,10 +418,16 @@ function yesNoMeaning(p) {
   return `"yes" = ${q.replace(/\?\s*$/, '')}. "no" = don't.`;
 }
 
+/** Order players spatially: opponents at top, Steve (is_you) at bottom. */
+function orderedBoard(board) {
+  if (!Array.isArray(board)) return [];
+  return [...board].sort((a, b) => Number(Boolean(a?.is_you)) - Number(Boolean(b?.is_you)));
+}
+
 /** The board on its own, as the decision shows it: for the planning call. */
 export function renderBoard(board) {
   if (!board) return '';
-  return ['Board:', ...board.map(playerBlock)].join('\n');
+  return ['Board:', ...orderedBoard(board).map(playerBlock)].join('\n');
 }
 
 /** The user message for one decision: what's being asked, the board, the legal choices. */
@@ -412,7 +459,7 @@ export function renderDecision(p, { recent = '' } = {}) {
     const you = p.board.find((pl) => pl.is_you);
     if (!isMulligan && !isMana) {
       out.push('', '=== BOARD ===');
-      for (const player of p.board) out.push(playerBlock(player, { includeHand: false }));
+      for (const player of orderedBoard(p.board)) out.push(playerBlock(player, { includeHand: false }));
     }
     if (you && !isMulligan && (fullContext || isMana)) {
       out.push('', '=== MANA AVAILABLE ===', manaBlock(you));

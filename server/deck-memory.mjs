@@ -397,6 +397,7 @@ export function fileWorkshopGameExchange({
   branch = 'main',
   deckVersion = null,
   turns = [],
+  title = null,
   db = getDb(),
 } = {}) {
   if (!gameId || !deckId) return null;
@@ -418,7 +419,7 @@ export function fileWorkshopGameExchange({
     activityId: 'magic_play',
     activityRunId: String(gameId),
     activityContextId: cleanVersion != null ? `v${cleanVersion}` : null,
-    title: `Match · ${deckName}`,
+    title: title || `Match · ${deckName}`,
     deckId: cleanDeck,
     branch: cleanBranch,
     deckVersion: cleanVersion,

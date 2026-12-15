@@ -9,12 +9,16 @@
  *   coaching     what Brad taught him                         "Brad taught you: ..."
  *   brew         what Steve worked out about one deck in the   "While brewing this deck you worked out: ...
  *                Workshop, before playing it (2026-12-14)        (untested in play)" until a game follows it
- *   later play   whether applying it produced what it said    "[followed 3 times: 2 won, 1 lost]"
+ *   play         what he came to believe from playing the deck  "From your games with this deck: ..." (2026-12-15: a
+ *                (a deck memory extracted from a game)          game's beliefs share brew's categories, but aren't brew)
+ *   later play   (retired 2026-12-15, Brad: "that's theater") a model's reading of whether a move followed a lesson,
+ *                credited with the whole game's result. Old 'applied' rows stay in the ledger; nothing reads them.
  *
  * His memory rows are never rewritten. The source is read from the memory's category; checks and the track record
  * live in an append-only ledger beside the games (data/magic/lessons.jsonl), one JSON row per event:
  *   { type: 'grounding', memory_id, game, verdict: 'grounded'|'contradicted'|'not_addressed', reasoning, at }
- *   { type: 'applied', memory_id, game, n, followed: 'yes'|'no'|'not_relevant', reasoning, result: 'won'|'lost'|null, at }
+ *   { type: 'applied', memory_id, game, n, followed: 'yes'|'no'|'not_relevant', reasoning, result: 'won'|'lost'|null, at,
+ *     deck_id?, revision?, run_mode? }   Commander practice games add their deck, pinned memory revision and run mode
  *   { type: 'origin', memory_id, game, n, source, cites, at }   a lesson written by the talk-it-through review
  */
 import fs from 'node:fs';
@@ -36,7 +40,7 @@ const BREW_CATEGORIES = new Set(['synergy', 'mulligan', 'game_plan', 'tactics', 
 export function sourceOf(memory) {
   if (memory?.category === 'instruction') return 'coaching';
   if (memory?.category === 'game_record') return 'record';
-  if (BREW_CATEGORIES.has(memory?.category)) return 'brew';
+  if (BREW_CATEGORIES.has(memory?.category)) return memory?.from_play ? 'play' : 'brew';
   return 'reflection';
 }
 
@@ -77,22 +81,40 @@ export function lessonFor(memory, rows) {
   };
 }
 
+/**
+ * A memory's track record for recall, 0–1 (0.5 when nothing is known). Before 2026-12-15 recall read the record check
+ * under names the ledger never writes and ratings under a field scores never have, so every memory scored 0.5. Two
+ * signals, each weighted by how much of it there is (up to 3):
+ *   Brad's ratings of the moves it came from   mean score / 4
+ *   the record check of his reflection         grounded 0.8, contradicted 0.15
+ * Later play is not a signal (Brad, 2026-12-15): a model judging whether a move "followed" a lesson is interpretation,
+ * vague lessons pass every time, and the game's result gets credited to every lesson at once.
+ */
+export function trackRecordScore(lesson, ratings = []) {
+  const parts = [];
+  const scored = ratings.map(Number).filter(Number.isFinite);
+  if (scored.length) parts.push([scored.reduce((a, b) => a + b, 0) / (scored.length * 4), Math.min(scored.length, 3)]);
+  if (lesson?.status === 'grounded') parts.push([0.8, 1]);
+  else if (lesson?.status === 'contradicted') parts.push([0.15, 1]);
+  const weight = parts.reduce((a, [, w]) => a + w, 0);
+  return weight ? parts.reduce((a, [v, w]) => a + v * w, 0) / weight : 0.5;
+}
+
 /** The line Steve reads for one recalled lesson. */
 export function lessonLine(memory) {
   const lesson = memory.lesson || { source: sourceOf(memory), status: 'unchecked', followed: 0 };
   const fact = String(memory.fact || '').trim();
   const head = { coaching: 'Brad taught you', record: 'In a past game', reflection: 'You thought after a game',
-    brew: 'While brewing this deck you worked out' }[lesson.source];
-  // A brew belief is untested until a game has followed it; after that its track record speaks for it.
-  const status = lesson.source === 'brew' ? (lesson.followed ? '' : ' (untested in play)')
+    brew: 'While brewing this deck you worked out', play: 'From your games with this deck' }[lesson.source];
+  // A brew belief stays "untested in play"; a model's reading of whether he followed it no longer counts (2026-12-15).
+  const status = lesson.source === 'brew' ? ' (untested in play)'
     : lesson.source !== 'reflection' ? ''
       : lesson.status === 'contradicted' ? ' (the game record contradicts this)'
         : lesson.status === 'grounded' ? ' (the game record backs this up)' : '';
-  const track = lesson.followed ? ` [followed in ${lesson.followed} game${lesson.followed === 1 ? '' : 's'}: ${lesson.won_when_followed} won, ${lesson.lost_when_followed} lost]` : '';
   // Brad's latest rating of each move the memory came from (evidence.mjs), the lowest first.
   const rated = [...(memory.ratings || [])].sort((a, b) => a.score - b.score).slice(0, 2);
   const ratings = rated.length ? ` (Brad rated the move it came from ${rated.map((r) => `${r.score}/4, ${r.label}`).join('; and another ')})` : '';
-  return `- ${head}: ${fact}${status}${ratings}${track}`;
+  return `- ${head}: ${fact}${status}${ratings}`;
 }
 
 /** Memories that still need checking against the record: Steve's reflections with no grounding verdict yet. */
@@ -142,8 +164,29 @@ export async function judgeApplied({ pairs, callModel }) {
   });
 }
 
-/** The decisions of one game where lessons were shown, as pairs for judgeApplied (at most `cap`, one per lesson per decision). */
-export function appliedPairs({ recalls, decisions, cap = 30 }) {
+/**
+ * The decisions of one game where lessons were shown, as pairs for judgeApplied (at most `cap`, one per lesson per
+ * decision). With `perMemory`, each lesson gets at most that many, the ones he cited first and the rest spread over
+ * the game: a long Commander game shows one memory at a hundred decisions, and the first thirty pairs would all be
+ * from its opening turns.
+ */
+export function appliedPairs({ recalls, decisions, cap = 30, perMemory = Infinity }) {
+  if (Number.isFinite(perMemory)) {
+    const all = appliedPairs({ recalls, decisions, cap: Infinity });
+    const cited = new Map(decisions.map((d) => [d.n, new Set((d.lessons_cited || []).map(String))]));
+    const byMemory = new Map();
+    for (const p of all) (byMemory.get(String(p.memory_id)) || byMemory.set(String(p.memory_id), []).get(String(p.memory_id))).push(p);
+    const picked = [];
+    for (const list of byMemory.values()) {
+      const first = list.filter((p) => cited.get(p.n)?.has(String(p.memory_id))).slice(0, perMemory);
+      const rest = list.filter((p) => !first.includes(p));
+      const room = perMemory - first.length;
+      const spread = room > 0 && rest.length ? [...new Set(Array.from({ length: Math.min(room, rest.length) }, (_, i) =>
+        rest[Math.floor((i + 0.5) * rest.length / Math.min(room, rest.length))]))] : [];
+      picked.push(...first, ...spread);
+    }
+    return picked.sort((a, b) => a.n - b.n).slice(0, cap);
+  }
   const byN = new Map(decisions.map((d) => [d.n, d]));
   const pairs = [];
   for (const r of recalls) {

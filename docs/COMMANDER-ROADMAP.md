@@ -41,7 +41,7 @@ Commander environment 9 samples XMage's seat-visible `get_game_state` independen
 
 XMage owns observations and legal actions. The runtime owns derived facts. Steve owns intent and judgment. The ledger links each derived change and decision to its observations. Memory remains the accumulated experience used when Steve reasons.
 
-The first slice uses ordered, serialized reads of the latest state. It skips duplicate samples and rejects older game sequences. It marks detected sequence gaps and records snapshot differences with unknown causality. The bridge does not provide an ordered, lossless transition feed to the runtime yet. That feed is needed to recover intermediate states and cite an originating XMage event with certainty. Keep environment 9 runs separate from earlier baseline results.
+The bridge now buffers up to 256 ordered state transitions paired with `BridgeLogEntry` events (`get_game_state(snapshot_id, include_transitions=true)`) and reports `transitions_truncated` + `earliest_transition_snapshot_id` on overflow (`107/107` Java tests); live XMage integration validation of transitions, commander tax/damage, attachments, and floating mana remains next before Workshop evidence-loop completion. Keep environment 9 runs separate from earlier baseline results.
 
 ### Current replay and planning tools
 

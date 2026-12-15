@@ -28,6 +28,31 @@ function firstJson(text) {
 // A principle that is already supported or contested changes its wording only on Brad's coaching (2026-12-14):
 // a single game that disagrees contests it or adds an exception, so both sides stay on record.
 const SETTLED = new Set(['supported', 'contested']);
+const HUMAN = new Set(['human_coaching', 'human_rating']);
+
+const shortDeck = (deck) => String(deck).replace(/^(workshop:[0-9a-f]{8})[0-9a-f-]*$/u, '$1');
+const situationNote = (sit) => (sit ? ` [at ${sit.decision_type}${sit.turn != null ? `, turn ${sit.turn}` : ''}${sit.tags?.length ? `: ${sit.tags.join(', ')}` : ''}]` : '');
+
+/**
+ * One deck's lesson is a hypothesis (M-17, Brad 2026-12-15: "A lesson learned from one deck can become a general
+ * hypothesis, but it shouldn't automatically become supported knowledge"). A principle whose deck-stamped evidence,
+ * old and new, comes from a single deck, with no coaching or rating from Brad, stays a hypothesis. Returns the op as it
+ * may be applied and, when it was held back, why.
+ */
+export function holdOneDeckLessons(op, refs, target = null) {
+  const all = [...(target?.evidence_refs || []), ...refs].filter((r) => r && typeof r === 'object');
+  if (!all.some((r) => r.deck) || all.some((r) => HUMAN.has(r.authority))) return { op };
+  const decks = new Set(all.filter((r) => r.deck && r.stance !== 'contradictory').map((r) => r.deck));
+  if (decks.size >= 2) return { op };
+  const why = `held as a hypothesis: its evidence comes from one deck (${shortDeck([...decks][0] ?? 'unknown')}) with no coaching or rating from Brad`;
+  if ((op.op === 'establish' || op.op === 'refine') && op.standing === 'supported') {
+    return { op: { ...op, standing: target?.standing === 'supported' ? 'supported' : 'hypothesis', reason: `${op.reason || ''} (${why})`.trim() }, held: why };
+  }
+  if (op.op === 'reinforce' && target?.standing === 'hypothesis') {
+    return { op: { ...op, promote: false, reason: `${op.reason || ''} (${why})`.trim() }, held: why };
+  }
+  return { op };
+}
 
 /**
  * Ask the model to propose domain knowledge operations from concrete evidence, and check each one against the
@@ -54,7 +79,7 @@ export async function proposeKnowledgeOps({
     : '(none yet — library is empty)';
   const evList = evidence.map((e, i) => {
     const auth = e.authority || 'steve_interpretation';
-    return `${i + 1}. ref="${e.ref}" authority=${auth}${e.stance ? ` [${e.stance}]` : ''}: ${e.summary}`;
+    return `${i + 1}. ref="${e.ref}" authority=${auth}${e.stance ? ` [${e.stance}]` : ''}${e.deck ? ` deck=${shortDeck(e.deck)}` : ''}${situationNote(e.situation)}: ${e.summary}`;
   }).join('\n');
 
   const system = [
@@ -72,6 +97,11 @@ export async function proposeKnowledgeOps({
     '- Preserve disagreements rather than silently overwriting: if new evidence contradicts an existing principle, use "contest" or "add_exception". Never use the latest game to replace what earlier evidence supported.',
     '- "refine" may change a supported or contested principle only when it cites human_coaching; otherwise it is refused.',
     '- Never invent or mutate personal preferences/identity here; focus strictly on domain knowledge.',
+    'Three layers stay separate. Deck memory holds how one deck applies a lesson, with its cards. Domain knowledge (this library) holds the general principle that would hold for other decks. The rules hold what a card or the game permits. Write only the general principle: no card names in the title or principle, and never restate rules text as knowledge.',
+    '  Example: deck memory "When casting Casualties of War, evaluate every available removal mode" -> principle "Evaluate the marginal cost and benefit of each additional spell mode independently". "Casualties of War lets each mode be chosen once" is a rule, not knowledge.',
+    '- Evidence may name its deck and the situation it happened in [at decision type, turn: board tags]. Write "conditions" in plain words from those situations (for example "when you are ahead on board and the opponent has few blockers"), not from one game\'s cards.',
+    '- A principle drawn from one deck\'s games is a hypothesis. It becomes supported only through Brad\'s coaching or ratings, or consistent evidence from at least two decks; the runtime holds anything else as a hypothesis. Reinforcing a principle with evidence from a different deck is how it shows it transfers.',
+    '- When a principle generalizes a deck memory (a ref starting "memory:"), cite that memory: it becomes the principle\'s example for that deck, so the two are never given to Steve as separate advice.',
     'Available buckets and topics:',
     bucketList,
     '',
@@ -106,6 +136,7 @@ export async function proposeKnowledgeOps({
   const byId = new Map(existing.map((n) => [n.id, n]));
   const ops = [];
   const rejected = [];
+  const held = [];
 
   for (const op of rawOps) {
     if (!op || !VALID_ADMISSION_OPS.has(op.op)) {
@@ -117,7 +148,8 @@ export async function proposeKnowledgeOps({
       .filter((r) => allowedRefs.has(String(r)))
       .map((r) => {
         const ev = allowedRefs.get(String(r));
-        return { ref: ev.ref, summary: ev.summary, authority: ev.authority || 'steve_interpretation', ...(ev.stance ? { stance: ev.stance } : {}) };
+        return { ref: ev.ref, summary: ev.summary, authority: ev.authority || 'steve_interpretation', ...(ev.stance ? { stance: ev.stance } : {}),
+          ...(ev.deck ? { deck: ev.deck } : {}), ...(ev.situation ? { situation: ev.situation } : {}) };
       });
     if (!refs.length) {
       rejected.push({ op, reason: 'No valid evidence_refs citing the provided evidence.' });
@@ -128,9 +160,11 @@ export async function proposeKnowledgeOps({
       rejected.push({ op, reason: `“${target.title}” is ${target.standing}: without Brad’s coaching, a disagreement contests it or adds an exception instead of rewriting it.` });
       continue;
     }
-    ops.push({ ...op, evidence_refs: refs });
+    const checked = holdOneDeckLessons({ ...op, evidence_refs: refs }, refs, target);
+    if (checked.held) held.push({ op: op.op, node_id: op.node_id ?? null, title: op.title ?? target?.title ?? null, reason: checked.held });
+    ops.push(checked.op);
   }
-  return { ops, rejected, rawOutput, proposed: rawOps.length };
+  return { ops, rejected, held, rawOutput, proposed: rawOps.length };
 }
 
 /**
@@ -151,7 +185,7 @@ export function applyKnowledgeOps({ domain, proposal, source = 'coaching', db } 
   if (proposal.proposed && !applied.length) {
     throw new Error(`None of the model’s ${proposal.proposed} knowledge change(s) could be applied (${rejected.map((r) => r.reason).join(' ')}), so no evidence was used.`);
   }
-  return { applied, rejected, rawOutput: proposal.rawOutput };
+  return { applied, rejected, held: proposal.held ?? [], rawOutput: proposal.rawOutput };
 }
 
 /** Propose, then apply every change in one transaction. */

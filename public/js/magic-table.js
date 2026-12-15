@@ -37,6 +37,74 @@ export function isLand(c) {
   return BASICS.has(c.name) || (c.rules || []).some(r => /^\{T\}: Add \{/u.test(r));
 }
 
+export function classifyPermanent(c, catalogType = '') {
+  const explicitTypes = Array.isArray(c?.card_types) ? c.card_types
+    : Array.isArray(c?.types) ? c.types : null;
+  const typeText = explicitTypes ? explicitTypes.join(' ') : String(c?.type || catalogType || '');
+  const hasTypeText = Boolean(typeText.trim());
+  const hasType = (word) => new RegExp(`\\b${word}\\b`, 'iu').test(typeText);
+
+  if (c?.is_land || (hasTypeText && hasType('Land')) || isLand(c)) return 'land';
+  if (c?.is_creature || (hasTypeText && hasType('Creature'))) return 'creature';
+  if (c?.is_planeswalker || (hasTypeText && hasType('Planeswalker'))) return 'planeswalker';
+  if (c?.is_artifact || (hasTypeText && hasType('Artifact'))) return 'artifact';
+  if (c?.is_enchantment || (hasTypeText && hasType('Enchantment'))) return 'enchantment';
+  if (!hasTypeText && c?.power != null && c?.toughness != null) return 'creature';
+  return 'other';
+}
+
+export function buildCombatMap(state) {
+  const byId = new Map();
+  const byName = new Map();
+  if (!state) return { byId, byName };
+  const combat = state.combat?.length
+    ? state.combat
+    : (state.incoming_attackers || []).map(a => ({ attackers: [a], defending: 'Steve', blockers: [] }));
+  const record = (card, info) => {
+    if (!card) return;
+    if (card.id != null && card.id !== '') byId.set(String(card.id), info);
+    if (card.name && !byName.has(card.name)) byName.set(card.name, info);
+  };
+  for (const group of combat) {
+    const attackers = group.attackers || [];
+    const blockers = group.blockers || [];
+    const attackerNames = attackers.map(a => a.name).filter(Boolean);
+    const blockerNames = blockers.map(b => b.name).filter(Boolean);
+    for (const a of attackers) {
+      record(a, { role: 'attacker', target: group.defending || 'Defender', blockedBy: blockerNames });
+    }
+    for (const b of blockers) {
+      record(b, { role: 'blocker', blocking: attackerNames });
+    }
+  }
+  return { byId, byName };
+}
+
+function formatCounters(counters) {
+  if (!counters || typeof counters !== 'object') return [];
+  return Object.entries(counters)
+    .filter(([, v]) => v != null && v !== 0 && v !== false)
+    .map(([k, v]) => (typeof v === 'number' && v > 1 ? `${k} ×${v}` : typeof v === 'number' && v === 1 ? k : `${k}: ${v}`));
+}
+
+function zoneDrawer(pillText, title, bodyText) {
+  const drawer = el('details', 'table-zone-drawer');
+  drawer.append(el('summary', 'table-count table-zone-pill', pillText));
+  const pop = el('div', 'table-zone-popover');
+  if (title) pop.append(el('strong', 'table-zone-title', title));
+  pop.append(el('p', 'table-yard', bodyText));
+  drawer.append(pop);
+  return drawer;
+}
+
+const GROUP_LABELS = [
+  ['creature', 'Creatures'],
+  ['artifact', 'Artifacts'],
+  ['enchantment', 'Enchantments'],
+  ['planeswalker', 'Planeswalkers'],
+  ['other', 'Other'],
+];
+
 const OUTCOME_LABEL = {
   chose: 'chose', passed: 'passed', chose_after_retry: 'chose on retry', passed_after_retry: 'passed on retry',
   invalid_fallback: 'runtime passed', runtime_forced: 'runtime picked', auto_passed: 'auto-pass', brad_chose: 'your pick', brad_passed: 'you passed',
@@ -55,6 +123,24 @@ export class MagicTable {
     if (!this.root) return;
     this.status = get('table-status');
     this.gameEl = get('table-game');
+    this.emptyEl = get('table-empty');
+    this.exitSampleBtn = get('table-exit-sample');
+    this.exitSampleBtn?.addEventListener('click', () => {
+      this.samplePinned = false;
+      if (this.exitSampleBtn) this.exitSampleBtn.hidden = true;
+      try {
+        const url = new URL(globalThis.location?.href || '');
+        if (url.searchParams.has('sample')) {
+          url.searchParams.delete('sample');
+          globalThis.history?.replaceState?.(null, '', url.toString());
+        }
+      } catch {}
+      void this.refresh({ ignoreSampleParam: true });
+    });
+    get('table-load-sample')?.addEventListener('click', () => {
+      this.samplePinned = true;
+      void this.loadSample('1');
+    });
     this.them = get('table-them');
     this.me = get('table-me');
     this.middle = get('table-middle');
@@ -68,6 +154,7 @@ export class MagicTable {
       },
       save: (payload, button) => this.saveScore(payload, button),
       onOpen: () => onFeedback?.(),
+      chatNote: () => (this.table?.chat || []).findLast(c => c.who === 'brad')?.text || '',
     }) : null;
     this.decisionBody = get('table-decision-body');
     this.proposal = get('table-proposal');
@@ -92,9 +179,16 @@ export class MagicTable {
     this.scoreSummary = get('table-score-summary');
     this.screenGame = get('table-screen-game');
     this.screenMind = get('table-screen-mind');
+    this.screenCoach = get('table-screen-coach');
     this.screenSetup = get('table-screen-setup');
     this.screenMemory = get('table-screen-memory');
     this.screenBtnMemory = get('table-screen-btn-memory');
+    this.coachLeft = get('table-coach-left');
+    this.coachRight = get('table-coach-right');
+    this.dockChatCard = document.querySelector?.('.dock-pane--table .table-chat') || null;
+    this.decisionEl = get('table-decision');
+    this.chatHint = get('table-chat-hint');
+    this.steveDock = get('steve-dock');
     const inspectorRoot = get('memory-inspector');
     this.memoryInspector = inspectorRoot ? new MemoryInspector(document, inspectorRoot, async (url, body) => {
       const data = await this.api(url, body);
@@ -103,6 +197,7 @@ export class MagicTable {
     }) : null;
     this.screenBtnGame = get('table-screen-btn-game');
     this.screenBtnMind = get('table-screen-btn-mind');
+    this.screenBtnCoach = get('table-screen-btn-coach');
     this.screenBtnSetup = get('table-screen-btn-setup');
     this.brainBtn = get('table-brain-toggle');
     this.brain = 'local';
@@ -121,6 +216,8 @@ export class MagicTable {
     this.buttons = { pause: get('table-pause'), step: get('table-step'), resume: get('table-resume'), stop: get('table-stop') };
     this.reviewWrap = get('table-review-wrap');
     this.review = get('table-review');
+    this.cardTypes = new Map();
+    this.cardTypePending = new Set();
     this.table = null;
     this.picked = new Set();   // your pick, for "play my pick instead"
     this.lastDecision = 0;
@@ -133,6 +230,7 @@ export class MagicTable {
     this.screenBtnMemory?.addEventListener('click', () => this.setScreen('memory'));
     this.screenBtnGame?.addEventListener('click', () => this.setScreen('game'));
     this.screenBtnMind?.addEventListener('click', () => this.setScreen('mind'));
+    this.screenBtnCoach?.addEventListener('click', () => this.setScreen('coach'));
     this.screenBtnSetup?.addEventListener('click', () => this.setScreen('setup'));
     this.setScreen(this.screen);
     this.channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('magic-steve-table') : null;
@@ -175,12 +273,41 @@ export class MagicTable {
     void this.refresh();
   }
 
-  async refresh() {
+  async refresh({ ignoreSampleParam = false } = {}) {
     try {
+      const sample = ignoreSampleParam ? null : new URLSearchParams(globalThis.location?.search || '').get('sample');
+      if (sample) {
+        this.samplePinned = true;
+        if (await this.loadSample(sample)) return;
+        this.samplePinned = false;
+      }
       const res = await fetch('/api/magic/state');
       const data = await res.json();
       if (data.ok) this.render(data);
     } catch { /* the socket will bring the next update */ }
+  }
+
+  async loadSample(sample) {
+    const [gameId, nStr] = sample === '1' ? ['2026-12-15_15-27-56_knowledge', '215'] : String(sample).split(':');
+    if (!gameId || !nStr) return false;
+    try {
+      const data = await this.api(`/api/magic/decisions/${encodeURIComponent(gameId)}/${encodeURIComponent(nStr)}`);
+      const d = data?.decision;
+      if (!data?.ok || !d?.visible_state) return false;
+      this.render({
+        ok: true,
+        game: {
+          id: gameId, status: 'running', mode: 'knowledge', run_mode: 'coaching',
+          opts: { mode: 'knowledge', run_mode: 'coaching' },
+          workshop: { commanders: { steve: 'Lathril, Blade of the Elves', opponent: 'Lathril, Blade of the Elves' } },
+        },
+        pending: { ...d, ...d.visible_state },
+        decisions: [d],
+        plans: [],
+        chat: [],
+      }, { fromSample: true });
+      return true;
+    } catch { return false; }
   }
 
   async post(route, body = {}) {
@@ -215,21 +342,46 @@ export class MagicTable {
   }
 
   setScreen(screen) {
-    this.screen = ['mind', 'setup', 'memory'].includes(screen) ? screen : 'game';
+    this.screen = ['mind', 'coach', 'setup', 'memory'].includes(screen) ? screen : 'game';
     if (this.screenMemory) this.screenMemory.hidden = this.screen !== 'memory';
     this.screenBtnMemory?.classList.toggle('active', this.screen === 'memory');
     this.screenBtnMemory?.setAttribute('aria-pressed', String(this.screen === 'memory'));
     this.memoryInspector?.setVisible(this.screen === 'memory');
     if (this.screenGame) this.screenGame.hidden = this.screen !== 'game';
     if (this.screenMind) this.screenMind.hidden = this.screen !== 'mind';
+    if (this.screenCoach) this.screenCoach.hidden = this.screen !== 'coach';
     if (this.screenSetup) this.screenSetup.hidden = this.screen !== 'setup';
     this.screenBtnGame?.classList.toggle('active', this.screen === 'game');
     this.screenBtnGame?.setAttribute('aria-pressed', String(this.screen === 'game'));
     this.screenBtnMind?.classList.toggle('active', this.screen === 'mind');
     this.screenBtnMind?.setAttribute('aria-pressed', String(this.screen === 'mind'));
+    this.screenBtnCoach?.classList.toggle('active', this.screen === 'coach');
+    this.screenBtnCoach?.setAttribute('aria-pressed', String(this.screen === 'coach'));
     this.screenBtnSetup?.classList.toggle('active', this.screen === 'setup');
     this.screenBtnSetup?.setAttribute('aria-pressed', String(this.screen === 'setup'));
     this.commanderSetup?.setVisible(this.screen === 'setup');
+    this.syncCoachHost();
+  }
+
+  syncCoachHost() {
+    if (!this.coachLeft || !this.coachRight || !this.dockChatCard) return;
+    const isCoach = this.screen === 'coach';
+    // The dock is Steve's chat on every page: only the Table page, on its full-width screens, puts it away (2026-12-15:
+    // hiding it by the Table's screen alone left every other page without chat, since the Table opens on Game).
+    const tableShowing = !this.root?.hidden;
+    if (this.steveDock) this.steveDock.hidden = tableShowing && (isCoach || this.screen === 'game');
+    if (this.root?.dataset) {
+      if (isCoach) this.root.dataset.coachScreen = 'true';
+      else delete this.root.dataset.coachScreen;
+    }
+    if (isCoach) {
+      for (const node of [this.proposal, this.decisionEl]) if (node && node.parentElement !== this.coachLeft) this.coachLeft.append(node);
+      for (const node of [this.chatLog, this.chatForm, this.chatHint]) if (node && node.parentElement !== this.coachRight) this.coachRight.append(node);
+    } else {
+      for (const node of [this.decisionEl, this.proposal, this.chatLog, this.chatForm, this.chatHint]) {
+        if (node && node.parentElement !== this.dockChatCard) this.dockChatCard.append(node);
+      }
+    }
   }
 
   async applySuggestion({ steve, opp, run } = {}) {
@@ -276,8 +428,10 @@ export class MagicTable {
 
   // ---- drawing -------------------------------------------------------------------------------
 
-  render(table) {
+  render(table, { fromSample = false } = {}) {
+    if (this.samplePinned && !fromSample) return;
     if (!this.root) return;
+    if (this.exitSampleBtn) this.exitSampleBtn.hidden = !this.samplePinned;
     if (this.table?.game?.id !== table.game?.id || this.table?.proposal?.n !== table.proposal?.n) this.picked.clear();
     this.table = table;
     this.memoryInspector?.update(table);
@@ -287,6 +441,7 @@ export class MagicTable {
     if (running !== this.wasLive) { this.wasLive = running; this.hooks.onLive?.(running); }
     this.commanderSetup?.setLive(Boolean(live));
     this.gameEl.hidden = !g;
+    if (this.emptyEl) this.emptyEl.hidden = Boolean(g);
     const c = table.controls || {};
     const coaching = live && c.coaching;
     this.buttons.pause.hidden = !coaching || c.paused;
@@ -298,15 +453,16 @@ export class MagicTable {
     this.root.dataset.paused = String(Boolean(coaching && c.paused));
     this.status.textContent = this.statusText(table);
     this.liveRecall?.update(g?.id, table.recalls, table.knowledge_recalls, table.decisions, table.plans);
-    this.feedback?.update(g?.id, table.decisions || []);
+    this.feedback?.update(g?.id, table.decisions || [], table.proposal || null, table.pending || null);
     if (!g) return;
     const canTalk = live && g.status === 'running' && g.run_mode !== 'benchmark';
     this.chatInput.disabled = !canTalk || Boolean(c.talking);
     this.chatInput.placeholder = !live ? 'The game is over.' : g.run_mode === 'benchmark' ? 'Benchmark games are unassisted: no chat.'
       : c.talking ? 'Steve is answering…' : 'Ask about the board, explain a play, teach him something…';
     const players = table.seat_board || table.pending?.board || [];
-    this.drawSide(this.them, players.find(p => !p.is_you), false, g.workshop?.commanders?.opponent);
-    this.drawSide(this.me, players.find(p => p.is_you), true, g.workshop?.commanders?.steve);
+    const combatMap = buildCombatMap(table.seat_state || table.pending);
+    this.drawSide(this.them, players.find(p => !p.is_you), false, g.workshop?.commanders?.opponent, combatMap);
+    this.drawSide(this.me, players.find(p => p.is_you), true, g.workshop?.commanders?.steve, combatMap);
     this.drawTurn(table);
     this.drawMiddle(table.seat_state || table.pending);
     this.drawDecision(table.pending, table.proposal);
@@ -343,24 +499,93 @@ export class MagicTable {
     return `${where} · ${how}${paused}${waiting}`;
   }
 
-  card(c, { choosable = false, small = false } = {}) {
-    const node = el('button', `mtg-card${c.tapped ? ' is-tapped' : ''}${isLand(c) ? ' is-land' : ''}${small ? ' is-small' : ''}${choosable ? ' is-choice' : ''}${this.picked.has(String(c.id)) ? ' is-picked' : ''}`);
+  card(c, { choosable = false, small = false, stackCount = 1, commanderZone = false, isCommander = false, combat = null } = {}) {
+    const showCmdr = commanderZone || isCommander;
+    const roleClass = combat?.role === 'attacker' ? ' is-attacker' : combat?.role === 'blocker' ? ' is-blocker' : '';
+    const node = el('button', `mtg-card${c.tapped ? ' is-tapped' : ''}${isLand(c) ? ' is-land' : ''}${small ? ' is-small' : ''}${choosable ? ' is-choice' : ''}${this.picked.has(String(c.id)) ? ' is-picked' : ''}${stackCount > 1 ? ' is-stacked' : ''}${showCmdr ? ' is-commander-zone' : ''}${roleClass}`);
     node.type = 'button';
-    node.title = [c.name, c.mana_cost, ...(c.rules || [])].filter(Boolean).join('\n');
+    const counterList = formatCounters(c.counters);
+    const attachList = Array.isArray(c.attachments) ? c.attachments.map(a => a.name || a).filter(Boolean) : [];
+    const combatNote = combat?.role === 'attacker'
+      ? `Attacking → ${combat.target}${combat.blockedBy?.length ? ` (blocked by ${combat.blockedBy.join(', ')})` : ''}`
+      : combat?.role === 'blocker'
+        ? `Blocking ${combat.blocking?.join(', ') || 'attacker'}`
+        : '';
+    node.title = [
+      commanderZone ? `Command zone: ${c.name}` : isCommander ? `Commander: ${c.name}` : stackCount > 1 ? `${c.name} ×${stackCount}` : c.name,
+      c.mana_cost,
+      combatNote,
+      c.summoning_sick ? 'Summoning sick' : '',
+      counterList.length ? `Counters: ${counterList.join(', ')}` : '',
+      attachList.length ? `Attached: ${attachList.join(', ')}` : '',
+      c.attached_to ? `Attached to: ${c.attached_to.name || c.attached_to}` : '',
+      ...(c.rules || []),
+    ].filter(Boolean).join('\n');
     const img = el('img', 'mtg-card-art');
     img.alt = '';
     img.loading = 'lazy';
     img.src = art(c.name);
     img.addEventListener('error', () => img.remove(), { once: true });
     node.append(img, el('span', 'mtg-card-name', c.name));
+    if (showCmdr) node.append(el('span', 'mtg-card-cmdr', '👑 Cmdr'));
+    else if (stackCount > 1) node.append(el('span', 'mtg-card-stack', `×${stackCount}`));
     if (c.mana_cost) node.append(el('span', 'mtg-card-cost', c.mana_cost.replace(/[{}]/gu, '')));
     if (c.power != null && c.toughness != null) node.append(el('span', 'mtg-card-pt', `${c.power}/${c.toughness}`));
-    const flags = [c.summoning_sick && '💤', c.counters && Object.keys(c.counters).length && '◆'].filter(Boolean);
-    if (flags.length) node.append(el('span', 'mtg-card-flags', flags.join(' ')));
+    if (combat?.role === 'attacker') {
+      node.append(el('span', 'mtg-card-combat is-attacker', `⚔ → ${combat.target}`));
+    } else if (combat?.role === 'blocker') {
+      const targetName = combat.blocking?.[0] || 'attacker';
+      node.append(el('span', 'mtg-card-combat is-blocker', `🛡 ${targetName}`));
+    }
+    const flags = [];
+    if (c.summoning_sick) flags.push('💤');
+    if (counterList.length) flags.push(counterList.join(' '));
+    if (attachList.length) flags.push(`🔗${attachList.length}`);
+    else if (c.attached_to) flags.push('🔗');
+    if (c.base_power != null && c.base_toughness != null && (c.base_power !== c.power || c.base_toughness !== c.toughness)) {
+      const dp = (c.power ?? 0) - c.base_power;
+      const dt = (c.toughness ?? 0) - c.base_toughness;
+      flags.push(`${dp >= 0 ? '+' : ''}${dp}/${dt >= 0 ? '+' : ''}${dt}`);
+    }
+    if (flags.length) node.append(el('span', 'mtg-card-flags', flags.join(' · ')));
     node.dataset.id = c.id;
     if (choosable) node.addEventListener('click', () => this.togglePick(String(c.id)));
     else node.tabIndex = -1;
     return node;
+  }
+
+  stackCards(cards, choices, canPick, { small = false, forceStack = false, commander = null, combatMap = null } = {}) {
+    const groups = [];
+    const byKey = new Map();
+    const combatFor = (c) => {
+      if (!combatMap) return null;
+      return (c.id != null && combatMap.byId.get(String(c.id))) || (c.name && combatMap.byName.get(c.name)) || null;
+    };
+    for (const c of cards) {
+      const choosable = canPick && choices.has(String(c.id));
+      const isCmdr = Boolean(commander && c.name === commander);
+      const combat = combatFor(c);
+      const stackable = !choosable && !isCmdr && !combat && (forceStack || /\bToken\b/iu.test(String(c.name || '')));
+      if (!stackable) {
+        groups.push({ card: c, choosable, isCmdr, combat, count: 1 });
+        continue;
+      }
+      const key = JSON.stringify([c.name, Boolean(c.tapped), Boolean(c.summoning_sick), c.power ?? null, c.toughness ?? null, c.counters || null]);
+      const existing = byKey.get(key);
+      if (existing) existing.count += 1;
+      else {
+        const entry = { card: c, choosable: false, isCmdr: false, combat: null, count: 1 };
+        byKey.set(key, entry);
+        groups.push(entry);
+      }
+    }
+    return groups.map(g => this.card(g.card, {
+      choosable: g.choosable,
+      small,
+      stackCount: g.count,
+      isCommander: g.isCmdr,
+      combat: g.combat,
+    }));
   }
 
   choiceIds() {
@@ -368,54 +593,109 @@ export class MagicTable {
     return new Set((this.table?.pending?.choices || []).map(ch => String(ch.id ?? ch.index)));
   }
 
-  drawSide(root, player, mine, commander) {
+  drawSide(root, player, mine, commander, combatMap = null) {
     root.replaceChildren();
     if (!player) return;
+    const allCards = player.battlefield || [];
+    const grouped = { land: [], creature: [], artifact: [], enchantment: [], planeswalker: [], other: [] };
+    for (const c of allCards) {
+      const cachedType = this.cardTypes?.get(c.name) || '';
+      if (!cachedType && !c.type && !c.card_types && !c.types && c.name && this.cardTypePending && !this.cardTypePending.has(c.name) && this.api) {
+        this.cardTypePending.add(c.name);
+        void this.api(`/api/magic/card?name=${encodeURIComponent(c.name)}`).then(res => {
+          const typeLine = res?.ok ? (res.card?.type_line || res.card?.type || '') : '';
+          if (typeLine) {
+            this.cardTypes.set(c.name, typeLine);
+            if (this.table && !this.cardTypeRenderQueued) {
+              this.cardTypeRenderQueued = true;
+              queueMicrotask(() => {
+                this.cardTypeRenderQueued = false;
+                if (this.table) this.render(this.table, { fromSample: this.samplePinned });
+              });
+            }
+          }
+        }).catch(() => {});
+      }
+      grouped[classifyPermanent(c, cachedType)].push(c);
+    }
+    const lands = grouped.land;
+    const untappedLands = lands.filter(c => !c.tapped).length;
     const head = el('div', 'table-side-head');
     head.append(el('span', 'table-name', mine ? 'Steve' : player.name),
       el('span', 'table-life', `❤ ${player.life}`),
       el('span', 'table-count', `🂠 ${player.hand_size ?? (player.hand || []).length} in hand`),
-      el('span', 'table-count', `📚 ${player.library_size}`));
-    if (player.graveyard?.length) head.append(el('span', 'table-count', `🪦 ${player.graveyard.length}`));
+      zoneDrawer(`📚 ${player.library_size}`, 'Library', `${player.library_size ?? '?'} cards remaining in deck.`));
+    if (lands.length) head.append(el('span', 'table-count', `🌿 ${untappedLands}/${lands.length} lands`));
+    if (player.graveyard?.length) {
+      head.append(zoneDrawer(`🪦 ${player.graveyard.length}`, `Graveyard (${player.graveyard.length})`, player.graveyard.map(c => c.name).join(', ')));
+    }
+    if (player.exile?.length) {
+      head.append(zoneDrawer(`✨ ${player.exile.length}`, `Exile (${player.exile.length})`, player.exile.map(c => c.name).join(', ')));
+    }
     root.append(head);
     const choices = this.choiceIds();
     const canPick = Boolean(this.table?.proposal);
     const field = el('div', 'table-row table-battlefield');
-    const lands = (player.battlefield || []).filter(isLand);
-    const others = (player.battlefield || []).filter(c => !isLand(c));
-    for (const c of others) field.append(this.card(c, { choosable: canPick && choices.has(String(c.id)) }));
-    const landRow = el('div', 'table-row table-lands');
-    for (const c of lands) landRow.append(this.card(c, { small: true, choosable: canPick && choices.has(String(c.id)) }));
+    let cmdGroup = null;
     if (commander) {
-      const zone = el('section', 'table-command-zone');
       const commandCards = player.command_zone ?? player.commanders;
       const listed = Array.isArray(commandCards)
         ? commandCards.map(card => typeof card === 'string' ? { name: card } : card).find(card => card?.name === commander)
         : null;
-      const heading = el('div', 'table-command-info');
-      heading.append(el('span', 'table-zone', 'Commander'),
-        el('strong', 'table-command-name', commander),
-        el('small', 'table-command-location', listed ? 'In command zone'
-          : Array.isArray(commandCards) ? 'Outside command zone' : 'Zone not reported'));
-      if (Number.isInteger(player.commander_tax) && player.commander_tax >= 0) {
-        heading.append(el('small', 'table-command-location', 'Cast tax: ' + player.commander_tax));
+      cmdGroup = el('section', 'table-type-group table-type-group--command');
+      cmdGroup.append(el('span', 'table-type-label', '👑 Command Zone'));
+      const cmdRow = el('div', 'table-type-cards');
+      if (listed) {
+        cmdRow.append(this.card(listed, { commanderZone: true, choosable: canPick && Boolean(listed.id) && choices.has(String(listed.id)) }));
+      } else {
+        const onField = allCards.some(c => c.name === commander);
+        const status = [
+          commander,
+          onField ? 'on battlefield' : Array.isArray(commandCards) ? 'cast' : 'zone ?',
+          Number.isInteger(player.commander_tax) && player.commander_tax > 0 ? `tax ${player.commander_tax}` : '',
+        ].filter(Boolean).join(' · ');
+        const cmdDetails = [
+          Number.isInteger(player.commander_tax) ? `Commander tax: +${player.commander_tax * 2} mana (${player.commander_tax} casts)` : 'Commander tax: not reported',
+          Number.isInteger(player.commander_damage_received) ? `Commander damage received: ${player.commander_damage_received}` : '',
+        ].filter(Boolean).join(' · ');
+        cmdRow.append(zoneDrawer(status, `👑 ${commander}`, cmdDetails));
       }
-      if (Number.isInteger(player.commander_damage_received) && player.commander_damage_received >= 0) {
-        heading.append(el('small', 'table-command-location', 'Commander damage received: ' + player.commander_damage_received));
+      if (Number.isInteger(player.commander_tax) && player.commander_tax > 0 && listed) {
+        cmdRow.append(el('span', 'table-command-status', `tax +${player.commander_tax * 2}`));
       }
-      zone.append(heading);
-      if (listed) zone.append(this.card(listed, { small: true, choosable: canPick && Boolean(listed.id) && choices.has(String(listed.id)) }));
-      root.append(zone);
+      cmdGroup.append(cmdRow);
+      if (Number.isInteger(player.commander_damage_received) && player.commander_damage_received > 0) {
+        head.append(el('span', 'table-count', `⚔Cmdr dmg ${player.commander_damage_received}`));
+      }
     }
+    for (const [key, label] of GROUP_LABELS) {
+      const cards = grouped[key];
+      if (!cards.length) continue;
+      const group = el('section', `table-type-group table-type-group--${key}`);
+      group.append(el('span', 'table-type-label', `${label} (${cards.length})`));
+      const row = el('div', 'table-type-cards');
+      row.append(...this.stackCards(cards, choices, canPick, { commander, combatMap }));
+      group.append(row);
+      field.append(group);
+    }
+    const landRow = el('div', 'table-row table-lands');
+    landRow.append(...this.stackCards(lands, choices, canPick, { small: true, forceStack: true, commander, combatMap }));
     if (mine) {
-      root.append(landRow, field);
+      root.append(field, landRow);
+      const handBand = el('div', 'table-anchor-band table-hand-band');
+      if (cmdGroup) handBand.append(cmdGroup);
+      const handGroup = el('section', 'table-hand-group');
       const hand = el('div', 'table-row table-hand');
       for (const c of player.hand || []) hand.append(this.card(c, { choosable: canPick && choices.has(String(c.id)) }));
-      root.append(el('h4', 'table-zone', 'Hand'), hand);
+      handGroup.append(el('h4', 'table-zone', 'Hand'), hand);
+      handBand.append(handGroup);
+      root.append(handBand);
     } else {
-      root.append(field, landRow);
+      const resourcesBand = el('div', 'table-anchor-band table-resources-band');
+      if (cmdGroup) resourcesBand.append(cmdGroup);
+      resourcesBand.append(landRow);
+      root.append(resourcesBand, field);
     }
-    if (player.graveyard?.length) root.append(el('p', 'table-yard', `Graveyard: ${player.graveyard.map(c => c.name).join(', ')}`));
   }
 
   drawMiddle(p) {
@@ -423,7 +703,10 @@ export class MagicTable {
     if (!p) return;
     const stack = p.stack || [];
     if (stack.length) {
-      const box = el('div', 'table-stack');
+      const drawer = el('details', 'table-stack-drawer');
+      const top = stack[0];
+      drawer.append(el('summary', 'table-stack-pill', `⚡ Stack (${stack.length}): ${top.name || top.description || 'Spell'} ▾`));
+      const box = el('div', 'table-stack table-stack-popover');
       box.append(el('h4', 'table-zone', `Stack · ${stack.length} pending`));
       const row = el('div', 'table-row table-stack-cards');
       const choices = this.choiceIds();
@@ -455,7 +738,8 @@ export class MagicTable {
         row.append(item);
       }
       box.append(row);
-      this.middle.append(box);
+      drawer.append(box);
+      this.middle.append(drawer);
     }
     if (!stack.length) this.middle.append(el('div', 'table-stack-clear', '✦ Stack clear'));
     const combat = p.combat?.length ? p.combat : (p.incoming_attackers || []).map(a => ({ attackers: [a], defending: 'Steve' }));
@@ -654,8 +938,7 @@ export class MagicTable {
     const status = l.lesson?.status;
     if (status === 'grounded') chips.append(el('span', 'table-chip lesson-grounded', '✓ the record backs it'));
     if (status === 'contradicted') chips.append(el('span', 'table-chip lesson-contradicted', '✗ the record contradicts it'));
-    if (source === 'brew' && !l.lesson?.followed) chips.append(el('span', 'table-chip lesson-untested', '🧪 untested in play'));
-    if (l.lesson?.followed) chips.append(el('span', 'table-chip', `followed in ${l.lesson.followed}: ${l.lesson.won_when_followed} won, ${l.lesson.lost_when_followed} lost`));
+    if (source === 'brew') chips.append(el('span', 'table-chip lesson-untested', '🧪 untested in play'));
     else if (l.lesson?.games_recalled) chips.append(el('span', 'table-chip', `recalled in ${l.lesson.games_recalled} game${l.lesson.games_recalled === 1 ? '' : 's'}`));
     if (reason) chips.append(el('span', 'table-chip lesson-contradicted', `not kept: ${reason}`));
     if (chips.childElementCount) item.append(chips);

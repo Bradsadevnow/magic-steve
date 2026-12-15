@@ -7,7 +7,7 @@ import { outcomeText } from './task-scheduler.js';
 
 const MAIN = ['observe', 'plan', 'recall', 'decide', 'checks'];
 const ICON = { observe: '👁️', plan: '🗺️', schedule: '🗓️', recall: '🔮', decide: '💭', checks: '✅' };
-const FEEDS = { observe: 'board → planner, recall, prompt', plan: 'ledger → recall and prompt', recall: 'memories → prompt',
+const FEEDS = { observe: 'board → planner, recall, prompt', plan: 'ledger → recall and prompt', recall: 'memories + knowledge → prompt',
   decide: 'move → XMage', checks: 'after the move', schedule: 'reads ledger + legal choices; recorded only' };
 const ORD = n => (n === 1 ? '1st' : n === 2 ? '2nd' : n === 3 ? '3rd' : `${n}th`);
 const num = v => (Number.isFinite(v) ? Number(v.toFixed(2)) : '—');
@@ -25,6 +25,7 @@ export class MindView {
     this.fetching = null;
     this.timer = null;
     this.openMemory = null;
+    this.openPrinciple = null;
   }
 
   el(tag, cls, text) {
@@ -161,8 +162,13 @@ export class MindView {
     const detail = this.el('div', 'mi-detail');
     detail.append(this.el('p', 'mi-detail-fact', open.fact ?? shown.get(open.id)?.fact ?? ''),
       this.el('p', 'subtext', open.injected ? `injected at ${ORD(open.rank)}` : `ranked ${ORD(open.rank)}, ${open.reason ?? 'not shown'}`));
+    detail.append(this.factorBars(open.situatedFactors ?? {}));
+    return [box, detail];
+  }
+
+  factorBars(factors = {}) {
     const bars = this.el('div', 'mi-factors');
-    for (const [k, f] of Object.entries(open.situatedFactors ?? {})) {
+    for (const [k, f] of Object.entries(factors)) {
       const row = this.el('div', 'mi-factor');
       const track = this.el('span', 'mi-factor-track');
       const fill = this.el('span', 'mi-factor-fill');
@@ -171,8 +177,56 @@ export class MindView {
       row.append(this.el('span', 'mi-factor-label', k), track, this.el('span', 'mi-factor-num', `${num(f.raw)} ×${num(f.weight)}`));
       bars.append(row);
     }
-    detail.append(bars);
-    return [box, detail];
+    return bars;
+  }
+
+  /** Situated knowledge recall (M-17): the situation it was checked against, each principle's factors, and what was gated out. */
+  knowledgeChips(kr) {
+    const out = [];
+    const q = kr.query ?? {};
+    if (q.algorithm === 'situated') {
+      const sit = this.el('p', 'mk-situation');
+      sit.append(this.el('span', 'mk-pill mk-type', String(q.decision_type ?? '?').replace(/_/gu, ' ')),
+        this.el('span', `mk-pill mk-arch${q.archetype ? '' : ' is-none'}`, q.archetype ?? 'no archetype'),
+        ...(q.tags ?? []).map(t => this.el('span', 'mk-pill', t.replace(/_/gu, ' '))));
+      out.push(sit);
+    }
+    const box = this.el('div', 'mi-chips');
+    const nodes = new Map((kr.nodes ?? []).map(n => [n.id, n]));
+    const folded = new Map((kr.absorbed ?? []).map(a => [a.node, a.memory]));
+    for (const d of kr.details ?? []) {
+      const node = nodes.get(d.id);
+      box.append(this.button(`mi-chip mk-chip is-injected${this.openPrinciple === d.id ? ' is-open' : ''}`,
+        `📚 ${node?.title ?? d.id} · ${ORD(d.rank)}${d.score != null ? ` · ${num(d.score)}` : ''}${folded.has(d.id) ? ` · + m${folded.get(d.id)}` : ''}`, () => {
+          this.openPrinciple = this.openPrinciple === d.id ? null : d.id;
+          this.render();
+        }, node?.principle ?? ''));
+    }
+    if (!(kr.details ?? []).length) box.append(this.el('p', 'subtext', 'No principle spoke to this moment.'));
+    out.push(box);
+    const open = (kr.details ?? []).find(d => d.id === this.openPrinciple);
+    if (open) {
+      const node = nodes.get(open.id) ?? {};
+      const detail = this.el('div', 'mi-detail mk-detail');
+      detail.append(this.el('p', 'mi-detail-fact', node.principle ?? ''),
+        this.el('p', 'subtext', `${node.standing ?? ''} · r${node.revision ?? '?'}${node.decks?.length ? ` · seen with ${node.decks.length} deck${node.decks.length === 1 ? '' : 's'}` : ''}${open.learned_from ? ` · learned from ${open.learned_from} situated decision${open.learned_from === 1 ? '' : 's'}` : ''}`));
+      if (open.conditions_want?.length) {
+        const conds = this.el('p', 'mk-conds');
+        for (const t of open.conditions_want) conds.append(this.el('span', `mk-pill ${open.conditions_hold?.includes(t) ? 'is-holding' : 'is-missing'}`, `${open.conditions_hold?.includes(t) ? '✓' : '·'} ${t.replace(/_/gu, ' ')}`));
+        detail.append(this.el('p', 'subtext', 'Applies when (✓ holds now):'), conds);
+      }
+      if (open.exception_hits?.length) detail.append(this.el('p', 'mi-error', `An exception may apply now: ${open.exception_hits.join(', ').replace(/_/gu, ' ')}`));
+      if (folded.has(open.id)) detail.append(this.el('p', 'subtext', `Memory #${folded.get(open.id)} was shown under it as his example with this deck, not as separate advice.`));
+      if (open.factors) detail.append(this.factorBars(open.factors));
+      out.push(detail);
+    }
+    if (kr.filtered_out?.length) {
+      const gated = this.el('details', 'mk-gated');
+      gated.append(this.el('summary', null, `${kr.filtered_out.length} principle${kr.filtered_out.length === 1 ? '' : 's'} kept out`),
+        ...kr.filtered_out.map(f => this.el('p', 'subtext', `${f.title ?? f.id} — ${String(f.reason).replace(/_/gu, ' ')}`)));
+      out.push(gated);
+    }
+    return out;
   }
 
   detail(snap) {
@@ -223,6 +277,7 @@ export class MindView {
         if (snap.citedUnknown.length) box.append(this.el('p', 'mi-error', `Cited ids not in this prompt: ${snap.citedUnknown.join(', ')}`));
         if (snap.recall.filtered_out?.length) box.append(this.el('p', 'subtext', `${snap.recall.filtered_out.length} filtered out before ranking`));
       }
+      if (snap.knowledge) box.append(this.el('h5', 'mk-head', '📚 Shared Magic knowledge'), ...this.knowledgeChips(snap.knowledge));
     } else if (this.stage === 'decide') {
       this.kv(box, 'Decided by', snap.decided_by);
       this.kv(box, 'Outcome', snap.outcome?.replace(/_/gu, ' '));

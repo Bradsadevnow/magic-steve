@@ -3,7 +3,8 @@ import { callChat, extractJsonProposal, getJobsConfig } from './llm.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DREAMS_DIR, getDb, listActiveFacts, memoryEvidence, normalizedMemory, stageMemoryProposal } from './memory.mjs';
-import { COACH_PREFIX, MAGIC_ACTIVITY } from './magic/file-game.mjs';
+import { COACH_PREFIX, GAME_ID, MAGIC_ACTIVITY, matchTitle } from './magic/file-game.mjs';
+import { gamesDir } from './magic/record.mjs';
 import { magicIdentity } from './magic/identity.mjs';
 import { cardByName, loadCatalog } from './magic/catalog.mjs';
 
@@ -94,7 +95,7 @@ export function extractionMode(turns, deckId = null) {
 }
 const SPEAKERS = { user: 'User', assistant: 'Steve', table: 'Table' };
 
-const exchangeQuery = `SELECT x.id, x.created_at AS createdAt, x.activity_refs_json,
+const exchangeQuery = `SELECT x.id, x.created_at AS createdAt, x.activity_refs_json, x.source_key,
     json_array_length(x.source_turn_ids) AS turnCount,
     substr(json_extract(x.turns_json, '$[0].content'), 1, 120) AS preview, x.turns_json,
     r.started_at, r.finished_at,
@@ -114,12 +115,26 @@ function exchangeTopics(turnsJson) {
   return { topics, opener: opener.replace(/\s+/gu, ' ').trim().slice(0, 140), name };
 }
 
+/** A Commander game filed before its name said won or lost ("Match · deck") is named from its folder; nothing is rewritten. */
+function filedGameName(sourceKey, name) {
+  const game = /^workshop_game:([^:]+):/u.exec(String(sourceKey || ''))?.[1];
+  if (!game || !GAME_ID.test(game) || (name && !name.startsWith('Match · '))) return name;
+  try {
+    const read = file => JSON.parse(fs.readFileSync(path.join(gamesDir(), game, file), 'utf8'));
+    return matchTitle(read('meta.json'), read('result.json'));
+  } catch {
+    return name;
+  }
+}
+
 function describeExchange(row) {
-  const { activity_refs_json, started_at, finished_at, turns_json, ...exchange } = row;
+  const { activity_refs_json, started_at, finished_at, turns_json, source_key, ...exchange } = row;
   const status = finished_at ? (row.pendingCount ? 'pending' : 'complete')
     : started_at > Date.now() - LEASE_MS ? 'processing' : 'unprocessed';
+  const topics = exchangeTopics(turns_json);
   return {
-    ...exchange, ...exchangeTopics(turns_json), status, processedAt: finished_at,
+    ...exchange, ...topics, status, processedAt: finished_at,
+    ...(source_key?.startsWith('workshop_game:') && { name: filedGameName(source_key, topics.name) }),
     activities: [...new Set(JSON.parse(activity_refs_json).map(ref => ref.activity_id))],
   };
 }

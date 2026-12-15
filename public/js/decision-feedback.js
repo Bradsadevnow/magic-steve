@@ -2,15 +2,16 @@
 const LEVELS = ['Blunder', 'Weak', 'Fine', 'Good', 'Sharp'];
 const TAGS = ['wrong_target', 'missed_line', 'bad_block', 'bad_attack', 'good_restraint', 'good_read', 'plan_mismatch'];
 const eligible = d => d && !['runtime', 'auto'].includes(d.decided_by);
-const same = (a, b) => a?.game === b?.game && a?.decision.n === b?.decision.n;
+const same = (a, b) => a?.game === b?.game && a?.decision.n === b?.decision.n && Boolean(a?.decision.isCurrentProposal) === Boolean(b?.decision.isCurrentProposal);
 
 export class DecisionFeedback {
-  constructor(document, root, { load, save, onOpen = () => {} }) {
+  constructor(document, root, { load, save, onOpen = () => {}, chatNote = () => '' }) {
     this.document = document;
     this.root = root;
     this.load = load;
     this.save = save;
     this.onOpen = onOpen;
+    this.chatNote = chatNote;
     this.latest = null;
     this.target = null;
     this.held = false;
@@ -24,8 +25,16 @@ export class DecisionFeedback {
     return node;
   }
 
-  update(game, decisions = []) {
-    const decision = decisions.findLast(eligible);
+  update(game, decisions = [], proposal = null, pending = null) {
+    const current = proposal?.n != null ? {
+      n: proposal.n,
+      turn: pending?.turn ?? null,
+      message: pending?.message || 'Current decision',
+      move: proposal.describe || (proposal.failed ? 'No valid move' : 'Pending move'),
+      why: proposal.why || '',
+      isCurrentProposal: true,
+    } : null;
+    const decision = current || decisions.findLast(eligible);
     this.latest = game && decision ? { game, decision: structuredClone(decision) } : null;
     if (!this.held && !same(this.target, this.latest)) void this.select(this.latest);
     this.showStatus();
@@ -47,8 +56,12 @@ export class DecisionFeedback {
 
   showStatus() {
     if (!this.status || !this.target) return;
-    this.status.textContent = this.held
-      ? `📌 Holding #${this.target.decision.n} until save or dismiss${!same(this.target, this.latest) ? ' · Play has moved on' : ''}`
+    if (this.held) {
+      this.status.textContent = `📌 Holding #${this.target.decision.n} until save or dismiss${!same(this.target, this.latest) ? ' · Play has moved on' : ''}`;
+      return;
+    }
+    this.status.textContent = this.target.decision?.isCurrentProposal
+      ? `✦ Current decision #${this.target.decision.n} · rate before or after approving`
       : '✦ Latest completed move · edit to hold it here';
   }
 
@@ -64,9 +77,12 @@ export class DecisionFeedback {
     this.message = this.node('p', 'table-msg');
     this.message.setAttribute('role', 'status');
     const identity = this.node('p', 'decision-feedback-id', `${target.game} · #${d.n}${d.turn ? ` · Turn ${d.turn}` : ''}`);
-    this.root.append(this.status, identity, this.node('p', 'table-ask', d.message),
-      this.node('p', 'table-proposal-move', `→ ${d.move}`));
-    if (d.why) this.root.append(this.node('p', 'table-proposal-why', d.why));
+    this.root.append(this.status);
+    if (!d.isCurrentProposal) {
+      this.root.append(identity, this.node('p', 'table-ask', d.message),
+        this.node('p', 'table-proposal-move', `→ ${d.move}`));
+      if (d.why) this.root.append(this.node('p', 'table-proposal-why', d.why));
+    }
     const form = this.node('form', 'table-score-editor');
     form.addEventListener('focusin', () => this.hold());
     this.root.append(form, this.message);
@@ -122,17 +138,6 @@ export class DecisionFeedback {
       tagRow.append(button);
     }
     fields.append(ratings, tagRow);
-    const input = (tag, label, value, maxLength) => {
-      const wrap = this.node('label', 'decision-feedback-label', label);
-      const node = this.node(tag, 'table-score-input');
-      node.value = value || ''; node.maxLength = maxLength;
-      if (tag === 'textarea') node.rows = 2;
-      node.addEventListener('focus', () => this.hold());
-      node.addEventListener('input', () => this.hold());
-      wrap.append(node); fields.append(wrap); return node;
-    };
-    const better = input('input', 'Better play (optional)', saved?.better_play, 200);
-    const note = input('textarea', 'Note (optional)', saved?.note, 500);
     const actions = this.node('div', 'table-history-actions');
     const save = this.node('button', 'btn sm primary', 'Save feedback'); save.type = 'submit';
     const dismiss = this.node('button', 'btn sm quiet', 'Dismiss'); dismiss.type = 'button';
@@ -145,8 +150,9 @@ export class DecisionFeedback {
       if (score == null) { this.message.textContent = 'Choose a rating from 0 to 4 first.'; return; }
       fields.disabled = true; this.message.textContent = 'Saving…';
       try {
+        const note = saved?.note || (target.decision.isCurrentProposal ? String(this.chatNote() || '').trim().slice(0, 500) : '');
         await this.save({ game: target.game, n: target.decision.n, score, tags: [...tags],
-          note: note.value.trim(), better_play: better.value.trim(), decided_by: target.decision.decided_by, move: target.decision.move }, save);
+          note, better_play: saved?.better_play || '', decided_by: target.decision.decided_by, move: target.decision.move }, save);
         this.held = false;
         await this.select(this.latest);
         if (this.message) this.message.textContent = `Saved feedback for #${target.decision.n} · ${target.game}`;

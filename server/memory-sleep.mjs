@@ -46,9 +46,11 @@ const turnsOf = row => { try { return JSON.parse(row.source_turn_ids || '[]'); }
 const strongestMood = row => memoryMoods(row)[0] || null;
 
 /** What one night reads: every active memory, its feeling and quotes, and the links between them. */
-export function readSleepLibrary(d = getDb(), exchangeIds = []) {
+export function readSleepLibrary(d = getDb(), exchangeIds = [], { deckId, memoryBranch = 'main' } = {}) {
+  const scopeSql = deckId === undefined ? '' : deckId === null ? 'AND deck_id IS NULL' : "AND deck_id = ? AND COALESCE(memory_branch, 'main') = ?";
+  const scopeParams = deckId === undefined || deckId === null ? [] : [deckId, memoryBranch || 'main'];
   const rows = d.prepare(`SELECT * FROM ltm_facts WHERE generation = 2 AND status = 'active' AND kind = 'fact'
-    ORDER BY id DESC`).all();
+    ${scopeSql} ORDER BY id DESC`).all(...scopeParams);
   const ids = new Set(rows.map(row => row.id));
   const quotes = new Map();
   const originalIds = new Map(rows.map(row => [row.id, new Set(turnsOf(row))]));
@@ -519,8 +521,8 @@ const plural = (count, one, many = `${one}s`) => `${count} ${count === 1 ? one :
  * The night's sorting: read everything, ask for a plan, check it, check new wording, apply. Returns counts plus the
  * changes and refusals in short form for the run's record and the good-morning card.
  */
-export async function sleepOnMemories({ runId = null, exchangeIds = [], config, ask = askJson, d = getDb() } = {}) {
-  const library = readSleepLibrary(d, exchangeIds);
+export async function sleepOnMemories({ runId = null, exchangeIds = [], deckId, memoryBranch = 'main', config, ask = askJson, d = getDb() } = {}) {
+  const library = readSleepLibrary(d, exchangeIds, { deckId, memoryBranch });
   const byId = new Map(library.memories.map(memory => [memory.id, memory]));
   if (!library.memories.length || (library.memories.length === 1 && !library.turns.length)) return { skipped: 'Not enough memories to sort.' };
   const first = await ask(planRequest(library), config);

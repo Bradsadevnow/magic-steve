@@ -93,6 +93,16 @@ export function ratingLine(row, decision) {
 
 /** Each turn carries the decision numbers (n in decisions.jsonl) it covers, so a memory made from it can be followed back
  * to the decision records (Brad, 2026-12-13: memories are the index; the record is the evidence). */
+/**
+ * A game conversation's name says how it went (Brad, 2026-12-15: label them won or lost before they reach review):
+ * "🏆 Won vs Elven Empire (BG) · autonomous", "🥀 Lost vs …", or "🃏 Played vs …" when there was no winner.
+ */
+export function matchTitle(meta = {}, result = {}) {
+  const head = result?.winner === 'steve' ? '🏆 Won' : result?.winner === 'opponent' ? '🥀 Lost' : '🃏 Played';
+  const mode = meta?.run_mode && meta?.workshop ? ` · ${meta.run_mode}` : '';
+  return `${head} vs ${meta?.opponent_deck || 'the opponent'}${mode}`;
+}
+
 export function gameConversation(dir, { scores = readScores(scoresFile(path.dirname(dir))) } = {}) {
   const meta = readJson(path.join(dir, 'meta.json'), null);
   if (!meta) throw new Error('That game has no record.');
@@ -141,6 +151,6 @@ export function gameConversation(dir, { scores = readScores(scoresFile(path.dirn
   const outcome = won ? 'Steve won' : result.winner === 'opponent' ? 'Steve lost' : 'The winner is unknown';
   turns.push({ role: 'table', kind: 'result', content: `Game over: ${outcome} (${result.end_reason}) against ${meta.opponent} playing ${meta.opponent_deck}, with ${meta.deck}.` });
   if (recap) turns.push({ role: 'assistant', kind: 'recap', content: recap });
-  const title = `🃏 ${won ? 'Won' : result.winner === 'opponent' ? 'Lost' : 'Played'} vs ${meta.opponent_deck}`;
+  const title = matchTitle(meta, result);
   return { meta, result, turns, title, summary: `Magic match: ${meta.deck} vs ${meta.opponent_deck} (${meta.mode}) — ${outcome.toLowerCase()}` };
 }

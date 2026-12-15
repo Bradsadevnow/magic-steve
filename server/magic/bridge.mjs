@@ -94,7 +94,7 @@ export function createBridge({ url = 'http://localhost:19000/mcp', post = httpPo
   }
 
   return { call, url,
-    readObservation: (snapshotId) => call('get_game_state', snapshotId == null ? {} : { snapshot_id: snapshotId }, { timeout: 2000 }),
+    readObservation: (snapshotId) => call('get_game_state', snapshotId == null ? {} : { snapshot_id: snapshotId, include_transitions: true }, { timeout: 2000 }),
     readChoice: () => call('get_action_choices', {}, { timeout: 2000 }),
   };
 }

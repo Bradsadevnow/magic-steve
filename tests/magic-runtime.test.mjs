@@ -297,10 +297,8 @@ test('the Memory rung recalls at planning and at each decision, shows only match
   assert.deepEqual(g.decisions[0].recall.shown, [7, 3]);
   const result = JSON.parse(fs.readFileSync(path.join(dir, runtime.snapshot().game.id, 'result.json'), 'utf8'));
   assert.deepEqual(result.totals.memory, { recalls: 2, shown: 4, distinct: 2, recalled: { 7: 2, 3: 2 } });
-  // Later play: after the game, each lesson shown at a decision is judged against his move, beside the result.
-  assert.equal(judged.length, 1, 'one judging call for the game');
-  assert.match(judged[0], /1\. Lesson: Brad: cast Boros Charm[\s\S]*His move: Mountain \(play land\) -> "p8" \(his reason: "land"\)/);
-  const ledger = fs.readFileSync(path.join(dir, 'lessons.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
-  assert.deepEqual(ledger.map((r) => [r.type, r.memory_id, r.followed, r.result]), [['applied', 7, 'not_relevant', 'won'], ['applied', 3, 'no', 'won']]);
-  assert.deepEqual(runtime.snapshot().lessons, { pairs: 2, followed: 0 });
+  // No post-game "did he follow it?" judging (retired 2026-12-15, Brad: "that's theater"): no call, no ledger rows.
+  assert.equal(judged.length, 0, 'no judging call after the game');
+  assert.equal(fs.existsSync(path.join(dir, 'lessons.jsonl')), false);
+  assert.ok(!runtime.snapshot().lessons);
 });

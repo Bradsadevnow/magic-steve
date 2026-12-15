@@ -281,3 +281,118 @@ test('situational matrix exercises all decision types, modular composition, safe
     }
   }
 });
+
+test('spatial board preserves independent tapped + summoning sick states and shared planner/executor investigation respects cache, budget, and epistemic boundaries', async () => {
+  const { renderDecision } = await import('../server/magic/decide.mjs');
+  const { searchVisibleHistory } = await import('../server/magic/investigate.mjs');
+
+  const boardWithBothFlags = [
+    {
+      is_you: true,
+      name: 'Steve',
+      life: 38,
+      hand: [],
+      battlefield: [
+        { id: 'p12', name: 'Arcane Signet', tapped: false, rules: ['{T}: Add one mana of any color.'] },
+        { id: 'p112', name: 'Timberwatch Elf', power: 1, toughness: 2, tapped: true, summoning_sick: true },
+        { id: 'p50', name: 'Forest', is_land: true, tapped: false },
+      ],
+    },
+    {
+      name: 'Mage',
+      life: 18,
+      hand_size: 2,
+      command_zone: [{ name: 'Lathril, Blade of the Elves' }],
+      battlefield: [
+        { id: 'p3', name: 'Lathril, Blade of the Elves', power: 3, toughness: 4, tapped: false, summoning_sick: true },
+      ],
+    },
+  ];
+
+  const rendered = renderDecision({
+    action_pending: true,
+    action_type: 'GAME_SELECT',
+    context: 'T5 Main',
+    response_type: 'select',
+    message: 'Play spells and abilities',
+    board: boardWithBothFlags,
+    choices: [{ id: 'p12', name: 'Arcane Signet', action: 'activate' }],
+  });
+  assert.ok(rendered.indexOf('Mage: life 18') < rendered.indexOf('Steve (you): life 38'), 'opponent ordered above Steve');
+  assert.match(rendered, /Command zone: Lathril, Blade of the Elves/);
+  assert.match(rendered, /\[TAPPED, SUMMONING SICK\] p112 Timberwatch Elf 1\/2/);
+  assert.match(rendered, /\[UNTAPPED, SUMMONING SICK\] p3 Lathril, Blade of the Elves 3\/4/);
+  assert.match(rendered, /Nonland mana sources \(1\):\n\s+\[UNTAPPED\] p12 Arcane Signet/);
+
+  const safeHistory = searchVisibleHistory('Turn 1: Steve cast Forest\nPrivate hand: Mage holds Murder', 'Murder Forest');
+  assert.doesNotMatch(safeHistory.injected_text, /Private hand/);
+  assert.match(safeHistory.injected_text, /Steve cast Forest/);
+
+  const rows = { observations: [], decisions: [], plans: [] };
+  let turnPhase = 0;
+  const bridge = {
+    async call(name) {
+      if (name === 'pass_priority') return SCENARIOS[1].prompt;
+      if (name === 'choose_action') {
+        turnPhase += 1;
+        return { game_over: true };
+      }
+      if (name === 'get_game_history') return { history: 'Turn 1 (Steve):\n  - Steve cast Elvish Mystic\n', cursor: 1, event_count: 1 };
+      return {};
+    },
+  };
+
+  let callCount = 0;
+  await playGame({
+    bridge,
+    mode: 'knowledge',
+    commander: true,
+    retrievalMode: 'active',
+    recall: async () => ({ memories: [] }),
+    record: makeRecord(rows),
+    investigateHandlers: {
+      searchOracle: async (q) => ({
+        ok: true,
+        results: [{ name: q }],
+        source_ids: [`oracle:${q}`],
+        rankings: [{ id: q, rank: 1 }],
+        injected_text: `${q}: Destroy up to one of each.`,
+      }),
+    },
+    callModel: async ({ messages }) => {
+      callCount += 1;
+      const sys = messages[0].content;
+      if (sys.includes('Update your ledger') || sys.includes('set goals')) {
+        if (callCount === 1) {
+          return { content: '{"queries":[{"source":"oracle","query":"Casualties of War"}]}', usage: { prompt_tokens: 100, completion_tokens: 12 } };
+        }
+        return { content: '{"ops":[]}', usage: { prompt_tokens: 110, completion_tokens: 8 } };
+      }
+      // Executor: hop 1 (cache hit on Casualties of War + history), hop 2 (bad source), hop 3 (budget exhausted), hop 4 (action).
+      const userMsgs = messages.filter(m => m.role === 'user');
+      if (userMsgs.length === 1) {
+        assert.ok(!userMsgs[0].content.includes('=== RECALLED LESSONS ==='), 'active mode skips automatic pre-injection');
+        return { content: '{"queries":[{"source":"oracle","query":"Casualties of War"},{"source":"history","query":"Elvish Mystic"}]}', usage: { prompt_tokens: 200, completion_tokens: 20 } };
+      }
+      if (userMsgs.length === 2) {
+        return { content: '{"queries":[{"source":"bogus_source","query":"x"}]}', usage: { prompt_tokens: 220, completion_tokens: 15 } };
+      }
+      if (userMsgs.length === 3) {
+        return { content: '{"queries":[{"source":"oracle","query":"Forest"}]}', usage: { prompt_tokens: 230, completion_tokens: 15 } };
+      }
+      return { content: '{"choice":"p2","why":"Cast Elvish Mystic."}', usage: { prompt_tokens: 240, completion_tokens: 14 } };
+    },
+  });
+
+  assert.equal(rows.plans[0].investigations.length, 1);
+  assert.equal(rows.plans[0].investigations[0].stage, 'planner');
+  assert.equal(rows.plans[0].investigations[0].queries[0].cache_hit, false);
+
+  const execInv = rows.decisions[0].investigations;
+  assert.equal(execInv.length, 3);
+  assert.equal(execInv[0].stage, 'executor');
+  assert.equal(execInv[0].queries[0].cache_hit, true, 'executor reuses planner evidence cache');
+  assert.match(execInv[0].queries[1].injected_text, /Steve cast Elvish Mystic/);
+  assert.equal(execInv[1].queries[0].ok, false, 'invalid source recorded cleanly');
+  assert.equal(execInv[2].budget_exhausted, true, '2-hop budget enforced and instrumented');
+});
