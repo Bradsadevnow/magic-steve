@@ -68,7 +68,7 @@ test('Commander batch pins both lists, stops at a game boundary, and persists it
   assert.equal(stored.id, run.id);
   assert.equal(stored.status, 'stopped');
   assert.equal(launches, 2);
-  assert.deepEqual(stored.setup, { ...input, run: 'benchmark', rules: false, shared: true });
+  assert.deepEqual(stored.setup, { ...input, run: 'benchmark', rules: false, shared: true, deck_memory: 'latest' });
   assert.deepEqual(stored.settings.deck_memory, { mode: 'pinned', deck_id: 'workshop:elf', branch: 'main', revision: 4 });
   assert.deepEqual(stored.settings.knowledge_revisions, [{ id: 'elves', revision: 2 }]);
   assert.equal(stored.games.length, 1);
@@ -77,4 +77,10 @@ test('Commander batch pins both lists, stops at a game boundary, and persists it
   assert.equal(stored.games[0].planning_tokens, 12);
   assert.ok(stored.settings.recall_config, 'pinned recall_config is recorded on run settings');
   assert.equal(stored.settings.recall_config.algorithm, 'situated');
+
+  // deck_memory "empty" plays without the deck's memory although it has revision 5 (2026-12-15).
+  const empty = await runs.deal({ ...input, deck_memory: 'empty' });
+  assert.equal(empty.emptyMemory, true);
+  assert.equal(empty.pinnedRevision, 0);
+  assert.equal((await runs.deal(input)).pinnedRevision, 5, 'latest stays the default');
 });

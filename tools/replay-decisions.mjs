@@ -18,6 +18,10 @@
 //   --model <name> asks another model Unsloth serves (Studio's "Switch model by request" must be on for one that isn't
 //   loaded); --brain openai asks the configured OpenAI model instead (--model overrides it).
 //   The decision part of each prompt is drawn again by today's renderer; --as-recorded keeps the text the game showed.
+//   --prompt also takes a path to a module library .json (a candidate from tools/rewrite-prompt.mjs) as a condition.
+//   --split tune|held keeps only scenarios with that "split", so a prompt tuned on one half is scored on the other.
+//   --memories 1,4 compares how many recalled memories a decision shows (default: the game's own cap). Recent turns
+//   and domain knowledge come from the recording, so their caps can't be varied here.
 //
 // A scenarios file: {"scenarios":[{"id":"s01","game":"<game id>","n":29,"label":"Roots of Wisdom pick",
 //   "correct":[{"choice":"p48"}],"why":"Marwyn ramps toward Lathril","relevant_memories":[57]}]}
@@ -41,6 +45,7 @@ export function parseArgs(argv) {
     if (key === 'as-recorded') { out.asRecorded = true; continue; }
     i++;
     if (['memory', 'recall', 'prompt', 'decisions'].includes(key)) out[key] = String(value).split(',').map(s => s.trim()).filter(Boolean);
+    else if (key === 'memories') out.memories = String(value).split(',').map(Number).filter(Number.isInteger);
     else if (key === 'repeats') out.repeats = Math.max(1, Number(value) || 1);
     else out[key] = value;
   }
@@ -138,11 +143,14 @@ export function quadrant(relevant, score) {
   return score === 'right' ? 'succeeded independently' : 'acquisition or retrieval';
 }
 
-export function conditionsFor({ memory, recall, prompt }) {
+export function conditionsFor({ memory, recall, prompt, memories }) {
   const out = [];
   for (const mem of memory) {
     for (const alg of mem === 'empty' ? ['-'] : recall) {
-      for (const pm of prompt) out.push({ memory: mem, recall: alg, prompt: pm });
+      // How many recalled memories a decision shows: the game's own cap unless --memories lists counts to compare.
+      for (const shown of mem === 'empty' || !memories?.length ? [null] : memories) {
+        for (const pm of prompt) out.push({ memory: mem, recall: alg, prompt: pm, ...(shown != null && { shown }) });
+      }
     }
   }
   return out;
@@ -156,6 +164,13 @@ function readGame(gamesDir, id) {
 }
 
 /** Runs every scenario under every condition. Dependencies are passed in so the test can use a mock model. */
+const libraries = new Map();
+/** A module library given as a --prompt condition (a path to a .json like prompts/decision-modules.json). */
+function libraryFrom(file) {
+  if (!libraries.has(file)) libraries.set(file, JSON.parse(fs.readFileSync(file, 'utf8')));
+  return libraries.get(file);
+}
+
 export async function replay({ scenarios, conditions, repeats = 1, gamesDir, callModel, recall, deckCards, recallDefaults = () => ({}), rerender = true, log = () => {} }) {
   const decide = await import('../server/magic/decide.mjs');
   const play = await import('../server/magic/play.mjs');
@@ -188,15 +203,18 @@ export async function replay({ scenarios, conditions, repeats = 1, gamesDir, cal
           }));
         }
         const found = recalls.get(key);
-        const memories = play.recalledToShow(found, knowledgeOn ? 1 : decide.RECALL_SHOWN.decision);
+        const shown = c.shown ?? play.contextFor(meta.recall_config?.context, knowledgeOn).decisionMemories;
+        const memories = play.recalledToShow(found, shown);
         lessons = decide.renderRecall(memories);
         recalled = memories.map(m => m.id);
         recallInfo = { weights_from: meta.recall_config ? 'game' : 'current settings', pinned_revision: found?.revision ?? pinnedRevision, algorithm: found?.algorithm ?? c.recall, candidates: found?.candidates ?? 0 };
       }
       const user = rebuildPrompt(rerender ? rerenderDecision(row.prompt, p, decide.renderDecision) : row.prompt, lessons);
+      const candidate = /\.json$/iu.test(c.prompt) ? libraryFrom(c.prompt) : null;
       const assembled = decide.assembleDecisionSystemPrompt(p, {
         mode, commander: Boolean(meta.workshop), planningOn: decide.PLANNING_MODES.has(mode),
-        hasMemories: Boolean(lessons), hasKnowledge: /^=== DOMAIN KNOWLEDGE ===$/mu.test(user), promptMode: c.prompt,
+        hasMemories: Boolean(lessons), hasKnowledge: /^=== DOMAIN KNOWLEDGE ===$/mu.test(user),
+        promptMode: candidate ? 'modular' : c.prompt, library: candidate,
       });
       for (let r = 1; r <= repeats; r++) {
         const out = { scenario: sc.id, label: sc.label ?? null, game: sc.game, n: row.n, repeat: r, ...c, recall_info: recallInfo, recalled };
@@ -239,7 +257,7 @@ export async function replay({ scenarios, conditions, repeats = 1, gamesDir, cal
 export function summarize(results) {
   const by = new Map();
   for (const r of results.filter(x => !x.error || x.result)) {
-    const key = `${r.memory} · ${r.recall} · ${r.prompt}`;
+    const key = `${r.memory}${r.shown != null ? ` ×${r.shown}` : ''} · ${r.recall} · ${/\.json$/iu.test(r.prompt) ? path.basename(r.prompt) : r.prompt}`;
     const s = by.get(key) || { asked: 0, right: 0, wrong: 0, unscored: 0, legal: 0, tokens: [], quadrants: {} };
     s.asked++;
     s[r.score]++;
@@ -266,7 +284,11 @@ async function main() {
   if (!args.out) throw new Error('Give --out <folder> for the results.');
   const gamesDir = args.games || path.join(ROOT, 'data', 'magic', 'games');
   let scenarios;
-  if (args.scenarios) scenarios = JSON.parse(fs.readFileSync(args.scenarios, 'utf8')).scenarios;
+  if (args.scenarios) {
+    scenarios = JSON.parse(fs.readFileSync(args.scenarios, 'utf8')).scenarios;
+    // --split tune|held: only the scenarios marked for tuning, or only the held-out ones that score the result.
+    if (args.split) scenarios = scenarios.filter(sc => sc.split === args.split);
+  }
   else if (args.game && args.decisions) scenarios = args.decisions.map(n => ({ id: `${args.game}#${n}`, game: args.game, n: Number(n) }));
   else throw new Error('Give --scenarios <file>, or --game <id> --decisions 1,2,3.');
   const conditions = conditionsFor(args);

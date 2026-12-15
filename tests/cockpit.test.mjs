@@ -968,6 +968,11 @@ test('Conversations are named by their card and split into to-extract and done',
     assert.equal(transcript[0].textContent, 'Card · What game were you terrible at?');
     assert.equal(transcript[1].className, 'convo-bubble convo-bubble--steve');
     assert.equal(elements.get('memory-exchange-extract').hidden, false);
+    assert.equal(elements.get('memory-exchange-again').hidden, true, 'nothing to extract again before the first run');
+    panel.detail = { ...panel.detail, status: 'pending' };
+    panel.updateButtons();
+    assert.equal(elements.get('memory-exchange-again').hidden, false, 'a finished run can be extracted again');
+    assert.equal(elements.get('memory-exchange-extract').hidden, true);
   } finally {
     globalThis.fetch = original;
   }

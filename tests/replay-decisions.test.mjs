@@ -32,6 +32,8 @@ test('the condition grid skips recall styles when memory is empty, and moves sco
   const grid = conditionsFor(parseArgs([]));
   assert.equal(grid.length, 6, 'empty × 2 prompts + recorded × 2 recall × 2 prompts');
   assert.deepEqual(grid.filter(c => c.memory === 'empty').map(c => c.recall), ['-', '-']);
+  const counted = conditionsFor({ memory: ['empty', 'recorded'], recall: ['situated'], prompt: ['modular'], memories: [1, 4] });
+  assert.deepEqual(counted.map(c => [c.memory, c.shown ?? null]), [['empty', null], ['recorded', 1], ['recorded', 4]], 'memory counts vary only with memory on');
   assert.equal(scoreMove({ verb: 'mtg_choose', args: { choice: 'p48' } }, [{ choice: 'p48' }]), 'right');
   assert.equal(scoreMove({ verb: 'mtg_choose', args: { blockers: 'p5:p1,p6:p1' } }, [{ blockers: 'p6:p1, p5:p1' }]), 'right', 'blocks are a set');
   assert.equal(scoreMove(null, [{ choice: 'p48' }]), 'wrong', 'an illegal or unreadable reply is a wrong move');
@@ -101,4 +103,28 @@ test('a replay redraws the decision with today\'s renderer and repairs the recor
   const out = rerenderDecision(recorded, { message: 'new' }, (p, { recent }) => { seen = recent; return `=== DECISION ===\nDecision: ${p.message}`; });
   assert.equal(out, '=== GOALS & PLANS ===\n  goal1: Win\n\n=== DECISION ===\nDecision: new');
   assert.equal(seen, '- Steve cast Reclamation Sage\nTurn 12 (Mage):\n  Draw:\n    - Mage drew a card\n  Precombat Main:\n    - Mage cast a spell');
+});
+
+test('prompt rewrite: held-out scenarios never reach GPT, and edits keep the answer format', async () => {
+  const { collectCases, applyEdits } = await import('../tools/rewrite-prompt.mjs');
+  const scenarios = [{ id: 'T', split: 'tune', label: 'keep?', correct: [{ choice: 'no' }], why: 'three lands' }, { id: 'H', split: 'held' }];
+  const cases = collectCases([{ scenario: 'T', score: 'wrong', move: { verb: 'mtg_choose', args: { choice: 'yes' } }, why: 'slow' },
+    { scenario: 'T', score: 'right', why: 'fine' }], scenarios);
+  assert.deepEqual([cases[0].right, cases[0].of, cases[0].why_right], [1, 2, 'three lands']);
+  assert.throws(() => collectCases([{ scenario: 'H', score: 'right' }], scenarios), /only "tune"/u);
+
+  const live = { version: 1, modules: {
+    declare_attackers: { text: 'Answer with {"attackers": "p1", "why": "..."} or {"choice": "no", "why": "..."}.' },
+    commander: { useMagicIdentity: 'gameplay' },
+  } };
+  const kept = applyEdits(live, { declare_attackers: { text: 'Attack only when it pays. Answer {"attackers": "p1", "why": "..."} or {"choice": "no", "why": "..."}.' } },
+    { cardNames: ['llanowar elves', 'forest'] });
+  assert.deepEqual(kept.problems, []);
+  assert.match(kept.library.modules.declare_attackers.text, /^Attack only/u);
+  assert.match(live.modules.declare_attackers.text, /^Answer/u, 'the live library is left alone');
+  const broken = applyEdits(live, { declare_attackers: { text: 'Attack with Llanowar Elves on a Forest turn: {"choice": "p1"}' }, commander: { text: 'x' } },
+    { cardNames: ['llanowar elves', 'forest'] });
+  assert.ok(broken.problems.some(p => /drops the answer key\(s\) attackers, why/u.test(p)), broken.problems.join('; '));
+  assert.ok(broken.problems.some(p => /commander: not an editable module/u.test(p)));
+  assert.equal(broken.warnings.length, 1, 'naming a card warns; basic land names do not');
 });

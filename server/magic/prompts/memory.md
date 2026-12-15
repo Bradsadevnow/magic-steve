@@ -6,3 +6,4 @@ What you remember:
   - "(Brad rated the move it came from 0/4, Blunder)": how Brad scored the move behind it, from 0 Blunder to 4 Sharp. A low score means that move was the mistake, whatever you thought of it then.
   - "[followed in N games: W won, L lost]": how it has gone when you followed it.
 - Use one when it fits this board. When it doesn't fit, ignore it: the board in front of you always comes first.
+- Each one starts with its id, like [m96]. When a remembered lesson shaped your answer, add "lessons" to your reply with the ids you relied on, like "lessons": ["m96"]. Leave it out when none did.

@@ -41,6 +41,7 @@ import { deleteMemoryExchange, extractMemoryExchange, getMemoryExchange, listMem
 import { debriefGame, talkAtTable } from './magic/debrief.mjs';
 import net from 'node:net';
 import { gamesDir, readGames } from './magic/record.mjs';
+import { judgeMemoryUse, listRecentGames } from './magic/memory-use.mjs';
 import { summarize } from './magic/summarize.mjs';
 import { createMagicRuntime } from './magic/runtime.mjs';
 import { COMMANDER_IDENTITY, magicIdentity } from './magic/identity.mjs';
@@ -282,9 +283,9 @@ const magic = createMagicRuntime({
   // mood: feelings shading recall belong to the Affect rung. Read-only; nothing recalled is saved again.
   recall: recallMagicMemory,
   snapshotKnowledge: () => listKnowledge({ domain: 'mtg' }),
-  recallKnowledge: async ({ p, ledger, row, gameId, library }) => {
+  recallKnowledge: async ({ p, ledger, row, gameId, library, limit }) => {
     const query = buildMtgKnowledgeQuery({ p, ledger });
-    const found = recallKnowledge(query, { library });
+    const found = recallKnowledge({ ...query, ...(Number.isInteger(limit) ? { limit } : {}) }, { library });
     for (const n of found.nodes) {
       try {
         recordApplication({ node_id: n.id, revision: n.revision, domain: 'mtg', ref_id: `${gameId}:${row.at_decision ? 'p' : 'd'}${row.n}`, retrieved: 1 });
@@ -992,7 +993,7 @@ const server = http.createServer(async (req, res) => {
     }
   }
   // The table itself: state and controls, local only (the cockpit, or play.mjs on this machine).
-  const magicApi = pathname.match(/^\/api\/magic\/(state|choices|plans|history|observation|games|pause|resume|step|stop|review|decision|chat)$/u);
+  const magicApi = pathname.match(/^\/api\/magic\/(state|choices|plans|history|observation|recent|games|pause|resume|step|stop|review|decision|chat|memory-use)$/u);
   if (magicApi) {
     if (!isLocalRequest(req) || (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`)) {
       return sendJson(res, 403, { ok: false, error: 'The table is local only.' });
@@ -1005,6 +1006,7 @@ const server = http.createServer(async (req, res) => {
         if (what === 'choices') return sendJson(res, 200, { ok: true, pending: table.pending });
         if (what === 'plans') return sendJson(res, 200, { ok: true, ledger: table.ledger, plans: magic.history()?.plans ?? [] });
         if (what === 'observation') return sendJson(res, 200, { ok: true, observation: magic.observation() });
+        if (what === 'recent') return sendJson(res, 200, { ok: true, games: listRecentGames(gamesDir()) });
         if (what === 'history') {
           const id = reqUrl.searchParams.get('id');
           if (id && !/^[0-9_-]+_[a-z]+$/u.test(id)) return sendJson(res, 400, { ok: false, error: 'That is not a game id.' });
@@ -1026,6 +1028,13 @@ const server = http.createServer(async (req, res) => {
       if (what === 'review') return sendJson(res, 200, { ok: true, ...magic.setReview(body.on) });
       if (what === 'decision') return sendJson(res, 200, { ok: true, ...magic.decide(body) });
       if (what === 'chat') return sendJson(res, 200, { ok: true, ...(await magic.chat(body.message)) });
+      // The memory inspector's consistency reading, on GPT. Written to the game's own folder only.
+      if (what === 'memory-use') {
+        const cfg = getOpenAiConfig();
+        if (!cfg) throw new Error('Reading memory use needs STEVE_OPENAI_API_KEY in .env.local.');
+        const call = ({ messages, maxTokens }) => callOpenAiChat({ messages, maxTokens: Math.max(Number(maxTokens) || 0, 2000), timeoutMs: 180000, json: true }, cfg);
+        return sendJson(res, 200, { ok: true, ...(await judgeMemoryUse({ dir: gamesDir(), id: String(body.id || ''), callModel: call, model: cfg?.chatModel ?? null })) });
+      }
       return sendJson(res, 405, { ok: false, error: 'Method unavailable.' });
     } catch (error) {
       return sendJson(res, 400, { ok: false, error: error.message });
@@ -1153,7 +1162,7 @@ const server = http.createServer(async (req, res) => {
           const body = await readJsonBody(req, 4096).catch(() => ({}));
           const exScope = { deckId: body.deckId ?? scope.deckId, memoryBranch: body.branch || scope.memoryBranch };
           assertExchangeScope(getDb(), Number(id), exScope);
-          const result = await extractMemoryExchange(Number(id));
+          const result = await extractMemoryExchange(Number(id), { again: body.again === true });
           if (!result.replayed) broadcastBrain();
           let consolidation = null;
           if (!exScope.deckId && result.exchange.status === 'complete') {

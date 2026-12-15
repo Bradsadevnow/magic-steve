@@ -78,6 +78,7 @@ export class MemoryConversations {
     this.state = get('state');
     this.extract = get('extract');
     this.remove = get('delete');
+    this.again = get('again');
     this.status = get('status');
     this.summary = get('summary');
     this.turns = get('turns');
@@ -93,6 +94,7 @@ export class MemoryConversations {
     this.scope = { deckId: null, branch: 'main' };
     this.extract.addEventListener('click', () => this.extractSelected());
     this.remove.addEventListener('click', () => this.deleteSelected());
+    this.again?.addEventListener('click', () => this.extractSelected({ again: true }));
     this.more.addEventListener('click', () => {
       this.showAll = !this.showAll;
       this.renderTranscript();
@@ -256,6 +258,11 @@ export class MemoryConversations {
     this.extract.hidden = Boolean(!this.detail || !['unprocessed', 'processing'].includes(this.detail.status));
     this.remove.disabled = Boolean(this.busy || !this.detail || this.detail.status === 'processing');
     this.remove.hidden = !this.detail;
+    if (this.again) {
+      // A finished extraction can run again (2026-12-15), so a prompt change reaches a conversation already read.
+      this.again.hidden = Boolean(!this.detail || !['pending', 'complete'].includes(this.detail.status));
+      this.again.disabled = Boolean(this.busy || !this.available || this.again.hidden);
+    }
   }
 
   renderContent() {
@@ -369,9 +376,15 @@ export class MemoryConversations {
     return row;
   }
 
-  async extractSelected() {
-    if (this.busy || this.detail?.status !== 'unprocessed' || !this.available) return;
+  async extractSelected({ again = false } = {}) {
+    if (this.busy || !this.available) return;
+    if (again ? !['pending', 'complete'].includes(this.detail?.status) : this.detail?.status !== 'unprocessed') return;
     const id = this.detail.id;
+    if (again) {
+      const waiting = (this.detail.proposals || []).filter(p => p.status === 'pending').length;
+      const ok = this.document.defaultView?.confirm(`Extract “${title(this.detail)}” again? ${waiting ? `The ${waiting} suggestion${waiting === 1 ? '' : 's'} waiting for review ${waiting === 1 ? 'is' : 'are'} replaced by the new run. ` : ''}Approved memories stay. If the run fails, press Extract memories to try again.`);
+      if (!ok) return;
+    }
     this.busy = true;
     this.state.textContent = 'Extracting…';
     this.state.dataset.state = 'processing';
@@ -379,10 +392,11 @@ export class MemoryConversations {
     this.updateButtons();
     try {
       const { exchange, consolidation } = await request(this.scopedUrl(`/${id}/extract`), {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(this.scopeBody()),
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...this.scopeBody(), ...(again && { again: true }) }),
       });
       this.busy = false;
       this.setDetail(exchange);
+      if (again) this.status.textContent = `Extracted again: ${(exchange.proposals || []).filter(p => p.status === 'pending').length} suggestion(s) to review.`;
       if (consolidation?.runId) this.status.textContent = `Extracted! Unified consolidation run #${consolidation.runId} started.`;
       else if (consolidation?.busy) this.status.textContent = 'Extracted! Consolidation is already running.';
     } catch (error) {

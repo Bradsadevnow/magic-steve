@@ -6,6 +6,9 @@
 import { burstFrom } from './sparkle.js';
 import { CommanderSetup } from './commander-setup.js';
 import { LiveRecall, RecallTuning } from './live-recall.js';
+import { MemoryInspector } from './memory-inspector.js';
+import { outcomeText } from './task-scheduler.js';
+import { MindView } from './mind-view.js';
 import { blockAttackers, blockerChoices, blockError } from '../../server/magic/block-assignment.mjs';
 
 const art = name => `/api/magic/art?name=${encodeURIComponent(name)}`;
@@ -80,6 +83,12 @@ export class MagicTable {
     this.overrideBtn = get('table-override');
     this.ledger = get('table-ledger');
     this.ledgerBody = get('table-ledger-body');
+    const mindRoot = get('mind-pipeline');
+    this.mind = mindRoot ? new MindView(document, { root: mindRoot, planner: get('mind-planner') }, async url => {
+      const data = await this.api(url);
+      if (!data?.ok) throw new Error(data?.error || 'The server did not answer.');
+      return data;
+    }, { onSelect: () => this.table?.decisions && this.drawHistory(this.table.decisions) }) : null;
     const recallList = get('table-recall-list');
     const recallPicker = get('table-recall-prompt');
     this.liveRecall = recallList && recallPicker ? new LiveRecall(document, recallList, recallPicker) : null;
@@ -89,6 +98,14 @@ export class MagicTable {
     this.screenGame = get('table-screen-game');
     this.screenMind = get('table-screen-mind');
     this.screenSetup = get('table-screen-setup');
+    this.screenMemory = get('table-screen-memory');
+    this.screenBtnMemory = get('table-screen-btn-memory');
+    const inspectorRoot = get('memory-inspector');
+    this.memoryInspector = inspectorRoot ? new MemoryInspector(document, inspectorRoot, async (url, body) => {
+      const data = await this.api(url, body);
+      if (!data?.ok) throw new Error(data?.error || 'The server did not answer.');
+      return data;
+    }) : null;
     this.screenBtnGame = get('table-screen-btn-game');
     this.screenBtnMind = get('table-screen-btn-mind');
     this.screenBtnSetup = get('table-screen-btn-setup');
@@ -131,7 +148,8 @@ export class MagicTable {
     this.inspectOpenN = null;
     this.inspectCache = {};
     const paramScreen = new URLSearchParams(globalThis.location?.search || '').get('table');
-    this.screen = paramScreen === 'mind' ? 'mind' : paramScreen === 'setup' ? 'setup' : 'game';
+    this.screen = ['mind', 'setup', 'memory'].includes(paramScreen) ? paramScreen : 'game';
+    this.screenBtnMemory?.addEventListener('click', () => this.setScreen('memory'));
     this.screenBtnGame?.addEventListener('click', () => this.setScreen('game'));
     this.screenBtnMind?.addEventListener('click', () => this.setScreen('mind'));
     this.screenBtnSetup?.addEventListener('click', () => this.setScreen('setup'));
@@ -216,7 +234,11 @@ export class MagicTable {
   }
 
   setScreen(screen) {
-    this.screen = screen === 'mind' ? 'mind' : screen === 'setup' ? 'setup' : 'game';
+    this.screen = ['mind', 'setup', 'memory'].includes(screen) ? screen : 'game';
+    if (this.screenMemory) this.screenMemory.hidden = this.screen !== 'memory';
+    this.screenBtnMemory?.classList.toggle('active', this.screen === 'memory');
+    this.screenBtnMemory?.setAttribute('aria-pressed', String(this.screen === 'memory'));
+    if (this.screen === 'memory') this.memoryInspector?.show();
     if (this.screenGame) this.screenGame.hidden = this.screen !== 'game';
     if (this.screenMind) this.screenMind.hidden = this.screen !== 'mind';
     if (this.screenSetup) this.screenSetup.hidden = this.screen !== 'setup';
@@ -315,6 +337,7 @@ export class MagicTable {
       void this.loadScores(g.id);
     }
     this.drawHistory(table.decisions || []);
+    this.mind?.update(g?.id ?? null, table.decisions || []);
     this.drawChat(table.chat || []);
   }
 
@@ -653,6 +676,8 @@ export class MagicTable {
   }
 
   drawLedger(ledger, situation) {
+    // The live ledger card gave way to the Planner (Mind & Scoring, 2026-12-15), which shows the selected decision's.
+    if (!this.ledger) return;
     const entries = ledger?.entries || [];
     this.ledger.hidden = !ledger;
     if (!ledger) return;
@@ -758,11 +783,16 @@ export class MagicTable {
     }
     for (const d of [...decisions].reverse()) {
       if (d.decided_by === 'auto' && !d.planning_evidence?.length) continue;
-      const item = el('li', `table-history-item by-${d.decided_by}`);
+      const item = el('li', `table-history-item by-${d.decided_by}${this.mind?.selected === d.n ? ' is-selected' : ''}`);
       const head = el('p', 'table-history-head');
       head.append(el('span', 'table-history-n', `#${d.n}${d.turn ? ` · T${d.turn}` : ''}`), ` ${d.message} → `, el('strong', null, d.move),
         el('span', `table-outcome outcome-${d.outcome}`, OUTCOME_LABEL[d.outcome] || d.outcome));
       item.append(head);
+      if (this.mind) {
+        head.classList.add('mind-pick');
+        head.title = 'Inspect this decision in the pipeline above (replay)';
+        head.addEventListener('click', () => this.mind.select(d.n));
+      }
       if (d.why) item.append(el('p', 'table-history-why', d.why));
       for (const ending of d.planning_evidence ?? []) {
         const evidence = el('section', 'table-plan-evidence');
@@ -771,6 +801,7 @@ export class MagicTable {
       }
       const chips = el('p', 'table-history-chips');
       if (d.serves && d.serves !== 'none') chips.append(el('span', 'table-chip', `serves ${d.serves}`));
+      if (d.schedule?.outcome && d.schedule.outcome.kind !== 'none_ready') chips.append(el('span', `table-chip sched-${d.schedule.outcome.kind}`, `🗓️ ${outcomeText(d.schedule.outcome)}`));
       for (const v of d.plan_check || []) if (v.verdict !== 'unrelated') chips.append(el('span', `table-chip verdict-${v.verdict}`, `${v.plan} ${v.verdict}`));
       for (const c of d.coaching || []) if (c.kind !== 'approve') chips.append(el('span', 'table-chip coach', c.kind === 'reconsider' ? '↺ reconsidered' : '🫵 your pick'));
       const saved = this.scores[d.n] || null;

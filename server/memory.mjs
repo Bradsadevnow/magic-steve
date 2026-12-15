@@ -57,7 +57,35 @@ export const DEFAULT_MAGIC_RECALL_CONFIG = Object.freeze({
     provenance: 1.0,
     trackRecord: 1.0,
   },
+  // How much context each prompt gets (2026-12-15). The old numbers kept Gemma E4B's prompts small (1 memory per
+  // decision and 2 per plan in knowledge mode, 4 principles, 700 and 1,500 characters of recent turns); GPT can use more.
+  context: {
+    decisionMemories: 4,
+    planningMemories: 6,
+    knowledgeNodes: 6,
+    decisionRecentChars: 2500,
+    planningRecentChars: 4000,
+  },
 });
+
+/** Each context cap's allowed range. */
+export const MAGIC_CONTEXT_LIMITS = Object.freeze({
+  decisionMemories: [0, 12], planningMemories: [0, 12], knowledgeNodes: [0, 12],
+  decisionRecentChars: [0, 12000], planningRecentChars: [0, 12000],
+});
+
+function contextCaps(raw = {}, fallback = DEFAULT_MAGIC_RECALL_CONFIG.context, strict = false) {
+  const out = {};
+  for (const [key, [lo, hi]] of Object.entries(MAGIC_CONTEXT_LIMITS)) {
+    if (raw?.[key] === undefined) { out[key] = fallback[key]; continue; }
+    const val = Number(raw[key]);
+    if (!Number.isInteger(val) || val < lo || val > hi) {
+      if (strict) throw new Error(`Invalid ${key} (${lo}–${hi}).`);
+      out[key] = fallback[key];
+    } else out[key] = val;
+  }
+  return out;
+}
 
 export function defaultEvidenceStatus(provenance = 'user_stated') {
   const p = String(provenance || '').toLowerCase();
@@ -590,12 +618,13 @@ export function getMagicRecallConfig() {
       const val = Number(raw.weights?.[k]);
       weights[k] = Number.isFinite(val) && val >= 0 && val <= 5 ? val : def;
     }
-    return { algorithm, promptMode, weights };
+    return { algorithm, promptMode, weights, context: contextCaps(raw.context) };
   } catch {
     return {
       algorithm: DEFAULT_MAGIC_RECALL_CONFIG.algorithm,
       promptMode: DEFAULT_MAGIC_RECALL_CONFIG.promptMode,
       weights: { ...DEFAULT_MAGIC_RECALL_CONFIG.weights },
+      context: { ...DEFAULT_MAGIC_RECALL_CONFIG.context },
     };
   }
 }
@@ -619,7 +648,8 @@ export function saveMagicRecallConfig(patch = {}) {
       weights[key] = Math.round(val * 100) / 100;
     }
   }
-  const magicRecall = { algorithm, promptMode, weights };
+  const context = patch.context && typeof patch.context === 'object' ? contextCaps(patch.context, current.context, true) : current.context;
+  const magicRecall = { algorithm, promptMode, weights, context };
   fs.mkdirSync(path.dirname(LLM_CONFIG_PATH), { recursive: true });
   fs.writeFileSync(LLM_CONFIG_PATH, JSON.stringify({ ...saved, magicRecall }, null, 2));
   return magicRecall;

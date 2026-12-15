@@ -51,7 +51,7 @@ export function brief(row) {
     n: row.n, turn: row.turn, context: row.context, message: row.message, outcome: row.outcome, decided_by: row.decided_by,
     move: row.decided_by === 'auto' ? 'passed' : row.brad_move && row.decided_by === 'brad' ? `Brad: ${describeMove({ ...row, attempts: [{ result: 'ok', move: row.brad_move }] })}` : describeMove(row),
     why: ok?.parsed?.why || '', serves: row.serves ?? null, plan_check: row.plan_check ?? null, coaching: row.coaching ?? null,
-    planning_evidence: row.planning_evidence ?? null, rules: row.rules ?? null,
+    planning_evidence: row.planning_evidence ?? null, rules: row.rules ?? null, schedule: row.schedule ?? null,
     state_revision: row.state_revision ?? null, observation: row.observation ?? null,
     revalidation: (row.attempts ?? []).filter(a => a.revalidation).map(a => ({ from: a.state_revision, ...a.revalidation })),
     attempts: (row.attempts || []).length, think_ms: row.think_ms ?? null,
@@ -237,7 +237,7 @@ export function createMagicRuntime({
     if (workshop) { opts.deck = deckLabel; opts.opponent_deck = oppLabel; }
     if (baseline) opts.file = false;
     const record = createGameRecord({
-      env_version: workshop ? COMMANDER_TABLE_ENV_VERSION : TABLE_ENV_VERSION, mode: opts.mode, run_mode: opts.run_mode, provider: workshop?.pilot?.provider ?? 'local', model, temperature: opts.temperature,
+      env_version: workshop ? COMMANDER_TABLE_ENV_VERSION : TABLE_ENV_VERSION, ...(workshop && { scheduler: 'shadow' }), mode: opts.mode, run_mode: opts.run_mode, provider: workshop?.pilot?.provider ?? 'local', model, temperature: opts.temperature,
       max_tokens: workshop?.pilot?.maxTokens ?? opts.max_tokens, thinking: workshop?.pilot?.thinking ?? false,
       opponent: opts.opponent, opponent_deck: oppLabel, deck: deckLabel, bridge: opts.bridge,
       ...(workshop?.batchId && { batch_id: workshop.batchId }),
@@ -291,7 +291,7 @@ export function createMagicRuntime({
           : (recall ? (text, extra = {}) => recall(text, { ...extra, recallConfig }) : null);
         const res = await playGame({
           bridge, callModel: workshop?.pilot?.call ?? callModel, record, mode: opts.mode, temperature: opts.temperature, maxTokens: opts.max_tokens, log, control, recall: gameRecall,
-          captureVisibleState: Boolean(workshop), commander: Boolean(workshop), promptMode,
+          captureVisibleState: Boolean(workshop), commander: Boolean(workshop), promptMode, context: recallConfig?.context ?? null, scheduler: workshop ? 'shadow' : 'off',
           recallKnowledge: recallKnowledge ? (args) => recallKnowledge({ ...args, gameId: g.id, library }) : null,
           rules: rulesData ? (p) => rulesBlock(rulesData, p) : null,
         });
@@ -426,7 +426,7 @@ export function createMagicRuntime({
       if (!folder || !fs.existsSync(folder)) return null;
       const read = (name) => (fs.existsSync(path.join(folder, name)) ? fs.readFileSync(path.join(folder, name), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
       return { id: path.basename(folder), decisions: read('decisions.jsonl'), plans: read('plans.jsonl'), events: read('events.jsonl'),
-        observations: read('observations.jsonl'), coach: read('coach.jsonl'), recalls: read('recall.jsonl') };
+        observations: read('observations.jsonl'), coach: read('coach.jsonl'), recalls: read('recall.jsonl'), memory_use: read('memory-use.jsonl') };
     },
     planningOn: () => Boolean(game && PLANNING_MODES.has(game.opts.mode)),
   };

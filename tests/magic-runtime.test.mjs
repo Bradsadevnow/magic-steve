@@ -266,7 +266,7 @@ test('the Memory rung recalls at planning and at each decision, shows only match
   assert.match(asked[1], /^Play spells and abilities\. Burst Lightning\. Mountain$/);
   const [planCall, decisionCall] = seen;
   assert.match(planCall[0].content, /What you remember:/);
-  assert.match(planCall[1].content, /^Things you remember from past games:\n- Brad taught you: Brad: cast Boros Charm for 4 damage when nothing can connect\.\n- You thought after a game: Steve likes Burst Lightning\.\n\nRound 1/);
+  assert.match(planCall[1].content, /^Things you remember from past games:\n- \[m7\] Brad taught you: Brad: cast Boros Charm for 4 damage when nothing can connect\.\n- \[m3\] You thought after a game: Steve likes Burst Lightning\.\n\nRound 1/);
   assert.doesNotMatch(decisionCall[1].content, /linked note/, 'a zero-score linked memory is never shown');
   const g = runtime.history(runtime.snapshot().game.id);
   assert.equal(g.recalls.length, 2);

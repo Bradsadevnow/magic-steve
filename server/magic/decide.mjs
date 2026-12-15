@@ -30,9 +30,13 @@ const PROMPTS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'prompts
  *  10 / 11  2026-12-15 (Commander 10, the legacy table 11, so no number is shared): a battlefield land XMage doesn't
  *      flag (Command Tower, Guildgate) is recognized from the card catalog, so MANA AVAILABLE counts it (Steve was shown
  *      2 mana with 3); a spell on the stack shows its rules text (no model could read Pact of the Serpent's target
- *      clause); recent turns keep one line per event (they had run together). Found by decision replays. */
-export const TABLE_ENV_VERSION = 11;
-export const COMMANDER_TABLE_ENV_VERSION = 10;
+ *      clause); recent turns keep one line per event (they had run together). Found by decision replays.
+ *  12      2026-12-15 (both tables; Commander skips 11 so no number is shared): each recalled memory starts with its id
+ *      ([m96]) and a reply may list the ones he relied on ("lessons"), for the memory inspector.
+ *  13      2026-12-15 (Commander only): a task may wait on others ("after"), shown in the ledger as "| after task1",
+ *      and the shadow scheduler records which tasks were ready at each decision (recorded only; not in his prompt). */
+export const TABLE_ENV_VERSION = 12;
+export const COMMANDER_TABLE_ENV_VERSION = 13;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -149,8 +153,9 @@ function renderDecisionModule(id, mod, { commander }) {
 }
 
 /** Assemble modular or monolithic decision system prompt with per-module estimated token counts. */
-export function assembleDecisionSystemPrompt(p, { mode = 'knowledge', commander = false, planningOn = false, hasMemories = false, hasKnowledge = false, promptMode = 'modular' } = {}) {
-  const library = loadDecisionModules();
+export function assembleDecisionSystemPrompt(p, { mode = 'knowledge', commander = false, planningOn = false, hasMemories = false, hasKnowledge = false, promptMode = 'modular', library: candidate = null } = {}) {
+  // candidate: another module library (a rewrite under test in the replay tool); games use the file in prompts/.
+  const library = candidate || loadDecisionModules();
   if (promptMode === 'monolithic') {
     const monolithic = systemPrompt(mode, { commander });
     return {
@@ -226,7 +231,8 @@ export function planningSystemPrompt(mode = 'planning', { commander = false } = 
  * reads stay beliefs and Brad's teaching stays under Brad's name (D-016). */
 export function renderRecall(memories) {
   if (!memories?.length) return '';
-  return ['Things you remember from past games:', ...memories.map(lessonLine)].join('\n');
+  // The id lets him cite a memory in "lessons" (2026-12-15); a memory without one (a test double) is shown bare.
+  return ['Things you remember from past games:', ...memories.map(m => (m.id != null ? lessonLine(m).replace(/^- /u, `- [m${m.id}] `) : lessonLine(m)))].join('\n');
 }
 
 // ---- rendering ---------------------------------------------------------------
@@ -261,7 +267,7 @@ function catalogCard(name) {
 /** XMage flags a land in hand but not always on the battlefield (Command Tower, Golgari Guildgate), so the catalog's
  * type line decides when the flag is missing. Only the front face counts: a spell // land card on the battlefield was
  * played as whichever face XMage names. */
-const isLandCard = (c) => Boolean(c?.is_land) || /^(Plains|Island|Swamp|Mountain|Forest|Wastes)$/u.test(String(c?.name || ''))
+export const isLandCard = (c) => Boolean(c?.is_land) || /^(Plains|Island|Swamp|Mountain|Forest|Wastes)$/u.test(String(c?.name || ''))
   || /\bLand\b/u.test(String(catalogCard(c?.name)?.type || '').split(' // ')[0]);
 
 function manaBlock(you) {

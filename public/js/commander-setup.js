@@ -493,6 +493,7 @@ export class CommanderSetup {
       steve: this.get('steve').value, opponent: this.get('opponent').value, provider: this.get('provider').value,
       run: this.get('mode').value, temperature: Number(this.get('temperature').value), count: Number(this.get('count').value),
       rules: this.get('rules').checked, shared: this.get('shared').checked, review: this.get('review').checked,
+      deck_memory: this.get('memory')?.value === 'empty' ? 'empty' : 'latest',
     };
   }
 
@@ -567,6 +568,7 @@ export class CommanderSetup {
     this.get('mode').value = setup.run;
     this.get('rules').checked = setup.rules === true;
     this.get('shared').checked = setup.shared !== false;
+    if (this.get('memory')) this.get('memory').value = setup.deck_memory === 'empty' ? 'empty' : 'latest';
     this.renderSeats();
     this.renderPilot();
     this.say('Setup copied. The next run will pin the current deck memory, model, and shared knowledge.');

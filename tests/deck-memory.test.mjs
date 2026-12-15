@@ -452,8 +452,19 @@ test('a Brew reply that runs long or is cut off keeps its finished suggestions i
 
   reply = turns => ({ content: JSON.stringify({ proposals: Array.from({ length: 18 }, (_, n) => belief(turns, n)) }), finish: 'stop' });
   const long = await extraction.extractMemoryExchange(file('long'));
-  assert.equal(long.exchange.proposals.length, 16, 'the first 16 are kept');
-  assert.equal(long.dropped.filter(item => /Past the limit/u.test(item.why)).length, 2);
+  assert.equal(long.exchange.proposals.length, 18, 'Brew has no limit on beliefs (2026-12-15)');
+  assert.equal(long.dropped.filter(item => /Past the limit/u.test(item.why)).length, 0);
+
+  // Extract again (2026-12-15): waiting suggestions are replaced, an approved one and its memory stay.
+  const kept = long.exchange.proposals[0];
+  memory.reviewProposal(kept.id, 'approved');
+  assert.equal((await extraction.extractMemoryExchange(long.exchange.id)).replayed, true, 'a plain extract still returns the finished run');
+  reply = turns => ({ content: JSON.stringify({ proposals: [belief(turns, 40), belief(turns, 41)] }), finish: 'stop' });
+  const again = await extraction.extractMemoryExchange(long.exchange.id, { again: true });
+  assert.equal(again.cleared, 17);
+  assert.deepEqual(again.exchange.proposals.filter(p => p.status === 'pending').map(p => p.key), ['belief_40', 'belief_41']);
+  assert.deepEqual(again.exchange.proposals.filter(p => p.status === 'approved').map(p => p.id), [kept.id]);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM ltm_facts WHERE status = 'active' AND deck_id = 'workshop:long'").get().n, 1);
 
   reply = turns => {
     const whole = JSON.stringify({ proposals: [belief(turns, 0), belief(turns, 1), belief(turns, 2)] });
@@ -633,6 +644,11 @@ test('Brew catalog grounding rejects contradicting card mechanics, flags multi-c
   assert.equal(updatedCfg.algorithm, 'semantic');
   assert.equal(updatedCfg.weights.card, 0.5);
   assert.equal(getMagicRecallConfig().algorithm, 'semantic');
+  assert.deepEqual(updatedCfg.context, { decisionMemories: 4, planningMemories: 6, knowledgeNodes: 6, decisionRecentChars: 2500, planningRecentChars: 4000 },
+    'the loosened context caps are the default');
+  assert.equal(saveMagicRecallConfig({ context: { decisionMemories: 2 } }).context.decisionMemories, 2);
+  assert.equal(getMagicRecallConfig().context.planningMemories, 6, 'a partial change keeps the other caps');
+  assert.throws(() => saveMagicRecallConfig({ context: { decisionRecentChars: 99999 } }), /Invalid decisionRecentChars/u);
 });
 
 test('situated recall filters ineligible categories, ranks with 7 factors, and preserves semantic control', async (t) => {

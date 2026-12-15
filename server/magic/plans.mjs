@@ -122,14 +122,27 @@ function commanderEntry(ledger, op, { turn, board, planning }) {
   if (cards.error) return cards;
   const requirements = battlefieldRequirements(type, op.requires, board);
   if (requirements.error) return { error: requirements.error };
+  const order = taskOrder(ledger, type, op.after);
+  if (order.error) return order;
   const id = `${type}${ledger.next[type]++}`;
   const why = words(op.why);
   const version = { v: 1, text: words(op.text), why, turn, criteria: criteria.criteria,
     ...(requirements.cards.length && { requires: requirements.cards }),
+    ...(order.after.length && { after: order.after }),
     ...(type === 'policy' && { kind, cards: cards.cards }) };
   const entry = { id, type, parent: parent?.id ?? null, status: 'active', established_turn: turn, closed_turn: null,
     versions: [version], history: [{ op: 'establish', turn, why, by: 'steve', planning }] };
   return { entry, change: { op: 'establish', id, type, text: version.text, why } };
+}
+
+/** A task's "after": the active tasks it waits on (shadow scheduler, 2026-12-15). Only tasks take it. */
+function taskOrder(ledger, type, after, self = null) {
+  if (after == null) return { after: [] };
+  const list = Array.isArray(after) ? after.map(id => String(id).trim()) : [String(after).trim()];
+  if (type !== 'task' || list.length > 3 || list.some(id => id === self || find(ledger, id)?.type !== 'task' || find(ledger, id)?.status !== 'active')) {
+    return { error: 'Task "after" lists up to three other active task IDs it must wait for.' };
+  }
+  return { after: [...new Set(list)] };
 }
 
 function battlefieldRequirements(type, required, board) {
@@ -239,6 +252,12 @@ export function applyOps(ledger, ops, { turn = null, board = null, planning = nu
           if (requirements.error) { refuse(op, requirements.error); continue; }
           if (requirements.cards.length) version.requires = requirements.cards;
         }
+        if (op.after === undefined && before.after) version.after = before.after;
+        if (op.after !== undefined) {
+          const order = taskOrder(next, entry.type, op.after, entry.id);
+          if (order.error) { refuse(op, order.error); continue; }
+          if (order.after.length) version.after = order.after;
+        }
       }
       if ((!next.commander && entry.type === 'plan') || entry.type === 'policy') {
         const planKind = op.kind != null ? String(op.kind).trim().toLowerCase() : before.kind;
@@ -253,6 +272,7 @@ export function applyOps(ledger, ops, { turn = null, board = null, planning = nu
       }
       const same = version.text === before.text && JSON.stringify(version.cards ?? null) === JSON.stringify(before.cards ?? null) &&
         JSON.stringify(version.requires ?? null) === JSON.stringify(before.requires ?? null) &&
+        JSON.stringify(version.after ?? null) === JSON.stringify(before.after ?? null) &&
         JSON.stringify(version.criteria ?? null) === JSON.stringify(before.criteria ?? null) && version.kind === before.kind;
       if (same) {
         // The shakedown (2026-12-13): Gemma often "revises" to the same words when he means keep. Count it as a keep,
@@ -424,7 +444,8 @@ export function renderLedger(ledger) {
       const scope = entry.parent ? ` for ${entry.parent}` : '';
       const cards = v.cards?.length ? ` [${v.kind}: ${cardList(v.cards)}]` : '';
       const criteria = v.criteria?.length ? ` | confirm ${JSON.stringify(v.criteria)}` : '';
-      lines.push(`  ${entry.id}${scope}${cards}: ${v.text}${entry.status === 'active' ? criteria : ` [${entry.status}]`}`);
+      const after = v.after?.length && entry.status === 'active' ? ` | after ${v.after.join(', ')}` : '';
+      lines.push(`  ${entry.id}${scope}${cards}: ${v.text}${entry.status === 'active' ? criteria : ` [${entry.status}]`}${after}`);
     }
     for (const f of openFlags(ledger)) lines.push(`  Flag ${f.plan}: ${f.card} ${f.name} ${f.where}.`);
     return lines.join('\n');

@@ -53,7 +53,9 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
     const shared = input.shared !== false;
     const library = shared ? snapshotKnowledge() : [];
     const memoryBranch = 'main';
-    const pinnedRevision = steve.deckId ? readDeckMemory({ deckId: steve.deckId, branch: memoryBranch }).revision : 0;
+    // deck_memory "empty" plays without the deck's memory even when it has some (2026-12-15: seeded vs play-to-learn arms).
+    const emptyChosen = input.deck_memory === 'empty';
+    const pinnedRevision = steve.deckId && !emptyChosen ? readDeckMemory({ deckId: steve.deckId, branch: memoryBranch }).revision : 0;
     const memoryMode = pinnedRevision > 0 ? 'pinned' : 'empty';
     const recallConfig = input.recall_config ?? getRecallConfig();
     const promptMode = input.prompt_mode ?? recallConfig?.promptMode ?? 'modular';
@@ -65,7 +67,8 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
     const seat = (deck, file, ref) => ({
       ref, id: deck.id, name: deck.name, commander: deck.draft.commander, version: deck.version, sha256: file.sha256,
     });
-    const setup = { steve: input.steve, opponent: input.opponent, provider: pilot.provider, count, run, temperature, rules, shared };
+    const setup = { steve: input.steve, opponent: input.opponent, provider: pilot.provider, count, run, temperature, rules, shared,
+      deck_memory: emptyChosen ? 'empty' : 'latest' };
     return {
       setup,
       settings: {

@@ -28,6 +28,7 @@
  * text (read-only observation; it makes no move, so it doesn't go through the
  * Warden).
  */
+import { scheduleOutcome, scheduleTasks } from './scheduler.mjs';
 import { performance } from 'node:perf_hooks';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -64,6 +65,28 @@ export function planningQuery(p, ledger) {
 export function recalledToShow(found, shown) {
   const matched = new Set((found?.details || []).filter((d) => d.bucket === 'topic' && d.score > 0).map((d) => d.id));
   return (found?.memories || []).filter((m) => matched.has(m.id)).slice(0, shown);
+}
+
+/**
+ * The memories his reply says he relied on ("lessons": ["m96"], 2026-12-15): his own claim, kept apart from whether
+ * the move fits the memory. Ids that weren't in this prompt are kept separately rather than trusted.
+ */
+export function citedLessons(lessons, shown = []) {
+  if (!Array.isArray(lessons) || !lessons.length) return {};
+  const inPrompt = new Set((shown || []).map(Number));
+  const ids = [...new Set(lessons.map(id => /^m?(\d+)$/u.exec(String(id).trim())?.[1]).filter(Boolean).map(Number))];
+  const cited = ids.filter(id => inPrompt.has(id));
+  const unknown = ids.filter(id => !inPrompt.has(id));
+  return { ...(cited.length && { lessons_cited: cited }), ...(unknown.length && { lessons_cited_unknown: unknown }) };
+}
+
+/** The context caps a game plays with. Games before 2026-12-15 had no caps in their config and used these. */
+export function contextFor(context, knowledgeOn) {
+  const legacy = {
+    decisionMemories: knowledgeOn ? 1 : RECALL_SHOWN.decision, planningMemories: knowledgeOn ? 2 : RECALL_SHOWN.planning,
+    knowledgeNodes: 4, decisionRecentChars: 700, planningRecentChars: 1500,
+  };
+  return { ...legacy, ...(context || {}) };
 }
 
 /** What a decision's recall searches with: the question, the stack, and the choices on offer. */
@@ -134,7 +157,7 @@ export function recentWindow(text, maxChars) {
 
 /** Pulls XMage's game history and log incrementally into the record. Best-effort: evidence
  * gathering never stops a game. */
-export function createEvidence(bridge, record) {
+export function createEvidence(bridge, record, { keepChars = 1400 } = {}) {
   let historyCursor;
   let logCursor;
   let events = 0;
@@ -145,7 +168,7 @@ export function createEvidence(bridge, record) {
     get events() { return events; },
     get logText() { return logText; },
     /** XMage's history since the last call, for the planning call: the newest 1500 characters. */
-    takeRecent() { const out = recentWindow(recent, 1500); recent = ''; return out; },
+    takeRecent(maxChars = 1500) { const out = recentWindow(recent, maxChars); recent = ''; return out; },
     /** Rolling recap of the last few turns/events for decisions and table talk (non-destructive). */
     peekRecent(maxChars = 700) { return recentWindow(rolling, maxChars); },
     async pull(atDecision) {
@@ -158,7 +181,7 @@ export function createEvidence(bridge, record) {
           if (chunk) {
             observed = chunk;
             recent += historyChunk(h.history, recent);
-            rolling = `${recentWindow(rolling + chunk, 1400)}\n`;   // the window trims its last newline; without it the next turn ran on
+            rolling = `${recentWindow(rolling + chunk, keepChars)}\n`;   // the window trims its last newline; without it the next turn ran on
             events += h.event_count ?? 1;
           }
         }
@@ -273,7 +296,10 @@ async function playGameLoop({
   bridge, callModel, record, mode = 'planning', temperature = 0.2, maxTokens = 300,
   log = () => {}, clock = () => performance.now(), startRetries = 150, startRetryMs = 2000, planMaxTokens = 600,
   control = null, recall = null, recallKnowledge = null, rules = null, deckMemory = '', captureVisibleState = false, commander = false, promptMode = 'modular',
+  context = null, scheduler = 'shadow',
 }, keepObserver) {
+  // context: the run's pinned context caps (recall config, 2026-12-15); without them, the caps every earlier game used.
+  const caps = contextFor(context, KNOWLEDGE_MODES.has(mode) && typeof recallKnowledge === 'function');
   // rules (D-023, optional): (p) -> { text, ids } | null, the official rules for the keywords in view. Off unless given.
   // recall (the Memory rung; the server's memory search): async (text) -> searchMemories' result, or null.
   // control (the server's runtime; absent in plain runs): onEvent(type, data), beforeDecision, coachNotes, review, shouldStop.
@@ -295,7 +321,7 @@ async function playGameLoop({
   async function rememberKnowledge(row, p) {
     if (!knowledgeOn) return '';
     try {
-      const found = await recallKnowledge({ p, ledger, row });
+      const found = await recallKnowledge({ p, ledger, row, limit: caps.knowledgeNodes });
       const text = found?.rendered || '';
       const nodes = text ? (found?.nodes ?? []) : [];
       row.knowledge_recall = {
@@ -365,7 +391,7 @@ async function playGameLoop({
   let fulfillStartedAt = null;
   const timedBridge = { call: (name, args) => { fulfillStartedAt = clock(); return bridge.call(name, args); } };
   const warden = createTableWarden({ bridge: timedBridge });
-  const evidence = createEvidence(bridge, record);
+  const evidence = createEvidence(bridge, record, { keepChars: Math.max(1400, caps.decisionRecentChars) });
   let lastBoard = null;
 
   const totals = {
@@ -403,11 +429,11 @@ async function playGameLoop({
   async function plan(p, turn) {
     const planning = totals.planning.calls + 1;
     const t0 = clock();
-    let prompt = renderPlanning({ ledger, boardText: renderBoard(p.board), recent: evidence.takeRecent(), turn });
+    let prompt = renderPlanning({ ledger, boardText: renderBoard(p.board), recent: evidence.takeRecent(caps.planningRecentChars), turn });
     const row = { n: planning, turn, at_decision: totals.decisions + 1, context: p.context, prompt,
       ...(situation && { state_revision: situation.current?.game_seq === p.game_seq ? situation.current.revision : null }),
       open_flags_before: openFlags(ledger).map((f) => f.id), attempts: [], calls: [] };
-    const remembered = await remember(row, planningQuery(p, ledger), knowledgeOn ? 2 : RECALL_SHOWN.planning,
+    const remembered = await remember(row, planningQuery(p, ledger), caps.planningMemories,
       buildSituatedContext(p, { ledger, kind: 'planning', stateRevision: row.state_revision ?? null }));
     if (remembered) row.prompt = prompt = `${remembered}\n\n${prompt}`;
     const knowledgeText = await rememberKnowledge(row, p);
@@ -463,6 +489,7 @@ async function playGameLoop({
     const last = row.attempts.at(-1);
     row.outcome = !result ? 'plan_failed' : last.result === 'partial' ? 'partial' : row.attempts.length === 1 ? 'planned' : 'planned_after_retry';
     if (result) ledger = result.ledger;
+    Object.assign(row, citedLessons(row.attempts.find(x => x.parsed)?.parsed?.lessons, row.recall?.shown));
     row.applied = result?.applied ?? [];
     row.rejected = last.rejected ?? [];
     row.ledger_after = ledger;
@@ -555,6 +582,9 @@ async function playGameLoop({
       ...(p.items ? { items: p.items, total_min: p.total_min ?? null, total_max: p.total_max ?? null } : {}),
     };
     let next = null;
+    // The shadow scheduler: feasibility of his active tasks at this decision, recorded only (never in his prompt).
+    const schedule = scheduler === 'shadow' && planningOn && !onlyPass(p) ? scheduleTasks(ledger, p) : null;
+    if (schedule) row.schedule = schedule;
 
     // Back at a priority stop, the spell is on the stack or was cancelled: either way, it's done being put together.
     if (isPriority(p)) casting = null;
@@ -579,7 +609,7 @@ async function playGameLoop({
       async function decisionPrompt() {
         if (situation) row.prompt_revision = basedOn?.revision ?? null;
         const ledgerText = planningOn ? renderLedger(ledger) : '';
-        let prompt = renderDecision(p, { recent: evidence.peekRecent() });
+        let prompt = renderDecision(p, { recent: evidence.peekRecent(caps.decisionRecentChars) });
         const rulesFound = rules ? (() => { try { return rules(p); } catch { return null; } })() : null;
         if (rulesFound?.text) {
           row.rules = rulesFound.ids;
@@ -591,8 +621,8 @@ async function playGameLoop({
         }
         let hasMemories = false;
         let hasKnowledge = false;
-        const remembered = await remember(row, decisionQuery(p), knowledgeOn ? 1 : RECALL_SHOWN.decision,
-          buildSituatedContext(p, { ledger, recent: evidence.peekRecent(), kind: 'decision', stateRevision: row.state_revision ?? null }));
+        const remembered = await remember(row, decisionQuery(p), caps.decisionMemories,
+          buildSituatedContext(p, { ledger, recent: evidence.peekRecent(caps.decisionRecentChars), kind: 'decision', stateRevision: row.state_revision ?? null }));
         if (remembered) { hasMemories = true; prompt = `=== RECALLED LESSONS ===\n${remembered}\n\n${prompt}`; }
         const knowledgeText = await rememberKnowledge(row, p);
         if (knowledgeText) { hasKnowledge = true; prompt = `=== DOMAIN KNOWLEDGE ===\n${knowledgeText}\n\n${prompt}`; }
@@ -801,10 +831,12 @@ async function playGameLoop({
         next = moved.next;
         const ok = row.attempts.find((x) => x.result === 'ok');
         casting = startedCasting(p, ok?.move, ok?.parsed?.why, 'steve') ?? casting;
+        Object.assign(row, citedLessons(ok?.parsed?.lessons, row.recall?.shown));
         if (planningOn) {
           row.plan_check = checkAdherence(ledger, p, ok.move);
           Object.assign(row, checkServes(ledger, ok.parsed?.serves, row.plan_check));
         }
+        if (schedule) row.schedule.outcome = scheduleOutcome(schedule, ok.move, ok.parsed?.serves ?? null);
       } else if (superseded) {
         row.outcome = 'situation_superseded';
         row.decided_by = null;
