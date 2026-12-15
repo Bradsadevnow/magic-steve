@@ -6,7 +6,7 @@ import path from 'node:path';
 
 import { createTableWarden, nomination } from '../server/magic/table-boundary.mjs';
 import {
-  systemPrompt, renderDecision, parseReply, validateReply, fallbackMove, onlyPass, passIsLegal, defaultSplit,
+  systemPrompt, assembleDecisionSystemPrompt, renderDecision, parseReply, validateReply, fallbackMove, onlyPass, passIsLegal, defaultSplit,
 } from '../server/magic/decide.mjs';
 import { parseRpcBody } from '../server/magic/bridge.mjs';
 import { createGameRecord, readGames } from '../server/magic/record.mjs';
@@ -346,4 +346,47 @@ test('env 2: a permanent in a target list says whose it is', async () => {
   const text = renderDecision({ action_type: 'GAME_TARGET', message: 'Select target creature', context: 'T4', board, stack: [{ name: 'Boros Charm', owner: 'Steve' }],
     response_type: 'select', choices: [{ id: 'p12', name: 'Burnout Bashtronaut', power: 1, toughness: 1, target_type: 'permanent' }, { id: 'p36', name: 'Llanowar Elves', power: 1, toughness: 1, target_type: 'permanent' }] });
   assert.match(text, /Burnout Bashtronaut \(1\/1, your permanent\) -> "p12"\n  Llanowar Elves \(1\/1, Mage's permanent\) -> "p36"/);
+});
+
+test('modular decision prompt routes by structured types, separates planning/memory, falls back on unknown, and preserves monolithic control', () => {
+  const mulligan = assembleDecisionSystemPrompt(
+    { action_type: 'GAME_MULLIGAN', response_type: 'boolean', message: 'Mulligan down to 6?' },
+    { mode: 'knowledge', commander: true, planningOn: false, hasMemories: false, hasKnowledge: false, promptMode: 'modular' },
+  );
+  assert.equal(mulligan.meta.prompt_library_version, 1);
+  assert.equal(mulligan.meta.prompt_mode, 'modular');
+  assert.equal(mulligan.meta.fallback_to_monolithic, false);
+  assert.deepEqual(mulligan.meta.selected_modules, ['core', 'commander', 'mulligan']);
+  assert.ok(!mulligan.system.includes('blockers:'), 'irrelevant combat format omitted on mulligan');
+  assert.ok(!mulligan.system.includes('At the start of each of your turns'), 'planning instructions omitted from decision');
+  assert.ok(!mulligan.system.includes('Things you remember from past games'), 'memory contract omitted when no memories present');
+  assert.ok(mulligan.meta.estimated_module_tokens.core > 0);
+
+  const blockersTarget = assembleDecisionSystemPrompt(
+    {
+      action_type: 'GAME_DECLARE_BLOCKERS',
+      choices: [{ id: 'p5', choice_type: 'blocker', target_type: 'permanent' }],
+    },
+    { mode: 'knowledge', commander: true, planningOn: true, hasMemories: true, hasKnowledge: true, promptMode: 'modular' },
+  );
+  assert.ok(blockersTarget.meta.selected_modules.includes('declare_blockers'));
+  assert.ok(blockersTarget.meta.selected_modules.includes('target'));
+  assert.ok(blockersTarget.meta.selected_modules.includes('execution_contract'));
+  assert.ok(blockersTarget.meta.selected_modules.includes('memory_contract'));
+  assert.ok(blockersTarget.meta.selected_modules.includes('knowledge_contract'));
+
+  const unknown = assembleDecisionSystemPrompt(
+    { action_type: 'GAME_MYSTERY_PHASE', response_type: 'weird', choices: [] },
+    { mode: 'knowledge', commander: true, promptMode: 'modular' },
+  );
+  assert.equal(unknown.meta.fallback_to_monolithic, true);
+  assert.match(unknown.meta.fallback_reason, /unrecognized decision type/);
+  assert.equal(unknown.system, systemPrompt('knowledge', { commander: true }));
+
+  const control = assembleDecisionSystemPrompt(
+    { action_type: 'GAME_MULLIGAN', response_type: 'boolean' },
+    { mode: 'knowledge', commander: true, promptMode: 'monolithic' },
+  );
+  assert.equal(control.meta.prompt_mode, 'monolithic');
+  assert.equal(control.system, systemPrompt('knowledge', { commander: true }));
 });

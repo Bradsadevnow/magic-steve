@@ -42,8 +42,8 @@ export function commitDeckMemoryRevision(d, deckId, branch = 'main', reason = 'm
     ORDER BY id`).all(cleanDeck, cleanBranch);
 
   const insertItem = d.prepare(`INSERT INTO deck_memory_revision_items
-    (deck_id, branch, revision, fact_id, key, fact, category, provenance, confidence, source_turn_ids, activity_refs_json, source_scope, kind, affect_json, moods_json, deck_version, card_names_json, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+    (deck_id, branch, revision, fact_id, key, fact, category, provenance, confidence, source_turn_ids, activity_refs_json, source_scope, kind, affect_json, moods_json, deck_version, card_names_json, evidence_status, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
 
   for (const f of activeFacts) {
     insertItem.run(
@@ -64,6 +64,7 @@ export function commitDeckMemoryRevision(d, deckId, branch = 'main', reason = 'm
       f.moods_json ?? null,
       f.deck_version ?? null,
       f.card_names_json || '[]',
+      f.evidence_status || 'untested_hypothesis',
       f.created_at || now,
     );
   }
@@ -131,8 +132,8 @@ export function createDeckMemoryBranch({ deckId, newBranch, fromBranch = 'main',
     ensureDeckBranch(db, cleanDeck, cleanNew, { parentBranch: cleanParent, parentRevision: parentRev });
 
     const insertFact = db.prepare(`INSERT INTO ltm_facts
-      (key, fact, category, provenance, confidence, status, proposal_id, digest, created_at, source_turn_ids, activity_refs_json, source_scope, kind, affect_json, moods_json, generation, deck_id, memory_branch, deck_version, card_names_json)
-      VALUES (?, ?, ?, ?, ?, 'active', NULL, ?, ?, ?, ?, ?, ?, ?, ?, 2, ?, ?, ?, ?)`);
+      (key, fact, category, provenance, confidence, status, proposal_id, digest, created_at, source_turn_ids, activity_refs_json, source_scope, kind, affect_json, moods_json, generation, deck_id, memory_branch, deck_version, card_names_json, evidence_status)
+      VALUES (?, ?, ?, ?, ?, 'active', NULL, ?, ?, ?, ?, ?, ?, ?, ?, 2, ?, ?, ?, ?, ?)`);
 
     for (const item of snapshot.items) {
       insertFact.run(
@@ -153,6 +154,7 @@ export function createDeckMemoryBranch({ deckId, newBranch, fromBranch = 'main',
         cleanNew,
         item.deck_version ?? null,
         item.card_names_json || '[]',
+        item.evidence_status || 'untested_hypothesis',
       );
     }
 
@@ -198,6 +200,23 @@ export function snapshotDeckMemory({ deckId, branch = 'main', label = '', db = g
   }
 }
 
+export function clearDeckMemory({ deckId, branch = 'main', db = getDb() } = {}) {
+  if (!deckId) throw new Error('deckId is required to clear deck memory.');
+  const cleanDeck = String(deckId);
+  const cleanBranch = String(branch || 'main');
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const res = db.prepare(`UPDATE ltm_facts SET status = 'retired' WHERE generation = 2 AND status = 'active' AND deck_id = ? AND memory_branch = ?`)
+      .run(cleanDeck, cleanBranch);
+    const rev = commitDeckMemoryRevision(db, cleanDeck, cleanBranch, 'clear');
+    db.exec('COMMIT');
+    return { cleared: Number(res.changes || 0), revision: rev };
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+}
+
 export function restoreDeckMemoryRevision({ deckId, branch = 'main', revision, db = getDb() } = {}) {
   if (!deckId) throw new Error('deckId is required to restore a deck snapshot.');
   const cleanDeck = String(deckId);
@@ -212,8 +231,8 @@ export function restoreDeckMemoryRevision({ deckId, branch = 'main', revision, d
     db.prepare(`UPDATE ltm_facts SET status = 'retired' WHERE generation = 2 AND status = 'active' AND deck_id = ? AND memory_branch = ?`)
       .run(cleanDeck, cleanBranch);
     const insertFact = db.prepare(`INSERT INTO ltm_facts
-      (key, fact, category, provenance, confidence, status, proposal_id, digest, created_at, source_turn_ids, activity_refs_json, source_scope, kind, affect_json, moods_json, generation, deck_id, memory_branch, deck_version, card_names_json)
-      VALUES (?, ?, ?, ?, ?, 'active', NULL, ?, ?, ?, ?, ?, ?, ?, ?, 2, ?, ?, ?, ?)`);
+      (key, fact, category, provenance, confidence, status, proposal_id, digest, created_at, source_turn_ids, activity_refs_json, source_scope, kind, affect_json, moods_json, generation, deck_id, memory_branch, deck_version, card_names_json, evidence_status)
+      VALUES (?, ?, ?, ?, ?, 'active', NULL, ?, ?, ?, ?, ?, ?, ?, ?, 2, ?, ?, ?, ?, ?)`);
     for (const item of snapshot.items) {
       insertFact.run(
         item.key,
@@ -233,6 +252,7 @@ export function restoreDeckMemoryRevision({ deckId, branch = 'main', revision, d
         cleanBranch,
         item.deck_version ?? null,
         item.card_names_json || '[]',
+        item.evidence_status || 'untested_hypothesis',
       );
     }
     const rev = commitDeckMemoryRevision(db, cleanDeck, cleanBranch, `restore:r${targetRev}`);

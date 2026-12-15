@@ -5,6 +5,7 @@ import path from 'node:path';
 import { DREAMS_DIR, getDb, listActiveFacts, memoryEvidence, normalizedMemory, stageMemoryProposal } from './memory.mjs';
 import { COACH_PREFIX, MAGIC_ACTIVITY } from './magic/file-game.mjs';
 import { magicIdentity } from './magic/identity.mjs';
+import { cardByName, loadCatalog } from './magic/catalog.mjs';
 
 const TIMEOUT_MS = 90_000;
 // Games get three timeouts (a long game is a lot for a local model to read), so the lease covers that.
@@ -343,6 +344,51 @@ async function tagDeckCards(d, deckId, proposals) {
   }
 }
 
+/**
+ * Ground Brew proposals against authoritative catalog Oracle text.
+ * Rejects clear mechanical contradictions (e.g. claiming a non-mana card turns creatures into mana sources),
+ * and flags multi-card or uncertain mechanical claims for human review without claiming they are verified.
+ */
+export function groundBrewProposals(proposals, { catalog = loadCatalog(), dropped = [] } = {}) {
+  const kept = [];
+  for (const item of proposals) {
+    const cards = (item.cardNames || []).map(name => cardByName(catalog, name)).filter(Boolean);
+    if (!catalog || !cards.length) {
+      kept.push(item);
+      continue;
+    }
+    const oracleAll = cards.map(c => c.text || '').join('\n');
+    const fact = String(item.fact || '');
+    const claimsMana = /\b(mana\s+source|turns?\b[^.]{0,60}\binto\s+(?:a\s+)?mana\s+source|add\s+\{?[WUBRGCX0-9]\}?|produces?\s+(?:[a-z]+\s+)?mana|tap(?:s|ping)?\s+for\s+(?:[a-z]+\s+)?mana)\b/iu.test(fact);
+    const hasMana = /\bAdd\b|\bmana\b/iu.test(oracleAll);
+    const claimsDraw = /\b(draws?\s+a?\s*cards?|card\s+draw)\b/iu.test(fact);
+    const hasDraw = /\bdraw\b/iu.test(oracleAll);
+    if (claimsMana && !hasMana) {
+      dropped.push({
+        fact: fact.slice(0, 200),
+        why: `Mechanical claim contradicts catalog Oracle text for ${cards.map(c => c.name).join(', ')} (no mana ability in Oracle text).`,
+      });
+      continue;
+    }
+    if (claimsDraw && !hasDraw) {
+      dropped.push({
+        fact: fact.slice(0, 200),
+        why: `Mechanical claim contradicts catalog Oracle text for ${cards.map(c => c.name).join(', ')} (no draw effect in Oracle text).`,
+      });
+      continue;
+    }
+    kept.push({
+      ...item,
+      catalogCheck: {
+        status: cards.length > 1 ? 'uncertain_interaction' : 'flagged_for_review',
+        cards: cards.map(c => ({ name: c.name, text: c.text || '' })),
+        note: 'Catalog Oracle text retrieved; complex or strategic interactions still require human review.',
+      },
+    });
+  }
+  return kept;
+}
+
 function commitExtraction(d, id, token, model, proposals, deckScope = {}) {
   d.exec('BEGIN IMMEDIATE');
   try {
@@ -360,12 +406,28 @@ function commitExtraction(d, id, token, model, proposals, deckScope = {}) {
   }
 }
 
-function stageProposals(d, id, proposals, deckScope = {}) {
+export function stageProposals(d, id, proposals, deckScope = {}) {
   const insert = d.prepare(`INSERT OR IGNORE INTO memory_evidence
     (proposal_id, turn_id, quote, quote_start, turn_at, activity_id, activity_run_id, activity_context_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
   for (const item of proposals) {
+    const isInstruction = item.category === 'instruction';
+    const provenance = isInstruction ? 'operator' : SUBJECTS[item.about].provenance;
+    const isScopedMagic = Boolean(deckScope.deckId) || item.about === 'steve';
+    const evidenceStatus = isInstruction
+      ? 'untested_instruction'
+      : isScopedMagic
+        ? 'untested_hypothesis'
+        : 'supported';
+    const confidence = isScopedMagic ? 0.45 : undefined;
     const proposal = stageMemoryProposal({
-      ...item, provenance: SUBJECTS[item.about].provenance, extractionId: id, memoryAction: item.action, targetMemoryId: item.targetId,
+      ...item,
+      provenance,
+      ...(confidence !== undefined && { confidence }),
+      evidenceStatus,
+      catalogCheck: item.catalogCheck ?? null,
+      extractionId: id,
+      memoryAction: item.action,
+      targetMemoryId: item.targetId,
       cardNames: item.cardNames ?? [],
       sourceTurnIds: [...new Set(item.evidence.map(({ turn }) => turn.id))],
       deckId: deckScope.deckId ?? null,
@@ -465,8 +527,11 @@ export async function extractMemoryExchange(id) {
       maxTokens: brew ? 12000 : 3000, timeoutMs: game || brew ? 3 * TIMEOUT_MS : TIMEOUT_MS, enableThinking: false,
     }, config);
     const dropped = [];
-    const proposals = validateProposals(completion, turns, targets, active, { selfOnly, lenient, brew, dropped });
-    if (brew) await tagDeckCards(d, deckScope.deckId, proposals);
+    let proposals = validateProposals(completion, turns, targets, active, { selfOnly, lenient, brew, dropped });
+    if (brew) {
+      await tagDeckCards(d, deckScope.deckId, proposals);
+      proposals = groundBrewProposals(proposals, { dropped });
+    }
     commitExtraction(d, id, token, completion.model, proposals, deckScope);
     if (dropped.length) console.log(`${game ? 'Game' : 'Brew'} extraction #${id}: dropped ${dropped.length} citation(s) or suggestion(s) that didn't check out:`, dropped);
     return { exchange: getMemoryExchange(id), replayed: false, dropped };

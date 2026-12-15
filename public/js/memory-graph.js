@@ -194,7 +194,7 @@ export const STEVE_CORE = '#ffd98a';
 export function seedPosition(id, positions, links, count, side = null) {
   const anchor = linksOf(links, id).map(item => positions.get(item.id)).find(Boolean);
   const angle = hash(id) * Math.PI * 2;
-  const centerX = side ? SIDE_X[side] : 0;
+  const centerX = side ? (SIDE_X[side] ?? 0) : 0;
   if (anchor && !side) return { x: anchor.x + Math.cos(angle) * 40, y: anchor.y + Math.sin(angle) * 40 };
   const radius = 40 + Math.sqrt(count) * 22 * (0.6 + hash(id + 9) * 0.4);
   return { x: centerX + Math.cos(angle) * radius, y: Math.sin(angle) * radius };
@@ -273,7 +273,7 @@ export function stepLayout(nodes, links, heat, reactions = new Map(), sides = ne
   for (const node of list) {
     // Each side has its own center; links across still pull, so bridges lean toward the middle.
     const side = sides.get(node.id);
-    node.vx -= (node.x - (side ? SIDE_X[side] : 0)) * (side ? LAYOUT.sidePull : LAYOUT.liftPull) * heat;
+    node.vx -= (node.x - (side ? (SIDE_X[side] ?? 0) : 0)) * (side ? LAYOUT.sidePull : LAYOUT.liftPull) * heat;
     node.vy -= node.y * LAYOUT.liftPull * heat;
     if (node.pinned) {
       node.vx = 0;
@@ -380,7 +380,7 @@ export class MemoryGraph {
     this.byId = new Map(all.map(memory => [memory.id, memory]));
     this.matching = new Set(items.map(memory => memory.id));
     this.reactions = new Map(all.map(memory => [memory.id, memoryFeelings(memory).feelings]));
-    this.sides = new Map(all.map(memory => [memory.id, memory.about === 'steve' ? 'steve' : 'user']));
+    this.sides = new Map(all.map(memory => [memory.id, memory.about === 'deck' ? 'deck' : (memory.about === 'steve' ? 'steve' : 'user')]));
     const sidesChanged = this.sideSignature !== (this.sideSignature = [...this.sides].map(([id, side]) => `${id}${side[0]}`).join());
     if (this.reactionFocus && !all.some(memory => this.reactions.get(memory.id).includes(this.reactionFocus))) this.reactionFocus = null;
     this.links = links.filter(link => this.byId.has(link.from) && this.byId.has(link.to));
@@ -620,6 +620,13 @@ export class MemoryGraph {
 
   renderList() {
     this.list.innerHTML = '';
+    if (this.scope?.deckId) {
+      const memories = this.items.filter(memory => !memory.guest);
+      if (!memories.length) return;
+      this.list.append(this.element('p', 'memory-list-heading memory-list-heading--steve', `Deck memories · ${memories.length}`));
+      for (const memory of memories) this.list.append(this.listCard(memory));
+      return;
+    }
     for (const [side, heading] of [['user', 'About you'], ['steve', 'About Steve']]) {
       const memories = this.items.filter(memory => !memory.guest && (memory.about === 'steve' ? 'steve' : 'user') === side);
       if (!memories.length) continue;
@@ -1352,10 +1359,13 @@ export class MemoryGraph {
     ctx.globalAlpha = 1;
   }
 
-  /** A soft title under each constellation: About you, About Steve. */
+  /** A soft title under each constellation: About you, About Steve (or Deck memory in deck scope). */
   paintRegions(screen, lit) {
     const ctx = this.ctx;
-    for (const [side, text, color] of [['user', 'About you', '#bae6fd'], ['steve', 'About Steve', STEVE_CORE]]) {
+    const regions = this.scope?.deckId
+      ? [['deck', 'Deck memory', STEVE_CORE]]
+      : [['user', 'About you', '#bae6fd'], ['steve', 'About Steve', STEVE_CORE]];
+    for (const [side, text, color] of regions) {
       // Placed under the whole constellation, so a chosen star doesn't pull its title away.
       const points = [...this.sides].filter(([id, s]) => s === side && screen.has(id) && this.matching.has(id) && lit(id) > 0).map(([id]) => screen.get(id));
       if (!points.length) continue;
@@ -1632,7 +1642,7 @@ export class MemoryGraph {
         ctx.stroke();
         ctx.globalAlpha = alpha;
       }
-      const steve = this.sides.get(id) === 'steve';
+      const steve = this.sides.get(id) === 'steve' || this.sides.get(id) === 'deck';
       ctx.fillStyle = steve ? STEVE_CORE : '#fff3ff';
       ctx.beginPath();
       ctx.arc(x, y, Math.max(1.4, r * 0.42), 0, Math.PI * 2);

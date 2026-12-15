@@ -44,6 +44,27 @@ const DEFAULT_LLM_CONFIG = {
   autoSleep: false,
 };
 export const THINKING_EFFORTS = Object.freeze(['none', 'low', 'medium', 'high', 'xhigh', 'max']);
+export const DEFAULT_MAGIC_RECALL_CONFIG = Object.freeze({
+  algorithm: 'situated',
+  promptMode: 'modular',
+  weights: {
+    semantic: 1.0,
+    card: 1.0,
+    decision: 1.0,
+    objective: 1.0,
+    confidence: 1.0,
+    provenance: 1.0,
+    trackRecord: 1.0,
+  },
+});
+
+export function defaultEvidenceStatus(provenance = 'user_stated') {
+  const p = String(provenance || '').toLowerCase();
+  if (p === 'authoritative') return 'verified';
+  if (p === 'operator' || p === 'user_stated') return 'untested_instruction';
+  if (p === 'experience') return 'supported';
+  return 'untested_hypothesis';
+}
 
 let db = null;
 let vectorSearchAvailable = false;
@@ -488,17 +509,24 @@ export function initMemoryStore() {
     ['memory_branch', 'TEXT'],
     ['deck_version', 'INTEGER'],
     ['card_names_json', "TEXT DEFAULT '[]'"],
+    ['evidence_status', "TEXT DEFAULT 'untested_hypothesis'"],
+    ['catalog_check_json', 'TEXT DEFAULT NULL'],
   ]);
   ensureCols('memory_proposals', [
     ['deck_id', 'TEXT'],
     ['memory_branch', 'TEXT'],
     ['deck_version', 'INTEGER'],
+    ['evidence_status', "TEXT DEFAULT 'untested_hypothesis'"],
+    ['catalog_check_json', 'TEXT DEFAULT NULL'],
   ]);
   ensureCols('training_exchanges', [
     ['deck_id', 'TEXT'],
     ['memory_branch', 'TEXT'],
     ['deck_version', 'INTEGER'],
     ['source_key', 'TEXT'],
+  ]);
+  ensureCols('deck_memory_revision_items', [
+    ['evidence_status', "TEXT DEFAULT 'untested_hypothesis'"],
   ]);
   db.exec(`
     CREATE INDEX IF NOT EXISTS ltm_facts_deck_branch_idx ON ltm_facts(deck_id, memory_branch, status);
@@ -548,6 +576,52 @@ export function writeIdentityContext(markdownText, sourceTurnIds = []) {
 
 export function getLatestIdentityRevision() {
   return withLineage(getDb().prepare('SELECT * FROM identity_revisions WHERE generation = 2 ORDER BY id DESC LIMIT 1').get());
+}
+
+export function getMagicRecallConfig() {
+  try {
+    const saved = JSON.parse(fs.readFileSync(LLM_CONFIG_PATH, 'utf8'));
+    const raw = saved?.magicRecall || {};
+    const algorithm = raw.algorithm === 'semantic' ? 'semantic' : 'situated';
+    const promptMode = raw.promptMode === 'monolithic' ? 'monolithic' : 'modular';
+    const weights = {};
+    for (const [k, def] of Object.entries(DEFAULT_MAGIC_RECALL_CONFIG.weights)) {
+      const val = Number(raw.weights?.[k]);
+      weights[k] = Number.isFinite(val) && val >= 0 && val <= 5 ? val : def;
+    }
+    return { algorithm, promptMode, weights };
+  } catch {
+    return {
+      algorithm: DEFAULT_MAGIC_RECALL_CONFIG.algorithm,
+      promptMode: DEFAULT_MAGIC_RECALL_CONFIG.promptMode,
+      weights: { ...DEFAULT_MAGIC_RECALL_CONFIG.weights },
+    };
+  }
+}
+
+export function saveMagicRecallConfig(patch = {}) {
+  const current = getMagicRecallConfig();
+  let saved = {};
+  try { saved = JSON.parse(fs.readFileSync(LLM_CONFIG_PATH, 'utf8')); } catch { saved = {}; }
+  const algorithm = patch.algorithm === 'semantic' ? 'semantic'
+    : patch.algorithm === 'situated' ? 'situated'
+      : current.algorithm;
+  const promptMode = patch.promptMode === 'monolithic' ? 'monolithic'
+    : patch.promptMode === 'modular' ? 'modular'
+      : current.promptMode;
+  const weights = { ...current.weights };
+  if (patch.weights && typeof patch.weights === 'object') {
+    for (const key of Object.keys(DEFAULT_MAGIC_RECALL_CONFIG.weights)) {
+      if (patch.weights[key] === undefined) continue;
+      const val = Number(patch.weights[key]);
+      if (!Number.isFinite(val) || val < 0 || val > 5) throw new Error(`Invalid weight for ${key} (0–5).`);
+      weights[key] = Math.round(val * 100) / 100;
+    }
+  }
+  const magicRecall = { algorithm, promptMode, weights };
+  fs.mkdirSync(path.dirname(LLM_CONFIG_PATH), { recursive: true });
+  fs.writeFileSync(LLM_CONFIG_PATH, JSON.stringify({ ...saved, magicRecall }, null, 2));
+  return magicRecall;
 }
 
 export function getLlmConfig() {
@@ -782,6 +856,8 @@ export function stageMemoryProposal({
   memoryBranch = null,
   deckVersion = null,
   cardNames = [],
+  evidenceStatus = null,
+  catalogCheck = null,
 }) {
   const cleanKey = String(key || '')
     .trim()
@@ -818,11 +894,13 @@ export function stageMemoryProposal({
 
   const now = new Date().toISOString();
   const lineage = sourceLineage(d, sourceTurnIds, sourceScope);
+  const resolvedStatus = String(evidenceStatus || defaultEvidenceStatus(provenance));
+  const catalogJson = catalogCheck && typeof catalogCheck === 'object' ? JSON.stringify(catalogCheck) : null;
   const info = d
     .prepare(
       `INSERT INTO memory_proposals (proposed_key, fact, category, provenance, confidence, rationale, status, created_at, source_turn_ids, activity_refs_json, source_scope, generation,
-         extraction_id, memory_action, target_memory_id, deck_id, memory_branch, deck_version, card_names_json)
-       VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, 2, ?, ?, ?, ?, ?, ?, ?)`,
+         extraction_id, memory_action, target_memory_id, deck_id, memory_branch, deck_version, card_names_json, evidence_status, catalog_check_json)
+       VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, 2, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       cleanKey,
@@ -840,6 +918,8 @@ export function stageMemoryProposal({
       scopeBranch,
       deckVersion ?? null,
       JSON.stringify([...new Set((Array.isArray(cardNames) ? cardNames : []).map(c => String(c || '').trim()).filter(Boolean))]),
+      resolvedStatus,
+      catalogJson,
     );
 
   return {
@@ -963,7 +1043,11 @@ function approveExtractedMemory(d, proposal, options) {
       counter++;
     } while (active.some(row => row.key === options.key));
   }
-  return admitFact(options);
+  return admitFact({
+    ...options,
+    evidenceStatus: proposal.evidence_status ?? options.evidenceStatus ?? null,
+    catalogCheck: proposal.catalog_check_json ? (() => { try { return JSON.parse(proposal.catalog_check_json); } catch { return null; } })() : (options.catalogCheck ?? null),
+  });
 }
 
 /**
@@ -985,6 +1069,8 @@ export function admitFact({
   memoryBranch = null,
   deckVersion = null,
   cardNames = [],
+  evidenceStatus = null,
+  catalogCheck = null,
 }) {
   const d = getDb();
   const cleanKey = String(key || '')
@@ -1026,11 +1112,13 @@ export function admitFact({
     const lineage = sourceLineage(d, sourceTurnIds, sourceScope);
     const affectSnapshot = affect === undefined ? getAffectStateForTurns(sourceTurnIds) : affect;
     const affectJson = affectSnapshot && typeof affectSnapshot === 'object' ? JSON.stringify(affectSnapshot) : null;
+    const resolvedStatus = String(evidenceStatus || defaultEvidenceStatus(provenance));
+    const catalogJson = catalogCheck && typeof catalogCheck === 'object' ? JSON.stringify(catalogCheck) : null;
 
     const info = d
       .prepare(
-        `INSERT INTO ltm_facts (key, fact, category, provenance, confidence, status, proposal_id, digest, created_at, source_turn_ids, activity_refs_json, source_scope, kind, affect_json, generation, deck_id, memory_branch, deck_version, card_names_json)
-         VALUES (?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?, 2, ?, ?, ?, ?)`,
+        `INSERT INTO ltm_facts (key, fact, category, provenance, confidence, status, proposal_id, digest, created_at, source_turn_ids, activity_refs_json, source_scope, kind, affect_json, generation, deck_id, memory_branch, deck_version, card_names_json, evidence_status, catalog_check_json)
+         VALUES (?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?, 2, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         cleanKey,
@@ -1048,6 +1136,8 @@ export function admitFact({
         scopeBranch,
         deckVersion ?? null,
         cleanCards,
+        resolvedStatus,
+        catalogJson,
       );
 
     const newId = Number(info.lastInsertRowid);

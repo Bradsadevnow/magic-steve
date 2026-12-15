@@ -102,7 +102,7 @@ function describeMemory(row, traceQuery, recent) {
   const keywords = sourceTraces.flatMap(source => JSON.parse(source.search_keywords || '[]'));
   const last = recent.get(row.id);
   return {
-    ...row, about: row.provenance === 'steve_self' ? 'steve' : 'user', reactions: [...new Set(cleanTags)], keywords: [...new Set(keywords)], date: usable.at(-1)?.created_at || row.created_at,
+    ...row, about: row.deck_id ? 'deck' : (row.provenance === 'steve_self' ? 'steve' : 'user'), reactions: [...new Set(cleanTags)], keywords: [...new Set(keywords)], date: usable.at(-1)?.created_at || row.created_at,
     affect: parseAffectSnapshot(row.affect_json),
     // Every mood stamp, strongest first: more than one after a merge.
     moods: memoryMoods(row),
@@ -293,8 +293,90 @@ export function feelingDelta(appraisal) {
   return { lean, strength, feeling: [primary.id, ...(secondary && secondary !== primary ? [secondary.id] : [])].join(', ') };
 }
 
+function isSituatedEligible(memory, situated) {
+  if (!situated?.decisionType) return { ok: true };
+  const cat = String(memory.category || '').toLowerCase();
+  if (cat === 'mulligan' && situated.decisionType !== 'mulligan') {
+    return { ok: false, reason: 'mulligan_only' };
+  }
+  if (situated.decisionType === 'mulligan' && (cat === 'tactics' || cat === 'threats')) {
+    return { ok: false, reason: 'non_mulligan_tactics' };
+  }
+  return { ok: true };
+}
+
+function decisionFactor(category, decisionType) {
+  const cat = String(category || '').toLowerCase();
+  if (decisionType === 'mulligan') {
+    if (cat === 'mulligan') return 1.0;
+    if (cat === 'game_plan') return 0.6;
+    return 0.3;
+  }
+  if (decisionType === 'combat' || decisionType === 'declare_blockers' || decisionType === 'declare_attackers') {
+    if (cat === 'tactics' || cat === 'threats' || cat === 'instruction') return 0.9;
+    if (cat === 'synergy' || cat === 'game_plan') return 0.6;
+    return 0.4;
+  }
+  if (decisionType === 'planning') {
+    if (cat === 'game_plan' || cat === 'synergy' || cat === 'instruction') return 0.9;
+    if (cat === 'threats' || cat === 'tactics') return 0.6;
+    return 0.4;
+  }
+  if (cat === 'tactics' || cat === 'synergy' || cat === 'threats' || cat === 'instruction') return 0.75;
+  if (cat === 'game_plan') return 0.55;
+  return 0.4;
+}
+
+function provenanceFactor(provenance) {
+  const p = String(provenance || '').toLowerCase();
+  if (p === 'authoritative') return 1.0;
+  if (p === 'operator' || p === 'user_stated') return 0.9;
+  if (p === 'experience') return 0.75;
+  return 0.5;
+}
+
+function scoreSituatedMemory({ memory, cardNames, cardRelevant, wordPoints, meaningPoints, situated, weights, trackRecord }) {
+  const visibleSet = new Set((situated.visibleCards || []).map(c => String(c || '').trim().toLowerCase()).filter(Boolean));
+  const visibleMatch = cardNames.some(c => visibleSet.has(String(c || '').trim().toLowerCase()));
+  const objTerms = terms([situated.activeStrategy || '', ...(situated.activeObjectives || [])].join(' '));
+  const factTerms = foldedTerms(memory.fact);
+  const objHits = objTerms.size ? [...objTerms].filter(w => factTerms.has(fold(w))).length : 0;
+
+  const raw = {
+    semantic: Math.min(1, (wordPoints + meaningPoints) / 14),
+    card: !cardNames.length ? 0.25 : visibleMatch ? 1.0 : cardRelevant ? 0.5 : 0.05,
+    decision: decisionFactor(memory.category, situated.decisionType),
+    objective: objTerms.size ? Math.min(1, objHits / Math.min(4, objTerms.size)) : 0.25,
+    confidence: Math.max(0, Math.min(1, Number(memory.confidence ?? 0.45))),
+    provenance: provenanceFactor(memory.provenance),
+    trackRecord: Number.isFinite(trackRecord) ? Math.max(0, Math.min(1, trackRecord)) : 0.5,
+  };
+  const factors = {};
+  const roundTo = (v, d = 3) => Number(Number(v).toFixed(d));
+  let total = 0;
+  for (const [key, rVal] of Object.entries(raw)) {
+    const w = Number.isFinite(Number(weights?.[key])) ? Number(weights[key]) : 1;
+    const weighted = roundTo(rVal * w, 4);
+    factors[key] = { raw: roundTo(rVal, 3), weight: w, weighted };
+    total += weighted;
+  }
+  return { score: roundTo(total, 4), factors };
+}
+
 export function searchMemories(queryText, appraisal, vector = null, currentAffect = null, options = {}) {
-  const { deckId = null, memoryBranch = 'main', pinnedRevision = null, currentDeckCards = null } = options || {};
+  const {
+    deckId = null,
+    memoryBranch = 'main',
+    pinnedRevision = null,
+    currentDeckCards = null,
+    situated = null,
+    recallConfig = null,
+    trackRecordFn = null,
+  } = options || {};
+  const algorithm = situated && (recallConfig?.algorithm ?? 'situated') === 'situated' ? 'situated' : 'semantic';
+  const weights = recallConfig?.weights || {
+    semantic: 1, card: 1, decision: 1, objective: 1, confidence: 1, provenance: 1, trackRecord: 1,
+  };
   const scopeDeck = deckId ? String(deckId) : null;
   const scopeBranch = scopeDeck ? String(memoryBranch || 'main') : null;
   const deckCardSet = currentDeckCards
@@ -319,16 +401,23 @@ export function searchMemories(queryText, appraisal, vector = null, currentAffec
   const lookFor = new Set([...queryWords, ...[...keywords].map(fold)]);
   const gateWords = new Set([...queryWords, ...[...searchPhrases].map(fold)]);
   const candidates = [];
+  const filteredOut = [];
   const eligible = new Map();
   for (const memory of listMemoryLibrary({ deckId: scopeDeck, memoryBranch: scopeBranch, pinnedRevision })) {
     if (!memory.recallEligible) continue;
-    let cardRelevant = true;
-    if (deckCardSet) {
-      let cardNames = [];
-      try { cardNames = JSON.parse(memory.card_names_json || '[]'); } catch { cardNames = []; }
-      if (Array.isArray(cardNames) && cardNames.length > 0) {
-        cardRelevant = cardNames.some(c => deckCardSet.has(String(c || '').trim().toLowerCase()));
+    if (algorithm === 'situated') {
+      const check = isSituatedEligible(memory, situated);
+      if (!check.ok) {
+        filteredOut.push({ id: memory.id, key: memory.key, category: memory.category, reason: check.reason });
+        continue;
       }
+    }
+    let cardRelevant = true;
+    let cardNames = [];
+    try { cardNames = JSON.parse(memory.card_names_json || '[]'); } catch { cardNames = []; }
+    if (!Array.isArray(cardNames)) cardNames = [];
+    if (deckCardSet && cardNames.length > 0) {
+      cardRelevant = cardNames.some(c => deckCardSet.has(String(c || '').trim().toLowerCase()));
     }
     const scopedMemory = { ...memory, cardRelevant };
     eligible.set(memory.id, scopedMemory);
@@ -339,7 +428,7 @@ export function searchMemories(queryText, appraisal, vector = null, currentAffec
     const topicWord = [...gateWords].some(word => label.has(word) || fact.has(word));
     const distance = distances.get(memory.id);
     const similarity = Number.isFinite(distance) ? Math.max(0, 1 - distance) : null;
-    if (!(topicWord || similarity >= T.meaningGate)) continue;
+    if (algorithm !== 'situated' && !(topicWord || similarity >= T.meaningGate)) continue;
     const words = [...lookFor].map(word => {
       const parts = [label.has(word) && 'label', fact.has(word) && 'fact', phrases.has(word) && 'phrases'].filter(Boolean);
       return { word, parts, points: parts.reduce((sum, part) => sum + T.fields[part], 0) };
@@ -357,9 +446,16 @@ export function searchMemories(queryText, appraisal, vector = null, currentAffec
     const memoryLean = moodLean(memory.affect);
     const salience = 1 + T.salience * (memoryLean ? Math.min(1, size(memoryLean) / STRONG_MOOD) : 0);
     const repetition = 1 - T.repetition * memory.recentlyUsed;
-    const score = relevance * emotion * salience * repetition;
+    let score = relevance * emotion * salience * repetition;
+    let situatedFactors = null;
+    if (algorithm === 'situated') {
+      const trackRecord = trackRecordFn ? trackRecordFn(memory.id) : null;
+      const sit = scoreSituatedMemory({ memory, cardNames, cardRelevant, wordPoints, meaningPoints, situated, weights, trackRecord });
+      score = sit.score;
+      situatedFactors = sit.factors;
+    }
     const textWords = [...lookFor].filter(word => label.has(word) || fact.has(word));
-    candidates.push({ memory: scopedMemory, similarity, relevance, moodMatch: match, feelingMatch, score,
+    candidates.push({ memory: scopedMemory, similarity, relevance, moodMatch: match, feelingMatch, score, situatedFactors,
       matches: textWords.filter(word => queryWords.has(word)).length,
       keywordMatches: textWords.filter(word => !queryWords.has(word)).length,
       matchedWords: words.map(word => word.word),
@@ -436,12 +532,15 @@ export function searchMemories(queryText, appraisal, vector = null, currentAffec
     relevance: round(breakdown.relevance), mood: round(breakdown.mood), feeling: round(breakdown.feeling), emotion: round(breakdown.emotion),
     salience: round(breakdown.salience), repetition: round(breakdown.repetition), score: round(breakdown.score),
   });
-  const explain = ({ memory, matches, keywordMatches, similarity, matchedWords, relevance, moodMatch: match, feelingMatch, score, via, linkNote, breakdown, rawRank }) => ({
-    id: memory.id, kind: memory.kind, matches, keywordMatches, matchedWords: matchedWords.slice(0, 8),
+  const explain = ({ memory, matches, keywordMatches, similarity, matchedWords, relevance, moodMatch: match, feelingMatch, score, via, linkNote, breakdown, rawRank, situatedFactors }) => ({
+    id: memory.id, kind: memory.kind, category: memory.category, provenance: memory.provenance,
+    evidenceStatus: memory.evidence_status || null, fact: memory.fact,
+    matches, keywordMatches, matchedWords: matchedWords.slice(0, 8),
     similarity: similarity === null ? null : round(similarity, 3), relevance: round(relevance), moodMatch: round(match),
     ...(feelingMatch !== undefined ? { feelingMatch: round(feelingMatch) } : {}),
     score: round(score), reactions: memory.reactions, recentlyUsed: memory.recentlyUsed > 0,
     ...(rawRank ? { rawRank } : {}), ...(breakdown ? { breakdown: roundBreakdown(breakdown) } : {}),
+    ...(situatedFactors ? { situatedFactors } : {}),
     ...(feelingOf(memory.affect) ? { feeling: feelingOf(memory.affect) } : {}), ...(via ? { via, linkNote } : {}),
   });
   // What the modifiers pushed out: memories in the top slots on relevance alone that did not come back, and why.
@@ -456,6 +555,8 @@ export function searchMemories(queryText, appraisal, vector = null, currentAffec
   }));
   return {
     candidates: candidates.length,
+    algorithm,
+    ...(algorithm === 'situated' ? { recallWeights: weights, filteredOut } : {}),
     ...(scopeDeck ? { deckId: scopeDeck, branch: scopeBranch, revision: pinnedRevision } : {}),
     memories: selected.map(item => ({ ...item.memory, recallBucket: item.bucket,
       ...(feelingOf(item.memory.affect) ? { feeling: feelingOf(item.memory.affect) } : {}),

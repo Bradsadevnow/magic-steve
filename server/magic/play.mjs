@@ -34,7 +34,7 @@ import { pathToFileURL } from 'node:url';
 import { createTableWarden } from './table-boundary.mjs';
 import { createSituation, observeWhilePlaying, seatBoard } from './situation.mjs';
 import {
-  MODES, PLANNING_MODES, MEMORY_MODES, KNOWLEDGE_MODES, RECALL_SHOWN, renderRecall, systemPrompt, planningSystemPrompt, renderBoard, renderDecision, parseReply, validateReply,
+  MODES, PLANNING_MODES, MEMORY_MODES, KNOWLEDGE_MODES, RECALL_SHOWN, renderRecall, systemPrompt, planningSystemPrompt, assembleDecisionSystemPrompt, renderBoard, renderDecision, parseReply, validateReply,
   fallbackMove, onlyPass, passIsLegal, isPriority,
 } from './decide.mjs';
 
@@ -227,7 +227,7 @@ export async function playGame(options) {
 async function playGameLoop({
   bridge, callModel, record, mode = 'planning', temperature = 0.2, maxTokens = 300,
   log = () => {}, clock = () => performance.now(), startRetries = 150, startRetryMs = 2000, planMaxTokens = 600,
-  control = null, recall = null, recallKnowledge = null, rules = null, deckMemory = '', captureVisibleState = false, commander = false,
+  control = null, recall = null, recallKnowledge = null, rules = null, deckMemory = '', captureVisibleState = false, commander = false, promptMode = 'modular',
 }, keepObserver) {
   // rules (D-023, optional): (p) -> { text, ids } | null, the official rules for the keywords in view. Off unless given.
   // recall (the Memory rung; the server's memory search): async (text) -> searchMemories' result, or null.
@@ -269,12 +269,51 @@ async function playGameLoop({
     }
   }
 
-  /** One recall for a prompt: the memories shown, and the whole search recorded on the row (for the mind screen). */
-  async function remember(row, text, shown) {
+/** Infer the situated decision type from XMage's prompt or call kind. */
+function inferDecisionType(p, kind) {
+  if (kind === 'planning') return 'planning';
+  const at = String(p?.action_type || '').toUpperCase();
+  const msg = String(p?.message || '').toLowerCase();
+  if (at === 'GAME_MULLIGAN' || msg.includes('mulligan')) return 'mulligan';
+  if (at === 'GAME_DECLARE_BLOCKERS' || msg.includes('select blockers')) return 'declare_blockers';
+  if (at === 'GAME_DECLARE_ATTACKERS' || msg.includes('select attackers')) return 'declare_attackers';
+  if (at === 'GAME_SELECT' || at === 'GAME_ASK' || at === 'GAME_CHOOSE_CHOICE') return 'choice';
+  if (at.includes('COMBAT')) return 'combat';
+  return 'priority';
+}
+
+/** Build the situated state projection passed to recall from the current prompt and ledger. */
+function buildSituatedContext(p, { ledger, recent = '', kind = 'decision', stateRevision = null } = {}) {
+  const me = (p?.board || []).find((pl) => pl.is_you) || {};
+  const them = (p?.board || []).filter((pl) => !pl.is_you);
+  const visibleCards = [...new Set([
+    ...names(me.hand),
+    ...names(me.battlefield),
+    ...them.flatMap((pl) => names(pl.battlefield)),
+    ...((p?.stack || []).map((s) => s.name).filter(Boolean)),
+    ...((p?.incoming_attackers || []).map((a) => a.name).filter(Boolean)),
+    ...((p?.choices || []).map((c) => c.name).filter(Boolean)),
+  ])];
+  const activeEntries = (ledger?.entries || []).filter((e) => e.status === 'active');
+  const strategyEntry = activeEntries.find((e) => e.kind === 'goal' || e.kind === 'strategy');
+  const activeObjectives = activeEntries.map((e) => e.versions?.at(-1)?.text).filter(Boolean);
+  return {
+    decisionType: inferDecisionType(p, kind),
+    phase: p?.context || null,
+    activeStrategy: strategyEntry?.versions?.at(-1)?.text || '',
+    activeObjectives,
+    visibleCards,
+    recentChanges: String(recent || '').slice(-400),
+    stateRevision,
+  };
+}
+
+/** One recall for a prompt: the memories shown, and the whole search recorded on the row (for the mind screen). */
+  async function remember(row, text, shown, situated = null) {
     if (!memoryOn || !text.trim()) return '';
     const t0 = clock();
     let found = null;
-    try { found = await recall(text); } catch (e) {
+    try { found = await recall(text, situated ? { situated } : undefined); } catch (e) {
       row.recall = { query: text, error: e.message };
       emit('recall', { ...recallFrame(row), ...row.recall });
       return '';
@@ -288,8 +327,12 @@ async function playGameLoop({
     for (const m of memories) recalledIds.set(m.id, (recalledIds.get(m.id) || 0) + 1);
     row.recall = {
       query: text, ms: Math.round(clock() - t0), candidates: found?.candidates ?? 0, strategy: found?.strategy ?? null,
+      ...(found?.algorithm != null ? { algorithm: found.algorithm } : {}),
+      ...(found?.recallWeights != null ? { recall_weights: found.recallWeights } : {}),
+      ...(situated?.stateRevision != null ? { state_revision: situated.stateRevision } : {}),
       ...(found?.branch != null ? { branch: found.branch } : {}),
       ...(found?.revision !== undefined ? { pinned_revision: found.revision } : {}),
+      ...(found?.filteredOut?.length ? { filtered_out: found.filteredOut } : {}),
       retrieved: memories.map((m) => ({
         id: m.id,
         key: m.key,
@@ -359,7 +402,8 @@ async function playGameLoop({
     const row = { n: planning, turn, at_decision: totals.decisions + 1, context: p.context, prompt,
       ...(situation && { state_revision: situation.current?.game_seq === p.game_seq ? situation.current.revision : null }),
       open_flags_before: openFlags(ledger).map((f) => f.id), attempts: [], calls: [] };
-    const remembered = await remember(row, planningQuery(p, ledger), knowledgeOn ? 2 : RECALL_SHOWN.planning);
+    const remembered = await remember(row, planningQuery(p, ledger), knowledgeOn ? 2 : RECALL_SHOWN.planning,
+      buildSituatedContext(p, { ledger, kind: 'planning', stateRevision: row.state_revision ?? null }));
     if (remembered) row.prompt = prompt = `${remembered}\n\n${prompt}`;
     const knowledgeText = await rememberKnowledge(row, p);
     if (knowledgeText) row.prompt = prompt = `=== DOMAIN KNOWLEDGE ===\n${knowledgeText}\n\n${prompt}`;
@@ -540,10 +584,13 @@ async function playGameLoop({
           row.casting = casting;
           prompt = `=== IN PROGRESS ===\n${castingLine(casting)}\n\n${prompt}`;
         }
-        const remembered = await remember(row, decisionQuery(p), knowledgeOn ? 1 : RECALL_SHOWN.decision);
-        if (remembered) prompt = `=== RECALLED LESSONS ===\n${remembered}\n\n${prompt}`;
+        let hasMemories = false;
+        let hasKnowledge = false;
+        const remembered = await remember(row, decisionQuery(p), knowledgeOn ? 1 : RECALL_SHOWN.decision,
+          buildSituatedContext(p, { ledger, recent: evidence.peekRecent(), kind: 'decision', stateRevision: row.state_revision ?? null }));
+        if (remembered) { hasMemories = true; prompt = `=== RECALLED LESSONS ===\n${remembered}\n\n${prompt}`; }
         const knowledgeText = await rememberKnowledge(row, p);
-        if (knowledgeText) prompt = `=== DOMAIN KNOWLEDGE ===\n${knowledgeText}\n\n${prompt}`;
+        if (knowledgeText) { hasKnowledge = true; prompt = `=== DOMAIN KNOWLEDGE ===\n${knowledgeText}\n\n${prompt}`; }
         if (planningOn) {
           // Only the active ledger goes in; its full history stays in plans.jsonl.
           row.ledger_tokens = ledgerTokens(ledgerText);
@@ -555,10 +602,23 @@ async function playGameLoop({
           row.coach_notes = coachNotes;
           prompt = `=== COACHING ===\n${coachNotes}\n\n${prompt}`;
         }
-        return prompt;
+        return { prompt, hasMemories, hasKnowledge };
       }
-      row.prompt = await decisionPrompt();
-      let messages = [{ role: 'system', content: system }, { role: 'user', content: row.prompt }];
+      const built = await decisionPrompt();
+      row.prompt = built.prompt;
+      const assembled = assembleDecisionSystemPrompt(p, {
+        mode, commander, planningOn,
+        hasMemories: built.hasMemories, hasKnowledge: built.hasKnowledge,
+        promptMode,
+      });
+      const estimatedUserTokens = estimateTokens(row.prompt);
+      row.prompt_meta = {
+        ...assembled.meta,
+        estimated_user_tokens: estimatedUserTokens,
+        estimated_total_prompt_tokens: assembled.meta.estimated_system_tokens + estimatedUserTokens,
+        measured_prompt_tokens: null,
+      };
+      let messages = [{ role: 'system', content: assembled.system }, { role: 'user', content: row.prompt }];
       let moved = null;
       let failures = 0;
       let reconsideredState = false;
@@ -596,6 +656,9 @@ async function playGameLoop({
             estimated,
           };
           row.calls.push(cost);
+          if (attempt === 1 && row.prompt_meta && usage.prompt_tokens != null) {
+            row.prompt_meta.measured_prompt_tokens = usage.prompt_tokens;
+          }
           totals.model_calls += 1;
           totals.prompt_tokens += cost.prompt_tokens;
           totals.completion_tokens += cost.completion_tokens;
@@ -673,10 +736,15 @@ async function playGameLoop({
         if (failed) failures += 1;
         if (a.result === 'situation_reconsider') {
           basedOn = situation.current?.game_seq === p.game_seq ? situation.current : null;
-          const refreshedPrompt = await decisionPrompt();
-          a.reconsider_prompt = refreshedPrompt;
-          messages = [{ role: 'system', content: system },
-            { role: 'user', content: `A premise of your earlier move changed. Evaluate this updated situation.\n\n${refreshedPrompt}` }];
+          const refreshed = await decisionPrompt();
+          a.reconsider_prompt = refreshed.prompt;
+          const refreshedSystem = assembleDecisionSystemPrompt(p, {
+            mode, commander, planningOn,
+            hasMemories: refreshed.hasMemories, hasKnowledge: refreshed.hasKnowledge,
+            promptMode,
+          });
+          messages = [{ role: 'system', content: refreshedSystem.system },
+            { role: 'user', content: `A premise of your earlier move changed. Evaluate this updated situation.\n\n${refreshed.prompt}` }];
         } else if (!moved && !brad && failed && failures === 1) {
           messages.push({ role: 'assistant', content: content || '(no reply)' }, { role: 'user', content: retryText(a.error) });
         } else if (a.result === 'reconsider') {

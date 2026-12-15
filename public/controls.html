@@ -62,9 +62,8 @@
               <p id="memory-scope-note" class="subtext"></p>
             </div>
             <div class="memory-scope-controls">
-              <label>Branch <select id="memory-scope-branch"></select></label>
-              <button id="memory-scope-branch-add" class="btn sm quiet" type="button">+ Branch</button>
               <label>Revision <select id="memory-scope-revision"></select></label>
+              <button id="memory-scope-clear" class="btn sm quiet" type="button" title="Retire active memories for this deck and start an empty revision (past revisions stay saved).">Delete deck memories</button>
             </div>
           </div>
         </div>
@@ -302,6 +301,38 @@
               </section>
               <section id="table-recall" class="card table-recall" aria-labelledby="table-recall-title">
                 <h3 id="table-recall-title">Live recall</h3>
+                <details id="table-recall-tuning" class="recall-tuning">
+                  <summary>✨ Recall tuning</summary>
+                  <div class="recall-tuning-body">
+                    <label class="recall-tuning-row">
+                      <span>Algorithm</span>
+                      <select id="table-recall-algorithm">
+                        <option value="situated">Situated (7-factor)</option>
+                        <option value="semantic">Semantic (baseline)</option>
+                      </select>
+                    </label>
+                    <label class="recall-tuning-row">
+                      <span>Prompt</span>
+                      <select id="table-prompt-mode">
+                        <option value="modular">Modular (contextual)</option>
+                        <option value="monolithic">Monolithic (baseline)</option>
+                      </select>
+                    </label>
+                    <div id="table-recall-weights" class="recall-tuning-grid">
+                      <label class="recall-weight-row" data-weight="semantic"><span>Semantic</span><input type="range" min="0" max="2" step="0.05" data-weight-input="semantic"><output data-weight-out="semantic">0.20</output></label>
+                      <label class="recall-weight-row" data-weight="card"><span>Card</span><input type="range" min="0" max="2" step="0.05" data-weight-input="card"><output data-weight-out="card">0.25</output></label>
+                      <label class="recall-weight-row" data-weight="decision"><span>Decision</span><input type="range" min="0" max="2" step="0.05" data-weight-input="decision"><output data-weight-out="decision">0.15</output></label>
+                      <label class="recall-weight-row" data-weight="objective"><span>Objective</span><input type="range" min="0" max="2" step="0.05" data-weight-input="objective"><output data-weight-out="objective">0.15</output></label>
+                      <label class="recall-weight-row" data-weight="confidence"><span>Confidence</span><input type="range" min="0" max="2" step="0.05" data-weight-input="confidence"><output data-weight-out="confidence">0.10</output></label>
+                      <label class="recall-weight-row" data-weight="provenance"><span>Provenance</span><input type="range" min="0" max="2" step="0.05" data-weight-input="provenance"><output data-weight-out="provenance">0.10</output></label>
+                      <label class="recall-weight-row" data-weight="trackRecord"><span>Track record</span><input type="range" min="0" max="2" step="0.05" data-weight-input="trackRecord"><output data-weight-out="trackRecord">0.05</output></label>
+                    </div>
+                    <div class="recall-tuning-actions">
+                      <button id="table-recall-reset" type="button" class="btn-ghost">Reset defaults</button>
+                      <span id="table-recall-status" class="subtext" aria-live="polite"></span>
+                    </div>
+                  </div>
+                </details>
                 <label class="recall-picker">Prompt <select id="table-recall-prompt" disabled><option value="">Follow latest</option></select></label>
                 <ul id="table-recall-list" class="table-recall-list"></ul>
               </section>

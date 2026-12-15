@@ -44,6 +44,14 @@ export const KNOWLEDGE_MODES = new Set(['knowledge']);
 export const RECALL_SHOWN = { planning: 5, decision: 3 };
 
 const readPrompt = (name) => fs.readFileSync(path.join(PROMPTS, name), 'utf8').trim();
+const estimateTokens = (text) => Math.ceil(String(text || '').length / 4);
+let cachedModules = null;
+function loadDecisionModules() {
+  if (!cachedModules) {
+    cachedModules = JSON.parse(fs.readFileSync(path.join(PROMPTS, 'decision-modules.json'), 'utf8'));
+  }
+  return cachedModules;
+}
 
 /** The decision primer: the table primer plus the section on the ledger. */
 export function primer() {
@@ -61,6 +69,142 @@ export function systemPrompt(mode, { commander = false } = {}) {
   const instructions = commander ? magicIdentity('gameplay') + '\n\n' + primer().replace(/\r\n/g, '\n').split('\n\n').slice(1).join('\n\n')
     .replace(/- Mulligan questions:[^\n]+/u, '- At a mulligan prompt, follow the stated hand size and cost. Yes requests the mulligan offered and no keeps the hand.') : primer();
   return `${instructions}\n\n${readPrompt(commander ? 'commander-decision.md' : 'planning.md')}${memory}${knowledge}`;
+}
+
+/** Route a decision to composable instruction modules (structured fields first, message regex only as fallback). */
+export function selectDecisionModules(p, { mode = 'knowledge', commander = false, planningOn = false, hasMemories = false, hasKnowledge = false } = {}) {
+  const selected = [];
+  const reasons = {};
+  const add = (id, reason) => {
+    if (!reasons[id]) {
+      selected.push(id);
+      reasons[id] = reason;
+    }
+  };
+
+  add('core', 'constant core identity and JSON contract');
+  if (commander) add('commander', 'commander format');
+  if (planningOn) add('execution_contract', 'execution serves/depends_on contract');
+  if (hasMemories && MEMORY_MODES.has(mode)) add('memory_contract', 'recalled memories present');
+  if (hasKnowledge && KNOWLEDGE_MODES.has(mode)) add('knowledge_contract', 'domain knowledge present');
+
+  const at = String(p?.action_type || '').toUpperCase();
+  const rt = String(p?.response_type || '').toLowerCase();
+  const choices = p?.choices || [];
+  const msg = String(p?.message || '').toLowerCase();
+  const situation = [];
+  const addSit = (id, reason) => {
+    situation.push(id);
+    add(id, reason);
+  };
+
+  if (at === 'GAME_MULLIGAN') addSit('mulligan', 'action_type=GAME_MULLIGAN');
+  else if (/\bmulligan\b/u.test(msg)) addSit('mulligan', 'fallback message match: mulligan');
+
+  if (at === 'GAME_DECLARE_BLOCKERS' || blockerChoices(p).length > 0) {
+    addSit('declare_blockers', at === 'GAME_DECLARE_BLOCKERS' ? 'action_type=GAME_DECLARE_BLOCKERS' : 'blocker choice_type present');
+  }
+  if (at === 'GAME_DECLARE_ATTACKERS' || choices.some((c) => c.choice_type === 'attacker')) {
+    addSit('declare_attackers', at === 'GAME_DECLARE_ATTACKERS' ? 'action_type=GAME_DECLARE_ATTACKERS' : 'attacker choice_type present');
+  }
+  if (at === 'GAME_PLAY_MANA') addSit('mana', 'action_type=GAME_PLAY_MANA');
+  else if (/\bmana\b/u.test(msg) && !isPriority(p)) addSit('mana', 'fallback message match: mana');
+
+  if (rt === 'multi_amount' || at === 'GAME_GET_MULTI_AMOUNT') addSit('multi_amount', 'response_type=multi_amount');
+  else if (rt === 'amount' || rt === 'number' || at === 'GAME_GET_AMOUNT') addSit('amount', `response_type=${rt || at}`);
+
+  if (spellBeingTargeted(p) || choices.some((c) => c.target_type)) {
+    addSit('target', 'target_type or spellBeingTargeted present');
+  }
+  if (isPriority(p)) addSit('priority', 'priority decision');
+  if (rt === 'boolean' && !isPriority(p) && !situation.includes('mulligan')) {
+    addSit('boolean', 'response_type=boolean');
+  }
+  if (!situation.length && choices.length && ['GAME_SELECT', 'GAME_CHOOSE_CHOICE', 'GAME_CHOOSE_ABILITY', 'GAME_CHOOSE_MODE', 'GAME_PLAY_ABILITY'].includes(at)) {
+    addSit('priority', `structured choice action_type=${at}`);
+  }
+
+  if (!situation.length) {
+    return {
+      fallbackToMonolithic: true,
+      fallbackReason: `unrecognized decision type (action_type=${at || 'none'}, response_type=${rt || 'none'})`,
+      selected,
+      reasons,
+    };
+  }
+  return { fallbackToMonolithic: false, fallbackReason: null, selected, reasons };
+}
+
+function renderDecisionModule(id, mod, { commander }) {
+  if (mod.useMagicIdentity) return magicIdentity(mod.useMagicIdentity);
+  if (mod.fromFile) return readPrompt(mod.fromFile);
+  if (commander && mod.commanderText) return mod.commanderText;
+  if (!commander && mod.standardText) return mod.standardText;
+  return mod.text || '';
+}
+
+/** Assemble modular or monolithic decision system prompt with per-module estimated token counts. */
+export function assembleDecisionSystemPrompt(p, { mode = 'knowledge', commander = false, planningOn = false, hasMemories = false, hasKnowledge = false, promptMode = 'modular' } = {}) {
+  const library = loadDecisionModules();
+  if (promptMode === 'monolithic') {
+    const monolithic = systemPrompt(mode, { commander });
+    return {
+      system: monolithic,
+      meta: {
+        prompt_library_version: library.version,
+        prompt_mode: 'monolithic',
+        fallback_to_monolithic: false,
+        fallback_reason: null,
+        selected_modules: ['monolithic'],
+        selection_reasons: { monolithic: 'experimental control' },
+        estimated_module_tokens: { monolithic: estimateTokens(monolithic) },
+        estimated_system_tokens: estimateTokens(monolithic),
+      },
+    };
+  }
+
+  const sel = selectDecisionModules(p, { mode, commander, planningOn, hasMemories, hasKnowledge });
+  if (sel.fallbackToMonolithic) {
+    const monolithic = systemPrompt(mode, { commander });
+    return {
+      system: monolithic,
+      meta: {
+        prompt_library_version: library.version,
+        prompt_mode: 'modular',
+        fallback_to_monolithic: true,
+        fallback_reason: sel.fallbackReason,
+        selected_modules: ['monolithic'],
+        selection_reasons: { monolithic: sel.fallbackReason },
+        estimated_module_tokens: { monolithic: estimateTokens(monolithic) },
+        estimated_system_tokens: estimateTokens(monolithic),
+      },
+    };
+  }
+
+  const parts = [];
+  const estimatedModuleTokens = {};
+  for (const id of sel.selected) {
+    const mod = library.modules[id];
+    if (!mod) continue;
+    const text = renderDecisionModule(id, mod, { commander }).trim();
+    if (!text) continue;
+    parts.push(text);
+    estimatedModuleTokens[id] = estimateTokens(text);
+  }
+  const systemText = parts.join('\n\n');
+  return {
+    system: systemText,
+    meta: {
+      prompt_library_version: library.version,
+      prompt_mode: 'modular',
+      fallback_to_monolithic: false,
+      fallback_reason: null,
+      selected_modules: Object.keys(estimatedModuleTokens),
+      selection_reasons: sel.reasons,
+      estimated_module_tokens: estimatedModuleTokens,
+      estimated_system_tokens: estimateTokens(systemText),
+    },
+  };
 }
 
 /** The system prompt for the planning call at the start of each of his turns. */

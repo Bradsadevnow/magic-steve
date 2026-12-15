@@ -5,11 +5,12 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { workshopDeckFile } from './workshop.mjs';
 import { loadRules } from './rules.mjs';
 import { getDeckMemoryRevision } from '../deck-memory.mjs';
+import { getMagicRecallConfig } from '../memory.mjs';
 
 const modes = new Set(['coaching', 'autonomous', 'benchmark']);
 
 export function createCommanderRuns({ magic, workshop, directory, pinPilot, snapshotKnowledge,
-  prepare = workshopDeckFile, readDeckMemory = getDeckMemoryRevision }) {
+  prepare = workshopDeckFile, readDeckMemory = getDeckMemoryRevision, getRecallConfig = getMagicRecallConfig }) {
   let active = null;
   let opening = false;
   const runDir = () => path.join(directory(), 'commander-runs');
@@ -54,6 +55,8 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
     const memoryBranch = 'main';
     const pinnedRevision = steve.deckId ? readDeckMemory({ deckId: steve.deckId, branch: memoryBranch }).revision : 0;
     const memoryMode = pinnedRevision > 0 ? 'pinned' : 'empty';
+    const recallConfig = input.recall_config ?? getRecallConfig();
+    const promptMode = input.prompt_mode ?? recallConfig?.promptMode ?? 'modular';
     const freezeFile = deck => {
       const file = prepare(deck, path.join(directory(), 'workshop-lists'));
       return { file, sha256: createHash('sha256').update(fs.readFileSync(file)).digest('hex') };
@@ -71,12 +74,14 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
         model: pilot.model, provider: pilot.provider, temperature: pilot.provider === 'local' ? temperature : null,
         thinking: pilot.thinking, max_tokens: pilot.maxTokens,
         deck_memory: { mode: memoryMode, deck_id: steve.deckId ?? null, branch: memoryBranch, revision: pinnedRevision },
+        recall_config: recallConfig,
+        prompt_mode: promptMode,
         knowledge_revisions: library.map(({ id, revision }) => ({ id, revision })),
         rules: rules ? { effective: rulesData.effective } : null,
       },
       input: { mode: 'knowledge', run_mode: run, launch: true, file: false, rules, temperature,
         paused: input.paused === true, review: input.review !== false },
-      table: { deck: steve, opponent, files, pilot, rulesData, library, emptyMemory: memoryMode === 'empty', memoryBranch, pinnedRevision },
+      table: { deck: steve, opponent, files, pilot, rulesData, library, emptyMemory: memoryMode === 'empty', memoryBranch, pinnedRevision, recallConfig, promptMode },
     };
   }
 

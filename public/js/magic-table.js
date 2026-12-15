@@ -5,7 +5,7 @@
  * no game state. */
 import { burstFrom } from './sparkle.js';
 import { CommanderSetup } from './commander-setup.js';
-import { LiveRecall } from './live-recall.js';
+import { LiveRecall, RecallTuning } from './live-recall.js';
 import { blockAttackers, blockerChoices, blockError } from '../../server/magic/block-assignment.mjs';
 
 const art = name => `/api/magic/art?name=${encodeURIComponent(name)}`;
@@ -83,6 +83,7 @@ export class MagicTable {
     const recallList = get('table-recall-list');
     const recallPicker = get('table-recall-prompt');
     this.liveRecall = recallList && recallPicker ? new LiveRecall(document, recallList, recallPicker) : null;
+    this.recallTuning = get('table-recall-tuning') ? new RecallTuning(document, (...args) => this.api(...args)) : null;
     this.historyList = get('table-history-list');
     this.scoreSummary = get('table-score-summary');
     this.screenGame = get('table-screen-game');

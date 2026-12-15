@@ -15,6 +15,7 @@ import {
   getIdentityContext,
   getLatestIdentityRevision,
   getLlmConfig,
+  getMagicRecallConfig,
   getPublicLlmConfig,
   getRecentReceipts,
   closeMemoryStore,
@@ -27,6 +28,7 @@ import {
   listTrainingExchanges,
   reviewProposal,
   saveLlmConfig,
+  saveMagicRecallConfig,
   supersedeFactById,
   listAffectHistory,
 } from './memory.mjs';
@@ -64,7 +66,7 @@ import { keepEpisode, listGuestMemories, listMemoryLibrary, MEMORY_RECALL_WINDOW
 import { addMemoryLink, isSuggestingLinks, linkAfterReview, linkPassStatus, listMemoryLinks, listMemoryMerges, listReplacedMemories, removeMemoryLink, reviewMemoryLink, reviewMemoryMerge, startLinkPass } from './memory-links.mjs';
 import { listRetiredMemories, reviveMemory } from './memory-sleep.mjs';
 import { applyKnowledgeOp, getDomainTree, getKnowledgeNode, listDomains, listKnowledge, recordApplication } from './knowledge.mjs';
-import { assertExchangeScope, assertFactScope, assertProposalScope, createDeckMemoryBranch, fileWorkshopGameExchange, getDeckMemoryRevision, listDeckBranches, listDeckMemoryRevisions, restoreDeckMemoryRevision, snapshotDeckMemory } from './deck-memory.mjs';
+import { assertExchangeScope, assertFactScope, assertProposalScope, clearDeckMemory, createDeckMemoryBranch, fileWorkshopGameExchange, getDeckMemoryRevision, listDeckBranches, listDeckMemoryRevisions, restoreDeckMemoryRevision, snapshotDeckMemory } from './deck-memory.mjs';
 import { ensureMtgDomain } from './knowledge-domains/mtg.mjs';
 import { admitKnowledgeFromEvidence } from './knowledge-admission.mjs';
 import { buildMtgKnowledgeQuery, recallKnowledge, renderKnowledgeBlock } from './knowledge-recall.mjs';
@@ -220,7 +222,6 @@ async function buildWorkshopReferences() {
 
 const recallMagicMemory = async (text, deckScope = {}) => {
   const vector = await Promise.race([prepareMemoryQuery(text).catch(() => null), new Promise(resolve => setTimeout(resolve, 1500, null))]);
-  const found = searchMemories(text, null, vector, null, deckScope);
   // Each memory carries its standing as a lesson: source, check against the record, track record (lessons.mjs).
   const rows = readLessons(lessonsFile());
   // ...and Brad's latest rating of each move it came from: the decision records it indexes (evidence.mjs).
@@ -228,6 +229,22 @@ const recallMagicMemory = async (text, deckScope = {}) => {
   const ratingsFor = refs => refs.flatMap(ref => {
     const latest = latestScoresForGame(scores, ref.game)[ref.n];
     return latest ? [latest] : [];
+  });
+  const trackRecordFn = memory => {
+    const lesson = lessonFor(memory, rows);
+    const decisions = decisionRefsForMemory(memory.id);
+    const ratings = ratingsFor(decisions).map(r => Number(r.rating)).filter(Number.isFinite);
+    const parts = [];
+    if (ratings.length) parts.push(ratings.reduce((a, b) => a + b, 0) / (ratings.length * 4));
+    if (lesson?.status === 'supported' || lesson?.status === 'verified') parts.push(0.85);
+    else if (lesson?.status === 'contested' || lesson?.status === 'contradicted') parts.push(0.15);
+    else if (lesson?.status === 'mixed') parts.push(0.5);
+    return parts.length ? parts.reduce((a, b) => a + b, 0) / parts.length : 0.5;
+  };
+  const found = searchMemories(text, null, vector, null, {
+    ...deckScope,
+    recallConfig: deckScope.recallConfig || getMagicRecallConfig(),
+    trackRecordFn,
   });
   return { ...found, memories: found.memories.map(memory => {
     const decisions = decisionRefsForMemory(memory.id);
@@ -340,8 +357,12 @@ const commanderRuns = createCommanderRuns({
     if (provider !== 'local') throw new Error('Choose a supported pilot provider.');
     const config = getLlmConfig();
     const check = await fetchUnslothModels(config);
-    const model = config.model || check.models?.[0];
-    if (!check.ok || !model || !check.models.includes(model)) throw new Error(check.error || 'Load the configured model in Unsloth first.');
+    const configured = config.model;
+    const matched = configured
+      ? check.models?.find(m => m === configured || m.endsWith('/' + configured) || m.endsWith('\\' + configured))
+      : check.models?.[0];
+    const model = matched || configured;
+    if (!check.ok || !matched) throw new Error(check.error || 'Load the configured model in Unsloth first.');
     const pinned = { ...config, model };
     return { provider, model, maxTokens: options.maxTokens, thinking: false,
       call: request => callUnslothChat({ ...request, ...options }, pinned) };
@@ -805,7 +826,7 @@ const server = http.createServer(async (req, res) => {
         return answer({ choices: workshop.commanderChoices().map(({ path, ...choice }) => choice) });
       }
       if (req.method === 'GET' && action === 'runs') return answer({ runs: commanderRuns.list(), busy: commanderRuns.busy() });
-      const memMatch = action.match(/^memory\/([^/]+?)(?:\/(branch|snapshot|restore))?$/u);
+      const memMatch = action.match(/^memory\/([^/]+?)(?:\/(branch|snapshot|restore|clear))?$/u);
       if (memMatch) {
         const deckId = decodeURIComponent(memMatch[1]);
         if (req.method === 'GET' && !memMatch[2]) {
@@ -830,6 +851,12 @@ const server = http.createServer(async (req, res) => {
           const restored = restoreDeckMemoryRevision({ deckId, branch: body.branch || 'main', revision: body.revision });
           broadcastBrain();
           return answer({ restored });
+        }
+        if (req.method === 'POST' && memMatch[2] === 'clear') {
+          const body = await readJsonBody(req, 4096);
+          const cleared = clearDeckMemory({ deckId, branch: body.branch || 'main' });
+          broadcastBrain();
+          return answer({ cleared });
         }
       }
       if (req.method === 'POST') {
@@ -945,6 +972,20 @@ const server = http.createServer(async (req, res) => {
       const info = magicBrainInfo();
       broadcast({ type: 'magic_brain', ...info });
       return sendJson(res, 200, { ok: true, ...info });
+    } catch (error) {
+      return sendJson(res, 400, { ok: false, error: error.message });
+    }
+  }
+  if (pathname === '/api/magic/recall-config') {
+    if (!isLocalRequest(req) || (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`)) {
+      return sendJson(res, 403, { ok: false, error: 'The table is local only.' });
+    }
+    if (req.method === 'GET') return sendJson(res, 200, { ok: true, config: getMagicRecallConfig() });
+    if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'Method unavailable.' });
+    try {
+      const body = await readJsonBody(req, 8 * 1024);
+      const config = saveMagicRecallConfig(body || {});
+      return sendJson(res, 200, { ok: true, config });
     } catch (error) {
       return sendJson(res, 400, { ok: false, error: error.message });
     }

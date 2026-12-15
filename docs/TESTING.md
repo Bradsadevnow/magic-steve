@@ -19,7 +19,8 @@ Tests that need app state use temporary workspaces. Keep provider fakes and synt
 ## Commander environment 9
 
 - Run `node --test tests/magic-situation.test.mjs tests/magic-runtime.test.mjs tests/cockpit.test.mjs` for isolated observation ordering and duplicate handling, seat privacy, Lathril leaving between choices without a model call, and reconsideration of a legal move after its premise changes.
-- Run `node --test tests/magic.test.mjs tests/commander-runs.test.mjs tests/deck-memory.test.mjs tests/workshop.test.mjs` for Windows prompt formatting, blocker validation, pinned setup, deck scope, and continuing Brew after a save.
+- Run `node --test tests/magic.test.mjs tests/commander-runs.test.mjs tests/deck-memory.test.mjs tests/workshop.test.mjs` for Windows prompt formatting, blocker validation, pinned setup, deck scope, Brew catalog grounding, situated recall, and continuing Brew after a save.
+- Run `node --test tests/magic-matrix.test.mjs` for the 10-scenario decision routing, situated recall filtering, safe monolithic fallback, and modular vs monolithic A/B comparison matrix.
 - Run the full `npm test` suite for release verification. The December 14 environment 9 checkpoint passed 278 tests. The recorded menace position was also replayed against live Gemma with the earlier blocker fix. This confirms the model's submitted pairs, while the coaching-path test exercises execution against a fake bridge.
 - Live acceptance is still open. On an isolated table, observe opponent-driven commander removal while Steve has no pending choice. Confirm a new `observations.jsonl` row, a linked plan invalidation and zero new model calls before priority returns. Then inspect a decision's revision, legality and freshness in the cockpit. Run a fresh stock baseline only after this path is checked. Polling can miss intermediate states, so a missing causal event remains unknown.
 

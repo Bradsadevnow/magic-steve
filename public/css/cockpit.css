@@ -3176,6 +3176,16 @@ main#workspace[data-view="table"] { width: calc(100% - 24px); max-width: none; m
 .table-recall-line { margin: 0; font-size: .83rem; color: var(--text); }
 .recall-picker { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 8px; font-size: .8rem; }
 .recall-picker select { width: 100%; }
+.recall-tuning { margin: 6px 0 10px; padding: 6px 10px; border-radius: 10px; background: var(--glass-well); border: 1px solid rgba(199, 160, 255, .25); font-size: .8rem; }
+.recall-tuning summary { cursor: pointer; font-weight: 650; color: var(--gold); }
+.recall-tuning-body { display: grid; gap: 8px; margin-top: 8px; }
+.recall-tuning-row { display: grid; grid-template-columns: 5.5rem minmax(0, 1fr); align-items: center; gap: 8px; }
+.recall-tuning-grid { display: grid; gap: 5px; }
+.recall-weight-row { display: grid; grid-template-columns: 5.5rem minmax(0, 1fr) 2.6rem; align-items: center; gap: 8px; }
+.recall-weight-row output { text-align: right; font-variant-numeric: tabular-nums; color: var(--gold); }
+.recall-tuning-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.recall-factor-chips { display: flex; flex-wrap: wrap; gap: 5px; margin: 4px 0; }
+.recall-factor-chip { padding: 2px 7px; border-radius: 999px; font-size: .74rem; background: rgba(199, 160, 255, .14); border: 1px solid rgba(199, 160, 255, .28); font-variant-numeric: tabular-nums; }
 .recall-frame { gap: 10px; }
 .recall-decision { margin: 0; font-size: .87rem; }
 .recall-channel { min-width: 0; display: grid; gap: 8px; border-left: 2px solid var(--recall-accent); padding-left: 10px; }

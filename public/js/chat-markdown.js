@@ -47,6 +47,18 @@ export function appendInline(document, parent, text, options = {}) {
   return parent;
 }
 
+/** Replace common LaTeX arrows/symbols (including JSON-mangled `\r` in `\rightarrow`) with Unicode before splitting lines. */
+function normalizeInlineMath(text) {
+  return String(text ?? '')
+    .replace(/\$(?:\\rightarrow|(?:[\r\n]+)?r?ightarrow)\$/giu, '→')
+    .replace(/\$(?:\\)?to\$/gu, '→')
+    .replace(/\$(?:\\)?leftarrow\$/giu, '←')
+    .replace(/\$(?:\\)?(?:implies|Rightarrow)\$/gu, '⇒')
+    .replace(/\$(?:\\)?times\$/giu, '×')
+    .replace(/\$(?:\\)?approx\$/giu, '≈')
+    .replace(/\$([+-]\d+\/[+-]\d+)\$/gu, '$1');
+}
+
 /** A reply as a <div class="chat-md"> of headings, lists and paragraphs. */
 export function renderChatMarkdown(document, text, className = 'chat-md', options = {}) {
   const root = document.createElement('div');
@@ -67,7 +79,7 @@ export function renderChatMarkdown(document, text, className = 'chat-md', option
     return node;
   };
 
-  for (const raw of String(text ?? '').replace(/\r\n?/gu, '\n').split('\n')) {
+  for (const raw of normalizeInlineMath(text).replace(/\r\n?/gu, '\n').split('\n')) {
     if (!raw.trim()) { closeParagraph(); continue; }
     if (RULE.test(raw)) { closeParagraph(); closeLists(); root.append(document.createElement('hr')); continue; }
     const heading = HEADING.exec(raw.trim());

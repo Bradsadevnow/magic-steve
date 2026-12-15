@@ -547,3 +547,172 @@ test('a memory linked from outside a map view comes along as a marked guest', as
   db.prepare("UPDATE ltm_facts SET status = 'retired' WHERE id = ?").run(general);
   assert.deepEqual(listGuestMemories([general]), [], 'a retired memory is no guest');
 });
+
+test('Brew catalog grounding rejects contradicting card mechanics, flags multi-card interactions, and separates confidence from provenance', async (t) => {
+  const { load, setCleanup } = makeTempServer(t);
+  const { initMemoryStore, closeMemoryStore, getDb, saveMagicRecallConfig, getMagicRecallConfig } = await load('memory.mjs');
+  const { groundBrewProposals, stageProposals } = await load('memory-extraction.mjs');
+  initMemoryStore();
+  setCleanup(() => closeMemoryStore());
+
+  const catalog = {
+    byName: new Map([
+      ['prowess of the fair', {
+        name: 'Prowess of the Fair',
+        type: 'Kindred Enchantment — Elf',
+        text: 'Whenever another nontoken Elf is put into your graveyard from the battlefield, you may create a 1/1 green Elf Warrior creature token.',
+      }],
+      ['elvish archdruid', {
+        name: 'Elvish Archdruid',
+        type: 'Creature — Elf Druid',
+        text: 'Other Elf creatures you control get +1/+1. {T}: Add {G} for each Elf you control.',
+      }],
+    ]),
+  };
+  const dropped = [];
+  const proposals = [
+    {
+      about: 'steve',
+      kind: 'knowledge',
+      key: 'bad_prowess_mana',
+      category: 'synergy',
+      fact: 'Prowess of the Fair taps for green mana for each Elf.',
+      cardNames: ['Prowess of the Fair'],
+      quote: 'Prowess of the Fair taps for green mana.',
+      provenance: 'steve_self',
+      confidence: 0.75,
+    },
+    {
+      about: 'steve',
+      kind: 'knowledge',
+      key: 'multi_card_elf_engine',
+      category: 'synergy',
+      fact: 'Elvish Archdruid and Prowess of the Fair create an engine when Elves die.',
+      cardNames: ['Elvish Archdruid', 'Prowess of the Fair'],
+      quote: 'Elvish Archdruid and Prowess of the Fair create an engine.',
+      provenance: 'steve_self',
+      confidence: 0.75,
+    },
+    {
+      about: 'steve',
+      kind: 'knowledge',
+      key: 'brad_mulligan_rule',
+      category: 'instruction',
+      fact: 'Keep two-land hands with Elvish Archdruid or early Elf ramp.',
+      cardNames: ['Elvish Archdruid'],
+      quote: 'Keep two-land hands with Elvish Archdruid.',
+      provenance: 'instruction',
+      confidence: 0.75,
+    },
+  ];
+  const grounded = groundBrewProposals(proposals, { catalog, dropped });
+  assert.equal(grounded.length, 2, 'contradicting mana claim is rejected');
+  assert.ok(dropped.some(d => d.fact.includes('taps for green mana')));
+  assert.equal(grounded[0].catalogCheck?.status, 'uncertain_interaction');
+  assert.match(grounded[0].catalogCheck?.note || '', /require human review/i);
+
+  const db = getDb();
+  const now = new Date().toISOString();
+  const r1 = db.prepare(`INSERT INTO stm_turns (session_id, role, content, activity_id, created_at) VALUES ('s1', 'assistant', 'Prowess of the Fair taps for green mana. Elvish Archdruid and Prowess of the Fair create an engine. Keep two-land hands with Elvish Archdruid.', 'deck_brew', ?)`).run(now);
+  const turnRef = { id: Number(r1.lastInsertRowid), timestamp: now, activityId: 'deck_brew', activityRunId: null, activityContextId: null };
+  stageProposals(db, null, grounded.map(p => ({ ...p, evidence: [{ turn: turnRef, quote: p.quote, start: 0 }] })), {
+    deckId: 'deck-elves',
+    deckVersion: 1,
+    memoryBranch: 'main',
+  });
+  const rows = db.prepare(`SELECT provenance, confidence, evidence_status FROM memory_proposals ORDER BY id`).all();
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].provenance, 'steve_self');
+  assert.equal(rows[0].confidence, 0.45);
+  assert.equal(rows[0].evidence_status, 'untested_hypothesis');
+  assert.equal(rows[1].provenance, 'operator');
+  assert.equal(rows[1].confidence, 0.45);
+  assert.equal(rows[1].evidence_status, 'untested_instruction');
+
+  const updatedCfg = saveMagicRecallConfig({ algorithm: 'semantic', weights: { card: 0.5 } });
+  assert.equal(updatedCfg.algorithm, 'semantic');
+  assert.equal(updatedCfg.weights.card, 0.5);
+  assert.equal(getMagicRecallConfig().algorithm, 'semantic');
+});
+
+test('situated recall filters ineligible categories, ranks with 7 factors, and preserves semantic control', async (t) => {
+  const { load, setCleanup } = makeTempServer(t);
+  const { initMemoryStore, closeMemoryStore, admitFact } = await load('memory.mjs');
+  const { searchMemories } = await load('memory-recall.mjs');
+  initMemoryStore();
+  setCleanup(() => closeMemoryStore());
+
+  const mulliganMem = admitFact({
+    key: 'mulligan_two_lands',
+    category: 'mulligan',
+    fact: 'Mulligan hands without two lands or Elvish Mystic.',
+    deckId: 'deck-elves',
+    deckVersion: 1,
+    cardNames: ['Elvish Mystic'],
+    provenance: 'operator',
+    evidenceStatus: 'untested_instruction',
+    confidence: 0.9,
+  });
+  const tacticsMem = admitFact({
+    key: 'combat_block_archdruid',
+    category: 'tactics',
+    fact: 'Do not block with Elvish Archdruid unless it saves lethal.',
+    deckId: 'deck-elves',
+    deckVersion: 1,
+    cardNames: ['Elvish Archdruid'],
+    provenance: 'authoritative',
+    evidenceStatus: 'verified',
+    confidence: 0.9,
+  });
+  const planMem = admitFact({
+    key: 'elf_swarm_plan',
+    category: 'game_plan',
+    fact: 'Build Elf mana with Elvish Archdruid before casting Craterhoof.',
+    deckId: 'deck-elves',
+    deckVersion: 1,
+    cardNames: ['Elvish Archdruid'],
+    provenance: 'steve_self',
+    evidenceStatus: 'untested_hypothesis',
+    confidence: 0.45,
+  });
+
+  const blockResult = searchMemories('Elvish Archdruid Elvish Mystic combat block', null, null, null, {
+    deckId: 'deck-elves',
+    memoryBranch: 'main',
+    situated: {
+      decisionType: 'declare_blockers',
+      phase: 'Combat',
+      activeStrategy: 'Elf tribal mana',
+      activeObjectives: ['Protect Elvish Archdruid'],
+      visibleCards: ['Elvish Archdruid'],
+      recentChanges: 'Opponent attacked',
+    },
+    recallConfig: { algorithm: 'situated' },
+    trackRecordFn: m => (m.id === tacticsMem.id ? 0.9 : 0.4),
+  });
+  assert.equal(blockResult.algorithm, 'situated');
+  assert.ok(blockResult.filteredOut.some(f => f.id === mulliganMem.id && f.reason === 'mulligan_only'));
+  assert.equal(blockResult.memories[0].id, tacticsMem.id);
+  assert.ok(blockResult.details[0].situatedFactors.card);
+  assert.ok(blockResult.details[0].situatedFactors.trackRecord);
+  assert.ok(blockResult.memories.some(m => m.id === planMem.id), 'multi-phase game_plan remains eligible');
+
+  const mulliganResult = searchMemories('Elvish Archdruid Elvish Mystic mulligan', null, null, null, {
+    deckId: 'deck-elves',
+    memoryBranch: 'main',
+    situated: { decisionType: 'mulligan', visibleCards: ['Elvish Mystic'] },
+    recallConfig: { algorithm: 'situated' },
+  });
+  assert.ok(mulliganResult.filteredOut.some(f => f.id === tacticsMem.id && f.reason === 'non_mulligan_tactics'));
+  assert.equal(mulliganResult.memories[0].id, mulliganMem.id);
+
+  const semanticControl = searchMemories('Elvish Archdruid Elvish Mystic combat block', null, null, null, {
+    deckId: 'deck-elves',
+    memoryBranch: 'main',
+    situated: { decisionType: 'declare_blockers', visibleCards: ['Elvish Archdruid'] },
+    recallConfig: { algorithm: 'semantic' },
+  });
+  assert.equal(semanticControl.algorithm, 'semantic');
+  assert.equal((semanticControl.filteredOut ?? []).length, 0);
+  assert.ok(semanticControl.memories.some(m => m.id === mulliganMem.id), 'semantic control does not apply situated eligibility filter');
+});

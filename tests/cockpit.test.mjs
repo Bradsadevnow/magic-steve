@@ -19,6 +19,7 @@ import { describeSnapshot, snapshotCounts, snapshotTime, SnapshotsPanel } from '
 import { ToolsPanel } from '../public/js/tools-panel.js';
 import { MagicTable } from '../public/js/magic-table.js';
 import { LiveRecall } from '../public/js/live-recall.js';
+import { renderChatMarkdown } from '../public/js/chat-markdown.js';
 import { KnowledgeControls } from '../public/js/knowledge-controls.js';
 import { SteveDock } from '../public/js/steve-dock.js';
 import { MagicStats } from '../public/js/magic-stats.js';
@@ -60,15 +61,26 @@ test('Live Recall separates planning from decisions and keeps a selected prompt 
   const planning = { n: 1, kind: 'planning', at_decision: 1, turn: 1,
     memories: [{ id: 3, fact: 'Plan the next land drop.' }] };
   const decision = { n: 1, kind: 'decision', at_decision: 1, turn: 1, message: 'Choose a land',
+    algorithm: 'situated', state_revision: 7,
+    filtered_out: [{ id: 12, category: 'mulligan', reason: 'mulligan_only' }],
     memories: [{ id: 9, fact: 'Lead with Forest.', scope: 'precon:elves',
       origins: { quotes: [{ turn: 12, text: 'We need green mana on turn one.' }] } }],
-    selected: [{ id: 9, score: 4, matchedWords: ['forest'] }] };
+    selected: [{ id: 9, score: 0.82, matchedWords: ['forest'],
+      situatedFactors: {
+        semantic: { raw: 0.7, weighted: 0.14 },
+        card: { raw: 1, weighted: 0.25 },
+        decision: { raw: 0.75, weighted: 0.113 },
+        objective: { raw: 0.5, weighted: 0.075 },
+        confidence: { raw: 0.9, weighted: 0.09 },
+        provenance: { raw: 1, weighted: 0.1 },
+        trackRecord: { raw: 0.5, weighted: 0.025 },
+      } }] };
   const knowledge = { n: 1, kind: 'decision', at_decision: 1,
     nodes: [{ id: 4, title: 'Mana development', principle: 'Make early land drops.' }] };
   const text = node => [node.textContent, ...node.children.map(text)].join(' ');
   recall.update('game1', [planning, decision], [knowledge]);
   assert.deepEqual(picker.children.map(option => option.value), ['', 'decision:1', 'planning:1']);
-  assert.match(text(list), /Decision #1.*Deck memory.*Lead with Forest.*forest.*Turn #12.*green mana.*Shared Magic knowledge.*Mana development/);
+  assert.match(text(list), /Decision #1.*Deck memory.*Lead with Forest.*Card 1 → \+0\.25.*forest.*Turn #12.*green mana.*Algorithm situated.*State revision 7.*mulligan_only.*Shared Magic knowledge.*Mana development/);
   assert.doesNotMatch(text(list), /Plan the next land drop/);
   picker.value = 'planning:1';
   picker.listeners.change();
@@ -79,6 +91,18 @@ test('Live Recall separates planning from decisions and keeps a selected prompt 
   recall.update('game2', [], []);
   assert.equal(picker.value, '');
   assert.doesNotMatch(text(list), /Plan the next land drop/);
+});
+
+test('renderChatMarkdown turns LaTeX arrows and JSON-mangled carriage returns into Unicode arrows without breaking bold', () => {
+  const doc = {
+    createElement: tag => Object.assign(new Element(), { tag }),
+    createTextNode: text => Object.assign(new Element(), { tag: '#text', textContent: text }),
+  };
+  const node = renderChatMarkdown(doc, '**In short: Ramp $\rightarrow$ Draw $\\rightarrow$ Build $\right' + 'arrow$ Overwhelm.**');
+  const strong = node.children[0]?.children[0];
+  assert.equal(strong?.tag, 'strong');
+  const text = n => (n.textContent ?? '') + (n.children ?? []).map(text).join('');
+  assert.equal(text(node), 'In short: Ramp → Draw → Build → Overwhelm.');
 });
 
 test('Mind & Scoring renders Commander endings with evidence and the associated decision', () => {

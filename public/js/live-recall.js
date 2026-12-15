@@ -100,14 +100,32 @@ export class LiveRecall {
 
   memoryMatch(detail) {
     const b = detail.breakdown;
-    return this.fields([
+    const container = this.node('div', null, 'recall-match-breakdown');
+    if (detail.situatedFactors) {
+      const chips = this.node('div', null, 'recall-factor-chips');
+      const labels = [
+        ['semantic', 'Semantic'], ['card', 'Card'], ['decision', 'Decision'],
+        ['objective', 'Objective'], ['confidence', 'Confidence'],
+        ['provenance', 'Provenance'], ['trackRecord', 'Track'],
+      ];
+      for (const [key, label] of labels) {
+        const f = detail.situatedFactors[key];
+        if (!f) continue;
+        chips.append(this.node('span', `${label} ${number(f.raw)} → +${number(f.weighted)}`, 'recall-factor-chip'));
+      }
+      container.append(chips);
+    }
+    container.append(this.fields([
       ['Final score', number(detail.score)], ['Injection rank', detail.rank], ['Relevance rank', detail.rawRank],
       ['Matched terms', detail.matchedWords], ['Similarity', detail.similarity == null ? 'Unavailable' : number(detail.similarity)],
       ['Keyword points', b?.wordPoints], ['Meaning points', b?.meaningPoints],
       ['Weighted terms', b?.words?.map(word => `${word.word} (${(word.parts ?? []).join(' + ')}: ${word.points})`)],
       ['Relevance', b?.relevance ?? detail.relevance],
-      ['Emotion multiplier', b?.emotion], ['Salience multiplier', b?.salience], ['Repetition multiplier', b?.repetition],
-    ]);
+      ...(!detail.situatedFactors ? [
+        ['Emotion multiplier', b?.emotion], ['Salience multiplier', b?.salience], ['Repetition multiplier', b?.repetition],
+      ] : []),
+    ]));
+    return container;
   }
 
   renderChannel(row, channel) {
@@ -141,8 +159,9 @@ export class LiveRecall {
       entry.append(this.details('Evidence and sources', ...(origins.length ? origins : [this.node('p', 'No source references were recorded.', 'subtext')])));
       section.append(entry);
     }
-    const query = isMemory ? [['Query', row.query], ['Search', row.strategy], ['Candidates', row.candidates],
-      ['Lookup time', row.ms == null ? null : `${row.ms} ms`], ['Memory branch', row.branch], ['Pinned revision', row.pinned_revision]]
+    const query = isMemory ? [['Query', row.query], ['Algorithm', row.algorithm], ['Search', row.strategy], ['Candidates', row.candidates],
+      ['Lookup time', row.ms == null ? null : `${row.ms} ms`], ['State revision', row.state_revision],
+      ['Memory branch', row.branch], ['Pinned revision', row.pinned_revision]]
       : [['Situation', row.query?.situation], ['Topics', row.query?.topics], ['Buckets', row.query?.buckets],
         ['Cards', row.query?.cards], ['Candidates', row.candidates], ['Matched', row.matches]];
     const groups = [this.fields(query)];
@@ -151,9 +170,17 @@ export class LiveRecall {
         ...(row.skipped ?? []), ...(row.displaced ?? []),
         ...(row.selected ?? []).filter(detail => detail.injected === false),
       ].map(detail => [detail.id, detail])).values()];
-      if (filtered.length) groups.push(this.fields(filtered.map(item => [
-        `Memory #${item.id}`, `${item.reason ?? 'filtered'} · score ${number(item.score)}${item.matchedWords?.length ? ` · ${item.matchedWords.join(', ')}` : ''}`,
-      ])));
+      const ineligible = row.filtered_out ?? [];
+      if (filtered.length || ineligible.length) {
+        groups.push(this.fields([
+          ...ineligible.map(item => [
+            `Memory #${item.id}`, `ineligible (${item.reason ?? 'filtered'}${item.category ? ` · ${item.category}` : ''})`,
+          ]),
+          ...filtered.map(item => [
+            `Memory #${item.id}`, `${item.reason ?? 'filtered'} · score ${number(item.score)}${item.matchedWords?.length ? ` · ${item.matchedWords.join(', ')}` : ''}`,
+          ]),
+        ]));
+      }
     }
     section.append(this.details('Search and filtering', ...groups));
     if (row.injected_text) section.append(this.details('Exact prompt text', this.node('pre', row.injected_text, 'recall-prompt')));
@@ -176,5 +203,99 @@ export class LiveRecall {
     for (const channel of ['memory', 'knowledge']) if (frame[channel]) panel.append(this.renderChannel(frame[channel], channel));
     if (frame.rules?.length) panel.append(this.details('Official rules in this prompt', this.node('p', frame.rules.join(', '))));
     this.list.replaceChildren(panel);
+  }
+}
+
+const DEFAULT_RECALL_WEIGHTS = {
+  semantic: 0.20,
+  card: 0.25,
+  decision: 0.15,
+  objective: 0.15,
+  confidence: 0.10,
+  provenance: 0.10,
+  trackRecord: 0.05,
+};
+
+export class RecallTuning {
+  constructor(document, request) {
+    this.document = document;
+    this.request = request;
+    this.algorithmEl = document.getElementById('table-recall-algorithm');
+    this.promptModeEl = document.getElementById('table-prompt-mode');
+    this.weightsEl = document.getElementById('table-recall-weights');
+    this.resetBtn = document.getElementById('table-recall-reset');
+    this.statusEl = document.getElementById('table-recall-status');
+    this.saveTimer = null;
+    this.algorithmEl?.addEventListener('change', () => {
+      this.syncMode();
+      void this.save();
+    });
+    this.promptModeEl?.addEventListener('change', () => {
+      void this.save();
+    });
+    for (const input of this.weightsEl?.querySelectorAll('[data-weight-input]') ?? []) {
+      input.addEventListener('input', () => {
+        const key = input.dataset.weightInput;
+        const out = this.weightsEl.querySelector(`[data-weight-out="${key}"]`);
+        if (out) out.textContent = Number(input.value).toFixed(2);
+        clearTimeout(this.saveTimer);
+        this.saveTimer = setTimeout(() => void this.save(), 180);
+      });
+    }
+    this.resetBtn?.addEventListener('click', () => {
+      this.apply({ algorithm: 'situated', promptMode: 'modular', weights: DEFAULT_RECALL_WEIGHTS });
+      void this.save();
+    });
+    void this.load();
+  }
+
+  syncMode() {
+    if (!this.weightsEl) return;
+    this.weightsEl.hidden = this.algorithmEl?.value === 'semantic';
+  }
+
+  apply(config) {
+    if (this.algorithmEl && config?.algorithm) this.algorithmEl.value = config.algorithm;
+    if (this.promptModeEl && config?.promptMode) this.promptModeEl.value = config.promptMode;
+    const weights = { ...DEFAULT_RECALL_WEIGHTS, ...(config?.weights || {}) };
+    for (const [key, value] of Object.entries(weights)) {
+      const input = this.weightsEl?.querySelector(`[data-weight-input="${key}"]`);
+      const out = this.weightsEl?.querySelector(`[data-weight-out="${key}"]`);
+      const num = Number(value);
+      if (input && Number.isFinite(num)) input.value = String(num);
+      if (out && Number.isFinite(num)) out.textContent = num.toFixed(2);
+    }
+    this.syncMode();
+  }
+
+  read() {
+    const weights = {};
+    for (const input of this.weightsEl?.querySelectorAll('[data-weight-input]') ?? []) {
+      weights[input.dataset.weightInput] = Number(input.value);
+    }
+    return {
+      algorithm: this.algorithmEl?.value || 'situated',
+      promptMode: this.promptModeEl?.value || 'modular',
+      weights,
+    };
+  }
+
+  async load() {
+    try {
+      const res = await this.request('/api/magic/recall-config');
+      if (res?.config) this.apply(res.config);
+    } catch { /* server may not be ready during static tests */ }
+  }
+
+  async save() {
+    if (this.statusEl) this.statusEl.textContent = 'Saving…';
+    try {
+      const res = await this.request('/api/magic/recall-config', this.read());
+      if (res?.ok === false) throw new Error(res.error || 'Could not save');
+      if (res?.config) this.apply(res.config);
+      if (this.statusEl) this.statusEl.textContent = 'Saved for next match';
+    } catch (error) {
+      if (this.statusEl) this.statusEl.textContent = error.message;
+    }
   }
 }

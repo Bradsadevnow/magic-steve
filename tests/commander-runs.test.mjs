@@ -75,4 +75,6 @@ test('Commander batch pins both lists, stops at a game boundary, and persists it
   assert.equal(stored.games[0].status, 'completed');
   assert.equal(stored.games[0].decision_tokens, 20);
   assert.equal(stored.games[0].planning_tokens, 12);
+  assert.ok(stored.settings.recall_config, 'pinned recall_config is recorded on run settings');
+  assert.equal(stored.settings.recall_config.algorithm, 'situated');
 });

@@ -188,9 +188,8 @@ const workshopMemorySubview = document.getElementById('workshop-memory-subview')
 const memoryScopeBar = document.getElementById('memory-scope-bar');
 const memoryScopeTitle = document.getElementById('memory-scope-title');
 const memoryScopeNote = document.getElementById('memory-scope-note');
-const memoryScopeBranch = document.getElementById('memory-scope-branch');
-const memoryScopeBranchAdd = document.getElementById('memory-scope-branch-add');
 const memoryScopeRevision = document.getElementById('memory-scope-revision');
+const memoryScopeClear = document.getElementById('memory-scope-clear');
 let memoryScope = { deckId: null, branch: 'main', revision: null, deckName: '', workshopId: null };
 const workshop = workshopPanel ? new Workshop(document, {
   onDeal: table => { showView('table'); magicTable.render(table); magicTable.setScreen('game'); },
@@ -333,25 +332,14 @@ function applyMemorySubview() {
 }
 
 async function loadMemoryScopeMeta() {
-  if (!memoryScope.deckId || !memoryScopeBranch || !memoryScopeRevision) return;
+  if (!memoryScope.deckId || !memoryScopeRevision) return;
   try {
-    const qs = new URLSearchParams({ branch: memoryScope.branch || 'main' });
+    const qs = new URLSearchParams({ branch: 'main' });
     const res = await fetch(`/api/commander/memory/${encodeURIComponent(memoryScope.deckId)}?${qs}`);
     const data = await res.json();
     if (!res.ok || !data.ok) return;
     const branches = data.branches?.length ? data.branches : [{ branch: 'main', current_revision: 0 }];
-    if (!branches.some(b => b.branch === memoryScope.branch)) {
-      branches.push({ branch: memoryScope.branch, current_revision: 0 });
-    }
-    memoryScopeBranch.replaceChildren();
-    for (const b of branches) {
-      const opt = document.createElement('option');
-      opt.value = b.branch;
-      opt.textContent = b.parent_branch ? `${b.branch} (from ${b.parent_branch}@r${b.parent_revision}) · r${b.current_revision}` : `${b.branch} · r${b.current_revision}`;
-      memoryScopeBranch.append(opt);
-    }
-    memoryScopeBranch.value = memoryScope.branch;
-    const activeBranch = branches.find(b => b.branch === memoryScope.branch) || branches[0];
+    const activeBranch = branches.find(b => b.branch === 'main') || branches[0];
     const maxRev = Number(activeBranch?.current_revision || 0);
     memoryScopeRevision.replaceChildren();
     const liveOpt = document.createElement('option');
@@ -367,70 +355,60 @@ async function loadMemoryScopeMeta() {
     memoryScopeRevision.value = memoryScope.revision == null ? '' : String(memoryScope.revision);
     if (memoryScopeNote) {
       memoryScopeNote.textContent = memoryScope.revision != null
-        ? `Viewing immutable snapshot ${memoryScope.branch}@r${memoryScope.revision} (read-only)`
-        : `Scoped to ${memoryScope.deckId} · branch ${memoryScope.branch} (r${maxRev})`;
+        ? `Viewing immutable snapshot r${memoryScope.revision} (read-only)`
+        : `Scoped to ${memoryScope.deckId} · r${maxRev}`;
     }
   } catch { /* ignore */ }
 }
 
 async function setMemoryScope(next) {
   memoryScope = next?.deckId
-    ? { deckId: next.deckId, branch: next.branch || 'main', revision: next.revision ?? null, deckName: next.deckName || '', workshopId: next.workshopId || null }
+    ? { deckId: next.deckId, branch: 'main', revision: next.revision ?? null, deckName: next.deckName || '', workshopId: next.workshopId || null }
     : { deckId: null, branch: 'main', revision: null, deckName: '', workshopId: null };
   if (memoryScopeBar) memoryScopeBar.hidden = !memoryScope.deckId;
   if (memoryScopeTitle && memoryScope.deckId) memoryScopeTitle.textContent = `${memoryScope.deckName || memoryScope.deckId} · Deck Memory`;
-  memoryGraph.scope = { deckId: memoryScope.deckId, branch: memoryScope.branch };
-  memoryConversations.setScope({ deckId: memoryScope.deckId, branch: memoryScope.branch });
-  snapshots.setScope({ deckId: memoryScope.deckId, branch: memoryScope.branch });
+  const aboutLabel = libraryFilter.about?.closest('label');
+  if (aboutLabel) aboutLabel.hidden = Boolean(memoryScope.deckId);
+  if (memoryScope.deckId && libraryFilter.about) libraryFilter.about.value = '';
+  memoryGraph.scope = { deckId: memoryScope.deckId, branch: 'main' };
+  memoryConversations.setScope({ deckId: memoryScope.deckId, branch: 'main' });
+  snapshots.setScope({ deckId: memoryScope.deckId, branch: 'main' });
   applyMemorySubview();
   if (memoryScope.deckId) await loadMemoryScopeMeta();
 }
-
-memoryScopeBranch?.addEventListener('change', async () => {
-  memoryScope.branch = memoryScopeBranch.value || 'main';
-  memoryScope.revision = null;
-  memoryGraph.scope = { deckId: memoryScope.deckId, branch: memoryScope.branch };
-  memoryConversations.setScope({ deckId: memoryScope.deckId, branch: memoryScope.branch });
-  snapshots.setScope({ deckId: memoryScope.deckId, branch: memoryScope.branch });
-  await loadMemoryScopeMeta();
-  reloadMemory();
-  memoryConversations.load();
-  snapshots.load();
-});
 
 memoryScopeRevision?.addEventListener('change', () => {
   memoryScope.revision = memoryScopeRevision.value === '' ? null : Number(memoryScopeRevision.value);
   if (memoryScopeNote) {
     memoryScopeNote.textContent = memoryScope.revision != null
-      ? `Viewing immutable snapshot ${memoryScope.branch}@r${memoryScope.revision} (read-only)`
-      : `Scoped to ${memoryScope.deckId} · branch ${memoryScope.branch}`;
+      ? `Viewing immutable snapshot r${memoryScope.revision} (read-only)`
+      : `Scoped to ${memoryScope.deckId}`;
   }
   reloadMemory();
 });
 
-memoryScopeBranchAdd?.addEventListener('click', async () => {
+memoryScopeClear?.addEventListener('click', async () => {
   if (!memoryScope.deckId) return;
-  const name = window.prompt('New memory branch name (forks from current revision):');
-  if (!name || !name.trim()) return;
+  const label = memoryScope.deckName || memoryScope.deckId;
+  if (!window.confirm(`Delete all active deck memories for "${label}"? Past revisions remain saved.`)) return;
   try {
-    const res = await fetch(`/api/commander/memory/${encodeURIComponent(memoryScope.deckId)}/branch`, {
+    memoryScopeClear.disabled = true;
+    const res = await fetch(`/api/commander/memory/${encodeURIComponent(memoryScope.deckId)}/clear`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ newBranch: name.trim(), fromBranch: memoryScope.branch, fromRevision: memoryScope.revision }),
+      body: JSON.stringify({ branch: 'main' }),
     });
     const data = await res.json();
-    if (!res.ok || !data.ok) throw new Error(data.error || 'Could not create branch.');
-    memoryScope.branch = data.branch.branch;
+    if (!res.ok || !data.ok) throw new Error(data.error || 'Could not delete deck memories.');
     memoryScope.revision = null;
-    memoryGraph.scope = { deckId: memoryScope.deckId, branch: memoryScope.branch };
-    memoryConversations.setScope({ deckId: memoryScope.deckId, branch: memoryScope.branch });
-    snapshots.setScope({ deckId: memoryScope.deckId, branch: memoryScope.branch });
     await loadMemoryScopeMeta();
     reloadMemory();
     memoryConversations.load();
     snapshots.load();
   } catch (err) {
     memoryStatus.textContent = err.message;
+  } finally {
+    memoryScopeClear.disabled = false;
   }
 });
 
@@ -757,7 +735,9 @@ async function reloadMemory() {
     // Guests are another view's memories, here only for a link; the counts are this view's own.
     const own = library.filter(item => !item.guest);
     const aboutSteve = own.filter(item => item.about === 'steve').length;
-    factsCount.textContent = `${own.length - aboutSteve} about you · ${aboutSteve} about Steve`;
+    factsCount.textContent = memoryScope.deckId
+      ? `${own.length} deck ${own.length === 1 ? 'memory' : 'memories'}`
+      : `${own.length - aboutSteve} about you · ${aboutSteve} about Steve`;
     for (const [key, options] of [
       ['reaction', [...new Set(library.flatMap(item => memoryFeelings(item).feelings))].sort().map(id => [id, memoryLabel(id)])],
       ['activity', [...new Set(library.flatMap(item => item.activity_refs.map(ref => ref.activity_id)))].sort().map(id => [id, memoryActivityLabel(id)])],

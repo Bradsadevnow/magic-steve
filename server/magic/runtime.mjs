@@ -232,6 +232,8 @@ export function createMagicRuntime({
         : { mode: 'pinned', deck_id: workshop.deck.deckId ?? workshop.deck.id, branch: memoryBranch, revision: pinnedRevision })
       : null;
     const commanders = workshop ? { steve: workshop.deck.draft.commander, opponent: workshop.opponent.draft.commander } : null;
+    const recallConfig = workshop?.recallConfig ?? opts.recall_config ?? null;
+    const promptMode = workshop?.promptMode ?? recallConfig?.promptMode ?? opts.prompt_mode ?? 'modular';
     if (workshop) { opts.deck = deckLabel; opts.opponent_deck = oppLabel; }
     if (baseline) opts.file = false;
     const record = createGameRecord({
@@ -239,6 +241,8 @@ export function createMagicRuntime({
       max_tokens: workshop?.pilot?.maxTokens ?? opts.max_tokens, thinking: workshop?.pilot?.thinking ?? false,
       opponent: opts.opponent, opponent_deck: oppLabel, deck: deckLabel, bridge: opts.bridge,
       ...(workshop?.batchId && { batch_id: workshop.batchId }),
+      ...(recallConfig ? { recall_config: recallConfig } : {}),
+      prompt_mode: promptMode,
       ...(opts.rules ? { rules: { on: true, effective: rulesData.effective } } : {}),
       ...(library ? { knowledge_revisions: library.map(node => ({ id: node.id, revision: node.revision })) } : {}),
       ...(workshop ? { workshop: { id: workshop.deck.id, deck_id: workshop.deck.deckId ?? null, version: workshop.deck.version, commanders,
@@ -283,11 +287,11 @@ export function createMagicRuntime({
         const gameRecall = workshop
           ? (baseline
             ? async () => ({ memories: [], branch: memoryBranch, revision: 0 })
-            : (recall ? (text) => recall(text, { deckId: workshop.deck.deckId, memoryBranch, pinnedRevision, currentDeckCards: workshop.deck.currentDeckCards }) : null))
-          : recall;
+            : (recall ? (text, extra = {}) => recall(text, { ...extra, deckId: workshop.deck.deckId, memoryBranch, pinnedRevision, currentDeckCards: workshop.deck.currentDeckCards, recallConfig }) : null))
+          : (recall ? (text, extra = {}) => recall(text, { ...extra, recallConfig }) : null);
         const res = await playGame({
           bridge, callModel: workshop?.pilot?.call ?? callModel, record, mode: opts.mode, temperature: opts.temperature, maxTokens: opts.max_tokens, log, control, recall: gameRecall,
-          captureVisibleState: Boolean(workshop), commander: Boolean(workshop),
+          captureVisibleState: Boolean(workshop), commander: Boolean(workshop), promptMode,
           recallKnowledge: recallKnowledge ? (args) => recallKnowledge({ ...args, gameId: g.id, library }) : null,
           rules: rulesData ? (p) => rulesBlock(rulesData, p) : null,
         });
