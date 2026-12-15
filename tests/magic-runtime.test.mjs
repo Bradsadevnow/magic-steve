@@ -45,7 +45,7 @@ function setup(t, replies, script, { talk = null, noEvents = false, fileGame = n
     dir, bridgeFactory: () => bridge, resolveModel: async () => 'fake-model', onUpdate: (s) => updates.push(s),
     callModel: async ({ messages }) => {
       // Planning calls at the start of his turns get an empty plan; the replies are for decisions.
-      if (messages[0]?.content === planningSystemPrompt()) return { content: '{"ops": []}', usage: { prompt_tokens: 10, completion_tokens: 2 } };
+      if ([planningSystemPrompt(), planningSystemPrompt('planning', { commander: true })].includes(messages[0]?.content)) return { content: '{"ops": []}', usage: { prompt_tokens: 10, completion_tokens: 2 } };
       seen.push(messages); return { content: replies.shift(), usage: { prompt_tokens: 10, completion_tokens: 2 } };
     },
     openTable: async () => { throw new Error('no launching in tests'); }, talk, fileGame,
@@ -75,6 +75,26 @@ test('a benchmark game runs the plain loop: no pausing, no review, stamped bench
   assert.ok(updates.some((u) => u.pending?.choices?.length === 2), 'the Table saw the pending decision');
   assert.equal(runtime.snapshot().game.status, 'finished');
   await assert.rejects(runtime.start({ mode: 'affect' }), /mode must be one of planning, memory, knowledge/);
+});
+
+test('the Table receives turn, priority, stack and combat from new seat observations between decisions', async t => {
+  const { runtime, bridge, seen } = setup(t, [], [decision(1)]);
+  let view = { available: true, snapshot_id: 1, game_seq: 1, turn: 1, players: board,
+    active_player: 'Steve', priority_player: 'Steve', phase: 'Precombat Main', step: 'Precombat Main', stack: [], combat: [] };
+  bridge.readObservation = async () => view;
+  const deck = { id: 'fixture', name: 'Fixture', version: 1, draft: { commander: 'Lathril' } };
+  await runtime.start({ mode: 'planning', run_mode: 'coaching', paused: true, file: false }, { deck, opponent: deck, emptyMemory: true });
+  try {
+    await until(() => runtime.snapshot().pending, 'initial pending choice');
+    view = { ...view, snapshot_id: 2, game_seq: 2, turn: 2, active_player: 'Mage', priority_player: 'Steve',
+      phase: 'Combat', step: 'Declare Blockers', stack: [{ name: 'Putrefy', owner: 'Mage' }],
+      combat: [{ attackers: [{ name: 'Lathril' }], blockers: [{ name: 'Elf' }], blocked: true, defending: 'Steve' }] };
+    const updated = await until(() => runtime.snapshot().seat_state?.turn === 2 && runtime.snapshot(), 'observed turn');
+    assert.equal(updated.pending.context, 'T1 Precombat Main (Steve)', 'the decision request did not advance');
+    assert.deepEqual(updated.seat_state, { turn: 2, active_player: 'Mage', priority_player: 'Steve', phase: 'Combat', step: 'Declare Blockers',
+      stack: view.stack, combat: view.combat });
+    assert.equal(seen.length, 0, 'display updates do not require asking Steve');
+  } finally { runtime.stop(); await runtime.current().done; }
 });
 
 test('coaching: paused at the start, one step at a time, and only real moves reviewed', async (t) => {

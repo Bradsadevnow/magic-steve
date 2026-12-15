@@ -32,6 +32,10 @@ Snapshot IDs identify content. They are separate from ordered local revision num
 
 The current Commander environment is 13. `scheduler.mjs` computes a shadow view of ready, blocked, and pursuing tasks from the active ledger and offered choices. Its results are recorded per decision and do not enter the model prompt. `mind-view.js` displays live or replayed decision stages. In replay the Plan stage uses the decision's recorded context. `planner-popout.js` and `planner-feed.js` render the live ledger separately at `/planner.html`.
 
+The Table's `seat_state` contains the committed observation's turn, phase, step, active player, priority player, stack and combat, alongside `seat_board`. `magic-table.js` uses it for the turn banner and stack/combat instead of the potentially older pending decision. Legacy snapshots without it fall back to pending context and leave priority unknown. Stack order is top-first: the bridge's `BridgeCardFormatter` preserves `GameView`'s `CardsView` insertion order, populated from `SpellStack`'s deque. Combat renders the bridge's groups without inferring new assignments. These display fields do not change the decision prompts or legality checks.
+
+[`decision-feedback.js`](../public/js/decision-feedback.js) owns one live/history dock editor. Its captured `{game, decision}` target and form survive Table renders while held. Save uses the existing `/api/magic/scores` path; only scores for the currently displayed game enter the Table's score cache. Late reads are checked against the selected target, and failed writes keep the draft. Memory following and the independent Planner feed are unchanged. See [feedback tests](../tests/decision-feedback.test.mjs) and [cockpit tests](../tests/cockpit.test.mjs).
+
 ## Art map
 
 | Art | Where | Notes |

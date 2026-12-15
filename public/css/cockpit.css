@@ -3230,6 +3230,54 @@ main#workspace[data-view="table"] { width: calc(100% - 24px); max-width: none; m
 .table-inspect .table-observation { max-height: 22rem; overflow: auto; margin: 0; }
 .table-stack { display: grid; gap: 6px; justify-items: center; }
 .table-stack-cards { justify-content: center; }
+/* The live table: one observed position, with its turn, stack order and combat lanes. */
+.table-turn-banner { display: grid; grid-template-columns: 1fr 1.3fr 1fr; gap: 8px; align-self: start; }
+.table-turn-fact { display: grid; align-content: center; gap: 3px; min-width: 0; padding: 12px 16px; border-radius: 14px;
+  background: linear-gradient(130deg, #4d3159d9, #211b31ed); border: 1px solid #ce91c666; box-shadow: inset 0 1px #ffdeef22, 0 5px 18px #0b061244; }
+.table-turn-fact strong { font-family: var(--font-heading, 'Shantell Sans'), cursive; font-size: clamp(1rem, 1.4vw, 1.35rem); overflow-wrap: anywhere; }
+.table-turn-label { color: #d6bfdc; font-size: .72rem; letter-spacing: .1em; text-transform: uppercase; }
+.table-turn-fact--turn { border-color: #ff9edc88; box-shadow: 0 0 20px #ff74c821; }
+.table-turn-fact--turn strong { color: #ffc2e9; }
+.table-turn-fact--priority { border-color: #e6c47688; background: linear-gradient(130deg, #55432ee6, #282033ed); }
+.table-turn-fact--priority strong { color: #ffe0a0; }
+.table-turn-ended { grid-column: 1 / -1; font-size: .78rem; color: var(--muted); }
+.table-middle { flex-wrap: wrap; align-items: stretch; }
+.table-middle > .table-stack, .table-middle > .table-combat { flex: 1 1 24rem; min-width: 0; padding: 12px; }
+.table-stack .table-zone, .table-combat .table-zone { justify-self: start; margin: 0 0 6px; color: #efc8e0; }
+.table-stack .table-stack-cards { display: grid; width: 100%; gap: 8px; justify-content: stretch; }
+.table-stack-entry { display: flex; gap: 12px; padding: 10px; border-radius: 12px; border: 1px solid #a37cb04d; background: #160e2499; }
+.table-stack-entry.is-next { border-color: #f4ce8999; background: linear-gradient(120deg, #5c394b77, #251c2b); box-shadow: 0 0 14px #f7d4a01a; }
+.table-page .table-stack-entry .mtg-card { flex: 0 0 104px; width: 104px; height: 80px; }
+.table-stack-detail { display: grid; gap: 3px; align-content: start; min-width: 0; overflow-wrap: anywhere; }
+.table-stack-order { font-size: .7rem; text-transform: uppercase; letter-spacing: .08em; color: #f8d18f; }
+.table-stack-name { font-size: .95rem; }
+.table-stack-owner { font-size: .76rem; color: #cdb8d5; }
+.table-stack-ability { font-size: .82rem; margin: 3px 0; line-height: 1.45; }
+.table-stack-target { color: #9ee6dd; font-size: .85rem; }
+.table-stack-clear { align-self: center; padding: 8px 14px; border: 1px dashed #b895ca55; border-radius: 999px; color: #d4bddf; font-size: .8rem; }
+.table-combat-lane { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 10px; border-top: 1px solid #e399b633; padding: 10px 0; }
+.table-combat-creatures { display: grid; gap: 8px; min-width: 0; }
+.table-combat-card { display: flex; align-items: center; gap: 8px; font-size: .8rem; overflow-wrap: anywhere; }
+.table-combat-card .mtg-card { flex: 0 0 64px; }
+.table-combat-arrow { color: #ffb6cb; }
+.table-combat-defender { grid-column: 1 / -1; color: #edc8d6; font-size: .78rem; }
+.decision-feedback { min-width: 0; }
+.decision-feedback-status { margin: 4px 0; font-size: .77rem; color: #ffd991; }
+.decision-feedback-id { margin: 4px 0 8px; font-size: .7rem; color: #c4accf; overflow-wrap: anywhere; }
+.decision-feedback .table-proposal-move { font-size: 1.05rem; margin: 6px 0; color: #ffc3e7; }
+.decision-feedback .table-proposal-why { font-size: .88rem; line-height: 1.5; }
+.decision-feedback-fields { display: grid; gap: 10px; border: 0; padding: 0; margin: 0; min-width: 0; }
+.decision-feedback-fields legend { font-size: .76rem; color: #f4d3a2; padding: 0 0 8px; }
+.decision-feedback-label { display: grid; gap: 4px; font-size: .76rem; color: #d9c2e2; }
+.decision-feedback-label textarea { resize: vertical; min-height: 3.5rem; }
+.decision-feedback .table-score-btn, .decision-feedback .table-tag-btn { min-height: 30px; }
+.table-live-action-title { margin: 10px 0 0; padding-top: 10px; border-top: 1px solid #b58ec544; font-size: .75rem; color: #bfb1ce; }
+@media (max-width: 700px) {
+  .table-turn-banner { grid-template-columns: 1fr 1fr; }
+  .table-turn-fact--phase { grid-column: 1 / -1; grid-row: 2; }
+  .table-turn-fact { padding: 10px; }
+  .table-combat-card { flex-wrap: wrap; }
+}
 .table-setup-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
 .table-setup-decks { display: grid; grid-template-columns: repeat(auto-fit, minmax(22rem, 1fr)); gap: 14px; }
 .table-deck-picker { display: grid; gap: 6px; padding: 10px 12px; border-radius: 12px; background: var(--glass-well); border: 1px solid rgba(255, 255, 255, .08); align-content: start; }

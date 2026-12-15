@@ -286,6 +286,7 @@
         <div id="table-screen-game" class="table-screen">
           <div id="table-game" class="table-game" hidden>
             <div class="table-board">
+              <section id="table-turn-banner" class="table-turn-banner" aria-label="Turn and priority" aria-live="polite"></section>
               <section id="table-them" class="table-side table-side--them" aria-label="Opponent"></section>
               <section id="table-middle" class="table-middle" aria-label="Stack and combat"></section>
               <section id="table-me" class="table-side table-side--me" aria-label="Steve"></section>
@@ -900,6 +901,8 @@
             <h3 id="table-chat-title">Talk to Steve</h3>
             <div id="table-decision" class="table-decision table-decision--inline" aria-labelledby="table-decision-title">
               <h4 id="table-decision-title">Decision</h4>
+              <div id="table-decision-feedback" class="decision-feedback"></div>
+              <h5 class="table-live-action-title">Current action · live</h5>
               <div id="table-decision-body"></div>
             </div>
             <div id="table-proposal" class="table-proposal table-proposal--inline" aria-labelledby="table-proposal-title" hidden>

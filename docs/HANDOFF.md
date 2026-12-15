@@ -1,12 +1,12 @@
 # Handoff
 
-Updated December 14, 2026. Resume in the **Magic Steve** checkout on branch `magic-steve`. From the parent Steve repo, open `local-forks/magic-steve`. Read [AGENTS.md](../AGENTS.md) and the [Commander learning roadmap](COMMANDER-ROADMAP.md).
+Updated December 15, 2026. Resume in the **Magic Steve** checkout on branch `magic-steve`. Use the checkout the chat opens in and verify its Git root. Read [AGENTS.md](../AGENTS.md) and the [Commander learning roadmap](COMMANDER-ROADMAP.md).
 
 ## Current state
 
-Last updated: 2026-12-14
+Last updated: 2026-12-15
 
-**Current checkout:** Commander environment 13, legacy Table environment 12. HEAD `ecf83bd` adds the standalone Planner. The Windows launcher uses port 3740 and defaults to GPT (`gpt-5.6-terra` when configured). Set `STEVE_BRAIN=local` before launch to use Unsloth. XMage uses 17171 and the bridge normally uses 19000.
+**Current checkout:** Commander environment 13, legacy Table environment 12. Base HEAD `adac6c1` includes the standalone Planner, reconnect catch-up, and Memory live-follow improvements. Remote `github` points to `Bradsadevnow/magic-steve`; `origin` is the local parent Steve repo. The Windows launcher uses port 3740 and defaults to GPT (`gpt-5.6-terra` when configured). Set `STEVE_BRAIN=local` before launch to use Unsloth. XMage uses 17171 and the bridge normally uses 19000.
 
 | Area | Current implementation |
 | --- | --- |
@@ -43,9 +43,11 @@ See the [operator guide](MAGIC.md), [state contract](ARCHITECTURE.md#commander-o
 
 ## Latest records and next checkpoint
 
+**Client UI, December 15 (uncommitted).** Brad's two approved changes are implemented: the Table's prominent turn/phase/priority banner and stack/combat groups use committed XMage observations; stack hover retains specific ability text, owner and targets. Decision feedback now lives beneath the completed move and reasoning in the dock, holds its exact game/decision until save or dismiss, preserves failed saves, and opens from history in the same editor. The current-action/coaching controls remain separately labelled live. Existing Memory and Planner work was preserved. Full isolated suite: **315/315 passed**. Browser host and Windows native pipe were unavailable, so layout and real mouse interaction remain unverified. No real-data tests, game controls, server restart, commit, push or PR. After the running game finishes, restart Steve to expose `seat_state`, then reload the cockpit. Brad's next milestone remains someone connecting through XMage to play him; this change does not implement that connection flow.
+
 **Table Memory live view.** The **Live game** button beside the game picker follows the active game and refreshes the existing inspector as recall and decision records arrive. Choosing a saved game pauses live following. The isolated UI test covers the switch and a late live response while a saved game is selected.
 
-The current full suite passed **301 tests** on the clean `ecf83bd` checkout. Game folder timestamps are UTC. The latest environment 13 records are:
+Earlier full-suite evidence: **301 tests** passed on the clean `ecf83bd` checkout. Game folder timestamps are UTC. The latest environment 13 records are:
 
 | Game | Mode and memory | Recorded result |
 | --- | --- | --- |

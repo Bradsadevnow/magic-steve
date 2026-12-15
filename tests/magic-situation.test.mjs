@@ -19,7 +19,9 @@ const over = { game_over: true };
 test('seat revisions ignore duplicate and late snapshots and preserve uncertain provenance', () => {
   const committed = [];
   const state = createSituation(revision => committed.push(revision));
-  const start = state.observe(snapshot(1, board()));
+  const start = state.observe({ ...snapshot(1, board()), active_player: 'Mage', priority_player: 'Steve' });
+  assert.equal(start.active_player, 'Mage');
+  assert.equal(start.priority_player, 'Steve');
   const next = state.observe(snapshot(3, board(false, 42)));
   state.observe(snapshot(3, board(false, 42)));
   state.observe(snapshot(2, board()));

@@ -25,9 +25,9 @@ The XMage server, mage-bench and launchers live in `C:\Users\bradl\dev`. Open **
 
 | Tab | What it's for |
 | --- | --- |
-| **Table** | Commander setup, live play, coaching, and Mind & Scoring with Live Recall. |
+| **Table** | Commander setup, live play, coaching, live Memory and Mind & Scoring. |
 | **Workshop** | Brew and edit decks, save list versions, inspect deck analytics, and train deck memory. |
-| **Steve's dock** (right side, every tab) | Chat with Steve, Table talk during a game, and his **Mood Prism**: a holographic triangle of posture ⚔️, momentum 🌊 and confidence ⭐. Click it for his **Game Mind** river over time. |
+| **Steve's dock** (right side, every tab) | Chat with Steve, Table talk during a game, decision feedback, and his **Mood Prism**: a holographic triangle of posture ⚔️, momentum 🌊 and confidence ⭐. Click it for his **Game Mind** river over time. |
 | **Memory** | Memory map, saved conversations and games to review, identity notes, and snapshots. |
 | **Stats** | His record by deck, rung, run and colour, first-try and recovery rates, and your scores over time; every turn's story is folded underneath. |
 | **Settings** | Model, sparkle level, and chat and memory preferences. |

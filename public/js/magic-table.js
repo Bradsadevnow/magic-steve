@@ -3,6 +3,7 @@
  * every decision, and in a coaching game it holds the controls: pause, one decision at a time, and a review of
  * each move (let him, ask him to reconsider, or play your own pick). It renders the server's snapshot and owns
  * no game state. */
+import { DecisionFeedback } from './decision-feedback.js';
 import { burstFrom } from './sparkle.js';
 import { CommanderSetup } from './commander-setup.js';
 import { LiveRecall, RecallTuning } from './live-recall.js';
@@ -23,8 +24,8 @@ const el = (tag, cls, text) => {
 
 /** "T4 Precombat Main (Steve) YOUR_MAIN" -> { turn: 4, phase: 'Precombat Main', player: 'Steve' } */
 export function readContext(context) {
-  const m = /^T(\d+)\s+([^()]*?)\s*(?:\(([^)]*)\))?(?:\s|$)/u.exec(String(context || ''));
-  return m ? { turn: Number(m[1]), phase: m[2] || '', player: m[3] || '' } : { turn: null, phase: '', player: '' };
+  const m = /^T(\d+)(?:\s+([^()]*?))?(?:\s*\(([^)]*)\)(?:\s.*)?|$)/u.exec(String(context || ''));
+  return m ? { turn: Number(m[1]), phase: m[2]?.trim() || '', player: m[3] || '' } : { turn: null, phase: '', player: '' };
 }
 
 const BASICS = new Set(['Plains', 'Island', 'Swamp', 'Mountain', 'Forest', 'Wastes']);
@@ -41,27 +42,10 @@ const OUTCOME_LABEL = {
   invalid_fallback: 'runtime passed', runtime_forced: 'runtime picked', auto_passed: 'auto-pass', brad_chose: 'your pick', brad_passed: 'you passed',
 };
 
-const SCORE_LEVELS = [
-  { score: 0, label: '0 Blunder' },
-  { score: 1, label: '1 Weak' },
-  { score: 2, label: '2 Fine' },
-  { score: 3, label: '3 Good' },
-  { score: 4, label: '4 Sharp' },
-];
-const QUICK_TAGS = [
-  { id: 'wrong_target', label: 'wrong target' },
-  { id: 'missed_line', label: 'missed line' },
-  { id: 'bad_block', label: 'bad block' },
-  { id: 'bad_attack', label: 'bad attack' },
-  { id: 'good_restraint', label: 'good restraint' },
-  { id: 'good_read', label: 'good read' },
-  { id: 'plan_mismatch', label: 'plan mismatch' },
-];
-
 export class MagicTable {
   /** hooks (2026-12-13, the Steve dock): onLive(running) when a game starts or stops running, onTalk(open) when a
    * talk-through opens or is put away, onTableLine() when the table chat gains a line. */
-  constructor(document, { onLive = null, onTalk = null, onTableLine = null, onWorkshop = async () => {} } = {}) {
+  constructor(document, { onLive = null, onTalk = null, onTableLine = null, onFeedback = null, onWorkshop = async () => {} } = {}) {
     doc = document;
     this.hooks = { onLive, onTalk, onTableLine };
     this.wasLive = false;
@@ -74,6 +58,17 @@ export class MagicTable {
     this.them = get('table-them');
     this.me = get('table-me');
     this.middle = get('table-middle');
+    this.turnBanner = get('table-turn-banner');
+    const feedbackRoot = get('table-decision-feedback');
+    this.feedback = feedbackRoot ? new DecisionFeedback(document, feedbackRoot, {
+      load: async (game, n) => {
+        const data = await this.api(`/api/magic/scores?game=${encodeURIComponent(game)}`);
+        if (!data?.ok) throw new Error(data?.error || 'Could not load feedback.');
+        return data.scores?.[n];
+      },
+      save: (payload, button) => this.saveScore(payload, button),
+      onOpen: () => onFeedback?.(),
+    }) : null;
     this.decisionBody = get('table-decision-body');
     this.proposal = get('table-proposal');
     this.proposalBody = get('table-proposal-body');
@@ -131,7 +126,6 @@ export class MagicTable {
     this.lastDecision = 0;
     this.scores = {};
     this.scoreGameId = null;
-    this.scoringOpenN = null;
     this.inspectOpenN = null;
     this.inspectCache = {};
     const paramScreen = new URLSearchParams(globalThis.location?.search || '').get('table');
@@ -304,6 +298,7 @@ export class MagicTable {
     this.root.dataset.paused = String(Boolean(coaching && c.paused));
     this.status.textContent = this.statusText(table);
     this.liveRecall?.update(g?.id, table.recalls, table.knowledge_recalls, table.decisions, table.plans);
+    this.feedback?.update(g?.id, table.decisions || []);
     if (!g) return;
     const canTalk = live && g.status === 'running' && g.run_mode !== 'benchmark';
     this.chatInput.disabled = !canTalk || Boolean(c.talking);
@@ -312,14 +307,14 @@ export class MagicTable {
     const players = table.seat_board || table.pending?.board || [];
     this.drawSide(this.them, players.find(p => !p.is_you), false, g.workshop?.commanders?.opponent);
     this.drawSide(this.me, players.find(p => p.is_you), true, g.workshop?.commanders?.steve);
-    this.drawMiddle(table.pending);
+    this.drawTurn(table);
+    this.drawMiddle(table.seat_state || table.pending);
     this.drawDecision(table.pending, table.proposal);
     this.drawProposal(table.proposal, table.pending);
     this.drawLedger(table.ledger, table.situation);
     if (g.id !== this.scoreGameId) {
       this.scoreGameId = g.id;
       this.scores = {};
-      this.scoringOpenN = null;
       this.inspectOpenN = null;
       this.inspectCache = {};
       void this.loadScores(g.id);
@@ -429,11 +424,12 @@ export class MagicTable {
     const stack = p.stack || [];
     if (stack.length) {
       const box = el('div', 'table-stack');
-      box.append(el('h4', 'table-zone', 'Stack'));
+      box.append(el('h4', 'table-zone', `Stack · ${stack.length} pending`));
       const row = el('div', 'table-row table-stack-cards');
       const choices = this.choiceIds();
       const canPick = Boolean(this.table?.proposal);
-      for (const s of stack) {
+      // BridgeCardFormatter preserves GameView's LinkedHashMap order, from SpellStack's deque: top first.
+      for (const [index, s] of stack.entries()) {
         const ability = s.ability_text?.trim();
         const rules = s.rules?.length ? s.rules : [s.description].filter(text => text && text !== s.name);
         const cardData = {
@@ -447,15 +443,67 @@ export class MagicTable {
           const targets = (s.targets || []).map(t => t.name || t).join(', ');
           cardEl.title = [cardEl.title, s.owner ? `Owner: ${s.owner}` : '', targets ? `Targets: ${targets}` : ''].filter(Boolean).join('\n');
         }
-        row.append(cardEl);
+        const item = el('section', `table-stack-entry${index === 0 ? ' is-next' : ''}`);
+        const detail = el('div', 'table-stack-detail');
+        detail.append(el('strong', 'table-stack-order', index === 0 ? '✦ Next to resolve' : `${index + 1} · Then`),
+          el('strong', 'table-stack-name', cardData.name),
+          el('span', 'table-stack-owner', s.owner ? `Owner: ${s.owner}` : 'Owner not reported'));
+        if (ability) detail.append(el('p', 'table-stack-ability', ability));
+        detail.append(el('span', 'table-stack-target', s.targets?.length
+          ? `→ ${(s.targets || []).map(t => t.name || t.id || t).join(', ')}` : 'No targets reported'));
+        item.append(cardEl, detail);
+        row.append(item);
       }
       box.append(row);
       this.middle.append(box);
     }
-    if (p.incoming_attackers?.length) {
-      this.middle.append(el('div', 'table-combat', `⚔ Attacking Steve: ${p.incoming_attackers.map(a => `${a.name}${a.power != null ? ` ${a.power}/${a.toughness}` : ''}`).join(', ')}`));
+    if (!stack.length) this.middle.append(el('div', 'table-stack-clear', '✦ Stack clear'));
+    const combat = p.combat?.length ? p.combat : (p.incoming_attackers || []).map(a => ({ attackers: [a], defending: 'Steve' }));
+    if (combat.length) {
+      const box = el('section', 'table-combat');
+      box.append(el('h4', 'table-zone', '⚔ Combat · XMage assignments'));
+      for (const group of combat) {
+        const lane = el('div', 'table-combat-lane');
+        const attackers = el('div', 'table-combat-creatures');
+        for (const a of group.attackers || []) attackers.append(this.combatCard(a));
+        const blocks = el('div', 'table-combat-creatures');
+        for (const b of group.blockers || []) blocks.append(this.combatCard(b));
+        if (!group.blockers?.length) blocks.append(el('span', 'subtext', group.blocked
+          ? 'Blocked · no blockers remain in this group' : p.combat?.length ? 'No blockers assigned' : 'Blockers not reported'));
+        lane.append(attackers, el('span', 'table-combat-arrow', '⚔'), blocks,
+          el('span', 'table-combat-defender', `→ ${group.defending || 'Defender not reported'}`));
+        box.append(lane);
+      }
+      this.middle.append(box);
     }
-    if (!stack.length && !p.incoming_attackers?.length) this.middle.append(el('div', 'table-middle-empty', '✦'));
+  }
+
+  combatCard(card) {
+    const wrap = el('div', 'table-combat-card');
+    wrap.append(this.card(card, { small: true }), el('span', '',
+      `${card.name}${card.id ? ` [${card.id}]` : ''}${card.power != null ? ` · ${card.power}/${card.toughness ?? '?'}` : ''}`));
+    return wrap;
+  }
+
+  drawTurn(table) {
+    if (!this.turnBanner) return;
+    const state = table.seat_state;
+    const context = readContext(table.pending?.context);
+    const turn = state ? state.turn : context.turn;
+    const active = state ? state.active_player : context.player || table.pending?.board?.find(p => p.is_active)?.name;
+    const phase = state ? [state.phase, state.step].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join(' · ') : context.phase;
+    const priority = state?.priority_player;
+    this.turnBanner.replaceChildren();
+    for (const [label, value, cls] of [
+      [turn != null ? `Turn ${turn}` : 'Turn', active ? `${active}’s turn` : 'Player not reported', 'turn'],
+      ['Phase / step', phase || 'Not reported', 'phase'],
+      ['Priority', priority || 'Not reported', 'priority'],
+    ]) {
+      const item = el('div', `table-turn-fact table-turn-fact--${cls}`);
+      item.append(el('span', 'table-turn-label', label), el('strong', '', value));
+      this.turnBanner.append(item);
+    }
+    if (!table.active) this.turnBanner.append(el('span', 'table-turn-ended', 'Last reported position · game inactive'));
   }
 
   drawDecision(p, proposal) {
@@ -753,9 +801,9 @@ export class MagicTable {
 
   async saveScore(payload, targetBtn = null) {
     const data = await this.api('/api/magic/scores', payload);
-    if (!data?.ok) return;
-    this.scores[payload.n] = data.entry;
-    this.channel?.postMessage({ type: 'scores', game: payload.game, scores: data.scores || this.scores });
+    if (!data?.ok) throw new Error(data?.error || 'The server did not save the feedback');
+    if (payload.game === this.scoreGameId) this.scores[payload.n] = data.entry;
+    this.channel?.postMessage({ type: 'scores', game: payload.game, scores: data.scores || { [payload.n]: data.entry } });
     if (targetBtn && payload.score >= 3) burstFrom(targetBtn);
     if (this.table?.decisions) this.drawHistory(this.table.decisions);
   }
@@ -768,7 +816,7 @@ export class MagicTable {
         const avg = (scoredList.reduce((a, s) => a + s.score, 0) / scoredList.length).toFixed(2);
         this.scoreSummary.textContent = `${scoredList.length} scored · avg ${avg}/4`;
       } else {
-        this.scoreSummary.textContent = decisions.length ? 'Click 0–4 to score a move' : '';
+        this.scoreSummary.textContent = decisions.length ? 'Open Feedback to rate a move in Steve’s dock' : '';
       }
     }
     for (const d of [...decisions].reverse()) {
@@ -803,32 +851,16 @@ export class MagicTable {
       const gameId = this.table?.game?.id;
       if (gameId && !['runtime', 'auto'].includes(d.decided_by)) {
         const actions = el('div', 'table-history-actions');
-        const scoreBar = el('div', 'table-score-bar');
-        for (const lvl of SCORE_LEVELS) {
-          const btn = el('button', `table-score-btn score-${lvl.score}${saved?.score === lvl.score ? ' is-picked' : ''}`, lvl.label);
-          btn.type = 'button';
-          btn.addEventListener('click', (event) => {
-            void this.saveScore({
-              game: gameId, n: d.n, score: lvl.score,
-              tags: saved?.tags || [], note: saved?.note || '', better_play: saved?.better_play || '',
-              decided_by: d.decided_by, move: d.move,
-            }, event.currentTarget);
-          });
-          scoreBar.append(btn);
-        }
-        const detailBtn = el('button', 'table-talk-open', this.scoringOpenN === d.n ? 'Close note' : '🏷 Note');
+        const detailBtn = el('button', 'table-talk-open', saved ? `★ ${saved.score}/4 · Edit feedback` : '☆ Feedback');
         detailBtn.type = 'button';
-        detailBtn.addEventListener('click', () => {
-          this.scoringOpenN = this.scoringOpenN === d.n ? null : d.n;
-          this.drawHistory(this.table?.decisions || []);
-        });
+        detailBtn.addEventListener('click', () => this.feedback?.open(gameId, d));
         const inspectBtn = el('button', 'table-talk-open', this.inspectOpenN === d.n ? 'Hide prompt' : '🔍 Prompt & Raw');
         inspectBtn.type = 'button';
         inspectBtn.addEventListener('click', () => void this.toggleInspect(gameId, d.n));
         const talk = el('button', 'table-talk-open', '💬 Talk it through');
         talk.type = 'button';
         talk.addEventListener('click', () => void this.openTalk(gameId, d.n));
-        actions.append(scoreBar, detailBtn, inspectBtn, talk);
+        actions.append(detailBtn, inspectBtn, talk);
         item.append(actions);
 
         if (this.inspectOpenN === d.n) {
@@ -858,44 +890,6 @@ export class MagicTable {
           item.append(box);
         }
 
-        if (this.scoringOpenN === d.n) {
-          const form = el('form', 'table-score-editor');
-          const pickedTags = new Set(saved?.tags || []);
-          let chosenScore = saved?.score ?? 2;
-          const tagRow = el('div', 'table-score-tags');
-          for (const t of QUICK_TAGS) {
-            const chip = el('button', `table-tag-btn${pickedTags.has(t.id) ? ' is-picked' : ''}`, t.label);
-            chip.type = 'button';
-            chip.addEventListener('click', () => {
-              if (pickedTags.has(t.id)) pickedTags.delete(t.id); else pickedTags.add(t.id);
-              chip.classList.toggle('is-picked', pickedTags.has(t.id));
-            });
-            tagRow.append(chip);
-          }
-          const better = el('input', 'table-score-input');
-          better.type = 'text';
-          better.maxLength = 200;
-          better.placeholder = 'Better play (optional)…';
-          better.value = saved?.better_play || '';
-          const note = el('input', 'table-score-input');
-          note.type = 'text';
-          note.maxLength = 500;
-          note.placeholder = 'Why? (optional)…';
-          note.value = saved?.note || '';
-          const save = el('button', 'btn sm primary', 'Save score');
-          save.type = 'submit';
-          form.addEventListener('submit', (event) => {
-            event.preventDefault();
-            this.scoringOpenN = null;
-            void this.saveScore({
-              game: gameId, n: d.n, score: chosenScore,
-              tags: [...pickedTags], note: note.value.trim(), better_play: better.value.trim(),
-              decided_by: d.decided_by, move: d.move,
-            });
-          });
-          form.append(tagRow, better, note, save);
-          item.append(form);
-        }
       }
       this.historyList.append(item);
     }

@@ -51,6 +51,7 @@ export function createSituation(commit) {
         previous_snapshot_id: before?.snapshot_id ?? null, snapshot_id: snapshot.snapshot_id, game_seq: snapshot.game_seq,
         gap: Boolean(before && snapshot.game_seq > before.game_seq + 1),
         turn: snapshot.turn, phase: snapshot.phase, step: snapshot.step, board,
+        active_player: snapshot.active_player, priority_player: snapshot.priority_player,
         stack, combat, changed_facts: changedFacts,
         changed_cards: changedCards, left_battlefield: leftBattlefield,
       };

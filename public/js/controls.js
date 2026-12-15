@@ -180,6 +180,7 @@ const magicStats = new MagicStats(document);
 const magicTable = new MagicTable(document, {
   onLive: running => steveDock.live(running),
   onTalk: open => steveDock.talk(open),
+  onFeedback: () => steveDock.setChannel('table', { focus: true }),
   onTableLine: () => steveDock.notify('table'),
   onWorkshop: async (id, version) => { showView('workshop'); await workshop.open(id, version); },
 });

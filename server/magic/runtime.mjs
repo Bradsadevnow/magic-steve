@@ -124,6 +124,7 @@ export function createMagicRuntime({
       proposal: game.proposal,
       situation: game.situation ?? null,
       seat_board: game.seatBoard ?? null,
+      seat_state: game.seatState ?? null,
       ledger: game.ledger ? { text: renderLedger(game.ledger), entries: game.ledger.entries, flags: openFlags(game.ledger) } : null,
       decisions: game.decisions.map(brief),
       plans: game.plans.slice(-6).map((r) => ({ n: r.n, at_decision: r.at_decision, turn: r.turn, outcome: r.outcome, applied: r.applied, rejected: r.rejected })),
@@ -145,6 +146,9 @@ export function createMagicRuntime({
           g.situation = { revision: o.revision, observation: o.observation, gap: o.gap,
             recall_stale: true, planning: o.planning };
           g.seatBoard = o.board;
+          // Display facts from the same committed observation as the battlefield, even between decisions.
+          g.seatState = { turn: o.turn, phase: o.phase, step: o.step,
+            active_player: o.active_player, priority_player: o.priority_player, stack: o.stack, combat: o.combat };
           g.ledger = data.ledger;
         }
         if (type === 'pending') { g.pending = data.p; g.ledger = data.ledger; if (data.recent != null) g.recent = data.recent; }

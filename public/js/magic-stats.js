@@ -115,7 +115,7 @@ export class MagicStats {
   drawScores(points) {
     this.chart.replaceChildren();
     if (!points.length) {
-      this.scoreNote.textContent = 'Score his moves on the Table (Mind & Scoring) and your line grows here.';
+      this.scoreNote.textContent = 'Score his moves in the Table’s Decision panel in Steve’s dock and your line grows here.';
       return;
     }
     const W = 320, H = 120, P = 14;

@@ -17,7 +17,7 @@ import { feelingLabel } from '../public/js/feelings.js';
 import { applyMoodTint, chatMascot, MASCOT_LINES, moodTint, newIds, PRESSURE_CAT_TITLES, pressureCatState } from '../public/js/cockpit-charm.js';
 import { describeSnapshot, snapshotCounts, snapshotTime, SnapshotsPanel } from '../public/js/memory-snapshots.js';
 import { ToolsPanel } from '../public/js/tools-panel.js';
-import { MagicTable } from '../public/js/magic-table.js';
+import { MagicTable, readContext } from '../public/js/magic-table.js';
 import { LiveRecall } from '../public/js/live-recall.js';
 import { renderChatMarkdown } from '../public/js/chat-markdown.js';
 import { KnowledgeControls } from '../public/js/knowledge-controls.js';
@@ -151,9 +151,61 @@ test('stack hover shows the specific ability beside its owner and target', () =>
   }, {
     name: 'Putrefy', rules: ['Destroy target artifact or creature.'],
   }] });
-  const [trigger, spell] = table.middle.children[0].children[1].children;
+  const entries = table.middle.children[0].children[1].children;
+  const [trigger, spell] = entries.map(item => item.children[0]);
   assert.equal(trigger.title, `Nullmage Shepherd\nAbility: ${ability}\nOwner: Mage\nTargets: Prowess of the Fair`);
   assert.equal(spell.title, 'Putrefy\nDestroy target artifact or creature.');
+  assert.equal(entries[0].children[1].children[0].textContent, '✦ Next to resolve');
+  assert.equal(entries[1].children[1].children[0].textContent, '2 · Then');
+  assert.equal(entries[0].children[1].children.at(-1).textContent, '→ Prowess of the Fair');
+});
+
+test('the turn banner uses the observed phase and priority, with an honest legacy fallback', () => {
+  const table = new MagicTable({ getElementById: () => null, createElement: () => new Element() });
+  table.turnBanner = new Element();
+  const pending = { context: 'T4 Precombat Main (Steve) YOUR_MAIN' };
+  assert.deepEqual(readContext(pending.context), { turn: 4, phase: 'Precombat Main', player: 'Steve' });
+  assert.deepEqual(readContext('T3 Declare Blockers'), { turn: 3, phase: 'Declare Blockers', player: '' });
+  table.drawTurn({ active: true, pending, seat_state: { turn: 5, active_player: 'Mage', phase: 'Combat', step: 'Declare Blockers', priority_player: 'Steve' } });
+  assert.deepEqual(table.turnBanner.children.map(n => n.children.map(c => c.textContent)),
+    [['Turn 5', 'Mage’s turn'], ['Phase / step', 'Combat · Declare Blockers'], ['Priority', 'Steve']]);
+  table.drawTurn({ active: true, pending });
+  assert.equal(table.turnBanner.children[0].children[1].textContent, 'Steve’s turn');
+  assert.equal(table.turnBanner.children[2].children[1].textContent, 'Not reported', 'a decision request is not proof of priority');
+});
+
+test('combat preserves XMage groups, multiple blockers, missing blockers and an empty newer stack', () => {
+  const table = new MagicTable({ getElementById: () => null, createElement: () => new Element() });
+  table.middle = new Element(); table.picked = new Set();
+  table.drawMiddle({ stack: [], combat: [
+    { attackers: [{ id: 'a1', name: 'Attacker', power: 5, toughness: 5 }],
+      blockers: [{ id: 'b1', name: 'Elf' }, { id: 'b2', name: 'Elf' }], defending: 'Steve', blocked: true },
+    { attackers: [{ id: 'a2', name: 'Second attacker' }], blocked: true, defending: 'Mage' },
+    { attackers: [{ id: 'a3', name: 'Third attacker' }], blocked: false, defending: 'Mage' },
+  ] });
+  assert.equal(table.middle.children[0].textContent, '✦ Stack clear');
+  const lanes = table.middle.children[1].children.slice(1);
+  assert.equal(lanes[0].children[0].children[0].children[1].textContent, 'Attacker [a1] · 5/5');
+  assert.deepEqual(lanes[0].children[2].children.map(n => n.children[1].textContent), ['Elf [b1]', 'Elf [b2]']);
+  assert.match(lanes[1].children[2].children[0].textContent, /Blocked · no blockers remain/);
+  assert.equal(lanes[2].children[2].children[0].textContent, 'No blockers assigned');
+  table.drawMiddle({ stack: [], combat: [] });
+  assert.equal(table.middle.children.length, 1, 'finished combat clears rather than keeping old attackers');
+});
+
+test('history opens dock feedback and a late save cannot contaminate the next game scores', async () => {
+  const table = new MagicTable({ getElementById: () => null, createElement: () => new Element() });
+  table.historyList = new Element(); table.scores = {}; table.scoreGameId = 'new-game';
+  const d = { n: 1, move: 'Cast an Elf', why: 'Develop mana', decided_by: 'steve' };
+  table.table = { game: { id: 'new-game' }, decisions: [d] };
+  const opened = [];
+  table.feedback = { open: (...args) => opened.push(args) };
+  table.drawHistory([d]);
+  table.historyList.children[0].children.find(n => n.className === 'table-history-actions').children[0].listeners.click();
+  assert.deepEqual(opened, [['new-game', d]]);
+  table.api = async () => ({ ok: true, entry: { n: 1, score: 0 }, scores: { 1: { n: 1, score: 0 } } });
+  await table.saveScore({ game: 'old-game', n: 1, score: 0 });
+  assert.deepEqual(table.scores, {}, 'old game feedback stays out of the current game cache');
 });
 
 test('Commander Table shows public zone presence and only displays supplied counters', () => {

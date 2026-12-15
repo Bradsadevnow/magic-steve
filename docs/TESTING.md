@@ -7,6 +7,7 @@ Use Node.js 24 and install the locked dependencies with `npm ci`. Run `npm test`
 | Chat or turn contracts | `node --test tests/chat-integration.test.mjs tests/streaming.test.mjs` | Provider account access and model output quality |
 | Memory and consolidation | `node --test tests/governance-guards.test.mjs tests/magic-evidence.test.mjs` | Real-data consolidation |
 | The cockpit layout or Steve's dock | `node --test tests/cockpit.test.mjs tests/steve-dock.test.mjs` | How the dock looks at your window size, and a live game handing Table talk forward |
+| Table readability and decision feedback | `node --test tests/decision-feedback.test.mjs tests/cockpit.test.mjs tests/magic-runtime.test.mjs tests/magic-situation.test.mjs tests/magic-scores.test.mjs tests/memory-inspector.test.mjs tests/planner-feed.test.mjs` | Browser layout, pointer interaction, and live XMage play. Isolated tests cover turn/priority projection between decisions, stack order/hover, combat groups, held drafts, failed saves, history editing and game/decision identity across delayed replies. |
 | Rules, card catalog, card and rules tools, the RULES block | `node --test tests/rules-catalog.test.mjs tests/tools-runtime.test.mjs` | A game dealt with **📜 Rules on the table** on; how the catalog's ranking reads for real deck questions |
 | Workshop | `node --test tests/workshop.test.mjs tests/cockpit.test.mjs tests/chat-integration.test.mjs` | A live Workshop brew on Gemma, reference downloads, and a Commander game via the actual Bridge JVM |
 | Memory inspector, shadow task scheduler, Mind & Scoring pipeline | `node --test tests/memory-inspector.test.mjs tests/scheduler.test.mjs tests/mind-snapshot.test.mjs tests/planner-feed.test.mjs tests/magic.test.mjs` | The 🔮 Memory and 🗓️ Task scheduler screens in the live cockpit after a restart; a real GPT memory-use reading; the scheduler's lanes over a live Commander game |
@@ -19,7 +20,7 @@ Tests that need app state use temporary workspaces. Keep provider fakes and synt
 
 ## Commander environment verification
 
-The current suite passed **301 tests** at `ecf83bd`. Commander runs use environment 13 and the legacy Table uses 12. The older environment 9 checks below cover the observation layer that Commander still uses.
+The suite passed **315 tests** on December 15, 2026, with the Table readability and dock feedback changes based on `adac6c1` (`npm.cmd test` on Windows; the PowerShell `npm.ps1` shim is blocked by execution policy). Commander runs use environment 13 and the legacy Table uses 12. The older environment 9 checks below cover the observation layer that Commander still uses. Browser inspection of the new UI remains unverified: both the browser host and Windows native computer-use pipe were unavailable in that session.
 
 - Run `node --test tests/magic-situation.test.mjs tests/magic-runtime.test.mjs tests/cockpit.test.mjs` for isolated observation ordering and duplicate handling, seat privacy, Lathril leaving between choices without a model call, and reconsideration of a legal move after its premise changes.
 - Run `node --test tests/magic.test.mjs tests/commander-runs.test.mjs tests/deck-memory.test.mjs tests/workshop.test.mjs` for Windows prompt formatting, blocker validation, pinned setup, deck scope, Brew catalog grounding, situated recall, and continuing Brew after a save.
