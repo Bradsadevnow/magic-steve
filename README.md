@@ -6,11 +6,11 @@ The cockpit includes a Commander Table, a Workshop for brewing and training deck
 
 ## Run Magic Steve
 
-Use Node.js 24. Load the model in Unsloth Studio and put `UNSLOTH_API_KEY` in `.env.local` (the main repo's `.env.local` is read first, then this folder's). An OpenAI key (`STEVE_OPENAI_API_KEY`) is only needed for pictures and web search, or if you give jobs to GPT with `STEVE_JOBS_BRAIN=openai`.
+Use Node.js 24. Put `STEVE_OPENAI_API_KEY` in `.env.local` (the main repo's `.env.local` is read first, then this folder's): since 2026-12-15 Steve plays and runs his background jobs on GPT (`gpt-5.6-terra`). For the local model instead, load it in Unsloth Studio, add `UNSLOTH_API_KEY`, and start with `STEVE_BRAIN=local`.
 
 ~~~sh
 npm ci
-PORT=3740 STEVE_BRAIN=local node --env-file-if-exists=../../.env.local --env-file-if-exists=.env.local server/index.mjs
+PORT=3740 STEVE_BRAIN=openai node --env-file-if-exists=../../.env.local --env-file-if-exists=.env.local server/index.mjs
 ~~~
 
 On Windows, `Start Steve.bat` does the same and opens the [cockpit](http://127.0.0.1:3740/controls). Magic Steve uses port 3740, so he can run beside main Steve on 3737.

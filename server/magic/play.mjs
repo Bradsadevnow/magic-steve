@@ -60,6 +60,12 @@ export function planningQuery(p, ledger) {
   return [...names(me.hand), ...names(me.battlefield), ...them.flatMap((pl) => names(pl.battlefield)), ...aims].join('. ');
 }
 
+/** The memories a search puts in the prompt: only those it matched on the topic, best first (shared with replays). */
+export function recalledToShow(found, shown) {
+  const matched = new Set((found?.details || []).filter((d) => d.bucket === 'topic' && d.score > 0).map((d) => d.id));
+  return (found?.memories || []).filter((m) => matched.has(m.id)).slice(0, shown);
+}
+
 /** What a decision's recall searches with: the question, the stack, and the choices on offer. */
 export function decisionQuery(p) {
   const stack = (p.stack || []).map((s) => s.name).filter(Boolean);
@@ -152,7 +158,7 @@ export function createEvidence(bridge, record) {
           if (chunk) {
             observed = chunk;
             recent += historyChunk(h.history, recent);
-            rolling = recentWindow(rolling + chunk, 1400);
+            rolling = `${recentWindow(rolling + chunk, 1400)}\n`;   // the window trims its last newline; without it the next turn ran on
             events += h.event_count ?? 1;
           }
         }
@@ -224,6 +230,45 @@ export async function playGame(options) {
   }
 }
 
+/** Infer the situated decision type from XMage's prompt or call kind. */
+function inferDecisionType(p, kind) {
+  if (kind === 'planning') return 'planning';
+  const at = String(p?.action_type || '').toUpperCase();
+  const msg = String(p?.message || '').toLowerCase();
+  if (at === 'GAME_MULLIGAN' || msg.includes('mulligan')) return 'mulligan';
+  if (at === 'GAME_DECLARE_BLOCKERS' || msg.includes('select blockers')) return 'declare_blockers';
+  if (at === 'GAME_DECLARE_ATTACKERS' || msg.includes('select attackers')) return 'declare_attackers';
+  if (at === 'GAME_SELECT' || at === 'GAME_ASK' || at === 'GAME_CHOOSE_CHOICE') return 'choice';
+  if (at.includes('COMBAT')) return 'combat';
+  return 'priority';
+}
+
+/** Build the situated state projection passed to recall from the current prompt and ledger. */
+export function buildSituatedContext(p, { ledger, recent = '', kind = 'decision', stateRevision = null } = {}) {
+  const me = (p?.board || []).find((pl) => pl.is_you) || {};
+  const them = (p?.board || []).filter((pl) => !pl.is_you);
+  const visibleCards = [...new Set([
+    ...names(me.hand),
+    ...names(me.battlefield),
+    ...them.flatMap((pl) => names(pl.battlefield)),
+    ...((p?.stack || []).map((s) => s.name).filter(Boolean)),
+    ...((p?.incoming_attackers || []).map((a) => a.name).filter(Boolean)),
+    ...((p?.choices || []).map((c) => c.name).filter(Boolean)),
+  ])];
+  const activeEntries = (ledger?.entries || []).filter((e) => e.status === 'active');
+  const strategyEntry = activeEntries.find((e) => e.kind === 'goal' || e.kind === 'strategy');
+  const activeObjectives = activeEntries.map((e) => e.versions?.at(-1)?.text).filter(Boolean);
+  return {
+    decisionType: inferDecisionType(p, kind),
+    phase: p?.context || null,
+    activeStrategy: strategyEntry?.versions?.at(-1)?.text || '',
+    activeObjectives,
+    visibleCards,
+    recentChanges: String(recent || '').slice(-400),
+    stateRevision,
+  };
+}
+
 async function playGameLoop({
   bridge, callModel, record, mode = 'planning', temperature = 0.2, maxTokens = 300,
   log = () => {}, clock = () => performance.now(), startRetries = 150, startRetryMs = 2000, planMaxTokens = 600,
@@ -269,45 +314,6 @@ async function playGameLoop({
     }
   }
 
-/** Infer the situated decision type from XMage's prompt or call kind. */
-function inferDecisionType(p, kind) {
-  if (kind === 'planning') return 'planning';
-  const at = String(p?.action_type || '').toUpperCase();
-  const msg = String(p?.message || '').toLowerCase();
-  if (at === 'GAME_MULLIGAN' || msg.includes('mulligan')) return 'mulligan';
-  if (at === 'GAME_DECLARE_BLOCKERS' || msg.includes('select blockers')) return 'declare_blockers';
-  if (at === 'GAME_DECLARE_ATTACKERS' || msg.includes('select attackers')) return 'declare_attackers';
-  if (at === 'GAME_SELECT' || at === 'GAME_ASK' || at === 'GAME_CHOOSE_CHOICE') return 'choice';
-  if (at.includes('COMBAT')) return 'combat';
-  return 'priority';
-}
-
-/** Build the situated state projection passed to recall from the current prompt and ledger. */
-function buildSituatedContext(p, { ledger, recent = '', kind = 'decision', stateRevision = null } = {}) {
-  const me = (p?.board || []).find((pl) => pl.is_you) || {};
-  const them = (p?.board || []).filter((pl) => !pl.is_you);
-  const visibleCards = [...new Set([
-    ...names(me.hand),
-    ...names(me.battlefield),
-    ...them.flatMap((pl) => names(pl.battlefield)),
-    ...((p?.stack || []).map((s) => s.name).filter(Boolean)),
-    ...((p?.incoming_attackers || []).map((a) => a.name).filter(Boolean)),
-    ...((p?.choices || []).map((c) => c.name).filter(Boolean)),
-  ])];
-  const activeEntries = (ledger?.entries || []).filter((e) => e.status === 'active');
-  const strategyEntry = activeEntries.find((e) => e.kind === 'goal' || e.kind === 'strategy');
-  const activeObjectives = activeEntries.map((e) => e.versions?.at(-1)?.text).filter(Boolean);
-  return {
-    decisionType: inferDecisionType(p, kind),
-    phase: p?.context || null,
-    activeStrategy: strategyEntry?.versions?.at(-1)?.text || '',
-    activeObjectives,
-    visibleCards,
-    recentChanges: String(recent || '').slice(-400),
-    stateRevision,
-  };
-}
-
 /** One recall for a prompt: the memories shown, and the whole search recorded on the row (for the mind screen). */
   async function remember(row, text, shown, situated = null) {
     if (!memoryOn || !text.trim()) return '';
@@ -320,8 +326,7 @@ function buildSituatedContext(p, { ledger, recent = '', kind = 'decision', state
     }
     // Only what the search matched: a memory joined by a link to one picked (chat's second hop) can share nothing
     // with this moment, and a prompt line is worth more here than in chat.
-    const matched = new Set((found?.details || []).filter((d) => d.bucket === 'topic' && d.score > 0).map((d) => d.id));
-    const memories = (found?.memories || []).filter((m) => matched.has(m.id)).slice(0, shown);
+    const memories = recalledToShow(found, shown);
     const injected = new Set(memories.map(m => m.id));
     const block = renderRecall(memories);
     for (const m of memories) recalledIds.set(m.id, (recalledIds.get(m.id) || 0) + 1);

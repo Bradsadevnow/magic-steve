@@ -8,6 +8,7 @@
  */
 import fs from 'node:fs';
 import { blockAttackers, blockerChoices, blockError } from './block-assignment.mjs';
+import { cardByName, loadCatalog } from './catalog.mjs';
 import { lessonLine } from './lessons.mjs';
 import { magicIdentity } from './identity.mjs';
 import path from 'node:path';
@@ -25,9 +26,13 @@ const PROMPTS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'prompts
  *      A spell's later steps (mode, targets, kicker) open with why he started casting it (play.mjs castingLine).
  *      Baseline is gone; Planning is the first rung.
  *   3  2026-12-13: prominent Life line at the top, compact land lines (no mana-ability rules clutter), and a
- *      Recent turns recap on decisions so life totals and recent plays are immediately visible. */
-export const TABLE_ENV_VERSION = 8;
-export const COMMANDER_TABLE_ENV_VERSION = 9;
+ *      Recent turns recap on decisions so life totals and recent plays are immediately visible.
+ *  10 / 11  2026-12-15 (Commander 10, the legacy table 11, so no number is shared): a battlefield land XMage doesn't
+ *      flag (Command Tower, Guildgate) is recognized from the card catalog, so MANA AVAILABLE counts it (Steve was shown
+ *      2 mana with 3); a spell on the stack shows its rules text (no model could read Pact of the Serpent's target
+ *      clause); recent turns keep one line per event (they had run together). Found by decision replays. */
+export const TABLE_ENV_VERSION = 11;
+export const COMMANDER_TABLE_ENV_VERSION = 10;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -248,7 +253,16 @@ function cardLine(c, { showRules = true } = {}) {
   return `  ${bits.join(' ')}${rules.length ? ` — ${rules.join(' / ')}` : ''}`;
 }
 
-const isLandCard = (c) => Boolean(c?.is_land) || /^(Plains|Island|Swamp|Mountain|Forest|Wastes)$/u.test(String(c?.name || ''));
+/** The card catalog's facts for a name (type, rules text), or null without a catalog. Fills what XMage leaves out. */
+function catalogCard(name) {
+  try { return cardByName(loadCatalog(), name); } catch { return null; }
+}
+
+/** XMage flags a land in hand but not always on the battlefield (Command Tower, Golgari Guildgate), so the catalog's
+ * type line decides when the flag is missing. Only the front face counts: a spell // land card on the battlefield was
+ * played as whichever face XMage names. */
+const isLandCard = (c) => Boolean(c?.is_land) || /^(Plains|Island|Swamp|Mountain|Forest|Wastes)$/u.test(String(c?.name || ''))
+  || /\bLand\b/u.test(String(catalogCard(c?.name)?.type || '').split(' // ')[0]);
 
 function manaBlock(you) {
   if (!you) return '';
@@ -318,7 +332,10 @@ function stackLine(s, board) {
   const me = yourName(board);
   const whose = s.owner ? (me && s.owner === me ? 'yours' : `${s.owner}'s`) : null;
   const aims = s.targets?.length ? ` → ${s.targets.map((t) => t.name || t.id).join(', ')}` : '';
-  return `${name}${whose ? ` (${whose})` : ''}${aims}`;
+  // XMage sends a stack item's name only; its rules text says what choosing a target will do.
+  const rules = cleanRules(s.rules);
+  const text = rules.length ? rules.join(' / ') : String(catalogCard(s.name)?.text || '').replace(/\n/gu, ' / ');
+  return `${name}${whose ? ` (${whose})` : ''}${aims}${text ? ` — ${text}` : ''}`;
 }
 
 /** Whose each permanent on the board is: "your" or "Mage's", by card id. */

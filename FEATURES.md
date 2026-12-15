@@ -146,7 +146,7 @@ See [the gate](server/tools/gate.mjs), [Steve's boundary](server/tools/steve-bou
 
 ## Running and testing
 
-Use Node.js 24 and the npm lockfile. [Start Steve.bat](Start%20Steve.bat) runs Magic Steve on `127.0.0.1:3740` with `STEVE_BRAIN=local`. `npm test` uses isolated temporary workspaces. See [Testing](docs/TESTING.md) for the current suite and remaining live checks.
+Use Node.js 24 and the npm lockfile. [Start Steve.bat](Start%20Steve.bat) runs Magic Steve on `127.0.0.1:3740` with `STEVE_BRAIN=openai` (GPT for the Table and the background jobs, since 2026-12-15; set `STEVE_BRAIN=local` before starting it for Gemma in Unsloth Studio). `npm test` uses isolated temporary workspaces. See [Testing](docs/TESTING.md) for the current suite and remaining live checks.
 
 For a fresh install with semantic recall, download and cache the embedding model once from the repo root. Restart Steve afterward if he’s already running.
 

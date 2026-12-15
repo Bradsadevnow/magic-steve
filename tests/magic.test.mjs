@@ -314,12 +314,12 @@ test('the bridge client reads plain JSON and SSE replies', () => {
 
 test('env 2: the stack says whose spell it is, and a target question names his own spell; target order is untouched', async () => {
   const { renderDecision, targetsSelf, TABLE_ENV_VERSION } = await import('../server/magic/decide.mjs');
-  assert.equal(TABLE_ENV_VERSION, 8);
+  assert.equal(TABLE_ENV_VERSION, 11);
   const board = [{ name: 'Steve', is_you: true, life: 20, library_size: 52, hand_size: 6 }, { name: 'Mage', life: 20, library_size: 53, hand_size: 5 }];
   const choices = [{ id: 'p2', name: 'Steve', is_you: true, target_type: 'player' }, { id: 'p7', name: 'Llanowar Elves', target_type: 'permanent' }, { id: 'p1', name: 'Mage', target_type: 'player' }];
   const p = { action_type: 'GAME_TARGET', message: 'Select any target', context: 'T1', board, stack: [{ name: 'Shock', owner: 'Steve' }], response_type: 'select', choices };
   const text = renderDecision(p);
-  assert.match(text, /Stack: Shock \(yours\)\nYou are choosing the target for your own Shock\./);
+  assert.match(text, /Stack: Shock \(yours\)(?: — [^\n]+)?\nYou are choosing the target for your own Shock\./u, 'with its rules text when a card catalog is built');
   const listed = text.split('=== LEGAL CHOICES')[1].split('\n').slice(1, 4);
   assert.deepEqual(listed.map((l) => l.match(/"(p\d+)"/)[1]), ['p2', 'p7', 'p1'], "XMage's order, Steve still first");
   assert.equal(targetsSelf(p, { args: { choice: 'p2' } }), true);
@@ -389,4 +389,45 @@ test('modular decision prompt routes by structured types, separates planning/mem
   );
   assert.equal(control.meta.prompt_mode, 'monolithic');
   assert.equal(control.system, systemPrompt('knowledge', { commander: true }));
+});
+
+test('env 10/11: catalog lands count as mana, stack spells show their text, and recent turns keep one event a line', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'steve-catalog-'));
+  const file = path.join(dir, 'catalog.json');
+  fs.writeFileSync(file, JSON.stringify({ cards: [
+    { name: 'Command Tower', type: 'Land', text: '{T}: Add one mana of any color in your commander\'s color identity.' },
+    { name: 'Pact of the Serpent', type: 'Sorcery', text: 'Choose a creature type. Target player draws X cards and loses X life.' },
+    { name: 'Bala Ged Recovery // Bala Ged Sanctuary', front: 'Bala Ged Recovery', type: 'Sorcery // Land', text: 'Return target card.' },
+  ] }));
+  const { clearCatalogCache } = await import('../server/magic/catalog.mjs');
+  const before = process.env.STEVE_CATALOG_FILE;
+  process.env.STEVE_CATALOG_FILE = file;
+  clearCatalogCache();
+  t.after(() => {
+    if (before == null) delete process.env.STEVE_CATALOG_FILE; else process.env.STEVE_CATALOG_FILE = before;
+    clearCatalogCache();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const { renderDecision } = await import('../server/magic/decide.mjs');
+  const text = renderDecision({
+    action_pending: true, action_type: 'GAME_TARGET', response_type: 'select', message: 'Select a player', context: 'T13 Precombat Main',
+    board: [
+      { name: 'Steve', is_you: true, life: 33, library_size: 87, hand: [], battlefield: [
+        { id: 'p26', name: 'Command Tower', rules: ['{T}: Add one mana.'] }, { id: 'p39', name: 'Forest' }, { id: 'p49', name: 'Swamp' },
+        { id: 'p60', name: 'Bala Ged Recovery' }] },
+      { name: 'Mage', life: 40, library_size: 84, battlefield: [] }],
+    stack: [{ owner: 'Steve', name: 'Pact of the Serpent' }],
+    choices: [{ id: 'p2', name: 'Steve', is_you: true, target_type: 'player' }, { id: 'p1', name: 'Mage', target_type: 'player' }],
+  });
+  assert.match(text, /Lands: untapped \(3\): p26 Command Tower, p39 Forest, p49 Swamp/u, 'Command Tower is a land; an MDFC played as its spell face is not');
+  assert.match(text, /Battlefield:\n {2}p60 Bala Ged Recovery/u);
+  assert.match(text, /Stack: Pact of the Serpent \(yours\) — Choose a creature type\. Target player draws X cards and loses X life\./u);
+
+  const { createEvidence } = await import('../server/magic/play.mjs');
+  const pages = ['Turn 12 (Mage):\n  Precombat Main:\n    - Mage cast Serpent\'s Soul-Jar', 'Turn 13 (Steve):\n  Draw:\n    - Steve drew Nullmage Shepherd'];
+  const bridge = { call: async (tool) => (tool === 'get_game_history' && pages.length ? { history: pages.shift(), cursor: 1 } : {}) };
+  const evidence = createEvidence(bridge, { events() {}, appendLog() {} });
+  await evidence.pull(1);
+  await evidence.pull(2);
+  assert.match(evidence.peekRecent(), /Soul-Jar\nTurn 13 \(Steve\):/u, 'each turn starts its own line');
 });

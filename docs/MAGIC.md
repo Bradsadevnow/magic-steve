@@ -164,7 +164,7 @@ The source comes from the memory's category (`instruction` is coaching, `game_re
 
 ## Commander state between decisions
 
-Commander environment 9 polls XMage's seat-visible snapshots independently of decision requests. A new observation can invalidate an active plan with an explicit battlefield requirement, record the loss against a seat revision, and mark earlier recall stale. Existing objective and task criteria can still be checked against observed board state. The deterministic update requires no model call. Steve reasons about his next action when XMage offers a decision.
+Commander environment 9 polls XMage's seat-visible snapshots independently of decision requests (environment 10, 2026-12-15, keeps that and fixes what the prompt shows: nonbasic lands that XMage leaves unflagged on the battlefield count as mana by the card catalog's type, a spell on the stack shows its rules text, and recent turns keep one event a line; the legacy table moved to 11). A new observation can invalidate an active plan with an explicit battlefield requirement, record the loss against a seat revision, and mark earlier recall stale. Existing objective and task criteria can still be checked against observed board state. The deterministic update requires no model call. Steve reasons about his next action when XMage offers a decision.
 
 **Mind & Scoring** shows the seat revision and plan evidence. In **Prompt & Raw**, look for the revision each attempt used and separate legality and freshness results. A detected change to a stated premise such as life totals or a required permanent may trigger a new prompt while the same opportunity remains. XMage retains authority over the submitted move. The human rating stays separate from plan endings and freshness checks.
 

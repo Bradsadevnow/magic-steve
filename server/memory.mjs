@@ -15,7 +15,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
 export const DATA_DIR = path.join(ROOT_DIR, 'data');
 export const DREAMS_DIR = path.join(DATA_DIR, 'dreams');
-const DB_PATH = path.join(DATA_DIR, 'steve.db');
+// STEVE_DB_FILE points a tool at a copy (tools/replay-decisions.mjs), so it never opens Steve's real database.
+const DB_PATH = process.env.STEVE_DB_FILE?.trim() || path.join(DATA_DIR, 'steve.db');
 const ANCHORS_PATH = path.join(DATA_DIR, 'identity_anchors.json');
 const IDENTITY_CONTEXT_PATH = path.join(DATA_DIR, 'identity_context_v2.md');
 const LLM_CONFIG_PATH = path.join(DATA_DIR, 'llm_config.json');
