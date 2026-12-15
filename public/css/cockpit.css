@@ -4212,6 +4212,8 @@ main#workspace[data-view="workshop"] { width: 100%; max-width: none; min-height:
 .mi-title p { margin: 4px 0 0; }
 .mi-controls { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
 .mi-picker { max-width: 26rem; }
+.mi-content { display: contents; }
+.mi-live[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
 .mi-status { grid-column: 1 / -1; margin: 0; min-height: 1em; color: var(--accent); }
 .mi-legend { display: flex; flex-wrap: wrap; gap: 6px; }
 .mi-chip {
@@ -4371,6 +4373,7 @@ body.planner-popout { margin: 0; min-height: 100dvh; background: radial-gradient
 .pp-col { display: grid; gap: 14px; }
 .pp-tree, .pp-shelf, .pp-feed { padding: 12px 14px; border-radius: var(--radius-panel); background: var(--glass-panel); border: 1px solid var(--border); display: grid; gap: 6px; box-shadow: var(--surface-shadow); }
 .pp-app h2 { margin: 0 0 2px; font-size: .9rem; color: var(--gold); }
+.pp-feed { max-height: min(22rem, 45vh); overflow-y: auto; }
 .pp-entry, .pp-shelf-item {
   display: grid; gap: 3px; padding: 7px 10px; border-radius: 10px; margin-left: calc(var(--depth, 0) * 16px);
   background: rgb(25 18 31 / .7); border: 1px solid #5b426788; border-left: 3px solid #6b4f7a;

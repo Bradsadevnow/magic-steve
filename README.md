@@ -1,8 +1,8 @@
 # Magic Steve
 
-Magic Steve is a Commander client and brewing partner. He plays Magic: The Gathering through XMage and the [mage-bench](https://github.com/GregorStocks/mage-bench) bridge. The project measures what planning, deck-scoped memory, and shared Magic knowledge add to his play. The local pilot uses Gemma 4 E4B in Unsloth Studio.
+Magic Steve is a Commander client and brewing partner. He plays Magic: The Gathering through XMage and the [mage-bench](https://github.com/GregorStocks/mage-bench) bridge. The project measures what planning, deck-scoped memory, and shared Magic knowledge add to his play. The Windows launcher defaults to GPT. Gemma remains available through local Unsloth Studio.
 
-The cockpit includes a Commander Table, a Workshop for brewing and training deck memories, and Mind & Scoring for reviewing decisions. Steve's Commander seat view can advance between decision requests.
+The cockpit includes a Commander Table, a Workshop for brewing and training deck memories, Mind & Scoring for live and replayed decisions, and a separate live Planner window. Steve's Commander seat view can advance between decision requests.
 
 ## Run Magic Steve
 

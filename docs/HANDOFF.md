@@ -6,11 +6,11 @@ Updated December 14, 2026. Resume in the **Magic Steve** checkout on branch `mag
 
 Last updated: 2026-12-14
 
-**Commander environment 9** is implemented in the working tree. Legacy table games use environment 8. Preserve the existing work in progress and restart via [Start Steve.bat](../Start%20Steve.bat) before dealing with the new server code. The launcher uses port 3740 and starts XMage on 17171 if needed. The bridge normally serves on 19000. This checkpoint left the existing live table untouched.
+**Current checkout:** Commander environment 13, legacy Table environment 12. HEAD `ecf83bd` adds the standalone Planner. The Windows launcher uses port 3740 and defaults to GPT (`gpt-5.6-terra` when configured). Set `STEVE_BRAIN=local` before launch to use Unsloth. XMage uses 17171 and the bridge normally uses 19000.
 
 | Area | Current implementation |
 | --- | --- |
-| Commander Setup | Stock precons and saved Workshop lists, two seats, 40 life, model and pilot settings, Deal One, Run Batch, Stop After This Game, and Duplicate Setup. Setup automatically pins the latest saved memory for Steve's deck on the main branch, or uses empty deck memory. |
+| Commander Setup | Stock precons and saved Workshop lists, two seats, 40 life, model and pilot settings, Deal One, Run Batch, Stop After This Game, and Duplicate Setup. **Deck memory → Latest** pins the current main-branch revision. **Empty** deliberately runs without deck memory. |
 | Workshop | Persistent Brew, validated draft edits, immutable list saves, deck arts and list analytics, incremental training from new conversation turns, scoped memory recall, and snapshot/rollback in Deck Memory. New saves carry no generated playbook. |
 | Table review | Named multi-block assignments, menace checks, Windows-compatible JSON decision instructions, and plan endings with evidence alongside the operator's 0–4 ratings. |
 | Mind & Scoring | Current seat revision, Live Recall keyed by planning or decision prompt, 7-factor situated recall score breakdown chips, tunable recall weights, `situated`/`semantic` recall toggle, `modular`/`monolithic` prompt toggle (`/api/magic/recall-config`), injection text, retrieval diagnostics and provenance, and separate legality and freshness in Prompt & Raw. |
@@ -41,11 +41,19 @@ See the [operator guide](MAGIC.md), [state contract](ARCHITECTURE.md#commander-o
 
 2026-12-15, later. Brew extraction lost its 16-belief cap and gained **↻ Extract again**; the re-run gave 29 beliefs, approved as revision 54. A replay of all 27 scenarios (3 repeats, 4 memories a decision) scored empty memory 59/81 and revision 54 54/81: 29/42 vs 33/42 on rules-and-arithmetic decisions, 30/39 vs 21/39 on mulligans, whose answer key is Claude's opinion, so Brad moved the comparison to games. Table Setup got **Deck memory: Latest / Empty**. Four env-10 benchmark games on GPT, shared knowledge off: FAFO lost T11 (166 decisions), seeded lost T10 (121), FAFO lost T11, seeded lost T13: all four lost to the mirror, so two games an arm can't separate the arms; the first seeded launch was interrupted by a server restart and never played. In the seeded game Steve mulliganed to four on his brewed keep rules. Brad declared Magic Steve out of the polish phase. The memory inspector (Table → 🔮 Memory, environment 12 for citations) showed one generic memory, #88 (hold removal for decisive targets), injected at 60 of 64 decisions in the live seeded game: a recall tuning target. The shadow task scheduler followed (Commander environment 13): tasks may wait on others (`after`), and each decision records which tasks were ready, blocked or pursuing against XMage's legal choices, plus whether his move took a ready task or deferred it; shown as a Task scheduler card in Mind & Scoring and never in his prompt. Then Brad cleared Elven Empire's deck memory again (29 brewed beliefs retired, revision 55, snapshot `2026-12-15T03-29-20-103Z-before-clearing-elven-empire-for-fafo-learning`) to let Steve learn from play alone. The first FAFO practice game (`2026-12-15_03-33-17_knowledge`, autonomous, environment 13, filed to Workshop) was **Steve's first win against the mirror**: turn 8, no mulligan, 26 life left. Mind & Scoring was rebuilt around the pipeline (FEATURES.md): runtime-order ribbon with the scheduler as a shadow branch, Live vs Replay, and a Planner read back from each decision's own prompt so a rewind never shows today's ledger. Checked in the browser against that game. Brad then read the ledger as more consistent than it first looked and asked for better UX rather than a prompt change: the **↗ Planner** pop-out (`/planner.html`) shows the ledger live with its done and dropped shelves and a change feed (static files only; no Steve change), and the Planner card left Mind & Scoring, whose Plan stage still shows each decision's ledger as he saw it. Next: Brad extracts the game's conversation, approves, and the next practice game reads the new revision.
 
-## Resume from here
+## Latest records and next checkpoint
 
-1. Keep the current polling limit explicit. The bridge exposes the latest seat snapshot and separate history text. A lossless ordered observation feed would allow replay of intermediate states and direct links to engine events. For now, snapshot differences carry unknown causality.
-2. Run a fresh stock Elven Empire baseline under environment 9, using the decision replay tool for the paired comparison. Pin the matchup and pilot settings. Brew and train on the unchanged list, replay selected baseline decisions with the trained memory revision, then run the trained batch. Record interruptions, exclusions, retries, and planning and decision tokens. (Verify named multi-block coaching and populated `Mind & Scoring` freshness during/after live play.)
-3. Continue version-linked Workshop analytics and evidence review after the controlled comparison. Promotion from a deck into shared knowledge, automated in-game appraisal from observations, and additional Commander seats remain later work.
+**Table Memory live view.** The **Live game** button beside the game picker follows the active game and refreshes the existing inspector as recall and decision records arrive. Choosing a saved game pauses live following. The isolated UI test covers the switch and a late live response while a saved game is selected.
+
+The current full suite passed **301 tests** on the clean `ecf83bd` checkout. Game folder timestamps are UTC. The latest environment 13 records are:
+
+| Game | Mode and memory | Recorded result |
+| --- | --- | --- |
+| `2026-12-15_03-29-53_knowledge` | Benchmark, pinned r55 | Stopped at 158 decisions. The batch lists it as interrupted. |
+| `2026-12-15_03-33-17_knowledge` | Autonomous practice, pinned r55 after the clear | Steve won the mirror at 104 decisions. Workshop recap exists. |
+| `2026-12-15_03-59-59_knowledge` | Coaching, pinned r67 | Opponent won at 65 decisions. Workshop recap exists. |
+
+Use the latest filed games to inspect what Steve learned and which memories he retrieved or cited. Keep autonomous and coached practice separate from the benchmark comparison. For a controlled comparison, pin the same matchup, pilot, shared knowledge settings, and environment on both arms. Keep interrupted starts and games separate from completed results. The lossless bridge feed, live multi-block coaching verification, and a version-linked Workshop performance dashboard remain open.
 
 ## Working references
 

@@ -43,3 +43,52 @@ test('a ledger update is diffed into the changes the window animates', () => {
   assert.deepEqual(ledgerDiff(turn1, revisedOnly).revised, ['plan1']);
   assert.deepEqual(ledgerDiff(null, turn2), { added: [], completed: [], dropped: [], revised: [] }, 'the first look at a game animates nothing');
 });
+
+test('the Planner catches up from the initial snapshot when its socket reconnects', async t => {
+  const node = () => ({
+    dataset: {}, style: { setProperty() {} }, children: [],
+    append(...children) { this.children.push(...children); },
+    replaceChildren(...children) { this.children = children; },
+    querySelector() { return null; },
+  });
+  const root = node();
+  const sockets = [];
+  class Socket {
+    listeners = {};
+    constructor() { sockets.push(this); }
+    addEventListener(type, handler) { this.listeners[type] = handler; }
+    receive(message) { this.listeners.message({ data: JSON.stringify(message) }); }
+  }
+  const globals = {
+    document: { documentElement: node(), getElementById: () => root, createElement: node, addEventListener() {} },
+    location: { protocol: 'http:', host: 'localhost' },
+    matchMedia: () => ({ matches: true }),
+    requestAnimationFrame() {},
+    addEventListener() {},
+    WebSocket: Socket,
+  };
+  for (const [key, value] of Object.entries(globals)) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+    t.after(() => previous ? Object.defineProperty(globalThis, key, previous) : delete globalThis[key]);
+  }
+  let initial;
+  t.mock.method(globalThis, 'fetch', () => new Promise(resolve => { initial = resolve; }));
+  await import('../public/js/planner-popout.js');
+  const table = ledger => ({ active: true, game: { id: 'game1', status: 'running' }, ledger });
+  const contents = n => [n.textContent, ...n.children.map(contents)].join(' ');
+  sockets[0].receive({ type: 'init', magic: table(turn2) });
+  initial(Response.json({ ok: true, ...table(turn1) }));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(contents(root), /Rebuild with tokens/);
+
+  let reconnect;
+  const timer = t.mock.method(globalThis, 'setTimeout', callback => { reconnect = callback; });
+  sockets[0].listeners.close();
+  assert.match(contents(root), /Reconnecting/);
+  timer.mock.restore();
+  reconnect();
+  sockets[1].receive({ type: 'init', magic: { ...table(turn1), game: { id: 'game2', status: 'running' } } });
+  assert.match(contents(root), /Go wide/);
+  assert.doesNotMatch(contents(root), /Reconnecting|Rebuild with tokens/);
+});

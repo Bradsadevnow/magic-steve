@@ -43,13 +43,17 @@ XMage owns observations and legal actions. The runtime owns derived facts. Steve
 
 The first slice uses ordered, serialized reads of the latest state. It skips duplicate samples and rejects older game sequences. It marks detected sequence gaps and records snapshot differences with unknown causality. The bridge does not provide an ordered, lossless transition feed to the runtime yet. That feed is needed to recover intermediate states and cite an originating XMage event with certainty. Keep environment 9 runs separate from earlier baseline results.
 
+### Current replay and planning tools
+
+Environment 12 records memory citations. Commander environment 13 records shadow task scheduling and task dependencies. Mind & Scoring replays each decision from its own records. The separate Planner shows the live ledger. Setup offers **Latest** and **Empty** memory conditions.
+
 ### Step 3 implementation checkpoint
 
 Deck-scoped memory implementation verified on December 14, 2026 (`tests/deck-memory.test.mjs`, `tests/workshop.test.mjs`, `tests/commander-runs.test.mjs`, `tests/cockpit.test.mjs`):
 - **Deck-scoped memory, branches, and snapshots:** `ltm_facts`, `memory_proposals`, `training_exchanges`, immutable `deck_memory_revisions`, and per-deck/branch snapshots (`snapshotDeckMemory` / `restoreDeckMemoryRevision`) are scoped to `(deck_id, branch)` with server-side `403` enforcement.
 - **116 Commander decks imported & Setup↔Workshop↔Game unified:** All 116 Commander `.dck` lists are imported in `workshop_decks`, sorted/filtered by color identity, and linked to `workshop:<id>` on Setup; Brew chat recalls active deck memories and extracts new turns incrementally per branch; interactive games dealt from Setup auto-file `workshop-recap.json` and scoped `training_exchanges` (`fileWorkshopGameExchange`). Gameplay `enableThinking` is disabled for responsiveness.
 
-Before Step 4, verify one live game under environment 9 and confirm the opponent-driven observation path. Then run a fresh stock baseline with empty memory. Train the unchanged list, replay selected decisions under both memory conditions, and run the trained batch.
+The isolated environment 9 shakedown verified an opponent-driven removal before priority returned. Subsequent GPT replays and four environment 10 benchmark games explored seeded versus empty memory. Both arms recorded two mirror losses. The current environment 13 autonomous win and coaching loss are practice evidence under different modes and memory revisions. Use environment 13 and matching pinned conditions for the next controlled batch.
 
 ### Step 2 implementation checkpoint
 

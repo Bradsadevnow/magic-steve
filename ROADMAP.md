@@ -57,7 +57,7 @@ This fork (`local-forks/magic-steve`) exists to play Magic against Brad through 
 ## Commander checkpoint
 
 - [x] Two-seat Commander setup, Workshop list versions and deck memory, self-serve batch controls, and named multi-block coaching.
-- [~] Commander environment 9 commits observations independently of decision requests and checks situational freshness separately from legality. The replay suite verifies the Lathril and still-legal stale-move cases. Live opponent-driven verification and a lossless bridge feed are open.
+- [~] Commander environment 13 records sampled seat observations, situational freshness, memory citations, and a shadow task scheduler. Mind & Scoring replays the recorded stages and the Planner follows the live ledger. The isolated environment 9 shakedown verified opponent-driven updates. A lossless bridge feed remains open.
 - [ ] Run the new stock baseline, compare frozen decisions with trained memory, then run a trained batch under matching conditions. Use versioned decisions and outcomes for Workshop analytics. See the [Commander learning roadmap](docs/COMMANDER-ROADMAP.md).
 
 ## Deferred references

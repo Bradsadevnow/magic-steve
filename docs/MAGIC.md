@@ -65,7 +65,7 @@ If a bridge logs "already owns active game", the server put Steve back into an o
 
 1. `pass_priority` blocks until Steve has a decision. The bridge itself skips stretches where he has nothing to do.
 2. [decide.mjs](../server/magic/decide.mjs) renders the decision: what's asked, the board with rules text, and the legal choices, each ending with its quoted id.
-3. Gemma answers with one JSON object. The answer is parsed and checked against the legal choices.
+3. The selected pilot answers with one JSON object. The answer is parsed and checked against the legal choices.
 4. The move becomes a nomination to the table's Warden ([table-boundary.mjs](../server/magic/table-boundary.mjs)). Only an accepted nomination reaches the bridge. Steve and `table_runtime` are separate principals. Concede is declared but not permitted.
 5. A failed answer gets one retry, with the reason. After two failures the runtime passes where passing is legal (`invalid_fallback`), or takes the first legal option (`runtime_forced`).
 
@@ -102,6 +102,8 @@ If he fails twice, a reviewed game waits for your pick before the runtime's fall
 **Coaching in memory.** A filed game puts what you said at its game turn as `coach` turns that begin "Brad (your coach, during the game):", each followed by his answer (`coach_reply`). Extraction keeps three things apart (Brad, 2026-12-13): what you taught him is an **instruction** ("Brad advised Steve to …"), which must quote your words; what happened to him is an **experience** and what he concluded is a **reflection**, both quoted from his own turns. Your words back only an instruction, and the Table's turns still back nothing.
 
 ### Blockers and priority
+
+Hover a stack item to see its specific ability when XMage supplies the text, along with its owner and any targets.
 
 In coaching with Review enabled, assign each creature under the attacker it should block, then choose **Play my pick instead**. The same attacker may have several assigned blockers. Menace requires two or more distinct blockers on that attacker, or it goes unblocked. The model receives the same grouping rule and the runtime checks the complete declaration before submission. XMage handles combat legality. Proposed and recorded assignments show both creature names when available. The review can stay open when Steve chooses no blocks and blockers are available.
 
@@ -162,6 +164,12 @@ The source comes from the memory's category (`instruction` is coaching, `game_re
 
 **Memory quality is the lever now.** A probe on a copy of his database (2026-12-13), before any Memory game: at a Boros Charm mode choice, his top recall is his own note "Steve values … Boros Charm's double strike option on key attackers", a lesson drawn in environment 1, when he couldn't tell whose creatures were whose. Recall works; what it recalls is only as good as what was reviewed in.
 
+## Planner and decision replay
+
+**Table → Memory** follows the active match by default. The timeline puts new actions at the top as they arrive. Citations appear once Steve records his decision. Choosing a saved game holds that view open. Use **Live game** beside the dropdown to resume following play.
+
+Open **Planner** from the Table header for a separate window that follows the active game and catches up after reconnecting. **What changed** is beside the active plan, newest first, above the completed and dropped work. Use **Mind & Scoring → Replay** to inspect the ledger, memory, and shadow scheduler from a historical decision. Use **Live** to return to the current decision. The shadow scheduler reports task feasibility from the ledger and the legal choices. Its output stays in the inspector and decision record.
+
 ## Commander state between decisions
 
 Commander environment 9 polls XMage's seat-visible snapshots independently of decision requests (environment 10, 2026-12-15, keeps that and fixes what the prompt shows: nonbasic lands that XMage leaves unflagged on the battlefield count as mana by the card catalog's type, a spell on the stack shows its rules text, and recent turns keep one event a line; the legacy table moved to 11). Environment 12 (both tables, 2026-12-15) puts each recalled memory's id in front of it (`[m96]`) and lets a reply list the ones he relied on (`"lessons": ["m96"]`), recorded as `lessons_cited` on the decision or planning row, with ids that weren't in the prompt kept apart as `lessons_cited_unknown`. Commander environment 13 lets a task wait on other tasks (`"after": ["task1"]`, shown as `| after task1`) and adds the shadow task scheduler (`server/magic/scheduler.mjs`): at each decision with more than a pass on offer it sorts his active tasks into ready (a legal choice advances it, named by id), blocked (waiting on a task, not in hand, short of mana by untapped lands, or not castable now) and pursuing (a board outcome not reached yet), records that as `schedule` on the decision row with what his move did (`took_ready`, `passed`, `other_move`, `none_ready`), and records `scheduler: "shadow"` in the game's meta. It establishes feasibility only: nothing reaches his prompt, and deferring a ready task is his call, not an error. A new observation can invalidate an active plan with an explicit battlefield requirement, record the loss against a seat revision, and mark earlier recall stale. Existing objective and task criteria can still be checked against observed board state. The deterministic update requires no model call. Steve reasons about his next action when XMage offers a decision.
@@ -188,7 +196,7 @@ Each game gets a folder under `data/magic/games/<id>/` (ignored by Git):
 - `result.json`: the winner, the end reason and the totals (planning calls counted apart from decision calls), plus the final ledger on the Planning rung.
 - `recap.md` and `recap.json`: Steve's postgame answer and what that turn recalled, its reaction and his mood after. Written by the server's postgame, outside the game's totals.
 
-`TABLE_ENV_VERSION` and `COMMANDER_TABLE_ENV_VERSION` in `decide.mjs` identify the decision environment, including prompts, rendering, legality checks, and fallbacks. Current versions are 8 for the legacy table and 9 for Workshop Commander. Keep measurements by environment and pinned run conditions. Games before version 1 remain in `data/magic/shakedown/`.
+`TABLE_ENV_VERSION` and `COMMANDER_TABLE_ENV_VERSION` in `decide.mjs` identify the decision environment, including prompts, rendering, legality checks, and fallbacks. Current versions are 12 for the legacy Table and 13 for Workshop Commander. Keep measurements by environment and pinned run conditions. Games before version 1 remain in `data/magic/shakedown/`.
 
 Version 2 (2026-12-13) shows whose spell each stack item is ("Shock (yours)", "Lightning Bolt (Mage's) → Steve (you)"), names his own spell in a target question ("You are choosing the target for your own Shock."), marks each permanent in a target list as his or the Mage's ("Llanowar Elves (1/1, Mage's permanent)"), and says what yes and no do on a yes/no question. In version 1 he aimed his own spell at himself in 99 of 138 targets, reading "Stack: Shock" as a spell coming at him. The target list keeps XMage's order (Steve first) on purpose: Brad wants to see whether the ownership alone fixes it before changing the order. In a coaching review, a move that aims his own spell at himself carries a red warning.
 

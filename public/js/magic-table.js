@@ -225,7 +225,7 @@ export class MagicTable {
     if (this.screenMemory) this.screenMemory.hidden = this.screen !== 'memory';
     this.screenBtnMemory?.classList.toggle('active', this.screen === 'memory');
     this.screenBtnMemory?.setAttribute('aria-pressed', String(this.screen === 'memory'));
-    if (this.screen === 'memory') this.memoryInspector?.show();
+    this.memoryInspector?.setVisible(this.screen === 'memory');
     if (this.screenGame) this.screenGame.hidden = this.screen !== 'game';
     if (this.screenMind) this.screenMind.hidden = this.screen !== 'mind';
     if (this.screenSetup) this.screenSetup.hidden = this.screen !== 'setup';
@@ -286,6 +286,7 @@ export class MagicTable {
     if (!this.root) return;
     if (this.table?.game?.id !== table.game?.id || this.table?.proposal?.n !== table.proposal?.n) this.picked.clear();
     this.table = table;
+    this.memoryInspector?.update(table);
     const g = table.game;
     const live = table.active;
     const running = Boolean(live && g?.status === 'running');
@@ -433,11 +434,13 @@ export class MagicTable {
       const choices = this.choiceIds();
       const canPick = Boolean(this.table?.proposal);
       for (const s of stack) {
+        const ability = s.ability_text?.trim();
+        const rules = s.rules?.length ? s.rules : [s.description].filter(text => text && text !== s.name);
         const cardData = {
           id: s.id || '',
           name: s.name || s.description || 'Stack item',
           mana_cost: s.mana_cost,
-          rules: s.rules || (s.description && s.description !== s.name ? [s.description] : []),
+          rules: ability ? [`Ability: ${ability}`, ...rules.filter(line => line.trim() !== ability)] : rules,
         };
         const cardEl = this.card(cardData, { choosable: Boolean(canPick && s.id && choices.has(String(s.id))) });
         if (s.owner || s.targets?.length) {

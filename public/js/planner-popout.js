@@ -10,6 +10,8 @@ const root = document.getElementById('planner-app');
 const ICON = { goal: '🏆', strategy: '🧭', objective: '🎯', plan: '🗺️', task: '✦', policy: '📜' };
 const OP_ICON = { established: '✨', revised: '✏️', kept: '🤝', completed: '✅', abandoned: '🪦', invalidated: '💥', failed: '💔' };
 let state = { ledger: null, decisions: [], game: null, source: 'none', fx: { added: [], completed: [], dropped: [], revised: [] } };
+let updateVersion = 0;
+let reconnecting = false;
 
 const el = (tag, cls, text) => {
   const n = document.createElement(tag);
@@ -25,30 +27,46 @@ async function getJson(url) {
   return data;
 }
 
-/** Live table update from the server; null ledger means no game. */
+/** Keep the current ledger at match end and replace it when the next game starts. */
 function take(table) {
-  if (!table?.ledger) return table?.game ? setState({ ledger: null, decisions: [], game: table.game, source: 'live' }) : loadLast();
-  setState({ ledger: { entries: table.ledger.entries }, decisions: table.decisions ?? [], game: table.game, source: 'live' });
+  updateVersion++;
+  const wasReconnecting = reconnecting;
+  reconnecting = false;
+  if (!table?.game) {
+    if (wasReconnecting) render();
+    return loadLast();
+  }
+  setState({
+    ledger: table.ledger ? { entries: table.ledger.entries } : null,
+    decisions: table.decisions ?? [],
+    game: { ...table.game, winner: table.game.result?.winner },
+    source: table.active ? 'live' : 'last',
+  });
 }
 
 function setState(next) {
   const sameGame = next.game?.id && next.game.id === state.game?.id;
   const fx = sameGame ? ledgerDiff(state.ledger, next.ledger) : { added: [], completed: [], dropped: [], revised: [] };
   state = { ...next, fx };
-  render();
+  render(Boolean(sameGame));
 }
 
 async function loadLast() {
   if (state.source === 'last') return;
+  const version = updateVersion;
   try {
     const { games } = await getJson('/api/magic/recent');
     const g = games.find(x => x.deck) ?? games[0];
     if (!g) return render();
     const h = await getJson(`/api/magic/history?id=${encodeURIComponent(g.id)}`);
+    if (version !== updateVersion) return;
     const last = [...(h.plans ?? [])].reverse().find(p => p.ledger_after);
     state = { ledger: last?.ledger_after ?? null, decisions: h.decisions ?? [], game: { id: g.id, status: 'finished', winner: g.winner, turns: g.turns, deck: g.deck },
       source: 'last', fx: { added: [], completed: [], dropped: [], revised: [] } };
-  } catch (error) { state.error = error.message; }
+  } catch (error) {
+    if (version !== updateVersion) return;
+    state.error = error.message;
+  }
   render();
 }
 
@@ -62,6 +80,10 @@ function header() {
   const sub = g ? [g.deck, g.id?.replace(/_knowledge$/u, '').replace('_', ' '), live ? g.status : g.winner ? (g.winner === 'steve' ? `won${g.turns ? ` T${g.turns}` : ''}` : `lost${g.turns ? ` T${g.turns}` : ''}`) : null]
     .filter(Boolean).join(' · ') : 'No game yet';
   title.append(el('p', 'subtext', sub));
+  if (reconnecting) {
+    badge.className = 'pp-badge last';
+    badge.textContent = 'Reconnecting';
+  }
   head.append(title, badge);
   return head;
 }
@@ -148,7 +170,7 @@ function lastMove() {
   return el('p', 'pp-lastmove', `🗓️ #${d.n}${d.turn ? ` T${d.turn}` : ''}: ${outcomeText(d.schedule.outcome)}`);
 }
 
-function render() {
+function render(keepScroll = true) {
   const model = plannerModel(state.ledger, state.decisions);
   const parts = [header()];
   if (state.error) parts.push(el('p', 'mi-error', state.error));
@@ -160,10 +182,13 @@ function render() {
   const left = el('div', 'pp-col');
   left.append(tree(model));
   const right = el('div', 'pp-col');
-  right.append(shelf('Done this game', model.done, 'done'), shelf('Dropped', model.dropped, 'dropped'));
+  const changes = feed(model);
+  right.append(changes, shelf('Done this game', model.done, 'done'), shelf('Dropped', model.dropped, 'dropped'));
   grid.append(left, right);
-  parts.push(grid, feed(model));
+  const scroll = keepScroll ? root.querySelector('.pp-feed')?.scrollTop ?? 0 : 0;
+  parts.push(grid);
   root.replaceChildren(...parts);
+  changes.scrollTop = scroll;
   // Celebrate after layout: a burst on each fresh completion, a smaller one on new entries.
   requestAnimationFrame(() => {
     for (const id of state.fx.completed) { const n = root.querySelector(`.pp-done [data-id="${id}"]`); if (n) burstFrom(n, { count: 26 }); }
@@ -177,11 +202,18 @@ function connect() {
     let msg;
     try { msg = JSON.parse(event.data); } catch { return; }
     if (msg.type === 'magic_update') take(msg.table);
+    else if (msg.type === 'init' && msg.magic) take(msg.magic);
   });
-  ws.addEventListener('close', () => setTimeout(connect, 2000));
+  ws.addEventListener('close', () => {
+    reconnecting = true;
+    render();
+    setTimeout(connect, 2000);
+  });
 }
 
 initSparkle();
 render();
-getJson('/api/magic/state').then(take).catch(loadLast);
+getJson('/api/magic/state')
+  .then(table => { if (updateVersion === 0) take(table); })
+  .catch(() => { if (updateVersion === 0) void loadLast(); });
 connect();

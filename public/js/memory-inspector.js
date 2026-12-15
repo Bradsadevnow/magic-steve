@@ -8,7 +8,7 @@ const FACTORS = [['semantic', 'Meaning'], ['card', 'Cards'], ['decision', 'Decis
 
 /** What he did at one decision or planning call, in words. */
 function moveText(row, planning) {
-  if (!row) return 'not recorded';
+  if (!row) return 'Waiting for the recorded result';
   if (planning) return (row.applied ?? []).map(x => `${x.op} ${x.id}${x.text ? `: ${x.text}` : ''}`).join(' · ') || 'kept his plans as they were';
   if (row.decided_by === 'runtime') return 'the table moved on after two failed answers';
   if (row.decided_by === 'brad') return 'Brad played this one';
@@ -77,6 +77,9 @@ export class MemoryInspector {
     this.data = null;
     this.open = new Set();
     this.busy = false;
+    this.visible = false;
+    this.followLive = true;
+    this.loadSerial = 0;
   }
 
   el(tag, className, text) {
@@ -86,10 +89,59 @@ export class MemoryInspector {
     return node;
   }
 
+  setVisible(visible) {
+    if (this.visible === visible) return;
+    this.visible = visible;
+    if (visible) void this.show();
+    else {
+      clearTimeout(this.liveRefresh);
+      this.liveRefresh = null;
+    }
+  }
+
+  update(table) {
+    this.table = table;
+    if (this.visible && this.followLive) this.syncLive();
+    else if (this.visible) this.updateHeader();
+  }
+
+  syncLive(immediate = false) {
+    const { game, active, recalls, plans, decisions } = this.table ?? {};
+    const id = active ? game?.id : this.gameId;
+    if (this.gameId !== id) {
+      this.gameId = id;
+      this.open.clear();
+      this.data = null;
+      immediate = true;
+    }
+    const recall = recalls?.at(-1);
+    const key = JSON.stringify([id, game?.id, game?.status, recall?.at, recall?.kind, recall?.n, plans?.at(-1)?.n, decisions?.at(-1)?.n]);
+    if (!immediate && key === this.liveKey) return;
+    this.liveKey = key;
+    if (immediate) {
+      clearTimeout(this.liveRefresh);
+      this.liveRefresh = null;
+      this.render();
+      void this.load();
+    } else if (!this.liveRefresh) {
+      this.liveRefresh = setTimeout(() => {
+        this.liveRefresh = null;
+        if (this.visible && this.followLive) void this.load();
+      }, 600);
+    }
+  }
+
   async show() {
+    if (!this.content) this.render();
+    if (this.followLive && this.table?.active) this.syncLive(true);
+    const selected = this.gameId;
     try {
       const { games } = await this.request('/api/magic/recent');
       this.games = games ?? [];
+      if (!this.visible || (this.followLive && this.table?.active) || selected !== this.gameId) {
+        this.updateHeader();
+        return;
+      }
       const keep = this.games.some(g => g.id === this.gameId);
       if (!keep) this.gameId = this.games.find(g => g.recalls)?.id ?? this.games[0]?.id ?? null;
       await this.load();
@@ -99,15 +151,21 @@ export class MemoryInspector {
   }
 
   async load() {
-    this.data = null;
-    if (this.gameId) {
-      try { this.data = await this.request(`/api/magic/history?id=${encodeURIComponent(this.gameId)}`); } catch (error) { return this.render(error.message); }
+    const id = this.gameId;
+    const serial = ++this.loadSerial;
+    if (!id) { this.data = null; this.render(); return; }
+    try {
+      const data = await this.request(`/api/magic/history?id=${encodeURIComponent(id)}`);
+      if (serial !== this.loadSerial || id !== this.gameId) return;
+      this.data = data;
+      this.render();
+    } catch (error) {
+      if (serial === this.loadSerial && id === this.gameId) this.render(error.message);
     }
-    this.render();
   }
 
   async judge() {
-    if (this.busy || !this.gameId) return;
+    if (this.busy || !this.gameId || this.table?.active && this.table.game?.id === this.gameId) return;
     this.busy = true;
     this.render('Reading each move against the memories shown for it…');
     try {
@@ -129,32 +187,70 @@ export class MemoryInspector {
       `${result}${g.turns ? ` T${g.turns}` : ''}`, g.judged ? 'read' : null].filter(Boolean).join(' · ');
   }
 
-  header(message) {
+  header() {
     const head = this.el('header', 'mi-head');
     const title = this.el('div', 'mi-title');
     title.append(this.el('h3', null, '🔮 Memory inspector'),
       this.el('p', 'subtext', 'Retrieved → Injected → Referenced → Consistent. None of these alone shows a memory caused a move.'));
-    const picker = this.el('select', 'mi-picker');
+    const picker = this.picker = this.el('select', 'mi-picker');
     picker.setAttribute('aria-label', 'Game');
-    for (const g of this.games) {
-      const option = this.el('option', null, this.gameLabel(g));
-      option.value = g.id;
-      picker.append(option);
-    }
-    picker.value = this.gameId ?? '';
-    picker.addEventListener('change', () => { this.gameId = picker.value; this.open.clear(); this.load(); });
-    const judged = this.games.find(g => g.id === this.gameId)?.judged;
-    const read = this.el('button', 'btn sm glitter-btn', judged ? '↻ Read memory use again' : '✦ Read memory use (GPT)');
+    picker.addEventListener('change', () => {
+      this.followLive = Boolean(this.table?.active && this.table.game?.id === picker.value);
+      clearTimeout(this.liveRefresh);
+      this.liveRefresh = null;
+      this.gameId = picker.value;
+      this.open.clear();
+      this.data = null;
+      if (this.followLive) this.syncLive(true);
+      else {
+        this.render();
+        void this.load();
+      }
+    });
+    const live = this.liveButton = this.el('button', 'btn sm mi-live', 'Live game');
+    live.type = 'button';
+    live.addEventListener('click', () => {
+      this.followLive = !this.followLive;
+      if (this.followLive) this.syncLive(true);
+      else {
+        clearTimeout(this.liveRefresh);
+        this.liveRefresh = null;
+        this.updateHeader();
+      }
+    });
+    const read = this.readButton = this.el('button', 'btn sm glitter-btn');
     read.type = 'button';
     read.title = 'A GPT judge reads each move against each memory shown for it. Interpretation, saved with this game only.';
-    read.disabled = this.busy || !this.data?.recalls?.length;
     read.addEventListener('click', () => this.judge());
     const controls = this.el('div', 'mi-controls');
-    controls.append(picker, read);
+    controls.append(picker, live, read);
     head.append(title, controls);
-    this.statusLine = this.el('p', 'subtext mi-status', message ?? '');
+    this.statusLine = this.el('p', 'subtext mi-status');
     head.append(this.statusLine);
     return head;
+  }
+
+  updateHeader(message) {
+    if (!this.picker) return;
+    const current = this.table?.game;
+    const isLive = Boolean(this.table?.active && current?.id === this.gameId);
+    const options = this.games.map(g => [g.id, this.gameLabel(g)]);
+    if (current?.id && !options.some(([id]) => id === current.id)) {
+      options.unshift([current.id, current.deck || current.id]);
+    }
+    if (this.gameId && !options.some(([id]) => id === this.gameId)) options.push([this.gameId, this.gameId]);
+    const key = JSON.stringify(options);
+    if (key !== this.optionKey) {
+      this.optionKey = key;
+      this.picker.replaceChildren(...options.map(([value, label]) =>
+        Object.assign(this.el('option', null, label), { value })));
+    }
+    if (this.picker.value !== (this.gameId ?? '')) this.picker.value = this.gameId ?? '';
+    this.liveButton.setAttribute('aria-pressed', String(this.followLive));
+    const judged = this.games.find(g => g.id === this.gameId)?.judged;
+    this.readButton.textContent = judged ? 'Read memory use again' : 'Read memory use (GPT)';
+    this.readButton.disabled = this.busy || isLive || !this.data?.recalls?.length;
+    this.status(message ?? (this.followLive ? (isLive ? 'Following live' : 'Waiting for the next live game') : ''));
   }
 
   legend() {
@@ -260,23 +356,29 @@ export class MemoryInspector {
   }
 
   render(message) {
-    const parts = [this.header(message)];
+    if (!this.content) {
+      this.content = this.el('div', 'mi-content');
+      this.root.replaceChildren(this.header(), this.content);
+    }
+    this.updateHeader(message);
+    const parts = [];
     const data = this.data;
     if (!data) {
-      if (!this.games.length) parts.push(this.el('p', 'subtext', 'No recorded games yet.'));
+      if (!this.games.length && !this.followLive) parts.push(this.el('p', 'subtext', 'No recorded games yet.'));
     } else if (!data.recalls?.length) {
-      parts.push(this.el('p', 'subtext mi-empty', 'Nothing was recalled in this game: it played without memories (empty deck memory, or a rung below Memory).'));
+      const isLive = this.table?.active && this.table.game?.id === this.gameId;
+      parts.push(this.el('p', 'subtext mi-empty', isLive ? 'Waiting for the first recall in this game.' : 'This game has no recorded recalls.'));
     } else {
       const frames = memoryUseFrames(data);
       parts.push(this.legend(), this.tallyCard(frames));
       const timeline = this.el('section', 'mi-timeline');
       let turn;
-      for (const f of frames) {
+      for (const f of frames.toReversed()) {
         if (f.turn !== turn) { turn = f.turn; timeline.append(this.el('h4', 'mi-turn', `Turn ${turn ?? '?'}`)); }
         timeline.append(this.frameCard(f));
       }
       parts.push(timeline);
     }
-    this.root.replaceChildren(...parts);
+    this.content.replaceChildren(...parts);
   }
 }

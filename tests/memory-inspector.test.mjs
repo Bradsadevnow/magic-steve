@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { memoryTally, memoryUseFrames } from '../public/js/memory-inspector.js';
+import { setTimeout as delay } from 'node:timers/promises';
+import { MemoryInspector, memoryTally, memoryUseFrames } from '../public/js/memory-inspector.js';
 import { judgeMemoryUse, listRecentGames } from '../server/magic/memory-use.mjs';
 
 const recall = (kind, n, at, shown, selected) => ({
@@ -41,6 +42,55 @@ test('memory inspector: each prompt keeps retrieved, injected, cited and judged 
   const tally = memoryTally(frames);
   assert.deepEqual(tally.map(t => [t.id, t.retrieved, t.injected, t.referenced, t.yes, t.no, t.bestRank]),
     [[96, 2, 2, 2, 1, 0, 1], [88, 1, 1, 0, 0, 1, 2], [70, 1, 0, 0, 0, 0, 3]]);
+});
+
+test('memory inspector follows live records and keeps a saved game selected after switching back', async () => {
+  const element = () => ({
+    children: [], value: '', listeners: {}, attributes: {},
+    append(...nodes) { this.children.push(...nodes); },
+    replaceChildren(...nodes) { this.children = nodes; },
+    setAttribute(key, value) { this.attributes[key] = value; },
+    addEventListener(key, fn) { this.listeners[key] = fn; },
+  });
+  const saved = { id: 'saved_knowledge', recalls: true };
+  const running = { id: 'live_knowledge', status: 'running', deck: 'Elven Empire' };
+  let liveHistory = { recalls: [] };
+  let pendingResponse;
+  let holdLive = false;
+  const inspector = new MemoryInspector({ createElement: element }, element(), async url => {
+    if (url.endsWith('/recent')) return { games: [saved] };
+    if (url.endsWith(saved.id)) return game;
+    if (holdLive) return new Promise(resolve => { pendingResponse = resolve; });
+    return liveHistory;
+  });
+  inspector.setVisible(true);
+  await delay(0);
+  assert.equal(inspector.gameId, saved.id);
+  inspector.update({ active: true, game: running });
+  await delay(0);
+  assert.equal(inspector.gameId, running.id);
+  assert.equal(inspector.liveButton.attributes['aria-pressed'], 'true');
+  assert.equal(inspector.readButton.disabled, true);
+
+  const latestRecall = { ...recall('decision', 5, 5, [], []), turn: 3 };
+  liveHistory = { ...game, recalls: [...game.recalls, latestRecall], decisions: [game.decisions[0]] };
+  inspector.update({ active: true, game: running, recalls: liveHistory.recalls, decisions: game.decisions });
+  await delay(625);
+  assert.equal(memoryUseFrames(inspector.data).find(frame => frame.key === 'decision:4').memories[0].referenced, true);
+  const timeline = inspector.content.children.find(node => node.className === 'mi-timeline');
+  assert.deepEqual(timeline.children.map(node => node.className === 'mi-turn'
+    ? node.textContent : node.children[0].children[0].textContent.split(' · ')[0]),
+  ['Turn 3', '#5', 'Turn 2', '#4', 'Planning']);
+  holdLive = true;
+  void inspector.load();
+  inspector.picker.value = saved.id;
+  inspector.picker.listeners.change();
+  pendingResponse({ recalls: [] });
+  await delay(0);
+  assert.equal(inspector.gameId, saved.id);
+  assert.equal(inspector.data, game);
+  assert.equal(inspector.liveButton.attributes['aria-pressed'], 'false');
+  inspector.setVisible(false);
 });
 
 test('memory inspector: the consistency reading goes to the game folder only, in batches', async t => {

@@ -140,6 +140,22 @@ test('the Table assigns multiple blockers to a named attacker and moves a blocke
   assert.equal(table.pickReply(), null);
 });
 
+test('stack hover shows the specific ability beside its owner and target', () => {
+  const table = new MagicTable({ getElementById: () => null, createElement: () => new Element() });
+  table.middle = new Element();
+  table.picked = new Set();
+  const ability = 'Tap four untapped creatures you control: Destroy target artifact or enchantment.';
+  table.drawMiddle({ stack: [{
+    name: 'Nullmage Shepherd', source_card: 'Nullmage Shepherd', ability_text: ability, rules: [ability],
+    owner: 'Mage', targets: [{ name: 'Prowess of the Fair' }],
+  }, {
+    name: 'Putrefy', rules: ['Destroy target artifact or creature.'],
+  }] });
+  const [trigger, spell] = table.middle.children[0].children[1].children;
+  assert.equal(trigger.title, `Nullmage Shepherd\nAbility: ${ability}\nOwner: Mage\nTargets: Prowess of the Fair`);
+  assert.equal(spell.title, 'Putrefy\nDestroy target artifact or creature.');
+});
+
 test('Commander Table shows public zone presence and only displays supplied counters', () => {
   const table = new MagicTable({ getElementById: () => null, createElement: () => new Element() });
   table.table = { pending: { choices: [] } };
