@@ -84,7 +84,7 @@ export class MagicTable {
     this.ledger = get('table-ledger');
     this.ledgerBody = get('table-ledger-body');
     const mindRoot = get('mind-pipeline');
-    this.mind = mindRoot ? new MindView(document, { root: mindRoot, planner: get('mind-planner') }, async url => {
+    this.mind = mindRoot ? new MindView(document, { root: mindRoot }, async url => {
       const data = await this.api(url);
       if (!data?.ok) throw new Error(data?.error || 'The server did not answer.');
       return data;
@@ -120,19 +120,6 @@ export class MagicTable {
       onWorkshop,
       onWatch: () => this.setScreen('game'),
     }) : null;
-    this.mindGrid = get('table-mind-grid');
-    this.mindCol = get('table-mind-col');
-    this.mindColToggle = get('table-toggle-mind-col');
-    this.mindReopen = get('table-mind-reopen');
-    const toggleMindSidebar = () => {
-      const collapsed = this.mindCol ? !this.mindCol.hidden : false;
-      if (this.mindCol) this.mindCol.hidden = collapsed;
-      if (this.mindReopen) this.mindReopen.hidden = !collapsed;
-      this.mindGrid?.classList.toggle('is-collapsed', collapsed);
-      this.mindColToggle?.setAttribute('aria-expanded', String(!collapsed));
-    };
-    this.mindColToggle?.addEventListener('click', toggleMindSidebar);
-    this.mindReopen?.addEventListener('click', toggleMindSidebar);
     this.chatLog = get('table-chat-log');
     this.chatForm = get('table-chat-form');
     this.chatInput = get('table-chat-input');

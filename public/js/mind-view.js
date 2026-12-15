@@ -1,5 +1,6 @@
-// Mind & Scoring's top half (2026-12-15): one decision's pipeline in the order the runtime ran it, the ledger as that
-// decision's prompt showed it, and an explicit Live / Replay switch. Live follows each new decision; Replay holds the
+// Mind & Scoring's top half (2026-12-15): one decision's pipeline in the order the runtime ran it (its Plan stage holds
+// the ledger as that decision's prompt showed it), and an explicit Live / Replay switch. The live ledger is the
+// ↗ Planner pop-out. Live follows each new decision; Replay holds the
 // decision you picked and only counts what arrives. Every panel reads that decision's own records (mind-snapshot.js).
 import { decisionSnapshot, followState, inspectable } from './mind-snapshot.js';
 import { outcomeText } from './task-scheduler.js';
@@ -242,34 +243,6 @@ export class MindView {
     return box;
   }
 
-  planner(snap) {
-    const card = this.refs.planner;
-    if (!card) return;
-    card.hidden = false;
-    const head = this.el('div', 'mind-planner-head');
-    head.append(this.el('h3', null, '🗺️ Planner'), this.el('span', 'subtext', snap ? `as decision #${snap.n} saw it${snap.ledger.carried ? ` (carried from #${snap.ledger.seen_at})` : ''}` : ''));
-    const parts = [head];
-    if (!snap?.ledger.tree.length) parts.push(this.el('p', 'subtext', 'No ledger at this decision.'));
-    for (const e of snap?.ledger.tree ?? []) {
-      const row = this.el('div', `mind-entry type-${e.type} status-${e.status}${snap.schedule?.outcome?.task === e.id ? ' took' : ''}`);
-      row.style.setProperty('--depth', e.depth);
-      row.append(this.el('span', 'mind-entry-id', e.id), this.el('span', 'mind-entry-text', e.text));
-      if (e.status !== 'active') row.append(this.el('span', 'mind-pill done', e.status));
-      if (e.schedule) row.append(this.el('span', `mind-pill ${e.schedule.status}`, e.schedule.status));
-      if (e.after.length) row.append(this.el('span', 'mind-pill after', `after ${e.after.join(', ')}`));
-      if (e.schedule?.reason) row.title = e.schedule.reason;
-      parts.push(row);
-    }
-    for (const f of snap?.ledger.flags ?? []) parts.push(this.el('p', 'mind-flag', `⚑ ${f}`));
-    const upTo = (this.history?.decisions ?? []).filter(d => d.n <= (snap?.n ?? 0) && d.schedule?.outcome);
-    if (upTo.length) {
-      const t = { took_ready: 0, passed: 0, other_move: 0 };
-      for (const d of upTo) if (d.schedule.outcome.kind in t) t[d.schedule.outcome.kind] += 1;
-      parts.push(this.el('p', 'subtext mind-tally', `Through #${snap.n}: took a ready task ${t.took_ready} · passed with one ready ${t.passed} · other move ${t.other_move}`));
-    }
-    card.replaceChildren(...parts);
-  }
-
   render() {
     const root = this.refs.root;
     if (!root) return;
@@ -285,6 +258,5 @@ export class MindView {
       parts.push(title, this.ribbon(snap), this.detail(snap));
     }
     root.replaceChildren(...parts);
-    this.planner(snap);
   }
 }
