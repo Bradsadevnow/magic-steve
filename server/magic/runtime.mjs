@@ -16,6 +16,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { blockerChoices } from './block-assignment.mjs';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { createBridge } from './bridge.mjs';
 import { createGameRecord, gamesDir } from './record.mjs';
 import { playGame, finishTotals } from './play.mjs';
@@ -36,6 +37,20 @@ export function skipsReview(move, p) {
   return picked?.action === 'land';
 }
 const KEEP_DECISIONS = 40;
+
+// END_GAME_INFO can arrive just after the terminal result has returned to the runner.
+export async function readTerminalEvidence(file) {
+  for (let attempt = 0; attempt < 12; attempt++) {
+    try {
+      const evidence = JSON.parse(await fs.promises.readFile(file, 'utf8'));
+      if (evidence?.source === 'xmage_end_game_info' && Array.isArray(evidence.life)) return evidence;
+    } catch (error) {
+      if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error;
+    }
+    await delay(75);
+  }
+  return null;
+}
 
 const defaultOpts = {
   mode: 'knowledge', run_mode: 'benchmark', temperature: 0.2, max_tokens: 300, opponent: 'cpu', opponent_deck: null,
@@ -235,6 +250,8 @@ export function createMagicRuntime({
       max_tokens: workshop?.pilot?.maxTokens ?? opts.max_tokens, thinking: workshop?.pilot?.thinking ?? false,
       opponent: opts.opponent, opponent_deck: oppLabel, deck: deckLabel, bridge: opts.bridge,
       ...(workshop?.batchId && { batch_id: workshop.batchId }),
+      ...(workshop?.pilot?.endpoint && { inference_endpoint: workshop.pilot.endpoint }),
+      ...(workshop?.promptSha && { prompt_sha256: workshop.promptSha, prompt_library_version: workshop.pinnedPrompts.library.version }),
       ...(opts.calibration && { calibration: true }),
       ...(recallConfig ? { recall_config: recallConfig } : {}),
       prompt_mode: promptMode,
@@ -272,6 +289,7 @@ export function createMagicRuntime({
             opponentDeck: opts.opponent_deck || 'selesnya-landfall',
             deckType: workshop ? COMMANDER_DECK : opts.deck_type || 'Constructed - Freeform',
             ...(workshop && { gameType: COMMANDER_GAME,
+              terminalFile: path.resolve(record.folder, 'terminal-evidence.json'),
               deckFile: workshop.files?.deck.file ?? prepareWorkshopDeck(workshop.deck, path.join(path.dirname(record.folder), 'workshop-lists')),
               opponentFile: workshop.files?.opponent.file ?? prepareWorkshopDeck(workshop.opponent, path.join(path.dirname(record.folder), 'workshop-lists')) }),
             log: (m) => { g.starting = m; changed(); },
@@ -290,6 +308,7 @@ export function createMagicRuntime({
         const res = await playGame({
           bridge, callModel: workshop?.pilot?.call ?? callModel, record, mode: opts.mode, temperature: opts.temperature, maxTokens: opts.max_tokens, log, control, recall: gameRecall,
           captureVisibleState: Boolean(workshop), commander: Boolean(workshop), promptMode, retrievalMode, policyMode, knowledgeRouting,
+          readTerminal: table?.terminalFile ? () => readTerminalEvidence(table.terminalFile) : null,
           deckMemoryRevision: pinnedRevision, knowledgeRevisions,
           context: recallConfig?.context ?? null, scheduler: workshop ? 'shadow' : 'off',
           pinnedPrompts: workshop?.pinnedPrompts, calibration: opts.calibration === true,
@@ -301,14 +320,14 @@ export function createMagicRuntime({
         if (!res.events && res.endReason === 'game_over') {
           throw new Error('The game ended before XMage recorded anything: the bridge answered for a game that was already over. Not recorded or filed; deal again.');
         }
-        g.result = { end_reason: res.endReason, winner: res.winner, events: res.events };
+        g.result = { end_reason: res.endReason, winner: res.winner, events: res.events, ...(res.terminal && { terminal: res.terminal }) };
         g.ledger = res.ledger;
-        record.finish({ end_reason: res.endReason, winner: res.winner, events: res.events, totals: finishTotals(res.totals), ...(res.ledger ? { ledger: res.ledger } : {}) });
+        record.finish({ ...g.result, totals: finishTotals(res.totals), ...(res.ledger ? { ledger: res.ledger } : {}) });
         g.totals = res.totals;
         // No post-game "did he follow it?" check (retired 2026-12-15, Brad: "that's theater"; lessons.mjs).
         g.status = 'finished';
         changed();
-        if (opts.file && fileGame && res.endReason !== 'stopped') {
+        if (opts.file && fileGame && !['stopped', 'numeric_recovery_stopped'].includes(res.endReason)) {
           try { g.filed = await fileGame(g.id); } catch (e) { g.filed = { ok: false, error: e.message }; }
           changed();
         }

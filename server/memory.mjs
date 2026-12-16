@@ -569,6 +569,7 @@ export function initMemoryStore() {
   ]);
   ensureCols('deck_memory_revision_items', [
     ['evidence_status', "TEXT DEFAULT 'untested_hypothesis'"],
+    ['catalog_check_json', 'TEXT DEFAULT NULL'],
   ]);
   db.exec(`
     CREATE INDEX IF NOT EXISTS ltm_facts_deck_branch_idx ON ltm_facts(deck_id, memory_branch, status);
@@ -1057,6 +1058,16 @@ function applyProposalDecision(d, proposalId, decision, allowExtraction) {
   let admittedFact = null;
 
   if (decision === 'approved') {
+    if (proposal.extraction_id && proposal.category !== 'instruction') {
+      const archive = d.prepare('SELECT session_id FROM training_exchanges WHERE id = ?').get(proposal.extraction_id);
+      if (archive?.session_id.startsWith('workshop_game:')) {
+        let check = null;
+        try { check = JSON.parse(proposal.catalog_check_json); } catch { /* legacy proposal */ }
+        if (check?.kind !== 'game_premises' || !check.review?.reason) {
+          return { ok: false, error: 'Run this game extraction again so its lessons can be checked against the recorded decisions.' };
+        }
+      }
+    }
     const options = {
       key: proposal.proposed_key,
       fact: proposal.fact,

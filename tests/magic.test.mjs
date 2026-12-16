@@ -313,8 +313,7 @@ test('the bridge client reads plain JSON and SSE replies', () => {
 });
 
 test('env 2: the stack says whose spell it is, and a target question names his own spell; target order is untouched', async () => {
-  const { renderDecision, targetsSelf, TABLE_ENV_VERSION } = await import('../server/magic/decide.mjs');
-  assert.equal(TABLE_ENV_VERSION, 13);
+  const { renderDecision, targetsSelf } = await import('../server/magic/decide.mjs');
   const board = [{ name: 'Steve', is_you: true, life: 20, library_size: 52, hand_size: 6 }, { name: 'Mage', life: 20, library_size: 53, hand_size: 5 }];
   const choices = [{ id: 'p2', name: 'Steve', is_you: true, target_type: 'player' }, { id: 'p7', name: 'Llanowar Elves', target_type: 'permanent' }, { id: 'p1', name: 'Mage', target_type: 'player' }];
   const p = { action_type: 'GAME_TARGET', message: 'Select any target', context: 'T1', board, stack: [{ name: 'Shock', owner: 'Steve' }], response_type: 'select', choices };
@@ -445,4 +444,58 @@ test('env 12: cited lessons are his claim, checked against the memories his prom
   assert.deepEqual(citedLessons(['m96', 'm7', '96', 'x'], [96, 88]), { lessons_cited: [96], lessons_cited_unknown: [7] });
   assert.deepEqual(citedLessons(undefined, [96]), {});
   assert.deepEqual(citedLessons(['m5'], []), { lessons_cited_unknown: [5] });
+});
+
+test('numeric decisions use the advertised range and stop after one unproductive fallback', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'steve-numeric-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const number = { action_pending: true, action_type: 'GAME_GET_AMOUNT', response_type: 'amount',
+    context: 'T2 Combat (Steve)', message: 'Announce the value for {X}', game_seq: 12, required: false,
+    can_cancel: true, min: 1, max: 3, choices: [], board };
+
+  assert.doesNotMatch(renderDecision(number), /pass(?:ing)?[."]|You may pass/iu);
+  assert.match(renderDecision(number), /"amount"/u);
+  assert.equal(validateReply({ amount: 0 }, number).ok, false);
+  assert.equal(validateReply({ amount: null }, number).ok, false);
+  assert.equal(validateReply({ choice: 'no' }, number).ok, false);
+
+  const scenarios = [
+    { name: 'valid', choice: number, replies: ['{"amount":2}'], next: { game_over: true }, amount: 2, outcome: 'chose' },
+    { name: 'minimum', choice: number, replies: ['{"choice":"no"}', '{"amount":0}'], next: { game_over: true }, amount: 1, outcome: 'runtime_forced' },
+    { name: 'repeat', choice: number, replies: ['{"choice":"no"}', '{"choice":"no"}'], next: { ...number, game_seq: 13 }, amount: 1, outcome: 'numeric_recovery_stopped' },
+    { name: 'rejected', choice: number, replies: ['{"choice":"no"}', '{"choice":"no"}'], refuse: () => 'rejected by XMage', amount: 1, outcome: 'numeric_recovery_stopped' },
+    { name: 'no bounds', choice: { ...number, min: null }, replies: ['{"choice":"no"}', '{"choice":"no"}'], outcome: 'numeric_recovery_stopped' },
+  ];
+  for (const trial of scenarios) {
+    const record = createGameRecord({ mode: 'planning' }, { dir });
+    const bridge = fakeBridge([trial.choice, trial.next], { refuse: trial.refuse });
+    const model = fakeModel(trial.replies);
+    const result = await playGame({ mode: 'planning', bridge, record, callModel: model.call });
+    const actions = bridge.calls.filter(([verb]) => ['choose_action', 'pass_priority'].includes(verb));
+    assert.deepEqual(actions, [['pass_priority', {}], ...(trial.amount == null ? [] : [['choose_action', { amount: trial.amount }]])], trial.name);
+    assert.equal(result.totals.outcomes[trial.outcome], 1, trial.name);
+    if (trial.outcome === 'numeric_recovery_stopped') {
+      assert.equal(result.endReason, trial.outcome, trial.name);
+      const receipt = fs.readFileSync(path.join(record.folder, 'receipts.jsonl'), 'utf8').trim().split('\n').map(JSON.parse).at(-1);
+      assert.equal(receipt.type, 'runtime_diagnostic', trial.name);
+      assert.equal(receipt.pending.game_seq, 12, trial.name);
+    }
+  }
+});
+
+test('a terminal reply with a stale board preserves last-seen life separately', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'steve-terminal-evidence-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const stale = [{ name: 'Steve', is_you: true, life: 5 }, { name: 'Mage', life: 20 }];
+  const terminalReply = { game_over: true, player_dead: true, game_seq: 12, board: stale };
+  const verified = { source: 'xmage_end_game_info', game_id: 'fixture', life: [{ seat: 'Steve', life: -2 }, { seat: 'Mage', life: 20 }] };
+  for (const evidence of [null, verified]) {
+    const result = await playGame({
+      bridge: fakeBridge([terminalReply]), record: createGameRecord({ mode: 'planning' }, { dir }),
+      readTerminal: async () => evidence,
+    });
+    assert.equal(result.winner, 'opponent');
+    assert.deepEqual(result.terminal.life, evidence?.life ?? []);
+    assert.deepEqual(result.terminal.last_observed_life, [{ seat: 'Steve', life: 5 }, { seat: 'Mage', life: 20 }]);
+  }
 });

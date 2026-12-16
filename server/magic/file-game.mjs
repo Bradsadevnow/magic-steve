@@ -149,7 +149,24 @@ export function gameConversation(dir, { scores = readScores(scoresFile(path.dirn
   }
   const won = result.winner === 'steve';
   const outcome = won ? 'Steve won' : result.winner === 'opponent' ? 'Steve lost' : 'The winner is unknown';
-  turns.push({ role: 'table', kind: 'result', content: `Game over: ${outcome} (${result.end_reason}) against ${meta.opponent} playing ${meta.opponent_deck}, with ${meta.deck}.` });
+  const keep = everyRow.find(row => {
+    if (!/mulligan/iu.test(row.message)) return false;
+    if (row.decided_by === 'brad') return !row.brad_move?.error && row.brad_move?.args?.choice === 'no';
+    if (row.decided_by === 'runtime') {
+      return row.runtime_move?.warden === 'ACCEPT' && !row.runtime_move.bridge_error && row.runtime_move.args?.choice === 'no';
+    }
+    return row.attempts?.some(attempt => attempt.result === 'ok' && attempt.move?.args?.choice === 'no');
+  });
+  const openingHand = keep?.visible_state?.board?.find(player => player.is_you);
+  const size = openingHand?.hand_size ?? openingHand?.hand?.length;
+  const recorded = [
+    meta.run_mode && `Run mode: ${meta.run_mode}.`,
+    Number.isInteger(size) && `Recorded opening keep: ${size} card${size === 1 ? '' : 's'} (decision #${keep.n}).`,
+  ].filter(Boolean);
+  turns.push({ role: 'table', kind: 'result', content: [
+    `Game over: ${outcome} (${result.end_reason}) against ${meta.opponent} playing ${meta.opponent_deck}, with ${meta.deck}.`,
+    ...recorded,
+  ].join('\n') });
   if (recap) turns.push({ role: 'assistant', kind: 'recap', content: recap });
   const title = matchTitle(meta, result);
   return { meta, result, turns, title, summary: `Magic match: ${meta.deck} vs ${meta.opponent_deck} (${meta.mode}) — ${outcome.toLowerCase()}` };

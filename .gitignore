@@ -1,4 +1,5 @@
 node_modules/
+/.bridge-build/
 
 # Steve's mind stays local. Each copy of this project grows its own Steve.
 # data/ holds his identity notes, memories, saved conversations, dreams, mood,

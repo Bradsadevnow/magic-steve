@@ -63,6 +63,31 @@ function buildHeaders(apiKey) {
   return headers;
 }
 
+export async function pinCommanderPilot(provider, requestedModel) {
+  const options = { maxTokens: 4096, timeoutMs: 120000, enableThinking: false };
+  if (provider === 'openai') {
+    const config = getOpenAiConfig();
+    if (!config) throw new Error('OpenAI is not configured for Magic Steve.');
+    return { provider, model: config.chatModel, endpoint: 'https://api.openai.com/v1/chat/completions', maxTokens: options.maxTokens, thinking: false,
+      call: request => callOpenAiChat({ ...request, ...options, json: true }, config) };
+  }
+  if (provider !== 'local') throw new Error('Choose a supported pilot provider.');
+  const config = getLlmConfig();
+  const check = await fetchUnslothModels(config);
+  const configured = config.model;
+  if (!check.ok) throw new Error(check.error || 'Unsloth is unavailable.');
+  const models = check.models ?? [];
+  const model = requestedModel != null
+    ? models.find(id => id === requestedModel)
+    : models.find(id => id === configured) ?? models.find(id => id.endsWith('/' + configured)) ?? (!configured ? models[0] : null);
+  if (!model) throw new Error('Select an available Unsloth model in Table Setup.');
+  const pinned = { ...config, model };
+  const endpoint = new URL(config.baseUrl + '/chat/completions');
+  endpoint.username = endpoint.password = endpoint.search = endpoint.hash = '';
+  return { provider, model, endpoint: endpoint.href, maxTokens: options.maxTokens, thinking: false,
+    call: request => callUnslothChat({ ...request, ...options }, pinned) };
+}
+
 export async function fetchUnslothModels(overrideCfg = null) {
   const cfg = overrideCfg ? { ...getLlmConfig(), ...overrideCfg } : getLlmConfig();
   const url = `${cfg.baseUrl}/models`;

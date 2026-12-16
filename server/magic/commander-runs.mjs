@@ -50,7 +50,7 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
     const choices = workshop.commanderChoices();
     const steve = workshop.resolveCommander(input.steve, choices);
     const opponent = input.opponent === 'mirror' ? steve : workshop.resolveCommander(input.opponent, choices);
-    const pilot = await pinPilot(input.provider);
+    const pilot = await pinPilot(input.provider, input.model);
     const rules = input.rules === true;
     const rulesData = rules ? loadRules() : null;
     if (rules && !rulesData) throw new Error('Build the rules index in Workshop or turn off Rules on the Table.');
@@ -71,19 +71,22 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
       return { file, sha256: createHash('sha256').update(fs.readFileSync(file)).digest('hex') };
     };
     const files = { deck: freezeFile(steve), opponent: freezeFile(opponent) };
-    const pinnedPrompts = batch || calibration ? pinCommanderPrompts() : null;
+    const pinnedPrompts = pinCommanderPrompts();
+    const promptSha = createHash('sha256').update(JSON.stringify(pinnedPrompts)).digest('hex');
     const seat = (deck, file, ref) => ({
       ref, id: deck.id, name: deck.name, commander: deck.draft.commander, version: deck.version, sha256: file.sha256,
     });
     const setup = { steve: input.steve, opponent: input.opponent, provider: pilot.provider, count, run, temperature, rules, shared,
-      deck_memory: emptyChosen ? 'empty' : 'latest', review: input.review !== false };
+      deck_memory: emptyChosen ? 'empty' : 'latest', review: input.review !== false,
+      ...(input.model != null && { model: pilot.model }) };
     return {
       setup,
       settings: {
         seats: { steve: seat(steve, files.deck, setup.steve), opponent: seat(opponent, files.opponent, setup.opponent) },
         format: 'Commander Two Player Duel', starting_life: 40, opponent_pilot: 'XMage',
         env_version: COMMANDER_TABLE_ENV_VERSION,
-        ...(pinnedPrompts && { prompt_sha256: createHash('sha256').update(JSON.stringify(pinnedPrompts)).digest('hex') }),
+        prompt_sha256: promptSha, prompt_library_version: pinnedPrompts.library.version,
+        inference_endpoint: pilot.endpoint ?? null,
         model: pilot.model, provider: pilot.provider, temperature: pilot.provider === 'local' ? temperature : null,
         thinking: pilot.thinking, max_tokens: pilot.maxTokens,
         deck_memory: { mode: memoryMode, deck_id: steve.deckId ?? null, branch: memoryBranch, revision: pinnedRevision },
@@ -97,7 +100,7 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
       },
       input: { mode: 'knowledge', run_mode: run, launch: true, file: false, rules, temperature,
         calibration, paused: calibration || input.paused === true, review: calibration || input.review !== false },
-      table: { deck: steve, opponent, files, pilot, rulesData, library, emptyMemory: memoryMode === 'empty', memoryBranch, pinnedRevision, recallConfig, promptMode, retrievalMode, policyMode, knowledgeRouting, pinnedPrompts },
+      table: { deck: steve, opponent, files, pilot, rulesData, library, emptyMemory: memoryMode === 'empty', memoryBranch, pinnedRevision, recallConfig, promptMode, retrievalMode, policyMode, knowledgeRouting, pinnedPrompts, promptSha },
     };
   }
 
@@ -121,7 +124,7 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
         await game.done;
         const end = game.result?.end_reason;
         const completed = game.status === 'finished' && Boolean(game.result?.winner) && Boolean(game.result?.events) &&
-          !['stopped', 'decision_cap', 'bridge_errors'].includes(end);
+          !['stopped', 'decision_cap', 'bridge_errors', 'numeric_recovery_stopped'].includes(end);
         const usage = totals => (totals?.prompt_tokens ?? 0) + (totals?.completion_tokens ?? 0);
         run.games.push({ id: game.id, status: completed ? 'completed' : 'interrupted',
           winner: completed ? game.result.winner : null, end: end ?? null, error: game.error,
@@ -129,7 +132,7 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
         run.current = null;
         write(run);
         // A launch failure usually affects every remaining game. Keep the trace and let the operator retry.
-        if (game.status === 'failed') { run.status = 'interrupted'; break; }
+        if (game.status === 'failed' || end === 'numeric_recovery_stopped') { run.status = 'interrupted'; break; }
         if (i + 1 < run.setup.count && run.status === 'running') await delay(1100);
       }
       if (['running', 'stopping'].includes(run.status)) run.status = run.status === 'stopping' ? 'stopped' : 'finished';

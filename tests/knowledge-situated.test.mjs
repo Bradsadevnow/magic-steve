@@ -180,7 +180,7 @@ test('reviewed Commander memories teach shared knowledge with deck and situation
   const folder = writeWorkshopGame(games, practice);
   writeWorkshopGame(games, bench, { runMode: 'benchmark' });
 
-  // Filed the way the server files a Workshop game: turns lose their kind and decisions on the way in.
+  // Verify new archives, then emulate an old row to exercise decision recovery as well.
   const filed = deckMemory.fileWorkshopGameExchange({ gameId: practice, deckId: 'workshop:elves', deckName: 'Elven Empire (BG)', turns: gameConversation(folder).turns });
   const brew = deckMemory.fileWorkshopBrewExchange
     ? null
@@ -189,7 +189,11 @@ test('reviewed Commander memories teach shared knowledge with deck and situation
   const d = memory.getDb();
   const archived = JSON.parse(d.prepare('SELECT turns_json FROM training_exchanges WHERE id = ?').get(filed.exchangeId).turns_json);
   const mine = archived.find((x) => x.role === 'assistant' && x.content.includes('swing'));
-  assert.equal(mine.decisions, undefined, 'the archived turn has no decisions of its own');
+  assert.deepEqual(mine.decisions, [40], 'new game archives retain decision provenance');
+  assert.equal(mine.kind, 'in_game');
+  delete mine.decisions;
+  delete mine.kind;
+  d.prepare('UPDATE training_exchanges SET turns_json = ? WHERE id = ?').run(JSON.stringify(archived), filed.exchangeId);
   // Its name says how it went: filed before names did ("Match · …"), the list reads the result from the game folder.
   assert.equal(gameConversation(folder).title, '🏆 Won vs Elven Empire (BG) · autonomous');
   const { listMemoryExchanges } = await load('memory-extraction');

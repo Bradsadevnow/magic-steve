@@ -26,6 +26,10 @@ export class CommanderSetup {
     this.get('watch').addEventListener('click', onWatch);
     this.get('refresh').addEventListener('click', () => void this.refresh());
     this.get('provider').addEventListener('change', () => this.renderPilot());
+    this.get('local-model').addEventListener('change', () => {
+      this.localModel = this.get('local-model').value;
+      this.renderPilot();
+    });
     this.get('mode').addEventListener('change', () => this.renderPilot());
     this.get('calibration')?.addEventListener('change', () => this.available());
     for (const seat of ['steve', 'opponent']) {
@@ -113,6 +117,15 @@ export class CommanderSetup {
     xmage.classList.toggle('is-ok', Boolean(data.xmage));
     xmage.classList.toggle('is-err', !data.xmage);
     this.ready = data;
+    const models = this.get('local-model');
+    const selected = this.localModel ?? models.value;
+    const advertised = [...new Set(data.local_models ?? [])];
+    const configured = data.local_model;
+    models.replaceChildren(Object.assign(this.el('option', 'Choose an Unsloth model'), { value: '' }),
+      ...advertised.map(id => Object.assign(this.el('option', id), { value: id })));
+    const defaultModel = advertised.includes(configured) ? configured
+      : advertised.find(id => id.endsWith('/' + configured)) ?? (advertised.length === 1 ? advertised[0] : '');
+    models.value = advertised.includes(selected || defaultModel) ? selected || defaultModel : '';
     const provider = this.get('provider');
     provider.options[1].disabled = !data.hasOpenAi;
     if (!this.providerReady) {
@@ -127,7 +140,10 @@ export class CommanderSetup {
     const local = provider === 'local';
     const ready = local ? this.ready?.unsloth : this.ready?.hasOpenAi;
     const status = this.get('model-status');
-    const name = (local ? this.ready?.local_model : this.ready?.openai_model) || (local ? 'Unsloth' : 'OpenAI');
+    const model = this.get('local-model');
+    this.get('local-model-wrap').hidden = !local;
+    model.disabled = !local;
+    const name = (local ? model.value : this.ready?.openai_model) || (local ? 'Unsloth' : 'OpenAI');
     status.textContent = name + (ready == null ? ' · checking' : ready ? ' · ready' : ' · offline');
     status.classList.toggle('is-ok', ready === true);
     status.classList.toggle('is-err', ready === false);
@@ -488,7 +504,8 @@ export class CommanderSetup {
   }
 
   available() {
-    const disabled = this.live || this.busy || this.pending || !this.selection('steve') || !this.selection('opponent');
+    const needsModel = this.get('provider').value === 'local' && !this.get('local-model').value;
+    const disabled = this.live || this.busy || this.pending || needsModel || !this.selection('steve') || !this.selection('opponent');
     this.get('deal').disabled = disabled;
     this.get('batch').disabled = disabled || this.calibrationSelected();
   }
@@ -500,6 +517,7 @@ export class CommanderSetup {
   inputs() {
     return {
       steve: this.get('steve').value, opponent: this.get('opponent').value, provider: this.get('provider').value,
+      ...(this.get('provider').value === 'local' && { model: this.get('local-model').value }),
       run: this.get('mode').value, temperature: Number(this.get('temperature').value), count: Number(this.get('count').value),
       rules: this.get('rules').checked, shared: this.get('shared').checked, review: this.get('review').checked,
       deck_memory: this.get('memory')?.value === 'empty' ? 'empty' : 'latest',
@@ -575,6 +593,10 @@ export class CommanderSetup {
       return;
     }
     for (const key of ['steve', 'opponent', 'provider', 'count', 'temperature']) this.get(key).value = setup[key];
+    if (setup.provider === 'local' && setup.model) {
+      this.localModel = setup.model;
+      this.get('local-model').value = setup.model;
+    }
     this.get('mode').value = setup.run;
     if (this.get('calibration')) this.get('calibration').checked = false;
     this.get('review').checked = setup.review !== false;

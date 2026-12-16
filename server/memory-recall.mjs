@@ -101,9 +101,11 @@ function describeMemory(row, traceQuery, recent) {
     .filter(tag => REACTION_FAMILIES.some(family => family.id === tag.split('.')[0]));
   const keywords = sourceTraces.flatMap(source => JSON.parse(source.search_keywords || '[]'));
   const last = recent.get(row.id);
+  const grounding = parseAffectSnapshot(row.catalog_check_json);
   return {
     ...row, about: row.deck_id ? 'deck' : (row.provenance === 'steve_self' ? 'steve' : 'user'), reactions: [...new Set(cleanTags)], keywords: [...new Set(keywords)], date: usable.at(-1)?.created_at || row.created_at,
     affect: parseAffectSnapshot(row.affect_json),
+    ...(grounding?.kind === 'game_premises' && { gameGrounding: grounding }),
     // Every mood stamp, strongest first: more than one after a merge.
     moods: memoryMoods(row),
     sources: sourceTraces.map(source => ({ id: source.trace_id, number: source.number })),
@@ -307,7 +309,8 @@ function isSituatedEligible(memory, situated) {
 
 function decisionApplicability(memory, cardNames, situated) {
   const category = String(memory.category || '').toLowerCase();
-  const procedure = ['mulligan', 'instruction'].includes(category) || (category === 'game_plan' && !cardNames.length);
+  const procedure = ['mulligan', 'instruction'].includes(category) || (category === 'game_plan' && !cardNames.length)
+    || memory.gameGrounding?.decisionTypes?.includes('mulligan');
   const lane = procedure ? 'procedure' : 'entity';
   const normalize = name => String(name).trim().toLowerCase();
   const visible = new Set((situated.visibleCards ?? []).map(normalize));
@@ -428,6 +431,11 @@ export function searchMemories(queryText, appraisal, vector = null, currentAffec
   const eligible = new Map();
   for (const memory of listMemoryLibrary({ deckId: scopeDeck, memoryBranch: scopeBranch, pinnedRevision })) {
     if (!memory.recallEligible) continue;
+    if (situated?.decisionType && memory.gameGrounding?.decisionTypes?.length &&
+        !memory.gameGrounding.decisionTypes.includes(situated.decisionType)) {
+      filteredOut.push({ id: memory.id, key: memory.key, category: memory.category, reason: 'outside_grounded_decision_type' });
+      continue;
+    }
     if (algorithm === 'situated') {
       const check = isSituatedEligible(memory, situated);
       if (!check.ok) {

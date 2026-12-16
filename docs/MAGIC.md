@@ -16,9 +16,13 @@ The launchers live in `C:\Users\bradl\dev`, outside the repo. All Java processes
 
 The `vendor/mage-bench` submodule pins headless CPU match commit `82733b26e817d7a930be0735aed95c1ebf41d034`. The client also has a source patch for that exact commit covering seat telemetry and the ordered transition buffer. The patch captures the eight changed Java files from the separate bridge working tree. [Seat telemetry patch](patches/mage-bench-seat-telemetry.patch)
 
-From a clean mage-bench checkout at that commit, run `git apply --check --unidiff-zero <absolute-patch-path>` and then `git apply --unidiff-zero <absolute-patch-path>`. Build `Mage.Client.Bridge` in the mage-bench checkout used by the launcher once games have finished. The Windows Commander launcher loads classes from `mage-bench/Mage.Client.Bridge/target/classes` under the launcher directory. The patch was applied and compared against the source in a temporary checkout. A live match with the rebuilt classes remains to be verified.
+The Commander build includes [mana auto-tap](patches/mage-bench-mana-auto-tap.patch), [triggered ability choices](patches/mage-bench-trigger-choices.patch), and [terminal evidence](patches/mage-bench-terminal-evidence.patch). The payment patch checks for a second untapped creature before auto-tapping a source with that cost. The choice patch forwards source and rules from a pending ability. The result patch records final life from XMage’s `END_GAME_INFO` callback in the game directory.
+
+Build the installed mage-bench bridge with the seat telemetry patch and its cached `bridge-cp.txt`. Then run `python scripts/build-bridge-overlay.py` from Magic Steve. It builds the additional source patches against the installed bridge and publishes a versioned JAR in `.bridge-build/`. New Commander games load the selected JAR first. Existing games keep the JAR they started with. `MAGIC_LAUNCHERS` can point the build at another installed checkout. The Commander launcher prints its loaded overlay path at startup. See the [live fixtures](TESTING.md#launcher-and-loss-audit-fixtures).
 
 ## Running games
+
+In Table Setup, select **Local · Unsloth** and then the advertised **Unsloth model**. Deal One and Run Batch pin that exact ID and save each launched game in Stats. Autonomous and Coaching use the same game pipeline. Coaching adds the opportunity to pause, review, or intervene.
 
 1. Start Unsloth Studio with the model loaded. The key comes from `UNSLOTH_API_KEY` in `.env.local`.
 2. Start the XMage server: `bash /c/Users/bradl/dev/run-xmage-server.sh`, or let `Start Steve.bat` do it (it starts one in a minimized window if none is running or starting, logging to `xmage-server.log`). It takes about a minute; wait for `Started MAGE server`.
@@ -189,6 +193,8 @@ The source comes from the memory's category (`instruction` is coaching, `game_re
 For a fixed-cost cast, Steve can specify an ordered list of untapped basic-land IDs in `mana_plan` with `auto_tap: false`. The Warden path checks the fresh seat state and legal cast before sending payment. **Mind & Scoring → WireSteve → Delegated payment** shows each stage and the observed taps or discrepancy. [Local smoke](TESTING.md#local-gemma--unsloth-payment-smoke)
 
 ## Planner and decision replay
+
+For the grounded extraction experiment, run one **Autonomous** game with **Deck memory → Empty** and shared knowledge enabled. Use a one-game **Run Batch** to preserve the Setup settings and game record for a separate filing and extraction pass. This is the Phase II protocol for tuning extraction on a fixed game. [Commander learning roadmap](COMMANDER-ROADMAP.md#phase-ii-calibration-game)
 
 For a per-move retrieval session, choose **Coaching → Calibrate retrieval** in Match settings and use **Deal One**. It starts paused and uses one deck memory revision, shared-knowledge snapshot, and prompt and recall configuration. **Step** asks Steve for the next model decision and holds the proposal before submitting a move. Forced passes still advance by themselves. **Mind & Scoring → Live** shows the held decision and its recall. Use **Coach & Score** to submit the reviewed move. Memory, knowledge and scoring changes are blocked while the session is active, and the session skips postgame filing.
 

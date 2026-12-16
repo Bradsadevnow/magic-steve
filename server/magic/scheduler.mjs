@@ -111,7 +111,7 @@ export function scheduleOutcome(schedule, move, serves = null) {
   const took = choice ? ready.find(t => t.choices.includes(choice)) ?? null : null;
   if (took) return { kind: 'took_ready', task: took.id, deferred: ready.filter(t => t !== took).map(t => t.id) };
   if (!ready.length) return { kind: 'none_ready', task: null, deferred: [] };
-  return { kind: choice ? 'other_move' : 'passed', task: null, deferred: ready.map(t => t.id),
+  return { kind: move?.verb === 'mtg_choose' ? 'other_move' : 'passed', task: null, deferred: ready.map(t => t.id),
     ...(serves && { serves }) };
 }
 
@@ -334,6 +334,20 @@ function checkPlayerScope(players, p, situationCurrent = null) {
   return { dimension: 'players', outcome: 'SKIP', reason: `opponent focus [${focusNames.join(', ')}] outside [${players.join(', ')}]` };
 }
 
+function checkConstraintZone(kind, cards, p, situationCurrent) {
+  const zone = kind === 'protect' ? 'battlefield' : kind === 'hold' ? 'hand' : null;
+  if (!zone || !cards?.length) return null;
+  const board = p?.board ?? situationCurrent?.board;
+  const seat = board?.find(player => player.is_you);
+  const known = seat?.[zone];
+  const inZone = Array.isArray(known) && cards.some(ref => known.some(card => card.id === ref.id));
+  const elsewhere = zone === 'hand' ? seat?.battlefield : seat?.hand;
+  const allElsewhere = Array.isArray(elsewhere) && cards.every(ref => elsewhere.some(card => card.id === ref.id));
+  const outcome = inZone ? 'MATCH' : Array.isArray(known) || allElsewhere ? 'SKIP' : 'UNKNOWN';
+  return { dimension: 'constraint_zone', outcome, reason: outcome === 'MATCH' ? 'Bound card is in your ' + zone
+    : outcome === 'SKIP' ? 'Bound cards are absent from your ' + zone : 'Your ' + zone + ' was not reported' };
+}
+
 function checkCardScope(scopeCards, p, situationCurrent = null) {
   if (!scopeCards?.length) return null;
   const board = Array.isArray(p?.board) ? p.board : (Array.isArray(situationCurrent?.board) ? situationCurrent.board : null);
@@ -426,6 +440,8 @@ export function resolvePolicies(ledger, p, {
 
     const cardCheck = checkCardScope(scope.cards, p, situationCurrent);
     if (cardCheck) checks.push(cardCheck);
+    const constraintZone = checkConstraintZone(v.constraint?.kind ?? v.kind, v.constraint?.cards ?? v.cards, p, situationCurrent);
+    if (constraintZone) checks.push(constraintZone);
 
     for (const tag of when) {
       const state = evaluateConditionTag(tag, p, situationCurrent);

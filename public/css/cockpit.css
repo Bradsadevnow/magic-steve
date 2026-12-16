@@ -4252,7 +4252,7 @@ main#workspace[data-view="workshop"] { width: 100%; max-width: none; min-height:
 
 .commander-seat-controls h4 { margin: 0; color: var(--setup-ink); }
 .commander-seat-controls > button { justify-self: start; }
-.commander-seat-controls label, .commander-settings > label:not(.table-toggle) { display: grid; gap: .3rem; min-width: 0; }
+.commander-seat-controls label, .commander-settings > label:not(.table-toggle):not([hidden]) { display: grid; gap: .3rem; min-width: 0; }
 .commander-setup select, .commander-setup input[type='number'] { width: 100%; min-width: 0; }
 
 .commander-settings {

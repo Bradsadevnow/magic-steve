@@ -30,7 +30,7 @@ Magic Steve runs as one Node server with a cockpit at `/controls` (port 3740 via
 
 Snapshot IDs identify content (a hash): they never order states. `game_seq` orders states, and both the sampler and the bridge's transition feed go by it and by position, never by comparing ids. They are separate from ordered local revision numbers. Sampling can miss intermediate transitions, and history is a separate read. Derived records cite the observed snapshots and leave exact causality unknown. The isolated environment 9 XMage shakedown observed an opponent-driven removal. The lossless bridge feed is tracked in the [Commander roadmap](COMMANDER-ROADMAP.md#state-between-decisions).
 
-The current Commander environment is 16. `scheduler.mjs` computes a shadow view of ready, blocked, and pursuing tasks from the active ledger and offered choices. Its results are recorded per decision and do not enter the model prompt. `mind-view.js` displays live or replayed decision stages. In replay the Plan stage uses the decision's recorded context. `planner-popout.js` and `planner-feed.js` render the live ledger separately at `/planner.html`.
+Commander environment 16 introduced task scheduling. `scheduler.mjs` computes a shadow view of ready, blocked, and pursuing tasks from the active ledger and offered choices. Its results are recorded per decision and do not enter the model prompt. `mind-view.js` displays live or replayed decision stages. In replay the Plan stage uses the decision's recorded context. `planner-popout.js` and `planner-feed.js` render the live ledger separately at `/planner.html`.
 
 The Table's `seat_state` contains the committed observation's turn, phase, step, active player, priority player, stack and combat, alongside `seat_board`. `magic-table.js` uses it for the turn banner and stack/combat instead of the potentially older pending decision. Legacy snapshots without it fall back to pending context and leave priority unknown. Stack order is top-first: the bridge's `BridgeCardFormatter` preserves `GameView`'s `CardsView` insertion order, populated from `SpellStack`'s deque. Combat renders the bridge's groups without inferring new assignments. These display fields do not change the decision prompts or legality checks.
 
@@ -66,7 +66,15 @@ Situated Commander recall gates candidates before ranking, then budgets procedur
 - The [tool handoff](../notes/handoff-2026-12-05-tools.md) records the first web-search integration. Check the [boundary](../server/tools/steve-boundary.mjs) and [coordinator](../server/tools/coordinator.mjs) before treating planned verbs in the [tool spec](../notes/steve-tools.md) as available.
 
 
+## Workshop game learning
+
+Workshop game archives keep speaker kinds and numbered decision references. The extractor rebuilds missing annotations for older archives from the recorded game. Model-authored candidates must name an applicable situation, a future decision they would change, and a reason to revisit them. Recorded typed observations are checked before a separate wording review. The proposal and pinned deck revision keep evidence links, any exact principle revisions the player saw, and the grounding review. Human review still governs admission. Gameplay recall gates these untested hypotheses to the decision types where checked evidence exists.
+
 ## Commander diagnostics
+
+Commander environment 21 and legacy Table environment 20 align numeric prompts, validation, and recovery with the bridge. A numeric action takes a whole amount or an amounts split. When the model retries fail, the runtime can send one verified numeric fallback through Warden. Missing bounds, rejected recovery, or a repeated pending action without a distinct opportunity end the attempt with a runtime diagnostic receipt. Commander records final life only from XMage’s `END_GAME_INFO` callback. The game record keeps last-observed life separately because a terminal action can repeat the previous action’s sequence.
+
+Table Setup pins the exact advertised model ID and inference endpoint, prompt bundle hash and module version, environment version, deck and knowledge revisions, recall configuration, and policy mode at launch. Single games and batches use the same Setup path and preserve each game's evidence for Stats. Coaching adds pause, review, and human intervention to that path.
 
 Every Commander Setup deal writes a source record on launch, regardless of run mode or outcome. The replay catalog reads those records directly. Stats derives resource counters and run comparisons from the same saved decisions and planning rows used by Mind & Scoring. ThoughtRoute resolves deck memory text against the game's pinned deck, branch, and revision. Recall and citation status come from the selected decision. Old records can have missing stages and timings.
 

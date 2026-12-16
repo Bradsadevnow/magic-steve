@@ -243,6 +243,13 @@ test('Commander keeps its game goal across a pivot and records observed accompli
     { op: 'establish', type: 'policy', text: 'Reserve removal for threats to the setup' },
   ], { planning: 1, decision: 1 });
   assert.deepEqual(first.rejected, []);
+  const premature = applyOps(first.ledger, [
+    { op: 'complete', id: 'objective1', why: 'The creatures on the stack will resolve.' },
+    { op: 'complete', id: 'task1', why: 'The opponent cast it.' },
+  ], { planning: 2, decision: 2 });
+  assert.equal(premature.rejected.length, 2);
+  const attribution = checkServes(first.ledger, 'task1', [], { verb: 'mtg_choose', args: { blockers: 'p1:p2' } });
+  assert.equal(attribution.claim_mismatch, true);
   const visible = board({ battlefield: [
     { id: 'p1', name: 'Elf Warrior Token', type_line: 'Creature — Elf Warrior', tapped: false },
     { id: 'p2', name: 'Elvish Mystic', tapped: false },

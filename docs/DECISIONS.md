@@ -248,3 +248,11 @@ This is the Magic Steve fork. D-001 to D-014 were made for main Steve and came w
 **Decision.** Preserve authorized execution constraints across delegation. Verify current state before delegating and decline when the constraint cannot be enforced. Record the requested, validated, authorized, transmitted, and observed effects. Acknowledgment and observed execution are separate evidence.
 
 **Scope.** This contract is implemented for strict basic-land payments on fixed-cost spells. Other integrations need their own enforceable constraints and observation path. Pilot adoption is measured separately. [Architecture](ARCHITECTURE.md#constraints-on-delegated-execution) · [Verification](TESTING.md#local-gemma--unsloth-payment-smoke)
+
+## D-030 Calibrate extraction before measuring learning (2026-12-16, status: accepted)
+
+**Context.** The #174 probe showed that Steve's mistaken account of a hand could become a lesson when a quote was treated as enough evidence. Brad requested a clean calibration game while retaining the shared domain library.
+
+**Decision.** Archive the prior game and memory evidence, clear active personal and deck memory, and collect one autonomous game with the current shared knowledge pinned. Use its fixed record to inspect and tune how Steve authors lessons. Check decision utility, factual grounding, applicability, general knowledge lineage and revisability. Zero qualifying lessons is a valid result.
+
+**Consequence.** Freeze the extraction pipeline before starting fresh learning games. The calibration game supplies extraction evidence. Evidence of improved play must come from subsequent decisions. [Protocol](COMMANDER-ROADMAP.md#phase-ii-calibration-game)

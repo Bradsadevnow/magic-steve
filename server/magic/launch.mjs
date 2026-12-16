@@ -101,7 +101,7 @@ export async function openTable(opts = {}) {
 }
 
 /** Opens a table and seats Steve headlessly in a single Bridge JVM. Resolves once the game has started; `close()` tidies up after. */
-async function seatSteve({ deck = 'boros-aggro', opponentDeck = 'selesnya-landfall', deckType = '', gameType = null,
+async function seatSteve({ deck = 'boros-aggro', opponentDeck = 'selesnya-landfall', deckType = '', gameType = null, terminalFile = '',
   deckFile: preparedDeck = null, opponentFile: preparedOpponent = null, port = 19000, log = () => {} } = {}) {
   const dir = LAUNCHERS();
   const deckFile = (preparedDeck || resolveDeckPath(deck) || path.join(dir, 'steve-decks', `${deck}.dck`)).replaceAll('\\', '/');
@@ -120,7 +120,7 @@ async function seatSteve({ deck = 'boros-aggro', opponentDeck = 'selesnya-landfa
       String(port),
       oppFile,
       String(deckType || '').trim() || 'Constructed - Freeform',
-      ...(gameType ? [gameType] : []),
+      ...(gameType ? [gameType, terminalFile.replaceAll('\\', '/')] : []),
     ],
     { cwd: dir, windowsHide: true }
   );
@@ -136,5 +136,5 @@ async function seatSteve({ deck = 'boros-aggro', opponentDeck = 'selesnya-landfa
     await close();
     throw Object.assign(new Error('The bridge joined an older game that never finished, even after restarting the XMage server.'), { staleGame: true });
   }
-  return { url: `http://localhost:${port}/mcp`, close };
+  return { url: `http://localhost:${port}/mcp`, close, ...(gameType && terminalFile && { terminalFile }) };
 }

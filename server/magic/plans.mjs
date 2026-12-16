@@ -475,6 +475,10 @@ export function applyOps(ledger, ops, { turn = null, board = null, planning = nu
     if (next.commander) {
       const outcome = kind === 'achieve' ? 'completed' : status;
       if (!why) { refuse(op, 'Explain why this entry ended.'); continue; }
+      if (outcome === 'completed' && ['objective', 'task'].includes(entry.type)) {
+        refuse(op, 'An objective or task completes when XMage evidence meets its criteria.');
+        continue;
+      }
       const objective = entry.type === 'plan' ? find(next, entry.parent) : null;
       const context = { turn, why, by, planning, decision,
         evidence: outcome === 'completed' ? objective?.ending?.evidence ?? null : null };
@@ -622,7 +626,9 @@ export function observeCommander(ledger, { board, history = '', turn, decision, 
   const closedIds = new Set();
   for (const entry of active(ledger).filter(item => ['objective', 'task'].includes(item.type))) {
     const version = current(entry);
-    const evidence = version.criteria.map(rule => {
+    const criteria = version.criteria ?? [];
+    if (!criteria.length) continue;
+    const evidence = criteria.map(rule => {
       if (rule.kind === 'cast') {
         const expected = `${player.name} cast ${rule.name}`;
         const line = history.split('\n').map(text => text.trim().replace(/^-\s*/u, ''))
@@ -634,6 +640,7 @@ export function observeCommander(ledger, { board, history = '', turn, decision, 
         if (rule.untapped && card.tapped !== false) return false;
         if (rule.name) return words(card.name).toLowerCase() === rule.name.toLowerCase();
         // A printed type is insufficient to verify what the object is on the battlefield.
+        if (rule.type && Array.isArray(card.card_types)) return card.card_types.some(type => type.toLowerCase() === rule.type.toLowerCase());
         const typeLine = words(card.type_line);
         if (!typeLine && rule.type?.toLowerCase() === 'creature') return card.power != null && card.toughness != null;
         if (!typeLine && rule.type?.toLowerCase() === 'land') return card.is_land === true;
@@ -647,8 +654,8 @@ export function observeCommander(ledger, { board, history = '', turn, decision, 
     // Preserve a cast across later snapshots, while control conditions must hold in the same snapshot.
     entry.observed ??= {};
     evidence.forEach((item, i) => {
-      if (version.criteria[i].kind === 'cast' && item) entry.observed[`${version.v}:${i}`] = item;
-      if (version.criteria[i].kind === 'cast' && !item) evidence[i] = entry.observed[`${version.v}:${i}`] ?? null;
+      if (criteria[i].kind === 'cast' && item) entry.observed[`${version.v}:${i}`] = item;
+      if (criteria[i].kind === 'cast' && !item) evidence[i] = entry.observed[`${version.v}:${i}`] ?? null;
     });
     if (!evidence.every(Boolean)) continue;
     closeCommander(entry, 'completed', { turn, decision, by: 'engine', why: 'The recorded evidence meets the criteria.', evidence });
@@ -921,14 +928,16 @@ export function checkAdherence(ledger, p, move, { policyTrace = null, exceptionA
 }
 
 /** His claim about which plan a move serves, checked against the ledger and the verdicts. */
-export function checkServes(ledger, serves, verdicts) {
+export function checkServes(ledger, serves, verdicts, move = null) {
   if (serves == null || String(serves).trim() === '') return { serves: null, serves_valid: null, claim_mismatch: false };
   const claim = String(serves).trim();
   if (claim.toLowerCase() === 'none') return { serves: 'none', serves_valid: true, claim_mismatch: false };
   const plan = find(ledger, claim);
   const valid = Boolean(plan && (plan.type === 'plan' || (ledger.commander && plan.type === 'task')) && plan.status === 'active');
   // Claiming to serve a plan while going against an applicable policy without a verified exception is a mismatch.
-  const claim_mismatch = valid && verdicts.some((v) => v.verdict === 'contradicts' || v.verdict === 'exception_denied');
+  const criteria = valid && plan.type === 'task' ? current(plan).criteria ?? [] : [];
+  const blockClaimedAsCast = Boolean(move?.args?.blockers) && criteria.length > 0 && criteria.every(rule => rule.kind === 'cast');
+  const claim_mismatch = valid && (blockClaimedAsCast || verdicts.some(v => v.verdict === 'contradicts' || v.verdict === 'exception_denied'));
   return { serves: claim, serves_valid: valid, claim_mismatch };
 }
 

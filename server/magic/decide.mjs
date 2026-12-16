@@ -52,9 +52,10 @@ const PROMPTS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'prompts
  *  18      2026-12-16 (Commander only): strict basic-land mana payment (mana_plan + auto_tap:false) preserved through Warden.
  *  19      2026-12-16 (Commander only): authoritative turn feasibility for planning (land-play availability, basic-land vs
  *      creature mana separation, raw opposing printed power), opponent_raw_lethal_pressure tag, pre-execution WireSteve
- *      policy compliance audit, and protected-mana-creature basic-land payment guidance. */
-export const TABLE_ENV_VERSION = 13;
-export const COMMANDER_TABLE_ENV_VERSION = 19;
+ *      policy compliance audit, and protected-mana-creature basic-land payment guidance.
+ *  20 / 21 2026-12-16 (legacy / Commander): typed numeric replies and bounded recovery. */
+export const TABLE_ENV_VERSION = 20;
+export const COMMANDER_TABLE_ENV_VERSION = 21;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -314,12 +315,18 @@ export const isLandCard = (c) => Boolean(c?.is_land) || /^(Plains|Island|Swamp|M
 const basicMana = { Plains: 'W', Island: 'U', Swamp: 'B', Mountain: 'R', Forest: 'G', Wastes: 'C' };
 
 /** Mana payable on the first land drop from this visible hand alone. */
-export function openingHandFeasibility(hand) {
+export function openingHandFeasibility(hand, commanders = []) {
   if (!Array.isArray(hand)) return null;
   const lands = hand.filter(isLandCard);
   const spells = hand.filter(card => !isLandCard(card));
-  const sources = lands.map(card => Object.hasOwn(basicMana, card.name) ? basicMana[card.name] : null);
-  const known = new Set(sources.filter(Boolean));
+  const identities = (commanders ?? []).map(commander => catalogCard(typeof commander === 'string' ? commander : commander?.name)?.identity);
+  const tower = identities.length && identities.every(identity => typeof identity === 'string') ? identities.join('') : null;
+  const sources = lands.map(card => {
+    if (Object.hasOwn(basicMana, card.name)) return basicMana[card.name];
+    if (card.name === 'Command Tower') return tower;
+    return null;
+  });
+  const known = new Set(sources.flatMap(colors => [...(colors ?? '')]));
   const cards = spells.map(card => {
     const name = card.name;
     const cost = String(card.mana_cost ?? '').toUpperCase();
@@ -339,7 +346,7 @@ export function openingHandFeasibility(hand) {
     if (missing.length) reasons.push(`missing mana ${missing.join(', ')}`);
     return { name, status: 'unpayable', reason: reasons.join('; ') };
   });
-  return { lands: lands.map(card => card.name), knownMana: [...known], cards };
+  return { lands: lands.map(card => card.name), knownMana: [...known], cards, landSourcesComplete: sources.every(source => source != null) };
 }
 
 const isCreatureCard = (c) => c?.power != null && c?.toughness != null && !isLandCard(c);
@@ -600,7 +607,8 @@ const ACTION_WORDS = { land: 'play land', cast: 'cast', activate: 'activate', at
  * line starting "p13: land Mountain" gets copied whole; the quoted id is the thing to copy. */
 function choiceLine(c, owners = new Map()) {
   const key = c.id ?? String(c.index);
-  const what = c.description ?? c.name ?? key;
+  const reportedAbility = [c.source_card, c.ability_text].filter(Boolean).join(' - ');
+  const what = c.description ?? (reportedAbility || (c.name === 'Ability' ? 'Ability (source and effect unavailable)' : c.name)) ?? key;
   const detail = [];
   if (c.action && !c.description) detail.push(ACTION_WORDS[c.action] || c.action);
   if (c.mana_cost) detail.push(c.mana_cost);
@@ -749,7 +757,7 @@ export function renderDecision(p, { recent = '', feasibility = false, paymentGui
       out.push('', '=== MANA AVAILABLE ===', manaBlock(you));
     }
     if (you && (isMulligan || isPriority(p))) {
-      const opening = feasibility && isMulligan ? openingHandFeasibility(you.hand) : null;
+      const opening = feasibility && isMulligan ? openingHandFeasibility(you.hand, you.commanders ?? you.command_zone) : null;
       if (opening) {
         const payable = opening.cards.filter(card => card.status === 'payable').length;
         const unknown = opening.cards.filter(card => card.status === 'unknown').length;
@@ -780,6 +788,9 @@ export function renderDecision(p, { recent = '', feasibility = false, paymentGui
       : '=== LEGAL CHOICES (answer with the quoted id after the arrow) ===');
     const owners = permanentOwners(p.board);
     for (const c of p.choices) out.push(choiceLine(c, owners));
+  } else if (isNumericDecision(p)) {
+    out.push('', p.response_type === 'multi_amount'
+      ? 'Submit an amounts list for this decision.' : 'Submit a whole number in the JSON field "amount".');
   } else {
     out.push('', '=== LEGAL CHOICES ===', 'None besides passing.');
   }
@@ -843,9 +854,17 @@ export function parseReply(text) {
 
 // ---- legality -------------------------------------------------------------------
 
-/** Passing is legal unless XMage says the decision is required and can't be cancelled. */
+function isSingleAmount(p) {
+  return p.response_type === 'amount' || p.response_type === 'number' || p.action_type === 'GAME_GET_AMOUNT';
+}
+
+export function isNumericDecision(p) {
+  return isSingleAmount(p) || p.response_type === 'multi_amount';
+}
+
+/** XMage's numeric actions accept numbers. Optionality flags on them do not authorize a pass. */
 export function passIsLegal(p) {
-  if (p.response_type === 'multi_amount') return false;   // the bridge only takes an amounts list here
+  if (isNumericDecision(p)) return false;
   return p.required !== true || p.can_cancel === true;
 }
 
@@ -919,7 +938,7 @@ export function validateReply(reply, p) {
 
   if (p.response_type === 'multi_amount') {
     const items = p.items || [];
-    const list = Array.isArray(reply.amounts) ? reply.amounts.map(Number) : null;
+    const list = Array.isArray(reply.amounts) ? reply.amounts : null;
     if (!list || list.length !== items.length || !list.every(Number.isInteger)) {
       return { ok: false, error: `this needs "amounts": a list of ${items.length} whole numbers, one per item` };
     }
@@ -932,13 +951,14 @@ export function validateReply(reply, p) {
     return { ok: true, verb: 'mtg_choose', args: { amounts: list.join(',') }, passed: false, why };
   }
 
-  if (p.response_type === 'amount' || reply.amount != null) {
-    const n = Number(reply.amount);
-    if (!Number.isInteger(n)) return { ok: false, error: 'this needs "amount" as a whole number' };
+  if (isSingleAmount(p)) {
+    const n = reply.amount;
+    if (!Number.isSafeInteger(n) || n < 0 || n > 2 ** 31 - 1) return { ok: false, error: 'this needs "amount" as a nonnegative whole number' };
     if ((p.min != null && n < p.min) || (p.max != null && n > p.max)) return { ok: false, error: `amount ${n} is outside ${p.min ?? '?'}..${p.max ?? '?'}` };
     return { ok: true, verb: 'mtg_choose', args: { amount: n }, passed: false, why };
   }
 
+  if (reply.amount != null || reply.amounts != null) return { ok: false, error: 'This decision does not take a numeric amount.' };
   if (choice == null || choice === '') return { ok: false, error: 'the reply has no "choice"' };
 
   if (PASS_WORDS.has(lower)) {
@@ -966,9 +986,14 @@ export function fallbackMove(p) {
     // "no" keeps a hand / declines an optional effect, the least committal answer.
     return { verb: 'mtg_choose', args: { choice: 'no' }, label: passIsLegal(p) ? 'invalid_fallback' : 'runtime_forced' };
   }
-  if (p.response_type === 'multi_amount') return { verb: 'mtg_choose', args: { amounts: defaultSplit(p).join(',') }, label: 'runtime_forced' };
+  if (isNumericDecision(p)) {
+    const reply = isSingleAmount(p)
+      ? (Number.isSafeInteger(p.min) && Number.isSafeInteger(p.max) ? { amount: p.min } : null)
+      : (p.items?.length ? { amounts: defaultSplit(p) } : null);
+    const move = reply && validateReply(reply, p);
+    return move?.ok ? { verb: move.verb, args: move.args, label: 'runtime_forced' } : null;
+  }
   if (passIsLegal(p)) return { verb: 'mtg_pass', args: {}, label: 'invalid_fallback' };
-  if (p.response_type === 'amount') return { verb: 'mtg_choose', args: { amount: p.min ?? 0 }, label: 'runtime_forced' };
   const first = (p.choices || [])[0];
   const choice = first ? String(first.id ?? first.index) : '0';
   return { verb: 'mtg_choose', args: { choice }, label: 'runtime_forced' };

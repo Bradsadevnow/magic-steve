@@ -1,8 +1,10 @@
 # Roadmap
 
-See the [Commander learning roadmap](docs/COMMANDER-ROADMAP.md) for the agreed Workshop and experiment sequence. The [Elven Empire loss audit queue](docs/COMMANDER-ROADMAP.md#elven-empire-loss-audit-queue) tracks remediation in order. Strict payment is verified, and turn-five planning and policy are next.
+See the [Commander learning roadmap](docs/COMMANDER-ROADMAP.md) for the agreed Workshop and experiment sequence. The [Elven Empire loss audit queue](docs/COMMANDER-ROADMAP.md#elven-empire-loss-audit-queue) tracks remediation in order. Strict payment has a live smoke and turn-five planning and policy have a replay. See the [December 16 Gemma playtest follow-ups](docs/COMMANDER-ROADMAP.md#december-16-gemma-playtest-follow-ups) for the latest live issues and proposed model comparison.
 
 This is the Magic Steve fork. Phases 1 to 4 are main Steve's, inherited at the fork; the fork's own work is under [Magic Steve](#magic-steve-the-lean-fork). Keep item IDs permanent. Status is `[ ]` open, `[~]` in progress, `[x]` done, or `[-]` dropped with a reason. A new entry identifies its source and what would verify completion. Tracking work here grants no approval to implement it.
+
+[Phase II calibration](docs/COMMANDER-ROADMAP.md#phase-ii-calibration-game) is the current M-15 checkpoint. Use the one archived autonomous game to tune grounded extraction before measuring learning on fresh games.
 
 ## Phase 1: Optional local voice
 

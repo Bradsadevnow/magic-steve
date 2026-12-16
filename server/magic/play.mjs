@@ -39,7 +39,7 @@ import { boardFacts, inferDecisionType, renderKnowledgeBlock, situationTags } fr
 import { lessonLine } from './lessons.mjs';
 import {
   MODES, PLANNING_MODES, MEMORY_MODES, KNOWLEDGE_MODES, RECALL_SHOWN, renderRecall, systemPrompt, planningSystemPrompt, assembleDecisionSystemPrompt, renderBoard, renderDecision, renderTurnFeasibility, protectedManaGuidance, parseReply, validateReply,
-  fallbackMove, onlyPass, passIsLegal, isPriority,
+  fallbackMove, onlyPass, passIsLegal, isPriority, isNumericDecision,
 } from './decide.mjs';
 import { createInvestigationService, MAX_INVESTIGATION_HOPS, parseInvestigationRequest } from './investigate.mjs';
 
@@ -238,8 +238,8 @@ function retryText(error) {
   return `That didn't work: ${error}. Look at the legal choices again and reply with one JSON object.`;
 }
 
-function opportunityKey(p) {
-  return p && JSON.stringify([p.game_seq, p.action_type, p.message, p.response_type, p.required, p.can_cancel,
+function opportunityKey(p, includeSequence = true) {
+  return p && JSON.stringify([includeSequence ? p.game_seq : null, p.action_type, p.message, p.response_type, p.required, p.can_cancel,
     p.choices?.map(choice => [choice.id, choice.index]), p.min, p.max, p.items]);
 }
 
@@ -310,7 +310,7 @@ async function playGameLoop({
   log = () => {}, clock = () => performance.now(), startRetries = 150, startRetryMs = 2000, planMaxTokens = 600,
   control = null, recall = null, recallKnowledge = null, rules = null, deckMemory = '', captureVisibleState = false, commander = false, promptMode = 'modular',
   retrievalMode = 'hybrid', policyMode = 'shadow', knowledgeRouting = 'both', deckMemoryRevision = null, knowledgeRevisions = null,
-  context = null, scheduler = 'shadow', investigateHandlers = null, pinnedPrompts = null, calibration = false,
+  context = null, scheduler = 'shadow', investigateHandlers = null, pinnedPrompts = null, calibration = false, readTerminal = null,
 }, keepObserver) {
   // context: the run's pinned context caps (recall config, 2026-12-15); without them, the caps every earlier game used.
   const caps = contextFor(context, KNOWLEDGE_MODES.has(mode) && typeof recallKnowledge === 'function');
@@ -649,14 +649,23 @@ async function playGameLoop({
 
   let bridgeErrors = 0;
   let endReason = null;
+  let terminal = null;
   let casting = null;   // his spell or ability being put together, and why he started it
   await evidence.pull(0);
   while (true) {
     if (p?.board) lastBoard = p.board;
     if (gameEnded(p)) {
       endReason = p.player_dead ? 'player_dead' : 'game_over';
+      const final = await readTerminal?.().catch(error => { log(`Terminal evidence unavailable: ${error.message}`); return null; });
+      await observer?.refresh();
+      const latest = situation?.current;
+      const life = board => (board ?? []).flatMap(player => Number.isFinite(player.life) ? [{ seat: player.name, life: player.life }] : []);
+      // The terminal reply can reuse the last pending action's sequence and board. Only END_GAME_INFO supplies final life.
+      terminal = { game_seq: p.game_seq ?? null, life: final?.life ?? [],
+        ...(final && { source: final.source, game_id: final.game_id }),
+        last_observation: latest?.observation ?? null, last_observed_life: life(latest?.board ?? lastBoard) };
       const history = await evidence.pull(totals.decisions);
-      observeCommander(ledger, { board: p.board ?? lastBoard, history, turn: totals.turns, decision: totals.decisions });
+      observeCommander(ledger, { board: latest?.board ?? lastBoard, history, turn: totals.turns, decision: totals.decisions });
       break;
     }
     if (totals.decisions >= MAX_DECISIONS) { endReason = 'decision_cap'; break; }
@@ -1117,7 +1126,7 @@ async function playGameLoop({
           row.plan_check = row.policy_trace
             ? checkAdherence(ledger, p, ok.move, { policyTrace: row.policy_trace, exceptionAudit })
             : checkAdherence(ledger, p, ok.move);
-          Object.assign(row, checkServes(ledger, ok.parsed?.serves, row.plan_check));
+          Object.assign(row, checkServes(ledger, ok.parsed?.serves, row.plan_check, ok.move));
         }
         if (schedule) row.schedule.outcome = scheduleOutcome(schedule, ok.move, ok.parsed?.serves ?? null);
       } else if (superseded) {
@@ -1125,12 +1134,25 @@ async function playGameLoop({
         row.decided_by = null;
       } else {
         const fb = fallbackMove(p);
-        if (strictPaymentStop && castChoice(p, fb.args.choice)) {
+        const numeric = isNumericDecision(p);
+        const lastError = row.brad_move?.error || row.attempts.at(-1)?.error || 'no usable answer';
+        const stopNumeric = (reason, after) => {
+          row.outcome = 'numeric_recovery_stopped';
+          row.decided_by = 'runtime';
+          endReason = row.outcome;
+          const pending = choice => choice && ({ game_seq: choice.game_seq, context: choice.context,
+            action_type: choice.action_type, message: choice.message, min: choice.min, max: choice.max,
+            total_min: choice.total_min, total_max: choice.total_max, items: choice.items });
+          record.receipt({ type: 'runtime_diagnostic', principal: 'table_runtime', decision: 'HOLD',
+            n: row.n, reason, last_error: lastError, pending: pending(p), next_pending: pending(after), fallback: row.runtime_move ?? null });
+        };
+        if (!fb) {
+          stopNumeric('XMage supplied no usable numeric fallback.');
+        } else if (strictPaymentStop && castChoice(p, fb.args.choice)) {
           row.outcome = 'strict_payment_held';
           row.decided_by = 'runtime';
           endReason = 'stopped';
         } else {
-          const lastError = row.brad_move?.error || row.attempts.at(-1)?.error || 'no usable answer';
           const r = await warden.act('table_runtime', fb.verb, fb.args, `Steve failed twice (${lastError}); keeping the game moving.`);
           record.receipt(r.receipt);
           strictPaymentStop = null;
@@ -1138,6 +1160,16 @@ async function playGameLoop({
           row.decided_by = 'runtime';
           row.runtime_move = { verb: fb.verb, args: fb.args, warden: r.decision, bridge_error: bridgeRejected(r.fetched) };
           next = r.decision === 'ACCEPT' && !bridgeRejected(r.fetched) ? r.fetched : null;
+          if (numeric) {
+            // A rejection or the same pending numeric opportunity is a stop, never an implicit pass.
+            const current = next && !gameEnded(next) && !next.action_pending && bridge.readChoice
+              ? await bridge.readChoice().catch(() => null) : next;
+            if (!current || bridgeRejected(current)) stopNumeric('Numeric fallback was refused or its progress could not be confirmed.', current);
+            else if (current.action_pending && opportunityKey(current, false) === opportunityKey(p, false) &&
+              current.context === p.context && JSON.stringify(current.stack ?? []) === JSON.stringify(p.stack ?? [])) {
+              stopNumeric('Numeric fallback returned the same pending choice.', current);
+            } else next = current;
+          }
         }
       }
     }
@@ -1168,7 +1200,7 @@ async function playGameLoop({
     totals.memory.distinct = recalledIds.size;
     totals.memory.recalled = Object.fromEntries(recalledIds);
   }
-  return { endReason, last: p, totals, winner, events: evidence.events, ledger };
+  return { endReason, last: p, totals, winner, events: evidence.events, ledger, ...(terminal && { terminal }) };
 }
 
 function median(xs) {
@@ -1184,7 +1216,7 @@ export function finishTotals(totals) {
     ...rest,
     think_ms_median: median(thinks),
     think_ms_total: thinks.reduce((a, b) => a + b, 0),
-    runtime_interventions: (totals.outcomes.invalid_fallback || 0) + (totals.outcomes.runtime_forced || 0),
+    runtime_interventions: (totals.outcomes.invalid_fallback || 0) + (totals.outcomes.runtime_forced || 0) + (totals.outcomes.numeric_recovery_stopped || 0),
     auto_passed: totals.outcomes.auto_passed || 0,
   };
 }

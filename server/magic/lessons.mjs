@@ -114,7 +114,9 @@ export function lessonLine(memory) {
   // Brad's latest rating of each move the memory came from (evidence.mjs), the lowest first.
   const rated = [...(memory.ratings || [])].sort((a, b) => a.score - b.score).slice(0, 2);
   const ratings = rated.length ? ` (Brad rated the move it came from ${rated.map((r) => `${r.score}/4, ${r.label}`).join('; and another ')})` : '';
-  return `- ${head}: ${fact}${status}${ratings}`;
+  const scope = memory.gameGrounding;
+  const hypothesis = scope ? ` (untested hypothesis. Applies when: ${scope.when}. Reconsider if: ${scope.reviseIf}.)` : '';
+  return `- ${head}: ${fact}${status}${hypothesis}${ratings}`;
 }
 
 /** Memories that still need checking against the record: Steve's reflections with no grounding verdict yet. */

@@ -4,13 +4,19 @@ Updated December 16, 2026. Resume in the **Magic Steve** checkout on branch `mag
 
 ## Next session
 
-Start with [loss audit item #3](COMMANDER-ROADMAP.md#elven-empire-loss-audit-queue), Decision #2 Command Tower green-mana uncertainty and memory #174 provenance. Items #1 and #2 are verified in environments 18 and 19.
+The Commander launcher loaded the patched bridge and cleared the original Jaspera payment loop. Separate live fixtures verified trigger labels and final life. The [recorded-loss audit](COMMANDER-ROADMAP.md#read-only-verification-of-the-recorded-loss) traces the historical decisions and extracted hypotheses. Knowledge work will engineer how Steve develops his own useful knowledge from experience. See the [launcher fixtures](TESTING.md#launcher-and-loss-audit-fixtures).
+
+Brad's later [December 16 Gemma playtest follow-ups](COMMANDER-ROADMAP.md#december-16-gemma-playtest-follow-ups) record repeated gameplay stalls, Auto and Coaching parity, Planner and policy provenance, loss extraction quality, and a proposed `gpt-oss-20b` comparison. These are operator observations and open checks.
+
+The [grounded learning pilot](COMMANDER-ROADMAP.md#grounded-learning-pilot) corrects Workshop game routing and checks observed premises before review. The isolated #174 probe reproduced and rejected the erroneous premise. An empty-memory executor control ran on held-out decisions. The sampled extractions yielded zero admissible hypotheses, so the trained arm remains open.
+
+Phase II reset the active personal and deck memories after preserving the old library and prior games. The live one-game OSS 20B calibration uses the stock Elven Empire mirror with the existing shared knowledge pinned. The next session should run extraction on that same archived game, retain candidate and rejection diagnostics, and review them with Brad before tuning. [Phase II calibration](COMMANDER-ROADMAP.md#phase-ii-calibration-game)
 
 ## Current state
 
 Last updated: 2026-12-16
 
-**Current checkout:** Commander environment 19 (turn feasibility, policy lifecycle semantics, and pre-execution compliance audit), legacy Table environment 13. Base HEAD `f7badd5` includes Coach & Score, situated knowledge, Track Records and the board update fix. Remote `github` points to `Bradsadevnow/magic-steve`; `origin` is the local parent Steve repo. The Windows launcher uses port 3740 and defaults to GPT (`gpt-5.6-terra` when configured). Set `STEVE_BRAIN=local` before launch to use Unsloth. XMage uses 17171 and the bridge normally uses 19000.
+**Current checkout:** Commander environment 21 and legacy Table environment 20. Base HEAD `ef84452` includes turn feasibility, policy lifecycle semantics, and the pre-execution compliance audit. Remote `github` points to `Bradsadevnow/magic-steve`; `origin` is the local parent Steve repo. The Windows launcher uses port 3740 and defaults to GPT (`gpt-5.6-terra` when configured). Set `STEVE_BRAIN=local` before launch to use Unsloth. XMage uses 17171 and the bridge normally uses 19000.
 
 | Area | Current implementation |
 | --- | --- |

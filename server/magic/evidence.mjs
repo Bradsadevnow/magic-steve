@@ -14,6 +14,7 @@ import { gamesDir } from './record.mjs';
 import { describeMove, GAME_ID, gameConversation } from './file-game.mjs';
 import { readScores, scoresFile } from './scores.mjs';
 import { recordedSituation } from '../knowledge-context.mjs';
+import { openingHandFeasibility } from './decide.mjs';
 
 // A Commander (Workshop) game is archived as "workshop_game:<id>" (M-17: its memories trace to decisions too).
 const GAME_SESSION = /^(?:magic|workshop_game):(.+)$/u;
@@ -50,8 +51,8 @@ export function readGameMeta(game, dir = gamesDir()) {
 }
 
 /**
- * A Workshop game's archived turns keep only their role and text (deck-memory.mjs), so their kind and decisions are
- * recovered by matching the text against the game's conversation rebuilt from its folder. Null when nothing matches.
+ * Older Workshop game archives lack kind and decision IDs. Recover them by matching the archived text
+ * against the game's conversation rebuilt from its folder. Null when nothing matches.
  */
 export function recoverGameTurn(game, content, { dir = gamesDir(), cache = new Map() } = {}) {
   if (!GAME_ID.test(String(game))) return null;
@@ -124,10 +125,15 @@ export function readDecision(game, n, { dir = gamesDir(), scores = readScores(sc
   const result = fs.existsSync(path.join(folder, 'result.json')) ? JSON.parse(fs.readFileSync(path.join(folder, 'result.json'), 'utf8')) : null;
   const ok = [...(row.attempts || [])].reverse().find((a) => a.result === 'ok');
   const why = row.decided_by === 'brad' ? '' : String(ok?.parsed?.why || row.why || '');
+  const seat = row.visible_state?.board?.find(player => player.is_you === true);
+  const hand = seat?.hand;
+  const opening = /mulligan/iu.test(row.message) && Array.isArray(hand) &&
+    (seat.hand_size == null || seat.hand_size === hand.length) ? openingHandFeasibility(hand, seat.commanders ?? seat.command_zone) : null;
   return {
     game, n: row.n, turn: row.turn ?? null, message: row.message || '', decided_by: row.decided_by || '', move: describeMove(row), why,
     choices: (row.choices || []).map((c) => c.name).filter(Boolean),
     board: boardOf(row.prompt), deck: meta.deck || '', opponent_deck: meta.opponent_deck || '',
+    ...(opening && { opening: { hand: hand.map(card => card.name), knownMana: opening.knownMana, complete: opening.landSourcesComplete } }),
     winner: result?.winner ?? null, workshop: meta.workshop?.id ?? null, planning_evidence: row.planning_evidence ?? [],
     deck_id: gameDeck(meta), run_mode: meta.run_mode ?? null, situation: recordedSituation(row),
     ratings: scores.filter((s) => s.game === game && s.n === row.n),
@@ -149,6 +155,8 @@ export function decisionEvidenceText(rec, { memories = [], max = 1400 } = {}) {
     `Asked: ${rec.message}`,
     rec.choices.length ? `Legal choices: ${rec.choices.slice(0, 10).join('; ')}${rec.choices.length > 10 ? '; …' : ''}` : '',
     `Move: ${rec.move} (${who}).`,
+    rec.opening ? `Recorded hand: ${rec.opening.hand.join(', ')}. First land colors verified: ${rec.opening.knownMana.join(', ') || 'none'}.` +
+      (rec.opening.complete ? '' : ' Other first-land sources are uncertain.') : '',
     rec.why ? `His reason then: "${rec.why}"` : '',
     ...rec.ratings.map((r) => `Brad rated it ${r.score}/4 (${r.label})${r.tags?.length ? ` [${r.tags.join(', ')}]` : ''}${r.better_play ? `; better: ${r.better_play}` : ''}${r.note ? `; ${r.note}` : ''}.`),
     memories.length ? `Indexed by memory ${memories.map((id) => `#${id}`).join(', ')}.` : '',

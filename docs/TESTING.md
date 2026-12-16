@@ -85,6 +85,38 @@ Raw records were written to temporary folders `steve-gemma-game-F01m6l`, `steve-
 
 **325 Node tests passed.** Browser layout and automatic policy-driven payment remain unverified. [Payment tests](../tests/magic-mana-payment.test.mjs) · [Audit queue](COMMANDER-ROADMAP.md#elven-empire-loss-audit-queue)
 
+### Grounded Workshop learning
+
+The deck-memory integration test exercises the path from a Workshop game archive to proposal review. It covers Command Tower contradicting a false structured premise, an unanchored decision, prose that contradicts the board despite a valid structured check, rejection of legacy ungrounded pending proposals, and a checked hypothesis surviving an immutable revision with decision-type filtering.
+
+December 16, 2026. An isolated copy of Elven Empire preserved 106 existing memories at revision 180 and cleared its copied main branch at revision 181. The grounded experiment branch began at revision 0. GPT-OSS 20B proposed the no-early-green explanation again on the focused source loss, and the separate review blocked it. The opening excerpt from win `2026-12-15_22-47-07_knowledge` also yielded zero admissible lessons. No lesson was admitted in either live-model extraction. The synthetic test covers a positive admission with simulated model replies.
+
+Held-out empty-memory executor control, exact model `unsloth/gpt-oss-20b-GGUF`, temperature 0.2, no planner ledger, no shared knowledge. Two replies for `2026-12-16_16-00-08_knowledge` #3 and two for `2026-12-16_20-49-16_knowledge` #1 were legal. All four chose to mulligan. The single-Swamp replies identified the absence of a first-land cast. On the Forest/Forest/Swamp hand, one reply cited the commander being absent from hand. The keep choices were unscored. An experience-benefit comparison needs an admitted Steve-authored revision and the same held-out inputs.
+
+### Phase II calibration
+
+The one-game Setup batch is `bbd574fa-ab3f-4c45-bcf3-410509807169`. Its run settings pin Commander environment 21, prompt library 1, prompt SHA-256 `e579e79da63549a7b945fc2787cd492226988cc7463a79aa41e34a565d5ec034`, and Unsloth's exact `unsloth/gpt-oss-20b-GGUF` at 0.2. Both seats use the same stock Elven Empire list. See the [calibration protocol](COMMANDER-ROADMAP.md#phase-ii-calibration-game).
+
+The first launch failed before XMage dealt a hand. The Windows launcher could not read the overlay selector after the build moved it from a private scratch directory. Republishing the same hash-verified JAR and selector from the output directory restored access. The retry logged `mage-steve-bridge-4f869043d4ea05fd.jar` and reached real mulligan callbacks. The build now stages both published files beside their destinations so they inherit the directory's Windows permissions.
+
+### Setup and numeric recovery
+
+December 16, 2026. Ran the exact Unsloth ID `unsloth/gpt-oss-20b-GGUF` through the Setup runner and shared game runtime with isolated live XMage tables. Scripted openings reached Numa's numeric callback without using a model. Auto game `2026-12-16_22-19-59_knowledge` sent amount 1 after a model retry. Coaching game `2026-12-16_22-20-12_knowledge` sent amount 3 on the first response after fixture approval. XMage advanced to priority in both. The fixture stopped the two games after the target callback. They persisted to the Stats catalog and matched on model, endpoint, environment, prompt bundle and other pinned settings. The test used Freeform tables and a passive opponent. Browser interaction and a full stock Commander game remain unverified.
+
+The [play-loop tests](../tests/magic.test.mjs) exercise a valid numeric reply, two invalid replies followed by a legal minimum, missing bounds, a bridge refusal, and a recurring numeric choice even when its sequence increases. The full Node suite passed 327 tests, including the strict-payment regressions. Two OSS replays of Decision #2 from the earlier loss showed black or green in both prompts. Both replies were legal, with inconsistent reasoning about the hand.
+
+### Launcher and loss audit fixtures
+
+December 16, 2026. Used the real Commander launcher with isolated Freeform games, unique test seats, and zero model calls. JVM class-load logs showed the bridge using `mage-steve-bridge-4f869043d4ea05fd.jar` from Magic Steve's build directory. The upstream checkout and Steve's stored games were read-only during verification. Java reported a Windows ZIP cleanup error after emitting classes. The build completed and the emitted classes ran in all three fixtures.
+
+| Fixture | Observed result |
+| --- | --- |
+| Jaspera payment | The unpatched run reached turn three with Elvish Mystic, Forest, Jungle Hollow and Jaspera Sentinel untapped. Masked Admirers remained on the stack while sequence 86 advanced to 445 and the bridge retried the same failed payment. The patched launcher reached the same four permanents on turn three. The same cast advanced from sequence 99 to 104 in five transitions, with the spell back in hand, the sources untapped, an empty stack and a fresh priority prompt. |
+| Trigger ordering | Casting Sylvan Messenger while controlling Marwyn opened the trigger-order choice. The patched bridge returned Marwyn's Elf-entry counter and Messenger's reveal-four rules with their source names and distinct choice IDs. |
+| Lethal combat | The passive seat took lethal damage from the CPU. `END_GAME_INFO` recorded -2 life and the engine returned `player_dead` with the opponent as winner. The last decision view showed 5 life, demonstrating why its sequence is insufficient evidence of terminal life. |
+
+The exact historical board, memory provenance and limits are in the [recorded-loss audit](COMMANDER-ROADMAP.md#read-only-verification-of-the-recorded-loss). The full Node suite passed 329 tests, including the recorded four-card keep, stale terminal board, and strict-payment regressions.
+
 #### Turn-five policy and feasibility matrix
 
 Run `tools/replay-turn5-matrix.mjs` to replay frozen Decisions `#64–66` (and `#75` blocker-scope resolution) of `2026-12-16_18-06-26_knowledge` across five independently attributable arms (`A_control`, `B_turn_feasibility`, `C_policy_semantics`, `D_payment_guidance`, `E_combined`). Source game records remain read-only; results write to `data/magic/experiments/` or `--out`.

@@ -15,7 +15,6 @@ import {
   getContextPressure,
   getIdentityContext,
   getLatestIdentityRevision,
-  getLlmConfig,
   getMagicRecallConfig,
   getPublicLlmConfig,
   getRecentReceipts,
@@ -62,7 +61,7 @@ import { groundingStatus, listLessons, startGrounding } from './magic/lesson-che
 import { closeReview, decisionUnderReview, reviewTalk, reviewTranscript } from './magic/review.mjs';
 import { cardArt, cardInfo } from './magic/card-art.mjs';
 import { listDecks, readDeckDetail } from './magic/decks.mjs';
-import { callChat, callOpenAiChat, callUnslothChat, extractJsonProposal, getJobsConfig, getOpenAiConfig, resolveActiveModel } from './llm.mjs';
+import { callChat, callOpenAiChat, callUnslothChat, extractJsonProposal, getJobsConfig, getOpenAiConfig, pinCommanderPilot, resolveActiveModel } from './llm.mjs';
 import { getConversationPrompt, getLastPrompt, runGovernedTurn } from './turn.mjs';
 import { getConversationActivity, getCurrentActivity, changeActivity, listActivities } from './activities.mjs';
 import { getBehaviorDetail, getToolReceipt, latestCommittedBehaviorTurn, listBehaviorTurns, listToolReceipts, recordBehaviorEvent, recoverBehaviorTurns, saveBehaviorFeedback } from './behavior.mjs';
@@ -339,27 +338,7 @@ const magic = createMagicRuntime({
 
 const commanderRuns = createCommanderRuns({
   magic, workshop, directory: gamesDir, snapshotKnowledge: () => listKnowledge({ domain: 'mtg' }),
-  async pinPilot(provider = magicBrain) {
-    const options = { maxTokens: 4096, timeoutMs: 120000, enableThinking: false };
-    if (provider === 'openai') {
-      const config = getOpenAiConfig();
-      if (!config) throw new Error('OpenAI is not configured for Magic Steve.');
-      return { provider, model: config.chatModel, maxTokens: options.maxTokens, thinking: false,
-        call: request => callOpenAiChat({ ...request, ...options, json: true }, config) };
-    }
-    if (provider !== 'local') throw new Error('Choose a supported pilot provider.');
-    const config = getLlmConfig();
-    const check = await fetchUnslothModels(config);
-    const configured = config.model;
-    const matched = configured
-      ? check.models?.find(m => m === configured || m.endsWith('/' + configured) || m.endsWith('\\' + configured))
-      : check.models?.[0];
-    const model = matched || configured;
-    if (!check.ok || !matched) throw new Error(check.error || 'Load the configured model in Unsloth first.');
-    const pinned = { ...config, model };
-    return { provider, model, maxTokens: options.maxTokens, thinking: false,
-      call: request => callUnslothChat({ ...request, ...options }, pinned) };
-  },
+  pinPilot: (provider = magicBrain, requestedModel) => pinCommanderPilot(provider, requestedModel),
 });
 let feedbackTarget = null;
 
@@ -773,12 +752,13 @@ const server = http.createServer(async (req, res) => {
       sock.once('connect', () => done(true));
       sock.once('error', () => done(false));
     });
-    const [xmage, unsloth] = await Promise.all([
+    const [xmage, local] = await Promise.all([
       checkPort(17171),
-      fetchUnslothModels().then(data => data.ok).catch(() => false),
+      fetchUnslothModels().catch(() => ({ ok: false })),
     ]);
     const readiness = {
-      ok: true, xmage, unsloth, ...magicBrainInfo(), local_model: getPublicLlmConfig().model,
+      ok: true, xmage, unsloth: local.ok, ...magicBrainInfo(), local_model: getPublicLlmConfig().model,
+      local_models: local.models ?? [],
       openai_model: getOpenAiConfig()?.chatModel ?? null,
     };
     if (reqUrl.searchParams.get('ready') === '1') return sendJson(res, 200, readiness);

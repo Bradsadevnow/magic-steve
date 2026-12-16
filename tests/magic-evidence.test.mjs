@@ -64,6 +64,19 @@ function workspace() {
   return root;
 }
 
+test('a kept hand is grounded in the seat view, not the mulligan offer', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'magic-keep-evidence-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const folder = writeGame(path.join(root, 'games'));
+  fs.appendFileSync(path.join(folder, 'decisions.jsonl'), line([{
+    n: 12, turn: 1, decided_by: 'steve', message: 'Mulligan down to 3 cards?',
+    visible_state: { board: [{ name: 'Steve', is_you: true, hand_size: 4 }] },
+    attempts: [{ result: 'ok', move: { args: { choice: 'no' } } }],
+  }]));
+  const ending = gameConversation(folder).turns.find(turn => turn.kind === 'result');
+  assert.match(ending.content, /Recorded opening keep: 4 cards \(decision #12\)/u);
+});
+
 test('memories index decision records; bedtime reads the records with Brad\'s ratings, and a later rating enriches the record', async (t) => {
   const root = workspace();
   const load = (name) => import(pathToFileURL(path.join(root, 'server', `${name}.mjs`)).href);

@@ -22,6 +22,83 @@ function makeTempServer(t) {
   return { root, dataDir: path.join(root, 'data'), load, setCleanup: (fn) => { onCleanup = fn; } };
 }
 
+test('Workshop game extraction checks quoted opening-hand premises before review and preserves their provenance', async t => {
+  const { load, dataDir, setCleanup } = makeTempServer(t);
+  const memory = await load('memory.mjs');
+  const { fileWorkshopGameExchange, getDeckMemoryRevision } = await load('deck-memory.mjs');
+  const { extractMemoryExchange } = await load('memory-extraction.mjs');
+  const { gamesDir } = await load('magic/record.mjs');
+  const previousBrain = process.env.STEVE_BRAIN;
+  process.env.STEVE_BRAIN = 'local';
+  memory.initMemoryStore();
+  setCleanup(() => {
+    memory.closeMemoryStore();
+    if (previousBrain === undefined) delete process.env.STEVE_BRAIN;
+    else process.env.STEVE_BRAIN = previousBrain;
+  });
+  const game = '2026-12-16_18-06-26_knowledge';
+  const deckId = 'workshop:elves';
+  const folder = path.join(gamesDir(), game);
+  fs.mkdirSync(folder, { recursive: true });
+  fs.mkdirSync(path.join(dataDir, 'cards'), { recursive: true });
+  fs.writeFileSync(path.join(dataDir, 'cards', 'catalog.json'), JSON.stringify({
+    cards: [{ name: 'Lathril, Blade of the Elves', identity: 'BG' }],
+  }));
+  const hand = [{ name: 'Command Tower', is_land: true }, { name: 'Swamp' }];
+  fs.writeFileSync(path.join(folder, 'decisions.jsonl'), JSON.stringify({
+    n: 2, observation: 'O3', message: 'Mulligan for free, draw another 7 cards?',
+    visible_state: { board: [{ is_you: true, hand_size: 2, hand, commanders: ['Lathril, Blade of the Elves'] }] },
+  }) + '\n');
+  const quote = 'This hand has no early green source.';
+  const filed = fileWorkshopGameExchange({ gameId: game, deckId, turns: [
+    { role: 'assistant', kind: 'in_game', game_turn: 1, decisions: [2], content: `1. (#2) ${quote}` },
+  ] });
+  const { exchange, dropped } = await extractMemoryExchange(filed.exchangeId, {
+    callModel: async ({ messages }) => {
+      if (messages[0].content.startsWith('Check whether the wording')) {
+        const candidates = JSON.parse(messages[1].content);
+        assert.equal(candidates.length, 2);
+        return { model: 'fixture-auditor', content: JSON.stringify({ verdicts: [
+          { index: 0, verdict: 'consistent', reason: 'Green was available from the first land.' },
+          { index: 1, verdict: 'contradicted', reason: 'The wording denies a known source.' },
+        ] }) };
+      }
+      const { turns, observedFacts } = JSON.parse(messages[1].content);
+      assert.equal(observedFacts[0].facts['first_land.G'], true);
+      assert.equal(turns[0].kind, 'in_game');
+      const proposal = expected => ({
+        about: 'steve', key: 'opening_green', category: 'mistake', action: 'new', reason: 'Affects a keep.',
+        fact: expected ? 'Steve overlooked green from Command Tower.' : 'Steve had no early green source.',
+        evidence: [{ turnId: turns[0].id, quote }],
+        learning: { when: 'Command Tower is in the opening hand.', decisionEffect: 'Check the commander’s identity before rejecting for lack of green.',
+          reviseIf: 'A restriction stops the land from producing green.', checks: [{ decision: 2, field: 'first_land.G', expected }] },
+      });
+      return { model: 'fixture', content: JSON.stringify({ proposals: [proposal(false), proposal(true), {
+        ...proposal(true), key: 'uncited', fact: 'Steve should check other openings.',
+        learning: { ...proposal(true).learning, checks: [{ decision: 3, field: 'first_land.G', expected: true }] },
+      }, { ...proposal(true), key: 'false_prose', fact: 'Steve correctly ruled out green on the first land.' }] }) };
+    },
+  });
+  assert.equal(exchange.proposals.length, 1);
+  assert.match(dropped[0].why, /recorded true, claimed false/u);
+  assert.match(dropped[1].why, /anchored in a cited decision/u);
+  assert.match(dropped[2].why, /wording denies/u);
+  assert.deepEqual(exchange.proposals[0].grounding.checks, [{ decision: 2, observation: 'O3', field: 'first_land.G', observed: true }]);
+  assert.equal(memory.reviewProposal(exchange.proposals[0].id, 'approved').ok, true);
+  const { revision, items: [item] } = getDeckMemoryRevision({ deckId });
+  assert.equal(item.evidence_status, 'untested_hypothesis');
+  assert.deepEqual(JSON.parse(item.catalog_check_json), exchange.proposals[0].grounding);
+  const { searchMemories } = await load('memory-recall.mjs');
+  const scope = { deckId, pinnedRevision: revision, recallConfig: { algorithm: 'situated' } };
+  const wrong = searchMemories('green Command Tower', null, null, null, { ...scope, situated: { decisionType: 'choice' } });
+  assert.ok(wrong.filteredOut.some(row => row.id === item.fact_id && row.reason === 'outside_grounded_decision_type'));
+  const right = searchMemories('green Command Tower', null, null, null, { ...scope, situated: { decisionType: 'mulligan', applicability: true } });
+  assert.ok(right.memories.some(row => row.id === item.fact_id));
+  const pending = memory.stageMemoryProposal({ key: 'legacy', fact: 'Steve could not produce green.', category: 'mulligan',
+    deckId, extractionId: filed.exchangeId, catalogCheck: { kind: 'catalog' } });
+  assert.match(memory.reviewProposal(pending.id, 'approved').error, /Run this game extraction again/u);
+});
+
 test('cross-deck isolation across admission, recall, and linked-memory expansion', async (t) => {
   const { load, setCleanup } = makeTempServer(t);
   const { initMemoryStore, closeMemoryStore, admitFact } = await load('memory.mjs');

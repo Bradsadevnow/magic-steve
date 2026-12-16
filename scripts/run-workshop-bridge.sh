@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Headless Commander uses the same compiled bridge and classpath as the Table launcher.
+# Headless Commander loads Magic Steve's patched classes before the installed bridge.
 set -e
 . ./xmage-env.sh
 DECK=$1
@@ -7,18 +7,31 @@ PORT=$2
 OPPONENT=$3
 DECK_TYPE=$4
 GAME_TYPE=$5
+TERMINAL_FILE=${6:-}
 CP_FILE="$(pwd -W)/bridge-cp.txt"
 BRIDGE_CLASSES="$(pwd -W)/mage-bench/Mage.Client.Bridge/target/classes"
+OVERLAY_DIR="$(cd "$(dirname "$0")/.." && pwd -W)/.bridge-build"
 if [ ! -r "$CP_FILE" ] || [ ! -d "$BRIDGE_CLASSES" ]; then
   echo "Build the XMage bridge and its cached classpath before dealing Commander."
   exit 1
 fi
-CP="$BRIDGE_CLASSES;$(cat "$CP_FILE")"
-LOG="$(pwd -W)/steve-bridge-game-$PORT.log"
-cd "$MB/Mage.Client.Bridge"
+if ! IFS= read -r OVERLAY_NAME < "$OVERLAY_DIR/current" ||
+  [[ ! "$OVERLAY_NAME" =~ ^mage-steve-bridge-[a-f0-9]{16}\.jar$ ]] ||
+  [ ! -r "$OVERLAY_DIR/$OVERLAY_NAME" ]; then
+  echo "Build the patched Commander bridge with python scripts/build-bridge-overlay.py."
+  exit 1
+fi
+OVERLAY="$OVERLAY_DIR/$OVERLAY_NAME"
+CP="$OVERLAY;$BRIDGE_CLASSES;$(cat "$CP_FILE")"
+LOG_DIR="${MAGIC_BRIDGE_LOG_DIR:-$(pwd -W)}"
+LOG="$LOG_DIR/steve-bridge-game-$PORT.log"
+USERNAME="${MAGIC_BRIDGE_USERNAME:-Steve}"
+cd "${MAGIC_BRIDGE_LOG_DIR:-$MB/Mage.Client.Bridge}"
+printf 'Commander bridge overlay: %s\n' "$OVERLAY"
 exec java $JVM_OPENS -Xmx1024m \
   -Dxmage.bridge.server=localhost -Dxmage.bridge.port=17171 "-Dxmage.bridge.mcpPort=$PORT" \
-  -Dxmage.bridge.username=Steve "-Dxmage.bridge.deck=$DECK" \
+  "-Dxmage.bridge.username=$USERNAME" "-Dxmage.bridge.deck=$DECK" \
   "-Dxmage.bridge.opponentDeck=$OPPONENT" -Dxmage.bridge.opponentName=Mage \
   "-Dxmage.bridge.gameType=$GAME_TYPE" "-Dxmage.bridge.deckType=$DECK_TYPE" \
+  "-Dxmage.bridge.terminalFile=$TERMINAL_FILE" \
   "-Dxmage.bridge.bridgelog=$LOG" -cp "$CP" mage.client.bridge.BridgeClient

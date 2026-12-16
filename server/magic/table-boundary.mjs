@@ -48,7 +48,7 @@ export const TABLE_SPEC = {
         choice: { type: 'str', pattern: '[A-Za-z0-9_-]{1,24}', optional: true },
         attackers: { type: 'str', pattern: `all|${ID}(,${ID})*`, max_len: 200, optional: true },
         blockers: { type: 'str', pattern: `${ID}:${ID}(,${ID}:${ID})*`, max_len: 200, optional: true },
-        amount: { type: 'int', min: 0, max: 1000, optional: true },
+        amount: { type: 'int', min: 0, max: 2 ** 31 - 1, optional: true },
         amounts: { type: 'str', pattern: '[0-9]+(,[0-9]+)*', max_len: 100, optional: true },
         pile: { type: 'int', min: 1, max: 2, optional: true },
         text: { type: 'str', pattern: '[^;\\n]{1,80}', optional: true },
