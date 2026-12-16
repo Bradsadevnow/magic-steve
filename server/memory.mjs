@@ -13,7 +13,7 @@ import { currentReactionId } from './feelings.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
-export const DATA_DIR = path.join(ROOT_DIR, 'data');
+export const DATA_DIR = process.env.STEVE_REPLAY_STATE_DIR?.trim() || path.join(ROOT_DIR, 'data');
 export const DREAMS_DIR = path.join(DATA_DIR, 'dreams');
 // STEVE_DB_FILE points a tool at a copy (tools/replay-decisions.mjs), so it never opens Steve's real database.
 const DB_PATH = process.env.STEVE_DB_FILE?.trim() || path.join(DATA_DIR, 'steve.db');
@@ -48,6 +48,9 @@ export const THINKING_EFFORTS = Object.freeze(['none', 'low', 'medium', 'high', 
 export const DEFAULT_MAGIC_RECALL_CONFIG = Object.freeze({
   algorithm: 'situated',
   promptMode: 'modular',
+  retrievalMode: 'hybrid',
+  policyMode: 'shadow',
+  knowledgeRouting: 'both',
   weights: {
     semantic: 1.0,
     card: 1.0,
@@ -70,9 +73,9 @@ export const DEFAULT_MAGIC_RECALL_CONFIG = Object.freeze({
   // How much context each prompt gets (2026-12-15). The old numbers kept Gemma E4B's prompts small (1 memory per
   // decision and 2 per plan in knowledge mode, 4 principles, 700 and 1,500 characters of recent turns); GPT can use more.
   context: {
-    decisionMemories: 4,
-    planningMemories: 6,
-    knowledgeNodes: 6,
+    decisionMemories: 20,
+    planningMemories: 20,
+    knowledgeNodes: 20,
     decisionRecentChars: 2500,
     planningRecentChars: 4000,
   },
@@ -80,7 +83,7 @@ export const DEFAULT_MAGIC_RECALL_CONFIG = Object.freeze({
 
 /** Each context cap's allowed range. */
 export const MAGIC_CONTEXT_LIMITS = Object.freeze({
-  decisionMemories: [0, 12], planningMemories: [0, 12], knowledgeNodes: [0, 12],
+  decisionMemories: [0, 20], planningMemories: [0, 20], knowledgeNodes: [0, 20],
   decisionRecentChars: [0, 12000], planningRecentChars: [0, 12000],
 });
 
@@ -624,6 +627,8 @@ export function getMagicRecallConfig() {
     const algorithm = raw.algorithm === 'semantic' ? 'semantic' : 'situated';
     const promptMode = raw.promptMode === 'monolithic' ? 'monolithic' : 'modular';
     const retrievalMode = ['automatic', 'active', 'hybrid'].includes(raw.retrievalMode) ? raw.retrievalMode : 'hybrid';
+    const policyMode = ['shadow', 'filtered'].includes(raw.policyMode) ? raw.policyMode : 'shadow';
+    const knowledgeRouting = ['both', 'planner_only'].includes(raw.knowledgeRouting) ? raw.knowledgeRouting : 'both';
     const weights = {};
     for (const [k, def] of Object.entries(DEFAULT_MAGIC_RECALL_CONFIG.weights)) {
       const val = Number(raw.weights?.[k]);
@@ -634,12 +639,14 @@ export function getMagicRecallConfig() {
       const val = Number(raw.knowledgeWeights?.[k]);
       knowledgeWeights[k] = Number.isFinite(val) && val >= 0 && val <= 5 ? val : def;
     }
-    return { algorithm, promptMode, retrievalMode, weights, knowledgeWeights, context: contextCaps(raw.context) };
+    return { algorithm, promptMode, retrievalMode, policyMode, knowledgeRouting, weights, knowledgeWeights, context: contextCaps(raw.context) };
   } catch {
     return {
       algorithm: DEFAULT_MAGIC_RECALL_CONFIG.algorithm,
       promptMode: DEFAULT_MAGIC_RECALL_CONFIG.promptMode,
       retrievalMode: DEFAULT_MAGIC_RECALL_CONFIG.retrievalMode,
+      policyMode: DEFAULT_MAGIC_RECALL_CONFIG.policyMode,
+      knowledgeRouting: DEFAULT_MAGIC_RECALL_CONFIG.knowledgeRouting,
       weights: { ...DEFAULT_MAGIC_RECALL_CONFIG.weights },
       knowledgeWeights: { ...DEFAULT_MAGIC_RECALL_CONFIG.knowledgeWeights },
       context: { ...DEFAULT_MAGIC_RECALL_CONFIG.context },
@@ -660,6 +667,12 @@ export function saveMagicRecallConfig(patch = {}) {
   const retrievalMode = ['automatic', 'active', 'hybrid'].includes(patch.retrievalMode)
     ? patch.retrievalMode
     : current.retrievalMode;
+  const policyMode = ['shadow', 'filtered'].includes(patch.policyMode)
+    ? patch.policyMode
+    : current.policyMode;
+  const knowledgeRouting = ['both', 'planner_only'].includes(patch.knowledgeRouting)
+    ? patch.knowledgeRouting
+    : current.knowledgeRouting;
   const weights = { ...current.weights };
   if (patch.weights && typeof patch.weights === 'object') {
     for (const key of Object.keys(DEFAULT_MAGIC_RECALL_CONFIG.weights)) {
@@ -679,7 +692,7 @@ export function saveMagicRecallConfig(patch = {}) {
     }
   }
   const context = patch.context && typeof patch.context === 'object' ? contextCaps(patch.context, current.context, true) : current.context;
-  const magicRecall = { algorithm, promptMode, retrievalMode, weights, knowledgeWeights, context };
+  const magicRecall = { algorithm, promptMode, retrievalMode, policyMode, knowledgeRouting, weights, knowledgeWeights, context };
   fs.mkdirSync(path.dirname(LLM_CONFIG_PATH), { recursive: true });
   fs.writeFileSync(LLM_CONFIG_PATH, JSON.stringify({ ...saved, magicRecall }, null, 2));
   return magicRecall;

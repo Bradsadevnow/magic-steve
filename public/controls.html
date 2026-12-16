@@ -343,6 +343,20 @@
                     <option value="automatic">Automatic (pre-inject only)</option>
                   </select>
                 </label>
+                <label class="recall-tuning-row">
+                  <span>Policy mode</span>
+                  <select id="table-policy-mode">
+                    <option value="shadow">Shadow (WireSteve observe only)</option>
+                    <option value="filtered">Filtered (route applicable policies)</option>
+                  </select>
+                </label>
+                <label class="recall-tuning-row">
+                  <span>Knowledge route</span>
+                  <select id="table-knowledge-routing">
+                    <option value="both">Planner + Executor (baseline)</option>
+                    <option value="planner_only">Planner only (control plane)</option>
+                  </select>
+                </label>
                 <div id="table-recall-weights" class="recall-tuning-grid">
                   <label class="recall-weight-row" data-weight="semantic"><span>Semantic</span><input type="range" min="0" max="2" step="0.05" data-weight-input="semantic"><output data-weight-out="semantic">0.20</output></label>
                   <label class="recall-weight-row" data-weight="card"><span>Card</span><input type="range" min="0" max="2" step="0.05" data-weight-input="card"><output data-weight-out="card">0.25</output></label>
@@ -362,6 +376,11 @@
                   <label class="recall-weight-row" data-weight="k-standing"><span>Standing</span><input type="range" min="0" max="2" step="0.05" data-kweight-input="standing"><output data-kweight-out="standing">1.00</output></label>
                   <label class="recall-weight-row" data-weight="k-evidence"><span>Evidence for</span><input type="range" min="0" max="2" step="0.05" data-kweight-input="evidence"><output data-kweight-out="evidence">1.00</output></label>
                 </div>
+                <div id="table-context-caps" class="recall-tuning-grid">
+                  <label class="recall-weight-row"><span>Decision memories</span><input type="number" min="0" max="20" step="1" required value="20" data-context-cap="decisionMemories"></label>
+                  <label class="recall-weight-row"><span>Planning memories</span><input type="number" min="0" max="20" step="1" required value="20" data-context-cap="planningMemories"></label>
+                  <label class="recall-weight-row"><span>Shared principles</span><input type="number" min="0" max="20" step="1" required value="20" data-context-cap="knowledgeNodes"></label>
+                </div>
                 <div class="recall-tuning-actions">
                   <button id="table-recall-reset" type="button" class="btn-ghost">Reset defaults</button>
                   <span id="table-recall-status" class="subtext" aria-live="polite"></span>
@@ -378,6 +397,7 @@
               <div class="table-preflight" aria-live="polite">
                 <span id="commander-xmage" class="table-preflight-pill">XMage · checking</span>
                 <span id="commander-model-status" class="table-preflight-pill">Unsloth · checking</span>
+                <button id="commander-replays" class="btn sm quiet" type="button">Recorded games</button>
                 <button id="commander-refresh" class="btn sm quiet" type="button">Refresh</button>
               </div>
             </header>
@@ -443,16 +463,17 @@
             <fieldset class="commander-settings">
               <legend>Match settings</legend>
               <label>Pilot <select id="commander-provider"><option value="local">Local · Unsloth</option><option value="openai">OpenAI</option></select></label>
-              <label>Deal One mode <select id="commander-mode"><option value="coaching">Coaching</option><option value="autonomous">Autonomous</option><option value="benchmark">Benchmark</option></select></label>
+              <label>Run mode <select id="commander-mode"><option value="autonomous">Autonomous</option><option value="coaching">Coaching</option><option value="benchmark">Benchmark</option></select></label>
               <label>Local temperature <input id="commander-temperature" type="number" value="0.2" min="0" max="2" step="0.05" required></label>
               <label>Batch games <input id="commander-count" type="number" value="10" min="1" max="100" step="1" required></label>
               <label title="Latest: the deck's newest Deck Memory revision, pinned for the run. Empty: no deck memory, for a play-to-learn baseline.">Deck memory <select id="commander-memory"><option value="latest">Latest revision</option><option value="empty">Empty</option></select></label>
               <label class="table-toggle"><input id="commander-rules" type="checkbox"> Rules on the Table</label>
               <label class="table-toggle"><input id="commander-shared" type="checkbox" checked> Shared Magic knowledge</label>
               <label class="table-toggle" id="commander-review-wrap"><input id="commander-review" type="checkbox" checked> Review each move</label>
+              <label class="table-toggle" id="commander-calibration-wrap" hidden><input id="commander-calibration" type="checkbox"> Calibrate retrieval (paused, memory held)</label>
             </fieldset>
             <footer class="commander-actions">
-              <span>Batch mode <strong>Benchmark</strong></span>
+              <span class="subtext">Batch uses these settings for every game.</span>
               <div>
                 <button class="btn" id="commander-deal" type="submit" disabled>Deal One</button>
                 <button class="btn primary" id="commander-batch" type="button" disabled>Run Batch</button>
@@ -529,15 +550,22 @@
             <button type="button" class="subview-btn" data-workshop-subview="memory" aria-pressed="false">🧠 Deck Memory</button>
           </nav>
           <div id="workshop-deck-subview">
+          <details class="workshop-insights workshop-card">
+            <summary><span>📊 Deck breakdown</span><span class="workshop-insights-hint">Structure · Curve · Colors · Roles</span></summary>
+            <div id="workshop-analytics"></div>
+          </details>
           <section id="workshop-deck-board" class="workshop-card workshop-deck-board" aria-labelledby="workshop-draft-title">
             <div class="workshop-line">
               <h2 id="workshop-draft-title">Decklist</h2>
-              <div class="workshop-inline">
-                <label>Sort <select id="workshop-sort"><option value="mana">Mana value</option><option value="name">Name</option></select></label>
+              <div class="workshop-inline workshop-toolbar">
+                <input id="workshop-filter" class="workshop-filter-input" type="search" placeholder="Filter cards or text…" aria-label="Filter deck cards">
+                <label>Group <select id="workshop-sort"><option value="type">Card type</option><option value="mana">Mana value</option><option value="name">Name</option></select></label>
+                <label>View <select id="workshop-view-mode"><option value="stacks">Stacks</option><option value="grid">Grid</option></select></label>
                 <button type="button" class="btn sm quiet" id="workshop-undo">Undo</button>
                 <button type="button" class="btn sm" id="workshop-save">Save version</button>
               </div>
             </div>
+            <div id="workshop-stats-bar" class="workshop-stats-bar" aria-label="Deck summary"></div>
             <div id="workshop-drop-tools" class="workshop-drop-tools">
               <span id="workshop-cut-zone" class="workshop-drop-zone">Drop here to remove</span>
               <span id="workshop-command-zone" class="workshop-drop-zone">Drop here to set commander</span>
@@ -560,10 +588,6 @@
             <p id="workshop-card-type"></p>
             <p id="workshop-card-rules"></p>
           </dialog>
-          <details class="workshop-insights workshop-card">
-            <summary>Deck breakdown</summary>
-            <div id="workshop-analytics"></div>
-          </details>
           <details class="workshop-card workshop-history">
             <summary>Play &amp; history</summary>
               <div id="workshop-playbook" class="workshop-playbook"></div>
@@ -605,27 +629,8 @@
         </header>
 
         <section id="magic-stats" class="magic-stats" aria-label="Steve's record">
+          <label class="field-label">Deck <select id="stats-deck-filter"><option value="">All decks</option></select></label>
           <div id="stats-hero" class="stats-hero"></div>
-          <section id="track-records" class="card stats-card track-records" aria-labelledby="track-records-title">
-            <header class="track-head">
-              <h2 id="track-records-title">🧠 Track records</h2>
-              <label class="track-deck">Deck <select id="track-deck" aria-label="Deck to show"></select></label>
-            </header>
-            <p class="subtext">Facts from his game records: how often recall put each memory in his prompt and how often he named it, your ratings of the moves it came from, and the score recall ranks it by. Whether a memory changed his move is for replays, not a model's guess.</p>
-            <ol id="track-games" class="track-games" aria-label="Games with this deck"></ol>
-            <div class="track-tools">
-              <div class="track-filters" role="group" aria-label="Show">
-                <button type="button" class="btn sm track-filter is-on" data-track-filter="all" aria-pressed="true">All</button>
-                <button type="button" class="btn sm track-filter" data-track-filter="crowding" aria-pressed="false">🔥 Crowding</button>
-                <button type="button" class="btn sm track-filter" data-track-filter="untested" aria-pressed="false">🌱 Untested</button>
-                <button type="button" class="btn sm track-filter" data-track-filter="tested" aria-pressed="false">✨ Tested</button>
-              </div>
-              <p id="track-status" class="subtext" role="status"></p>
-            </div>
-            <div class="track-table-wrap"><table id="track-table" class="track-table"></table></div>
-            <h3 class="field-label">📚 Principles he was shown</h3>
-            <ol id="track-principles" class="track-principles"></ol>
-          </section>
           <div class="stats-grid">
             <section class="card stats-card stats-decks" aria-labelledby="stats-decks-title">
               <h2 id="stats-decks-title">🃏 By deck</h2>
@@ -645,6 +650,19 @@
               <ol id="stats-recent" class="stats-recent-list"></ol>
             </section>
           </div>
+          <section class="card stats-card stats-diagnostics" aria-labelledby="stats-diagnostics-title">
+            <h2 id="stats-diagnostics-title">Experiments</h2>
+            <div id="stats-replay-source" class="row">
+              <label>Recorded game <select id="stats-replay-game"><option value="">Choose a game</option></select></label>
+              <label>Decision <select id="stats-replay-decision" disabled></select></label>
+              <button id="stats-replay-inspect" type="button" class="btn sm quiet" disabled>Inspect</button>
+              <button id="stats-replay-launch" type="button" class="btn sm quiet" disabled>Replay recorded prompt ×3</button>
+              <p id="stats-replay-status" class="subtext" role="status"></p>
+            </div>
+            <div id="stats-experiments"></div>
+            <details><summary>Pinned runs</summary><div id="stats-runs"></div></details>
+            <details><summary>Resources</summary><div id="stats-resources"></div></details>
+          </section>
           <p id="stats-status" class="subtext" role="status"></p>
         </section>
 

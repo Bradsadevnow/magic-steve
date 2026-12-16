@@ -17,7 +17,7 @@ On Windows, `Start Steve.bat` does the same and opens the [cockpit](http://127.0
 
 ## Play Magic
 
-The XMage server, mage-bench and launchers live in `C:\Users\bradl\dev`. Open **Table → Setup**, choose both Commander decks, and use **Deal One** for a live game or **Run Batch** for a recorded comparison. Finish the current game before restarting Steve after a server change. See [the Magic table](docs/MAGIC.md#commander-setup) and the [Commander learning roadmap](docs/COMMANDER-ROADMAP.md).
+The XMage server, mage-bench and launchers live in `C:\Users\bradl\dev`. Open **Table → Setup**, choose both Commander decks, and use **Deal One** for a live game or **Run Batch** for a series of games under one pinned setup. Finish the current game before restarting Steve after a server change. See [the Magic table](docs/MAGIC.md#commander-setup) and the [Commander learning roadmap](docs/COMMANDER-ROADMAP.md).
 
 **Build cards & rules** in Workshop prepares the local card catalog and searchable rules. The [command-line guide](docs/MAGIC.md#running-games) covers the existing launcher scripts and `node server/magic/summarize.mjs`.
 
@@ -27,7 +27,7 @@ The XMage server, mage-bench and launchers live in `C:\Users\bradl\dev`. Open **
 | --- | --- |
 | **Table** | Commander setup, live play, coaching, live Memory and Mind & Scoring. |
 | **Workshop** | Brew and edit decks, save list versions, inspect deck analytics, and train deck memory. |
-| **Steve's dock** (right side, every tab) | Chat with Steve, Table talk during a game, decision feedback, and his **Mood Prism**: a holographic triangle of posture ⚔️, momentum 🌊 and confidence ⭐. Click it for his **Game Mind** river over time. |
+| **Steve's dock** | Chat and the Mood Prism beside most views. On the Table, **Coach & Score** puts coaching and feedback in its own workspace, and **Game** gives the board the full width. |
 | **Memory** | Memory map, saved conversations and games to review, identity notes, and snapshots. |
 | **Stats** | His record by deck, rung, run and colour, first-try and recovery rates, and your scores over time; every turn's story is folded underneath. |
 | **Settings** | Model, sparkle level, and chat and memory preferences. |
@@ -39,14 +39,14 @@ Magic Steve stands on other people's work. Thank you to all of them.
 | Project | What Steve uses it for |
 | --- | --- |
 | [XMage](https://github.com/magefree/mage) ([fork](https://github.com/Bradsadevnow/mage)) | The rules engine Steve plays in, and the AI he plays against. MIT. |
-| [mage-bench](https://github.com/GregorStocks/mage-bench) by Gregor Stocks ([fork](https://github.com/Bradsadevnow/mage-bench)) | The bridge that lets a language model sit at an XMage table. Steve runs on the fork's [`headless-cpu-match`](https://github.com/Bradsadevnow/mage-bench/tree/headless-cpu-match) branch, which lets the bridge deal its own match against the CPU. MIT. Linked here as the submodule `vendor/mage-bench`, pinned to the commit Steve plays on. |
+| [mage-bench](https://github.com/GregorStocks/mage-bench) by Gregor Stocks ([fork](https://github.com/Bradsadevnow/mage-bench)) | The bridge that lets a language model sit at an XMage table. Steve runs on the fork's [`headless-cpu-match`](https://github.com/Bradsadevnow/mage-bench/tree/headless-cpu-match) branch, which lets the bridge deal its own match against the CPU. MIT. Linked here as the submodule `vendor/mage-bench`, pinned to the headless CPU match base. |
 | [Scryfall](https://scryfall.com) | Card data, art and community function tags for the card catalog (`scripts/build-catalog.mjs`). |
 | [The Comprehensive Rules](https://magic.wizards.com/en/rules) by Wizards of the Coast | The rules Steve looks up and reads at the table (`scripts/build-rules.mjs`). |
 | [Karn](https://github.com/karn-mtg/karn) ([fork](https://github.com/Bradsadevnow/karn)) | Inspiration for the rules-as-JSON and card intelligence ideas. No code is used. |
 
 Magic: The Gathering is a trademark of Wizards of the Coast. Magic Steve is an unofficial fan project, not affiliated with or endorsed by Wizards of the Coast.
 
-The submodule is only a pointer: `npm ci` and the app never download it. To fetch the bridge's source, run `git submodule update --init vendor/mage-bench` (it is the whole XMage tree, several gigabytes).
+The [bridge build notes](docs/MAGIC.md#bridge-build) identify the patch for the newer seat telemetry. The submodule is only a pointer: `npm ci` and the app never download it. To fetch the bridge's source, run `git submodule update --init vendor/mage-bench` (it is the whole XMage tree, several gigabytes).
 
 ## Project details
 

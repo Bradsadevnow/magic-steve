@@ -154,7 +154,6 @@ export class MagicTable {
       },
       save: (payload, button) => this.saveScore(payload, button),
       onOpen: () => onFeedback?.(),
-      chatNote: () => (this.table?.chat || []).findLast(c => c.who === 'brad')?.text || '',
     }) : null;
     this.decisionBody = get('table-decision-body');
     this.proposal = get('table-proposal');
@@ -166,7 +165,7 @@ export class MagicTable {
     this.ledger = get('table-ledger');
     this.ledgerBody = get('table-ledger-body');
     const mindRoot = get('mind-pipeline');
-    this.mind = mindRoot ? new MindView(document, { root: mindRoot }, async url => {
+    this.mind = mindRoot ? new MindView(document, { root: mindRoot, liveGrid: get('table-mind-grid') }, async url => {
       const data = await this.api(url);
       if (!data?.ok) throw new Error(data?.error || 'The server did not answer.');
       return data;
@@ -476,7 +475,9 @@ export class MagicTable {
       void this.loadScores(g.id);
     }
     this.drawHistory(table.decisions || []);
-    this.mind?.update(g?.id ?? null, table.decisions || []);
+    this.mind?.update(g.id, table.decisions || [], table.calibration_review ? {
+      decision: table.calibration_review, recalls: table.recalls || [], plans: table.plans || [],
+    } : null);
     this.drawChat(table.chat || []);
   }
 
@@ -485,7 +486,7 @@ export class MagicTable {
     if (!g) return 'No game yet. Deal one in Setup.';
     const ctx = readContext(table.pending?.context);
     const where = ctx.turn ? `Turn ${ctx.turn} · ${ctx.phase}${ctx.player ? ` (${ctx.player})` : ''}` : '';
-    const how = `${g.mode} · ${g.run_mode}`;
+    const how = g.calibration ? 'Calibration · memory and knowledge held' : `${g.mode} · ${g.run_mode}`;
     if (g.status === 'starting') return `Opening the table… ${g.starting || ''}`;
     if (g.status === 'failed') return `The game failed: ${g.error}`;
     if (g.status === 'finished') {

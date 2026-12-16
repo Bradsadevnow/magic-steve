@@ -5,9 +5,14 @@
 // Steve exercises judgment." In shadow mode the result is recorded on the decision row and shown in Mind & Scoring;
 // nothing reaches his prompt. Readiness comes from XMage's own legal list, so it can't call legal a move XMage refused.
 
-import { isLandCard } from './decide.mjs';
+import { isLandCard, matchBasicLandPayment } from './decide.mjs';
+import { castChoice, hasPayment, paymentError } from './mana-payment.mjs';
+import { evaluateMechanicalConstraint } from './plans.mjs';
 
 export const SCHEDULER_MODES = ['off', 'shadow'];
+export const POLICY_MODES = ['shadow', 'filtered']; // 'enforced' reserved for Warden integration
+export const KNOWLEDGE_ROUTING_MODES = ['both', 'planner_only'];
+export const WIRESTEVE_VERSION = 'wiresteve-v1';
 
 const norm = s => String(s ?? '').trim().toLowerCase();
 
@@ -108,4 +113,663 @@ export function scheduleOutcome(schedule, move, serves = null) {
   if (!ready.length) return { kind: 'none_ready', task: null, deferred: [] };
   return { kind: choice ? 'other_move' : 'passed', task: null, deferred: ready.map(t => t.id),
     ...(serves && { serves }) };
+}
+
+// ---- WireSteve: tri-state policy resolution & independent exception verification ----
+
+const numOrNull = v => {
+  if (v == null || v === '') return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+};
+
+/**
+ * Authoritatively infer decision type(s) from XMage's decision payload.
+ * Returns null (UNKNOWN) if the payload lacks action_type, response_type, choices, and message.
+ */
+export function observeDecisionTypes(p) {
+  if (!p || typeof p !== 'object') return null;
+  const at = norm(p.action_type);
+  const rt = norm(p.response_type);
+  const msg = norm(p.message);
+  const choices = Array.isArray(p.choices) ? p.choices : null;
+  if (!at && !rt && !msg && (!choices || !choices.length)) return null;
+
+  const matched = new Set();
+  if (at === 'game_mulligan' || msg.includes('mulligan')) matched.add('mulligan');
+  if (at === 'game_declare_attackers' || msg.includes('select attackers') || choices?.some(c => c?.choice_type === 'attacker')) {
+    matched.add('declare_attackers');
+    matched.add('combat');
+  }
+  if (at === 'game_declare_blockers' || msg.includes('select blockers') || choices?.some(c => c?.choice_type === 'blocker')) {
+    matched.add('declare_blockers');
+    matched.add('combat');
+  }
+  if (at.includes('combat')) matched.add('combat');
+  const isDiscard = msg.includes('select a card to discard') || msg.includes('choose a card to discard') || msg.includes('discard down to');
+  const isStartingPlayer = msg.includes('select a starting player');
+  if (isDiscard) {
+    matched.add('discard');
+    matched.add('choice');
+  } else if (isStartingPlayer) {
+    matched.add('choice');
+  } else if (at === 'game_target' || at === 'game_choose_target' || msg.includes('target')) {
+    matched.add('target');
+    matched.add('choice');
+  }
+  if (at.includes('mana') || msg.includes('pay mana') || msg.includes('choose mana') || msg.includes('add mana')) {
+    matched.add('mana');
+  }
+  if (rt === 'boolean' || at === 'game_ask') {
+    matched.add('boolean');
+    matched.add('choice');
+  }
+  if (rt === 'multi_amount' || at.includes('amount') || at.includes('x_value')) {
+    matched.add('multi_amount');
+    matched.add('choice');
+  }
+  if (at === 'game_choose_choice' || rt === 'choice') matched.add('choice');
+  if (!matched.size) {
+    if (at === 'game_select' || rt === 'select' || msg.includes('play spells') || choices?.some(c => ['cast', 'land', 'activate'].includes(c?.action))) {
+      matched.add('priority');
+    } else if (at || rt || msg) {
+      matched.add('choice');
+    } else {
+      return null;
+    }
+  }
+  return [...matched];
+}
+
+/**
+ * Authoritatively infer phase/step tokens from snapshot/decision fields.
+ * Returns null (UNKNOWN) when neither phase, step, nor context carries phase information.
+ */
+export function observePhases(p, situationCurrent = null) {
+  const rawParts = [
+    p?.phase, p?.step, situationCurrent?.phase, situationCurrent?.step,
+  ].filter(v => typeof v === 'string' && v.trim());
+  const ctx = typeof p?.context === 'string' ? p.context : '';
+  const ctxMatch = /^T\d+\s+([^()]+?)(?:\s*\(|$)/u.exec(ctx.trim());
+  if (ctxMatch?.[1]?.trim()) rawParts.push(ctxMatch[1].trim());
+  if (!rawParts.length) return null;
+
+  const joined = rawParts.join(' / ').toLowerCase();
+  const tokens = new Set();
+  if (joined.includes('upkeep')) { tokens.add('upkeep'); tokens.add('beginning'); }
+  if (joined.includes('draw')) { tokens.add('draw'); tokens.add('beginning'); }
+  if (joined.includes('beginning')) tokens.add('beginning');
+  if (joined.includes('precombat') && joined.includes('main')) tokens.add('precombat_main');
+  if (joined.includes('postcombat') && joined.includes('main')) tokens.add('postcombat_main');
+  if (joined.includes('declare attackers') || joined.includes('declare_attackers')) { tokens.add('declare_attackers'); tokens.add('combat'); }
+  if (joined.includes('declare blockers') || joined.includes('declare_blockers')) { tokens.add('declare_blockers'); tokens.add('combat'); }
+  if (joined.includes('combat damage') || joined.includes('combat_damage') || joined.includes('first strike')) { tokens.add('combat_damage'); tokens.add('combat'); }
+  if (joined.includes('combat') && !joined.includes('precombat') && !joined.includes('postcombat')) tokens.add('combat');
+  if (joined.includes('end') || joined.includes('cleanup')) tokens.add('end');
+  return tokens.size ? [...tokens] : null;
+}
+
+function observeTurn(p, situationCurrent = null) {
+  if (Number.isInteger(p?.turn)) return p.turn;
+  if (Number.isInteger(situationCurrent?.turn)) return situationCurrent.turn;
+  const m = /^T(\d+)/u.exec(String(p?.context ?? '').trim());
+  return m ? Number(m[1]) : null;
+}
+
+/**
+ * Tri-state evaluation ('true' | 'false' | 'unknown') of a single situationTag from authoritative visible state.
+ * Unknown is NEVER collapsed to false.
+ */
+export function evaluateConditionTag(tag, p, situationCurrent = null) {
+  const board = Array.isArray(p?.board) ? p.board : (Array.isArray(situationCurrent?.board) ? situationCurrent.board : null);
+  const me = board?.find(s => s?.is_you) ?? null;
+  const them = board ? board.filter(s => s && !s.is_you) : null;
+  const turn = observeTurn(p, situationCurrent);
+
+  if (tag === 'early_game') return turn == null ? 'unknown' : (turn <= 3 ? 'true' : 'false');
+  if (tag === 'mid_game') return turn == null ? 'unknown' : (turn > 3 && turn < 8 ? 'true' : 'false');
+  if (tag === 'late_game') return turn == null ? 'unknown' : (turn >= 8 ? 'true' : 'false');
+
+  if (tag === 'low_life') {
+    const life = numOrNull(me?.life);
+    return life == null ? 'unknown' : (life <= 12 ? 'true' : 'false');
+  }
+  if (tag === 'opponent_low_life') {
+    if (!them?.length) return 'unknown';
+    const lives = them.map(s => numOrNull(s.life));
+    if (lives.some(l => l == null)) return lives.some(l => l != null && l <= 12) ? 'true' : 'unknown';
+    return Math.min(...lives) <= 12 ? 'true' : 'false';
+  }
+  if (tag === 'empty_hand' || tag === 'full_hand') {
+    const handCount = Array.isArray(me?.hand) ? me.hand.length : numOrNull(me?.hand_size);
+    if (handCount == null) return 'unknown';
+    return (tag === 'empty_hand' ? handCount <= 1 : handCount >= 6) ? 'true' : 'false';
+  }
+
+  const myBf = Array.isArray(me?.battlefield) ? me.battlefield : null;
+  const oppBfKnown = Boolean(them?.length && them.every(s => Array.isArray(s.battlefield)));
+  const myCreatures = myBf ? myBf.filter(c => c && !isLandCard(c) && c.power != null && c.power !== '') : null;
+  const oppCreatures = oppBfKnown ? them.flatMap(s => s.battlefield.filter(c => c && !isLandCard(c) && c.power != null && c.power !== '')) : null;
+
+  if (tag === 'wide_board') return !myCreatures ? 'unknown' : (myCreatures.length >= 5 ? 'true' : 'false');
+  if (tag === 'opponent_wide') return !oppCreatures ? 'unknown' : (oppCreatures.length >= 5 ? 'true' : 'false');
+  if (tag === 'opponent_open') return !oppCreatures ? 'unknown' : (oppCreatures.length === 0 ? 'true' : 'false');
+  if (tag === 'opponent_raw_lethal_pressure') {
+    const myLife = numOrNull(me?.life);
+    if (myLife == null || !oppCreatures) return 'unknown';
+    const oppPower = oppCreatures.reduce((s, c) => s + (numOrNull(c.power) ?? 0), 0);
+    return (myLife > 0 && oppPower >= myLife) ? 'true' : 'false';
+  }
+  if (tag === 'ahead_on_board' || tag === 'behind_on_board') {
+    if (!myCreatures || !oppCreatures) return 'unknown';
+    const myPower = myCreatures.reduce((s, c) => s + (numOrNull(c.power) ?? 0), 0);
+    const oppPower = oppCreatures.reduce((s, c) => s + (numOrNull(c.power) ?? 0), 0);
+    const powerGap = myPower - oppPower;
+    const bodyGap = myCreatures.length - oppCreatures.length;
+    if (tag === 'ahead_on_board') return (powerGap >= 4 || bodyGap >= 3) ? 'true' : 'false';
+    return (powerGap <= -4 || bodyGap <= -3) ? 'true' : 'false';
+  }
+  if (tag === 'mana_rich') {
+    if (!myBf) return 'unknown';
+    const lands = myBf.filter(isLandCard).length;
+    return lands >= 7 ? 'true' : 'false';
+  }
+  if (tag === 'mana_short') {
+    if (turn == null || !myBf) return 'unknown';
+    if (turn < 3) return 'false';
+    const lands = myBf.filter(isLandCard).length;
+    return lands < Math.min(turn, 6) - 1 ? 'true' : 'false';
+  }
+  if (tag === 'facing_attack') {
+    if (Array.isArray(p?.incoming_attackers)) return p.incoming_attackers.length > 0 ? 'true' : 'false';
+    const dTypes = observeDecisionTypes(p);
+    if (dTypes?.includes('declare_blockers')) return 'true';
+    const combat = Array.isArray(p?.combat) ? p.combat : (Array.isArray(situationCurrent?.combat) ? situationCurrent.combat : null);
+    if (combat) {
+      if (!combat.length) return 'false';
+      if (!me?.name) return 'unknown';
+      return combat.some(g => !g?.defender || norm(g.defender) === norm(me.name)) ? 'true' : 'false';
+    }
+    const phases = observePhases(p, situationCurrent);
+    if (!phases) return 'unknown';
+    return phases.includes('combat') ? 'unknown' : 'false';
+  }
+  if (tag === 'stack_active') {
+    const stack = Array.isArray(p?.stack) ? p.stack : (Array.isArray(situationCurrent?.stack) ? situationCurrent.stack : null);
+    if (!stack) return 'unknown';
+    return stack.length > 0 ? 'true' : 'false';
+  }
+  return 'unknown';
+}
+
+function checkPlayerScope(players, p, situationCurrent = null) {
+  if (!players?.length) return null;
+  const board = Array.isArray(p?.board) ? p.board : (Array.isArray(situationCurrent?.board) ? situationCurrent.board : null);
+  if (!board?.length) return { dimension: 'players', outcome: 'UNKNOWN', reason: 'board seats unavailable' };
+  const wanted = new Set(players.map(norm));
+  const opponents = board.filter(s => s && !s.is_you && (numOrNull(s.life) == null || numOrNull(s.life) > 0));
+  const present = opponents.filter(s => wanted.has(norm(s.name)));
+  if (!present.length) return { dimension: 'players', outcome: 'SKIP', reason: `player [${players.join(', ')}] not among active opponents` };
+  if (opponents.length === 1) {
+    return { dimension: 'players', outcome: 'MATCH', reason: `sole opponent ${present[0].name} matched` };
+  }
+  // Multiplayer: inspect active player, stack controllers, combat attackers/defenders, or targeted permanents.
+  const activePlayer = p?.active_player ?? situationCurrent?.active_player ?? board.find(s => s?.is_active)?.name ?? null;
+  const stack = Array.isArray(p?.stack) ? p.stack : (situationCurrent?.stack ?? []);
+  const stackOwners = stack.map(item => item?.controller || item?.owner).filter(Boolean);
+  const choiceIds = new Set((p?.choices ?? []).map(c => String(c?.id ?? '')).filter(Boolean));
+  const targetedOpponents = opponents.filter(opp => (opp.battlefield ?? []).some(c => choiceIds.has(String(c?.id ?? ''))));
+  const focusNames = [...new Set([
+    ...(activePlayer && !board.find(s => s?.is_you && norm(s.name) === norm(activePlayer)) ? [activePlayer] : []),
+    ...stackOwners,
+    ...targetedOpponents.map(o => o.name),
+  ])].filter(n => opponents.some(o => norm(o.name) === norm(n)));
+
+  if (!focusNames.length) {
+    return { dimension: 'players', outcome: 'UNKNOWN', reason: `multiplayer focus not bound to a specific opponent yet` };
+  }
+  if (focusNames.some(n => wanted.has(norm(n)))) {
+    return { dimension: 'players', outcome: 'MATCH', reason: `opponent focus [${focusNames.join(', ')}] matched` };
+  }
+  return { dimension: 'players', outcome: 'SKIP', reason: `opponent focus [${focusNames.join(', ')}] outside [${players.join(', ')}]` };
+}
+
+function checkCardScope(scopeCards, p, situationCurrent = null) {
+  if (!scopeCards?.length) return null;
+  const board = Array.isArray(p?.board) ? p.board : (Array.isArray(situationCurrent?.board) ? situationCurrent.board : null);
+  if (!board?.length) return { dimension: 'cards', outcome: 'UNKNOWN', reason: 'board unavailable to verify card scope' };
+  const me = board.find(s => s?.is_you) ?? null;
+  const handKnown = Array.isArray(me?.hand);
+  const bfKnown = Array.isArray(me?.battlefield);
+  const visibleMap = new Map();
+  const deadMap = new Map();
+  for (const seat of board) {
+    for (const zone of ['battlefield', 'hand', 'command_zone']) {
+      for (const c of Array.isArray(seat?.[zone]) ? seat[zone] : []) {
+        if (c?.id) visibleMap.set(norm(c.id), `${c.id} ${c.name ?? ''} (${seat.name} ${zone})`.trim());
+        if (c?.name) visibleMap.set(norm(c.name), `${c.name} (${seat.name} ${zone})`);
+      }
+    }
+    for (const zone of ['graveyard', 'exile']) {
+      for (const c of Array.isArray(seat?.[zone]) ? seat[zone] : []) {
+        if (c?.id) deadMap.set(norm(c.id), `${c.id} ${c.name ?? ''} (${zone})`.trim());
+        if (c?.name) deadMap.set(norm(c.name), `${c.name} (${zone})`);
+      }
+    }
+  }
+  for (const c of Array.isArray(p?.choices) ? p.choices : []) {
+    if (c?.id) visibleMap.set(norm(c.id), `${c.id} ${c.name ?? ''} (choice)`.trim());
+    if (c?.name) visibleMap.set(norm(c.name), `${c.name} (choice)`);
+  }
+  const hits = scopeCards.filter(ref => visibleMap.has(norm(ref)));
+  if (hits.length) {
+    return { dimension: 'cards', outcome: 'MATCH', reason: `card scope visible: ${hits.map(r => visibleMap.get(norm(r))).join(', ')}` };
+  }
+  if (!handKnown || !bfKnown) {
+    return { dimension: 'cards', outcome: 'UNKNOWN', reason: `card [${scopeCards.join(', ')}] not visible and own zones incomplete` };
+  }
+  const allIdRefs = scopeCards.every(ref => /^p\d+$/iu.test(ref) || deadMap.has(norm(ref)));
+  if (allIdRefs) {
+    return { dimension: 'cards', outcome: 'SKIP', reason: `card [${scopeCards.join(', ')}] not in hand, battlefield, or legal choices` };
+  }
+  return { dimension: 'cards', outcome: 'UNKNOWN', reason: `named card [${scopeCards.join(', ')}] may reside in hidden zone` };
+}
+
+/**
+ * WireSteve policy resolver: evaluates every active policy in the Commander ledger against the current
+ * decision and visible state, returning MATCH, SKIP, or UNKNOWN with per-dimension explanations and pinned versions.
+ */
+export function resolvePolicies(ledger, p, {
+  situationCurrent = null,
+  stateRevision = null,
+  observation = null,
+  snapshotId = null,
+  gameSeq = null,
+  policyMode = 'shadow',
+  knowledgeRouting = 'both',
+  deckMemoryRevision = null,
+  knowledgeRevisions = null,
+} = {}) {
+  if (!ledger?.commander) return null;
+  const policies = ledger.entries.filter(e => e.type === 'policy' && e.status === 'active');
+  const dTypes = observeDecisionTypes(p);
+  const phases = observePhases(p, situationCurrent);
+
+  const entries = policies.map(pol => {
+    const v = pol.versions.at(-1);
+    const scope = v.scope ?? { decisions: [], phases: [], players: [], cards: (v.cards ?? []).map(c => c.id) };
+    const when = v.condition?.when ?? [];
+    const checks = [];
+
+    if (scope.decisions?.length) {
+      if (!dTypes) {
+        checks.push({ dimension: 'decisions', outcome: 'UNKNOWN', reason: `decision type could not be established for [${scope.decisions.join(', ')}]` });
+      } else if (scope.decisions.some(d => dTypes.includes(d))) {
+        checks.push({ dimension: 'decisions', outcome: 'MATCH', reason: `decision [${dTypes.join('/')}] matched [${scope.decisions.join(', ')}]` });
+      } else {
+        checks.push({ dimension: 'decisions', outcome: 'SKIP', reason: `decision [${dTypes.join('/')}] outside [${scope.decisions.join(', ')}]` });
+      }
+    }
+
+    if (scope.phases?.length) {
+      if (!phases) {
+        checks.push({ dimension: 'phases', outcome: 'UNKNOWN', reason: `phase not reported for [${scope.phases.join(', ')}]` });
+      } else if (scope.phases.some(ph => phases.includes(ph))) {
+        checks.push({ dimension: 'phases', outcome: 'MATCH', reason: `phase [${phases.join('/')}] matched [${scope.phases.join(', ')}]` });
+      } else {
+        checks.push({ dimension: 'phases', outcome: 'SKIP', reason: `phase [${phases.join('/')}] outside [${scope.phases.join(', ')}]` });
+      }
+    }
+
+    const playerCheck = checkPlayerScope(scope.players, p, situationCurrent);
+    if (playerCheck) checks.push(playerCheck);
+
+    const cardCheck = checkCardScope(scope.cards, p, situationCurrent);
+    if (cardCheck) checks.push(cardCheck);
+
+    for (const tag of when) {
+      const state = evaluateConditionTag(tag, p, situationCurrent);
+      if (state === 'true') checks.push({ dimension: `condition:${tag}`, outcome: 'MATCH', reason: `condition "${tag}" holds` });
+      else if (state === 'false') checks.push({ dimension: `condition:${tag}`, outcome: 'SKIP', reason: `condition "${tag}" false` });
+      else checks.push({ dimension: `condition:${tag}`, outcome: 'UNKNOWN', reason: `condition "${tag}" unverified (missing state)` });
+    }
+
+    let outcome = 'MATCH';
+    if (checks.some(c => c.outcome === 'SKIP')) outcome = 'SKIP';
+    else if (checks.some(c => c.outcome === 'UNKNOWN')) outcome = 'UNKNOWN';
+    if (!checks.length) checks.push({ dimension: 'global', outcome: 'MATCH', reason: 'unscoped game policy' });
+
+    const authority = pol.authority ?? v.authority ?? ((v.strength ?? 'prefer') === 'prefer' ? 'preference' : 'planner');
+    const authority_tier = pol.authority_tier ?? v.authority_tier ?? (authority === 'operator' ? 1 : authority === 'planner' ? 2 : 3);
+    const priority = v.priority ?? 3;
+    const strength = v.constraint?.strength ?? v.strength ?? 'prefer';
+    const kind = v.constraint?.kind ?? v.kind ?? 'open';
+    const overridable = v.exception?.overridable ?? (authority !== 'operator');
+
+    return {
+      id: pol.id,
+      policy_version: v.v,
+      ref: `${pol.id}@v${v.v}`,
+      text: v.text,
+      authority,
+      authority_tier,
+      priority,
+      strength,
+      kind,
+      cards: v.constraint?.cards ?? v.cards ?? [],
+      overridable,
+      unless_tags: v.exception?.unless_tags ?? [],
+      unless_text: v.exception?.unless_text ?? null,
+      bind: v.lifetime?.bind ?? 'game',
+      sources: v.provenance?.sources ?? [],
+      outcome,
+      checks,
+      summary: checks.find(c => c.outcome === outcome)?.reason ?? checks[0]?.reason ?? outcome,
+    };
+  }).sort((a, b) => (a.authority_tier - b.authority_tier) || (a.priority - b.priority) || a.id.localeCompare(b.id));
+
+  const count = s => entries.filter(e => e.outcome === s).length;
+  return {
+    resolver_version: WIRESTEVE_VERSION,
+    policy_mode: policyMode,
+    knowledge_routing: knowledgeRouting,
+    versions: {
+      state_revision: stateRevision ?? situationCurrent?.revision ?? null,
+      observation: observation ?? situationCurrent?.observation ?? null,
+      snapshot_id: snapshotId ?? situationCurrent?.snapshot_id ?? null,
+      game_seq: gameSeq ?? situationCurrent?.game_seq ?? null,
+      ledger_revision: ledger.revision ?? 1,
+      deck_memory_revision: deckMemoryRevision,
+      knowledge_revisions: knowledgeRevisions,
+    },
+    observed: {
+      decision_types: dTypes,
+      phases,
+      turn: observeTurn(p, situationCurrent),
+    },
+    counts: {
+      match: count('MATCH'),
+      skip: count('SKIP'),
+      unknown: count('UNKNOWN'),
+      total: entries.length,
+    },
+    entries,
+    exception_audit: null,
+    compliance: null,
+  };
+}
+
+const BASIC_COLOR = {
+  Plains: 'W', Island: 'U', Swamp: 'B', Mountain: 'R', Forest: 'G', Wastes: 'C',
+  'Snow-Covered Plains': 'W', 'Snow-Covered Island': 'U', 'Snow-Covered Swamp': 'B',
+  'Snow-Covered Mountain': 'R', 'Snow-Covered Forest': 'G',
+};
+
+function hasManaAbility(card) {
+  return !isLandCard(card) && Array.isArray(card?.rules) && card.rules.some(r => /\bAdd\b|\bmana\b/iu.test(String(r)));
+}
+
+/**
+ * Pre-execution compliance audit separating policy applicability from policy enforceability.
+ * Evaluates a proposed move + payment against MATCHed (and mandatory UNKNOWN) policies and records
+ * whether an enforcement gate would ALLOW, HOLD, or treat as ADVISORY — without silently promoting
+ * preferences into hard blocks or enforcing when policy_mode is shadow/filtered.
+ */
+export function auditPolicyCompliance({ ledger, policyTrace, p, reply = {}, move = null, exceptionAudit = null } = {}) {
+  if (!ledger?.commander || !policyTrace?.entries) return null;
+  const board = Array.isArray(p?.board) ? p.board : [];
+  const you = board.find(s => s?.is_you) ?? null;
+  const bf = Array.isArray(you?.battlefield) ? you.battlefield : [];
+  const untappedBasics = bf
+    .filter(c => isLandCard(c) && c?.tapped === false && Object.hasOwn(BASIC_COLOR, c.name) && !c.card_types?.includes('Creature') && c.id)
+    .map(c => ({ id: c.id, name: c.name, color: BASIC_COLOR[c.name] }));
+  const manaPoolNonEmpty = Object.values(you?.mana_pool ?? {}).some(v => Number(v) > 0);
+  const cast = reply?.choice != null ? castChoice(p, reply.choice) : null;
+
+  const candidateEntries = policyTrace.entries.filter(e =>
+    e.outcome === 'MATCH' || (e.outcome === 'UNKNOWN' && (e.authority_tier ?? 2) <= 2));
+
+  const audits = [];
+  for (const tr of candidateEntries) {
+    const ledgerEntry = ledger.entries.find(e => e.id === tr.id && e.status === 'active');
+    if (!ledgerEntry) continue;
+    const v = ledgerEntry.versions.at(-1);
+    const mandatory = (tr.authority_tier ?? 2) <= 2 && (tr.strength === 'forbid' || tr.strength === 'require');
+    const verifiedExc = exceptionAudit?.target_policy === tr.id && exceptionAudit.status === 'verified';
+
+    // 1. Cast-payment preservation check for protected untapped mana permanents.
+    if (tr.kind === 'protect' && cast) {
+      const protectedMana = (tr.cards || [])
+        .map(ref => bf.find(c => c.id === ref.id))
+        .filter(c => c && c.tapped !== true && hasManaAbility(c));
+      if (protectedMana.length) {
+        const names = protectedMana.map(c => `${c.id} ${c.name}`).join(', ');
+        const explicitValid = hasPayment(reply) && !paymentError(reply, p);
+        if (explicitValid) {
+          audits.push({
+            policy: tr.id, ref: tr.ref, category: 'cast_payment_preservation', mandatory,
+            applicability: tr.outcome, status: 'compliant', disposition: 'ALLOW',
+            protected_cards: protectedMana.map(c => c.id),
+            reason: `Explicit basic-land mana_plan (${reply.mana_plan}) excludes protected mana permanent ${names}.`,
+          });
+          continue;
+        }
+        if (verifiedExc) {
+          audits.push({
+            policy: tr.id, ref: tr.ref, category: 'cast_payment_preservation', mandatory,
+            applicability: tr.outcome, status: 'compliant_via_exception', disposition: 'ALLOW',
+            protected_cards: protectedMana.map(c => c.id),
+            reason: `Verified exception (${exceptionAudit.citing_policy || 'unless'}) authorizes overriding ${tr.id}.`,
+          });
+          continue;
+        }
+        const basicCover = !manaPoolNonEmpty ? matchBasicLandPayment(cast.mana_cost, untappedBasics) : null;
+        if (basicCover) {
+          audits.push({
+            policy: tr.id, ref: tr.ref, category: 'cast_payment_preservation', mandatory,
+            applicability: tr.outcome, status: 'noncompliant',
+            disposition: mandatory ? 'HOLD' : 'ADVISORY',
+            protected_cards: protectedMana.map(c => c.id),
+            preservable_mana_plan: basicCover.join(','),
+            reason: `Auto-tap payment threatens protected mana permanent ${names} while untapped basic lands (${basicCover.join(',')}) cover ${cast.name} ${cast.mana_cost}.`,
+          });
+        } else {
+          audits.push({
+            policy: tr.id, ref: tr.ref, category: 'cast_payment_preservation', mandatory,
+            applicability: tr.outcome, status: 'unknown',
+            disposition: mandatory ? 'HOLD' : 'ADVISORY',
+            protected_cards: protectedMana.map(c => c.id),
+            reason: `Auto-tap payment impact on protected mana permanent ${names} cannot be ruled out from basic lands alone.`,
+          });
+        }
+        continue;
+      }
+    }
+
+    // 2. Direct mechanical constraint check (hold, use, combat protect).
+    const mech = move ? evaluateMechanicalConstraint(v, p, move) : { verdict: 'unrelated', cards: [] };
+    if (mech.verdict === 'consistent') {
+      audits.push({
+        policy: tr.id, ref: tr.ref, category: 'mechanical_constraint', mandatory,
+        applicability: tr.outcome, status: 'compliant', disposition: 'ALLOW',
+        cards: mech.cards, reason: `Move satisfies ${tr.kind} constraint on ${tr.id}.`,
+      });
+    } else if (mech.verdict === 'contradicts') {
+      if (verifiedExc) {
+        audits.push({
+          policy: tr.id, ref: tr.ref, category: 'mechanical_constraint', mandatory,
+          applicability: tr.outcome, status: 'compliant_via_exception', disposition: 'ALLOW',
+          cards: mech.cards, reason: `Verified exception authorizes deviation from ${tr.id}.`,
+        });
+      } else if (tr.outcome === 'UNKNOWN') {
+        audits.push({
+          policy: tr.id, ref: tr.ref, category: 'mechanical_constraint', mandatory,
+          applicability: 'UNKNOWN', status: 'unknown',
+          disposition: mandatory ? 'HOLD' : 'ADVISORY',
+          cards: mech.cards, reason: `Move conflicts with ${tr.id} whose applicability is UNKNOWN.`,
+        });
+      } else {
+        audits.push({
+          policy: tr.id, ref: tr.ref, category: 'mechanical_constraint', mandatory,
+          applicability: 'MATCH', status: 'noncompliant',
+          disposition: mandatory ? 'HOLD' : 'ADVISORY',
+          cards: mech.cards, reason: `Move violates ${tr.kind} constraint on ${tr.id}.`,
+        });
+      }
+    }
+  }
+
+  let overall = 'ALLOW';
+  if (audits.some(a => a.disposition === 'HOLD')) overall = 'HOLD';
+  else if (audits.some(a => a.disposition === 'ADVISORY')) overall = 'ADVISORY';
+
+  return {
+    policy_mode: policyTrace.policy_mode || 'shadow',
+    enforced: false,
+    overall_disposition: overall,
+    entries: audits,
+  };
+}
+
+/**
+ * Independently verify an executor exception_request against the resolved WireSteve trace, authority tiers,
+ * priority precedence, observable exception conditions, and action satisfaction.
+ * An exception request is NEVER self-authorizing.
+ */
+export function verifyExceptionRequest(rawRequest, { ledger, policyTrace, p, move, situationCurrent = null } = {}) {
+  if (!rawRequest || typeof rawRequest !== 'object') return null;
+  const targetId = String(rawRequest.policy ?? '').trim();
+  const citingId = rawRequest.by != null ? String(rawRequest.by).trim() : null;
+  const why = String(rawRequest.why ?? '').trim();
+  if (!targetId) return null;
+
+  const checks = [];
+  const entries = policyTrace?.entries ?? [];
+  const targetTrace = entries.find(e => e.id === targetId) ?? null;
+  const targetEntry = ledger?.entries?.find(e => e.id === targetId && e.status === 'active') ?? null;
+
+  if (!targetTrace || !targetEntry) {
+    checks.push({ check: 'target_exists', ok: false, detail: `${targetId} is not an active policy` });
+    return { target_policy: targetId, citing_policy: citingId, why, status: 'denied', checks, reason: `${targetId} is not an active policy.` };
+  }
+  checks.push({ check: 'target_exists', ok: true, detail: `${targetTrace.ref} active (${targetTrace.outcome})` });
+
+  if (targetTrace.outcome === 'SKIP') {
+    checks.push({ check: 'target_applicable', ok: false, detail: `${targetId} was SKIPped (${targetTrace.summary})` });
+    return { target_policy: targetId, citing_policy: citingId, why, status: 'unnecessary', checks, reason: `${targetId} did not apply to this decision.` };
+  }
+  checks.push({ check: 'target_applicable', ok: true, detail: `${targetId} outcome is ${targetTrace.outcome}` });
+
+  if (!targetTrace.overridable || targetTrace.authority_tier === 0) {
+    checks.push({ check: 'target_overridable', ok: false, detail: `${targetId} (${targetTrace.authority}) is non-overridable` });
+    return { target_policy: targetId, citing_policy: citingId, why, status: 'denied', checks, reason: `${targetId} (${targetTrace.authority}) does not permit exceptions.` };
+  }
+  checks.push({ check: 'target_overridable', ok: true, detail: `${targetId} permits verified exceptions` });
+
+  // Path A: Citing a higher-precedence policy.
+  if (citingId && citingId.toLowerCase() !== 'unless' && citingId.toLowerCase() !== 'none') {
+    const citingTrace = entries.find(e => e.id === citingId) ?? null;
+    const citingEntry = ledger?.entries?.find(e => e.id === citingId && e.status === 'active') ?? null;
+    if (!citingTrace || !citingEntry) {
+      checks.push({ check: 'citing_exists', ok: false, detail: `${citingId} is not an active policy` });
+      return { target_policy: targetId, citing_policy: citingId, why, status: 'denied', checks, reason: `Citing policy ${citingId} is not active.` };
+    }
+    if (citingTrace.outcome !== 'MATCH') {
+      checks.push({ check: 'citing_applicable', ok: false, detail: `${citingId} outcome is ${citingTrace.outcome}, must be MATCH` });
+      return { target_policy: targetId, citing_policy: citingId, why, status: 'denied', checks, reason: `Citing policy ${citingId} is ${citingTrace.outcome} (must be MATCH to authorize an exception).` };
+    }
+    checks.push({ check: 'citing_applicable', ok: true, detail: `${citingTrace.ref} MATCH` });
+
+    const outranks = (citingTrace.authority_tier < targetTrace.authority_tier) ||
+      (citingTrace.authority_tier === targetTrace.authority_tier && citingTrace.priority < targetTrace.priority);
+    if (!outranks) {
+      checks.push({
+        check: 'precedence', ok: false,
+        detail: `${citingId} (T${citingTrace.authority_tier} P${citingTrace.priority}) does not outrank ${targetId} (T${targetTrace.authority_tier} P${targetTrace.priority})`,
+      });
+      return {
+        target_policy: targetId, citing_policy: citingId, why, status: 'denied', checks,
+        reason: `${citingId} (T${citingTrace.authority_tier} P${citingTrace.priority}) does not outrank ${targetId} (T${targetTrace.authority_tier} P${targetTrace.priority}).`,
+      };
+    }
+    checks.push({
+      check: 'precedence', ok: true,
+      detail: `${citingId} (T${citingTrace.authority_tier} P${citingTrace.priority}) outranks ${targetId} (T${targetTrace.authority_tier} P${targetTrace.priority})`,
+    });
+
+    const citingVersion = citingEntry.versions.at(-1);
+    const satisfaction = evaluateMechanicalConstraint(citingVersion, p, move);
+    if (satisfaction.verdict === 'consistent') {
+      checks.push({ check: 'action_satisfies_citing', ok: true, detail: `move mechanically satisfies ${citingId} (${satisfaction.cards.join(', ')})` });
+      return {
+        target_policy: targetId, citing_policy: citingId, why, status: 'verified', checks,
+        reason: `Verified: ${citingId} outranks ${targetId} and move mechanically satisfies ${citingId}.`,
+      };
+    }
+    if (satisfaction.verdict === 'contradicts' || satisfaction.verdict === 'unrelated') {
+      checks.push({ check: 'action_satisfies_citing', ok: false, detail: `move is ${satisfaction.verdict} to mechanical policy ${citingId}` });
+      return {
+        target_policy: targetId, citing_policy: citingId, why, status: 'denied', checks,
+        reason: `Denied: proposed move does not satisfy ${citingId} (${satisfaction.verdict}).`,
+      };
+    }
+
+    // Citing policy is heuristic (open): check whether observable unless_tags on target also prove the exception.
+    if (targetTrace.unless_tags?.length) {
+      const tagResults = targetTrace.unless_tags.map(t => [t, evaluateConditionTag(t, p, situationCurrent)]);
+      const provenTag = tagResults.find(([, res]) => res === 'true');
+      if (provenTag) {
+        checks.push({ check: 'observable_unless_tag', ok: true, detail: `unless_tag "${provenTag[0]}" verified true on board` });
+        return {
+          target_policy: targetId, citing_policy: citingId, why, status: 'verified', checks,
+          reason: `Verified: ${citingId} outranks ${targetId} and observable condition "${provenTag[0]}" holds.`,
+        };
+      }
+    }
+    checks.push({ check: 'action_satisfies_citing', ok: null, detail: `${citingId} is heuristic (open); satisfaction not mechanically provable` });
+    return {
+      target_policy: targetId, citing_policy: citingId, why, status: 'unverified', checks,
+      reason: `Precedence valid (${citingId} > ${targetId}), but heuristic satisfaction cannot be mechanically verified.`,
+    };
+  }
+
+  // Path B: Direct declared exception condition on target policy (unless_tags / unless_text).
+  if (targetTrace.unless_tags?.length) {
+    const tagResults = targetTrace.unless_tags.map(t => [t, evaluateConditionTag(t, p, situationCurrent)]);
+    const provenTag = tagResults.find(([, res]) => res === 'true');
+    if (provenTag) {
+      checks.push({ check: 'observable_unless_tag', ok: true, detail: `declared unless_tag "${provenTag[0]}" holds` });
+      return {
+        target_policy: targetId, citing_policy: null, why, status: 'verified', checks,
+        reason: `Verified: declared exception condition "${provenTag[0]}" holds on current board.`,
+      };
+    }
+    const anyUnknown = tagResults.some(([, res]) => res === 'unknown');
+    if (!anyUnknown && !targetTrace.unless_text) {
+      checks.push({ check: 'observable_unless_tag', ok: false, detail: `declared unless_tags [${targetTrace.unless_tags.join(', ')}] all false` });
+      return {
+        target_policy: targetId, citing_policy: null, why, status: 'denied', checks,
+        reason: `Denied: declared exception conditions [${targetTrace.unless_tags.join(', ')}] do not hold.`,
+      };
+    }
+    checks.push({ check: 'observable_unless_tag', ok: null, detail: 'declared exception condition could not be mechanically verified' });
+    return {
+      target_policy: targetId, citing_policy: null, why, status: 'unverified', checks,
+      reason: 'Declared exception condition could not be mechanically verified from snapshot.',
+    };
+  }
+
+  if (targetTrace.unless_text) {
+    checks.push({ check: 'prose_unless', ok: null, detail: `prose exception "${targetTrace.unless_text}" requires non-mechanical judgment` });
+    return {
+      target_policy: targetId, citing_policy: null, why, status: 'unverified', checks,
+      reason: `Unverified: prose exception "${targetTrace.unless_text}" cannot be mechanically proven.`,
+    };
+  }
+
+  checks.push({ check: 'exception_clause', ok: false, detail: `${targetId} declares no unless condition and no higher-precedence policy was cited` });
+  return {
+    target_policy: targetId, citing_policy: null, why, status: 'denied', checks,
+    reason: `Denied: ${targetId} has no declared exception condition and no higher-precedence policy was cited.`,
+  };
 }

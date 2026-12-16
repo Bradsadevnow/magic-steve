@@ -6,6 +6,7 @@ import { workshopDeckFile } from './workshop.mjs';
 import { loadRules } from './rules.mjs';
 import { getDeckMemoryRevision } from '../deck-memory.mjs';
 import { getMagicRecallConfig } from '../memory.mjs';
+import { COMMANDER_TABLE_ENV_VERSION, pinCommanderPrompts } from './decide.mjs';
 
 const modes = new Set(['coaching', 'autonomous', 'benchmark']);
 
@@ -13,6 +14,7 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
   prepare = workshopDeckFile, readDeckMemory = getDeckMemoryRevision, getRecallConfig = getMagicRecallConfig }) {
   let active = null;
   let opening = false;
+  let openingCalibration = false;
   const runDir = () => path.join(directory(), 'commander-runs');
   const busy = () => opening || Boolean(active) || Boolean(magic.current()?.busy);
 
@@ -39,7 +41,9 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
   async function pin(input, batch) {
     const count = batch ? Number(input.count) : 1;
     const temperature = Number(input.temperature ?? 0.2);
-    const run = batch ? 'benchmark' : (input.run ?? 'coaching');
+    const run = input.run ?? (batch ? 'autonomous' : 'coaching');
+    const calibration = input.calibration === true;
+    if (calibration && (batch || run !== 'coaching')) throw new Error('Calibration requires Deal One in Coaching mode.');
     if (!modes.has(run)) throw new Error('Choose a valid game mode.');
     if (!Number.isInteger(count) || count < 1 || count > 100) throw new Error('Choose a game count from 1 to 100.');
     if (!Number.isFinite(temperature) || temperature < 0 || temperature > 2) throw new Error('Temperature must be between 0 and 2.');
@@ -51,52 +55,60 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
     const rulesData = rules ? loadRules() : null;
     if (rules && !rulesData) throw new Error('Build the rules index in Workshop or turn off Rules on the Table.');
     const shared = input.shared !== false;
-    const library = shared ? snapshotKnowledge() : [];
+    const library = shared ? structuredClone(snapshotKnowledge()) : [];
     const memoryBranch = 'main';
     // deck_memory "empty" plays without the deck's memory even when it has some (2026-12-15: seeded vs play-to-learn arms).
     const emptyChosen = input.deck_memory === 'empty';
     const pinnedRevision = steve.deckId && !emptyChosen ? readDeckMemory({ deckId: steve.deckId, branch: memoryBranch }).revision : 0;
     const memoryMode = pinnedRevision > 0 ? 'pinned' : 'empty';
-    const recallConfig = input.recall_config ?? getRecallConfig();
+    const recallConfig = structuredClone(input.recall_config ?? getRecallConfig());
     const promptMode = input.prompt_mode ?? recallConfig?.promptMode ?? 'modular';
     const retrievalMode = input.retrieval_mode ?? recallConfig?.retrievalMode ?? 'hybrid';
+    const policyMode = input.policy_mode ?? recallConfig?.policyMode ?? 'shadow';
+    const knowledgeRouting = input.knowledge_routing ?? recallConfig?.knowledgeRouting ?? 'both';
     const freezeFile = deck => {
       const file = prepare(deck, path.join(directory(), 'workshop-lists'));
       return { file, sha256: createHash('sha256').update(fs.readFileSync(file)).digest('hex') };
     };
     const files = { deck: freezeFile(steve), opponent: freezeFile(opponent) };
+    const pinnedPrompts = batch || calibration ? pinCommanderPrompts() : null;
     const seat = (deck, file, ref) => ({
       ref, id: deck.id, name: deck.name, commander: deck.draft.commander, version: deck.version, sha256: file.sha256,
     });
     const setup = { steve: input.steve, opponent: input.opponent, provider: pilot.provider, count, run, temperature, rules, shared,
-      deck_memory: emptyChosen ? 'empty' : 'latest' };
+      deck_memory: emptyChosen ? 'empty' : 'latest', review: input.review !== false };
     return {
       setup,
       settings: {
         seats: { steve: seat(steve, files.deck, setup.steve), opponent: seat(opponent, files.opponent, setup.opponent) },
         format: 'Commander Two Player Duel', starting_life: 40, opponent_pilot: 'XMage',
+        env_version: COMMANDER_TABLE_ENV_VERSION,
+        ...(pinnedPrompts && { prompt_sha256: createHash('sha256').update(JSON.stringify(pinnedPrompts)).digest('hex') }),
         model: pilot.model, provider: pilot.provider, temperature: pilot.provider === 'local' ? temperature : null,
         thinking: pilot.thinking, max_tokens: pilot.maxTokens,
         deck_memory: { mode: memoryMode, deck_id: steve.deckId ?? null, branch: memoryBranch, revision: pinnedRevision },
         recall_config: recallConfig,
         prompt_mode: promptMode,
         retrieval_mode: retrievalMode,
+        policy_mode: policyMode,
+        knowledge_routing: knowledgeRouting,
         knowledge_revisions: library.map(({ id, revision }) => ({ id, revision })),
         rules: rules ? { effective: rulesData.effective } : null,
       },
       input: { mode: 'knowledge', run_mode: run, launch: true, file: false, rules, temperature,
-        paused: input.paused === true, review: input.review !== false },
-      table: { deck: steve, opponent, files, pilot, rulesData, library, emptyMemory: memoryMode === 'empty', memoryBranch, pinnedRevision, recallConfig, promptMode, retrievalMode },
+        calibration, paused: calibration || input.paused === true, review: calibration || input.review !== false },
+      table: { deck: steve, opponent, files, pilot, rulesData, library, emptyMemory: memoryMode === 'empty', memoryBranch, pinnedRevision, recallConfig, promptMode, retrievalMode, policyMode, knowledgeRouting, pinnedPrompts },
     };
   }
 
   async function deal(input) {
     if (busy()) throw new Error('The Table is busy.');
     opening = true;
+    openingCalibration = input.calibration === true;
     try {
       const match = await pin(input, false);
-      return await magic.start({ ...match.input, file: match.input.run_mode !== 'benchmark' }, match.table);
-    } finally { opening = false; }
+      return await magic.start({ ...match.input, file: !match.input.calibration && match.input.run_mode !== 'benchmark' }, match.table);
+    } finally { openingCalibration = false; opening = false; }
   }
 
   async function playBatch(run, match) {
@@ -151,5 +163,9 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
     return active;
   }
 
-  return { deal, start, stop, list, busy, isActive: () => Boolean(active) || opening };
+  return { deal, start, stop, list, busy, isActive: () => Boolean(active) || opening,
+    isCalibrating() {
+      const game = magic.current();
+      return openingCalibration || Boolean(game?.busy && game.opts?.calibration);
+    } };
 }

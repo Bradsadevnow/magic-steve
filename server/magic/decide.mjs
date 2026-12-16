@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import { blockAttackers, blockerChoices, blockError } from './block-assignment.mjs';
 import { cardByName, loadCatalog } from './catalog.mjs';
 import { lessonLine } from './lessons.mjs';
+import { hasPayment, paymentError, paymentFields } from './mana-payment.mjs';
 import { magicIdentity } from './identity.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -46,9 +47,14 @@ const PROMPTS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'prompts
  *  16      2026-12-15 (Commander only): track records (M-14). Recall's track-record factor reads Brad's ratings and the
  *      record check (it scored every memory 0.5 before); a model's "did he follow it?" verdicts don't count and no game
  *      is judged after it ends (Brad: "that's theater"). A deck belief from a game reads "From your games with this
- *      deck", not "While brewing … (untested)", and no lesson line shows "[followed in N games]". */
-export const TABLE_ENV_VERSION = 12;
-export const COMMANDER_TABLE_ENV_VERSION = 16;
+ *      deck", not "While brewing … (untested)", and no lesson line shows "[followed in N games]".
+ *  17      2026-12-16 (Commander only): opening-hand feasibility, procedure/entity recall lanes, and deferred T1 planning.
+ *  18      2026-12-16 (Commander only): strict basic-land mana payment (mana_plan + auto_tap:false) preserved through Warden.
+ *  19      2026-12-16 (Commander only): authoritative turn feasibility for planning (land-play availability, basic-land vs
+ *      creature mana separation, raw opposing printed power), opponent_raw_lethal_pressure tag, pre-execution WireSteve
+ *      policy compliance audit, and protected-mana-creature basic-land payment guidance. */
+export const TABLE_ENV_VERSION = 13;
+export const COMMANDER_TABLE_ENV_VERSION = 19;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -72,6 +78,18 @@ function loadDecisionModules() {
     cachedModules = JSON.parse(fs.readFileSync(path.join(PROMPTS, 'decision-modules.json'), 'utf8'));
   }
   return cachedModules;
+}
+
+export function pinCommanderPrompts() {
+  const library = structuredClone(loadDecisionModules());
+  for (const module of Object.values(library.modules)) {
+    if (!module.fromFile) continue;
+    const text = readPrompt(module.fromFile);
+    delete module.fromFile;
+    module.standardText = module.commanderText = text;
+  }
+  return { library, system: systemPrompt('knowledge', { commander: true }),
+    planning: planningSystemPrompt('knowledge', { commander: true }) };
 }
 
 /** The decision primer: the table primer plus the section on the ledger. */
@@ -169,11 +187,11 @@ function renderDecisionModule(id, mod, { commander }) {
 }
 
 /** Assemble modular or monolithic decision system prompt with per-module estimated token counts. */
-export function assembleDecisionSystemPrompt(p, { mode = 'knowledge', commander = false, planningOn = false, hasMemories = false, hasKnowledge = false, investigationOn = false, promptMode = 'modular', library: candidate = null } = {}) {
+export function assembleDecisionSystemPrompt(p, { mode = 'knowledge', commander = false, planningOn = false, hasMemories = false, hasKnowledge = false, investigationOn = false, promptMode = 'modular', library: candidate = null, pinnedPrompts = null } = {}) {
   // candidate: another module library (a rewrite under test in the replay tool); games use the file in prompts/.
-  const library = candidate || loadDecisionModules();
+  const library = candidate ?? pinnedPrompts?.library ?? loadDecisionModules();
   if (promptMode === 'monolithic') {
-    const monolithic = systemPrompt(mode, { commander });
+    const monolithic = pinnedPrompts?.system ?? systemPrompt(mode, { commander });
     return {
       system: monolithic,
       meta: {
@@ -191,7 +209,7 @@ export function assembleDecisionSystemPrompt(p, { mode = 'knowledge', commander 
 
   const sel = selectDecisionModules(p, { mode, commander, planningOn, hasMemories, hasKnowledge, investigationOn });
   if (sel.fallbackToMonolithic) {
-    const monolithic = systemPrompt(mode, { commander });
+    const monolithic = pinnedPrompts?.system ?? systemPrompt(mode, { commander });
     return {
       system: monolithic,
       meta: {
@@ -290,10 +308,236 @@ function catalogCard(name) {
  * type line decides when the flag is missing. Only the front face counts: a spell // land card on the battlefield was
  * played as whichever face XMage names. */
 export const isLandCard = (c) => Boolean(c?.is_land) || /^(Plains|Island|Swamp|Mountain|Forest|Wastes)$/u.test(String(c?.name || ''))
+  || (Array.isArray(c?.card_types) && c.card_types.some(type => String(type).toLowerCase() === 'land'))
   || /\bLand\b/u.test(String(catalogCard(c?.name)?.type || '').split(' // ')[0]);
+
+const basicMana = { Plains: 'W', Island: 'U', Swamp: 'B', Mountain: 'R', Forest: 'G', Wastes: 'C' };
+
+/** Mana payable on the first land drop from this visible hand alone. */
+export function openingHandFeasibility(hand) {
+  if (!Array.isArray(hand)) return null;
+  const lands = hand.filter(isLandCard);
+  const spells = hand.filter(card => !isLandCard(card));
+  const sources = lands.map(card => Object.hasOwn(basicMana, card.name) ? basicMana[card.name] : null);
+  const known = new Set(sources.filter(Boolean));
+  const cards = spells.map(card => {
+    const name = card.name;
+    const cost = String(card.mana_cost ?? '').toUpperCase();
+    if (!/^(?:\{(?:\d+|[WUBRGC])\})+$/u.test(cost) || / \/\/ /u.test(name)) {
+      return { name, status: 'unknown', reason: 'cost needs rules or alternate-cost evaluation' };
+    }
+    const symbols = [...cost.matchAll(/\{([^}]+)\}/gu)].map(match => match[1]);
+    const colors = symbols.filter(symbol => /^[WUBRGC]$/u.test(symbol));
+    const total = symbols.reduce((sum, symbol) => sum + (/^\d+$/u.test(symbol) ? Number(symbol) : 1), 0);
+    if (total === 0 || (total === 1 && (colors.length ? known.has(colors[0]) : known.size))) {
+      return { name, status: 'payable', reason: 'printed mana cost covered' };
+    }
+    if (sources.includes(null)) return { name, status: 'unknown', reason: 'nonbasic land mana or entry conditions need evaluation' };
+    const missing = [...new Set(colors.filter(color => !known.has(color)))];
+    const reasons = [];
+    if (total > Number(Boolean(known.size))) reasons.push('insufficient total mana');
+    if (missing.length) reasons.push(`missing mana ${missing.join(', ')}`);
+    return { name, status: 'unpayable', reason: reasons.join('; ') };
+  });
+  return { lands: lands.map(card => card.name), knownMana: [...known], cards };
+}
 
 const isCreatureCard = (c) => c?.power != null && c?.toughness != null && !isLandCard(c);
 const isManaPermanent = (c) => !isLandCard(c) && (cleanRules(c?.rules).some((r) => /\bAdd\b|\bmana\b/iu.test(r)));
+
+/**
+ * Find an exact ordered subset of basic-land entries [{ id, name, color }] that covers a fixed printed mana cost.
+ * Returns the ordered array of source IDs when covered, or null when unpayable / variable / unsupported cost.
+ */
+export function matchBasicLandPayment(costRaw, basicSources) {
+  const cost = String(costRaw ?? '').toUpperCase();
+  if (!cost || !/^(?:\{(?:\d+|[WUBRGC])\})+$/u.test(cost)) return null;
+  const pool = basicSources.map(s => ({ ...s }));
+  const chosen = [];
+  const symbols = [...cost.matchAll(/\{(\d+|[WUBRGC])\}/gu)].map(m => m[1]);
+  let generic = 0;
+  for (const sym of symbols) {
+    if (/^\d+$/u.test(sym)) generic += Number(sym);
+    else {
+      const idx = pool.findIndex(s => s.color === sym);
+      if (idx < 0) return null;
+      chosen.push(pool.splice(idx, 1)[0].id);
+    }
+  }
+  if (pool.length < generic) return null;
+  for (let i = 0; i < generic; i++) chosen.push(pool[i].id);
+  return chosen;
+}
+
+function ownUntappedBasics(you) {
+  return (you?.battlefield || [])
+    .filter(c => isLandCard(c) && !c.tapped && Object.hasOwn(basicMana, c.name) && !c.card_types?.includes('Creature') && c.id)
+    .map(c => ({ id: c.id, name: c.name, color: basicMana[c.name] }));
+}
+
+function landPlayedInCurrentTurn(recent, playerName) {
+  if (!recent || !playerName) return null;
+  const blocks = String(recent).split(/(?=^Turn \d+ \()/mu).filter(Boolean);
+  const latestOwn = [...blocks].reverse().find(b => b.startsWith(`Turn `) && b.includes(`(${playerName}):`));
+  if (!latestOwn) return null;
+  const m = new RegExp(`-\\s+${playerName.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')} played ([^\\n]+)`, 'u').exec(latestOwn);
+  return m?.[1]?.trim() || null;
+}
+
+/**
+ * Authoritative turn & raw-pressure feasibility summary for Commander planning.
+ * Separates resources available now, conditional after a legal basic land drop, and unknowns.
+ * Printed opposing power is reported strictly as raw board pressure, never as simulated/verified lethal.
+ */
+export function turnFeasibility(p, { recent = '' } = {}) {
+  const board = Array.isArray(p?.board) ? p.board : [];
+  const you = board.find(s => s?.is_you);
+  if (!you) return null;
+  const opponents = board.filter(s => s && !s.is_you);
+
+  const hand = Array.isArray(you.hand) ? you.hand : null;
+  const handLands = hand ? hand.filter(isLandCard) : [];
+  const handSpells = hand ? hand.filter(c => !isLandCard(c)) : [];
+  const legalLandChoices = (p?.choices || []).filter(c => c?.action === 'land');
+  const stackActive = Array.isArray(p?.stack) && p.stack.length > 0;
+  const inOwnMain = /\bmain\b/iu.test(p?.context || '') && Boolean(you.is_active || /\(Steve\)|YOUR_MAIN/iu.test(p?.context || ''));
+  const playedThisTurn = landPlayedInCurrentTurn(recent, you.name);
+
+  let landPlay;
+  if (legalLandChoices.length > 0) {
+    landPlay = {
+      status: 'available_now',
+      choices: legalLandChoices.map(c => ({ id: c.id, name: c.name })),
+      text: `Land play: available now (${legalLandChoices.map(c => `${c.id} ${c.name}`).join(', ')}).`,
+    };
+  } else if (!hand) {
+    landPlay = { status: 'unknown', choices: [], text: 'Land play: unknown (hand unavailable).' };
+  } else if (!handLands.length) {
+    landPlay = { status: 'none_in_hand', choices: [], text: 'Land play: no land card in hand.' };
+  } else if (isPriority(p) && inOwnMain && !stackActive) {
+    landPlay = {
+      status: 'unavailable_now',
+      choices: [],
+      text: `Land play: none legal right now (${handLands.map(c => `${c.id} ${c.name}`).join(', ')} in hand cannot be played — land drop already spent or restricted this turn).`,
+    };
+  } else if (playedThisTurn) {
+    landPlay = {
+      status: 'spent_unless_extra_allowed',
+      choices: [],
+      text: `Land play: not offered now; recent history shows you already played ${playedThisTurn} this turn (${handLands.map(c => `${c.id} ${c.name}`).join(', ')} in hand cannot be played without an additional-land effect${stackActive ? '; stack is also active' : ''}).`,
+    };
+  } else {
+    landPlay = {
+      status: 'unknown',
+      choices: [],
+      text: `Land play: not offered at this stop (${handLands.map(c => `${c.id} ${c.name}`).join(', ')} in hand; timing or stack restricts land plays right now).`,
+    };
+  }
+
+  const bf = Array.isArray(you.battlefield) ? you.battlefield : [];
+  const untappedLands = bf.filter(c => isLandCard(c) && !c.tapped);
+  const untappedBasics = ownUntappedBasics(you);
+  const untappedNonbasics = untappedLands.filter(c => !Object.hasOwn(basicMana, c.name) || c.card_types?.includes('Creature'));
+  const manaPerms = bf.filter(isManaPermanent);
+  const untappedCreatureMana = manaPerms.filter(c => !c.tapped && isCreatureCard(c));
+  const untappedOtherMana = manaPerms.filter(c => !c.tapped && !isCreatureCard(c));
+  const tappedManaPerms = manaPerms.filter(c => c.tapped);
+
+  const colorCounts = {};
+  for (const b of untappedBasics) colorCounts[b.color] = (colorCounts[b.color] || 0) + 1;
+  const colorSummary = Object.entries(colorCounts).map(([col, n]) => `${col}×${n}`).join(', ') || 'none';
+
+  const manaParts = [`${untappedLands.length} untapped land${untappedLands.length === 1 ? '' : 's'} (known basic mana: ${colorSummary}${untappedNonbasics.length ? `; +${untappedNonbasics.length} nonbasic/conditional` : ''})`];
+  if (untappedCreatureMana.length) {
+    manaParts.push(`untapped creature mana: ${untappedCreatureMana.map(c => `${c.id} ${c.name}`).join(', ')} (tapping removes untapped blocker availability)`);
+  }
+  if (untappedOtherMana.length) {
+    manaParts.push(`untapped noncreature mana: ${untappedOtherMana.map(c => `${c.id} ${c.name}`).join(', ')}`);
+  }
+  if (tappedManaPerms.length) {
+    manaParts.push(`tapped mana permanents: ${tappedManaPerms.map(c => `${c.id} ${c.name}`).join(', ')} (unavailable now)`);
+  }
+  const manaText = `Mana sources: ${manaParts.join('; ')}.`;
+
+  const legalBasicLandDrops = legalLandChoices
+    .filter(c => Object.hasOwn(basicMana, c.name))
+    .map(c => ({ id: c.id, name: c.name, color: basicMana[c.name] }));
+
+  const spellChecks = handSpells.map(card => {
+    const cost = String(card.mana_cost ?? '').toUpperCase();
+    const fixed = Boolean(cost && /^(?:\{(?:\d+|[WUBRGC])\})+$/u.test(cost) && !/ \/\/ /u.test(card.name || ''));
+    if (!fixed) {
+      return { id: card.id, name: card.name, cost, status: 'unknown', text: `${card.id} ${card.name}${cost ? ` ${cost}` : ''}: unknown from basic lands alone (variable or alternate cost).` };
+    }
+    const direct = matchBasicLandPayment(cost, untappedBasics);
+    if (direct) {
+      const preserveNote = untappedCreatureMana.length
+        ? ` — preserves ${untappedCreatureMana.map(c => c.name).join(', ')} untapped`
+        : '';
+      return {
+        id: card.id, name: card.name, cost, status: 'available_now', mana_plan: direct,
+        text: `${card.id} ${card.name} ${cost}: payable now from untapped basic lands alone (${direct.join(',')})${preserveNote}.`,
+      };
+    }
+    for (const drop of legalBasicLandDrops) {
+      const afterDrop = matchBasicLandPayment(cost, [...untappedBasics, drop]);
+      if (afterDrop) {
+        const preserveNote = untappedCreatureMana.length
+          ? ` — preserves ${untappedCreatureMana.map(c => c.name).join(', ')} untapped`
+          : '';
+        return {
+          id: card.id, name: card.name, cost, status: 'conditional_on_land_play', land: drop, mana_plan: afterDrop,
+          text: `${card.id} ${card.name} ${cost}: conditional — payable from basic lands after playing ${drop.id} ${drop.name}${preserveNote}.`,
+        };
+      }
+    }
+    if (untappedNonbasics.length || untappedOtherMana.length || untappedCreatureMana.length) {
+      return {
+        id: card.id, name: card.name, cost, status: 'conditional_or_unknown',
+        text: `${card.id} ${card.name} ${cost}: not covered by untapped basic lands alone (${untappedBasics.length} basic available; requires nonbasic/nonland mana or unavailable).`,
+      };
+    }
+    return {
+      id: card.id, name: card.name, cost, status: 'unpayable_now',
+      text: `${card.id} ${card.name} ${cost}: unpayable from untapped basic lands now (${untappedBasics.length} available).`,
+    };
+  });
+
+  const myUntappedCreatures = bf.filter(c => isCreatureCard(c) && !c.tapped);
+  const myLife = Number(you.life);
+  const pressure = opponents.map(opp => {
+    const oppBf = Array.isArray(opp.battlefield) ? opp.battlefield : null;
+    if (!oppBf) return { opponent: opp.name, status: 'unknown', text: `${opp.name}: battlefield unavailable.` };
+    const oppCreatures = oppBf.filter(isCreatureCard);
+    const numP = c => { const n = Number(c.power); return Number.isFinite(n) ? n : 0; };
+    const totalPower = oppCreatures.reduce((s, c) => s + numP(c), 0);
+    const untappedPower = oppCreatures.filter(c => !c.tapped).reduce((s, c) => s + numP(c), 0);
+    const tappedPower = totalPower - untappedPower;
+    const rawLethalPressure = Number.isFinite(myLife) && myLife > 0 && totalPower >= myLife;
+    return {
+      opponent: opp.name,
+      creatures: oppCreatures.length,
+      total_printed_power: totalPower,
+      untapped_printed_power: untappedPower,
+      tapped_printed_power: tappedPower,
+      raw_lethal_pressure: rawLethalPressure,
+      text: `Raw opposing board pressure (printed power only; blockers, summoning sickness, and combat abilities not simulated): ${opp.name} controls ${oppCreatures.length} creature${oppCreatures.length === 1 ? '' : 's'} totaling ${totalPower} printed power (${untappedPower} untapped, ${tappedPower} tapped) vs your ${you.life} life and ${myUntappedCreatures.length} untapped creature${myUntappedCreatures.length === 1 ? '' : 's'}.`,
+    };
+  });
+
+  return { landPlay, manaText, spellChecks, pressure, untappedBasics, untappedCreatureMana };
+}
+
+export function renderTurnFeasibility(p, opts = {}) {
+  const f = turnFeasibility(p, opts);
+  if (!f) return '';
+  const lines = [f.landPlay.text, f.manaText];
+  if (f.spellChecks.length) {
+    lines.push('Hand spell costs vs basic lands:', ...f.spellChecks.map(s => `  - ${s.text}`));
+  }
+  for (const pr of f.pressure) lines.push(pr.text);
+  return lines.join('\n');
+}
 
 function manaBlock(you) {
   if (!you) return '';
@@ -438,7 +682,47 @@ export function whenLine(context) {
 }
 const RECENT_NOTE = '(Here each player\'s turn counts: round N is turns 2N-1 and 2N.)';
 
-export function renderDecision(p, { recent = '' } = {}) {
+export function protectedManaGuidance(p, policyTrace) {
+  if (!policyTrace?.entries?.length || p?.action_type !== 'GAME_SELECT') return null;
+  const casts = (p.choices || []).filter(c => c?.action === 'cast');
+  if (!casts.length) return null;
+  const you = (p.board || []).find(s => s?.is_you);
+  if (!you) return null;
+  const bf = Array.isArray(you.battlefield) ? you.battlefield : [];
+  const relevantPolicies = policyTrace.entries.filter(e =>
+    e.kind === 'protect' && (e.outcome === 'MATCH' || (e.outcome === 'UNKNOWN' && (e.authority_tier ?? 2) <= 2)));
+  if (!relevantPolicies.length) return null;
+
+  const protectedMap = new Map();
+  for (const pol of relevantPolicies) {
+    for (const ref of pol.cards || []) {
+      const card = bf.find(c => c.id === ref.id);
+      if (card && !card.tapped && isManaPermanent(card)) {
+        const prev = protectedMap.get(card.id) || { card, policies: [] };
+        prev.policies.push(pol.ref || pol.id);
+        protectedMap.set(card.id, prev);
+      }
+    }
+  }
+  if (!protectedMap.size) return null;
+
+  const protectedList = [...protectedMap.values()].map(({ card, policies }) => `${card.id} ${card.name} (${policies.join(', ')})`).join('; ');
+  const poolNonEmpty = Object.values(you.mana_pool ?? {}).some(v => Number(v) > 0);
+  const basics = ownUntappedBasics(you);
+  const covered = [];
+  const uncovered = [];
+  for (const cast of casts) {
+    const plan = !poolNonEmpty ? matchBasicLandPayment(cast.mana_cost, basics) : null;
+    if (plan) covered.push(`${cast.name} (${cast.id}) -> "mana_plan": "${plan.join(',')}", "auto_tap": false`);
+    else uncovered.push(`${cast.name} (${cast.id})`);
+  }
+  const lines = [`Active policy protects untapped mana permanent ${protectedList}: XMage auto-tap may tap it unless you specify basic-land payment.`];
+  if (covered.length) lines.push(`Basic-land payment preserving protected permanent(s): ${covered.join(' | ')}.`);
+  if (uncovered.length) lines.push(`Not verifiable from basic lands alone: ${uncovered.join(', ')}.`);
+  return lines.join('\n');
+}
+
+export function renderDecision(p, { recent = '', feasibility = false, paymentGuidance = null } = {}) {
   const msg = String(p.message || p.action_type || '').toLowerCase();
   const isMulligan = msg.includes('mulligan');
   const isMana = p.action_type === 'GAME_PLAY_MANA' || /\bmana\b/u.test(msg) && !isPriority(p);
@@ -465,6 +749,17 @@ export function renderDecision(p, { recent = '' } = {}) {
       out.push('', '=== MANA AVAILABLE ===', manaBlock(you));
     }
     if (you && (isMulligan || isPriority(p))) {
+      const opening = feasibility && isMulligan ? openingHandFeasibility(you.hand) : null;
+      if (opening) {
+        const payable = opening.cards.filter(card => card.status === 'payable').length;
+        const unknown = opening.cards.filter(card => card.status === 'unknown').length;
+        out.push('', '=== OPENING HAND MANA ===',
+          `Lands in hand: ${opening.lands.length}${opening.lands.length ? ` (${opening.lands.join(', ')})` : ''}`,
+          `Known first land-drop mana: ${opening.knownMana.join(' or ') || 'none established'}`,
+          `Printed spell costs covered: ${payable} of ${opening.cards.length}; ${unknown} uncertain.`,
+          'This checks printed mana costs from the opening hand’s first land drop. Casting restrictions, alternate sources and future draws require separate evaluation.',
+          ...opening.cards.map(card => `  ${card.name}: ${card.status} — ${card.reason}`));
+      }
       out.push('', `=== YOUR HAND (${you.hand?.length ?? you.hand_size ?? 0}) ===`);
       if (you.hand?.length) {
         for (const c of you.hand) out.push(cardLine(c));
@@ -507,6 +802,11 @@ export function renderDecision(p, { recent = '' } = {}) {
       out.push(`Double-block format: ${JSON.stringify({ blockers: example, why: 'Both creatures block the menace attacker.' })}`);
     }
   } else if (p.respond_with) out.push(`Answer format: ${p.respond_with}`);
+  if (p.action_type === 'GAME_SELECT' && p.choices?.some(card => card.action === 'cast')) {
+    out.push('Optional explicit payment for a fixed-cost spell: include "mana_plan" as an ordered comma-separated list of your untapped basic land IDs and "auto_tap": false.');
+    const guidance = typeof paymentGuidance === 'string' ? paymentGuidance : null;
+    if (guidance) out.push(guidance);
+  }
   return out.join('\n');
 }
 
@@ -583,6 +883,15 @@ export function validateReply(reply, p) {
   const choice = reply.choice == null ? null : String(reply.choice).trim();
   const lower = choice?.toLowerCase() ?? null;
   const keys = choiceKeys(p);
+
+  if (hasPayment(reply)) {
+    if (reply.attackers != null || reply.blockers != null || reply.amount != null || reply.amounts != null) {
+      return { ok: false, error: 'A payment cannot be combined with another action.' };
+    }
+    const error = paymentError({ ...reply, choice }, p);
+    if (error) return { ok: false, error };
+    return { ok: true, verb: 'mtg_choose', args: { choice, ...paymentFields(reply) }, passed: false, why };
+  }
 
   if (p.response_type === 'boolean' && !isPriority(p)) {
     if (lower === 'yes' || lower === 'no') return { ok: true, verb: 'mtg_choose', args: { choice: lower }, passed: false, why };

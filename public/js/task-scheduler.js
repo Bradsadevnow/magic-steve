@@ -47,4 +47,148 @@ export function drawSchedule(document, root, decisions) {
   const sums = el('p', 'subtext ts-tally', `This game: took a ready task ${tally.took_ready} · passed with one ready ${tally.passed} · other move ${tally.other_move} · none ready ${tally.none_ready}`);
   root.replaceChildren(head, move, lanes, sums,
     el('p', 'subtext ts-note', 'Feasibility only. Steve retains discretion to defer a ready task.'));
+  const withTrace = [...(decisions || [])].reverse().find(d => d.policy_trace || d.delegated_payments?.length);
+  if (withTrace) {
+    root.append(renderWireSteve(document, { ...withTrace.policy_trace, delegated_payments: withTrace.delegated_payments }, { decisionN: withTrace.n, turn: withTrace.turn }));
+  }
+}
+
+const TIER_LABEL = { 0: 'T0 RUNTIME', 1: 'T1 OPERATOR', 2: 'T2 PLANNER', 3: 'T3 PREF' };
+
+/**
+ * WireSteve packet-inspector view for one decision's policy resolution trace + independent exception audit.
+ * Uses plain createElement + className + textContent so it renders identically in browser and lightweight test mocks.
+ */
+export function renderWireSteve(document, trace, { decisionN = null, turn = null } = {}) {
+  const el = (tag, cls, text) => {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text != null) n.textContent = text;
+    return n;
+  };
+  const panel = el('section', 'ws-panel');
+  if (!trace) return panel;
+
+  const head = el('div', 'ws-head');
+  const titleText = `📡 WireSteve Policy Trace${decisionN != null ? ` · #${decisionN}` : ''}${turn != null ? ` · T${turn}` : ''}`;
+  head.append(
+    el('h4', 'ws-title', titleText),
+    el('span', `ws-mode ws-mode-${trace.policy_mode || 'shadow'}`, trace.policy_mode || 'shadow'),
+    el('span', 'ws-mode', `knowledge: ${trace.knowledge_routing || 'both'}`),
+  );
+  panel.append(head);
+
+  const v = trace.versions || {};
+  const verBar = el('div', 'ws-versions');
+  const pins = [
+    trace.resolver_version || 'wiresteve-v1',
+    v.state_revision != null ? `state r${v.state_revision}` : 'state —',
+    v.observation ? v.observation : null,
+    v.ledger_revision != null ? `ledger r${v.ledger_revision}` : null,
+    v.deck_memory_revision != null ? `mem r${v.deck_memory_revision}` : null,
+    Array.isArray(v.knowledge_revisions) ? `knowledge ${v.knowledge_revisions.length} pinned` : null,
+  ].filter(Boolean);
+  for (const pin of pins) verBar.append(el('span', 'ws-pin', pin));
+  panel.append(verBar);
+
+  for (const payment of trace.delegated_payments ?? []) {
+    const details = el('details', 'ws-row');
+    const observed = payment.observed;
+    details.append(el('summary', null, `Delegated payment · ${payment.choice ?? 'cast'} · ${observed?.status ?? 'not executed'}`));
+    for (const [name, evidence] of [['Requested', payment.requested], ['Validated', payment.validated],
+      ['Authorized', payment.authorized], ['Transmitted', payment.transmitted], ['Observed', observed?.tapped]]) {
+      const nameOf = id => payment.source_names?.[id] ? `${payment.source_names[id]} (${id})` : id;
+      const value = Array.isArray(evidence) ? evidence.map(card => nameOf(card.id)).join(', ') : evidence?.mana_plan?.split(',').map(nameOf).join(', ');
+      details.append(el('p', 'ws-text', `${name} · ${value || '—'}`));
+    }
+    if (payment.transmitted) details.append(el('p', 'ws-text',
+      `Automatic payment · ${payment.transmitted.auto_tap === false ? 'Disabled' : 'Allowed'}`));
+    for (const [label, ids] of [['Missing sources', observed?.missing], ['Unexpected sources', observed?.unexpected?.map(card => card.id)]]) {
+      if (ids?.length) details.append(el('p', 'ws-text', `${label} · ${ids.join(', ')}`));
+    }
+    if (observed?.remaining_untapped?.length) details.append(el('p', 'ws-text',
+      `Still untapped · ${observed.remaining_untapped.map(card => card.name).join(', ')}`));
+    if (observed?.order_mismatch) details.append(el('p', 'ws-text', 'Observed tap order differs from the transmitted plan.'));
+    if (observed?.resources_restored != null) details.append(el('p', 'ws-text',
+      `Resources restored · ${observed.resources_restored ? 'Yes' : 'No'}`));
+    if (payment.live_validation || observed?.reason) details.append(el('p', 'ws-text', payment.live_validation ?? observed.reason));
+    panel.append(details);
+  }
+
+  if (!trace.entries?.length) {
+    panel.append(el('p', 'subtext ws-empty', 'No active policies in the ledger at this decision.'));
+    return panel;
+  }
+
+  const list = el('div', 'ws-rows');
+  for (const entry of trace.entries) {
+    const outcomeKey = String(entry.outcome || 'UNKNOWN').toLowerCase();
+    const row = el('div', `ws-row ws-${outcomeKey}`);
+    const left = el('div', 'ws-main');
+    const top = el('div', 'ws-row-top');
+    top.append(
+      el('span', 'ws-ref', entry.ref || entry.id),
+      el('span', `ws-tier ws-tier-${entry.authority_tier ?? 2}`, `${TIER_LABEL[entry.authority_tier] || entry.authority} · P${entry.priority ?? 3}`),
+      el('span', `ws-strength ws-str-${entry.strength || 'prefer'}`, (entry.strength || 'prefer').toUpperCase()),
+    );
+    if (entry.overridable === false) top.append(el('span', 'ws-lock', '🔒 locked'));
+    if (entry.bind && entry.bind !== 'game') top.append(el('span', 'ws-bind', `bind ${entry.bind}`));
+    for (const src of entry.sources || []) top.append(el('span', 'ws-src', src));
+    left.append(top, el('p', 'ws-text', entry.text));
+
+    const checksLine = el('div', 'ws-checks');
+    for (const chk of entry.checks || []) {
+      checksLine.append(el('span', `ws-check ws-chk-${String(chk.outcome || '').toLowerCase()}`, chk.reason));
+    }
+    left.append(checksLine);
+
+    const badge = el('span', `ws-outcome ws-out-${outcomeKey}`, entry.outcome);
+    row.append(left, badge);
+    list.append(row);
+  }
+  panel.append(list);
+
+  if (trace.exception_audit) {
+    const ex = trace.exception_audit;
+    const statusKey = String(ex.status || 'unverified').toLowerCase();
+    const box = el('div', `ws-exception ws-exc-${statusKey}`);
+    const exHead = el('div', 'ws-exc-head');
+    exHead.append(
+      el('strong', null, `⚡ Exception request: ${ex.target_policy}${ex.citing_policy ? ` ← ${ex.citing_policy}` : ''}`),
+      el('span', `ws-exc-badge ws-exc-${statusKey}`, (ex.status || 'unverified').toUpperCase()),
+    );
+    box.append(exHead);
+    if (ex.why) box.append(el('p', 'ws-exc-why', `Claimed reason: “${ex.why}”`));
+    box.append(el('p', 'ws-exc-reason', ex.reason || ''));
+    const steps = el('div', 'ws-checks');
+    for (const c of ex.checks || []) {
+      const mark = c.ok === true ? '✓' : c.ok === false ? '✗' : '·';
+      const tone = c.ok === true ? 'match' : c.ok === false ? 'skip' : 'unknown';
+      steps.append(el('span', `ws-check ws-chk-${tone}`, `${mark} ${c.detail}`));
+    }
+    box.append(steps);
+    panel.append(box);
+  }
+
+  if (trace.compliance?.entries?.length) {
+    const comp = trace.compliance;
+    const disp = String(comp.overall_disposition || 'ALLOW').toLowerCase();
+    const label = comp.overall_disposition === 'HOLD' && !comp.enforced ? 'WOULD HOLD (UNENFORCED)' : comp.overall_disposition;
+    const cBox = el('div', `ws-exception ws-comp-${disp}`);
+    const cHead = el('div', 'ws-exc-head');
+    cHead.append(
+      el('strong', null, '🛡️ Pre-execution Policy Compliance'),
+      el('span', `ws-exc-badge ws-comp-badge-${disp}`, label),
+    );
+    cBox.append(cHead);
+    const steps = el('div', 'ws-checks');
+    for (const item of comp.entries) {
+      const tone = item.status?.startsWith('compliant') ? 'match' : item.status === 'unknown' ? 'unknown' : 'skip';
+      steps.append(el('span', `ws-check ws-chk-${tone}`, `${item.policy} [${item.disposition}]: ${item.reason}`));
+    }
+    cBox.append(steps);
+    panel.append(cBox);
+  }
+
+  return panel;
 }

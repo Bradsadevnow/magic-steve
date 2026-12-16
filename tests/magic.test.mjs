@@ -314,7 +314,7 @@ test('the bridge client reads plain JSON and SSE replies', () => {
 
 test('env 2: the stack says whose spell it is, and a target question names his own spell; target order is untouched', async () => {
   const { renderDecision, targetsSelf, TABLE_ENV_VERSION } = await import('../server/magic/decide.mjs');
-  assert.equal(TABLE_ENV_VERSION, 12);
+  assert.equal(TABLE_ENV_VERSION, 13);
   const board = [{ name: 'Steve', is_you: true, life: 20, library_size: 52, hand_size: 6 }, { name: 'Mage', life: 20, library_size: 53, hand_size: 5 }];
   const choices = [{ id: 'p2', name: 'Steve', is_you: true, target_type: 'player' }, { id: 'p7', name: 'Llanowar Elves', target_type: 'permanent' }, { id: 'p1', name: 'Mage', target_type: 'player' }];
   const p = { action_type: 'GAME_TARGET', message: 'Select any target', context: 'T1', board, stack: [{ name: 'Shock', owner: 'Steve' }], response_type: 'select', choices };

@@ -28,9 +28,20 @@ function stamp(date) {
 }
 
 export function createGameRecord(meta, { now = new Date(), dir = gamesDir() } = {}) {
-  const id = `${stamp(now)}_${meta.mode}`;
-  const folder = path.join(dir, id);
-  fs.mkdirSync(folder, { recursive: true });
+  const time = stamp(now);
+  let id = `${time}_${meta.mode}`;
+  let folder = path.join(dir, id);
+  fs.mkdirSync(dir, { recursive: true });
+  for (let duplicate = 1; ; duplicate++) {
+    try {
+      fs.mkdirSync(folder);
+      break;
+    } catch (error) {
+      if (error.code !== 'EEXIST') throw error;
+      id = `${time}-${duplicate}_${meta.mode}`;
+      folder = path.join(dir, id);
+    }
+  }
   const write = (name, value) => fs.writeFileSync(path.join(folder, name), `${JSON.stringify(value, null, 2)}\n`);
   const append = (name, row) => fs.appendFileSync(path.join(folder, name), `${JSON.stringify(row)}\n`);
   write('meta.json', { id, started_at: now.toISOString(), ...meta });

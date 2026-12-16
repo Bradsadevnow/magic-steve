@@ -51,9 +51,10 @@ export function brief(row) {
     move: row.decided_by === 'auto' ? 'passed' : row.brad_move && row.decided_by === 'brad' ? `Brad: ${describeMove({ ...row, attempts: [{ result: 'ok', move: row.brad_move }] })}` : describeMove(row),
     why: ok?.parsed?.why || '', serves: row.serves ?? null, plan_check: row.plan_check ?? null, coaching: row.coaching ?? null,
     planning_evidence: row.planning_evidence ?? null, rules: row.rules ?? null, schedule: row.schedule ?? null,
+    policy_trace: row.policy_trace ?? null,
     state_revision: row.state_revision ?? null, observation: row.observation ?? null,
     revalidation: (row.attempts ?? []).filter(a => a.revalidation).map(a => ({ from: a.state_revision, ...a.revalidation })),
-    attempts: (row.attempts || []).length, think_ms: row.think_ms ?? null,
+    attempt: ok?.n ?? null, attempts: (row.attempts || []).length, think_ms: row.think_ms ?? null,
   };
 }
 
@@ -86,6 +87,7 @@ export function createMagicRuntime({
       active: game.status === 'starting' || game.status === 'running',
       game: {
         id: game.id, status: game.status, error: game.error, starting: game.starting ?? null, filed: game.filed ?? null, mode: game.opts.mode, run_mode: game.opts.run_mode,
+        ...(game.opts.calibration && { calibration: true }),
         temperature: game.opts.temperature, opponent: game.opts.opponent, opponent_deck: game.opts.opponent_deck, deck: game.opts.deck,
         ...(game.workshop && { workshop: { id: game.workshop.id, version: game.workshop.version,
           commanders: game.workshop.commanders, deck_memory: game.workshop.deck_memory } }),
@@ -98,10 +100,11 @@ export function createMagicRuntime({
         incoming_attackers: p.incoming_attackers || [], min: p.min ?? null, max: p.max ?? null, items: p.items || null,
       } : null,
       proposal: game.proposal,
+      calibration_review: game.calibrationReview ?? null,
       situation: game.situation ?? null,
       seat_board: game.seatBoard ?? null,
       seat_state: game.seatState ?? null,
-      ledger: game.ledger ? { text: renderLedger(game.ledger), entries: game.ledger.entries, flags: openFlags(game.ledger) } : null,
+      ledger: game.ledger ? { revision: game.ledger.revision ?? 1, text: renderLedger(game.ledger), entries: game.ledger.entries, flags: openFlags(game.ledger) } : null,
       decisions: game.decisions.map(brief),
       plans: game.plans.slice(-6).map((r) => ({ n: r.n, at_decision: r.at_decision, turn: r.turn, outcome: r.outcome, applied: r.applied, rejected: r.rejected })),
       chat: game.chat,
@@ -172,15 +175,22 @@ export function createMagicRuntime({
       async review({ p, row, attempt, move, why }) {
         // With review on, his real moves wait for Brad (casting, activating, attacking, blocking, targeting); so do two
         // failed answers, so Brad can pick instead of the runtime. Passes and land drops go straight in.
-        if (!g.review_mode || skipsReview(move, p)) return null;
+        if (!g.opts.calibration && (!g.review_mode || skipsReview(move, p))) return null;
         g.proposal = {
-          n: row.n, prompt: row.prompt, raw: attempt?.raw ?? null, move, why, describe: move ? describeMove({ ...row, attempts: [{ result: 'ok', move }] }) : null,
+          n: row.n, attempt: attempt?.n ?? null, prompt: row.prompt, raw: attempt?.raw ?? null, move, why, describe: move ? describeMove({ ...row, attempts: [{ result: 'ok', move }] }) : null,
           failed: !move, attempts: row.attempts.map((a) => ({ n: a.n, result: a.result, error: a.error ?? null, raw: a.raw })),
           coaching: row.coaching ?? [], self_target: Boolean(move && targetsSelf(p, move)),
         };
+        if (g.opts.calibration) {
+          const proposed = { ...attempt, move, result: move ? 'proposed' : 'no_proposal' };
+          const decision = { ...structuredClone(row), attempts: [...row.attempts, proposed], provisional: true };
+          fs.appendFileSync(path.join(g.folder, 'calibration.jsonl'), JSON.stringify(decision) + '\n');
+          g.calibrationReview = decision;
+        }
         changed();
         const verdict = await new Promise((resolve) => { reviewWaiter = resolve; });
         g.proposal = null;
+        g.calibrationReview = null;
         changed();
         return verdict;
       },
@@ -197,7 +207,7 @@ export function createMagicRuntime({
     opts.rules = Boolean(opts.rules);
     const rulesData = opts.rules ? (workshop?.rulesData ?? loadRules()) : null;
     if (opts.rules && !rulesData) throw new Error('The rules aren\'t built yet: run node scripts/build-rules.mjs, or deal without them.');
-    const system = systemPrompt(opts.mode, { commander: Boolean(workshop) });   // fails fast on a rung that isn't built
+    const system = workshop?.pinnedPrompts?.system ?? systemPrompt(opts.mode, { commander: Boolean(workshop) });
     const model = workshop?.pilot?.model ?? await resolveModel();
     if (game?.busy) throw new Error(`Game ${game.id} is still running or filing.`);
     const library = opts.mode === 'knowledge' ? (workshop?.library ?? snapshotKnowledge?.()) : undefined;
@@ -215,6 +225,9 @@ export function createMagicRuntime({
     const recallConfig = workshop?.recallConfig ?? opts.recall_config ?? null;
     const promptMode = workshop?.promptMode ?? recallConfig?.promptMode ?? opts.prompt_mode ?? 'modular';
     const retrievalMode = workshop?.retrievalMode ?? recallConfig?.retrievalMode ?? opts.retrieval_mode ?? 'hybrid';
+    const policyMode = workshop?.policyMode ?? recallConfig?.policyMode ?? opts.policy_mode ?? 'shadow';
+    const knowledgeRouting = workshop?.knowledgeRouting ?? recallConfig?.knowledgeRouting ?? opts.knowledge_routing ?? 'both';
+    const knowledgeRevisions = library ? library.map(node => ({ id: node.id, revision: node.revision })) : null;
     if (workshop) { opts.deck = deckLabel; opts.opponent_deck = oppLabel; }
     if (baseline) opts.file = false;
     const record = createGameRecord({
@@ -222,11 +235,14 @@ export function createMagicRuntime({
       max_tokens: workshop?.pilot?.maxTokens ?? opts.max_tokens, thinking: workshop?.pilot?.thinking ?? false,
       opponent: opts.opponent, opponent_deck: oppLabel, deck: deckLabel, bridge: opts.bridge,
       ...(workshop?.batchId && { batch_id: workshop.batchId }),
+      ...(opts.calibration && { calibration: true }),
       ...(recallConfig ? { recall_config: recallConfig } : {}),
       prompt_mode: promptMode,
       retrieval_mode: retrievalMode,
+      policy_mode: policyMode,
+      knowledge_routing: knowledgeRouting,
       ...(opts.rules ? { rules: { on: true, effective: rulesData.effective } } : {}),
-      ...(library ? { knowledge_revisions: library.map(node => ({ id: node.id, revision: node.revision })) } : {}),
+      ...(knowledgeRevisions ? { knowledge_revisions: knowledgeRevisions } : {}),
       ...(workshop ? { workshop: { id: workshop.deck.id, deck_id: workshop.deck.deckId ?? null, version: workshop.deck.version, commanders,
         deck_memory: deckMemoryMeta,
         ...(!baseline && { game_refs: workshop.deck.gameRefs }),
@@ -273,7 +289,10 @@ export function createMagicRuntime({
           : (recall ? (text, extra = {}) => recall(text, { ...extra, recallConfig }) : null);
         const res = await playGame({
           bridge, callModel: workshop?.pilot?.call ?? callModel, record, mode: opts.mode, temperature: opts.temperature, maxTokens: opts.max_tokens, log, control, recall: gameRecall,
-          captureVisibleState: Boolean(workshop), commander: Boolean(workshop), promptMode, retrievalMode, context: recallConfig?.context ?? null, scheduler: workshop ? 'shadow' : 'off',
+          captureVisibleState: Boolean(workshop), commander: Boolean(workshop), promptMode, retrievalMode, policyMode, knowledgeRouting,
+          deckMemoryRevision: pinnedRevision, knowledgeRevisions,
+          context: recallConfig?.context ?? null, scheduler: workshop ? 'shadow' : 'off',
+          pinnedPrompts: workshop?.pinnedPrompts, calibration: opts.calibration === true,
           recallKnowledge: recallKnowledge ? (args) => recallKnowledge({ ...args, gameId: g.id, library, weights: recallConfig?.knowledgeWeights ?? null }) : null,
           rules: rulesData ? (p) => rulesBlock(rulesData, p) : null,
         });
@@ -319,7 +338,7 @@ export function createMagicRuntime({
     pause() { needCoaching(); game.paused = true; changed(); return snapshot(); },
     resume() { needCoaching(); game.paused = false; game.step_once = false; release(); changed(); return snapshot(); },
     step() { needCoaching(); game.paused = true; game.step_once = true; release(); changed(); return snapshot(); },
-    setReview(on) { needCoaching(); game.review_mode = Boolean(on); changed(); return snapshot(); },
+    setReview(on) { needCoaching(); game.review_mode = game.opts.calibration || Boolean(on); changed(); return snapshot(); },
     stop() {
       if (!game || game.status !== 'running') throw new Error('No game is being played.');
       game.stop_requested = true;
@@ -405,7 +424,9 @@ export function createMagicRuntime({
       const folder = id ? path.join(dir || gamesDir(), id) : game?.folder;
       if (!folder || !fs.existsSync(folder)) return null;
       const read = (name) => (fs.existsSync(path.join(folder, name)) ? fs.readFileSync(path.join(folder, name), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
-      return { id: path.basename(folder), decisions: read('decisions.jsonl'), plans: read('plans.jsonl'), events: read('events.jsonl'),
+      const metaPath = path.join(folder, 'meta.json');
+      const memoryPin = fs.existsSync(metaPath) ? JSON.parse(fs.readFileSync(metaPath, 'utf8')).workshop?.deck_memory ?? null : null;
+      return { id: path.basename(folder), memoryPin, decisions: read('decisions.jsonl'), plans: read('plans.jsonl'), events: read('events.jsonl'),
         observations: read('observations.jsonl'), coach: read('coach.jsonl'), recalls: read('recall.jsonl'), memory_use: read('memory-use.jsonl') };
     },
     planningOn: () => Boolean(game && PLANNING_MODES.has(game.opts.mode)),

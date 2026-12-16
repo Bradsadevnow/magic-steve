@@ -95,6 +95,14 @@ test('snapshot ids are content hashes: game_seq orders states, and the live boar
   assert.equal(committed.length, 5, 'the live board equal to the last transition is not a new revision');
 });
 
+test('a partial transition buffer leaves a gap before the newer live state', () => {
+  const rows = [];
+  const state = createSituation(row => rows.push(row));
+  state.observe(snapshot(10, board()));
+  state.observe({ ...snapshot(19, board(false, 38)), transitions: [snapshot(11, board())] });
+  assert.deepEqual(rows.map(row => [row.game_seq, row.gap]), [[10, false], [11, false], [19, true]]);
+});
+
 const ops = [
   { op: 'establish', type: 'strategy', for: 'goal1', text: 'Win with Lathril' },
   { op: 'establish', type: 'objective', for: 'strategy1', text: 'Make ten Elves',

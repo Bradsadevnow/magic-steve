@@ -3,8 +3,8 @@
 // apart: none of them alone shows that a memory caused a move; controlled replays do that.
 const ORD = n => (n === 1 ? '1st' : n === 2 ? '2nd' : n === 3 ? '3rd' : `${n}th`);
 const num = v => (Number.isFinite(v) ? Number(v.toFixed(2)) : '—');
-const FACTORS = [['semantic', 'Meaning'], ['card', 'Cards'], ['decision', 'Decision'], ['objective', 'Objective'],
-  ['confidence', 'Confidence'], ['provenance', 'Source'], ['trackRecord', 'Track']];
+const FACTORS = [['semantic', 'Semantic'], ['card', 'Card'], ['decision', 'Decision'], ['objective', 'Objective'],
+  ['confidence', 'Confidence'], ['provenance', 'Provenance'], ['trackRecord', 'Track record']];
 
 /** What he did at one decision or planning call, in words. */
 function moveText(row, planning) {

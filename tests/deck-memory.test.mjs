@@ -645,10 +645,11 @@ test('Brew catalog grounding rejects contradicting card mechanics, flags multi-c
   assert.equal(updatedCfg.algorithm, 'semantic');
   assert.equal(updatedCfg.weights.card, 0.5);
   assert.equal(getMagicRecallConfig().algorithm, 'semantic');
-  assert.deepEqual(updatedCfg.context, { decisionMemories: 4, planningMemories: 6, knowledgeNodes: 6, decisionRecentChars: 2500, planningRecentChars: 4000 },
+  assert.deepEqual(updatedCfg.context, { decisionMemories: 20, planningMemories: 20, knowledgeNodes: 20, decisionRecentChars: 2500, planningRecentChars: 4000 },
     'the loosened context caps are the default');
   assert.equal(saveMagicRecallConfig({ context: { decisionMemories: 2 } }).context.decisionMemories, 2);
-  assert.equal(getMagicRecallConfig().context.planningMemories, 6, 'a partial change keeps the other caps');
+  assert.equal(getMagicRecallConfig().context.planningMemories, 20, 'a partial change keeps the other caps');
+  assert.throws(() => saveMagicRecallConfig({ context: { decisionMemories: 21 } }), /Invalid decisionMemories/u);
   assert.throws(() => saveMagicRecallConfig({ context: { decisionRecentChars: 99999 } }), /Invalid decisionRecentChars/u);
   // Situated knowledge recall's weights (M-17) save beside memory's, all 1 until tuned.
   assert.deepEqual(getMagicRecallConfig().knowledgeWeights, { semantic: 1, decision: 1, objective: 1, conditions: 1, archetype: 1, standing: 1, evidence: 1 });
@@ -738,4 +739,19 @@ test('situated recall filters ineligible categories, ranks with 7 factors, and p
   assert.equal(semanticControl.algorithm, 'semantic');
   assert.equal((semanticControl.filteredOut ?? []).length, 0);
   assert.ok(semanticControl.memories.some(m => m.id === mulliganMem.id), 'semantic control does not apply situated eligibility filter');
+
+  const example = admitFact({ key: 'specific_opening_example', category: 'mulligan',
+    fact: 'An opening hand with Forest and Elvish Archdruid is a keep in this situation.',
+    deckId: 'deck-elves', cardNames: ['Forest', 'Elvish Archdruid'] });
+  for (let i = 0; i < 10; i++) admitFact({ key: `entity_${i}`, category: 'synergy',
+    fact: `Elvish Archdruid contributes to mana on development line ${i}.`, deckId: 'deck-elves', cardNames: ['Elvish Archdruid'] });
+  const tuning = searchMemories('Elvish Archdruid opening hand', null, null, null, {
+    deckId: 'deck-elves', topicLimit: 20,
+    situated: { applicability: true, decisionType: 'mulligan', visibleCards: ['Elvish Archdruid'], handCards: ['Elvish Archdruid'] },
+  });
+  assert.deepEqual(tuning.laneLimits, { procedure: 10, entity: 10 });
+  assert.equal(tuning.details[0].id, mulliganMem.id);
+  assert.ok(tuning.details.length > 8, 'the chat search cap does not truncate Commander tuning');
+  assert.deepEqual(tuning.filteredOut.find(item => item.id === example.id)?.missing, ['Forest']);
+  assert.ok(tuning.skipped.some(item => item.reason === 'entity_slots'));
 });

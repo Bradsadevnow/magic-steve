@@ -11,7 +11,6 @@ import { ToolsPanel } from './tools-panel.js';
 import { MagicTable } from './magic-table.js';
 import { SteveDock } from './steve-dock.js';
 import { MagicStats } from './magic-stats.js';
-import { TrackRecords } from './track-records.js';
 import { Workshop } from './workshop.js';
 import { KnowledgeControls } from './knowledge-controls.js';
 import { feelingLabel } from './feelings.js';
@@ -165,14 +164,25 @@ const nerdstatsPanel = document.getElementById('nerdstats-panel');
 const tablePanel = document.getElementById('table-panel');
 // Steve's column beside every tab: Chat, Table talk and Talk it through (steve-dock.js).
 const steveDock = new SteveDock(document);
-const magicStats = new MagicStats(document);
-const trackRecords = new TrackRecords(document);
+const magicStats = new MagicStats(document, {
+  onInspect: (game, decision, memory) => {
+    showView('table');
+    magicTable.setScreen('mind');
+    return magicTable.mind?.openRecorded(game, decision, memory);
+  },
+});
 const magicTable = new MagicTable(document, {
   onLive: running => steveDock.live(running),
   onTalk: open => steveDock.talk(open),
   onFeedback: () => { if (magicTable.screen !== 'coach') steveDock.setChannel('table', { focus: true }); },
   onTableLine: () => steveDock.notify('table'),
   onWorkshop: async (id, version) => { showView('workshop'); await workshop.open(id, version); },
+});
+document.getElementById('commander-replays')?.addEventListener('click', () => {
+  showView('nerdstats');
+  const picker = document.getElementById('stats-replay-game');
+  picker?.scrollIntoView({ block: 'center' });
+  picker?.focus({ preventScroll: true });
 });
 const workshopPanel = document.getElementById('workshop-panel');
 const workshopMemorySubview = document.getElementById('workshop-memory-subview');
@@ -444,7 +454,7 @@ function showView(requestedView) {
   }
   if (view === 'knowledge') void knowledgeControls.refresh?.();
   behavior.setVisible(view === 'nerdstats');
-  if (view === 'nerdstats') { void magicStats.load(); void trackRecords.load(); }
+  if (view === 'nerdstats') { void magicStats.load(); }
   tools.setVisible(true);
   settingsPanel.hidden = view !== 'settings';
   applyMemorySubview();

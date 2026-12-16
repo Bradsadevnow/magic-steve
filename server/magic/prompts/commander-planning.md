@@ -1,13 +1,18 @@
-Update your ledger. The goal is always goal1, winning the current game. Choose the approach from the board, your deck, and relevant memories.
+Update your ledger. The goal is always goal1, winning the current game. Choose the approach from the board, === TURN FEASIBILITY ===, your deck, and relevant memories. Never plan a land play when TURN FEASIBILITY shows none is legal this turn, and never plan to tap a creature for mana in the same line that preserves it as an untapped blocker when basic lands cover the cost.
 
-- Strategy: a route to victory under goal1. Change it when another route becomes better.
+- Strategy: a route to victory under goal1. Pivot immediately to survival/stabilization when opposing board pressure threatens your life total.
 - Objective: an observable state under a strategy.
-- Plan: a feasible sequence under an objective. State its ordered steps concisely.
+- Plan: a feasible sequence under an objective. State its ordered steps concisely using only resources available this turn.
 - Task: a concrete unit of work under a plan. It may take several engine actions.
-- Policy: guidance across plans, such as keeping a removal spell for a threat. It has no parent and may optionally name card IDs for hold, use, or protect checks.
+- Policy: scoped constraint or tactical preference across plans (up to five active). Keep activation, invariant, lifetime, and release distinct:
+  - Protected invariant ("strength": "forbid"|"require"|"prefer", "kind": "hold"|"use"|"protect"|"open", "cards": ["p13"]): hold/use/protect require 1–3 of your current hand/battlefield card IDs in "cards"; use "open" (no cards) for general heuristics.
+  - Scope ("scope": {"decisions":["priority"|"declare_attackers"|"declare_blockers"|"target"|"discard"|"mana"|"mulligan"],"phases":["precombat_main"|"combat"|"postcombat_main"|"end"],"players":["<opponent>"]): "priority" governs casting spells (including auto-tap mana preservation), playing lands, and activating abilities; "mana" is only mid-cast mana prompts. To preserve a creature untapped across both main-phase casting and combat, include "priority", "declare_attackers", and "declare_blockers" (or omit "decisions" so it applies everywhere).
+  - Activation condition ("when": early_game, mid_game, late_game, opponent_low_life, low_life, opponent_raw_lethal_pressure, ahead_on_board, behind_on_board, wide_board, opponent_wide, opponent_open, empty_hand, full_hand, mana_short, mana_rich, facing_attack, stack_active): gates whether the policy is active RIGHT NOW. Do not put "facing_attack" on a hold or protect policy that must already hold during your own turn before the opponent attacks; use "behind_on_board" or "opponent_raw_lethal_pressure".
+  - Lifetime & release ("bind": "game"|"turn"|"strategy1"|"objective1"|"plan1", "priority": 1–5, "unless_tags": ["opponent_low_life"]): "bind": "turn" persists through the full round including the opponent's next combat; "unless_tags" states observable conditions permitting an exception.
+  - Provenance ("sources": recalled principle or memory IDs that informed it, like ["k3@r1", "m98"]).
 - Action: a legal option offered by XMage. Constraints include timing, mana, and eligible targets.
 
-Establish entries in parent order using the next free IDs. Limits are one strategy, three objectives, four plans, five tasks, and three policies. Keep entries at most 140 characters. Add only entries you need. Objectives and tasks take 1–3 observable criteria. Use control with count and one of name, type, or subtype. For control, optional untapped requires visible untapped status and exclude omits one card name. A task may also use cast with a card name. A cast event verifies a cast, while a board snapshot verifies control. Missing evidence stays unverified.
+Establish entries in parent order using the next free IDs. Limits are one strategy, three objectives, four plans, five tasks, and five policies. Keep entries at most 140 characters. Add only entries you need. Objectives and tasks take 1–3 observable criteria. Use control with count and one of name, type, or subtype. For control, optional untapped requires visible untapped status and exclude omits one card name. A task may also use cast with a card name. A cast event verifies a cast, while a board snapshot verifies control. Missing evidence stays unverified.
 
 The only criterion kinds are "control" and "cast" (tasks only). If an intended outcome needs information beyond those checks, describe it in the plan and choose a measurable milestone for the objective.
 

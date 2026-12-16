@@ -3,12 +3,12 @@
 // ↗ Planner pop-out. Live follows each new decision; Replay holds the
 // decision you picked and only counts what arrives. Every panel reads that decision's own records (mind-snapshot.js).
 import { decisionSnapshot, followState, inspectable } from './mind-snapshot.js';
-import { outcomeText } from './task-scheduler.js';
+import { outcomeText, renderWireSteve } from './task-scheduler.js';
 
 const MAIN = ['observe', 'plan', 'recall', 'decide', 'checks'];
-const ICON = { observe: '👁️', plan: '🗺️', schedule: '🗓️', recall: '🔮', decide: '💭', checks: '✅' };
+const ICON = { observe: '👁️', plan: '🗺️', schedule: '📡', recall: '🔮', decide: '💭', checks: '✅' };
 const FEEDS = { observe: 'board → planner, recall, prompt', plan: 'ledger → recall and prompt', recall: 'memories + knowledge → prompt',
-  decide: 'move → XMage', checks: 'after the move', schedule: 'reads ledger + legal choices; recorded only' };
+  decide: 'move → XMage', checks: 'after the move', schedule: 'filtered · routes applicable policies to prompt' };
 const ORD = n => (n === 1 ? '1st' : n === 2 ? '2nd' : n === 3 ? '3rd' : `${n}th`);
 const num = v => (Number.isFinite(v) ? Number(v.toFixed(2)) : '—');
 
@@ -44,16 +44,40 @@ export class MindView {
   }
 
   /** Every table update: the game's decision list. Live mode moves on; replay stays put. */
-  update(gameId, decisions = []) {
+  update(gameId, decisions = [], liveFrame = gameId === this.gameId ? this.liveFrame : null) {
+    this.liveInput = [gameId, decisions, liveFrame];
+    if (this.archived) return;
     if (gameId !== this.gameId) {
       Object.assign(this, { gameId, history: null, mode: 'live', selected: null, pinnedAt: null });
     }
+    this.liveFrame = liveFrame;
     this.list = inspectable(decisions).map(d => d.n);
+    const proposed = liveFrame?.decision.n;
+    if (proposed != null && !this.list.includes(proposed)) this.list.push(proposed);
     const state = followState({ mode: this.mode, selected: this.selected, list: this.list, pinnedAt: this.pinnedAt });
     this.selected = state.selected;
     this.waiting = state.waiting;
-    if (this.selected != null && !this.history?.decisions?.some(d => d.n === this.selected)) this.load();
+    if (this.selected != null && this.selected !== proposed && !this.history?.decisions?.some(d => d.n === this.selected)) this.load();
     else this.render();
+  }
+
+  async openRecorded(game, decision, memory = null) {
+    this.archived = true;
+    this.openMemory = memory;
+    this.stage = memory ? 'recall' : 'decide';
+    const request = this.archiveRequest = {};
+    Object.assign(this, { gameId: game, history: null, liveFrame: null, selected: decision, mode: 'replay', list: [], waiting: 0, error: null });
+    this.render();
+    try {
+      const history = await this.request(`/api/magic/history?id=${encodeURIComponent(game)}`);
+      if (!this.archived || this.archiveRequest !== request) return;
+      this.history = history;
+      this.list = history.decisions.map(row => row.n);
+      if (!this.list.includes(decision)) this.error = 'This decision is absent from the saved game.';
+    } catch (error) {
+      if (this.archived && this.archiveRequest === request) this.error = error.message;
+    }
+    this.render();
   }
 
   /** Pick a decision: that is replay, until Back to live. */
@@ -62,11 +86,19 @@ export class MindView {
     if (this.mode !== 'replay') this.pinnedAt = this.list.at(-1);
     this.mode = 'replay';
     this.selected = n;
+    if (this.archived) { this.render(); return; }
     this.update(this.gameId, this.list.map(x => ({ n: x })));
     this.hooks.onSelect?.(n);
   }
 
   live() {
+    if (this.archived) {
+      this.archived = false;
+      this.gameId = null;
+      this.error = null;
+      this.update(...(this.liveInput ?? [null, []]));
+      return;
+    }
     this.mode = 'live';
     this.pinnedAt = null;
     this.update(this.gameId, this.list.map(x => ({ n: x })));
@@ -88,7 +120,7 @@ export class MindView {
       const id = this.gameId;
       try {
         const data = await this.request(`/api/magic/history?id=${encodeURIComponent(id)}`);
-        if (id !== this.gameId) return;
+        if (id !== this.gameId || this.archived) return;
         this.history = data;
         this.fetchedAt = Date.now();
         this.error = null;
@@ -105,6 +137,7 @@ export class MindView {
     const prev = this.button('btn sm quiet', '◀', () => this.step(-1), 'Previous decision');
     const next = this.button('btn sm quiet', '▶', () => this.step(1), 'Next decision');
     bar.append(live, replay, prev, next);
+    if (this.archived) bar.append(this.el('span', 'subtext', this.gameId));
     if (this.mode === 'replay' && this.waiting) {
       bar.append(this.button('mind-waiting', `✨ ${this.waiting} new decision${this.waiting === 1 ? '' : 's'} · back to live`, () => this.live()));
     }
@@ -229,6 +262,65 @@ export class MindView {
     return out;
   }
 
+  thoughtRoute(snap) {
+    const box = this.el('section', 'trace-route');
+    box.append(this.el('h5', null, 'ThoughtRoute'));
+    const label = this.el('label', 'field-label', 'Memory or principle ID');
+    const input = this.el('input');
+    input.placeholder = '136 or k_…';
+    if (this.openMemory != null) input.value = String(this.openMemory);
+    label.append(input);
+    const output = this.el('div');
+    const trace = async () => {
+      const value = input.value.trim();
+      if (value.startsWith('k_')) {
+        const node = snap.knowledge?.nodes?.find(item => item.id === value);
+        const detail = snap.knowledge?.details?.find(item => item.id === value);
+        const gated = snap.knowledge?.filtered_out?.find(item => item.id === value);
+        output.replaceChildren();
+        this.kv(output, 'Principle', node?.principle ?? gated?.title ?? value);
+        this.kv(output, 'Revision', node?.revision ?? 'Unavailable');
+        this.kv(output, 'Eligibility', gated?.reason?.replaceAll('_', ' ') ?? (detail ? 'Passed' : 'Unavailable in trace'));
+        this.kv(output, 'Rank', detail?.rank ?? 'Unavailable');
+        this.kv(output, 'Prompt', node ? 'Delivered' : gated ? 'Excluded by eligibility' : 'No delivery recorded');
+        if (node?.evidence_refs?.length) output.append(this.el('pre', 'mind-pre', JSON.stringify(node.evidence_refs, null, 2)));
+        return;
+      }
+      const id = Number(value.replace(/^#/, ''));
+      if (!Number.isInteger(id) || id < 1) return;
+      const pin = this.history?.memoryPin;
+      const recall = snap.recall;
+      const skipped = recall?.skipped?.find(row => row.id === id);
+      const gated = recall?.filtered_out?.find(row => row.id === id);
+      const folded = snap.knowledge?.absorbed?.find(row => row.memory === id);
+      const delivered = recall?.shown?.includes(id) || Boolean(folded) || recall?.memories?.some(row => row.id === id && row.injected !== false);
+      const ranked = skipped ?? recall?.selected?.find(row => row?.id === id) ?? recall?.memories?.find(row => row.id === id);
+      output.replaceChildren();
+      this.kv(output, 'Pinned revision', pin?.revision ?? recall?.pinned_revision ?? 'Unavailable');
+      this.kv(output, 'Eligibility', gated?.reason?.replaceAll('_', ' ') ?? (ranked || delivered ? 'Passed' : 'Unavailable in trace'));
+      this.kv(output, 'Raw relevance rank', ranked?.rawRank ?? 'Unavailable');
+      this.kv(output, 'Score rank', ranked?.scoreRank ?? 'Unavailable');
+      this.kv(output, 'Prompt', delivered ? (folded ? 'Delivered under shared knowledge' : 'Delivered') :
+        skipped ? `Skipped · ${skipped.reason}` : gated ? 'Excluded by eligibility' : 'No delivery recorded');
+      this.kv(output, 'Executor citation', snap.cited.includes(id) ? 'Cited' : 'No citation recorded');
+      if (!pin?.deck_id || pin.revision == null) return;
+      const query = new URLSearchParams({ deck: pin.deck_id, branch: pin.branch, revision: pin.revision, id });
+      try {
+        const data = await this.request(`/api/magic/memory-source?${query}`);
+        if (input.value.trim() !== value) return;
+        const memory = data.memory;
+        if (!memory) { this.kv(output, 'Revision lookup', 'ID absent'); return; }
+        output.insertBefore(this.el('p', 'mi-detail-fact', memory.fact), output.firstChild);
+        const games = JSON.parse(memory.activity_refs_json ?? '[]').map(ref => ref.activity_run_id).filter(Boolean);
+        const turns = JSON.parse(memory.source_turn_ids ?? '[]');
+        this.kv(output, 'Source', [...games, ...turns.map(turn => `turn record ${turn}`)].join(' · '));
+      } catch (error) { this.kv(output, 'Revision lookup', error.message); }
+    };
+    box.append(label, this.button('btn sm quiet', 'Trace item', trace), output);
+    if (this.openMemory != null && this.archived) void trace();
+    return box;
+  }
+
   detail(snap) {
     const box = this.el('div', `mind-detail detail-${this.stage}`);
     const s = snap.stages.find(x => x.key === this.stage);
@@ -242,6 +334,12 @@ export class MindView {
       for (const c of snap.choices) legal.append(this.el('span', 'table-chip', `${c.name}${c.action ? ` · ${c.action}` : ''}`));
       if (snap.choices.length) box.append(this.el('p', 'subtext', `${snap.choices.length} legal choices`), legal);
     } else if (this.stage === 'plan') {
+      if (snap.planningTrigger) {
+        const { status, reason, state_revision: revision } = snap.planningTrigger;
+        this.kv(box, 'Planning status', status.replace(/_/gu, ' '));
+        this.kv(box, 'Reason', reason.replace(/_/gu, ' '));
+        this.kv(box, 'Planning seat revision', revision);
+      }
       if (snap.planning) {
         box.append(this.el('p', 'subtext', `Planning call ${snap.planning.n} ran right before this decision.`));
         for (const a of snap.planning.applied) box.append(this.el('p', 'mind-op', `✓ ${a.op} ${a.id ?? ''}${a.text ? `: ${a.text}` : ''}${a.why ? ` — ${a.why}` : ''}`));
@@ -252,24 +350,31 @@ export class MindView {
       }
       if (snap.ledger.text) box.append(this.el('p', 'subtext', `Exactly as decision #${snap.ledger.seen_at}'s prompt showed it:`), this.el('pre', 'mind-pre', snap.ledger.text));
     } else if (this.stage === 'schedule') {
-      box.append(this.el('p', 'subtext', 'Shadow mode: computed from the ledger and XMage\'s legal choices before he answered, recorded on the decision, never put in his prompt.'));
-      if (!snap.schedule) box.append(this.el('p', 'subtext', 'Not recorded for this decision (older game, pass-only stop, or no tasks).'));
-      const lanes = this.el('div', 'ts-lanes');
-      for (const [status, label] of [['ready', 'Ready'], ['blocked', 'Blocked'], ['pursuing', 'Pursuing']]) {
-        const lane = this.el('section', `ts-lane ts-${status}`);
-        const tasks = (snap.schedule?.tasks ?? []).filter(t => t.status === status);
-        lane.append(this.el('h4', null, `${label} · ${tasks.length}`));
-        for (const t of tasks) {
-          const card = this.el('div', `ts-task${snap.schedule.outcome?.task === t.id ? ' ts-selected' : ''}`);
-          card.append(this.el('strong', null, t.id), this.el('span', null, ` ${t.text}`));
-          if (t.choices?.length) card.append(this.el('p', 'ts-reason', `legal now: ${t.choices.join(', ')}`));
-          if (t.reason) card.append(this.el('p', 'ts-reason', t.reason));
-          lane.append(card);
-        }
-        lanes.append(lane);
+      if (snap.policyTrace) {
+        box.append(renderWireSteve(this.document, snap.policyTrace, { decisionN: snap.n, turn: snap.turn }));
+      } else {
+        box.append(this.el('p', 'subtext', 'Shadow mode: computed from the ledger and XMage\'s legal choices before he answered, recorded on the decision, never put in his prompt.'));
       }
-      if (snap.schedule) box.append(lanes, this.el('p', 'mind-kv', `His move: ${outcomeText(snap.schedule.outcome)}`));
+      if (!snap.schedule && !snap.policyTrace) box.append(this.el('p', 'subtext', 'Not recorded for this decision (older game, pass-only stop, or no tasks).'));
+      if (snap.schedule) {
+        const lanes = this.el('div', 'ts-lanes');
+        for (const [status, label] of [['ready', 'Ready'], ['blocked', 'Blocked'], ['pursuing', 'Pursuing']]) {
+          const lane = this.el('section', `ts-lane ts-${status}`);
+          const tasks = (snap.schedule?.tasks ?? []).filter(t => t.status === status);
+          lane.append(this.el('h4', null, `${label} · ${tasks.length}`));
+          for (const t of tasks) {
+            const card = this.el('div', `ts-task${snap.schedule.outcome?.task === t.id ? ' ts-selected' : ''}`);
+            card.append(this.el('strong', null, t.id), this.el('span', null, ` ${t.text}`));
+            if (t.choices?.length) card.append(this.el('p', 'ts-reason', `legal now: ${t.choices.join(', ')}`));
+            if (t.reason) card.append(this.el('p', 'ts-reason', t.reason));
+            lane.append(card);
+          }
+          lanes.append(lane);
+        }
+        box.append(lanes, this.el('p', 'mind-kv', `His move: ${outcomeText(snap.schedule.outcome)}`));
+      }
     } else if (this.stage === 'recall') {
+      box.append(this.thoughtRoute(snap));
       if (!snap.recall) box.append(this.el('p', 'subtext', 'No memory recall for this decision.'));
       else {
         this.kv(box, 'Query', snap.recall.query);
@@ -289,7 +394,14 @@ export class MindView {
         box.append(more);
       }
     } else {
-      for (const v of snap.checks.plan_check) box.append(this.el('p', `mind-op verdict-${v.verdict}`, `${v.plan}: ${v.verdict}${v.why ? ` — ${v.why}` : ''}`));
+      for (const v of snap.checks.plan_check) {
+        const extra = [v.applicability ? `scope:${v.applicability}` : null, v.justified_by ? `by ${v.justified_by}` : null, v.sources?.length ? `src:${v.sources.join(',')}` : null].filter(Boolean).join(' · ');
+        box.append(this.el('p', `mind-op verdict-${v.verdict}`, `${v.plan}: ${v.verdict}${extra ? ` (${extra})` : ''}${v.why ? ` — ${v.why}` : ''}`));
+      }
+      if (snap.policyTrace?.exception_audit) {
+        const ex = snap.policyTrace.exception_audit;
+        this.kv(box, 'Exception audit', `${ex.target_policy} → ${ex.status.toUpperCase()} (${ex.reason})`);
+      }
       this.kv(box, 'Serves', snap.checks.serves ? `${snap.checks.serves}${snap.checks.serves_valid === false ? ' (not an active task)' : ''}` : null);
       if (snap.schedule?.outcome) this.kv(box, 'Scheduler', outcomeText(snap.schedule.outcome));
       this.kv(box, 'Cited memories', snap.cited.length ? snap.cited.map(id => `#${id}`).join(', ') : null);
@@ -301,15 +413,19 @@ export class MindView {
   render() {
     const root = this.refs.root;
     if (!root) return;
+    if (this.refs.liveGrid) this.refs.liveGrid.hidden = Boolean(this.archived);
     root.hidden = !this.gameId;
     if (!this.gameId) return;
-    const snap = this.selected != null && this.history ? decisionSnapshot(this.history, this.selected) : null;
+    const frame = this.liveFrame;
+    const provisional = frame?.decision.n === this.selected;
+    const snap = provisional && frame ? decisionSnapshot({ ...frame, decisions: [frame.decision] }, this.selected)
+      : this.selected != null && this.history ? decisionSnapshot(this.history, this.selected) : null;
     const parts = [this.modeBar()];
     if (this.error) parts.push(this.el('p', 'mi-error', this.error));
     if (!snap) parts.push(this.el('p', 'subtext mind-empty', this.selected == null ? 'Waiting for his first decision.' : 'Loading the decision…'));
     else {
       const title = this.el('p', 'mind-title');
-      title.append(this.el('span', 'mind-n', `#${snap.n}${snap.turn ? ` · T${snap.turn}` : ''}`), ` ${snap.message}`);
+      title.append(this.el('span', 'mind-n', `#${snap.n}${snap.turn ? ` · T${snap.turn}` : ''}`), ` ${snap.message}${provisional ? ' · awaiting review' : ''}`);
       parts.push(title, this.ribbon(snap), this.detail(snap));
     }
     root.replaceChildren(...parts);

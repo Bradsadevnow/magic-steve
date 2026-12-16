@@ -22,6 +22,7 @@ import { DecisionFeedback } from '../public/js/decision-feedback.js';
 import { renderChatMarkdown } from '../public/js/chat-markdown.js';
 import { KnowledgeControls } from '../public/js/knowledge-controls.js';
 import { SteveDock } from '../public/js/steve-dock.js';
+import { MindView } from '../public/js/mind-view.js';
 import { MagicStats } from '../public/js/magic-stats.js';
 import { TrackRecords } from '../public/js/track-records.js';
 
@@ -115,12 +116,12 @@ test('DecisionFeedback targets the current proposal in the decision window befor
   fb.update(
     'game1',
     [{ n: 215, turn: 13, message: 'Old decision', move: 'no', decided_by: 'steve' }],
-    { n: 216, describe: 'Activate Timberwatch Elf', why: 'Pump Lathril.' },
+    { n: 216, attempt: 1, describe: 'Activate Timberwatch Elf', why: 'Pump Lathril.' },
     { turn: 13, message: 'Play instants and activated abilities' },
   );
   assert.equal(fb.latest.decision.n, 216);
   assert.equal(fb.latest.decision.isCurrentProposal, true);
-  assert.match(fb.status.textContent, /Current decision #216/);
+  assert.match(fb.status.textContent, /Proposed decision #216/);
   fb.update('game1', [{ n: 216, turn: 13, message: 'Play instants and activated abilities', move: 'p112', decided_by: 'steve' }], null, null);
   assert.equal(fb.latest.decision.n, 216);
   assert.equal(fb.latest.decision.isCurrentProposal, undefined);
@@ -1327,4 +1328,27 @@ test('cockpit charm: his mood tints the art, the token cat gets sleepy, new memo
   tick();
   assert.equal(line.textContent, MASCOT_LINES[1], 'the line rotates');
   assert.match(empty.children.find(child => child.className === 'chat-mascot-peek').innerHTML, /mascot-ear-left/);
+});
+
+
+test('ThoughtRoute opens the archived decision and resolves the memory at that game’s pinned revision', async () => {
+  const root = new Element();
+  const liveGrid = new Element();
+  const deckPin = { deck_id: 'elves', branch: 'main', revision: 129 };
+  const requests = [];
+  const mind = new MindView({ createElement: () => new Element() }, { root, liveGrid }, async url => {
+    requests.push(url);
+    if (url.includes('history')) return { memoryPin: deckPin, decisions: [{ n: 3, message: 'Mulligan?' }], recalls: [
+      { n: 3, kind: 'decision', pinned_revision: 129, skipped: [{ id: 136, rawRank: 5, reason: 'slots' }] },
+    ] };
+    return { memory: { fact: 'Mulligan one-land hands without development.', source_turn_ids: '[1097]' } };
+  });
+  await mind.openRecorded('opening', 3, 136);
+  mind.update('live-game', [{ n: 50 }]);
+  assert.equal(mind.selected, 3);
+  assert.equal(liveGrid.hidden, true);
+  assert.equal(requests[0], '/api/magic/history?id=opening');
+  assert.equal(requests[1], '/api/magic/memory-source?deck=elves&branch=main&revision=129&id=136');
+  const text = node => node?.children ? [node.textContent, ...node.children.map(text)].join(' ') : String(node ?? '');
+  assert.match(text(root), /Mulligan one-land hands without development.*129.*Raw relevance rank.*5.*Skipped.*slots.*turn record 1097/su);
 });

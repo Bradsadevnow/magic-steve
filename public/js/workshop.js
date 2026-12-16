@@ -85,6 +85,8 @@ export class Workshop {
     on('editor-setup', 'click', setup);
     submit('rename', () => this.edit({ name: this.get('name').value }));
     on('sort', 'change', () => this.renderDecklist());
+    on('view-mode', 'change', () => this.renderDecklist());
+    on('filter', 'input', () => this.renderDecklist());
     this.dropTarget('deck-board', drag => drag.source === 'brew', drag => [{ action: 'add', name: drag.name }]);
     this.dropTarget('cut-zone', drag => drag.source === 'deck', drag => [{ action: 'remove', name: drag.name }]);
     this.dropTarget('command-zone', drag => drag.commander && drag.name !== this.deck.draft.commander, drag => {
@@ -595,76 +597,188 @@ export class Workshop {
     this.get('card-detail').showModal();
   }
 
+  manaPips(cost) {
+    const wrap = this.node('span', '', 'mtg-pips');
+    const firstFace = String(cost || '').split(' // ')[0];
+    for (const [, raw] of firstFace.matchAll(/\{([^}]+)\}/gu)) {
+      const sym = raw.trim().toUpperCase();
+      const tone = /^[WUBRGC]$/.test(sym) ? sym : sym.includes('/') ? sym.split('/').find(c => /^[WUBRG]$/.test(c)) || 'num' : 'num';
+      const pip = this.node('span', sym.replace('/', ''), `mtg-pip mtg-pip--${tone}`);
+      wrap.append(pip);
+    }
+    return wrap;
+  }
+
+  primaryTypeGroup(card = {}) {
+    if (card.isLand) return 'Lands';
+    const t = String(card.type || '');
+    for (const [needle, label] of [
+      ['Creature', 'Creatures'], ['Planeswalker', 'Planeswalkers'], ['Instant', 'Instants'],
+      ['Sorcery', 'Sorceries'], ['Artifact', 'Artifacts'], ['Enchantment', 'Enchantments'], ['Land', 'Lands'],
+    ]) {
+      if (new RegExp(`\\b${needle}\\b`, 'iu').test(t)) return label;
+    }
+    return 'Other';
+  }
+
+  renderStatsBar(list, analysis, deck) {
+    const bar = this.get('stats-bar');
+    if (!bar) return;
+    bar.replaceChildren();
+    if (!list) return;
+    const totalCards = (list.commander ? 1 : 0) + (list.cards || []).reduce((sum, c) => sum + (c.count || 1), 0);
+    const issues = deck?.checks?.issues || [];
+    const summary = this.node('div', '', 'workshop-stats-summary');
+    summary.append(
+      this.node('span', `${totalCards}/100 cards`, `workshop-stat-pill${totalCards === 100 ? ' is-ok' : ''}`),
+      this.node('span', issues.length ? `${issues.length} check${issues.length === 1 ? '' : 's'}` : '✓ Legal',
+        `workshop-stat-pill${issues.length ? ' is-warn' : ' is-ok'}`),
+    );
+    const typeCounts = new Map();
+    for (const entry of list.cards || []) {
+      const card = Object.hasOwn(analysis?.cards || {}, entry.name) ? analysis.cards[entry.name] : {};
+      const grp = this.primaryTypeGroup(card);
+      typeCounts.set(grp, (typeCounts.get(grp) || 0) + (entry.count || 1));
+    }
+    const typeChips = this.node('div', '', 'workshop-stats-types');
+    for (const grp of ['Creatures', 'Instants', 'Sorceries', 'Artifacts', 'Enchantments', 'Planeswalkers', 'Lands']) {
+      const n = typeCounts.get(grp);
+      if (n) typeChips.append(this.node('span', `${n} ${grp}`, 'workshop-type-count'));
+    }
+    const curve = analysis?.curve || [];
+    const maxCurve = Math.max(1, ...curve.map(b => b.count || 0));
+    const curveEl = this.node('div', '', 'workshop-stats-curve');
+    for (const b of curve) {
+      const col = this.node('div', '', 'workshop-curve-col');
+      col.title = `MV ${b.label}: ${b.count} cards`;
+      const fill = this.node('span', '', 'workshop-curve-bar');
+      fill.style.height = `${Math.max(4, Math.round(((b.count || 0) / maxCurve) * 24))}px`;
+      col.append(fill, this.node('span', b.label, 'workshop-curve-label'));
+      curveEl.append(col);
+    }
+    bar.append(summary, typeChips, curveEl);
+  }
+
   renderDecklist() {
     const deck = this.deck;
     if (!deck) return;
     const saved = deck.versions.find(item => item.version === this.version);
     const list = saved?.draft ?? deck.draft;
     const analysis = saved ? this.savedAnalysis : deck.analysis;
-    const byMana = this.get('sort').value === 'mana';
+    this.renderStatsBar(list, analysis, deck);
+    const mode = this.get('sort')?.value || 'type';
+    const viewMode = this.get('view-mode')?.value || 'stacks';
+    const filterText = (this.get('filter')?.value || '').trim().toLowerCase();
+    const TYPE_ORDER = ['Creatures', 'Planeswalkers', 'Instants', 'Sorceries', 'Artifacts', 'Enchantments', 'Other', 'Lands'];
     const groups = new Map();
     const alphabetical = [...list.cards].sort((a, b) => a.name.localeCompare(b.name));
     for (const entry of alphabetical) {
       const card = Object.hasOwn(analysis.cards, entry.name) ? analysis.cards[entry.name] : {};
-      const groupKey = !byMana ? 0 : card.isLand ? Infinity : card.manaValue ?? 'unknown';
+      if (filterText && !`${entry.name} ${card.type || ''} ${card.text || ''}`.toLowerCase().includes(filterText)) continue;
+      const groupKey = mode === 'type'
+        ? this.primaryTypeGroup(card)
+        : mode === 'mana'
+          ? (card.isLand ? Infinity : card.manaValue ?? 'unknown')
+          : 'All cards';
       if (!groups.has(groupKey)) groups.set(groupKey, []);
       groups.get(groupKey).push({ ...entry, card });
     }
-    const order = key => key === 'unknown' ? Number.MAX_VALUE : key;
+    const order = key => {
+      if (mode === 'type') {
+        const idx = TYPE_ORDER.indexOf(key);
+        return idx === -1 ? 99 : idx;
+      }
+      return key === 'unknown' ? Number.MAX_VALUE : key;
+    };
     const sections = [...groups].sort(([a], [b]) => order(a) === order(b) ? 0 : order(a) < order(b) ? -1 : 1);
     const rendered = this.get('list');
     rendered.replaceChildren();
-    if (list.commander) {
-      const cmdSection = this.node('section', '', 'workshop-mana-group');
-      cmdSection.append(this.node('h3', 'Commander'));
-      const cmdTiles = this.node('ul', '', 'workshop-card-grid');
-      const cmdCard = analysis?.commanderCard ?? { art: analysis?.commanderArt ?? null };
-      const tile = this.node('li', '', 'workshop-deck-card');
-      const preview = this.button('', () => this.showCard(list.commander, cmdCard), 'workshop-deck-card-art');
-      preview.setAttribute('aria-label', list.commander + ', Commander');
-      if (cmdCard.art) {
+    rendered.className = viewMode === 'stacks' ? 'workshop-list workshop-columns' : 'workshop-list';
+
+    const buildTile = ({ name, count, card, isCommander = false }) => {
+      const tooltip = [
+        isCommander ? `${name} (Commander)` : name,
+        [card.cost, card.type].filter(Boolean).join(' · '),
+        card.text,
+      ].filter(Boolean).join('\n');
+      if (viewMode === 'stacks') {
+        const row = this.node('li', '', `workshop-stack-card${isCommander ? ' is-commander' : ''}`);
+        const btn = this.button('', () => this.showCard(name, card), 'workshop-stack-btn');
+        btn.title = tooltip;
+        btn.setAttribute('aria-label', isCommander ? `${name}, Commander` : count === 1 ? name : `${name}, ${count} copies`);
+        if (card.art) {
+          const bg = this.node('img', '', 'workshop-stack-art');
+          bg.src = card.art; bg.alt = ''; bg.loading = 'lazy'; bg.draggable = false;
+          btn.append(bg);
+        }
+        const qty = this.node('span', isCommander ? '👑' : `${count}×`, 'workshop-stack-qty');
+        const info = this.node('span', '', 'workshop-stack-info');
+        info.append(this.node('strong', name, 'workshop-stack-name'));
+        const meta = [card.type, card.manaValue != null && !card.isLand ? `MV ${card.manaValue}` : ''].filter(Boolean).join(' · ');
+        if (meta) info.append(this.node('span', meta, 'workshop-stack-meta'));
+        btn.append(qty, info);
+        if (card.cost) btn.append(this.manaPips(card.cost));
+        row.append(btn);
+        if (!saved && !isCommander) {
+          this.makeDraggable(btn, { name, source: 'deck', commander: card.commander });
+          const remove = this.button('×', () => void this.edit({ edits: [{ action: 'remove', name }] }), 'workshop-remove-card');
+          remove.title = 'Remove a copy of ' + name;
+          remove.setAttribute('aria-label', remove.title);
+          row.append(remove);
+        }
+        return row;
+      }
+      const tile = this.node('li', '', `workshop-deck-card${isCommander ? ' is-commander' : ''}`);
+      const preview = this.button('', () => this.showCard(name, card), 'workshop-deck-card-art');
+      preview.title = tooltip;
+      preview.setAttribute('aria-label', isCommander ? `${name}, Commander` : count === 1 ? name : `${name}, ${count} copies`);
+      if (card.art) {
         const img = this.node('img');
-        img.src = cmdCard.art; img.alt = ''; img.loading = 'lazy'; img.draggable = false;
+        img.src = card.art; img.alt = ''; img.loading = 'lazy'; img.draggable = false;
         preview.append(img);
       }
-      preview.append(this.node('strong', list.commander, 'workshop-deck-card-name'));
+      if (card.cost) preview.append(this.manaPips(card.cost));
+      const label = this.node('div', '', 'workshop-deck-card-meta');
+      label.append(this.node('strong', name, 'workshop-deck-card-name'));
+      if (card.type) label.append(this.node('span', card.type, 'workshop-deck-card-type'));
+      preview.append(label);
+      if (isCommander) preview.append(this.node('span', '👑', 'workshop-copies'));
+      else if (count > 1) preview.append(this.node('span', '×' + count, 'workshop-copies'));
       tile.append(preview);
-      cmdTiles.append(tile);
+      if (!saved && !isCommander) {
+        this.makeDraggable(preview, { name, source: 'deck', commander: card.commander });
+        const remove = this.button('×', () => void this.edit({ edits: [{ action: 'remove', name }] }), 'workshop-remove-card');
+        remove.title = 'Remove a copy of ' + name;
+        remove.setAttribute('aria-label', remove.title);
+        tile.append(remove);
+      }
+      return tile;
+    };
+
+    if (list.commander && (!filterText || list.commander.toLowerCase().includes(filterText))) {
+      const cmdSection = this.node('section', '', viewMode === 'stacks' ? 'workshop-column workshop-column--commander' : 'workshop-mana-group');
+      cmdSection.append(this.node('h3', '👑 Commander'));
+      const cmdTiles = this.node('ul', '', viewMode === 'stacks' ? 'workshop-stack-list' : 'workshop-card-grid');
+      const cmdCard = analysis?.commanderCard ?? { art: analysis?.commanderArt ?? null };
+      cmdTiles.append(buildTile({ name: list.commander, count: 1, card: cmdCard, isCommander: true }));
       cmdSection.append(cmdTiles);
       rendered.append(cmdSection);
     }
     for (const [key, cards] of sections) {
-      const section = this.node('section', '', 'workshop-mana-group');
-      if (byMana) {
-        const name = key === Infinity ? 'Lands' : key === 'unknown' ? 'Unknown mana value' : 'Mana value ' + key;
-        section.append(this.node('h3', name));
-      }
-      const tiles = this.node('ul', '', 'workshop-card-grid');
-      for (const { name, count, card } of cards) {
-        const tile = this.node('li', '', 'workshop-deck-card');
-        const preview = this.button('', () => this.showCard(name, card), 'workshop-deck-card-art');
-        preview.setAttribute('aria-label', count === 1 ? name : name + ', ' + count + ' copies');
-        if (card.art) {
-          const img = this.node('img');
-          img.src = card.art; img.alt = ''; img.loading = 'lazy'; img.draggable = false;
-          preview.append(img);
-        }
-        preview.append(this.node('strong', name, 'workshop-deck-card-name'));
-        if (count > 1) preview.append(this.node('span', '×' + count, 'workshop-copies'));
-        tile.append(preview);
-        if (!saved) {
-          this.makeDraggable(preview, { name, source: 'deck', commander: card.commander });
-          const remove = this.button('×', () => void this.edit({ edits: [{ action: 'remove', name }] }), 'workshop-remove-card');
-          remove.title = 'Remove a copy of ' + name;
-          remove.setAttribute('aria-label', remove.title);
-          tile.append(remove);
-        }
-        tiles.append(tile);
-      }
+      const total = cards.reduce((s, c) => s + (c.count || 1), 0);
+      const section = this.node('section', '', viewMode === 'stacks' ? 'workshop-column' : 'workshop-mana-group');
+      const heading = mode === 'type'
+        ? `${key} (${total})`
+        : mode === 'mana'
+          ? `${key === Infinity ? 'Lands' : key === 'unknown' ? 'Unknown mana value' : 'Mana value ' + key} (${total})`
+          : `${key} (${total})`;
+      section.append(this.node('h3', heading));
+      const tiles = this.node('ul', '', viewMode === 'stacks' ? 'workshop-stack-list' : 'workshop-card-grid');
+      for (const item of cards) tiles.append(buildTile(item));
       section.append(tiles);
       rendered.append(section);
     }
-    if (!sections.length) rendered.append(this.node('p', saved ? 'This list is empty.' : 'Ask Steve for cards in Brew, then drag them here.'));
+    if (!rendered.childElementCount) rendered.append(this.node('p', saved ? 'This list is empty.' : filterText ? 'No cards match that filter.' : 'Ask Steve for cards in Brew, then drag them here.'));
   }
 
   render() {
@@ -684,7 +798,7 @@ export class Workshop {
     this.get('name').value = deck.draft.name;
     this.get('source').hidden = !deck.source;
     this.get('source').textContent = deck.source ? 'Imported from ' + deck.source.draft.name : '';
-    this.analytics.update(analysis, deck.id + ':' + (this.version ?? 'draft'), list.commander);
+    this.analytics.update(analysis, deck.id + ':' + (this.version ?? 'draft'), list.commander, list.name);
     this.get('commander').textContent = list.commander || 'Ask Steve to find a commander in Brew.';
     this.get('check-title').textContent = deck.checks.issues.length ? deck.checks.issues.length + ' Commander checks to resolve' : 'Ready to save';
     this.get('issues').replaceChildren(...deck.checks.issues.map(issue => this.node('li', issue)));

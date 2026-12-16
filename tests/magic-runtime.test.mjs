@@ -115,6 +115,7 @@ test('coaching: paused at the start, one step at a time, and only real moves rev
   runtime.addChat({ who: 'brad', text: 'Lands before spells when you can.' });
   runtime.step();
   const first = await until(() => runtime.snapshot().proposal, 'the first proposal');
+  assert.equal(first.attempt, 1);
   assert.match(first.raw, /burn face/);
   assert.match(first.prompt, /^=== COACHING ===\nCoaching conversation this game:\n- Brad: Lands before spells when you can\.\n\n=== GOALS & PLANS ===\nYour goals and plans: none yet\.\n\n=== DECISION ===/);
   assert.throws(() => runtime.decide({ action: 'override', reply: { choice: 'p99' } }), /not one of the legal choices/);
@@ -123,8 +124,11 @@ test('coaching: paused at the start, one step at a time, and only real moves rev
   assert.match(seen[1].at(-1).content, /Coaching conversation this game:/);
   assert.match(seen[1].at(-1).content, /Brad, your coach, asks you to reconsider: is face the right target\?/);
   assert.equal(second.attempts[0].result, 'reconsider');
+  assert.equal(second.n, first.n);
+  assert.equal(second.attempt, 2);
   runtime.decide({ action: 'approve' });
   await until(() => runtime.snapshot().decisions.length === 1, 'the first decision');
+  assert.equal(runtime.snapshot().decisions[0].attempt, second.attempt);
   assert.equal(runtime.snapshot().controls.paused, true, 'a step lets one decision through');
   await new Promise((r) => setTimeout(r, 30));
   assert.equal(seen.length, 2, 'still paused before decision 2');
@@ -169,6 +173,29 @@ test('coaching can replace no blocks with two blockers and records creature name
   await runtime.current().done;
   assert.deepEqual(bridge.moves, [{ blockers: 'p5:p1,p6:p1' }]);
   assert.match(runtime.snapshot().decisions[0].move, /Elvish Mystic blocks Abomination of Llanowar.*Scarblade blocks Abomination of Llanowar/);
+});
+
+test('calibration captures an inspectable land proposal before XMage receives the move', async (t) => {
+  const { dir, runtime, bridge, seen } = setup(t, ['{"choice":"p8","why":"develop mana"}'], [decision(1), { game_over: true }]);
+  await runtime.start({ mode: 'planning', run_mode: 'coaching', calibration: true, paused: true });
+  try {
+    await until(() => runtime.snapshot().pending, 'paused choice');
+    assert.equal(seen.length, 0);
+    runtime.step();
+    const review = await until(() => runtime.snapshot().calibration_review, 'calibration review');
+    assert.equal(review.attempts.at(-1).result, 'proposed');
+    assert.equal(review.calibration_system, seen[0][0].content);
+    assert.deepEqual(bridge.moves, []);
+    const saved = JSON.parse(fs.readFileSync(path.join(dir, runtime.current().id, 'calibration.jsonl'), 'utf8'));
+    assert.equal(saved.prompt, review.prompt);
+    assert.equal(runtime.snapshot().decisions.length, 0);
+    runtime.decide({ action: 'approve' });
+    await runtime.current().done;
+    assert.deepEqual(bridge.moves, [{ choice: 'p8' }]);
+    assert.equal(runtime.snapshot().calibration_review, null);
+  } finally {
+    if (runtime.current()?.busy) { runtime.stop(); await runtime.current().done; }
+  }
 });
 
 test('stopping a coached game that waits for review ends it as stopped', async (t) => {

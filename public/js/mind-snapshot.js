@@ -66,21 +66,36 @@ export function decisionSnapshot(history, n) {
   const seenIn = row.prompt ? row : [...decisions].reverse().find(d => d.n < n && d.prompt) ?? null;
   const ledgerText = seenIn ? promptSection(seenIn.prompt, 'GOALS & PLANS') : null;
   const ledger = parseLedgerText(ledgerText);
-  const recall = (history.recalls ?? []).find(r => r.kind !== 'planning' && r.n === n) ?? null;
+  const recall = (history.recalls ?? []).findLast(r => r.kind !== 'planning' && r.n === n) ?? null;
   const planningRecall = planning ? (history.recalls ?? []).find(r => r.kind === 'planning' && r.n === planning.n) ?? null : null;
-  const ok = row.attempts?.find(a => a.result === 'ok') ?? null;
+  const ok = row.attempts?.find(a => a.result === 'ok' || (row.provisional && a.result === 'proposed')) ?? null;
   // Knowledge recall lives on the decision row itself, so a replay shows the principles he saw then (M-17).
   const knowledge = row.knowledge_recall && !row.knowledge_recall.error ? row.knowledge_recall : null;
   const schedule = row.schedule ?? null;
+  const policyTrace = row.delegated_payments?.length
+    ? { ...row.policy_trace, delegated_payments: row.delegated_payments } : row.policy_trace ?? null;
   const statusOf = new Map((schedule?.tasks ?? []).map(t => [t.id, t]));
-  const tree = ledgerTree(ledger.entries).map(e => ({ ...e, schedule: statusOf.get(e.id) ?? null }));
+  const policyStatusOf = new Map((policyTrace?.entries ?? []).map(p => [p.id, p]));
+  const tree = ledgerTree(ledger.entries).map(e => ({
+    ...e,
+    schedule: statusOf.get(e.id) ?? null,
+    wiresteve: policyStatusOf.get(e.id) ?? null,
+  }));
   const after = row.planning_evidence ?? [];
+  const scheduleSummary = [
+    policyTrace?.counts?.total
+      ? `${policyTrace.counts.match} MATCH · ${policyTrace.counts.skip} SKIP${policyTrace.counts.unknown ? ` · ${policyTrace.counts.unknown} UNK` : ''}`
+      : null,
+    schedule ? `${schedule.ready} ready · ${schedule.blocked} blocked` : null,
+  ].filter(Boolean).join(' · ') || (policyTrace ? '0 policies' : 'not recorded');
+  const scheduleShadow = !policyTrace || policyTrace.policy_mode !== 'filtered';
   const stages = [
     { key: 'observe', label: 'Observe', ran: true, summary: row.message || row.action_type || '' },
     { key: 'plan', label: 'Plan', ran: Boolean(planning), feeds: 'prompt',
       summary: planning ? `planned (${planning.applied?.length ?? 0} changes)` : lastPlanning ? `carried from planning ${lastPlanning.n}` : 'no ledger' },
-    { key: 'schedule', label: 'Scheduler', ran: Boolean(schedule), shadow: true, feeds: 'record only',
-      summary: schedule ? `${schedule.ready} ready · ${schedule.blocked} blocked` : 'not recorded' },
+    { key: 'schedule', label: policyTrace ? 'WireSteve' : 'Scheduler', ran: Boolean(schedule || policyTrace), shadow: scheduleShadow,
+      feeds: scheduleShadow ? 'record only' : 'filters prompt',
+      summary: scheduleSummary },
     { key: 'recall', label: 'Recall', ran: Boolean(recall || knowledge), feeds: 'prompt',
       summary: [recall ? `${recall.shown?.length ?? 0} injected of ${recall.selected?.length ?? 0} ranked` : null,
         knowledge?.nodes ? `${knowledge.nodes.length} principle${knowledge.nodes.length === 1 ? '' : 's'}` : null].filter(Boolean).join(' · ') || 'no recall' },
@@ -93,13 +108,14 @@ export function decisionSnapshot(history, n) {
   return {
     n, turn: row.turn ?? null, context: row.context ?? null, message: row.message ?? '', decided_by: row.decided_by ?? null,
     outcome: row.outcome ?? null, move: ok?.move ?? null, why: ok?.parsed?.why ?? null, prompt: row.prompt ?? null,
-    choices: row.choices ?? [], mana: row.prompt ? promptSection(row.prompt, 'MANA AVAILABLE') : null,
+    choices: row.choices ?? [], mana: row.prompt ? promptSection(row.prompt, 'OPENING HAND MANA') || promptSection(row.prompt, 'MANA AVAILABLE') : null,
+    planningTrigger: row.planning_trigger ?? null,
     state_revision: row.state_revision ?? null, observation: row.observation ?? null,
     ledger: { text: ledgerText, seen_at: seenIn?.n ?? null, carried: seenIn ? seenIn.n !== n : false, tree, flags: ledger.flags },
     planning: planning && { n: planning.n, applied: planning.applied ?? [], rejected: planning.rejected ?? [], cited: planning.lessons_cited ?? [],
       recall: planningRecall },
     lastPlanning: lastPlanning ? { n: lastPlanning.n, at: lastPlanning.at_decision } : null,
-    schedule, recall, knowledge, cited: row.lessons_cited ?? [], citedUnknown: row.lessons_cited_unknown ?? [],
+    schedule, policyTrace, recall, knowledge, cited: row.lessons_cited ?? [], citedUnknown: row.lessons_cited_unknown ?? [],
     checks: { plan_check: row.plan_check ?? [], serves: row.serves ?? null, serves_valid: row.serves_valid ?? null, ledger_changes: after },
     attempts: (row.attempts ?? []).map(a => ({ result: a.result, error: a.error ?? null })), think_ms: row.think_ms ?? null,
     stages,

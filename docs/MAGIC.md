@@ -12,6 +12,12 @@ Magic Steve plays Magic: The Gathering through [XMage](https://github.com/magefr
 
 The launchers live in `C:\Users\bradl\dev`, outside the repo. All Java processes need `--add-opens=java.base/java.io=ALL-UNNAMED` on Java 21; without it, the client reports a misleading "wrong java version". The shared settings are in `xmage-env.sh`.
 
+## Bridge build
+
+The `vendor/mage-bench` submodule pins headless CPU match commit `82733b26e817d7a930be0735aed95c1ebf41d034`. The client also has a source patch for that exact commit covering seat telemetry and the ordered transition buffer. The patch captures the eight changed Java files from the separate bridge working tree. [Seat telemetry patch](patches/mage-bench-seat-telemetry.patch)
+
+From a clean mage-bench checkout at that commit, run `git apply --check --unidiff-zero <absolute-patch-path>` and then `git apply --unidiff-zero <absolute-patch-path>`. Build `Mage.Client.Bridge` in the mage-bench checkout used by the launcher once games have finished. The Windows Commander launcher loads classes from `mage-bench/Mage.Client.Bridge/target/classes` under the launcher directory. The patch was applied and compared against the source in a temporary checkout. A live match with the rebuilt classes remains to be verified.
+
 ## Running games
 
 1. Start Unsloth Studio with the model loaded. The key comes from `UNSLOTH_API_KEY` in `.env.local`.
@@ -24,7 +30,7 @@ To play Steve yourself, host a Two Player Duel (Constructed - Standard) in the X
 
 ## Commander Setup
 
-Open **Table → Setup** for a two-seat match at 40 life. Select stock precons or saved Workshop lists and choose the pilot and game count. **Deal One** opens the selected live mode. **Run Batch** uses one pinned benchmark setup. **Stop After This Game** completes the current game before stopping. **Duplicate Setup** copies a past setup and pins the current memory, model, and shared knowledge when the new run starts. Setup automatically picks the latest saved deck memory revision for Steve's deck, or shows empty memory when no revision is available. **Deck memory → Empty** plays without the deck's memory even when it has some, for a play-to-learn arm beside a seeded one (2026-12-15). Restore or train memory in Workshop before dealing. See the [Commander learning roadmap](COMMANDER-ROADMAP.md) for the comparison protocol.
+Open **Table → Setup** for a two-seat match at 40 life. Select stock precons or saved Workshop lists and choose the pilot and game count. **Deal One** opens the selected live mode. **Run Batch** uses the selected mode from Match settings and pins the deck lists, pilot, Commander environment, prompts, recall settings, deck memory and shared knowledge once. It stores the game records for later filing and extraction. **Stop After This Game** completes the current game before stopping. **Duplicate Setup** copies a past setup and pins the current memory, model, and shared knowledge when the new run starts. Setup automatically picks the latest saved deck memory revision for Steve's deck, or shows empty memory when no revision is available. **Deck memory → Empty** plays without the deck's memory even when it has some, for a play-to-learn arm beside a seeded one (2026-12-15). Restore or train memory in Workshop before dealing. See the [Commander learning roadmap](COMMANDER-ROADMAP.md) for the comparison protocol.
 
 ### Overnight: games into Steve's memory
 
@@ -75,7 +81,7 @@ With **📜 Rules on the table** ticked in Setup, each decision also opens with 
 
 ## The Table, run modes and coaching
 
-In Commander, **Mind & Scoring → Planning ledger** shows the fixed game goal, strategy, objectives, plans, tasks, and independent policies. The decision history shows linked endings and their evidence beside the existing 0–4 rating controls. A task can be completed by a recorded cast, and a qualifying visible board can confirm an objective. An ending without qualifying evidence stays unverified. The same rating scale applies when a plan completes, fails, becomes infeasible, or is abandoned.
+In Commander, **Mind & Scoring → Plan** shows the ledger from the selected decision. Decision history shows linked endings and their evidence. Use **Feedback** to open the 0–4 editor. A task can be completed by a recorded cast, and a qualifying visible board can confirm an objective. An ending without qualifying evidence stays unverified. The same rating scale applies when a plan completes, fails, becomes infeasible, or is abandoned.
 
 The cockpit's Table tab ([magic-table.js](../public/js/magic-table.js)) shows the seat-visible battlefield, hand, turn, priority, stack and combat with card art. The dock holds the current decision, coaching and feedback; Mind & Scoring replays decisions and the separate Planner follows the live ledger. See [Commander Setup](#commander-setup) for dealing. Card art and oracle metadata come from Scryfall and are cached in `data/magic/art/` ([card-art.mjs](../server/magic/card-art.mjs)); only the card name is sent. Steve never sees art.
 
@@ -178,9 +184,17 @@ The source comes from the memory's category (`instruction` is coaching, `game_re
 
 **Memory quality is the lever now.** A probe on a copy of his database (2026-12-13), before any Memory game: at a Boros Charm mode choice, his top recall is his own note "Steve values … Boros Charm's double strike option on key attackers", a lesson drawn in environment 1, when he couldn't tell whose creatures were whose. Recall works; what it recalls is only as good as what was reviewed in.
 
+## Strict mana payment
+
+For a fixed-cost cast, Steve can specify an ordered list of untapped basic-land IDs in `mana_plan` with `auto_tap: false`. The Warden path checks the fresh seat state and legal cast before sending payment. **Mind & Scoring → WireSteve → Delegated payment** shows each stage and the observed taps or discrepancy. [Local smoke](TESTING.md#local-gemma--unsloth-payment-smoke)
+
 ## Planner and decision replay
 
-Rate a completed move in **Table talk → Decision** in Steve's dock. The move and reasoning stay with the rating, tags and note while editing, even if play advances or another game starts. Save or dismiss to resume following. **Feedback** on a historical decision opens the same editor. See [the Table controls](../FEATURES.md#the-table-magic) for the live turn, stack and combat display.
+For a per-move retrieval session, choose **Coaching → Calibrate retrieval** in Match settings and use **Deal One**. It starts paused and uses one deck memory revision, shared-knowledge snapshot, and prompt and recall configuration. **Step** asks Steve for the next model decision and holds the proposal before submitting a move. Forced passes still advance by themselves. **Mind & Scoring → Live** shows the held decision and its recall. Use **Coach & Score** to submit the reviewed move. Memory, knowledge and scoring changes are blocked while the session is active, and the session skips postgame filing.
+
+The `calibration.jsonl` record makes a held proposal available to the replay tool before XMage receives it. Use `--as-recorded --prompt recorded --memory recorded` to preserve the captured system prompt, board and legal choices while replacing deck recall. `--memories` compares context caps, and `--recall-config <file.json>` overlays retrieval settings such as the memory weights on the recorded configuration. The replay keeps the recorded shared-knowledge text. See the [calibration protocol](COMMANDER-ROADMAP.md#experience-and-retrieval-calibration).
+
+Rate a move in **Table ? Coach & Score** or use **Feedback** on a reviewable decision in history. The editor holds the move, reasoning and draft until you save or dismiss. If you draft on a proposal, save after XMage records the same attempt. If the proposal changes, dismiss that draft and rate the completed move. Notes come from the feedback fields.
 
 **Table → Memory** follows the active match by default. The timeline puts new actions at the top as they arrive. Citations appear once Steve records his decision. Choosing a saved game holds that view open. Use **Live game** beside the dropdown to resume following play.
 

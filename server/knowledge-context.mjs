@@ -75,6 +75,7 @@ export function situationTags(facts) {
   if (Number.isInteger(t)) tags.add(t <= 3 ? 'early_game' : t >= 8 ? 'late_game' : 'mid_game');
   if (facts.opp_life != null && facts.opp_life <= 12) tags.add('opponent_low_life');
   if (facts.my_life <= 12) tags.add('low_life');
+  if (facts.my_life > 0 && facts.opp_power >= facts.my_life) tags.add('opponent_raw_lethal_pressure');
   const powerGap = facts.my_power - facts.opp_power;
   const bodyGap = facts.my_creatures - facts.opp_creatures;
   if (powerGap >= 4 || bodyGap >= 3) tags.add('ahead_on_board');
@@ -99,6 +100,7 @@ export const TAG_PHRASES = Object.freeze({
   // "Low life" alone is ambiguous: it counts for the opponent only when the opponent is named.
   opponent_low_life: /\b(opponents?'?s? (is |are )?(at |on )?low( life)?|opponents?'?s? life is low|lethal|close (out )?the game|finish(ing)? (the game|them|the opponent))\b/iu,
   low_life: /\b(you('re| are) (at |on )?low( life)?|(at|on) low life|your life is low|low on life|under pressure|in danger|dying)\b/iu,
+  opponent_raw_lethal_pressure: /\b(lethal pressure|lethal[- ]scale|overwhelming (board|pressure)|opposing lethal|survive the next attack)\b/iu,
   ahead_on_board: /\b(ahead|board advantage|winning the board|larger board|more attackers|developed (creature )?board)\b/iu,
   behind_on_board: /\b(behind|losing the board|outclassed|bigger blockers|stabiliz)/iu,
   wide_board: /\b(wide|go[- ]wide|swarm|many (small )?creatures|several creatures|tokens)\b/iu,
@@ -211,7 +213,8 @@ export function renderKnowledgeBlock(nodes = [], { examples = null, line = (m) =
   if (!nodes.length) return '';
   const lines = ['Domain knowledge you have learned:'];
   for (const n of nodes) {
-    const tag = `${n.standing.toUpperCase()} · r${n.revision}`;
+    const idPrefix = n.id != null ? `${String(n.id).startsWith('k') ? n.id : `k${n.id}`}@r${n.revision} · ` : '';
+    const tag = `${idPrefix}${n.standing.toUpperCase()} · r${n.revision}`;
     lines.push(`- [${tag}] ${n.title}: ${n.principle}`);
     if (n.conditions) lines.push(`  Applies when: ${n.conditions}`);
     if (n.exceptions?.length) lines.push(`  Exceptions: ${n.exceptions.join('; ')}`);

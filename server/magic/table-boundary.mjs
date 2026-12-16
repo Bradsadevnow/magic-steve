@@ -18,6 +18,7 @@
  * unless Brad flips it on.
  */
 import { Boundary, Gate } from '../tools/gate.mjs';
+import { castChoice, hasPayment, observePayment, paymentError, paymentFields } from './mana-payment.mjs';
 import { Coordinator } from '../tools/coordinator.mjs';
 
 const ID = 'p[0-9]+';
@@ -51,6 +52,7 @@ export const TABLE_SPEC = {
         amounts: { type: 'str', pattern: '[0-9]+(,[0-9]+)*', max_len: 100, optional: true },
         pile: { type: 'int', min: 1, max: 2, optional: true },
         text: { type: 'str', pattern: '[^;\\n]{1,80}', optional: true },
+        auto_tap: { type: 'str', pattern: 'false', optional: true },
         mana_plan: { type: 'str', pattern: '[A-Za-z0-9:,]{1,120}', optional: true },
       },
     },
@@ -78,6 +80,7 @@ export function bridgeArgs(args) {
   for (const [k, v] of Object.entries(args || {})) {
     if (INT_ARGS.has(k)) out[k] = parseInt(v, 10);
     else if (LIST_INT_ARGS.has(k)) out[k] = String(v).split(',').map((n) => parseInt(n, 10));
+    else if (k === 'auto_tap') out[k] = v === true || v === 'true';
     else out[k] = v;
   }
   return out;
@@ -92,6 +95,41 @@ export function nomination(verb, args, rationale) {
   return `${why}\nNOMINATE what=game/table verb=${verb} args=${argText}`;
 }
 
+async function executeChoice(bridge, args) {
+  const payload = bridgeArgs(args);
+  if (!hasPayment(payload)) return bridge.call('choose_action', payload);
+  const payment = { authorized: paymentFields(payload), transmitted: null, observed: null };
+  try {
+    const before = await bridge.readObservation();
+    const live = await bridge.readChoice();
+    const error = paymentError(payload, { ...live, board: before?.players }) ||
+      (!live?.action_pending || !before?.available || !Number.isSafeInteger(before.snapshot_id) || before.game_seq !== live.game_seq ? 'No matching live payment snapshot.' : null);
+    if (error) return { success: false, error, payment: { ...payment, live_validation: error } };
+    const source = castChoice(live, payload.choice);
+    const sources = before.players.find(player => player.is_you === true)?.battlefield ?? [];
+    payment.source_names = Object.fromEntries(sources.filter(card => card.id).map(card => [card.id, card.name]));
+    payment.transmitted = paymentFields(payload);
+    const response = await bridge.call('choose_action', payload);
+    payment.bridge_accepted_plan = response.mana_plan_set ?? null;
+    try {
+      const after = await bridge.readObservation(before.snapshot_id);
+      payment.observed = observePayment(before, after, payload.choice, source, payload, response);
+      if (payment.observed.status === 'matched' && payment.bridge_accepted_plan !== true) {
+        payment.observed.status = 'discrepancy';
+        payment.observed.reason = 'The bridge did not acknowledge storing the payment plan.';
+      }
+    } catch (error) {
+      payment.observed = { status: 'unverified', reason: error.message };
+    }
+    if (payment.observed.status === 'cancelled') {
+      return { ...response, success: false, error: 'XMage cancelled the cast during payment.', payment };
+    }
+    return { ...response, payment };
+  } catch (error) {
+    return { success: false, error: error.message, payment };
+  }
+}
+
 /**
  * Build the table's Warden: one gate and coordinator per principal over the
  * same boundary, each fulfilling authorized moves through `bridge`.
@@ -100,7 +138,7 @@ export function nomination(verb, args, rationale) {
 export function createTableWarden({ bridge, spec = TABLE_SPEC } = {}) {
   const boundary = new Boundary(spec);
   const meta = {
-    mtg_choose: { kind: 'game', source: null, fulfill: (a) => bridge.call('choose_action', bridgeArgs(a)) },
+    mtg_choose: { kind: 'game', source: null, fulfill: (a) => executeChoice(bridge, a) },
     mtg_pass: { kind: 'game', source: null, fulfill: () => bridge.call('choose_action', { choice: 'no' }) },
     mtg_chat: { kind: 'game', source: null, fulfill: (a) => bridge.call('send_chat_message', { message: a.message }) },
     mtg_concede: { kind: 'game', source: null },
@@ -120,7 +158,12 @@ export function createTableWarden({ bridge, spec = TABLE_SPEC } = {}) {
     async act(principal, verb, args, rationale) {
       const desk = desks[principal];
       if (!desk) throw new Error(`no Warden desk for principal '${principal}'`);
-      return desk.run(nomination(verb, args, rationale));
+      const result = await desk.run(nomination(verb, args, rationale));
+      if (hasPayment(args)) {
+        result.payment = result.fetched?.payment ?? { authorized: null, transmitted: null, observed: null };
+        result.receipt.delegated_payment = { requested: paymentFields(args), validated: paymentFields(args), ...result.payment };
+      }
+      return result;
     },
   };
 }

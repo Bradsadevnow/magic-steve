@@ -305,6 +305,26 @@ function isSituatedEligible(memory, situated) {
   return { ok: true };
 }
 
+function decisionApplicability(memory, cardNames, situated) {
+  const category = String(memory.category || '').toLowerCase();
+  const procedure = ['mulligan', 'instruction'].includes(category) || (category === 'game_plan' && !cardNames.length);
+  const lane = procedure ? 'procedure' : 'entity';
+  const normalize = name => String(name).trim().toLowerCase();
+  const visible = new Set((situated.visibleCards ?? []).map(normalize));
+  if (!procedure && (!cardNames.length || !cardNames.some(name => visible.has(normalize(name))))) {
+    return { lane, reason: 'no_visible_entity_match' };
+  }
+  // An example built around a specific visible setup needs that setup. The
+  // card metadata is evidence for named prerequisites only in explicit examples.
+  if (procedure && situated.decisionType === 'mulligan' && Array.isArray(situated.handCards) &&
+      /\bopening hand with\b.+\b(?:is a keep|should be kept)\b/iu.test(memory.fact)) {
+    const hand = new Set(situated.handCards.map(normalize));
+    const missing = cardNames.filter(name => !hand.has(normalize(name)));
+    if (missing.length) return { lane, reason: 'opening_example_missing_cards', missing };
+  }
+  return { lane };
+}
+
 function decisionFactor(category, decisionType) {
   const cat = String(category || '').toLowerCase();
   if (decisionType === 'mulligan') {
@@ -372,8 +392,11 @@ export function searchMemories(queryText, appraisal, vector = null, currentAffec
     situated = null,
     recallConfig = null,
     trackRecordFn = null,
+    topicLimit = RECALL_SLOTS.topic,
   } = options || {};
   const algorithm = situated && (recallConfig?.algorithm ?? 'situated') === 'situated' ? 'situated' : 'semantic';
+  const decisionFirst = algorithm === 'situated' && situated.applicability === true;
+  const separateLanes = algorithm === 'situated' && (situated.procedureLanes ?? decisionFirst);
   const weights = recallConfig?.weights || {
     semantic: 1, card: 1, decision: 1, objective: 1, confidence: 1, provenance: 1, trackRecord: 1,
   };
@@ -416,6 +439,11 @@ export function searchMemories(queryText, appraisal, vector = null, currentAffec
     let cardNames = [];
     try { cardNames = JSON.parse(memory.card_names_json || '[]'); } catch { cardNames = []; }
     if (!Array.isArray(cardNames)) cardNames = [];
+    const applicability = decisionFirst || separateLanes ? decisionApplicability(memory, cardNames, situated) : null;
+    if (decisionFirst && applicability?.reason) {
+      filteredOut.push({ id: memory.id, key: memory.key, category: memory.category, ...applicability });
+      continue;
+    }
     if (deckCardSet && cardNames.length > 0) {
       cardRelevant = cardNames.some(c => deckCardSet.has(String(c || '').trim().toLowerCase()));
     }
@@ -456,6 +484,7 @@ export function searchMemories(queryText, appraisal, vector = null, currentAffec
     }
     const textWords = [...lookFor].filter(word => label.has(word) || fact.has(word));
     candidates.push({ memory: scopedMemory, similarity, relevance, moodMatch: match, feelingMatch, score, situatedFactors,
+      lane: applicability?.lane,
       matches: textWords.filter(word => queryWords.has(word)).length,
       keywordMatches: textWords.filter(word => !queryWords.has(word)).length,
       matchedWords: words.map(word => word.word),
@@ -471,29 +500,43 @@ export function searchMemories(queryText, appraisal, vector = null, currentAffec
   const sourceTurns = new Set();
   const texts = new Set();
   const blocked = new Map();
+  const laneLimits = { procedure: Math.ceil(topicLimit / 2), entity: Math.floor(topicLimit / 2) };
+  const laneCounts = { procedure: 0, entity: 0 };
+  const laneTokens = { procedure: RECALL_TOKEN_BUDGET / 2, entity: RECALL_TOKEN_BUDGET / 2 };
   let remainingTokens = RECALL_TOKEN_BUDGET;
   function pick() {
     const picked = [];
     // Prefer memories from different conversations first, then fill any open slots.
     for (const preferVariety of [true, false]) {
       for (const item of candidates) {
-        if (picked.length >= RECALL_SLOTS.topic) break;
+        if (picked.length >= topicLimit) break;
         const { memory } = item;
         if (included.has(memory.id)) continue;
+        if (separateLanes && laneCounts[item.lane] >= laneLimits[item.lane]) {
+          blocked.set(memory.id, `${item.lane}_slots`);
+          continue;
+        }
         if (preferVariety && memory.sources.some(turn => sourceTurns.has(turn.id))) continue;
         const text = normalizedMemory(memory.fact);
         const tokens = estimateTokens(memory.fact) + 24;
         if (texts.has(text)) { blocked.set(memory.id, 'duplicate'); continue; }
-        if (tokens > remainingTokens) { blocked.set(memory.id, 'budget'); continue; }
+        if (separateLanes ? tokens > laneTokens[item.lane] : tokens > remainingTokens) {
+          blocked.set(memory.id, separateLanes ? `${item.lane}_token_budget` : 'budget');
+          continue;
+        }
         picked.push({ ...item, bucket: 'topic' });
-        remainingTokens -= tokens;
+        if (separateLanes) {
+          laneCounts[item.lane]++;
+          laneTokens[item.lane] -= tokens;
+        } else remainingTokens -= tokens;
         included.add(memory.id);
         texts.add(text);
         for (const turn of memory.sources) sourceTurns.add(turn.id);
       }
     }
     // Variety can pick out of score order; send them best first.
-    return picked.sort((a, b) => b.score - a.score);
+    return picked.sort((a, b) => (decisionFirst ? Number(b.lane === 'procedure') - Number(a.lane === 'procedure') : 0)
+      || b.score - a.score);
   }
 
   /** Memories one approved link away from those already picked, best-picked anchors first. */
@@ -525,14 +568,14 @@ export function searchMemories(queryText, appraisal, vector = null, currentAffec
   }
 
   const found = pick();
-  const selected = [...found, ...pickLinked(found)];
+  const selected = decisionFirst ? found : [...found, ...pickLinked(found)];
   const round = (value, digits = 2) => Number(value.toFixed(digits));
   const roundBreakdown = breakdown => breakdown && ({
     words: breakdown.words.map(word => ({ ...word })), wordPoints: round(breakdown.wordPoints), meaningPoints: round(breakdown.meaningPoints),
     relevance: round(breakdown.relevance), mood: round(breakdown.mood), feeling: round(breakdown.feeling), emotion: round(breakdown.emotion),
     salience: round(breakdown.salience), repetition: round(breakdown.repetition), score: round(breakdown.score),
   });
-  const explain = ({ memory, matches, keywordMatches, similarity, matchedWords, relevance, moodMatch: match, feelingMatch, score, via, linkNote, breakdown, rawRank, situatedFactors }) => ({
+  const explain = ({ memory, matches, keywordMatches, similarity, matchedWords, relevance, moodMatch: match, feelingMatch, score, via, linkNote, breakdown, rawRank, situatedFactors, lane }) => ({
     id: memory.id, kind: memory.kind, category: memory.category, provenance: memory.provenance,
     evidenceStatus: memory.evidence_status || null, fact: memory.fact,
     matches, keywordMatches, matchedWords: matchedWords.slice(0, 8),
@@ -541,22 +584,24 @@ export function searchMemories(queryText, appraisal, vector = null, currentAffec
     score: round(score), reactions: memory.reactions, recentlyUsed: memory.recentlyUsed > 0,
     ...(rawRank ? { rawRank } : {}), ...(breakdown ? { breakdown: roundBreakdown(breakdown) } : {}),
     ...(situatedFactors ? { situatedFactors } : {}),
+    ...(lane ? { lane } : {}),
     ...(feelingOf(memory.affect) ? { feeling: feelingOf(memory.affect) } : {}), ...(via ? { via, linkNote } : {}),
   });
   // What the modifiers pushed out: memories in the top slots on relevance alone that did not come back, and why.
-  const displaced = candidates.filter(item => item.rawRank <= RECALL_SLOTS.topic && !included.has(item.memory.id))
+  const displaced = candidates.filter(item => item.rawRank <= topicLimit && !included.has(item.memory.id))
     .sort((a, b) => a.rawRank - b.rawRank).map(item => ({
       ...explain(item), injected: false,
-      reason: blocked.get(item.memory.id) || (item.scoreRank <= RECALL_SLOTS.topic ? 'variety'
+      reason: blocked.get(item.memory.id) || (item.scoreRank <= topicLimit ? 'variety'
         : item.breakdown.repetition < 1 ? 'repetition' : 'feelings'),
     }));
-  const skipped = candidates.filter(item => !included.has(item.memory.id)).slice(0, 6).map(item => ({
-    ...explain(item), injected: false, reason: blocked.get(item.memory.id) || 'slots',
+  const skipped = candidates.filter(item => !included.has(item.memory.id)).slice(0, decisionFirst ? candidates.length : 6).map(item => ({
+    ...explain(item), injected: false, reason: blocked.get(item.memory.id) || (decisionFirst ? `${item.lane}_slots` : 'slots'),
   }));
   return {
     candidates: candidates.length,
     algorithm,
     ...(algorithm === 'situated' ? { recallWeights: weights, filteredOut } : {}),
+    ...(separateLanes ? { laneLimits } : {}),
     ...(scopeDeck ? { deckId: scopeDeck, branch: scopeBranch, revision: pinnedRevision } : {}),
     memories: selected.map(item => ({ ...item.memory, recallBucket: item.bucket,
       ...(feelingOf(item.memory.affect) ? { feeling: feelingOf(item.memory.affect) } : {}),

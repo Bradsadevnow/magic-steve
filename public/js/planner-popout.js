@@ -9,7 +9,7 @@ import { outcomeText } from './task-scheduler.js';
 const root = document.getElementById('planner-app');
 const ICON = { goal: '🏆', strategy: '🧭', objective: '🎯', plan: '🗺️', task: '✦', policy: '📜' };
 const OP_ICON = { established: '✨', revised: '✏️', kept: '🤝', completed: '✅', abandoned: '🪦', invalidated: '💥', failed: '💔' };
-let state = { ledger: null, decisions: [], game: null, source: 'none', fx: { added: [], completed: [], dropped: [], revised: [] } };
+let state = { ledger: null, decisions: [], game: null, source: 'none', pinnedDecisionN: null, fx: { added: [], completed: [], dropped: [], revised: [] } };
 let updateVersion = 0;
 let reconnecting = false;
 
@@ -47,7 +47,8 @@ function take(table) {
 function setState(next) {
   const sameGame = next.game?.id && next.game.id === state.game?.id;
   const fx = sameGame ? ledgerDiff(state.ledger, next.ledger) : { added: [], completed: [], dropped: [], revised: [] };
-  state = { ...next, fx };
+  const pinnedDecisionN = sameGame ? state.pinnedDecisionN : null;
+  state = { ...next, pinnedDecisionN, fx };
   render(Boolean(sameGame));
 }
 
@@ -62,7 +63,7 @@ async function loadLast() {
     if (version !== updateVersion) return;
     const last = [...(h.plans ?? [])].reverse().find(p => p.ledger_after);
     state = { ledger: last?.ledger_after ?? null, decisions: h.decisions ?? [], game: { id: g.id, status: 'finished', winner: g.winner, turns: g.turns, deck: g.deck },
-      source: 'last', fx: { added: [], completed: [], dropped: [], revised: [] } };
+      source: 'last', pinnedDecisionN: null, fx: { added: [], completed: [], dropped: [], revised: [] } };
   } catch (error) {
     if (version !== updateVersion) return;
     state.error = error.message;
@@ -101,10 +102,17 @@ function strategyRibbon(model) {
   return box;
 }
 
+function btn(cls, text, onClick) {
+  const b = el('button', cls, text);
+  b.type = 'button';
+  b.addEventListener?.('click', onClick);
+  return b;
+}
+
 function tree(model) {
   const box = el('section', 'pp-tree');
   box.append(el('h2', null, 'Active plan'));
-  const rows = model.tree.filter(e => e.type !== 'strategy' || e.status !== 'active');
+  const rows = model.tree.filter(e => e.type !== 'policy' && (e.type !== 'strategy' || e.status !== 'active'));
   if (!rows.length) box.append(el('p', 'subtext', state.ledger ? 'Nothing active right now.' : 'He sets his plan at the start of his first turn.'));
   for (const e of rows) {
     const cls = ['pp-entry', `type-${e.type}`, `status-${e.status}`];
@@ -113,7 +121,7 @@ function tree(model) {
     if (e.schedule?.status) cls.push(`sched-${e.schedule.status}`);
     const row = el('div', cls.join(' '));
     row.dataset.id = e.id;
-    row.style.setProperty('--depth', Math.max(0, e.depth - (e.type === 'policy' ? 0 : 1)));
+    row.style.setProperty('--depth', Math.max(0, e.depth - 1));
     const top = el('div', 'pp-entry-top');
     top.append(el('span', 'pp-icon', ICON[e.type] ?? '•'), el('span', 'pp-id', e.id), el('span', 'pp-text', e.text));
     row.append(top);
@@ -122,12 +130,192 @@ function tree(model) {
     if (e.schedule) meta.append(el('span', `pp-pill ${e.schedule.status}`, e.schedule.status === 'ready' ? `ready · ${e.schedule.choices.join(', ')}` : e.schedule.status));
     if (e.schedule?.reason) meta.append(el('span', 'pp-reason', e.schedule.reason));
     if (e.after.length) meta.append(el('span', 'pp-pill after', `after ${e.after.join(', ')}`));
-    if (e.kind && e.type === 'policy') meta.append(el('span', 'pp-pill', e.kind));
     if (e.since && e.type !== 'goal') meta.append(el('span', 'pp-since', `T${e.since}`));
     if (meta.childElementCount) row.append(meta);
     if (e.previous && state.fx.revised.includes(e.id)) row.append(el('p', 'pp-was', `was: ${e.previous}`));
     box.append(row);
   }
+  return box;
+}
+
+const VERDICT_LABEL = {
+  consistent: '✓ consistent',
+  exception_verified: '⚡ exception verified',
+  exception_unverified: '⚠ exception unverified',
+  exception_denied: '✗ exception denied',
+  contradicts: '✗ contradicts',
+};
+
+function policiesInline(model) {
+  const box = el('section', 'pp-tree pp-policies');
+  const activePolicies = model.tree.filter(e => e.type === 'policy');
+  const activeTrace = model.activeTrace;
+  const trace = activeTrace?.trace ?? null;
+  const tracedList = model.tracedDecisions ?? [];
+
+  const head = el('div', 'pp-pol-head');
+  head.append(el('h2', null, `📜 Policies · 📡 WireSteve${activePolicies.length ? ` (${activePolicies.length})` : ''}`));
+  if (trace) {
+    head.append(
+      el('span', `ws-mode ws-mode-${trace.policy_mode || 'shadow'}`, trace.policy_mode || 'shadow'),
+      el('span', 'ws-mode', `knowledge: ${trace.knowledge_routing || 'both'}`),
+    );
+  }
+  box.append(head);
+
+  if (tracedList.length && activeTrace) {
+    const idx = tracedList.findIndex(d => d.n === activeTrace.n);
+    const isLive = state.pinnedDecisionN == null;
+    const nav = el('div', 'pp-ws-nav');
+    const prevBtn = btn('btn sm quiet', '◀', () => {
+      if (idx > 0) { state.pinnedDecisionN = tracedList[idx - 1].n; render(); }
+    });
+    const nextBtn = btn('btn sm quiet', '▶', () => {
+      if (idx >= 0 && idx < tracedList.length - 1) { state.pinnedDecisionN = tracedList[idx + 1].n; render(); }
+      else { state.pinnedDecisionN = null; render(); }
+    });
+    const liveBtn = btn(`btn sm quiet${isLive ? ' active' : ''}`, isLive ? '● Live' : '↩ Live', () => {
+      state.pinnedDecisionN = null;
+      render();
+    });
+    const labelText = `#${activeTrace.n}${activeTrace.turn ? ` · T${activeTrace.turn}` : ''}${activeTrace.message ? ` · ${activeTrace.message}` : ''}${activeTrace.move ? ` → ${activeTrace.move}` : ''}`;
+    nav.append(prevBtn, el('span', 'pp-ws-decision', labelText), nextBtn, liveBtn);
+    box.append(nav);
+  }
+
+  if (trace) {
+    const v = trace.versions || {};
+    const verBar = el('div', 'ws-versions');
+    for (const pin of [
+      trace.resolver_version || 'wiresteve-v1',
+      v.state_revision != null ? `state r${v.state_revision}` : null,
+      v.observation || null,
+      v.ledger_revision != null ? `ledger r${v.ledger_revision}` : (state.ledger?.revision ? `ledger r${state.ledger.revision}` : null),
+      v.deck_memory_revision != null ? `mem r${v.deck_memory_revision}` : null,
+      Array.isArray(v.knowledge_revisions) ? `knowledge ${v.knowledge_revisions.length} pinned` : null,
+    ].filter(Boolean)) {
+      verBar.append(el('span', 'ws-pin', pin));
+    }
+    box.append(verBar);
+  } else if (activeTrace) {
+    box.append(el('p', 'subtext', 'Recorded before WireSteve — deal a fresh game to stream live MATCH / SKIP / UNKNOWN policy packets.'));
+  }
+
+  // Merge active policies with any historical policies recorded on a scrubbed decision's trace.
+  const activeIds = new Set(activePolicies.map(p => p.id));
+  const historicalFromTrace = (trace?.entries ?? [])
+    .filter(te => !activeIds.has(te.id))
+    .map(te => ({
+      id: te.id, type: 'policy', text: te.text, status: 'closed_since',
+      version: te.policy_version, cards: te.cards ?? [],
+      authority: te.authority, authority_tier: te.authority_tier,
+      priority: te.priority, strength: te.strength, kind: te.kind,
+      overridable: te.overridable, bind: te.bind, sources: te.sources ?? [],
+      wiresteve: te,
+      verdict: (activeTrace?.planCheck ?? []).find(v => v.plan === te.id) ?? null,
+    }));
+  const rows = [...activePolicies, ...historicalFromTrace];
+
+  if (!rows.length) {
+    box.append(el('p', 'subtext', 'No active policies yet — Steve compiles domain principles and tactical constraints here during planning.'));
+    return box;
+  }
+
+  for (const e of rows) {
+    const ws = e.wiresteve;
+    const outcomeKey = ws?.outcome ? ws.outcome.toLowerCase() : null;
+    const cls = ['pp-entry', 'type-policy', `status-${e.status}`];
+    if (outcomeKey) cls.push(`ws-inline-${outcomeKey}`);
+    if (state.fx.added.includes(e.id)) cls.push('fx-new');
+    if (state.fx.revised.includes(e.id)) cls.push('fx-revised');
+
+    const row = el('div', cls.join(' '));
+    row.dataset.id = e.id;
+    row.style.setProperty('--depth', 0);
+
+    const top = el('div', 'pp-entry-top pp-pol-top');
+    const idRef = ws?.ref || (e.version ? `${e.id}@v${e.version}` : e.id);
+    top.append(el('span', 'pp-icon', '📜'), el('span', 'pp-id', idRef), el('span', 'pp-text', e.text));
+    if (ws?.outcome) {
+      top.append(el('span', `ws-outcome ws-out-${outcomeKey}`, ws.outcome));
+    }
+    row.append(top);
+
+    const meta = el('div', 'pp-meta');
+    if (e.status === 'closed_since') meta.append(el('span', 'pp-pill closed', 'closed later'));
+    if (e.authority_tier != null || e.priority != null) {
+      const tierLabel = e.authority === 'operator' ? 'T1 OP' : e.authority_tier === 2 ? 'T2 PLAN' : 'T3 PREF';
+      meta.append(el('span', `pp-pill ws-tier-${e.authority_tier ?? 2}`, `${tierLabel} · P${e.priority ?? 3}`));
+    }
+    if (e.strength) meta.append(el('span', `pp-pill ws-str-${e.strength}`, e.strength.toUpperCase()));
+    if (e.overridable === false) meta.append(el('span', 'pp-pill ws-lock', '🔒 locked'));
+    if (e.kind && e.kind !== 'open') {
+      const cardNames = (e.cards ?? []).map(c => c.name || c.id).join(', ');
+      meta.append(el('span', 'pp-pill', cardNames ? `${e.kind}: ${cardNames}` : e.kind));
+    }
+    if (e.bind && e.bind !== 'game') meta.append(el('span', 'pp-pill ws-bind', `bind ${e.bind}`));
+    for (const src of e.sources ?? []) meta.append(el('span', 'pp-pill ws-src', src));
+    if (e.verdict && e.verdict.verdict !== 'unrelated') {
+      meta.append(el('span', `pp-pill verdict-${e.verdict.verdict}`, VERDICT_LABEL[e.verdict.verdict] || e.verdict.verdict));
+    }
+    if (e.since) meta.append(el('span', 'pp-since', `T${e.since}`));
+    if (meta.childElementCount) row.append(meta);
+
+    if (ws?.checks?.length) {
+      const checks = el('div', 'ws-checks pp-ws-checks');
+      for (const chk of ws.checks) {
+        const mark = chk.outcome === 'MATCH' ? '✓' : chk.outcome === 'SKIP' ? '✗' : '·';
+        checks.append(el('span', `ws-check ws-chk-${String(chk.outcome || '').toLowerCase()}`, `${mark} ${chk.reason}`));
+      }
+      row.append(checks);
+    }
+
+    if (e.previous && state.fx.revised.includes(e.id)) row.append(el('p', 'pp-was', `was: ${e.previous}`));
+    box.append(row);
+  }
+
+  if (trace?.exception_audit) {
+    const ex = trace.exception_audit;
+    const statusKey = String(ex.status || 'unverified').toLowerCase();
+    const exBox = el('div', `ws-exception ws-exc-${statusKey}`);
+    const exHead = el('div', 'ws-exc-head');
+    exHead.append(
+      el('strong', null, `⚡ Exception request: ${ex.target_policy}${ex.citing_policy ? ` ← ${ex.citing_policy}` : ''}`),
+      el('span', `ws-exc-badge ws-exc-${statusKey}`, (ex.status || 'unverified').toUpperCase()),
+    );
+    exBox.append(exHead);
+    if (ex.why) exBox.append(el('p', 'ws-exc-why', `Claimed: “${ex.why}”`));
+    exBox.append(el('p', 'ws-exc-reason', ex.reason || ''));
+    const steps = el('div', 'ws-checks');
+    for (const c of ex.checks || []) {
+      const mark = c.ok === true ? '✓' : c.ok === false ? '✗' : '·';
+      const tone = c.ok === true ? 'match' : c.ok === false ? 'skip' : 'unknown';
+      steps.append(el('span', `ws-check ws-chk-${tone}`, `${mark} ${c.detail}`));
+    }
+    exBox.append(steps);
+    box.append(exBox);
+  }
+
+  if (trace?.compliance?.entries?.length) {
+    const comp = trace.compliance;
+    const disp = String(comp.overall_disposition || 'ALLOW').toLowerCase();
+    const label = comp.overall_disposition === 'HOLD' && !comp.enforced ? 'WOULD HOLD (UNENFORCED)' : comp.overall_disposition;
+    const cBox = el('div', `ws-exception ws-comp-${disp}`);
+    const cHead = el('div', 'ws-exc-head');
+    cHead.append(
+      el('strong', null, '🛡️ Pre-execution Compliance'),
+      el('span', `ws-exc-badge ws-comp-badge-${disp}`, label),
+    );
+    cBox.append(cHead);
+    const steps = el('div', 'ws-checks');
+    for (const item of comp.entries) {
+      const tone = item.status?.startsWith('compliant') ? 'match' : item.status === 'unknown' ? 'unknown' : 'skip';
+      steps.append(el('span', `ws-check ws-chk-${tone}`, `${item.policy} [${item.disposition}]: ${item.reason}`));
+    }
+    cBox.append(steps);
+    box.append(cBox);
+  }
+
   return box;
 }
 
@@ -171,7 +359,7 @@ function lastMove() {
 }
 
 function render(keepScroll = true) {
-  const model = plannerModel(state.ledger, state.decisions);
+  const model = plannerModel(state.ledger, state.decisions, state.pinnedDecisionN);
   const parts = [header()];
   if (state.error) parts.push(el('p', 'mi-error', state.error));
   const s = strategyRibbon(model);
@@ -180,7 +368,7 @@ function render(keepScroll = true) {
   if (move) parts.push(move);
   const grid = el('div', 'pp-grid');
   const left = el('div', 'pp-col');
-  left.append(tree(model));
+  left.append(tree(model), policiesInline(model));
   const right = el('div', 'pp-col');
   const changes = feed(model);
   right.append(changes, shelf('Done this game', model.done, 'done'), shelf('Dropped', model.dropped, 'dropped'));

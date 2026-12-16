@@ -8,8 +8,8 @@
 // Conditions: deck memory (empty, the revision the game pinned, a revision number, or latest) × recall (situated,
 // semantic) × prompt (modular, monolithic). With empty memory there is nothing to recall, so recall is not varied.
 //
-// Steve's mind is never touched: the tool backs up data/steve.db into the output folder, points the server code at
-// that copy (STEVE_DB_FILE), and deletes it when done. Game records, lessons and scores are only read.
+// The worker opens the source database read-only and runs inference against a disposable state directory.
+// Game records, lessons and scores are read-only inputs.
 //
 //   node --env-file-if-exists=../../.env.local --env-file-if-exists=.env.local tools/replay-decisions.mjs \
 //     --scenarios scenarios.json --out ../magic-steve-experiments/elven-empire-env9/replay-1 \
@@ -30,6 +30,9 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
+import { randomUUID } from 'node:crypto';
+import { experimentDirectory, validExperimentId } from '../server/magic/diagnostics.mjs';
 import { fileURLToPath } from 'node:url';
 import { backup, DatabaseSync } from 'node:sqlite';
 
@@ -41,10 +44,12 @@ export function parseArgs(argv) {
   for (let i = 0; i < argv.length; i++) {
     const key = argv[i].replace(/^--/u, '');
     const value = argv[i + 1];
+    if (key === 'recorded-decision') { out.recordedDecision = true; continue; }
+    if (key === 'opening-matrix') { out.openingMatrix = true; continue; }
     if (key === 'dry-run') { out.dryRun = true; continue; }
     if (key === 'as-recorded') { out.asRecorded = true; continue; }
     i++;
-    if (['memory', 'recall', 'prompt', 'decisions'].includes(key)) out[key] = String(value).split(',').map(s => s.trim()).filter(Boolean);
+    if (['memory', 'recall', 'prompt', 'decisions', 'interventions'].includes(key)) out[key] = String(value).split(',').map(s => s.trim()).filter(Boolean);
     else if (key === 'memories') out.memories = String(value).split(',').map(Number).filter(Number.isInteger);
     else if (key === 'repeats') out.repeats = Math.max(1, Number(value) || 1);
     else out[key] = value;
@@ -143,24 +148,137 @@ export function quadrant(relevant, score) {
   return score === 'right' ? 'succeeded independently' : 'acquisition or retrieval';
 }
 
-export function conditionsFor({ memory, recall, prompt, memories }) {
+export function conditionsFor({ memory, recall, prompt, memories, interventions }) {
+  const variants = interventions?.length ? interventions : [null];
+  if (variants.some(name => name && !['baseline', 'recall', 'planning', 'feasibility', 'all'].includes(name))) {
+    throw new Error('Interventions must be baseline, recall, planning, feasibility or all.');
+  }
   const out = [];
   for (const mem of memory) {
-    for (const alg of mem === 'empty' ? ['-'] : recall) {
+    for (const alg of ['empty', 'shown'].includes(mem) ? ['-'] : recall) {
       // How many recalled memories a decision shows: the game's own cap unless --memories lists counts to compare.
       for (const shown of mem === 'empty' || !memories?.length ? [null] : memories) {
-        for (const pm of prompt) out.push({ memory: mem, recall: alg, prompt: pm, ...(shown != null && { shown }) });
+        for (const pm of prompt) for (const intervention of variants) {
+          out.push({ memory: mem, recall: alg, prompt: pm, ...(shown != null && { shown }), ...(intervention && { intervention }) });
+        }
       }
     }
   }
   return out;
 }
 
+export const openingConditions = () => ['baseline', 'cap', 'recall', 'planning', 'feasibility', 'all'].map(intervention => ({
+  memory: 'recorded', recall: 'situated', prompt: 'modular', intervention, opening: true,
+}));
+
+function settingsDiff(before, after, prefix = '') {
+  return [...new Set([...Object.keys(before), ...Object.keys(after)])].flatMap(key => {
+    const a = before[key] ?? null;
+    const b = after[key] ?? null;
+    const name = prefix + key;
+    if (a && b && Object.getPrototypeOf(a) === Object.prototype && Object.getPrototypeOf(b) === Object.prototype) {
+      return settingsDiff(a, b, name + '.');
+    }
+    return JSON.stringify(a) === JSON.stringify(b) ? [] : [{ key: name, before: a, after: b }];
+  });
+}
+
+function changedSections(before, after) {
+  if (before === after) return [];
+  const a = splitSections(before);
+  const b = splitSections(after);
+  const names = new Set([...a, ...b].map(section => section.name));
+  return [...names].flatMap(name => {
+    const from = a.filter(section => section.name === name).map(section => section.lines.join('\n')).join('\n').trimEnd();
+    const to = b.filter(section => section.name === name).map(section => section.lines.join('\n')).join('\n').trimEnd();
+    return from === to ? [] : [{ section: name, before: from, after: to }];
+  });
+}
+
+function insertFeasibility(prompt, p, renderDecision) {
+  const section = splitSections(renderDecision(p, { feasibility: true })).find(part => part.name === 'OPENING HAND MANA');
+  if (!section) return prompt;
+  return prompt.replace(/^=== YOUR HAND .* ===$/mu, header => section.lines.join('\n').trimEnd() + '\n\n' + header);
+}
+
+const intervenes = (c, type) => c.intervention === type || c.intervention === 'all';
+
+/** Use the recorded opening stops and the table's readiness gate. */
+async function replayOpeningPlans(rows, end, { play, decide, plans, mode, meta, callModel, observations = [] }) {
+  let ledger = plans.createLedger({ commander: true });
+  let ready = false;
+  let lastReview = 0;
+  const trace = [];
+  let cursor = 0;
+  for (const row of rows.filter(row => row.n <= end).sort((a, b) => a.n - b.n)) {
+    if (!row.visible_state?.board) throw new Error(`Decision ${row.n} lacks a captured seat board`);
+    const p = pendingFromRow(row);
+    const through = row.prompt_revision ?? row.state_revision;
+    const changed = [];
+    const observed = [];
+    while (observations[cursor]?.revision <= through) {
+      const observation = observations[cursor++];
+      observed.push({ id: observation.observation, revision: observation.revision, gap: observation.gap });
+      changed.push(...plans.reconcileCommander(ledger, observation),
+        ...plans.observeCommander(ledger, { board: observation.board, turn: observation.turn, observation: observation.observation, revision: observation.revision }));
+      if (observation.revision === through) p.board = observation.board;
+    }
+    changed.push(...plans.observeCommander(ledger, { board: p.board, turn: row.turn, decision: row.n }));
+    const trigger = play.commanderPlanningTrigger(p, { ready, lastReview, changed, flags: plans.openFlags(ledger) });
+    const item = { decision: row.n, hand_size: p.board.find(seat => seat.is_you)?.hand?.length ?? null,
+      state_revision: through ?? null, ...(observed.length && { observations: observed }), ...trigger };
+    trace.push(item);
+    if (trigger.status !== 'triggered') continue;
+    const prompt = plans.renderPlanning({ ledger, boardText: decide.renderBoard(p.board), turn: row.turn });
+    item.messages = [{ role: 'system', content: decide.planningSystemPrompt(mode, { commander: true }) }, { role: 'user', content: prompt }];
+    const started = Date.now();
+    let res;
+    try {
+      res = await callModel({ messages: item.messages, temperature: meta.temperature ?? 0.2, enableThinking: meta.thinking ?? false, maxTokens: 600 });
+    } catch (error) {
+      item.status = 'model_error';
+      item.error = [error.message, error.cause?.code].filter(Boolean).join(' · ');
+      return { ledger, trace, error: item.error };
+    } finally {
+      item.ms = Date.now() - started;
+    }
+    item.usage = res?.usage ?? null;
+    item.prompt = prompt;
+    item.raw = res?.content ?? '';
+    const parsed = decide.parseReply(item.raw);
+    item.status = 'incomplete';
+    if (!parsed.ok || !Array.isArray(parsed.reply.ops)) continue;
+    const result = plans.applyOps(ledger, parsed.reply.ops, { board: p.board, turn: row.turn, decision: row.n });
+    item.rejected = result.rejected;
+    if (result.rejected.length) continue;
+    ledger = result.ledger;
+    item.status = 'completed';
+    ready = true;
+    lastReview = row.turn;
+  }
+  return { ledger, trace };
+}
+
+function replaceLedger(prompt, ledger, renderLedger) {
+  const sections = splitSections(prompt);
+  const at = sections.findIndex(section => section.name === 'GOALS & PLANS');
+  const replacement = { lines: ['=== GOALS & PLANS ===', renderLedger(ledger)] };
+  if (at >= 0) sections.splice(at, 1, replacement);
+  else sections.unshift(replacement);
+  return sections.map(section => section.lines.join('\n').trimEnd()).join('\n\n');
+}
+
 function readGame(gamesDir, id) {
   const dir = path.join(gamesDir, id);
   const meta = JSON.parse(fs.readFileSync(path.join(dir, 'meta.json'), 'utf8'));
-  const rows = fs.readFileSync(path.join(dir, 'decisions.jsonl'), 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l));
-  return { meta, rows };
+  const readRows = name => {
+    const file = path.join(dir, name);
+    return fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)) : [];
+  };
+  const provisional = new Map(readRows('calibration.jsonl').map(row => [row.n, row]));
+  for (const row of readRows('decisions.jsonl')) provisional.set(row.n, row);
+  const rows = [...provisional.values()];
+  return { meta, rows, observations: readRows('observations.jsonl').sort((a, b) => a.revision - b.revision) };
 }
 
 /** Runs every scenario under every condition. Dependencies are passed in so the test can use a mock model. */
@@ -171,60 +289,150 @@ function libraryFrom(file) {
   return libraries.get(file);
 }
 
-export async function replay({ scenarios, conditions, repeats = 1, gamesDir, callModel, recall, deckCards, recallDefaults = () => ({}), rerender = true, log = () => {} }) {
+export async function replay({ scenarios, conditions, repeats = 1, gamesDir, callModel, recall, deckCards, recallDefaults = () => ({}), recallOverride = {}, rerender = true, decisionPrompt = null, log = () => {} }) {
   const decide = await import('../server/magic/decide.mjs');
   const play = await import('../server/magic/play.mjs');
+  const plans = await import('../server/magic/plans.mjs');
   const results = [];
   const games = new Map();
   for (const sc of scenarios) {
     if (!games.has(sc.game)) games.set(sc.game, readGame(gamesDir, sc.game));
-    const { meta, rows } = games.get(sc.game);
+    const { meta, rows, observations } = games.get(sc.game);
     const row = rows.find(r => r.n === Number(sc.n));
-    if (!row?.prompt) { results.push({ scenario: sc.id, error: `decision ${sc.n} of ${sc.game} has no recorded prompt` }); continue; }
+    if (!row?.prompt) { results.push({ scenario: sc.id, error: `decision ${sc.n} of ${sc.game} has no recorded prompt`, game: sc.game, n: sc.n }); continue; }
     const p = pendingFromRow(row);
+    const capturedSystem = row.initial_system_prompt ?? row.calibration_system;
     const mode = meta.mode || 'knowledge';
     const knowledgeOn = decide.KNOWLEDGE_MODES.has(mode);
     const ledger = ledgerFromPrompt(row.prompt);
     const deck = meta.workshop || {};
+    const baseRecall = meta.recall_config ?? recallDefaults() ?? {};
+    const recallConfig = { ...baseRecall, ...recallOverride,
+      weights: { ...baseRecall.weights, ...recallOverride.weights },
+      context: { ...baseRecall.context, ...recallOverride.context } };
     const recalls = new Map();   // one search per memory × recall style, so both prompt styles see the same lessons
     for (const c of conditions) {
+      if (sc.planningCheckpoint && c.opening && !intervenes(c, 'planning')) continue;
       let lessons = '';
       let recalled = [];
       let recallInfo = null;
-      if (c.memory !== 'empty' && decide.MEMORY_MODES.has(mode)) {
+      let recallAt = null;
+      const useRecordedLessons = c.exact || c.intervention && c.intervention !== 'cap' && !intervenes(c, 'recall') && c.memory === 'recorded' && c.shown == null;
+      if (c.memory === 'shown' || useRecordedLessons) {
+        if (row.knowledge_recall?.absorbed?.length && c.shown != null) {
+          results.push({ scenario: sc.id, error: `Decision ${sc.n} has memories folded into shared knowledge; a cap-only replay would change their placement` });
+          continue;
+        }
+        const block = splitSections(row.prompt).find(s => s.name === 'RECALLED LESSONS');
+        const original = block?.lines.slice(1).join('\n').trim() ?? '';
+        const bullets = original.split(/\n(?=- \[m\d+\])/u);
+        const heading = /^- \[m\d+\]/u.test(original) ? 0 : 1;
+        lessons = c.shown == null ? original : c.shown > 0 ? bullets.slice(0, c.shown + heading).join('\n') : '';
+        recalled = [...lessons.matchAll(/^- \[m(\d+)\]/gmu)].map(match => Number(match[1]));
+        recallInfo = { source: 'live injection order' };
+      } else if (c.memory !== 'empty' && decide.MEMORY_MODES.has(mode)) {
         const pinnedRevision = c.memory === 'recorded' ? (deck.deck_memory?.revision ?? 0)
           : c.memory === 'latest' ? null : Number(c.memory);
-        const situated = play.buildSituatedContext(p, { ledger, kind: 'decision', stateRevision: row.prompt_revision ?? row.state_revision ?? null });
-        const key = `${c.memory}|${c.recall}`;
-        if (!recalls.has(key)) {
-          recalls.set(key, await recall(play.decisionQuery(p), {
-            situated, deckId: deck.deck_id, memoryBranch: deck.deck_memory?.branch || 'main', pinnedRevision,
-            currentDeckCards: deckCards(deck), recallConfig: { ...(meta.recall_config || recallDefaults()), algorithm: c.recall },
-          }));
-        }
-        const found = recalls.get(key);
-        const shown = c.shown ?? play.contextFor(meta.recall_config?.context, knowledgeOn).decisionMemories;
-        const memories = play.recalledToShow(found, shown);
-        lessons = decide.renderRecall(memories);
-        recalled = memories.map(m => m.id);
-        recallInfo = { weights_from: meta.recall_config ? 'game' : 'current settings', pinned_revision: found?.revision ?? pinnedRevision, algorithm: found?.algorithm ?? c.recall, candidates: found?.candidates ?? 0 };
+        const applicability = !c.opening && intervenes(c, 'recall');
+        const lanes = intervenes(c, 'recall');
+        const shown = c.opening && ['cap', 'all'].includes(c.intervention) ? 20 : c.shown ?? play.contextFor(recallConfig.context, knowledgeOn).decisionMemories;
+        const topicLimit = lanes ? shown : Math.max(8, shown);
+        recallAt = async recallLedger => {
+          const situated = play.buildSituatedContext(p, { ledger: recallLedger, kind: 'decision', stateRevision: row.prompt_revision ?? row.state_revision ?? null, applicability });
+          if (c.opening) situated.procedureLanes = lanes;
+          const key = JSON.stringify([c.memory, c.recall, topicLimit, applicability, lanes, situated.activeStrategy, situated.activeObjectives]);
+          if (!recalls.has(key)) {
+            recalls.set(key, await recall(play.decisionQuery(p), {
+              situated, deckId: deck.deck_id, memoryBranch: deck.deck_memory?.branch || 'main', pinnedRevision,
+              currentDeckCards: deckCards(deck), recallConfig: { ...recallConfig, algorithm: c.recall }, topicLimit,
+            }));
+          }
+          const found = recalls.get(key);
+          const memories = play.recalledToShow(found, shown);
+          return { lessons: decide.renderRecall(memories), recalled: memories.map(m => m.id),
+            recallInfo: { weights_from: meta.recall_config ? 'game' : 'current settings', pinned_revision: found?.revision ?? pinnedRevision,
+              algorithm: found?.algorithm ?? c.recall, candidates: found?.candidates ?? 0,
+              ...(lanes && { lane_limits: found?.laneLimits, excluded: found?.filteredOut, skipped: found?.skipped }) } };
+        };
+        ({ lessons, recalled, recallInfo } = await recallAt(intervenes(c, 'planning') ? plans.createLedger({ commander: true }) : ledger));
       }
-      const user = rebuildPrompt(rerender ? rerenderDecision(row.prompt, p, decide.renderDecision) : row.prompt, lessons);
+      const render = (pending, options) => decide.renderDecision(pending, { ...options, feasibility: intervenes(c, 'feasibility') });
+      let user = rebuildPrompt((!c.opening && (rerender || intervenes(c, 'feasibility'))) ? rerenderDecision(row.prompt, p, render) : row.prompt, lessons);
+      if (decisionPrompt || c.exact) user = decisionPrompt?.user ?? row.prompt;
+      if (c.opening) {
+        user = useRecordedLessons ? row.prompt : user;
+        if (intervenes(c, 'feasibility')) user = insertFeasibility(user, p, decide.renderDecision);
+      }
       const candidate = /\.json$/iu.test(c.prompt) ? libraryFrom(c.prompt) : null;
-      const assembled = decide.assembleDecisionSystemPrompt(p, {
+      if (c.prompt === 'recorded' && !capturedSystem && !decisionPrompt?.system) {
+        results.push({ scenario: sc.id, error: `Decision ${sc.n} has no captured calibration system prompt` });
+        continue;
+      }
+      const assembled = c.prompt === 'recorded' ? { system: decisionPrompt?.system ?? capturedSystem } : decide.assembleDecisionSystemPrompt(p, {
         mode, commander: Boolean(meta.workshop), planningOn: decide.PLANNING_MODES.has(mode),
         hasMemories: Boolean(lessons), hasKnowledge: /^=== DOMAIN KNOWLEDGE ===$/mu.test(user),
         promptMode: candidate ? 'modular' : c.prompt, library: candidate,
       });
+      const referenceSystem = capturedSystem ?? (c.opening ? decide.assembleDecisionSystemPrompt(p, {
+        mode, commander: Boolean(meta.workshop), planningOn: decide.PLANNING_MODES.has(mode),
+        hasMemories: /^=== RECALLED LESSONS ===$/mu.test(row.prompt), hasKnowledge: /^=== DOMAIN KNOWLEDGE ===$/mu.test(row.prompt),
+        promptMode: meta.prompt_mode ?? 'modular',
+      }).system : null);
+      const context = play.contextFor(recallConfig.context, knowledgeOn);
       for (let r = 1; r <= repeats; r++) {
         const out = { scenario: sc.id, label: sc.label ?? null, game: sc.game, n: row.n, repeat: r, ...c, recall_info: recallInfo, recalled };
+        out.replay_mode = decisionPrompt || c.intervention === 'baseline' ? 'decision' : 'pipeline';
+        out.evidence = { deck: meta.deck, environment: meta.env_version, model: meta.model, observation: row.observation, prompt_library: row.prompt_meta?.prompt_library_version,
+          seat_revision: row.prompt_revision ?? row.state_revision, memory: deck.deck_memory, knowledge: meta.knowledge_revisions };
+        if (c.opening) {
+          const settings = { decisionMemories: context.decisionMemories, planningMemories: context.planningMemories,
+            knowledgeNodes: context.knowledgeNodes, procedureLanes: false, keptHandTrigger: false, feasibility: false };
+          const effective = { ...settings, decisionMemories: ['cap', 'all'].includes(c.intervention) ? 20 : settings.decisionMemories,
+            procedureLanes: intervenes(c, 'recall'), keptHandTrigger: intervenes(c, 'planning'), feasibility: intervenes(c, 'feasibility') };
+          out.config_diff = settingsDiff(settings, effective);
+          out.settings = { ...effective, recall_config: { ...recallConfig, context: { ...recallConfig.context, decisionMemories: effective.decisionMemories } } };
+        } else {
+          const pinnedMemory = deck.deck_memory?.revision ?? null;
+          const before = { recall: baseRecall, deckMemory: pinnedMemory, prompt: meta.prompt_mode ?? null };
+          const after = decisionPrompt || c.exact ? before : {
+            recall: { ...recallConfig, ...(c.recall !== '-' && { algorithm: c.recall }),
+              context: { ...recallConfig.context, ...(c.shown != null && { decisionMemories: c.shown }) } },
+            deckMemory: c.memory === 'recorded' || c.memory === 'shown' ? pinnedMemory : c.memory,
+            prompt: c.prompt === 'recorded' ? before.prompt : c.prompt,
+          };
+          out.settings = after;
+          out.config_diff = settingsDiff(before, after);
+        }
         const t0 = Date.now();
+        let trialPrompt = user;
         try {
-          const res = await callModel({ messages: [{ role: 'system', content: assembled.system }, { role: 'user', content: user }],
-            temperature: meta.temperature ?? 0.2, maxTokens: Math.max(Number(meta.max_tokens) || 0, 4096) });
+          if (intervenes(c, 'planning')) {
+            if (c.opening && !observations.some(item => item.revision === (row.prompt_revision ?? row.state_revision))) {
+              throw new Error('The decision has no matching recorded observation.');
+            }
+            const planned = await replayOpeningPlans(rows, row.n, { play, decide, plans, mode, meta, callModel, observations });
+            out.planning_trace = planned.trace;
+            if (planned.error) throw new Error(planned.error);
+            trialPrompt = replaceLedger(user, planned.ledger, plans.renderLedger);
+            if (recallAt) {
+              const projected = await recallAt(planned.ledger);
+              out.recalled = projected.recalled;
+              out.recall_info = projected.recallInfo;
+              trialPrompt = rebuildPrompt(trialPrompt, projected.lessons);
+            }
+          }
+          out.messages = [{ role: 'system', content: c.opening ? referenceSystem : assembled.system }, { role: 'user', content: trialPrompt }];
+          out.request_settings = { temperature: meta.temperature ?? 0.2, enableThinking: meta.thinking ?? false, maxTokens: c.intervention || decisionPrompt ? Number(meta.max_tokens) || 300 : Math.max(Number(meta.max_tokens) || 0, 4096) };
+          const executorStarted = Date.now();
+          let res;
+          try {
+            res = await callModel({ messages: out.messages, ...out.request_settings });
+          } finally {
+            out.executor_ms = Date.now() - executorStarted;
+          }
           out.raw = res?.content ?? '';
           out.prompt_tokens = res?.usage?.prompt_tokens ?? null;
-          out.estimated_prompt_tokens = assembled.meta?.estimated_system_tokens + Math.ceil(user.length / 4);
+          out.estimated_prompt_tokens = (assembled.meta?.estimated_system_tokens ?? Math.ceil(assembled.system.length / 4)) + Math.ceil(trialPrompt.length / 4);
           const parsed = decide.parseReply(out.raw);
           if (!parsed.ok) out.result = 'unparseable';
           else {
@@ -234,17 +442,23 @@ export async function replay({ scenarios, conditions, repeats = 1, gamesDir, cal
           }
         } catch (e) {
           out.result = 'model_error';
-          out.error = e.message;
+          out.error = [e.message, e.cause?.code].filter(Boolean).join(' · ');
         }
         out.ms = Date.now() - t0;
         out.score = out.result === 'model_error' ? 'unscored' : scoreMove(out.move, sc.correct);
         const relevant = Array.isArray(sc.relevant_memories)
-          ? (c.memory === 'empty' ? false : recalled.some(id => sc.relevant_memories.map(Number).includes(Number(id)))) : null;
+          ? (c.memory === 'empty' ? false : out.recalled.some(id => sc.relevant_memories.map(Number).includes(Number(id)))) : null;
         out.relevant_recalled = relevant;
         out.quadrant = quadrant(relevant, out.score);
         out.recorded_choice = row.attempts?.find(a => a.move)?.move ?? null;
         out.system_modules = assembled.meta?.selected_modules ?? null;
-        out.user_prompt = user;
+        out.user_prompt = trialPrompt;
+        out.prompt_diff = {
+          system_reference: capturedSystem ? 'recorded' : referenceSystem ? 'reconstructed' : 'unavailable',
+          system: out.messages && referenceSystem !== out.messages[0].content
+            ? { before: referenceSystem, after: out.messages[0].content } : null,
+          user: changedSections(row.prompt, trialPrompt),
+        };
         results.push(out);
         log(`${sc.id} ${c.memory}/${c.recall}/${c.prompt} #${r}: ${out.result}${out.move ? ' ' + JSON.stringify(out.move.args) : ''} → ${out.score}`);
       }
@@ -258,14 +472,15 @@ export function summarize(results) {
   const by = new Map();
   for (const r of results.filter(x => !x.error || x.result)) {
     const key = `${r.memory}${r.shown != null ? ` ×${r.shown}` : ''} · ${r.recall} · ${/\.json$/iu.test(r.prompt) ? path.basename(r.prompt) : r.prompt}`;
-    const s = by.get(key) || { asked: 0, right: 0, wrong: 0, unscored: 0, legal: 0, tokens: [], quadrants: {} };
+    const condition = r.intervention ? `${key} · ${r.intervention}` : key;
+    const s = by.get(condition) || { asked: 0, right: 0, wrong: 0, unscored: 0, legal: 0, tokens: [], quadrants: {} };
     s.asked++;
     s[r.score]++;
     if (r.result === 'legal') s.legal++;
     const t = r.prompt_tokens ?? r.estimated_prompt_tokens;
     if (Number.isFinite(t)) s.tokens.push(t);
     if (r.quadrant) s.quadrants[r.quadrant] = (s.quadrants[r.quadrant] || 0) + 1;
-    by.set(key, s);
+    by.set(condition, s);
   }
   const lines = ['| Memory · recall · prompt | Asked | Right | Wrong | Unscored | Legal first try | Avg prompt tokens | Replay table |',
     '|---|---:|---:|---:|---:|---:|---:|---|'];
@@ -281,8 +496,15 @@ export function summarize(results) {
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
-  if (!args.out) throw new Error('Give --out <folder> for the results.');
-  const gamesDir = args.games || path.join(ROOT, 'data', 'magic', 'games');
+  const generatedId = randomUUID();
+  const decisionPrompt = args['decision-prompt'] ? JSON.parse(fs.readFileSync(args['decision-prompt'], 'utf8')) : null;
+  if (args.openingMatrix && decisionPrompt) throw new Error('Choose either the opening matrix or an executor-only prompt.');
+  if (decisionPrompt && !['user', 'system'].some(key => typeof decisionPrompt[key] === 'string')) throw new Error('Provide user or system prompt text.');
+  const gamesDir = args.games || process.env.STEVE_MAGIC_DIR || path.join(ROOT, 'data', 'magic', 'games');
+  process.env.STEVE_MAGIC_DIR = path.resolve(gamesDir);
+  args.out ??= path.join(experimentDirectory(), generatedId);
+  const folderName = path.basename(path.resolve(args.out));
+  const experiment = validExperimentId(folderName) ? folderName : generatedId;
   let scenarios;
   if (args.scenarios) {
     scenarios = JSON.parse(fs.readFileSync(args.scenarios, 'utf8')).scenarios;
@@ -291,19 +513,47 @@ async function main() {
   }
   else if (args.game && args.decisions) scenarios = args.decisions.map(n => ({ id: `${args.game}#${n}`, game: args.game, n: Number(n) }));
   else throw new Error('Give --scenarios <file>, or --game <id> --decisions 1,2,3.');
-  const conditions = conditionsFor(args);
+  const conditions = args.openingMatrix ? openingConditions() : decisionPrompt
+    || args.recordedDecision ? [{ memory: 'recorded', recall: 'situated', prompt: 'recorded', intervention: 'baseline', exact: true }] : conditionsFor(args);
+  if (args.openingMatrix) {
+    if (args['recall-config']) throw new Error('The opening matrix uses the recorded recall settings.');
+    args.repeats = Math.max(2, args.repeats === 1 ? 3 : args.repeats);
+    for (const scenario of scenarios) if (scenario.n === 4) scenario.planningCheckpoint = true;
+  }
+  if (scenarios.some(({ game }) => !/^[\w-]+$/u.test(game))) throw new Error('Invalid game ID.');
+  const gamesPath = path.resolve(gamesDir);
+  const outPath = path.resolve(args.out);
+  for (const source of [gamesPath, path.join(ROOT, 'data')]) {
+    const relative = path.relative(source, outPath);
+    const inside = relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
+    if (inside && !(source !== gamesPath && outPath.startsWith(experimentDirectory() + path.sep))) {
+      throw new Error('Choose an experiment output folder separate from live data and game records.');
+    }
+  }
   fs.mkdirSync(args.out, { recursive: true });
-  console.log(`${scenarios.length} scenario(s) × ${conditions.length} condition(s) × ${args.repeats} = ${scenarios.length * conditions.length * args.repeats} model calls.`);
+  if (fs.existsSync(path.join(args.out, 'results.jsonl'))) throw new Error('Choose a new output folder for this experiment.');
+  const trials = scenarios.reduce((count, sc) => count + (sc.planningCheckpoint ? 2 : conditions.length), 0) * args.repeats;
+  console.log(`${trials} replay trials, plus any triggered planner calls.`);
   if (args.dryRun) return;
 
-  // A private copy of Steve's database; the real one is opened read-only, once, for the backup.
-  const copy = path.resolve(args.out, `steve-copy-${process.pid}.db`);
-  const real = new DatabaseSync(path.join(ROOT, 'data', 'steve.db'), { readOnly: true });
-  await backup(real, copy);
-  real.close();
-  process.env.STEVE_DB_FILE = copy;
-  const memory = await import('../server/memory.mjs');
+  const tempRoot = fs.realpathSync(os.tmpdir());
+  const workspace = fs.mkdtempSync(path.join(tempRoot, 'steve-replay-'));
+  const copy = path.join(workspace, 'steve.db');
+  let memory;
   try {
+    const real = new DatabaseSync(process.env.STEVE_DB_FILE || path.join(ROOT, 'data', 'steve.db'), { readOnly: true });
+    try {
+      await backup(real, copy);
+    } finally {
+      real.close();
+    }
+    const configFile = path.join(ROOT, 'data', 'llm_config.json');
+    if (fs.existsSync(configFile)) fs.copyFileSync(configFile, path.join(workspace, 'llm_config.json'));
+    const embeddingCache = path.join(ROOT, 'data', 'embedding-model');
+    if (fs.existsSync(embeddingCache)) fs.cpSync(embeddingCache, path.join(workspace, 'embedding-model'), { recursive: true });
+    process.env.STEVE_DB_FILE = copy;
+    process.env.STEVE_REPLAY_STATE_DIR = workspace;
+    memory = await import('../server/memory.mjs');
     const db = memory.initMemoryStore();
     const { recallMagicMemory } = await import('../server/magic/magic-recall.mjs');
     const { callUnslothChat } = await import('../server/llm.mjs');
@@ -323,22 +573,33 @@ async function main() {
       if (!cfg) throw new Error('Set STEVE_OPENAI_API_KEY in .env.local to replay on OpenAI.');
       const pinned = { ...cfg, chatModel: args.model || cfg.chatModel };
       modelName = `openai:${pinned.chatModel}`;
-      callModel = ({ messages, maxTokens }) => callOpenAiChat({ messages, maxTokens, timeoutMs: 180000, enableThinking: false, json: true }, pinned);
+      callModel = ({ messages, maxTokens, enableThinking }) => callOpenAiChat({ messages, maxTokens, timeoutMs: 180000, enableThinking, json: true }, pinned);
     } else {
       const pinned = { ...memory.getLlmConfig(), ...(args.model ? { model: args.model } : {}) };
       modelName = pinned.model || 'loaded local model';
-      callModel = ({ messages, temperature, maxTokens }) => callUnslothChat({ messages, temperature, maxTokens, enableThinking: false, timeoutMs: 300000 }, pinned);
+      callModel = ({ messages, temperature, maxTokens, enableThinking }) => callUnslothChat({ messages, temperature, maxTokens, enableThinking, timeoutMs: 300000 }, pinned);
     }
     console.log(`Model: ${modelName}`);
-    const results = (await replay({ scenarios, conditions, repeats: args.repeats, gamesDir, callModel, recall: recallMagicMemory, deckCards, recallDefaults: memory.getMagicRecallConfig, rerender: !args.asRecorded, log: console.log }))
-      .map(r => ({ model: modelName, ...r }));
-    fs.writeFileSync(path.join(args.out, 'results.jsonl'), results.map(r => JSON.stringify(r)).join('\n') + '\n');
+    const recallOverride = args['recall-config'] ? JSON.parse(fs.readFileSync(args['recall-config'], 'utf8')) : {};
+    const { readScores, scoresFile } = await import('../server/magic/scores.mjs');
+    const { readLessons, lessonsFile } = await import('../server/magic/lessons.mjs');
+    const ratings = readScores(scoresFile(gamesDir));
+    const lessons = readLessons(lessonsFile(gamesDir));
+    const results = (await replay({ scenarios, conditions, repeats: args.repeats, gamesDir, callModel, recall: (query, scope) => recallMagicMemory(query, scope, { ratings, lessons }), deckCards, recallDefaults: memory.getMagicRecallConfig, recallOverride, rerender: !args.asRecorded, decisionPrompt, log: console.log }))
+      .map(r => ({ schema_version: 1, experiment, model: modelName, ...r }));
+    const resultPath = path.join(args.out, 'results.jsonl');
+    const pendingResult = resultPath + '.' + experiment + '.tmp';
+    fs.writeFileSync(pendingResult, results.map(r => JSON.stringify(r)).join('\n') + '\n', { flag: 'wx' });
+    fs.linkSync(pendingResult, resultPath);
+    fs.unlinkSync(pendingResult);
     fs.writeFileSync(path.join(args.out, 'summary.md'), `# Decision replay\n\nModel: ${modelName}. ${new Date().toISOString()}\n\n${summarize(results)}`);
     console.log('\n' + summarize(results));
     console.log(`Results: ${path.join(args.out, 'results.jsonl')}`);
   } finally {
-    memory.closeMemoryStore?.();
-    for (const f of [copy, `${copy}-wal`, `${copy}-shm`]) fs.rmSync(f, { force: true });
+    memory?.closeMemoryStore();
+    if (path.dirname(workspace) === tempRoot && path.basename(workspace).startsWith('steve-replay-')) {
+      fs.rmSync(workspace, { recursive: true, force: true });
+    }
   }
 }
 

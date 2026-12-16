@@ -1,5 +1,6 @@
 import http from 'node:http';
 import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { promisify } from 'node:util';
 import fs from 'node:fs/promises';
 import fsSync from 'node:fs';
@@ -54,6 +55,7 @@ import { GAME_ID, gameConversation } from './magic/file-game.mjs';
 import { lessonFor, lessonsFile, readLessons } from './magic/lessons.mjs';
 import { recallMagicMemory } from './magic/magic-recall.mjs';
 import { appendScore, latestScoresForGame, readScores, summarizeScores } from './magic/scores.mjs';
+import { experimentDirectory, listExperiments, openingCase, readExperiment, replayGames, replaySource } from './magic/diagnostics.mjs';
 import { magicStats } from './magic/stats.mjs';
 import { decisionRefsForMemory } from './magic/evidence.mjs';
 import { groundingStatus, listLessons, startGrounding } from './magic/lesson-checks.mjs';
@@ -86,6 +88,7 @@ recoverBehaviorTurns();
  * memories get a link pass, whose suggestions wait for review.
  */
 async function learnFromReviewedGame(proposalId) {
+  if (commanderRuns.isCalibrating()) return;
   const d = getDb();
   const row = d.prepare(`SELECT p.extraction_id AS id, x.deck_id, x.source_key FROM memory_proposals p
     JOIN training_exchanges x ON x.id = p.extraction_id WHERE p.id = ?`).get(Number(proposalId));
@@ -104,7 +107,7 @@ async function learnFromReviewedGame(proposalId) {
 
 let reviewSleepRunning = false;
 async function sleepAfterReview(proposalId) {
-  if (reviewSleepRunning) return;
+  if (reviewSleepRunning || commanderRuns.isCalibrating()) return;
   const config = getJobsConfig();
   if (!config) return;
   const d = getDb();
@@ -134,7 +137,7 @@ async function sleepAfterReview(proposalId) {
 
 function linkReviewedConversation(proposalId, indexed) {
   learnFromReviewedGame(proposalId)
-    .then(() => linkAfterReview(proposalId, { prepare: () => indexed }))
+    .then(() => commanderRuns.isCalibrating() ? null : linkAfterReview(proposalId, { prepare: () => indexed }))
     .then(result => {
       if (!result) return;
       if (result.busy) console.log(`Links for conversation #${result.conversation} wait: Steve was already finding links.`);
@@ -149,7 +152,7 @@ function linkReviewedConversation(proposalId, indexed) {
 function memoryBusyReason() {
   if (getConsolidation().running) return 'Steve is consolidating.';
   if (isSuggestingLinks()) return 'Steve is finding links.';
-  if (isSleepRunning()) return 'Steve is sleeping on his notes.';
+  if (isSleepRunning() || reviewSleepRunning) return 'Steve is sleeping on his notes.';
   if (isLearning()) return 'Steve is learning from his games.';
   return '';
 }
@@ -160,6 +163,7 @@ function updateMemoryIndex() {
 
 updateMemoryIndex();
 
+let replayWorker = null;
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
 const PUBLIC_DIR = path.join(ROOT_DIR, 'public');
@@ -486,6 +490,12 @@ function isLocalDeckRequest(req) {
 const server = http.createServer(async (req, res) => {
   const reqUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
   const pathname = decodeURIComponent(reqUrl.pathname);
+  if (req.method !== 'GET' && commanderRuns.isCalibrating() && (
+    /^\/api\/(?:memory|knowledge|proposals|facts|identity-proposals|magic\/(?:scores|lessons|talk-through))(?:\/|$)/u.test(pathname) ||
+    ['/api/sleep', '/api/consolidation'].includes(pathname) || pathname.startsWith('/api/commander/memory/') ||
+    /^\/api\/workshop\/[^/]+\/(?:train|recap|clear)$/u.test(pathname))) {
+    return sendJson(res, 409, { ok: false, error: 'Memory and knowledge are held while the calibration game is active.' });
+  }
 
   if (req.method === 'GET' && pathname === '/') {
     res.writeHead(302, { Location: '/controls' });
@@ -834,7 +844,11 @@ const server = http.createServer(async (req, res) => {
       }
       if (req.method === 'POST') {
         const body = await readJsonBody(req, 4096);
-        if (action === 'deal') return answer({ table: await commanderRuns.deal(body) });
+        if (action === 'deal') {
+          const memoryBusy = body.calibration === true ? memoryBusyReason() : '';
+          if (memoryBusy) return sendJson(res, 409, { ok: false, error: memoryBusy });
+          return answer({ table: await commanderRuns.deal(body) });
+        }
         if (action === 'runs') return answer({ run: await commanderRuns.start(body) });
         if (action === 'stop') return answer({ run: commanderRuns.stop() });
         if (action === 'workshop') return answer({ id: workshop.openStock(body.ref).id });
@@ -964,13 +978,71 @@ const server = http.createServer(async (req, res) => {
     }
   }
   // Steve's record for the Stats tab, counted fresh from the filed games and scores (read-only).
+  if (['/api/magic/experiments', '/api/magic/memory-source'].includes(pathname)) {
+    if (!isLocalRequest(req) || (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`)) {
+      return sendJson(res, 403, { ok: false, error: 'The table is local only.' });
+    }
+    if (req.method === 'POST' && pathname.endsWith('/experiments')) {
+      const body = await readJsonBody(req, 1024);
+      if (replayWorker?.running) return sendJson(res, 409, { ok: false, error: 'A replay is already running.' });
+      const repeats = body?.repeats ?? 3;
+      if (!Number.isInteger(repeats) || repeats < 2 || repeats > 20) {
+        return sendJson(res, 400, { ok: false, error: 'Choose 2 to 20 repeats.' });
+      }
+      const args = ['--env-file-if-exists=../../.env.local', '--env-file-if-exists=.env.local', 'tools/replay-decisions.mjs'];
+      if (body?.game != null) {
+        const source = replaySource(body.game, gamesDir(), { decisions: true });
+        const decision = source?.decisions.find(row => row.n === body.decision);
+        if (!decision?.replayable) return sendJson(res, 400, { ok: false, error: 'Choose a recorded model decision with a full prompt and seat state.' });
+        const { model, provider } = source.meta;
+        if (!model || !['openai', 'local'].includes(provider)) {
+          return sendJson(res, 400, { ok: false, error: 'This game has no recorded model provider.' });
+        }
+        args.push('--game', body.game, '--decisions', String(decision.n), '--recorded-decision', '--brain', provider, '--model', model);
+      } else {
+        args.push('--game', openingCase.game, '--decisions', '3,4', '--opening-matrix', '--brain', 'openai', '--model', 'gpt-5.6-terra');
+      }
+      const output = path.join(experimentDirectory(), randomUUID());
+      args.push('--repeats', String(repeats), '--out', output);
+      replayWorker = { id: path.basename(output), running: true };
+      execFile(process.execPath, args, { cwd: path.resolve(__dirname, '..'), windowsHide: true, maxBuffer: 2 * 1024 * 1024 }, error => {
+        replayWorker.running = false;
+        if (error) replayWorker.error = `Replay worker exited (${error.code ?? 'unknown error'}).`;
+      });
+      return sendJson(res, 202, { ok: true, worker: replayWorker });
+    }
+    if (req.method !== 'GET') return sendJson(res, 405, { ok: false, error: 'Method unavailable.' });
+    try {
+      if (pathname.endsWith('/experiments')) {
+        const id = reqUrl.searchParams.get('id');
+        const game = reqUrl.searchParams.get('game');
+        if (game != null) {
+          const source = replaySource(game, gamesDir(), { decisions: true });
+          return sendJson(res, source ? 200 : 404, { ok: Boolean(source), decisions: source?.decisions });
+        }
+        if (!id) return sendJson(res, 200, { ok: true, opening: openingCase, worker: replayWorker,
+          experiments: listExperiments(), games: replayGames() });
+        const trials = readExperiment(id);
+        return sendJson(res, trials ? 200 : 404, { ok: Boolean(trials), trials });
+      }
+      const params = reqUrl.searchParams;
+      const memory = getDb().prepare(`
+        SELECT fact_id, fact, provenance, activity_refs_json, source_turn_ids FROM deck_memory_revision_items
+        WHERE deck_id = ? AND branch = ? AND revision = ? AND fact_id = ?
+      `).get(params.get('deck') ?? '', params.get('branch') ?? '', Number(params.get('revision')), Number(params.get('id')));
+      return sendJson(res, 200, { ok: true, memory: memory ?? null });
+    } catch (error) {
+      return sendJson(res, 500, { ok: false, error: error.message });
+    }
+  }
   if (pathname === '/api/magic/stats') {
     if (!isLocalRequest(req) || (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`)) {
       return sendJson(res, 403, { ok: false, error: 'The table is local only.' });
     }
     if (req.method !== 'GET') return sendJson(res, 405, { ok: false, error: 'Method unavailable.' });
     try {
-      return sendJson(res, 200, { ok: true, ...magicStats() });
+      const deck = reqUrl.searchParams.get('deck') || null;
+      return sendJson(res, 200, { ok: true, ...magicStats({ deck }) });
     } catch (error) {
       return sendJson(res, 500, { ok: false, error: error.message });
     }

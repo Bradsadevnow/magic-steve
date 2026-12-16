@@ -8,6 +8,7 @@ const VIEWS = [
   ['curve', 'Mana curve'],
   ['colors', 'Color costs'],
   ['roles', 'Role constellation'],
+  ['performance', 'Performance'],
 ];
 const PALETTES = {
   W: '#ead194', U: '#73bae7', B: '#b695d5', R: '#f08b76', G: '#8bd2a2', C: '#c2ccd8',
@@ -137,6 +138,8 @@ export class WorkshopAnalytics {
     this.structure = 'sunburst';
     this.roleView = 'constellation';
     this.paintId = 0;
+    this.deckName = '';
+    this.perfPlots = [];
     this.details.addEventListener('toggle', () => {
       if (this.details.open) this.render();
       else this.release();
@@ -157,11 +160,12 @@ export class WorkshopAnalytics {
     return button;
   }
 
-  update(analysis, scope, commander) {
+  update(analysis, scope, commander, deckName = '') {
     if (scope !== this.scope) this.selection = null;
     this.scope = scope;
     this.analysis = analysis;
     this.commander = commander;
+    this.deckName = deckName || '';
     if (this.details.open) void this.render();
     else if (!analysis) this.release();
   }
@@ -169,7 +173,9 @@ export class WorkshopAnalytics {
   release() {
     this.paintId++;
     this.graph?.destroy();
-    this.plotly?.purge(this.plot);
+    for (const el of this.perfPlots || []) this.plotly?.purge(el);
+    this.perfPlots = [];
+    if (this.plot) this.plotly?.purge(this.plot);
     this.graph = null;
     this.plotly = null;
     this.plot = null;
@@ -225,6 +231,10 @@ export class WorkshopAnalytics {
     canvas.append(controls, plot);
     main.append(canvas, inspector);
     this.root.append(main);
+    if (this.view === 'performance') {
+      void this.renderPerformance({ plot, controls, inspector, paintId });
+      return;
+    }
     const view = this.figure(analysis, accent, secondary, controls);
     let selected = view.items.find(item => item.id === this.selection) ?? view.items[0];
     const select = (id, cardFocus) => {
@@ -241,6 +251,125 @@ export class WorkshopAnalytics {
       if (this.paintId === paintId) plot.replaceChildren(this.node('p',
         'The visualization could not load. Use the inspector to explore the recorded counts.', 'insight-caption'));
     });
+  }
+
+  async renderPerformance({ plot, controls, inspector, paintId }) {
+    plot.replaceChildren(this.node('p', 'Counting deck performance…', 'insight-caption'));
+    inspector.replaceChildren(this.node('h3', this.deckName || 'Deck performance'), this.node('p', 'Loading game history…', 'insight-caption'));
+    const qs = this.deckName ? `?deck=${encodeURIComponent(this.deckName)}` : '';
+    let data;
+    try {
+      const res = await fetch(`/api/magic/stats${qs}`);
+      data = await res.json();
+    } catch (error) {
+      data = { ok: false, error: error.message };
+    }
+    if (this.paintId !== paintId) return;
+    if (!data?.ok) {
+      plot.replaceChildren(this.node('p', data?.error || 'Performance stats are unavailable.', 'insight-caption'));
+      return;
+    }
+    const o = data.overall || {};
+    const decisions = data.by_decision_type || [];
+    if (decisions.length) {
+      controls.classList.add('exp-plan-outcomes');
+      controls.append(
+        this.node('span', 'By decision:', 'exp-plan-label'),
+        ...decisions.slice(0, 6).map(r => {
+          const tone = r.failed > 0 ? 'warn' : (r.first_try_pct ?? 100) >= 95 ? 'ok' : 'muted';
+          const suffix = r.failed > 0 ? ` · ${r.failed} forced` : '';
+          return this.node('span', `${r.key}: ${r.first_try_pct == null ? '—' : r.first_try_pct + '%'} (${r.asked}${suffix})`, `exp-plan-pill is-${tone}`);
+        }),
+      );
+    }
+
+    const cards = data.card_impact || [];
+    inspector.replaceChildren(
+      this.node('h3', this.deckName || 'All decks'),
+      this.node('p', o.games
+        ? `${o.wins}–${o.losses} (${o.win_rate ?? 0}%) across ${o.games} finished game${o.games === 1 ? '' : 's'} · ${o.first_try_pct == null ? '—' : o.first_try_pct + '%'} 1st-try legal`
+        : 'No finished games recorded for this deck yet.', 'insight-caption'),
+    );
+    if (o.games) {
+      inspector.append(this.node('p',
+        `Avg length: ${o.avg_turns ?? '—'} turns · Avg mulligans: ${o.avg_mulligans ?? 0}`, 'insight-caption'));
+    }
+    if (cards.length) {
+      const list = this.node('ul', '', 'insight-card-links');
+      for (const c of cards.slice(0, 8)) {
+        const li = this.node('li');
+        const btn = this.button(`${c.name} (${c.delta >= 0 ? '+' : ''}${c.delta}%, ${c.wins}/${c.games})`, () => this.onCard?.(c.name), 'insight-card-link');
+        li.append(btn);
+        list.append(li);
+      }
+      inspector.append(this.node('h4', 'Top impact cards'), list);
+    }
+
+    const grid = this.node('div', '', 'exp-charts-grid');
+    const sitCard = this.node('div', '', 'exp-chart-card');
+    sitCard.append(this.node('h3', 'Play / Draw, Mulligans & Game Length'));
+    const sitPlot = this.node('div', '', 'exp-plotly');
+    sitCard.append(sitPlot);
+
+    const impactCard = this.node('div', '', 'exp-chart-card');
+    impactCard.append(this.node('h3', 'Card Win-Rate Impact (vs Deck Avg)'));
+    const impactPlot = this.node('div', '', 'exp-plotly');
+    impactCard.append(impactPlot);
+
+    grid.append(sitCard, impactCard);
+    plot.replaceChildren(grid);
+
+    const situational = data.by_situational || [];
+    const Plotly = await loadPlotly(this.document).catch(() => null);
+    if (this.paintId !== paintId) return;
+    this.plotly = Plotly;
+
+    if (!situational.length) {
+      sitPlot.replaceChildren(this.node('p', o.games ? 'Restart server to load play/draw breakdown.' : 'No finished games yet.', 'insight-caption'));
+    } else if (!Plotly) {
+      sitPlot.replaceChildren(...situational.map(r => this.node('p', `${r.key}: ${r.wins}–${r.losses} (${r.win_rate ?? '—'}%)`, 'insight-caption')));
+    } else {
+      await Plotly.newPlot(sitPlot, [{
+        type: 'bar', name: 'Win rate %',
+        x: situational.map(r => `${r.key} (${r.games}g)`),
+        y: situational.map(r => r.win_rate ?? 0),
+        text: situational.map(r => `${r.wins}–${r.losses}`), textposition: 'auto',
+        hovertemplate: '%{x}<br>Win rate: %{y}% (%{text})<br>Avg turns: %{customdata[0]}<br>Avg mulligans: %{customdata[1]}<extra></extra>',
+        customdata: situational.map(r => [r.avg_turns ?? '?', r.avg_mulligans ?? 0]),
+        marker: { color: situational.map(r => (r.win_rate ?? 0) >= 50 ? '#8bd2a2' : '#ff8fd2') },
+      }], {
+        paper_bgcolor: 'transparent', plot_bgcolor: 'transparent',
+        margin: { t: 16, r: 12, b: 84, l: 42 }, font: { color: INK, size: 11 },
+        yaxis: { range: [0, 105], gridcolor: GRID, ticksuffix: '%' },
+        xaxis: { tickangle: -20, automargin: true }, showlegend: false,
+      }, { displayModeBar: false, responsive: true });
+      this.perfPlots.push(sitPlot);
+    }
+
+    if (!cards.length) {
+      impactPlot.replaceChildren(this.node('p', 'Play at least 2 games with a card to see its win-rate impact.', 'insight-caption'));
+    } else if (!Plotly) {
+      impactPlot.replaceChildren(...cards.slice(0, 10).map(c => this.node('p', `${c.name}: ${c.delta >= 0 ? '+' : ''}${c.delta}% (${c.wins}/${c.games})`, 'insight-caption')));
+    } else {
+      const top = cards.slice(0, 7);
+      const bottom = cards.length > 7 ? cards.slice(-7).filter(c => !top.includes(c)) : [];
+      const shown = [...top, ...bottom].sort((a, b) => a.delta - b.delta);
+      await Plotly.newPlot(impactPlot, [{
+        type: 'bar', orientation: 'h',
+        y: shown.map(c => `${c.name} (${c.games}g)`),
+        x: shown.map(c => c.delta),
+        text: shown.map(c => `${c.delta >= 0 ? '+' : ''}${c.delta}%`), textposition: 'auto',
+        hovertemplate: '%{y}<br>Win rate when played: %{customdata[0]}% (%{customdata[1]}-%{customdata[2]})<br>Delta vs %{customdata[3]}% avg: %{text}<extra></extra>',
+        customdata: shown.map(c => [c.win_rate, c.wins, c.games - c.wins, o.win_rate ?? 0]),
+        marker: { color: shown.map(c => c.delta >= 0 ? '#8bd2a2' : '#f08b76') },
+      }], {
+        paper_bgcolor: 'transparent', plot_bgcolor: 'transparent',
+        margin: { t: 12, r: 24, b: 36, l: 155 }, font: { color: INK, size: 11 },
+        xaxis: { gridcolor: GRID, ticksuffix: '%', zeroline: true, zerolinecolor: '#c9a6ff66' },
+        yaxis: { automargin: true }, showlegend: false,
+      }, { displayModeBar: false, responsive: true });
+      this.perfPlots.push(impactPlot);
+    }
   }
 
   figure(analysis, accent, secondary, controls) {

@@ -7,13 +7,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 
-import { systemPrompt, renderDecision, primer } from '../server/magic/decide.mjs';
+import { systemPrompt, renderDecision, openingHandFeasibility, primer } from '../server/magic/decide.mjs';
 import {
   createLedger, applyOps, raiseFlags, renderLedger, renderPlanning, openFlags, checkAdherence, checkServes,
   observeCommander, finishCommanderGoal,
 } from '../server/magic/plans.mjs';
 import { createGameRecord, readGames } from '../server/magic/record.mjs';
-import { playGame } from '../server/magic/play.mjs';
+import { commanderPlanningTrigger, playGame } from '../server/magic/play.mjs';
 import { summarize } from '../server/magic/summarize.mjs';
 import { gameConversation } from '../server/magic/file-game.mjs';
 
@@ -29,6 +29,29 @@ const them = { name: 'Mage', is_you: false, life: 20, library_size: 50, hand_siz
 const board = (over) => [me(over), them];
 
 const sha = (s) => createHash('sha256').update(s).digest('hex').slice(0, 12);
+
+test('Commander defers through seat selection and mulligans, then plans against the kept hand', () => {
+  const opening = { board: board({ hand: [] }), action_type: 'GAME_TARGET', context: 'T1 ()', message: 'Select a starting player' };
+  assert.equal(commanderPlanningTrigger(opening).status, 'deferred');
+  assert.equal(commanderPlanningTrigger({ ...opening, board: board(), action_type: 'GAME_ASK', message: 'Mulligan down to 6 cards?' }).status, 'deferred');
+  const main = { ...opening, board: board(), action_type: 'GAME_SELECT', context: 'T1 Precombat Main (Steve) YOUR_MAIN', message: 'Play spells and abilities' };
+  assert.equal(commanderPlanningTrigger(main).reason, 'required_context_available');
+  assert.equal(commanderPlanningTrigger(main, { ready: true, lastReview: 1 }).status, 'current');
+  assert.equal(commanderPlanningTrigger(main, { ready: true, lastReview: 1, changed: [{ status: 'invalidated' }] }).reason, 'material_state_change');
+});
+
+test('opening mana reports known payment, color and total shortages, and uncertain sources', () => {
+  const hand = [{ name: 'Swamp' }, { name: 'Farhaven Elf', mana_cost: '{2}{G}' },
+    { name: 'Miara, Thorn of the Glade', mana_cost: '{1}{B}' }, { name: 'One-drop', mana_cost: '{B}' }];
+  const result = openingHandFeasibility(hand);
+  assert.deepEqual(result.knownMana, ['B']);
+  assert.deepEqual(result.cards.map(card => card.status), ['unpayable', 'unpayable', 'payable']);
+  assert.match(result.cards[0].reason, /missing mana G/u);
+  assert.equal(result.cards[1].reason, 'insufficient total mana');
+  const unknown = openingHandFeasibility([...hand, { name: 'Unknown nonbasic', is_land: true }]);
+  assert.deepEqual(unknown.cards.map(card => card.status), ['unknown', 'unknown', 'payable']);
+  assert.equal(openingHandFeasibility(null), null);
+});
 
 function tempDir(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'magic-plan-test-'));
@@ -54,8 +77,8 @@ test('the primer is unchanged and Planning builds on it; Baseline is gone (2026-
         { id: 'p8', name: 'Rockface Village', is_land: true, rules: ['{T}: Add {C}.', ': ', 'ICON_BADnope'] }], battlefield: [] },
       { name: 'Mage', is_you: false, life: 20, library_size: 53, hand_size: 7, battlefield: [] }],
     choices: [{ id: 'p8', index: 0, name: 'Rockface Village', action: 'land' }] };
-  // A decision with nothing on the stack renders exactly as it did in table version 1.
-  assert.equal(renderDecision(land), '=== DECISION ===\nDecision: Play spells and abilities\nWhen: Round 1 Precombat Main (Steve) YOUR_MAIN\nLife: Steve (you) 20 | Mage 20\n\n=== BOARD ===\nSteve (you): life 20, library 53, hand 2\nMage: life 20, library 53, hand 7\n\n=== MANA AVAILABLE ===\nUntapped lands (0): none\n\n=== YOUR HAND (2) ===\n  p3 Burst Lightning {R} [playable] — {this} deals 2 damage to any target.\n  p8 Rockface Village land — {T}: Add {C}.\n\n=== LEGAL CHOICES (answer with the quoted id after the arrow) ===\n  Rockface Village (play land) -> "p8"\nYou may pass with choice "no".');
+  // Check the current renderer separately from the original primer hash.
+  assert.equal(renderDecision(land), '=== DECISION ===\nDecision: Play spells and abilities\nWhen: Round 1 Precombat Main (Steve) YOUR_MAIN\nLife: Steve (you) 20 | Mage 20\n\n=== BOARD ===\nMage: life 20, library 53, hand 7\nSteve (you): life 20, library 53, hand 2\n\n=== MANA AVAILABLE ===\nUntapped lands (0): none\n\n=== YOUR HAND (2) ===\n  [playable] p3 Burst Lightning {R} — {this} deals 2 damage to any target.\n  p8 Rockface Village land — {T}: Add {C}.\n\n=== LEGAL CHOICES (answer with the quoted id after the arrow) ===\n  Rockface Village (play land) -> "p8"\nYou may pass with choice "no".');
 });
 
 // ---- the ledger -----------------------------------------------------------------------------

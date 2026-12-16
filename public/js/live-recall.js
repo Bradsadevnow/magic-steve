@@ -106,7 +106,7 @@ export class LiveRecall {
       const labels = [
         ['semantic', 'Semantic'], ['card', 'Card'], ['decision', 'Decision'],
         ['objective', 'Objective'], ['confidence', 'Confidence'],
-        ['provenance', 'Provenance'], ['trackRecord', 'Track'],
+        ['provenance', 'Provenance'], ['trackRecord', 'Track record'],
       ];
       for (const [key, label] of labels) {
         const f = detail.situatedFactors[key];
@@ -116,6 +116,7 @@ export class LiveRecall {
       container.append(chips);
     }
     container.append(this.fields([
+      ['Recall type', detail.lane],
       ['Final score', number(detail.score)], ['Injection rank', detail.rank], ['Relevance rank', detail.rawRank],
       ['Matched terms', detail.matchedWords], ['Similarity', detail.similarity == null ? 'Unavailable' : number(detail.similarity)],
       ['Keyword points', b?.wordPoints], ['Meaning points', b?.meaningPoints],
@@ -161,20 +162,21 @@ export class LiveRecall {
     }
     const query = isMemory ? [['Query', row.query], ['Algorithm', row.algorithm], ['Search', row.strategy], ['Candidates', row.candidates],
       ['Lookup time', row.ms == null ? null : `${row.ms} ms`], ['State revision', row.state_revision],
-      ['Memory branch', row.branch], ['Pinned revision', row.pinned_revision]]
+      ['Memory branch', row.branch], ['Pinned revision', row.pinned_revision],
+      ['Procedure slots', row.lane_limits?.procedure], ['Entity slots', row.lane_limits?.entity]]
       : [['Situation', row.query?.situation], ['Topics', row.query?.topics], ['Buckets', row.query?.buckets],
         ['Cards', row.query?.cards], ['Candidates', row.candidates], ['Matched', row.matches]];
     const groups = [this.fields(query)];
     if (isMemory) {
       const filtered = [...new Map([
-        ...(row.skipped ?? []), ...(row.displaced ?? []),
+        ...(row.displaced ?? []), ...(row.skipped ?? []),
         ...(row.selected ?? []).filter(detail => detail.injected === false),
       ].map(detail => [detail.id, detail])).values()];
       const ineligible = row.filtered_out ?? [];
       if (filtered.length || ineligible.length) {
         groups.push(this.fields([
           ...ineligible.map(item => [
-            `Memory #${item.id}`, `ineligible (${item.reason ?? 'filtered'}${item.category ? ` · ${item.category}` : ''})`,
+            `Memory #${item.id}`, `ineligible (${item.reason ?? 'filtered'}${item.category ? ` · ${item.category}` : ''})${item.missing?.length ? `: ${item.missing.join(', ')}` : ''}`,
           ]),
           ...filtered.map(item => [
             `Memory #${item.id}`, `${item.reason ?? 'filtered'} · score ${number(item.score)}${item.matchedWords?.length ? ` · ${item.matchedWords.join(', ')}` : ''}`,
@@ -218,6 +220,7 @@ const DEFAULT_RECALL_WEIGHTS = {
 
 /** Situated knowledge recall's factors (M-17): all 1 by default, like the server's. */
 export const DEFAULT_KNOWLEDGE_WEIGHTS = { semantic: 1, decision: 1, objective: 1, conditions: 1, archetype: 1, standing: 1, evidence: 1 };
+const DEFAULT_CONTEXT_CAPS = { decisionMemories: 20, planningMemories: 20, knowledgeNodes: 20 };
 
 export class RecallTuning {
   constructor(document, request) {
@@ -226,8 +229,11 @@ export class RecallTuning {
     this.algorithmEl = document.getElementById('table-recall-algorithm');
     this.promptModeEl = document.getElementById('table-prompt-mode');
     this.retrievalModeEl = document.getElementById('table-retrieval-mode');
+    this.policyModeEl = document.getElementById('table-policy-mode');
+    this.knowledgeRoutingEl = document.getElementById('table-knowledge-routing');
     this.weightsEl = document.getElementById('table-recall-weights');
     this.knowledgeEl = document.getElementById('table-knowledge-weights');
+    this.capInputs = [...(document.getElementById('table-context-caps')?.querySelectorAll('[data-context-cap]') ?? [])];
     this.resetBtn = document.getElementById('table-recall-reset');
     this.statusEl = document.getElementById('table-recall-status');
     this.saveTimer = null;
@@ -240,6 +246,15 @@ export class RecallTuning {
     });
     this.retrievalModeEl?.addEventListener('change', () => {
       void this.save();
+    });
+    this.policyModeEl?.addEventListener('change', () => {
+      void this.save();
+    });
+    this.knowledgeRoutingEl?.addEventListener('change', () => {
+      void this.save();
+    });
+    for (const input of this.capInputs) input.addEventListener('change', () => {
+      if (input.reportValidity()) void this.save();
     });
     for (const input of this.weightsEl?.querySelectorAll('[data-weight-input]') ?? []) {
       input.addEventListener('input', () => {
@@ -259,7 +274,11 @@ export class RecallTuning {
       });
     }
     this.resetBtn?.addEventListener('click', () => {
-      this.apply({ algorithm: 'situated', promptMode: 'modular', retrievalMode: 'hybrid', weights: DEFAULT_RECALL_WEIGHTS, knowledgeWeights: DEFAULT_KNOWLEDGE_WEIGHTS });
+      this.apply({
+        algorithm: 'situated', promptMode: 'modular', retrievalMode: 'hybrid',
+        policyMode: 'shadow', knowledgeRouting: 'both',
+        weights: DEFAULT_RECALL_WEIGHTS, knowledgeWeights: DEFAULT_KNOWLEDGE_WEIGHTS, context: DEFAULT_CONTEXT_CAPS,
+      });
       void this.save();
     });
     void this.load();
@@ -271,9 +290,15 @@ export class RecallTuning {
   }
 
   apply(config) {
+    for (const input of this.capInputs) {
+      const value = config?.context?.[input.dataset.contextCap];
+      if (Number.isInteger(value)) input.value = String(value);
+    }
     if (this.algorithmEl && config?.algorithm) this.algorithmEl.value = config.algorithm;
     if (this.promptModeEl && config?.promptMode) this.promptModeEl.value = config.promptMode;
     if (this.retrievalModeEl && config?.retrievalMode) this.retrievalModeEl.value = config.retrievalMode;
+    if (this.policyModeEl && config?.policyMode) this.policyModeEl.value = config.policyMode;
+    if (this.knowledgeRoutingEl && config?.knowledgeRouting) this.knowledgeRoutingEl.value = config.knowledgeRouting;
     const weights = { ...DEFAULT_RECALL_WEIGHTS, ...(config?.weights || {}) };
     for (const [key, value] of Object.entries(weights)) {
       const input = this.weightsEl?.querySelector(`[data-weight-input="${key}"]`);
@@ -301,7 +326,11 @@ export class RecallTuning {
       algorithm: this.algorithmEl?.value || 'situated',
       promptMode: this.promptModeEl?.value || 'modular',
       retrievalMode: this.retrievalModeEl?.value || 'hybrid',
+      policyMode: this.policyModeEl?.value || 'shadow',
+      knowledgeRouting: this.knowledgeRoutingEl?.value || 'both',
       weights,
+      ...(this.capInputs.length && { context: Object.fromEntries(this.capInputs
+        .filter(input => input.validity.valid).map(input => [input.dataset.contextCap, Number(input.value)])) }),
       ...(this.knowledgeEl && { knowledgeWeights: Object.fromEntries([...this.knowledgeEl.querySelectorAll('[data-kweight-input]')].map((i) => [i.dataset.kweightInput, Number(i.value)])) }),
     };
   }

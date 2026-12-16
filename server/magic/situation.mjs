@@ -77,12 +77,14 @@ export function createSituation(commit) {
       const steps = (Array.isArray(snapshot?.transitions) ? snapshot.transitions : [])
         .filter(tr => Number.isSafeInteger(tr?.game_seq) && (!before || tr.game_seq >= before.game_seq))
         .sort((a, b) => a.game_seq - b.game_seq);
-      steps.forEach((tr, idx) => applySnapshot(idx === 0 && truncated ? { ...tr, __truncated: true } : tr));
-      const covered = current !== before;
-      // The live board always counts; a repeat of the last transition is skipped as a duplicate.
-      return applySnapshot(before && !covered && snapshot?.game_seq > before.game_seq + 1
-        ? { ...snapshot, __uncovered: true }
-        : truncated && !steps.length ? { ...snapshot, __truncated: true } : snapshot);
+      for (const transition of steps) {
+        applySnapshot(truncated && current === before ? { ...transition, __truncated: true } : transition);
+      }
+      // The ordered buffer covers its own entries. Check for an uncovered jump after the last accepted one.
+      const uncovered = current && snapshot?.game_seq > current.game_seq + 1;
+      return applySnapshot(uncovered || (truncated && current === before)
+        ? { ...snapshot, __uncovered: uncovered, __truncated: truncated && current === before }
+        : snapshot);
     },
     freshness(from, { premises = [], serves } = {}) {
       if (!from || !current) return { status: 'unknown', observations: [] };

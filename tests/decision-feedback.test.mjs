@@ -128,3 +128,32 @@ test('saving twice while a request is pending cannot duplicate feedback', async 
   assert.equal(calls, 1);
   complete(); await saving;
 });
+
+test('a reconsidered or overridden proposal cannot write a rating for the recorded decision', async () => {
+  const { editor, root, writes } = setup();
+  const proposal = { n: 7, attempt: 1, describe: 'Cast A', why: 'Reason A' };
+  editor.update('game-a', [], proposal);
+  button(root, '1 Weak').fire('click');
+  tag(root, 'textarea').value = 'About A only';
+  await tag(root, 'form').fire('submit');
+  assert.equal(writes.length, 0, 'the proposal has yet to be played');
+  editor.update('game-a', [], { ...proposal, attempt: 2, describe: 'Cast B' });
+  assert.ok(all(root).some(node => node.textContent === '→ Cast A'));
+  assert.match(editor.status.textContent, /Proposal replaced/);
+  editor.update('game-a', [row(7, { attempt: 1, decided_by: 'brad', move: 'Cast B' })]);
+  await tag(root, 'form').fire('submit');
+  assert.equal(writes.length, 0);
+  assert.equal(tag(root, 'textarea').value, 'About A only');
+});
+
+test('an approved proposal saves its explicit draft after the exact attempt is recorded', async () => {
+  const { editor, root, writes } = setup();
+  editor.update('game-a', [], { n: 7, attempt: 2, describe: 'Cast B' });
+  button(root, '4 Sharp').fire('click');
+  tag(root, 'textarea').value = 'About B only';
+  editor.update('game-a', [row(7, { attempt: 2, move: 'Cast B' })]);
+  editor.update('game-b', [row(7, { attempt: 2, move: 'Cast C' })]);
+  await tag(root, 'form').fire('submit');
+  assert.deepEqual(writes, [{ game: 'game-a', n: 7, score: 4, tags: [], note: 'About B only',
+    better_play: '', decided_by: 'steve', move: 'Cast B' }]);
+});

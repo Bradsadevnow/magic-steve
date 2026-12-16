@@ -27,6 +27,7 @@ export class CommanderSetup {
     this.get('refresh').addEventListener('click', () => void this.refresh());
     this.get('provider').addEventListener('change', () => this.renderPilot());
     this.get('mode').addEventListener('change', () => this.renderPilot());
+    this.get('calibration')?.addEventListener('change', () => this.available());
     for (const seat of ['steve', 'opponent']) {
       this.get(seat).addEventListener('change', () => this.renderSeats());
       this.get(seat + '-workshop').addEventListener('click', () => void this.openWorkshop(seat));
@@ -131,7 +132,11 @@ export class CommanderSetup {
     status.classList.toggle('is-ok', ready === true);
     status.classList.toggle('is-err', ready === false);
     this.get('temperature').disabled = !local;
-    this.get('review-wrap').hidden = this.get('mode').value !== 'coaching';
+    const coaching = this.get('mode').value === 'coaching';
+    this.get('review-wrap').hidden = !coaching;
+    const calibrationWrap = this.get('calibration-wrap');
+    if (calibrationWrap) calibrationWrap.hidden = !coaching;
+    this.available();
   }
 
   selection(seat) {
@@ -485,7 +490,11 @@ export class CommanderSetup {
   available() {
     const disabled = this.live || this.busy || this.pending || !this.selection('steve') || !this.selection('opponent');
     this.get('deal').disabled = disabled;
-    this.get('batch').disabled = disabled;
+    this.get('batch').disabled = disabled || this.calibrationSelected();
+  }
+
+  calibrationSelected() {
+    return this.get('mode').value === 'coaching' && this.get('calibration')?.checked === true;
   }
 
   inputs() {
@@ -494,6 +503,7 @@ export class CommanderSetup {
       run: this.get('mode').value, temperature: Number(this.get('temperature').value), count: Number(this.get('count').value),
       rules: this.get('rules').checked, shared: this.get('shared').checked, review: this.get('review').checked,
       deck_memory: this.get('memory')?.value === 'empty' ? 'empty' : 'latest',
+      calibration: this.calibrationSelected(),
     };
   }
 
@@ -566,6 +576,8 @@ export class CommanderSetup {
     }
     for (const key of ['steve', 'opponent', 'provider', 'count', 'temperature']) this.get(key).value = setup[key];
     this.get('mode').value = setup.run;
+    if (this.get('calibration')) this.get('calibration').checked = false;
+    this.get('review').checked = setup.review !== false;
     this.get('rules').checked = setup.rules === true;
     this.get('shared').checked = setup.shared !== false;
     if (this.get('memory')) this.get('memory').value = setup.deck_memory === 'empty' ? 'empty' : 'latest';
@@ -600,7 +612,7 @@ export class CommanderSetup {
       const row = this.el('li', '', 'commander-run');
       const body = this.el('div');
       body.append(this.el('strong', steve.name + ' vs ' + opponent.name),
-        this.el('span', run.status + ' · ' + finished + ' finished · ' + interrupted + ' interrupted · ' +
+        this.el('span', (run.setup.run || 'benchmark') + ' · ' + run.status + ' · ' + finished + ' finished · ' + interrupted + ' interrupted · ' +
           wins + ' wins / ' + losses + ' losses · ' + counts.format(tokens) + ' tokens', 'subtext'));
       const error = run.error || run.games.at(-1)?.error;
       if (error) body.append(this.el('span', error, 'subtext'));

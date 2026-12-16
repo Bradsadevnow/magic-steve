@@ -6,12 +6,12 @@ import { decisionRefsForMemory } from './evidence.mjs';
 import { lessonFor, lessonsFile, readLessons, trackRecordScore } from './lessons.mjs';
 import { latestScoresForGame, readScores } from './scores.mjs';
 
-export const recallMagicMemory = async (text, deckScope = {}) => {
+export const recallMagicMemory = async (text, deckScope = {}, replayEvidence = null) => {
   const vector = await Promise.race([prepareMemoryQuery(text).catch(() => null), new Promise(resolve => setTimeout(resolve, 1500, null))]);
   // Each memory carries its standing as a lesson: source, check against the record, track record (lessons.mjs).
-  const rows = readLessons(lessonsFile());
+  const rows = replayEvidence?.lessons ?? readLessons(lessonsFile());
   // ...and Brad's latest rating of each move it came from: the decision records it indexes (evidence.mjs).
-  const scores = readScores();
+  const scores = replayEvidence?.ratings ?? readScores();
   const ratingsFor = refs => refs.flatMap(ref => {
     const latest = latestScoresForGame(scores, ref.game)[ref.n];
     return latest ? [latest] : [];
