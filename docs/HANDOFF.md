@@ -12,7 +12,7 @@ Updated December 17, 2026. Resume in the **Magic Steve** checkout on branch `mag
 
 Last updated: 2026-12-17
 
-The working tree has Modern and Commander environment 26 and legacy Table environment 21. The checked-in base is `3431d93`. The Windows launcher uses port 3740 and defaults to GPT when configured. Set `STEVE_BRAIN=local` to use Unsloth. XMage uses port 17171 and the bridge normally uses 19000.
+The working tree has Modern and Commander environment 27 and legacy Table environment 22 (December 17: exile reaches Steve with ids and rules, and the Game Table draws it as a zone). The checked-in base is `3431d93`. The Windows launcher uses port 3740 and defaults to GPT when configured. Set `STEVE_BRAIN=local` to use Unsloth. XMage uses port 17171 and the bridge normally uses 19000.
 
 | Area | Where to look |
 | --- | --- |

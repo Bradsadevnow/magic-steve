@@ -915,9 +915,6 @@ export class MagicTable {
     if (player.graveyard?.length) {
       head.append(zoneDrawer(`🪦 ${player.graveyard.length}`, `Graveyard (${player.graveyard.length})`, player.graveyard.map(c => c.name).join(', ')));
     }
-    if (player.exile?.length) {
-      head.append(zoneDrawer(`✨ ${player.exile.length}`, `Exile (${player.exile.length})`, player.exile.map(c => c.name).join(', ')));
-    }
     root.append(head);
     const choices = this.choiceIds();
     const canPick = !this.boardReplay && Boolean(this.table?.proposal);
@@ -963,6 +960,18 @@ export class MagicTable {
       row.append(...this.stackCards(cards, choices, canPick, { commander, combatMap }));
       group.append(row);
       field.append(group);
+    }
+    // Exile is a zone of its own beside the battlefield: out of play, but foretold cards, Ragavan's steals and
+    // Agatha's Soul Cauldron all use it. A card Steve can cast from there is a choice like any other.
+    if (player.exile?.length) {
+      const exile = el('section', 'table-type-group table-type-group--exile');
+      exile.append(el('span', 'table-type-label', `✨ Exile (${player.exile.length})`));
+      const row = el('div', 'table-type-cards');
+      for (const c of player.exile) {
+        row.append(this.card(c, { small: true, choosable: canPick && c.id != null && choices.has(String(c.id)) }));
+      }
+      exile.append(row);
+      field.append(exile);
     }
     const landRow = el('div', 'table-row table-lands');
     landRow.append(...this.stackCards(lands, choices, canPick, { small: true, forceStack: true, commander, combatMap }));

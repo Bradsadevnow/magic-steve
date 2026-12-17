@@ -291,6 +291,24 @@ test('stack targets: cards by id, players by name, and hands under attack', () =
   assert.deepEqual(lit, [['is-hot', true], ['is-hot', false]], 'hovering a stack item brightens its targets');
 });
 
+test('Steve reads each exiled card with its id and rules, and casts from exile are choices on the board', () => {
+  const cauldronFood = { id: 'p88', name: 'Zabaz, the Glimmerwasp', rules: ['Modular 1', '{R}: Destroy target artifact you control.'] };
+  const text = renderBoard([{ name: 'Steve', is_you: true, battlefield: [] }, { name: 'Mage', battlefield: [], exile: [cauldronFood] }]);
+  assert.match(text, /^ Exile \(1\):$/mu);
+  assert.match(text, /^  p88 Zabaz, the Glimmerwasp — Modular 1 \/ \{R\}: Destroy target artifact you control\.$/mu);
+  assert.doesNotMatch(text, /Exile: /u, 'no bare list of names');
+
+  const table = new MagicTable({ getElementById: () => null, createElement: () => new Element() });
+  table.table = { pending: { choices: [{ id: 'p61', name: 'Return Upon the Tide' }] }, proposal: { choice: 'x' } };
+  table.picked = new Set();
+  table.choiceIds = () => new Set(['p61']);
+  const root = new Element();
+  table.drawSide(root, { name: 'Steve', life: 20, library_size: 40, exile: [{ id: 'p61', name: 'Foretell: Return Upon the Tide' }], hand: [] }, true, null);
+  const field = root.children.find(n => n.className === 'table-row table-battlefield');
+  const card = field.children.find(n => n.className.includes('table-type-group--exile')).children[1].children[0];
+  assert.ok(card.className.includes('is-choice'), 'a card offered from exile is pickable');
+});
+
 test('the turn banner uses the observed phase and priority, with an honest legacy fallback', () => {
   const table = new MagicTable({ getElementById: () => null, createElement: () => new Element() });
   table.turnBanner = new Element();
@@ -500,9 +518,12 @@ test('Table highlights combat attackers/blockers, card state flags, and exile/li
     }],
   }, false, null, combatMap);
   const head = root.children.find(n => n.className === 'table-side-head');
-  assert.ok(head.children.some(n => n.className === 'table-zone-drawer' && n.children[0].textContent === '✨ 1'));
+  assert.ok(!head.children.some(n => n.className === 'table-zone-drawer' && n.children[0].textContent === '✨ 1'), 'exile is a zone now, not a pill');
   assert.ok(head.children.some(n => n.className === 'table-zone-drawer' && n.children[0].textContent === '📚 79'));
   const field = root.children.find(n => n.className === 'table-row table-battlefield');
+  const exile = field.children.find(n => n.className === 'table-type-group table-type-group--exile');
+  assert.equal(exile.children[0].textContent, '✨ Exile (1)');
+  assert.equal(exile.children[1].children[0].children[1].textContent, 'Sol Ring', 'exiled cards are drawn with art');
   const attackerCard = field.children[0].children[1].children[0];
   assert.ok(attackerCard.className.includes('is-attacker'));
   assert.ok(attackerCard.children.some(n => n.className === 'mtg-card-combat is-attacker' && n.textContent === '⚔ → Steve'));

@@ -75,12 +75,14 @@ const PROMPTS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'prompts
  *      format-neutral, and the matchup line opens with the format ("This is a Modern game: two players, 20 life
  *      each."). The planning prompt's task example casts a <Card Name>, not a <Commander Name>. Situated knowledge
  *      recall records its situation on an empty library (record only).
- *  26 / 21 2026-12-17 (format games / legacy Table): show XMage's cast-from-exile options as casts. */
-export const TABLE_ENV_VERSION = 21;
+ *  26 / 21 2026-12-17 (format games / legacy Table): show XMage's cast-from-exile options as casts.
+ *  27 / 22 2026-12-17 (format games / legacy Table): each player's exile lists its cards with ids and rules, like the
+ *      battlefield, instead of one line of names. */
+export const TABLE_ENV_VERSION = 22;
 // ENV_VERSION is every format game's environment (Modern and Commander share it; Brad moved to Modern on 2026-12-17
 // for 2-player balance). It was COMMANDER_TABLE_ENV_VERSION, and the history above says "Commander only" for the
 // versions from before the move. TABLE_ENV_VERSION is the legacy Table's.
-export const ENV_VERSION = 26;
+export const ENV_VERSION = 27;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -763,7 +765,12 @@ function playerBlock(p, { includeHand = true } = {}) {
     }
   }
   if (p.graveyard?.length) lines.push(` Graveyard: ${p.graveyard.map((c) => c.name).join(', ')}`);
-  if (p.exile?.length) lines.push(` Exile: ${p.exile.map((c) => c.name).join(', ')}`);
+  // Exile with ids and rules (environment 27): Agatha's Soul Cauldron grants the abilities of exiled creature cards,
+  // and foretold or adventure cards are cast from there, so names alone hid what the zone can do.
+  if (p.exile?.length) {
+    lines.push(` Exile (${p.exile.length}):`);
+    for (const c of p.exile) lines.push(cardLine(c));
+  }
   return lines.join('\n');
 }
 

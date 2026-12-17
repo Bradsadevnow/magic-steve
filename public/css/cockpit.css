@@ -3362,6 +3362,20 @@ main#workspace[data-view="table"] { width: calc(100% - 24px); max-width: none; m
 .table-side > .table-zone { text-align: center; }
 .table-type-group { display: grid; gap: 3px; padding: 4px 7px; border-radius: 9px; background: rgba(255, 255, 255, .03); border: 1px solid rgba(199, 160, 255, .14); }
 .table-type-group--command { border-color: rgba(247, 212, 160, .42); background: radial-gradient(ellipse at 20% 20%, rgba(247, 212, 160, .09), rgba(255, 255, 255, .02)); }
+/* Exile: out of play, so its cards sit faded behind a soft violet shimmer; a castable one still lights up as a choice. */
+.table-type-group--exile {
+  position: relative; overflow: hidden; border-color: rgba(190, 160, 255, .45);
+  background: radial-gradient(ellipse at 80% 0%, rgba(190, 160, 255, .14), rgba(255, 255, 255, .02) 70%);
+}
+.table-type-group--exile .table-type-label { color: #d9c8ff; text-shadow: 0 0 8px #b89cff88; }
+.table-type-group--exile .mtg-card:not(.is-choice) { opacity: .72; filter: saturate(.7) hue-rotate(-12deg); }
+.table-type-group--exile .mtg-card:not(.is-choice):hover { opacity: 1; filter: none; }
+.table-type-group--exile::after {
+  content: ''; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(115deg, transparent 35%, rgba(214, 196, 255, .16) 50%, transparent 65%);
+  transform: translateX(-100%); animation: mtg-matchup-sweep 5.5s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) { .table-type-group--exile::after { animation: none; display: none; } }
 .table-type-group--command .table-type-label { color: var(--gold); }
 .table-command-status { font-size: .74rem; color: #e9d7c0; padding: 4px 6px; border-radius: 6px; background: rgba(15, 10, 24, .55); border: 1px dashed rgba(247, 212, 160, .3); }
 .table-type-label { font-size: .66rem; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
