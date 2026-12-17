@@ -62,12 +62,20 @@ const PROMPTS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'prompts
  *      and what a legal land drop would add, and names colors no land makes.
  *  23      2026-12-17: a counter a card's own rules count (Chalice of the Void's X, Aether Vial's, Engineered Explosives')
  *      is shown even at 0. The bridge leaves out empty counters, so a Chalice for X = 0 showed no count at all. Land
- *      mana that can only be spent on some spells (Eldrazi Temple's {C}{C}) is named in feasibility, not counted. */
+ *      mana that can only be spent on some spells (Eldrazi Temple's {C}{C}) is named in feasibility, not counted.
+ *  24      2026-12-17: knowledge goes only where it applies. Each deck has an archetype and themes; each game records
+ *      the matchup (the opponent's actual labels and the ones disclosed to Steve, today the same) and opens every prompt
+ *      with it. A lesson carries a scope (format, own and opponent archetypes and themes, deck, phases, decision types)
+ *      checked before scoring; an unknown opponent passes only opponent-independent lessons; a lesson must clear a
+ *      minimum score. Decisions are typed by what XMage asks (casting is priority, bottoming for a mulligan is the
+ *      mulligan, modes, X values, targets and library picks have their own types). Deck-memory lessons are gated by
+ *      the opponent archetype they were learned against. The library restarted empty (the Commander Elf lessons were
+ *      retired, history kept). */
 export const TABLE_ENV_VERSION = 20;
 // ENV_VERSION is every format game's environment (Modern and Commander share it; Brad moved to Modern on 2026-12-17
 // for 2-player balance). It was COMMANDER_TABLE_ENV_VERSION, and the history above says "Commander only" for the
 // versions from before the move. TABLE_ENV_VERSION is the legacy Table's.
-export const ENV_VERSION = 23;
+export const ENV_VERSION = 24;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who

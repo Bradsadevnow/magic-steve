@@ -4,6 +4,7 @@ import { openingHandFeasibility } from './decide.mjs';
 import { refsInTurn } from './evidence.mjs';
 import { GAME_ID } from './file-game.mjs';
 import { inferDecisionType } from '../knowledge-context.mjs';
+import { gameMatchup } from './archetypes.mjs';
 
 /** Checked inputs from the recorded seat, without the executor's explanation. */
 export function lessonEvidence(game, directory) {
@@ -35,6 +36,8 @@ export function lessonEvidence(game, directory) {
       .map(node => `${node.id}@r${node.revision}`);
     records.set(row.n, { n: row.n, observation: row.observation ?? null, message: row.message, decisionType: inferDecisionType(row), facts, principles });
   }
+  // The game's matchup (environment 24): a lesson learned here says which opponent archetype it was learned against.
+  try { records.matchup = gameMatchup(JSON.parse(fs.readFileSync(path.join(directory, game, 'meta.json'), 'utf8'))); } catch { records.matchup = null; }
   return records;
 }
 
@@ -74,6 +77,10 @@ export function checkGameLesson(item, game, records) {
   return {
     grounding: { kind: 'game_premises', game, checks, principles: [...new Set(principles)],
       decisionTypes: [...new Set(checks.map(check => records.get(check.decision).decisionType))], when: lesson.when.trim(),
-      decisionEffect: lesson.decisionEffect.trim(), reviseIf: lesson.reviseIf.trim() },
+      decisionEffect: lesson.decisionEffect.trim(), reviseIf: lesson.reviseIf.trim(),
+      // Against whom it was learned, from the record (the actual deck), and how far Steve says it reaches: "matchup"
+      // (this opponent archetype only, the default) or "any". Recall gates on it against what Steve is told.
+      ...(records.matchup?.opponent?.actual && { against: { archetype: records.matchup.opponent.actual.archetype ?? null,
+        themes: records.matchup.opponent.actual.themes ?? [], reach: lesson.against === 'any' ? 'any' : 'matchup' } }) },
   };
 }

@@ -1,5 +1,6 @@
 import { manaSymbol } from './workshop-analytics.js';
 import { burstFrom } from './sparkle.js';
+import { archetypeChip, themeChips } from './archetype-chips.js';
 
 const tones = { W: '#ead194', U: '#73bae7', B: '#b695d5', R: '#f08b76', G: '#8bd2a2', C: '#c2ccd8' };
 const counts = new Intl.NumberFormat();
@@ -214,6 +215,12 @@ export class CommanderSetup {
           : (deck.seeded ? `Meta 2026${deck.strategy ? ` · ${deck.strategy}` : ''} · v${deck.version}` : 'Workshop · v' + deck.version);
         info.append(this.el('span', badgeText),
           this.el('strong', deck.name), ...(subLabel ? [this.el('span', subLabel)] : []), pips);
+        // Environment 24: the deck's archetype and themes, which the matchup and the knowledge gate read.
+        if (deck.archetype || deck.themes?.length) {
+          const tags = this.el('div', '', 'arch-tags');
+          tags.append(archetypeChip(this.document, deck.archetype), ...themeChips(this.document, deck.themes));
+          info.append(tags);
+        }
       }
       face.append(info);
       this.get(seat + '-workshop').disabled = !deck;
@@ -349,6 +356,7 @@ export class CommanderSetup {
     this.get('gallery-seat-opponent')?.addEventListener('click', () => this.setGallerySeat('opponent'));
     this.get('gallery-search')?.addEventListener('input', () => this.renderGallery());
     this.get('gallery-source')?.addEventListener('change', () => this.renderGallery());
+    this.get('gallery-archetype')?.addEventListener('change', () => this.renderGallery());
     this.get('gallery-close')?.addEventListener('click', () => { gallery.hidden = true; });
     const pips = this.get('gallery-pips');
     if (pips) {
@@ -406,6 +414,7 @@ export class CommanderSetup {
     if (!gallery || !grid || gallery.hidden) return;
     const q = (this.get('gallery-search')?.value || '').trim().toLowerCase();
     const src = this.get('gallery-source')?.value || '';
+    const arch = this.get('gallery-archetype')?.value || '';
     const col = this.galleryColor;
     const current = this.get(this.gallerySeat)?.value;
     const favs = new Set(this.getFavorites());
@@ -417,7 +426,7 @@ export class CommanderSetup {
       return c.includes(col);
     };
     const list = this.choices
-      .filter(c => (!src || c.source === src) && matchColor(c) && (!q || `${c.name} ${c.commander || ''} ${c.subtitle || ''} ${c.colors || ''}`.toLowerCase().includes(q)))
+      .filter(c => (!src || c.source === src) && (!arch || (arch === 'unknown' ? !c.archetype : c.archetype === arch)) && matchColor(c) && (!q || `${c.name} ${c.commander || ''} ${c.subtitle || ''} ${c.colors || ''}`.toLowerCase().includes(q)))
       .sort((a, b) => Number(favs.has(b.ref)) - Number(favs.has(a.ref)));
 
     grid.replaceChildren();
@@ -462,6 +471,11 @@ export class CommanderSetup {
       const pips = this.el('div', '', 'commander-pips');
       for (const c of colors) pips.append(manaSymbol(this.document, c));
       body.append(this.el('strong', deck.name, 'commander-gallery-name'), this.el('span', deck.commander || '', 'commander-gallery-sub'), pips);
+      if (deck.archetype || deck.themes?.length) {
+        const tags = this.el('div', '', 'arch-tags is-small');
+        tags.append(archetypeChip(this.document, deck.archetype), ...themeChips(this.document, (deck.themes || []).slice(0, 3)));
+        body.append(tags);
+      }
       card.append(scrim, top, body);
       card.addEventListener('click', () => {
         this.selectDeck(this.gallerySeat, deck.ref);

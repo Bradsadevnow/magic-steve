@@ -7,6 +7,8 @@
 import { applyKnowledgeOp, getDomainTree, listKnowledge, runInTx, tensionOf } from './knowledge.mjs';
 import { getDb } from './memory.mjs';
 import { magicIdentity } from './magic/identity.mjs';
+import { DECISION_TYPES, PHASES, REACHES, describeScope, scopeFromEvidence, widerThanEvidence } from './knowledge-scope.mjs';
+import { ARCHETYPE_LABELS, THEMES } from './magic/archetypes.mjs';
 
 const VALID_ADMISSION_OPS = new Set([
   'establish',
@@ -31,6 +33,8 @@ const SETTLED = new Set(['supported', 'contested']);
 const HUMAN = new Set(['human_coaching', 'human_rating']);
 
 const shortDeck = (deck) => String(deck).replace(/^(workshop:[0-9a-f]{8})[0-9a-f-]*$/u, '$1');
+const cap = (a) => ARCHETYPE_LABELS[a] ?? 'unlabelled';
+const matchupNote = (m) => (m ? ` [${m.format ? `${m.format}, ` : ''}${cap(m.as)} vs ${cap(m.against)}${m.as_themes?.length ? `; his themes: ${m.as_themes.join(', ')}` : ''}${m.against_themes?.length ? `; theirs: ${m.against_themes.join(', ')}` : ''}]` : '');
 const situationNote = (sit) => (sit ? ` [at ${sit.decision_type}${sit.turn != null ? `, turn ${sit.turn}` : ''}${sit.tags?.length ? `: ${sit.tags.join(', ')}` : ''}]` : '');
 
 /**
@@ -54,6 +58,45 @@ export function holdOneDeckLessons(op, refs, target = null) {
   return { op };
 }
 
+const SCOPE_FIELDS = ['reach', 'themes', 'phases', 'decision_types', 'deck_only'];
+
+/**
+ * The scope the runtime writes (environment 24): computed from the cited evidence's matchups and Steve's reach, themes,
+ * phases and decision types. A new lesson always gets one; a refinement only when it names a scope field. The model's
+ * own words for those fields never reach the store directly.
+ */
+export function withScope(op, refs, target = null) {
+  const clean = { ...op };
+  for (const k of SCOPE_FIELDS) delete clean[k];
+  const wants = SCOPE_FIELDS.some((k) => op[k] !== undefined);
+  if (op.op === 'establish' || op.op === 'identify_gap' || (op.op === 'refine' && wants)) {
+    const all = op.op === 'refine' ? [...(target?.evidence_refs || []), ...refs] : refs;
+    clean.scope = scopeFromEvidence(all.filter((r) => r && typeof r === 'object'), {
+      reach: REACHES.includes(op.reach) ? op.reach : 'matchup', themes: op.themes, phases: op.phases, decision_types: op.decision_types, deck_only: op.deck_only === true,
+    });
+  }
+  return clean;
+}
+
+/**
+ * A lesson wider than its evidence is a hypothesis (environment 24): "everyone" needs games across at least two of his
+ * archetypes and two opponent archetypes; "mine" two opponents; "theirs" two of his. Brad's coaching or ratings lift it.
+ */
+export function holdWideLessons(op, refs, target = null) {
+  const all = [...(target?.evidence_refs || []), ...refs].filter((r) => r && typeof r === 'object');
+  if (all.some((r) => HUMAN.has(r.authority))) return { op };
+  const scope = op.scope ?? target?.scope;
+  if (!scope) return { op };
+  const why = widerThanEvidence(scope, all);
+  if (!why) return { op };
+  const note = `held as a hypothesis: it ${why}`;
+  if ((op.op === 'establish' || op.op === 'refine') && op.standing === 'supported') {
+    return { op: { ...op, standing: target?.standing === 'supported' ? 'supported' : 'hypothesis', reason: `${op.reason || ''} (${note})`.trim() }, held: note };
+  }
+  if (op.op === 'reinforce' && target?.standing === 'hypothesis') return { op: { ...op, promote: false, reason: `${op.reason || ''} (${note})`.trim() }, held: note };
+  return { op };
+}
+
 /**
  * Ask the model to propose domain knowledge operations from concrete evidence, and check each one against the
  * evidence and the library. Nothing is written. Throws when the reply can't be read, so no evidence is consumed.
@@ -74,12 +117,12 @@ export async function proposeKnowledgeOps({
   const existingList = existing.length
     ? existing.map((n) => {
       const { supporting, contradicting } = tensionOf(n.evidence_refs);
-      return `- ${n.id} [${n.standing} r${n.revision}; ${supporting} for, ${contradicting} against] (${n.buckets.join(', ')} / ${n.topic}): ${n.title} — ${n.principle}${n.exceptions.length ? ` | Exceptions: ${n.exceptions.join('; ')}` : ''}`;
+      return `- ${n.id} [${n.standing} r${n.revision}; ${supporting} for, ${contradicting} against] (${describeScope(n.scope)} / ${n.topic}): ${n.title} — ${n.principle}${n.exceptions.length ? ` | Exceptions: ${n.exceptions.join('; ')}` : ''}`;
     }).join('\n')
     : '(none yet — library is empty)';
   const evList = evidence.map((e, i) => {
     const auth = e.authority || 'steve_interpretation';
-    return `${i + 1}. ref="${e.ref}" authority=${auth}${e.stance ? ` [${e.stance}]` : ''}${e.deck ? ` deck=${shortDeck(e.deck)}` : ''}${situationNote(e.situation)}: ${e.summary}`;
+    return `${i + 1}. ref="${e.ref}" authority=${auth}${e.stance ? ` [${e.stance}]` : ''}${e.deck ? ` deck=${shortDeck(e.deck)}` : ''}${matchupNote(e.matchup)}${situationNote(e.situation)}: ${e.summary}`;
   }).join('\n');
 
   const system = [
@@ -102,6 +145,11 @@ export async function proposeKnowledgeOps({
     '- Evidence may name its deck and the situation it happened in [at decision type, turn: board tags]. Write "conditions" in plain words from those situations (for example "when you are ahead on board and the opponent has few blockers"), not from one game\'s cards.',
     '- A principle drawn from one deck\'s games is a hypothesis. It becomes supported only through Brad\'s coaching or ratings, or consistent evidence from at least two decks; the runtime holds anything else as a hypothesis. Reinforcing a principle with evidence from a different deck is how it shows it transfers.',
     '- When a principle generalizes a deck memory (a ref starting "memory:"), cite that memory: it becomes the principle\'s example for that deck, so the two are never given to Steve as separate advice.',
+    'Where a lesson applies (environment 24). The runtime fills in the format and both archetypes from the games the lesson cites; you say:',
+    `  - "reach": how far it holds. "matchup" = this archetype against this opponent archetype (the default); "mine" = this archetype against any opponent; "theirs" = any archetype against this opponent archetype; "everyone" = a fundamental. A wider reach than the evidence covers stays a hypothesis until games across several archetypes back it.`,
+    `  - "themes": {"as":[...],"against":[...]} only when the lesson is about a theme of his deck or the opponent's, from: ${THEMES.join(', ')}. Only themes the cited games' decks had are kept.`,
+    `  - "phases": when it applies, from ${PHASES.join(', ')} (omit for any phase). "decision_types": from ${DECISION_TYPES.join(', ')} (omit for any).`,
+    '  - "deck_only": true when it only holds for the deck it was learned with.',
     'Available buckets and topics:',
     bucketList,
     '',
@@ -109,9 +157,9 @@ export async function proposeKnowledgeOps({
     existingList,
     '',
     'Allowed operations:',
-    '- establish: {"op":"establish","buckets":["aggro"],"topic":"threat_preservation","title":"...","principle":"...","reasoning":"...","conditions":"...","exceptions":["..."],"standing":"hypothesis"|"supported","reason":"...","evidence_refs":["..."]}',
+    '- establish: {"op":"establish","buckets":["aggro"],"topic":"threat_preservation","title":"...","principle":"...","reasoning":"...","conditions":"...","exceptions":["..."],"reach":"matchup","themes":{"as":[],"against":[]},"phases":["combat"],"decision_types":["declare_blockers"],"deck_only":false,"standing":"hypothesis"|"supported","reason":"...","evidence_refs":["..."]}',
     '- reinforce: {"op":"reinforce","node_id":"k_...","reason":"...","evidence_refs":["..."]}',
-    '- refine: {"op":"refine","node_id":"k_...","principle":"...","reasoning":"...","conditions":"...","standing":"hypothesis"|"supported","reason":"...","evidence_refs":["..."]}',
+    '- refine: {"op":"refine","node_id":"k_...","principle":"...","reasoning":"...","conditions":"...","reach":"mine","standing":"hypothesis"|"supported","reason":"...","evidence_refs":["..."]} (give reach, themes, phases, decision_types or deck_only only to change where it applies)',
     '- add_exception: {"op":"add_exception","node_id":"k_...","exception":"...","reason":"...","evidence_refs":["..."]}',
     '- contest: {"op":"contest","node_id":"k_...","reason":"...","evidence_refs":["..."]}',
     '- identify_gap: {"op":"identify_gap","buckets":["..."],"topic":"...","title":"...","principle":"What Steve still needs to learn","reason":"...","evidence_refs":["..."]}',
@@ -149,7 +197,7 @@ export async function proposeKnowledgeOps({
       .map((r) => {
         const ev = allowedRefs.get(String(r));
         return { ref: ev.ref, summary: ev.summary, authority: ev.authority || 'steve_interpretation', ...(ev.stance ? { stance: ev.stance } : {}),
-          ...(ev.deck ? { deck: ev.deck } : {}), ...(ev.situation ? { situation: ev.situation } : {}) };
+          ...(ev.deck ? { deck: ev.deck } : {}), ...(ev.situation ? { situation: ev.situation } : {}), ...(ev.matchup ? { matchup: ev.matchup } : {}) };
       });
     if (!refs.length) {
       rejected.push({ op, reason: 'No valid evidence_refs citing the provided evidence.' });
@@ -160,9 +208,12 @@ export async function proposeKnowledgeOps({
       rejected.push({ op, reason: `“${target.title}” is ${target.standing}: without Brad’s coaching, a disagreement contests it or adds an exception instead of rewriting it.` });
       continue;
     }
-    const checked = holdOneDeckLessons({ ...op, evidence_refs: refs }, refs, target);
+    const scoped = withScope({ ...op, evidence_refs: refs }, refs, target);
+    const checked = holdOneDeckLessons(scoped, refs, target);
     if (checked.held) held.push({ op: op.op, node_id: op.node_id ?? null, title: op.title ?? target?.title ?? null, reason: checked.held });
-    ops.push(checked.op);
+    const wide = holdWideLessons(checked.op, refs, target);
+    if (wide.held) held.push({ op: op.op, node_id: op.node_id ?? null, title: op.title ?? target?.title ?? null, reason: wide.held });
+    ops.push(wide.op);
   }
   return { ops, rejected, held, rawOutput, proposed: rawOps.length };
 }

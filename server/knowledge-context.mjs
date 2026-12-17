@@ -10,17 +10,36 @@
  * Pure: no database, no files. Boards arrive as XMage seats ({ is_you, life, hand | hand_size, battlefield }).
  */
 import { isLandCard } from './magic/decide.mjs';
+import { scopeSituation } from './knowledge-scope.mjs';
 
-/** Infer the situated decision type from XMage's prompt or the call kind (shared with memory recall). */
+/**
+ * Infer the situated decision type from XMage's prompt or the call kind (shared with memory recall).
+ *
+ * Environment 24: XMage asks nearly everything through GAME_SELECT, so the action type alone typed casting as "choice"
+ * and modes, X values, targets and library picks as "priority" (game 2026-12-17_15-26-42: 36 "Play spells and
+ * abilities" as choice, 11 modes, 7 X values and 15 bottom-of-library picks as priority). The message says which it is.
+ * Bottoming cards for a London mulligan ("Select a card (1 more) to put on the bottom of your library") is part of the
+ * mulligan; later library picks (scry, Karn, ordering) are "library".
+ */
 export function inferDecisionType(p, kind) {
   if (kind === 'planning') return 'planning';
   const at = String(p?.action_type || '').toUpperCase();
   const msg = String(p?.message || '').toLowerCase();
   if (at === 'GAME_MULLIGAN' || msg.includes('mulligan')) return 'mulligan';
+  if (/\(\d+ more\) to put on the bottom of your library/u.test(msg)) return 'mulligan';
   if (at === 'GAME_DECLARE_BLOCKERS' || msg.includes('select blockers')) return 'declare_blockers';
-  if (at === 'GAME_DECLARE_ATTACKERS' || msg.includes('select attackers')) return 'declare_attackers';
-  if (at === 'GAME_SELECT' || at === 'GAME_ASK' || at === 'GAME_CHOOSE_CHOICE') return 'choice';
+  if (at === 'GAME_DECLARE_ATTACKERS' || msg.includes('select attackers') || /\bto attack\b/u.test(msg)) return 'declare_attackers';
+  if (/announce the value for \{x/u.test(msg) || at.includes('X_VALUE')) return 'x_value';
+  if (/\bchoose mode\b/u.test(msg)) return 'mode';
+  if (/\b(play spells|play instants|activated abilities|choose spell or ability)\b/u.test(msg)) return 'priority';
+  if (/\b(discard)\b/u.test(msg)) return 'discard';
+  if (/\b(library|scry|surveil|search)\b/u.test(msg)) return 'library';
+  // XMage sends card picks ("Select a land card") and the starting player through GAME_TARGET too: only a prompt that
+  // says "target" or asks for a player (not the starting player) is targeting.
+  if (msg.includes('starting player')) return 'choice';
+  if (/\btarget\b|^select an? player\b/u.test(msg)) return 'target';
   if (at.includes('COMBAT')) return 'combat';
+  if (['GAME_SELECT', 'GAME_ASK', 'GAME_CHOOSE_CHOICE', 'GAME_TARGET', 'GAME_CHOOSE_TARGET'].includes(at)) return 'choice';
   return 'priority';
 }
 
@@ -184,8 +203,13 @@ export function knowledgeSituation(p, situated = {}) {
     phase: situated?.phase ?? p?.context ?? null,
     activeStrategy: situated?.activeStrategy || '',
     activeObjectives: situated?.activeObjectives || [],
-    // The strategy says how he means to win; objectives only break the tie when it doesn't.
-    archetype: strategyArchetype(situated?.activeStrategy) ?? strategyArchetype((situated?.activeObjectives || []).join(' ')),
+    // Environment 24: the game's matchup says what he is playing; his strategy's wording is the fallback for games
+    // with no labelled deck (the strategy says how he means to win; objectives only break the tie when it doesn't).
+    archetype: situated?.matchup?.steve?.archetype
+      ?? strategyArchetype(situated?.activeStrategy) ?? strategyArchetype((situated?.activeObjectives || []).join(' ')),
+    ...(situated?.matchup && { matchup: situated.matchup }),
+    // What the scope gate checks (knowledge-scope.mjs): format, both archetypes and themes as disclosed, deck, phases.
+    scope: scopeSituation({ matchup: situated?.matchup ?? null, format: situated?.format ?? null, decisionType, facts }),
     ...(situated?.plannerScopes && { plannerScopes: situated.plannerScopes }),
     ...(situated?.triggerReason && { triggerReason: situated.triggerReason }),
     ...(situated?.format && { format: situated.format }),

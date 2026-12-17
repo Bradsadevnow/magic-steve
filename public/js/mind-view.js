@@ -4,6 +4,7 @@
 // decision you picked and only counts what arrives. Every panel reads that decision's own records (mind-snapshot.js).
 import { decisionSnapshot, followState, inspectable } from './mind-snapshot.js';
 import { outcomeText, renderWireSteve } from './task-scheduler.js';
+import { gateReason, scopeText } from './archetype-chips.js';
 
 const MAIN = ['observe', 'plan', 'recall', 'decide', 'checks'];
 const ICON = { observe: '👁️', plan: '🗺️', schedule: '📡', recall: '🔮', decide: '💭', checks: '✅' };
@@ -247,6 +248,7 @@ export class MindView {
         : '';
       detail.append(this.el('p', 'mi-detail-fact', node.principle ?? ''),
         this.el('p', 'subtext', `${node.standing ?? ''} · r${open.revision ?? node.revision ?? '?'}${laneMeta}${node.decks?.length ? ` · seen with ${node.decks.length} deck${node.decks.length === 1 ? '' : 's'}` : ''}${open.learned_from ? ` · learned from ${open.learned_from} situated decision${open.learned_from === 1 ? '' : 's'}` : ''}`));
+      if (open.scope) detail.append(this.el('p', 'mk-scope', `Applies: ${scopeText(open.scope)}`));
       if (open.conditions_want?.length) {
         const conds = this.el('p', 'mk-conds');
         for (const t of open.conditions_want) conds.append(this.el('span', `mk-pill ${open.conditions_hold?.includes(t) ? 'is-holding' : 'is-missing'}`, `${open.conditions_hold?.includes(t) ? '✓' : '·'} ${t.replace(/_/gu, ' ')}`));
@@ -260,7 +262,7 @@ export class MindView {
     if (kr.filtered_out?.length) {
       const gated = this.el('details', 'mk-gated');
       gated.append(this.el('summary', null, `${kr.filtered_out.length} principle${kr.filtered_out.length === 1 ? '' : 's'} kept out`),
-        ...kr.filtered_out.map(f => this.el('p', 'subtext', `${f.title ?? f.id} — ${String(f.reason).replace(/_/gu, ' ')}`)));
+        ...kr.filtered_out.map(f => this.el('p', 'subtext', `${f.title ?? f.id} — ${gateReason(f.reason)}${f.score != null && f.min_score != null ? ` (${num(f.score)} < ${num(f.min_score)})` : ''}`)));
       out.push(gated);
     }
     return out;

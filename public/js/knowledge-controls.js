@@ -4,6 +4,7 @@
  * topics (Unpopulated vs populated), standing badges, revision history, and application stats.
  */
 import { burstFrom } from './sparkle.js';
+import { ARCHETYPE_ORDER, archetypeChip, scopeText, themeChips } from './archetype-chips.js';
 
 export class KnowledgeControls {
   constructor(document) {
@@ -56,6 +57,10 @@ export class KnowledgeControls {
     if (domains.some((d) => d.id === this.domainId)) this.domainSelect.value = this.domainId;
   }
 
+  /**
+   * The library grouped by where each lesson applies (environment 24): a card per archetype of Steve's ("Any" first:
+   * the fundamentals), and inside it one group per opponent archetype. Themes, phases and format show on each lesson.
+   */
   renderTree() {
     if (!this.treeEl) return;
     this.treeEl.replaceChildren();
@@ -64,44 +69,71 @@ export class KnowledgeControls {
       this.treeEl.append(this.el('p', 'subtext', 'No knowledge domains registered yet.'));
       return;
     }
-    const gaps = (t.nodes || []).filter((n) => n.standing === 'gap').length;
-    if (this.summaryEl) {
-      this.summaryEl.textContent = `${t.total_nodes} principle${t.total_nodes === 1 ? '' : 's'}${gaps ? ` · ${gaps} gap${gaps === 1 ? '' : 's'}` : ''} · ${t.buckets.length} buckets`;
+    const nodes = (t.nodes || []).filter((n) => n.standing !== 'superseded');
+    const gaps = nodes.filter((n) => n.standing === 'gap').length;
+    const key = (list) => (list?.length ? [...list].sort().join('+') : 'any');
+    const groups = new Map();
+    for (const n of nodes) {
+      const as = key(n.scope?.as);
+      if (!groups.has(as)) groups.set(as, new Map());
+      const against = key(n.scope?.against);
+      if (!groups.get(as).has(against)) groups.get(as).set(against, []);
+      groups.get(as).get(against).push(n);
     }
-    for (const bucket of t.buckets) {
+    if (this.summaryEl) {
+      this.summaryEl.textContent = `${nodes.length} principle${nodes.length === 1 ? '' : 's'}${gaps ? ` · ${gaps} gap${gaps === 1 ? '' : 's'}` : ''} · ${groups.size} archetype group${groups.size === 1 ? '' : 's'}`;
+    }
+    if (!nodes.length) {
+      const empty = this.el('section', 'card knowledge-bucket knowledge-empty-library');
+      empty.append(this.el('h3', null, 'A clean library ✦'),
+        this.el('p', 'subtext', 'Lessons arrive from reviewed games, each scoped to the archetypes it was learned in: yours, the opponent\'s, or both.'));
+      const row = this.el('div', 'arch-tags');
+      row.append(...ARCHETYPE_ORDER.map((a) => archetypeChip(this.doc, a)));
+      empty.append(row);
+      this.treeEl.append(empty);
+      return;
+    }
+    const order = (k) => (k === 'any' ? -1 : ARCHETYPE_ORDER.indexOf(k.split('+')[0]));
+    for (const [as, byAgainst] of [...groups].sort((a, b) => order(a[0]) - order(b[0]))) {
       const card = this.el('section', 'card knowledge-bucket');
       const head = this.el('div', 'knowledge-bucket-head');
-      head.append(
-        this.el('h3', null, bucket.label),
-        this.el('span', 'pill knowledge-count-pill', `${bucket.count} / ${bucket.topics.length} topics`),
-      );
+      const title = this.el('h3', 'knowledge-arch-title');
+      if (as === 'any') title.textContent = '✦ Fundamentals · any deck';
+      else title.append(...as.split('+').map((a) => archetypeChip(this.doc, a, { prefix: 'As ' })));
+      const count = [...byAgainst.values()].reduce((sum, list) => sum + list.length, 0);
+      head.append(title, this.el('span', 'pill knowledge-count-pill', `${count} lesson${count === 1 ? '' : 's'}`));
       card.append(head);
-      const list = this.el('ul', 'knowledge-topic-list');
-      for (const topic of bucket.topics) {
-        if (topic.unpopulated) {
-          const item = this.el('li', 'knowledge-topic is-empty');
-          item.append(
-            this.el('span', 'knowledge-topic-name', topic.label),
-            this.el('span', 'knowledge-empty-pill', 'Unpopulated'),
+      for (const [against, list] of [...byAgainst].sort((a, b) => order(a[0]) - order(b[0]))) {
+        const sub = this.el('div', 'knowledge-against');
+        const label = this.el('p', 'knowledge-against-head');
+        if (against === 'any') label.textContent = 'vs any opponent';
+        else label.append(this.el('span', 'subtext', 'vs '), ...against.split('+').map((a) => archetypeChip(this.doc, a)));
+        sub.append(label);
+        const ul = this.el('ul', 'knowledge-topic-list');
+        for (const node of list) {
+          const item = this.el('li', `knowledge-topic is-populated${this.selectedId === node.id ? ' is-selected' : ''}`);
+          const btn = this.el('button', 'knowledge-topic-btn');
+          btn.type = 'button';
+          btn.append(
+            this.el('span', 'knowledge-topic-name', node.title || node.topic),
+            this.el('span', `knowledge-standing standing-${node.standing}`, node.standing),
+            this.el('span', 'knowledge-rev-pill', `r${node.revision}`),
           );
-          list.append(item);
-        } else {
-          for (const node of topic.nodes) {
-            const item = this.el('li', `knowledge-topic is-populated${this.selectedId === node.id ? ' is-selected' : ''}`);
-            const btn = this.el('button', 'knowledge-topic-btn');
-            btn.type = 'button';
-            btn.append(
-              this.el('span', 'knowledge-topic-name', node.title || topic.label),
-              this.el('span', `knowledge-standing standing-${node.standing}`, node.standing),
-              this.el('span', 'knowledge-rev-pill', `r${node.revision}`),
-            );
-            btn.addEventListener('click', () => void this.selectNode(node.id));
-            item.append(btn);
-            list.append(item);
+          const extra = [...themeChips(this.doc, node.scope?.as_themes, { mark: 'your ' }), ...themeChips(this.doc, node.scope?.against_themes, { mark: 'their ' })];
+          if (node.scope?.phases?.length) extra.push(this.el('span', 'theme-chip is-phase', node.scope.phases.join('/').replaceAll('_', ' ')));
+          if (node.scope?.format) extra.push(this.el('span', 'theme-chip is-format', node.scope.format));
+          if (extra.length) {
+            const tags = this.el('span', 'arch-tags is-small');
+            tags.append(...extra);
+            btn.append(tags);
           }
+          btn.addEventListener('click', () => void this.selectNode(node.id));
+          item.append(btn);
+          ul.append(item);
         }
+        sub.append(ul);
+        card.append(sub);
       }
-      card.append(list);
       this.treeEl.append(card);
     }
   }
@@ -133,7 +165,7 @@ export class KnowledgeControls {
 
     const crumb = this.el('div', 'knowledge-crumb');
     crumb.append(
-      this.el('span', 'subtext', `${node.domain.toUpperCase()} / ${node.buckets.join(', ') || 'General'} / ${node.topic}`),
+      this.el('span', 'subtext', `${node.domain.toUpperCase()} / ${scopeText(node.scope)} / ${node.topic}`),
       this.el('span', `knowledge-standing standing-${node.standing}`, node.standing),
     );
     card.append(crumb, this.el('h3', 'knowledge-node-title', node.title), this.el('p', 'knowledge-principle', node.principle));

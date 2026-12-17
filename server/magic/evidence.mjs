@@ -15,6 +15,7 @@ import { describeMove, GAME_ID, gameConversation } from './file-game.mjs';
 import { readScores, scoresFile } from './scores.mjs';
 import { recordedSituation } from '../knowledge-context.mjs';
 import { openingHandFeasibility } from './decide.mjs';
+import { evidenceMatchup, gameMatchup } from './archetypes.mjs';
 
 // A Commander (Workshop) game is archived as "workshop_game:<id>" (M-17: its memories trace to decisions too).
 const GAME_SESSION = /^(?:magic|workshop_game):(.+)$/u;
@@ -136,6 +137,8 @@ export function readDecision(game, n, { dir = gamesDir(), scores = readScores(sc
     ...(opening && { opening: { hand: hand.map(card => card.name), knownMana: opening.knownMana, complete: opening.landSourcesComplete } }),
     winner: result?.winner ?? null, workshop: meta.workshop?.id ?? null, planning_evidence: row.planning_evidence ?? [],
     deck_id: gameDeck(meta), run_mode: meta.run_mode ?? null, situation: recordedSituation(row),
+    // Environment 24: the matchup the decision was made in, from the record (null before environment 24).
+    matchup: evidenceMatchup(gameMatchup(meta)),
     ratings: scores.filter((s) => s.game === game && s.n === row.n),
   };
 }

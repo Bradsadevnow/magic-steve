@@ -1,0 +1,306 @@
+[
+ {
+  "name": "Death's Shadow",
+  "strategy": "Tempo",
+  "themes": [
+   "graveyard",
+   "discard"
+  ],
+  "pilot": "Nagata Masaya",
+  "event": "The Last Sun 2026 Qualifier",
+  "placement": "1",
+  "date": "15/08/26",
+  "e": 89759,
+  "d": 881209,
+  "list": "4 Street Wraith\r\n4 Death's Shadow\r\n4 Dragon's Rage Channeler\r\n4 Nethergoyf\r\n3 Detective's Phoenix\r\n4 Fear of Missing Out\r\n4 Moonshadow\r\n4 Mishra's Bauble\r\n4 Lightning Bolt\r\n1 Dismember\r\n2 Unholy Heat\r\n4 Thoughtseize\r\n1 Swamp\r\n1 Mountain\r\n4 Blood Crypt\r\n4 Bloodstained Mire\r\n1 Polluted Delta\r\n2 Wooded Foothills\r\n1 Arid Mesa\r\n1 Marsh Flats\r\n2 Raucous Theater\r\n1 Arena of Glory\r\nSideboard\r\n2 Meltdown\r\n1 Surgical Extraction\r\n2 Rough/Tumble\r\n2 Nihil Spellbomb\r\n3 Obsidian Charmaw\r\n2 Vexing Bauble\r\n2 Mai, Scornful Striker\r\n1 Redirect Lightning\r\n"
+ },
+ {
+  "name": "Izzet Phoenix",
+  "strategy": "Tempo",
+  "themes": [
+   "spells",
+   "graveyard"
+  ],
+  "pilot": "Richie Ong",
+  "event": "RCQ",
+  "placement": "5-8",
+  "date": "02/08/26",
+  "e": 89120,
+  "d": 876356,
+  "list": "2 Expressive Iteration\r\n3 Lava Dart\r\n4 Cori-Steel Cutter\r\n4 Manamorphose\r\n4 Traumatic Critique\r\n4 Faithless Looting\r\n4 Lightning Bolt\r\n4 Mishra's Bauble\r\n4 Dragon's Rage Channeler\r\n4 Monastery Swiftspear\r\n4 Arclight Phoenix\r\n1 Fiery Islet\r\n2 Thundering Falls\r\n2 Steam Vents\r\n3 Mountain\r\n3 Spirebluff Canal\r\n4 Scalding Tarn\r\n4 Arid Mesa\r\nSideboard\r\n1 Nova Hellkite\r\n3 Consign to Memory\r\n1 Strix Serenade\r\n1 Colorstorm Stallion\r\n1 Engineered Explosives\r\n1 Obsidian Charmaw\r\n2 Soul-Guide Lantern\r\n2 The Legend of Roku\r\n3 Unholy Heat\r\n"
+ },
+ {
+  "name": "Izzet Tempo",
+  "strategy": "Tempo",
+  "themes": [
+   "spells",
+   "prison"
+  ],
+  "pilot": "Alico",
+  "event": "MTGO Challenge 96",
+  "placement": "3-4",
+  "date": "12/08/26",
+  "e": 89524,
+  "d": 879450,
+  "list": "1 Mountain\r\n1 Traumatic Critique\r\n1 Prismari Charm\r\n1 Consult the Star Charts\r\n3 Subtlety\r\n1 Sink into Stupor\r\n4 Galvanic Discharge\r\n1 Consign to Memory\r\n5 Island\r\n4 Flame of Anor\r\n1 Otawara, Soaring City\r\n2 Lightning Bolt\r\n4 Flooded Strand\r\n2 Blood Moon\r\n1 Misty Rainforest\r\n3 Force of Negation\r\n3 Steam Vents\r\n4 Snapcaster Mage\r\n3 Spell Snare\r\n4 Scalding Tarn\r\n4 Counterspell\r\n4 Tamiyo, Inquisitive Student\r\n3 Thundering Falls\r\nSideboard\r\n2 Consign to Memory\r\n3 Pyroclasm\r\n1 Surgical Extraction\r\n3 Mystical Dispute\r\n1 Test of Talents\r\n3 Obsidian Charmaw\r\n2 Meltdown\r\n"
+ },
+ {
+  "name": "Jund",
+  "strategy": "Midrange",
+  "themes": [
+   "discard",
+   "artifacts"
+  ],
+  "pilot": "Komiya Yoshihisa",
+  "event": "The Last Sun 2026 Qualifier",
+  "placement": "1",
+  "date": "16/08/26",
+  "e": 89788,
+  "d": 881409,
+  "list": "1 Professor Dellian Fel\r\n1 Grist, the Hunger Tide\r\n1 End of the Hunt\r\n1 Witherbloom Charm\r\n1 Vexing Bauble\r\n1 Shadowspear\r\n1 Nihil Spellbomb\r\n2 Unholy Heat\r\n2 Inquisition of Kozilek\r\n3 Wrenn and Six\r\n4 Thoughtseize\r\n4 Fatal Push\r\n1 Haywire Mite\r\n2 Six\r\n2 Nethergoyf\r\n3 Tarmogoyf\r\n3 Orcish Bowmasters\r\n4 Ragavan, Nimble Pilferer\r\n1 Swamp\r\n1 Mountain\r\n1 Forest\r\n1 Blood Crypt\r\n1 Stomping Ground\r\n1 Underground Mortuary\r\n1 Overgrown Tomb\r\n1 Raucous Theater\r\n2 Boseiju, Who Endures\r\n2 Wooded Foothills\r\n3 Bloodstained Mire\r\n4 Urza's Saga\r\n4 Verdant Catacombs\r\nSideboard\r\n4 Obsidian Charmaw\r\n2 Culling Ritual\r\n2 Meltdown\r\n1 Pithing Needle\r\n1 Grafdigger's Cage\r\n2 Vexing Bauble\r\n2 Nihil Spellbomb\r\n1 Haywire Mite\r\n"
+ },
+ {
+  "name": "Orzhov Midrange",
+  "strategy": "Midrange",
+  "themes": [
+   "blink",
+   "lifegain",
+   "tokens"
+  ],
+  "pilot": "Bunbuneru",
+  "event": "MTGO Challenge 32",
+  "placement": "3-4",
+  "date": "17/10/26",
+  "e": 92482,
+  "d": 902526,
+  "list": "2 March of Otherworldly Light\r\n2 Thraben Charm\r\n3 Thoughtseize\r\n4 Ephemerate\r\n3 Haliya, Guided by Light\r\n3 Witch Enchanter\r\n4 Solitude\r\n4 Phelia, Exuberant Shepherd\r\n4 Ocelot Pride\r\n4 Ranger-Captain of Eos\r\n4 Guide of Souls\r\n4 Starfield Shepherd\r\n1 Swamp\r\n2 Polluted Delta\r\n2 Shadowy Backstreet\r\n3 Plains\r\n3 Godless Shrine\r\n4 Marsh Flats\r\n4 Flooded Strand\r\nSideboard\r\n2 Clarion Conqueror\r\n2 Wrath of the Skies\r\n1 End of the Hunt\r\n2 Flare of Fortitude\r\n2 Kor Firewalker\r\n1 Surgical Extraction\r\n1 Scout for Survivors\r\n2 Rest in Peace\r\n2 White Orchid Phantom\r\n"
+ },
+ {
+  "name": "Mardu Energy",
+  "strategy": "Midrange",
+  "themes": [
+   "energy",
+   "tokens",
+   "sacrifice"
+  ],
+  "pilot": "Kenichi Natori",
+  "event": "The Last Sun 2026 Qualifier",
+  "placement": "1",
+  "date": "08/08/26",
+  "e": 89346,
+  "d": 878029,
+  "list": "4 Ajani, Nacatl Pariah\r\n4 Guide of Souls\r\n4 Ocelot Pride\r\n4 Ragavan, Nimble Pilferer\r\n2 Orcish Bowmasters\r\n2 Ranger-Captain of Eos\r\n2 Seasoned Pyromancer\r\n2 Voice of Victory\r\n1 The Legend of Roku\r\n4 Galvanic Discharge\r\n2 Thraben Charm\r\n2 Prismatic Ending\r\n3 Goblin Bombardment\r\n2 Chthonian Nightmare\r\n4 Arid Mesa\r\n4 Marsh Flats\r\n2 Bloodstained Mire\r\n2 Flooded Strand\r\n2 Plains\r\n2 Sacred Foundry\r\n1 Blood Crypt\r\n1 Dalkovan Encampment\r\n1 Elegant Parlor\r\n1 Godless Shrine\r\n1 Mountain\r\n1 Shadowy Backstreet\r\nSideboard\r\n3 Thoughtseize\r\n2 High Noon\r\n2 Nihil Spellbomb\r\n2 Obsidian Charmaw\r\n2 Wear/Tear\r\n2 Wrath of the Skies\r\n1 Containment Priest\r\n1 Vexing Bauble\r\n"
+ },
+ {
+  "name": "Jeskai Control",
+  "strategy": "Control",
+  "themes": [
+   "blink",
+   "spells"
+  ],
+  "pilot": "r0cknati0n",
+  "event": "MTGO Challenge 32",
+  "placement": "1",
+  "date": "14/11/26",
+  "e": 93858,
+  "d": 912716,
+  "list": "4 Arid Mesa\r\n4 Flooded Strand\r\n4 Scalding Tarn\r\n2 Sacred Foundry\r\n2 Plains\r\n1 Mountain\r\n1 Island\r\n1 Elegant Parlor\r\n1 Hallowed Fountain\r\n1 Meticulous Archive\r\n1 Steam Vents\r\n1 Thundering Falls\r\n1 Arena of Glory\r\n4 Solitude\r\n4 Quantum Riddler\r\n4 Phelia, Exuberant Shepherd\r\n3 Ragavan, Nimble Pilferer\r\n4 Galvanic Discharge\r\n3 Consign to Memory\r\n3 Teferi, Time Raveler\r\n2 Spell Snare\r\n2 Fable of the Mirror-Breaker\r\n1 Prismatic Ending\r\n1 March of Otherworldly Light\r\n1 Wrath of the Skies\r\n1 Force of Negation\r\n1 The Wandering Emperor\r\n1 No More Lies\r\n1 Rest in Peace\r\nSideboard\r\n1 Consign to Memory\r\n2 Wrath of the Skies\r\n1 Test of Talents\r\n1 Ashiok, Dream Render\r\n1 Celestial Purge\r\n2 High Noon\r\n3 Mystical Dispute\r\n4 Obsidian Charmaw\r\n"
+ },
+ {
+  "name": "Lantern Control",
+  "strategy": "Control",
+  "themes": [
+   "artifacts",
+   "prison",
+   "mill",
+   "discard"
+  ],
+  "pilot": "Taddy_99",
+  "event": "MTGO Challenge 32",
+  "placement": "1",
+  "date": "15/08/26",
+  "e": 89773,
+  "d": 881325,
+  "list": "4 Thoughtseize\r\n1 Mox Opal\r\n4 Whir of Invention\r\n1 Grafdigger's Cage\r\n4 Codex Shredder\r\n4 Ensnaring Bridge\r\n1 Watery Grave\r\n4 Urza's Saga\r\n3 Island\r\n4 Lantern of Insight\r\n2 Pyxis of Pandemonium\r\n1 Torpor Orb\r\n4 River of Tears\r\n1 The Underworld Cookbook\r\n1 Academy Ruins\r\n4 Darkslick Shores\r\n1 Disruptor Flute\r\n4 Inquisition of Kozilek\r\n2 Pithing Needle\r\n4 Harbinger of the Seas\r\n1 Cursed Totem\r\n4 Underground River\r\n1 The Filigree Sylex\r\nSideboard\r\n1 Cursed Totem\r\n4 Bloodchief's Thirst\r\n1 Void Mirror\r\n3 Soulless Jailer\r\n1 Emrakul, the Aeons Torn\r\n1 Vexing Bauble\r\n1 Spellskite\r\n1 The Stone Brain\r\n2 Consign to Memory\r\n"
+ },
+ {
+  "name": "Hammer Time",
+  "strategy": "Aggro",
+  "themes": [
+   "artifacts"
+  ],
+  "pilot": "hyoooga",
+  "event": "MTGO Challenge 16",
+  "placement": "2",
+  "date": "13/10/26",
+  "e": 92206,
+  "d": 900459,
+  "list": "4 Stoneforge Mystic\r\n1 Inkmoth Nexus\r\n4 Puresteel Paladin\r\n4 Flooded Strand\r\n1 Voice of Victory\r\n4 Colossus Hammer\r\n1 Shadowspear\r\n4 Urza's Saga\r\n4 Esper Sentinel\r\n3 Plains\r\n3 Hallowed Fountain\r\n4 Ornithopter\r\n1 Battlefield Improvisation\r\n3 Mox Opal\r\n4 Leyline Axe\r\n4 Super-Soldier Serum\r\n1 Lavaspur Boots\r\n3 Arid Mesa\r\n4 Metallic Rebuke\r\n1 Marsh Flats\r\n1 Cryptic Coat\r\n1 Springleaf Drum\r\nSideboard\r\n2 Suncleanser\r\n1 Pithing Needle\r\n3 Surge of Salvation\r\n1 Soul-Guide Lantern\r\n3 Consign to Memory\r\n2 Kor Firewalker\r\n1 Teferi, Time Raveler\r\n2 Spell Snare\r\n"
+ },
+ {
+  "name": "Boros Hollow One",
+  "strategy": "Aggro",
+  "themes": [
+   "graveyard",
+   "discard"
+  ],
+  "pilot": "Andrew Snucins",
+  "event": "RCQ - F2FTour",
+  "placement": "5-8",
+  "date": "24/10/26",
+  "e": 93026,
+  "d": 906693,
+  "list": "4 Hollow One\r\n4 Vengevine\r\n4 Detective's Phoenix\r\n4 Blazing Rootwalla\r\n4 Marauding Mako\r\n4 Hardened Academic\r\n4 Street Wraith\r\n4 Burning Inquiry\r\n4 Faithless Looting\r\n4 Lightning Bolt\r\n1 Practiced Offense\r\n1 Cool but Rude\r\n3 Mountain\r\n1 Arena of Glory\r\n2 Arid Mesa\r\n1 Elegant Parlor\r\n3 Sacred Foundry\r\n4 Wooded Foothills\r\n4 Bloodstained Mire\r\nSideboard\r\n2 Vexing Bauble\r\n1 Faerie Macabre\r\n2 Wear/Tear\r\n3 Obsidian Charmaw\r\n2 Deafening Silence\r\n1 Pyroclasm\r\n2 Prismatic Ending\r\n2 Surgical Extraction\r\n"
+ },
+ {
+  "name": "Mono-Red Kuldotha",
+  "strategy": "Aggro",
+  "themes": [
+   "artifacts",
+   "tokens"
+  ],
+  "pilot": "Jayden Bott",
+  "event": "RCQ - F2FTour",
+  "placement": "2",
+  "date": "24/10/26",
+  "e": 93026,
+  "d": 906690,
+  "list": "4 Goblin Bushwhacker\r\n4 Goblin Grenade\r\n4 Voldaren Epicure\r\n4 Gleeful Demolition\r\n4 Kuldotha Rebirth\r\n4 Experimental Synthesizer\r\n4 Lightning Bolt\r\n4 Reckless Bushwhacker\r\n4 Memnite\r\n4 Manamorphose\r\n4 Mishra's Bauble\r\n11 Mountain\r\n1 Fiery Islet\r\n3 Castle Embereth\r\n1 Den of the Bugbear\r\nSideboard\r\n3 Blood Moon\r\n3 Unholy Heat\r\n3 Brotherhood's End\r\n3 Cleansing Wildfire\r\n2 Chalice of the Void\r\n1 Tormod's Crypt\r\n"
+ },
+ {
+  "name": "Dredge",
+  "strategy": "Combo",
+  "themes": [
+   "graveyard",
+   "discard"
+  ],
+  "pilot": "Mathieu Krepiki",
+  "event": "Qualifier CDF",
+  "placement": "2",
+  "date": "18/10/26",
+  "e": 92635,
+  "d": 903670,
+  "list": "4 Arclight Phoenix\r\n4 Exhibition Tidecaller\r\n3 Golgari Thug\r\n4 Stinkweed Imp\r\n2 Artist's Talent\r\n4 Lava Dart\r\n4 Otherworldly Gaze\r\n1 Blood Crypt\r\n4 Bloodstained Mire\r\n2 Mountain\r\n3 Scalding Tarn\r\n2 Steam Vents\r\n2 Stomping Ground\r\n1 Thundering Falls\r\n4 Wooded Foothills\r\n3 Burning Inquiry\r\n1 Conflagrate\r\n4 Creeping Chill\r\n4 Faithless Looting\r\n4 Life from the Loam\r\nSideboard\r\n2 Boseiju, Who Endures\r\n3 Inquisition of Kozilek\r\n3 Lightning Axe\r\n2 Meltdown\r\n2 Pick Your Poison\r\n3 Vexing Bauble\r\n"
+ },
+ {
+  "name": "Valakut Titan",
+  "strategy": "Ramp",
+  "themes": [
+   "lands",
+   "big_mana"
+  ],
+  "pilot": "apriolo1",
+  "event": "MTGO League",
+  "placement": "1",
+  "date": "09/07/26",
+  "e": 87955,
+  "d": 867333,
+  "list": "4 Spelunking\r\n3 Sunken Citadel\r\n4 Leyline of the Guildpact\r\n1 Hedge Maze\r\n4 Planar Genesis\r\n1 Formidable Speaker\r\n2 Windswept Heath\r\n2 Simic Growth Chamber\r\n1 Dryad Arbor\r\n3 Forest\r\n2 Valakut, the Molten Pinnacle\r\n4 Primeval Titan\r\n4 Green Sun's Zenith\r\n1 Breeding Pool\r\n3 Nykthos, Shrine to Nyx\r\n2 Crumbling Vestige\r\n1 Hanweir Battlements\r\n4 Arboreal Grazer\r\n3 Castle Garenbrig\r\n2 Dryad of the Ilysian Grove\r\n4 Summoner's Pact\r\n1 Tolaria West\r\n1 Vesuva\r\n2 Boseiju, Who Endures\r\n1 Otawara, Soaring City\r\nSideboard\r\n1 Boseiju, Who Endures\r\n2 Vexing Bauble\r\n1 Insidious Fungus\r\n3 Stock Up\r\n1 Bojuka Bog\r\n1 Collector Ouphe\r\n3 Force of Vigor\r\n3 Endurance\r\n"
+ },
+ {
+  "name": "Scapeshift",
+  "strategy": "Ramp",
+  "themes": [
+   "lands",
+   "burn"
+  ],
+  "pilot": "Shimamura Kazushige",
+  "event": "Champions Cup Store Qualifier",
+  "placement": "5-8",
+  "date": "20/07/26",
+  "e": 88568,
+  "d": 872238,
+  "list": "1 Valakut Exploration\r\n1 Prismatic Omen\r\n3 Scapeshift\r\n4 Wrenn and Six\r\n4 Erode\r\n4 Green Sun's Zenith\r\n1 Primeval Titan\r\n1 Courser of Kruphix\r\n2 Vibrance\r\n3 Arboreal Grazer\r\n4 Dryad of the Ilysian Grove\r\n4 Icetill Explorer\r\n1 Sacred Foundry\r\n1 Dryad Arbor\r\n1 Forest\r\n1 Elegant Parlor\r\n1 Dwarven Mine\r\n1 Boseiju, Who Endures\r\n1 Jetmir's Garden\r\n2 Windswept Heath\r\n2 Commercial District\r\n2 Stomping Ground\r\n3 Arid Mesa\r\n4 Valakut, the Molten Pinnacle\r\n4 Mountain\r\n4 Wooded Foothills\r\nSideboard\r\n2 Avengers Disassembled\r\n1 Damping Sphere\r\n2 Force of Vigor\r\n2 Obsidian Charmaw\r\n3 Endurance\r\n3 High Noon\r\n1 Vexing Bauble\r\n1 Ghost Vacuum\r\n"
+ },
+ {
+  "name": "Gruul Utopia",
+  "strategy": "Ramp",
+  "themes": [
+   "big_mana",
+   "lands"
+  ],
+  "pilot": "Georgeb",
+  "event": "ReCQ",
+  "placement": "5-8",
+  "date": "17/05/25",
+  "e": 69003,
+  "d": 722564,
+  "list": "1 Pick Your Poison\r\n2 Anger of the Gods\r\n4 Blood Moon\r\n4 Utopia Sprawl\r\n4 Lightning Bolt\r\n4 Karn, the Great Creator\r\n1 Klothys, God of Destiny\r\n3 Bloodbraid Elf\r\n3 Bonecrusher Giant\r\n3 Fanatic of Rhonas\r\n3 Seasoned Pyromancer\r\n3 Arbor Elf\r\n4 Endurance\r\n1 Boseiju, Who Endures\r\n1 Arena of Glory\r\n1 Mountain\r\n1 Commercial District\r\n4 Stomping Ground\r\n4 Windswept Heath\r\n4 Wooded Foothills\r\n5 Forest\r\nSideboard\r\n1 Walking Ballista\r\n1 Veil of Summer\r\n1 Tormod's Crypt\r\n1 Pithing Needle\r\n1 Magus of the Moon\r\n1 Liquimetal Coating\r\n1 Haywire Mite\r\n1 Grafdigger's Cage\r\n1 Force of Vigor\r\n1 Ensnaring Bridge\r\n1 Chalice of the Void\r\n1 Brotherhood's End\r\n2 Engineered Explosives\r\n1 Pick Your Poison\r\n"
+ },
+ {
+  "name": "Bant Spirits",
+  "strategy": "Tempo",
+  "themes": [
+   "tribal",
+   "blink"
+  ],
+  "pilot": "Marc Anthony Casabona",
+  "event": "RCQ",
+  "placement": "5-8",
+  "date": "16/05/26",
+  "e": 85149,
+  "d": 846760,
+  "list": "4 Mausoleum Wanderer\r\n2 Spectral Sailor\r\n2 Unsettled Mariner\r\n4 Rattlechains\r\n4 Supreme Phantom\r\n4 Drogskol Captain\r\n4 Spell Queller\r\n2 Brazen Borrower\r\n4 Aether Vial\r\n3 Mana Leak\r\n2 Spell Pierce\r\n2 Archmage's Charm\r\n1 March of Otherworldly Light\r\n4 Flooded Strand\r\n2 Polluted Delta\r\n1 Windswept Heath\r\n4 Hallowed Fountain\r\n3 Glacial Fortress\r\n2 Horizon Canopy\r\n2 Plains\r\n4 Snow-Covered Island\r\nSideboard\r\n1 March of Otherworldly Light\r\n4 White Orchid Phantom\r\n3 Leyline of Sanctity\r\n2 Stern Scolding\r\n1 Kataki, War's Wage\r\n1 Thraben Charm\r\n1 Skyclave Apparition\r\n1 Lavinia, Azorius Renegade\r\n1 Unctus, Grand Metatect\r\n"
+ },
+ {
+  "name": "Golgari Sacrifice",
+  "strategy": "Midrange",
+  "themes": [
+   "sacrifice",
+   "tokens",
+   "graveyard"
+  ],
+  "pilot": "ajifly",
+  "event": "MTGO Challenge 64",
+  "placement": "11",
+  "date": "11/09/26",
+  "e": 90725,
+  "d": 888827,
+  "list": "4 Flare of Malice\r\n4 Phoenix Fleet Airship\r\n4 Thoughtseize\r\n2 Chatterfang, Squirrel General\r\n2 Boggart Trawler\r\n4 Shambling Ghast\r\n4 Orcish Bowmasters\r\n4 Marionette Apprentice\r\n4 Warren Soultrader\r\n4 The Sackville-Bagginses\r\n4 Gravecrawler\r\n1 Overgrown Tomb\r\n2 Underground Mortuary\r\n2 Spymaster's Vault\r\n3 Marsh Flats\r\n4 Verdant Catacombs\r\n4 Phyrexian Tower\r\n4 Swamp\r\nSideboard\r\n2 Fatal Push\r\n2 Force of Despair\r\n3 Break the Ice\r\n3 Nihil Spellbomb\r\n3 Abrupt Decay\r\n2 Ashiok, Dream Render\r\n"
+ },
+ {
+  "name": "Grixis Control",
+  "strategy": "Control",
+  "themes": [
+   "spells",
+   "graveyard"
+  ],
+  "pilot": "Erik Kaplar",
+  "event": "Nationals Aftermath Dual Edition",
+  "placement": "5-8",
+  "date": "22/11/26",
+  "e": 94373,
+  "d": 916368,
+  "list": "4 Scalding Tarn\r\n4 Polluted Delta\r\n3 Bloodstained Mire\r\n2 Island\r\n2 Steam Vents\r\n1 Swamp\r\n1 Thundering Falls\r\n1 Undercity Sewers\r\n1 Sink into Stupor\r\n1 Kolaghan's Command\r\n1 Consult the Star Charts\r\n1 Cling to Dust\r\n2 Sheoldred's Edict\r\n2 Drown in the Loch\r\n2 Counterspell\r\n2 Spell Snare\r\n2 Force of Negation\r\n3 Lightning Bolt\r\n4 Fatal Push\r\n4 Flame of Anor\r\n1 Murktide Regent\r\n1 Sheoldred, the Apocalypse\r\n2 Quantum Riddler\r\n2 Snapcaster Mage\r\n3 Tamiyo, Inquisitive Student\r\n4 Psychic Frog\r\n1 Mutavault\r\n1 Gloomlake Verge\r\n1 Raucous Theater\r\n1 Watery Grave\r\nSideboard\r\n3 Mystical Dispute\r\n2 Strategic Betrayal\r\n3 Thoughtseize\r\n2 Nihil Spellbomb\r\n4 Consign to Memory\r\n1 Engineered Explosives\r\n"
+ },
+ {
+  "name": "Song of Creation",
+  "strategy": "Combo",
+  "themes": [
+   "spells",
+   "lands"
+  ],
+  "pilot": "GinkoHS",
+  "event": "MTGO Challenge 64",
+  "placement": "15",
+  "date": "05/09/26",
+  "e": 90547,
+  "d": 887298,
+  "list": "1 Pithing Needle\r\n1 Claws of Gix\r\n1 Skateboard\r\n2 Weapons Manufacturing\r\n3 Mox Amber\r\n3 Tormod's Crypt\r\n4 Mox Opal\r\n4 Mishra's Bauble\r\n4 Song of Creation\r\n4 Engineered Explosives\r\n1 Haywire Mite\r\n1 Krang, Master Mind\r\n2 Tamiyo, Inquisitive Student\r\n4 Emry, Lurker of the Loch\r\n4 Pinnacle Emissary\r\n4 Kappa Cannoneer\r\n1 Otawara, Soaring City\r\n1 Thundering Falls\r\n1 Flooded Strand\r\n2 Scalding Tarn\r\n2 Misty Rainforest\r\n2 Breeding Pool\r\n2 Steam Vents\r\n2 Island\r\n4 Urza's Saga\r\nSideboard\r\n1 Vexing Bauble\r\n2 Damping Sphere\r\n2 Grafdigger's Cage\r\n2 Mystical Dispute\r\n1 Shadowspear\r\n3 Galvanic Blast\r\n3 Consign to Memory\r\n1 Haywire Mite\r\n"
+ },
+ {
+  "name": "Temur Tempo",
+  "strategy": "Tempo",
+  "themes": [
+   "spells",
+   "tokens"
+  ],
+  "pilot": "Matthew",
+  "event": "2k 2-Slot RCQ - Land, Go Events",
+  "placement": "3-4",
+  "date": "30/08/26",
+  "e": 90332,
+  "d": 885713,
+  "list": "1 Stern Scolding\r\n1 Spell Pierce\r\n1 Sink into Stupor\r\n2 Counterspell\r\n2 Lightning Bolt\r\n2 Expressive Iteration\r\n2 Spell Snare\r\n3 Unholy Heat\r\n3 Preordain\r\n4 Flow State\r\n4 Mishra's Bauble\r\n4 Cori-Steel Cutter\r\n1 Brazen Borrower\r\n4 Questing Druid\r\n4 Dragon's Rage Channeler\r\n4 Bilbo, Thief in the Night\r\n1 Breeding Pool\r\n1 Arena of Glory\r\n1 Hedge Maze\r\n1 Island\r\n1 Stomping Ground\r\n1 Mountain\r\n1 Thundering Falls\r\n2 Wooded Foothills\r\n2 Steam Vents\r\n3 Misty Rainforest\r\n4 Scalding Tarn\r\nSideboard\r\n3 Soul-Guide Lantern\r\n3 Consign to Memory\r\n1 Fire Magic\r\n2 Force of Negation\r\n1 Mystical Dispute\r\n2 Pick Your Poison\r\n2 Price of Freedom\r\n1 Unholy Heat\r\n"
+ }
+]

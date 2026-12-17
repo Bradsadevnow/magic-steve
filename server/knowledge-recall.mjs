@@ -5,6 +5,7 @@
  */
 import { listKnowledge, tensionOf } from './knowledge.mjs';
 import { renderKnowledgeBlock, situationTags, strategyArchetype, textTags, topicFit } from './knowledge-context.mjs';
+import { isUnscoped, scopeGate, scopeSpecificity } from './knowledge-scope.mjs';
 
 export { renderKnowledgeBlock };
 
@@ -121,8 +122,11 @@ export function buildMtgKnowledgeQuery({ p, ledger } = {}) {
     topics.add('resource_commitment');
   }
 
+  // Seats are not cards: "Select a starting player" and target-player prompts list "Steve" and "Mage" as choices, and
+  // they went into the search as card names (game 2026-12-17_15-26-42, every target-player decision).
+  const seats = new Set((p?.board || []).map((pl) => String(pl?.name || '').toLowerCase()).filter(Boolean));
   for (const ch of p?.choices || []) {
-    if (ch.name) cards.push(ch.name);
+    if (ch.name && !seats.has(String(ch.name).toLowerCase()) && ch.choice_type !== 'player') cards.push(ch.name);
   }
   for (const s of p?.stack || []) {
     if (s.name) cards.push(s.name);
@@ -195,6 +199,13 @@ function learnedSituations(node) {
   return { count: n, tags: common, types: [...types] };
 }
 
+/**
+ * The least a gated lesson must score, as a share of the most it could (environment 24): with every weight at 1 that is
+ * 3 of 7. Before, the best four always filled the slots, so an off-topic lesson came in whenever few were on topic.
+ * Override with the knowledge weights' `min_share`.
+ */
+export const DEFAULT_KNOWLEDGE_MIN_SHARE = 0.43;
+
 const REVISION_TRIGGERS = new Set(['material_state_change', 'policy_or_plan_review', 'objective_changed']);
 const SCOPE_TOPICS = {
   strategy: new Set(['racing', 'tempo', 'archetype', 'win_condition', 'resource_conservation']),
@@ -233,7 +244,12 @@ function scopeMatchForNode(node, textToks, plannerScopes, decisionType) {
  * seven tunable factors, plus three independent retrieval lanes (board, intent, revision) when plannerScopes are present.
  */
 function recallSituated({ all, query, situated, weights, limit }) {
-  const w = { semantic: 1, decision: 1, objective: 1, conditions: 1, archetype: 1, standing: 1, evidence: 1, ...(weights || {}) };
+  const { min_share: minShareRaw, ...factorWeights } = weights || {};
+  const w = { semantic: 1, decision: 1, objective: 1, conditions: 1, archetype: 1, standing: 1, evidence: 1, ...factorWeights };
+  const minShare = Number.isFinite(Number(minShareRaw)) ? Number(minShareRaw) : DEFAULT_KNOWLEDGE_MIN_SHARE;
+  const maxScore = Object.values(w).reduce((sum, v) => sum + (Number.isFinite(Number(v)) ? Number(v) : 1), 0);
+  const minScore = round(minShare * maxScore, 4);
+  const scopeSit = situated.scope ?? {};
   const tagsNow = new Set(situated.tags || situationTags(situated.facts));
   const archetype = situated.archetype !== undefined ? situated.archetype : strategyArchetype(situated.activeStrategy);
   const queryTokens = tokenize([query.situation, ...(query.cards || [])].join(' '));
@@ -254,7 +270,15 @@ function recallSituated({ all, query, situated, weights, limit }) {
       filtered.push({ id: node.id, title: node.title, reason: 'commander_only_principle' });
       continue;
     }
-    const gate = topicFit(node.topic, situated.decisionType);
+    // Environment 24: where the lesson applies (format, archetypes, themes, deck, phase, decision type) is checked
+    // first, one dimension at a time. A lesson from before scopes existed has none, so only the topic gate checks it.
+    const scoped = !isUnscoped(node.scope);
+    const scopeCheck = scopeGate(node.scope ?? {}, scopeSit);
+    if (!scopeCheck.ok) { filtered.push({ id: node.id, title: node.title, reason: scopeCheck.reason }); continue; }
+    const placed = scoped && (node.scope.phases?.length || node.scope.decision_types?.length);
+    const gate = placed
+      ? { ok: true, fit: node.scope.decision_types?.includes(situated.decisionType) ? 1 : 0.8 }
+      : topicFit(node.topic, situated.decisionType);
     if (!gate.ok) { filtered.push({ id: node.id, title: node.title, reason: gate.reason }); continue; }
     const textToks = new Set(tokenize(text));
     const matchedTerms = queryTokens.filter((t) => textToks.has(t) || text.includes(t));
@@ -269,9 +293,13 @@ function recallSituated({ all, query, situated, weights, limit }) {
     if (exceptionHits.length) conditions *= 0.6;
     const decisionFit = learned.types.includes(situated.decisionType) ? Math.max(gate.fit, 0.9) : gate.fit;
     const buckets = (node.buckets || []).map((b) => String(b).toLowerCase());
-    const archetypeFit = archetype
-      ? (buckets.includes(archetype) ? 1 : buckets.includes('fundamentals') ? 0.8 : 0.35)
-      : (buckets.includes('fundamentals') ? 0.8 : 0.5);
+    // A scoped lesson already passed the matchup gate: the factor is how closely it is aimed (this matchup over a
+    // fundamental). An unscoped one keeps the bucket guess.
+    const archetypeFit = scoped
+      ? scopeSpecificity(node.scope)
+      : archetype
+        ? (buckets.includes(archetype) ? 1 : buckets.includes('fundamentals') ? 0.8 : 0.35)
+        : (buckets.includes('fundamentals') ? 0.8 : 0.5);
     const tension = node.tension ?? tensionOf(node.evidence_refs);
     const objectiveRaw = objTokens.length
       ? Math.min(1, Math.max(objectiveTerms.length / Math.min(4, objTokens.length), scopeContribution))
@@ -291,7 +319,9 @@ function recallSituated({ all, query, situated, weights, limit }) {
       REVISION_RE.test(text) ||
       (archetype && !buckets.includes(archetype) && !buckets.includes('fundamentals'))
     );
-    const signal = boardSignal || objectiveTerms.length > 0 || scopeContribution > 0 || revisionMatch;
+    // A lesson aimed at this matchup (an archetype or theme on either side) is on topic by construction.
+    const aimed = scoped && (node.scope.as?.length || node.scope.against?.length || node.scope.as_themes?.length || node.scope.against_themes?.length);
+    const signal = boardSignal || objectiveTerms.length > 0 || scopeContribution > 0 || revisionMatch || Boolean(aimed);
     if (!signal) { filtered.push({ id: node.id, title: node.title, reason: 'nothing_in_this_situation' }); continue; }
     const factors = {};
     let score = 0;
@@ -301,6 +331,10 @@ function recallSituated({ all, query, situated, weights, limit }) {
       factors[k] = { raw: round(v), weight, weighted: round(v * weight, 4) };
       score += v * weight;
       if (k !== 'objective' && k !== 'archetype') boardScore += v * weight;
+    }
+    if (score < minScore) {
+      filtered.push({ id: node.id, title: node.title, reason: 'below_min_score', score: round(score, 4), min_score: minScore });
+      continue;
     }
     const revisionScore = revisionMatch ? round(boardScore + (node.standing === 'contested' ? 0.5 : 0.35), 4) : 0;
     scored.push({
@@ -346,6 +380,7 @@ function recallSituated({ all, query, situated, weights, limit }) {
   const nodes = picked.map((s) => ({ ...s.node, instances: principleInstances(s.node), decks: principleDecks(s.node) }));
   return {
     query: { ...query, algorithm: 'situated', decision_type: situated.decisionType, archetype, tags: [...tagsNow], facts: situated.facts ?? null,
+      ...(situated.scope && { scope: situated.scope }), min_score: minScore,
       ...(situated.triggerReason && { trigger_reason: situated.triggerReason }) },
     algorithm: 'situated',
     lanes: {
@@ -359,6 +394,7 @@ function recallSituated({ all, query, situated, weights, limit }) {
     filtered_out: filtered,
     details: picked.map((s, index) => ({
       id: s.node.id, revision: s.node.revision, rank: index + 1, score: s.score,
+      ...(!isUnscoped(s.node.scope) && { scope: s.node.scope }),
       lane: s.lane,
       matched_scope: s.lane === 'revision' ? (s.matchedScope ?? 'revision') : s.matchedScope,
       scope_contribution: s.scopeContribution,

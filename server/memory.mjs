@@ -546,6 +546,9 @@ export function initMemoryStore() {
       if (!existing.some(col => col.name === name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${type}`);
     }
   };
+  // Where a lesson applies (environment 24, knowledge-scope.mjs): format, own and opponent archetypes and themes, deck,
+  // phases, decision types. One JSON column so a new dimension needs no migration; '{}' means unscoped (older lessons).
+  ensureCols('knowledge_nodes', [['scope_json', "TEXT NOT NULL DEFAULT '{}'"]]);
   ensureCols('ltm_facts', [
     ['deck_id', 'TEXT'],
     ['memory_branch', 'TEXT'],

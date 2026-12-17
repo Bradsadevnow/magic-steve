@@ -1,16 +1,18 @@
 # Modern Metagame Seeding Manifest
 
-Seeded 2026-12-17 from published tournament results (December 3–16, 2026) on MTGTop8, validated against the local Scryfall-derived catalog (modern legality) and installed XMage Mage.Sets printings.
+Seeded 2026-12-17 from published tournament results on MTGTop8, validated against the local Scryfall-derived catalog (modern legality) and installed XMage Mage.Sets printings. The first 30 come from December 3–16, 2026. The second 20 (same day, for environment 24's archetype balance) fill the thin archetypes from May 2025 – December 2026 results, newest first, taking the best-placed list per archetype whose every card XMage can play. They were seeded with `node tools/seed-modern-decks.mjs notes/modern-seed-2026-12-17.json --write` after snapshot `2026-12-17T17-31-05-732Z-before-seeding-20-modern-decks`. The tool checks each card with `checkDraft` (catalog, Modern legality, XMage), and skips a name or an mtgtop8 deck already seeded. Archetypes follow what the list plays, not mtgtop8's bucket: its "Temur Aggro" list is a Cutter tempo deck, and "UR Control" is Izzet Tempo. Themes per deck are in `DECK_THEMES` in [archetypes.mjs](../server/magic/archetypes.mjs).
 
 ## Strategic Distribution
 
-- **Aggro**: 7
-- **Tempo**: 3
-- **Midrange**: 4
-- **Control**: 5
-- **Ramp**: 2
-- **Combo**: 8
-- **Toolbox**: 1
+- **Aggro**: 10 (7 + 3)
+- **Tempo**: 8 (3 + 5)
+- **Midrange**: 8 (4 + 4)
+- **Control**: 8 (5 + 3)
+- **Ramp**: 5 (2 + 3)
+- **Combo**: 10 (8 + 2)
+- **Toolbox**: 1 (plays as Midrange)
+
+Ramp stays thinnest: every recent Amulet Titan list plays Genesis Device and Roiling Canopy, which XMage doesn't have, and Broodscale and Gruul Utopia lists play Basking Broodscale or Malevolent Rumble, which the catalog lists as not Modern-legal.
 
 ## Seeded Archetypes (30)
 
@@ -46,6 +48,33 @@ Seeded 2026-12-17 from published tournament results (December 3–16, 2026) on M
 | 28 | Indomitable Creativity | Combo | 60 / 15 | WhiteNinja | MTGO Challenge 16 | 12/12/26 | 5-8 | [MTGTop8](https://www.mtgtop8.com/event?e=95274&d=922830&f=MO) |
 | 29 | Cosmogoyf Combo | Combo | 60 / 15 | hellisreal | MTGO Challenge 32 | 10/12/26 | 1 | [MTGTop8](https://www.mtgtop8.com/event?e=95199&d=922355&f=MO) |
 | 30 | Phantom Menace (Mono White Control) | Combo | 60 / 15 | Ram Inigo | FNM | 11/12/26 | 5 | [MTGTop8](https://www.mtgtop8.com/event?e=95369&d=923545&f=MO) |
+
+## Seeded Archetypes, second batch (20)
+
+| # | Archetype | Strategy | Main / SB | Pilot | Event | Date | Place | Source |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 31 | Death's Shadow | Tempo | 60 / 15 | Nagata Masaya | The Last Sun 2026 Qualifier | 15/08/26 | 1 | [MTGTop8](https://www.mtgtop8.com/event?e=89759&d=881209&f=MO) |
+| 32 | Izzet Phoenix | Tempo | 60 / 15 | Richie Ong | RCQ | 02/08/26 | 5-8 | [MTGTop8](https://www.mtgtop8.com/event?e=89120&d=876356&f=MO) |
+| 33 | Izzet Tempo | Tempo | 60 / 15 | Alico | MTGO Challenge 96 | 12/08/26 | 3-4 | [MTGTop8](https://www.mtgtop8.com/event?e=89524&d=879450&f=MO) |
+| 34 | Jund | Midrange | 60 / 15 | Komiya Yoshihisa | The Last Sun 2026 Qualifier | 16/08/26 | 1 | [MTGTop8](https://www.mtgtop8.com/event?e=89788&d=881409&f=MO) |
+| 35 | Orzhov Midrange | Midrange | 60 / 15 | Bunbuneru | MTGO Challenge 32 | 17/10/26 | 3-4 | [MTGTop8](https://www.mtgtop8.com/event?e=92482&d=902526&f=MO) |
+| 36 | Mardu Energy | Midrange | 60 / 15 | Kenichi Natori | The Last Sun 2026 Qualifier | 08/08/26 | 1 | [MTGTop8](https://www.mtgtop8.com/event?e=89346&d=878029&f=MO) |
+| 37 | Jeskai Control | Control | 60 / 15 | r0cknati0n | MTGO Challenge 32 | 14/11/26 | 1 | [MTGTop8](https://www.mtgtop8.com/event?e=93858&d=912716&f=MO) |
+| 38 | Lantern Control | Control | 60 / 15 | Taddy_99 | MTGO Challenge 32 | 15/08/26 | 1 | [MTGTop8](https://www.mtgtop8.com/event?e=89773&d=881325&f=MO) |
+| 39 | Hammer Time | Aggro | 60 / 15 | hyoooga | MTGO Challenge 16 | 13/10/26 | 2 | [MTGTop8](https://www.mtgtop8.com/event?e=92206&d=900459&f=MO) |
+| 40 | Boros Hollow One | Aggro | 60 / 15 | Andrew Snucins | RCQ - F2FTour | 24/10/26 | 5-8 | [MTGTop8](https://www.mtgtop8.com/event?e=93026&d=906693&f=MO) |
+| 41 | Mono-Red Kuldotha | Aggro | 60 / 15 | Jayden Bott | RCQ - F2FTour | 24/10/26 | 2 | [MTGTop8](https://www.mtgtop8.com/event?e=93026&d=906690&f=MO) |
+| 42 | Dredge | Combo | 60 / 15 | Mathieu Krepiki | Qualifier CDF | 18/10/26 | 2 | [MTGTop8](https://www.mtgtop8.com/event?e=92635&d=903670&f=MO) |
+| 43 | Valakut Titan | Ramp | 60 / 15 | apriolo1 | MTGO League | 09/07/26 | 1 | [MTGTop8](https://www.mtgtop8.com/event?e=87955&d=867333&f=MO) |
+| 44 | Scapeshift | Ramp | 60 / 15 | Shimamura Kazushige | Champions Cup Store Qualifier | 20/07/26 | 5-8 | [MTGTop8](https://www.mtgtop8.com/event?e=88568&d=872238&f=MO) |
+| 45 | Gruul Utopia | Ramp | 60 / 15 | Georgeb | ReCQ | 17/05/25 | 5-8 | [MTGTop8](https://www.mtgtop8.com/event?e=69003&d=722564&f=MO) |
+| 46 | Bant Spirits | Tempo | 60 / 15 | Marc Anthony Casabona | RCQ | 16/05/26 | 5-8 | [MTGTop8](https://www.mtgtop8.com/event?e=85149&d=846760&f=MO) |
+| 47 | Golgari Sacrifice | Midrange | 60 / 15 | ajifly | MTGO Challenge 64 | 11/09/26 | 11 | [MTGTop8](https://www.mtgtop8.com/event?e=90725&d=888827&f=MO) |
+| 48 | Grixis Control | Control | 60 / 15 | Erik Kaplar | Nationals Aftermath Dual Edition | 22/11/26 | 5-8 | [MTGTop8](https://www.mtgtop8.com/event?e=94373&d=916368&f=MO) |
+| 49 | Song of Creation | Combo | 60 / 15 | GinkoHS | MTGO Challenge 64 | 05/09/26 | 15 | [MTGTop8](https://www.mtgtop8.com/event?e=90547&d=887298&f=MO) |
+| 50 | Temur Tempo | Tempo | 60 / 15 | Matthew | 2k 2-Slot RCQ - Land, Go Events | 30/08/26 | 3-4 | [MTGTop8](https://www.mtgtop8.com/event?e=90332&d=885713&f=MO) |
+
+Second-batch exclusions: Amulet Titan (Genesis Device, Roiling Canopy in all 20 recent lists), Ruby Storm (Twinned Vision), Rakdos Delirium (Dark Matter Manipulator, Troll of Khazad-dûm), Golgari Darklight (Darklight Phoenix), Broodscale (Basking Broodscale and Malevolent Rumble not Modern-legal in the catalog), Shifting Woodland (Deep Space 9, Malevolent Rumble), Cascade Crash (the posted list has 79 main-deck cards), Mono-Black Eldrazi (the same list as Mono-Black Midrange above). Faeries, Tooth and Nail and Simic Field of the Dead had no list since 2025.
 
 ## Excluded Candidates (Engine / Legality)
 

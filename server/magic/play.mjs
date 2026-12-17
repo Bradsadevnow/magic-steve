@@ -35,6 +35,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createTableWarden } from './table-boundary.mjs';
 import { createSituation, observeWhilePlaying, seatBoard } from './situation.mjs';
+import { matchupLine } from './archetypes.mjs';
 import { boardFacts, inferDecisionType, renderKnowledgeBlock, situationTags } from '../knowledge-context.mjs';
 import { lessonLine } from './lessons.mjs';
 import {
@@ -260,7 +261,7 @@ export async function playGame(options) {
 }
 
 /** Build the situated state projection passed to recall from the current prompt and ledger. */
-export function buildSituatedContext(p, { ledger, recent = '', kind = 'decision', stateRevision = null, applicability = false, triggerReason = null, format = null } = {}) {
+export function buildSituatedContext(p, { ledger, recent = '', kind = 'decision', stateRevision = null, applicability = false, triggerReason = null, format = null, matchup = null } = {}) {
   const me = (p?.board || []).find((pl) => pl.is_you) || {};
   const them = (p?.board || []).filter((pl) => !pl.is_you);
   const visibleCards = [...new Set([
@@ -292,6 +293,7 @@ export function buildSituatedContext(p, { ledger, recent = '', kind = 'decision'
     plannerScopes,
     ...(triggerReason && { triggerReason }),
     ...(format && { format }),
+    ...(matchup && { matchup }),
     visibleCards,
     ...(applicability && { applicability, handCards: Array.isArray(me.hand) ? names(me.hand) : null }),
     recentChanges: String(recent || '').slice(-400),
@@ -321,7 +323,11 @@ async function playGameLoop({
   control = null, recall = null, recallKnowledge = null, rules = null, deckMemory = '', captureVisibleState = false, commander = false, format = null, sideboard = [], promptMode = 'modular',
   retrievalMode = 'hybrid', policyMode = 'shadow', knowledgeRouting = 'both', deckMemoryRevision = null, knowledgeRevisions = null,
   context = null, scheduler = 'shadow', investigateHandlers = null, pinnedPrompts = null, calibration = false, readTerminal = null,
+  matchup = null,
 }, keepObserver) {
+  // matchup (environment 24, archetypes.mjs): both seats' archetypes and themes, the opponent's as disclosed to Steve.
+  // It opens every prompt and gates which knowledge applies. Null for games without labelled decks.
+  const matchupText = matchupLine(matchup);
   // context: the run's pinned context caps (recall config, 2026-12-15); without them, the caps every earlier game used.
   const caps = contextFor(context, KNOWLEDGE_MODES.has(mode) && typeof recallKnowledge === 'function');
   // rules (D-023, optional): (p) -> { text, ids } | null, the official rules for the keywords in view. Off unless given.
@@ -547,7 +553,7 @@ async function playGameLoop({
       ...(trigger && { trigger: { ...trigger } }),
       ...(situation && { state_revision: situation.current?.game_seq === p.game_seq ? situation.current.revision : null }),
       open_flags_before: openFlags(ledger).map((f) => f.id), attempts: [], calls: [] };
-    const situatedPlan = buildSituatedContext(p, { ledger, kind: 'planning', stateRevision: row.state_revision ?? null, applicability: commander, triggerReason: trigger?.reason ?? null, format });
+    const situatedPlan = buildSituatedContext(p, { ledger, kind: 'planning', stateRevision: row.state_revision ?? null, applicability: commander, triggerReason: trigger?.reason ?? null, format, matchup });
     // Architectural boundary: Commander Planner receives observable state, authoritative rules, scope-aware
     // domain knowledge, and the existing intent ledger — never experiential deck memories.
     const recalledPlan = !commander && autoRetrieval ? await remember(row, planningQuery(p, ledger), caps.planningMemories, situatedPlan) : '';
@@ -564,6 +570,7 @@ async function playGameLoop({
     }
     if (remembered) row.prompt = prompt = `${remembered}\n\n${prompt}`;
     if (knowledgeText) row.prompt = prompt = `=== DOMAIN KNOWLEDGE ===\n${knowledgeText}\n\n${prompt}`;
+    if (matchupText) row.prompt = prompt = `=== MATCHUP ===\n${matchupText}\n\n${prompt}`;
     const coachNotes = control?.coachNotes?.() || '';
     if (coachNotes) row.prompt = prompt = `${coachNotes}\n\n${prompt}`;
     const messages = [{ role: 'system', content: pinnedPrompts?.planning ?? planningSystemPrompt(mode, { commander }) }, { role: 'user', content: prompt }];
@@ -853,7 +860,7 @@ async function playGameLoop({
         }
         let hasMemories = false;
         let hasKnowledge = false;
-        const situatedDec = buildSituatedContext(p, { ledger, recent: evidence.peekRecent(caps.decisionRecentChars), kind: 'decision', stateRevision: row.state_revision ?? null, applicability: commander, format });
+        const situatedDec = buildSituatedContext(p, { ledger, recent: evidence.peekRecent(caps.decisionRecentChars), kind: 'decision', stateRevision: row.state_revision ?? null, applicability: commander, format, matchup });
         const recalledDec = autoRetrieval ? await remember(row, decisionQuery(p), caps.decisionMemories, situatedDec) : '';
         const injectDecisionKnowledge = autoRetrieval && knowledgeRouting !== 'planner_only';
         const knowledgeText = injectDecisionKnowledge ? await rememberKnowledge(row, p, situatedDec) : '';
@@ -862,6 +869,7 @@ async function playGameLoop({
         if (recalledDec) hasMemories = true;
         if (remembered) prompt = `=== RECALLED LESSONS ===\n${remembered}\n\n${prompt}`;
         if (knowledgeText) { hasKnowledge = true; prompt = `=== DOMAIN KNOWLEDGE ===\n${knowledgeText}\n\n${prompt}`; }
+        if (matchupText) prompt = `=== MATCHUP ===\n${matchupText}\n\n${prompt}`;
         if (planningOn) {
           // Only the active ledger goes in; its full history stays in plans.jsonl.
           row.ledger_tokens = ledgerTokens(ledgerText);

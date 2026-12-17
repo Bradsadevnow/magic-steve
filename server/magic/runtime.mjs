@@ -12,6 +12,7 @@
  *
  * The runtime provides the environment, observations, controls and records; Steve provides the decisions.
  */
+import { buildMatchup } from './archetypes.mjs';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { blockerChoices } from './block-assignment.mjs';
@@ -106,7 +107,8 @@ export function createMagicRuntime({
         ...(game.opts.calibration && { calibration: true }),
         temperature: game.opts.temperature, opponent: game.opts.opponent, opponent_deck: game.opts.opponent_deck, deck: game.opts.deck,
         ...(game.workshop && { workshop: { id: game.workshop.id, version: game.workshop.version,
-          commanders: game.workshop.commanders, deck_memory: game.workshop.deck_memory } }),
+          commanders: game.workshop.commanders, deck_memory: game.workshop.deck_memory,
+          ...(game.workshop.matchup && { matchup: game.workshop.matchup }) } }),
         model: game.model, started_at: game.started_at, result: game.result,
       },
       controls: { paused: game.paused, review: game.review_mode, coaching: game.opts.run_mode === 'coaching', talking: Boolean(game.talking) },
@@ -257,6 +259,9 @@ export function createMagicRuntime({
     const knowledgeRouting = workshop?.knowledgeRouting ?? recallConfig?.knowledgeRouting ?? opts.knowledge_routing ?? 'both';
     const knowledgeRevisions = library ? library.map(node => ({ id: node.id, revision: node.revision })) : null;
     if (workshop) { opts.deck = deckLabel; opts.opponent_deck = oppLabel; }
+    // Environment 24: both seats' archetypes and themes. Steve is told the opponent's (disclosure "given"); the record
+    // keeps the actual labels beside the disclosed ones, so a later "work it out" mode can show the difference.
+    const matchup = workshop ? buildMatchup({ format: workshop.format === 'modern' ? 'modern' : 'commander', deck: workshop.deck, opponent: workshop.opponent }) : null;
     if (opts.run_mode === 'benchmark') opts.file = false;
     const record = createGameRecord({
       env_version: workshop ? ENV_VERSION : TABLE_ENV_VERSION, ...(workshop && { scheduler: 'shadow' }), mode: opts.mode, run_mode: opts.run_mode, provider: workshop?.pilot?.provider ?? 'local', model, temperature: opts.temperature,
@@ -273,6 +278,7 @@ export function createMagicRuntime({
       knowledge_routing: knowledgeRouting,
       ...(opts.rules ? { rules: { on: true, effective: rulesData.effective } } : {}),
       ...(knowledgeRevisions ? { knowledge_revisions: knowledgeRevisions } : {}),
+      ...(matchup && { matchup }),
       ...(workshop ? { workshop: { id: workshop.deck.id, deck_id: workshop.deck.deckId ?? null, version: workshop.deck.version, commanders,
         deck_memory: deckMemoryMeta,
         ...(!baseline && { game_refs: workshop.deck.gameRefs }),
@@ -292,7 +298,7 @@ export function createMagicRuntime({
     const format = workshop?.format === 'modern' ? 'modern' : (opts.format === 'modern' ? 'modern' : 'commander');
     const formatSpec = FORMAT_SPECS[format] ?? FORMAT_SPECS.commander;
     if (workshop) g.workshop = { id: workshop.deck.id, deck_id: workshop.deck.deckId ?? null, format, version: workshop.deck.version, name: workshop.deck.name,
-      commanders, deck_memory: deckMemoryMeta };
+      commanders, deck_memory: deckMemoryMeta, ...(matchup && { matchup }) };
     changed();
     g.done = (async () => {
       let table = null;
@@ -328,7 +334,7 @@ export function createMagicRuntime({
           readTerminal: table?.terminalFile ? () => readTerminalEvidence(table.terminalFile) : null,
           deckMemoryRevision: pinnedRevision, knowledgeRevisions,
           context: recallConfig?.context ?? null, scheduler: workshop ? 'shadow' : 'off',
-          pinnedPrompts: workshop?.pinnedPrompts, calibration: opts.calibration === true,
+          pinnedPrompts: workshop?.pinnedPrompts, calibration: opts.calibration === true, matchup,
           recallKnowledge: recallKnowledge ? (args) => recallKnowledge({ ...args, gameId: g.id, library, weights: recallConfig?.knowledgeWeights ?? null }) : null,
           rules: rulesData ? (p) => rulesBlock(rulesData, p) : null,
         });

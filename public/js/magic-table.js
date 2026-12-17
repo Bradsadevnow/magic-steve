@@ -10,6 +10,7 @@ import { LiveRecall, RecallTuning } from './live-recall.js';
 import { MemoryInspector } from './memory-inspector.js';
 import { outcomeText } from './task-scheduler.js';
 import { MindView } from './mind-view.js';
+import { matchupChips, themeChips } from './archetype-chips.js';
 import { blockAttackers, blockerChoices, blockError } from '../../server/magic/block-assignment.mjs';
 
 const art = name => `/api/magic/art?name=${encodeURIComponent(name)}`;
@@ -491,6 +492,7 @@ export class MagicTable {
     this.chatInput.disabled = !canTalk || Boolean(c.talking);
     this.chatInput.placeholder = !live ? 'The game is over.' : g.run_mode === 'benchmark' ? 'Benchmark games are unassisted: no chat.'
       : c.talking ? 'Steve is answering…' : 'Ask about the board, explain a play, teach him something…';
+    this.drawMatchup(g.workshop?.matchup ?? null);
     const players = table.seat_board || table.pending?.board || [];
     const combatMap = buildCombatMap(table.seat_state || table.pending);
     this.drawSide(this.them, players.find(p => !p.is_you), false, g.workshop?.commanders?.opponent, combatMap);
@@ -806,6 +808,40 @@ export class MagicTable {
     wrap.append(this.card(card, { small: true }), el('span', '',
       `${card.name}${card.id ? ` [${card.id}]` : ''}${card.power != null ? ` · ${card.power}/${card.toughness ?? '?'}` : ''}`));
     return wrap;
+  }
+
+  /**
+   * The matchup banner (environment 24): Steve's archetype vs the opponent's as Steve was told it, with both decks'
+   * themes. When the opponent wasn't disclosed, the banner says so and shows what the record knows in a tooltip.
+   */
+  drawMatchup(matchup) {
+    let banner = this.gameEl.querySelector(':scope > .mtg-matchup');
+    if (!matchup) { banner?.remove(); return; }
+    const told = matchup.opponent?.disclosed ?? {};
+    const key = JSON.stringify([matchup.steve?.archetype, told.archetype, matchup.steve?.deck, told.deck]);
+    if (banner?.dataset.key === key) return;
+    if (!banner) {
+      banner = doc.createElement('div');
+      banner.className = 'mtg-matchup';
+      this.gameEl.prepend(banner);
+    }
+    banner.dataset.key = key;
+    const side = (cls, name, themes) => {
+      const el = doc.createElement('span');
+      el.className = `mtg-matchup-side ${cls}`;
+      const deck = doc.createElement('strong');
+      deck.textContent = name || '—';
+      el.append(deck, ...themeChips(doc, themes));
+      return el;
+    };
+    banner.replaceChildren(
+      side('is-steve', matchup.steve?.deck, matchup.steve?.themes),
+      matchupChips(doc, matchup.steve?.archetype, told.archetype, { unknownAgainst: 'Not told' }),
+      side('is-opp', told.deck ?? 'Opponent unknown to Steve', told.themes),
+    );
+    banner.title = matchup.opponent?.disclosure === 'given'
+      ? 'Steve is told the opponent\'s archetype. Knowledge and deck memory are gated on this matchup.'
+      : `Steve was not told the opponent's deck (the record has ${matchup.opponent?.actual?.archetype ?? 'no label'}).`;
   }
 
   drawTurn(table) {

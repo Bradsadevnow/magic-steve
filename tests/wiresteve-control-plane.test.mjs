@@ -335,7 +335,8 @@ test('playGame routes domain knowledge exclusively to Planner when knowledgeRout
   });
 
   assert.equal(seenPrompts.length, 2);
-  assert.deepEqual(recallCalls, ['choice'], 'Commander Planner never calls experiential deck memory; only Decision Engine does');
+  // Environment 24: casting at priority is typed priority (it was "choice" because XMage asks it through GAME_SELECT).
+  assert.deepEqual(recallCalls, ['priority'], 'Commander Planner never calls experiential deck memory; only Decision Engine does');
   assert.equal(rows.plans[0].recall, undefined, 'Commander planning row records no deck memory recall');
   const [plannerUserPrompt, executorUserPrompt] = seenPrompts;
   assert.match(plannerUserPrompt, /=== SIDEBOARD \/ WISHBOARD ===[\s\S]*1× Ensnaring Bridge/, 'Planner sees sideboard wishboard targets');

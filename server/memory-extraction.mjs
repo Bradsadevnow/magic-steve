@@ -8,6 +8,7 @@ import { gamesDir } from './magic/record.mjs';
 import { magicIdentity } from './magic/identity.mjs';
 import { cardByName, loadCatalog } from './magic/catalog.mjs';
 import { recoverGameTurn } from './magic/evidence.mjs';
+import { matchupLine } from './magic/archetypes.mjs';
 import { checkGameLesson, lessonEvidence } from './magic/lesson-grounding.mjs';
 
 const TIMEOUT_MS = 90_000;
@@ -631,6 +632,9 @@ export async function extractMemoryExchange(id, { again = false, callModel = cal
       '{"proposals":[{"about":"steve","key":"stable_snake_case_key","fact":"one hypothesis authored by Steve or extracted from his experience","category":"mulligan","action":"new","targetId":null,"reason":"why keep it","evidence":[{"turnId":10,"quote":"exact words on the numbered line"}],"learning":{"when":"applicable conditions","decisionEffect":"the choice it changes","reviseIf":"what would weaken it","checks":[{"decision":2,"field":"first_land.G","expected":true}]}}]}',
       'Use the applicable category, such as mulligan, tactics, reflection, mistake, or instruction. Use action support or correction with an existing targetId only when evidence bears on that specific memory.',
       'learning.principles may cite exact principle revisions listed at a checked decision. Omit it when the lesson has no prior principle.',
+      ...(workshopGame.records.matchup ? [
+        `This game's matchup: ${matchupLine(workshopGame.records.matchup).replace(/^You are playing/u, 'Steve played')} Set learning.against to "matchup" when the lesson is about facing this kind of opponent (the default), or "any" when it would hold against any opponent.`,
+      ] : []),
     ].join('\n') : gamePrompt;
     const evidenceDecisions = workshopGame ? new Set(turns.flatMap(turn =>
       [...(turn.decisions ?? []), ...(turn.text ?? '').matchAll(/#(\d+)/gu)].map(value => Array.isArray(value) ? Number(value[1]) : value))) : null;

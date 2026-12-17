@@ -436,6 +436,16 @@ export function searchMemories(queryText, appraisal, vector = null, currentAffec
       filteredOut.push({ id: memory.id, key: memory.key, category: memory.category, reason: 'outside_grounded_decision_type' });
       continue;
     }
+    // Environment 24: a game lesson learned against one opponent archetype reaches only that archetype unless Steve said
+    // it holds against any. An opponent he wasn't told about is unknown, and unknown never means any.
+    const against = memory.gameGrounding?.against;
+    if (situated && against?.reach === 'matchup' && against.archetype) {
+      const facing = situated.matchup?.opponent?.disclosed?.archetype ?? null;
+      if (facing !== against.archetype) {
+        filteredOut.push({ id: memory.id, key: memory.key, category: memory.category, reason: facing ? 'other_opponent_archetype' : 'opponent_archetype_unknown', against: against.archetype });
+        continue;
+      }
+    }
     if (algorithm === 'situated') {
       const check = isSituatedEligible(memory, situated);
       if (!check.ok) {

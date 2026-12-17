@@ -102,3 +102,28 @@ test('a probe run can tune every number without touching the scorer', async (t) 
   memory.admitFact({ key: 'favorite_boxer', fact: 'Joe Calzaghe was his favorite boxer.' });
   assert.equal(recall.searchMemories('boxer', {}, null, rest).details[0].breakdown.relevance, 12);
 });
+
+// Environment 24: a deck lesson learned against one opponent archetype reaches only that archetype unless Steve said it
+// holds against any; an opponent he wasn't told about is unknown, and unknown never means any.
+test('deck memory is gated by the opponent archetype it was learned against', async (t) => {
+  const { memory, recall, rest } = await setup(t);
+  const deck = 'workshop:tron';
+  const grounded = (reach) => ({ kind: 'game_premises', game: '2026-12-17_18-00-00_knowledge', checks: [], principles: [], decisionTypes: ['priority'],
+    when: 'w', decisionEffect: 'e', reviseIf: 'r', against: { archetype: 'aggro', themes: ['tokens'], reach } });
+  const vsAggro = memory.admitFact({ key: 'tron_vs_aggro', fact: 'Tron should keep a blocker before assembling Tron.', category: 'tactics', deckId: deck, catalogCheck: grounded('matchup') }).id;
+  const any = memory.admitFact({ key: 'tron_any', fact: 'Tron should fetch the missing Tron land with Map first.', category: 'tactics', deckId: deck, catalogCheck: grounded('any') }).id;
+  const brew = memory.admitFact({ key: 'tron_brew', fact: 'Tron plays four Maps.', category: 'tactics', deckId: deck }).id;
+  const facing = (archetype) => ({ decisionType: 'priority', visibleCards: [], matchup: { opponent: { disclosed: { archetype } } } });
+  const ids = (arch) => {
+    const found = recall.searchMemories('tron', { keywords: ['tron'] }, null, rest, { deckId: deck, situated: facing(arch), recallConfig: { algorithm: 'situated' } });
+    return { shown: found.memories.map((m) => m.id).sort(), out: Object.fromEntries((found.filteredOut ?? found.filtered_out ?? []).map((f) => [f.id, f.reason])) };
+  };
+  const aggro = ids('aggro');
+  assert.ok([vsAggro, any, brew].every((id) => aggro.shown.includes(id)), 'against Aggro: all three');
+  const control = ids('control');
+  assert.ok(!control.shown.includes(vsAggro) && control.shown.includes(any) && control.shown.includes(brew));
+  assert.equal(control.out[vsAggro], 'other_opponent_archetype');
+  const unknown = ids(null);
+  assert.ok(!unknown.shown.includes(vsAggro) && unknown.shown.includes(any));
+  assert.equal(unknown.out[vsAggro], 'opponent_archetype_unknown');
+});

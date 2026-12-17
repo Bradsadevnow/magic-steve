@@ -5021,3 +5021,56 @@ body.planner-popout { margin: 0; min-height: 100dvh; background: radial-gradient
 .ws-comp-badge-allow { color: #adffc7; background: rgba(114, 219, 158, 0.22); }
 .ws-comp-badge-hold { color: #ffb3bf; background: rgba(244, 120, 132, 0.25); }
 .ws-comp-badge-advisory { color: #ffe2a3; background: rgba(247, 198, 106, 0.22); }
+
+/* Archetype & theme chips (environment 24): Setup, the Table's matchup banner, the Knowledge library, Mind. */
+.arch-chip {
+  --arch-hue: #b9a8ff;
+  display: inline-flex; align-items: center; gap: 4px; padding: 1px 9px; border-radius: 999px; white-space: nowrap;
+  font-size: .74rem; font-weight: 900; letter-spacing: .03em; color: #fff;
+  background: radial-gradient(circle at 28% 30%, color-mix(in srgb, var(--arch-hue) 45%, transparent), rgba(18, 10, 30, .92) 72%);
+  border: 1px solid var(--arch-hue);
+  box-shadow: 0 0 9px color-mix(in srgb, var(--arch-hue) 60%, transparent), inset 0 0 6px color-mix(in srgb, var(--arch-hue) 35%, transparent);
+  text-shadow: 0 0 6px color-mix(in srgb, var(--arch-hue) 90%, transparent);
+  animation: arch-shimmer 3.2s ease-in-out infinite;
+}
+.arch-chip.is-unknown { --arch-hue: #8d86a8; animation: none; color: #d9d4ec; font-weight: 700; }
+.theme-chip {
+  display: inline-block; padding: 0 7px; border-radius: 999px; font-size: .66rem; font-weight: 700; white-space: nowrap;
+  color: #f4ecff; background: rgba(255, 255, 255, .07); border: 1px dashed rgba(220, 200, 255, .45);
+}
+.theme-chip.is-phase { border-style: solid; border-color: rgba(127, 231, 255, .5); color: #dff8ff; }
+.theme-chip.is-format { border-style: solid; border-color: rgba(255, 209, 102, .5); color: #fff3d0; }
+.arch-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; align-items: center; }
+.arch-tags.is-small .arch-chip { font-size: .62rem; padding: 0 7px; }
+.arch-tags.is-small .theme-chip { font-size: .58rem; }
+.arch-matchup { display: inline-flex; align-items: center; gap: 6px; }
+.arch-vs {
+  font-size: .7rem; font-weight: 900; font-style: italic; color: #ffe6fb;
+  text-shadow: 0 0 6px #ff8ad8, 0 0 12px #b98bff; animation: arch-vs-twinkle 1.8s ease-in-out infinite;
+}
+@keyframes arch-shimmer { 50% { filter: brightness(1.22) saturate(1.15); } }
+@keyframes arch-vs-twinkle { 50% { transform: scale(1.18) rotate(-4deg); opacity: .85; } }
+
+.mtg-matchup {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px; margin: 0 0 8px;
+  padding: 6px 12px; border-radius: 14px; position: relative; overflow: hidden;
+  background: linear-gradient(100deg, rgba(110, 227, 154, .10), rgba(30, 14, 46, .85) 35%, rgba(30, 14, 46, .85) 65%, rgba(255, 90, 122, .10));
+  border: 1px solid rgba(214, 186, 255, .35); box-shadow: 0 0 14px rgba(185, 139, 255, .25);
+}
+.mtg-matchup::after {
+  content: ''; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(115deg, transparent 40%, rgba(255, 255, 255, .14) 50%, transparent 60%);
+  transform: translateX(-100%); animation: mtg-matchup-sweep 6s ease-in-out infinite;
+}
+@keyframes mtg-matchup-sweep { 30%, 100% { transform: translateX(100%); } }
+.mtg-matchup-side { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: .78rem; }
+.mtg-matchup-side strong { color: #fff; font-size: .82rem; }
+.mtg-matchup-side.is-opp { justify-content: flex-end; }
+
+.knowledge-arch-title { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.knowledge-against { margin-top: 8px; padding: 6px 8px; border-radius: 10px; background: rgba(255, 255, 255, .03); border-left: 2px solid rgba(214, 186, 255, .35); }
+.knowledge-against-head { display: flex; gap: 6px; align-items: center; margin: 0 0 4px; font-size: .78rem; font-weight: 700; }
+.knowledge-topic-btn .arch-tags { margin-top: 0; margin-left: auto; }
+.knowledge-empty-library .arch-tags { margin-top: 10px; }
+.mk-scope { margin: 4px 0; font-size: .74rem; font-weight: 700; color: #e6dbff; }
+@media (prefers-reduced-motion: reduce) { .arch-chip, .arch-vs, .mtg-matchup::after { animation: none; } }

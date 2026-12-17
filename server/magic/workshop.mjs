@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { archetypeChips } from './archetypes.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { magicIdentity } from './identity.mjs';
@@ -239,7 +240,7 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
   function list() {
     const catalog = load();
     return sortDecksByColor(store().prepare('SELECT data FROM workshop_decks ORDER BY updated DESC').all().map(row => {
-      const { id, draft, versions, source } = JSON.parse(row.data);
+      const { id, draft, versions, source, labels } = JSON.parse(row.data);
       const format = draft.format === 'modern' ? 'modern' : 'commander';
       const coverName = format === 'modern' ? (deckSignatureCards({ main: draft.cards }, 1)[0] || draft.cards?.[0]?.name) : draft.commander;
       const coverCard = cardByName(catalog, coverName);
@@ -255,7 +256,8 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
       return { id, name: draft.name, format, commander: draft.commander, art: coverCard?.art ?? null,
         colors, version: versions.at(-1)?.version ?? null,
         ...(subtitle && { subtitle }),
-        ...(source?.kind === 'metagame_seed' && { seeded: true, strategy: source.strategy || null }) };
+        ...(source?.kind === 'metagame_seed' && { seeded: true, strategy: source.strategy || null }),
+        ...archetypeChips({ name: draft.name, source, labels }) };
     }));
   }
 
@@ -574,6 +576,9 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
       memory: '',
       brewArchived: deck.brewArchived ?? {},
       gameRefs: games.map(game => game.id),
+      // What the matchup reads its archetype and themes from (archetypes.mjs deckLabels, environment 24).
+      ...(deck.source && { source: { kind: deck.source.kind ?? null, strategy: deck.source.strategy ?? null } }),
+      ...(deck.labels && { labels: deck.labels }),
     };
   }
 
@@ -624,17 +629,20 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
       const subtitle = cleanFormat === 'modern' ? deckSignatureCards(parsed, 3).join(' · ') : '';
       const resolvedColors = cleanFormat === 'modern' ? deckColorsFromCatalog(parsed.main, deck.colors) : deck.colors;
       return [{ ...summarize({ name: displayName, commander: leader, cards: parsed.main }, {
-        ref: 'precon:' + hash, source: 'stock', colors: resolvedColors, cover: deck.cover,
+        ref: 'precon:' + hash, source: 'stock', colors: resolvedColors, cover: deck.cover, ...archetypeChips({ name: displayName }),
         ...(subtitle && { subtitle }),
         legal: check.issues.length === 0,
         ...(check.issues.length && { issues: check.issues }),
         ...(imported && { id: imported.id, deckId: `workshop:${imported.id}` }),
       }), path: deck.path }];
     });
-    const saved = savedRows.flatMap(({ id, draft, versions, source }) => {
-      const seededMeta = source?.kind === 'metagame_seed'
-        ? { seeded: true, strategy: source.strategy || null, provenance: { pilot: source.pilot, event: source.event, date: source.date, placement: source.placement, source_url: source.source_url } }
-        : {};
+    const saved = savedRows.flatMap(({ id, draft, versions, source, labels }) => {
+      const seededMeta = {
+        ...(source?.kind === 'metagame_seed'
+          ? { seeded: true, strategy: source.strategy || null, provenance: { pilot: source.pilot, event: source.event, date: source.date, placement: source.placement, source_url: source.source_url } }
+          : {}),
+        ...archetypeChips({ name: draft.name, source, labels }),
+      };
       if (versions.length) {
         return versions.toReversed().map(({ version, draft: verDraft }) => {
           const cover = cleanFormat === 'modern' ? (deckSignatureCards({ main: verDraft.cards }, 1)[0] || verDraft.cards?.[0]?.name) : undefined;

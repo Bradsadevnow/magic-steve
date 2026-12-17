@@ -6,6 +6,7 @@
  */
 import crypto from 'node:crypto';
 import { getDb } from './memory.mjs';
+import { normalizeScope } from './knowledge-scope.mjs';
 
 export const KNOWLEDGE_OPS = [
   'establish',
@@ -68,6 +69,7 @@ function hydrateNode(row) {
     id: row.id,
     domain: row.domain,
     buckets: parseJson(row.buckets_json, []),
+    scope: normalizeScope(parseJson(row.scope_json ?? '{}', {})),
     topic: row.topic,
     title: row.title,
     principle: row.principle,
@@ -247,17 +249,17 @@ export function applyKnowledgeOp(input, { db = getDb() } = {}) {
       const exceptions = Array.isArray(input?.exceptions) ? mergeExceptions([], input.exceptions) : [];
       const standing = op === 'identify_gap' ? 'gap' : (STANDINGS.includes(input?.standing) ? input.standing : 'hypothesis');
       const node = {
-        id, domain, buckets, topic, title, principle,
+        id, domain, buckets, scope: normalizeScope(input?.scope), topic, title, principle,
         reasoning: String(input?.reasoning || '').trim(),
         conditions: String(input?.conditions || '').trim(),
         exceptions, standing, superseded_by: null, merged_into: null,
         evidence_refs: evidenceRefs, revision: 1, created_at: now, updated_at: now,
       };
       db.prepare(`
-        INSERT INTO knowledge_nodes (id, domain, buckets_json, topic, title, principle, reasoning, conditions, exceptions_json, standing, superseded_by, merged_into, evidence_refs_json, revision, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, 1, ?, ?)
+        INSERT INTO knowledge_nodes (id, domain, buckets_json, scope_json, topic, title, principle, reasoning, conditions, exceptions_json, standing, superseded_by, merged_into, evidence_refs_json, revision, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, 1, ?, ?)
       `).run(
-        node.id, node.domain, JSON.stringify(node.buckets), node.topic, node.title, node.principle,
+        node.id, node.domain, JSON.stringify(node.buckets), JSON.stringify(node.scope), node.topic, node.title, node.principle,
         node.reasoning, node.conditions, JSON.stringify(node.exceptions), node.standing,
         JSON.stringify(node.evidence_refs), node.created_at, node.updated_at,
       );
@@ -281,17 +283,17 @@ export function applyKnowledgeOp(input, { db = getDb() } = {}) {
       const nextRev = before.revision + 1;
       const after = {
         ...before,
-        buckets: snap.buckets, topic: snap.topic, title: snap.title, principle: snap.principle,
+        buckets: snap.buckets, scope: normalizeScope(snap.scope), topic: snap.topic, title: snap.title, principle: snap.principle,
         reasoning: snap.reasoning, conditions: snap.conditions, exceptions: snap.exceptions,
         standing: snap.standing, superseded_by: snap.superseded_by ?? null, merged_into: snap.merged_into ?? null,
         evidence_refs: snap.evidence_refs, revision: nextRev, updated_at: now,
       };
       db.prepare(`
-        UPDATE knowledge_nodes SET buckets_json = ?, topic = ?, title = ?, principle = ?, reasoning = ?, conditions = ?,
+        UPDATE knowledge_nodes SET buckets_json = ?, scope_json = ?, topic = ?, title = ?, principle = ?, reasoning = ?, conditions = ?,
           exceptions_json = ?, standing = ?, superseded_by = ?, merged_into = ?, evidence_refs_json = ?, revision = ?, updated_at = ?
         WHERE id = ?
       `).run(
-        JSON.stringify(after.buckets), after.topic, after.title, after.principle, after.reasoning, after.conditions,
+        JSON.stringify(after.buckets), JSON.stringify(normalizeScope(after.scope)), after.topic, after.title, after.principle, after.reasoning, after.conditions,
         JSON.stringify(after.exceptions), after.standing, after.superseded_by, after.merged_into,
         JSON.stringify(after.evidence_refs), nextRev, now, nodeId,
       );
@@ -338,6 +340,7 @@ export function applyKnowledgeOp(input, { db = getDb() } = {}) {
       if (input?.title) after.title = String(input.title).trim();
       if (input?.topic) after.topic = String(input.topic).trim();
       if (Array.isArray(input?.buckets)) after.buckets = input.buckets.map((b) => String(b).trim()).filter(Boolean);
+      if (input?.scope && typeof input.scope === 'object') after.scope = normalizeScope(input.scope);
       if (input?.principle) after.principle = String(input.principle).trim();
       if (input?.reasoning !== undefined) after.reasoning = String(input.reasoning).trim();
       if (input?.conditions !== undefined) after.conditions = String(input.conditions).trim();
@@ -361,11 +364,11 @@ export function applyKnowledgeOp(input, { db = getDb() } = {}) {
     }
 
     db.prepare(`
-      UPDATE knowledge_nodes SET buckets_json = ?, topic = ?, title = ?, principle = ?, reasoning = ?, conditions = ?,
+      UPDATE knowledge_nodes SET buckets_json = ?, scope_json = ?, topic = ?, title = ?, principle = ?, reasoning = ?, conditions = ?,
         exceptions_json = ?, standing = ?, superseded_by = ?, merged_into = ?, evidence_refs_json = ?, revision = ?, updated_at = ?
       WHERE id = ?
     `).run(
-      JSON.stringify(after.buckets), after.topic, after.title, after.principle, after.reasoning, after.conditions,
+      JSON.stringify(after.buckets), JSON.stringify(normalizeScope(after.scope)), after.topic, after.title, after.principle, after.reasoning, after.conditions,
       JSON.stringify(after.exceptions), after.standing, after.superseded_by, after.merged_into,
       JSON.stringify(after.evidence_refs), nextRev, now, nodeId,
     );

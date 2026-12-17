@@ -12,7 +12,8 @@ import { listMemoryLinks } from './memory-links.mjs';
 import { sleepOnMemories } from './memory-sleep.mjs';
 import { consolidateDomainKnowledge } from './knowledge-sleep.mjs';
 import { readScores } from './magic/scores.mjs';
-import { decisionEvidenceText, decisionIndex, decisionRefsForMemory, readDecision } from './magic/evidence.mjs';
+import { decisionEvidenceText, decisionIndex, decisionRefsForMemory, readDecision, readGameMeta } from './magic/evidence.mjs';
+import { evidenceMatchup, gameMatchup } from './magic/archetypes.mjs';
 
 const JOB_TIMEOUT_MS = 120_000;
 const IDENTITY_TIMEOUT_MS = 180_000;
@@ -151,7 +152,7 @@ export function gatherKnowledgeEvidence(d, scope) {
     if (!rec) return false;
     if (rec.workshop && rec.run_mode === 'benchmark') return true;  // A benchmark arm never teaches.
     const latest = rec.ratings.at(-1);
-    const stamp = { ...(rec.deck_id && { deck: rec.deck_id }), ...(rec.situation && { situation: rec.situation }) };
+    const stamp = { ...(rec.deck_id && { deck: rec.deck_id }), ...(rec.situation && { situation: rec.situation }), ...(rec.matchup && { matchup: rec.matchup }) };
     add({ ref: `decision:${game}:${n}${latest ? `@${latest.id.slice(0, 8)}` : ''}`, authority: 'authoritative_record',
       summary: decisionEvidenceText(rec, { memories: index.get(`${game}:${n}`) || [] }), ...stamp });
     for (const r of rec.ratings) {
@@ -161,13 +162,17 @@ export function gatherKnowledgeEvidence(d, scope) {
     return true;
   };
   for (const memId of scope.memories || []) {
-    const m = d.prepare('SELECT id, fact, category, deck_id FROM ltm_facts WHERE id = ?').get(memId);
+    const m = d.prepare('SELECT id, fact, category, deck_id, catalog_check_json FROM ltm_facts WHERE id = ?').get(memId);
     if (!m) continue;
     const authority = m.category === 'instruction' ? 'human_coaching' : m.category === 'game_record' ? 'authoritative_record' : 'steve_interpretation';
     // A deck memory from a long stretch of play can index a dozen decisions; its first four stand for it.
     const refs = decisionRefsForMemory(m.id, { db: d }).slice(0, m.deck_id ? 4 : Infinity);
     const indexes = refs.length ? ` (indexes ${refs.map((r) => `decision #${r.n} of ${r.game}`).join(', ')})` : '';
-    add({ ref: `memory:${m.id}`, authority, summary: `${String(m.fact || '').slice(0, 400)}${indexes}`, ...(m.deck_id && { deck: m.deck_id }) });
+    // A game lesson carries its game's matchup, read from the game it was grounded in (environment 24).
+    let grounding = null;
+    try { grounding = JSON.parse(m.catalog_check_json || 'null'); } catch { grounding = null; }
+    const matchup = grounding?.kind === 'game_premises' ? evidenceMatchup(gameMatchup(readGameMeta(grounding.game))) : null;
+    add({ ref: `memory:${m.id}`, authority, summary: `${String(m.fact || '').slice(0, 400)}${indexes}`, ...(m.deck_id && { deck: m.deck_id }), ...(matchup && { matchup }) });
     for (const ref of refs) addDecision(ref.game, ref.n);
   }
   for (const s of scores) {
