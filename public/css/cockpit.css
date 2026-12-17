@@ -2980,9 +2980,11 @@ body::before {
   #dream-show-options, #behavior-episode) > summary:hover::before { background: var(--accent-soft); }
 
 /* ---- The Table (Magic) --------------------------------------------------------------------- */
-.table-page { display: grid; gap: 12px; padding: 8px 12px; width: 100%; max-width: none; margin: 0; }
+.table-page { display: grid; gap: 8px; padding: 6px 8px; width: 100%; max-width: none; margin: 0; }
 main#workspace[data-view="table"] { width: calc(100% - 24px); max-width: none; margin: 10px auto 16px; }
-.table-page .mtg-card:not(.is-small) { width: clamp(84px, 6vw, 104px); height: clamp(60px, 4.4vw, 76px); }
+/* Cards grow with the window (about 130 x 95 at 1800 px wide) and keep today's size on small screens. */
+.table-page .mtg-card:not(.is-small) { width: clamp(84px, 7.2vw, 132px); height: clamp(60px, 5.25vw, 96px); }
+.table-page .table-board .mtg-card.is-small { width: clamp(56px, 3.9vw, 72px); height: clamp(38px, 2.65vw, 49px); }
 .table-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; }
 .table-title { margin: 0; font-size: 1.25rem; background: var(--glitter-gradient); -webkit-background-clip: text; background-clip: text; color: transparent; }
 .table-sparkle { display: inline-block; color: var(--gold); -webkit-text-fill-color: var(--gold); animation: table-twinkle 2.4s ease-in-out infinite; }
@@ -3021,7 +3023,7 @@ main#workspace[data-view="table"] { width: calc(100% - 24px); max-width: none; m
 @media (max-width: 1360px) { .table-game { zoom: 1; } }
 .table-board {
   position: relative;
-  display: grid; gap: 8px; padding: 10px 14px; border-radius: var(--radius-panel); min-height: 0;
+  display: grid; gap: 6px; padding: 6px 8px; border-radius: var(--radius-panel); min-height: 0;
   background:
     radial-gradient(120% 80% at 50% 50%, rgb(74 44 92 / .55), transparent 70%),
     radial-gradient(60% 40% at 20% 10%, rgb(255 175 216 / .10), transparent 70%),
@@ -3033,7 +3035,7 @@ main#workspace[data-view="table"] { width: calc(100% - 24px); max-width: none; m
 .table-proposal--inline { padding: 10px 12px; border-radius: 12px; background: rgba(255, 143, 207, .06); border: 1px solid rgba(255, 143, 207, .45); margin-bottom: 10px; display: grid; gap: 8px; }
 .table-proposal--inline h4 { margin: 0; font-size: .95rem; color: var(--accent); }
 .table-history { grid-area: history; }
-.table-side { display: grid; gap: 6px; padding: 8px 12px; border-radius: 12px; background: rgb(15 10 24 / .35); }
+.table-side { display: grid; gap: 6px; padding: 6px 8px; border-radius: 12px; background: rgb(15 10 24 / .35); }
 .table-side--me { border: 1px solid #7a5590; box-shadow: 0 0 22px #ff74c81f; }
 .table-side-head { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; }
 .table-name { font-weight: 700; font-size: .98rem; }
@@ -3309,23 +3311,47 @@ main#workspace[data-view="table"] { width: calc(100% - 24px); max-width: none; m
 .table-stack { display: grid; gap: 6px; justify-items: center; }
 .table-stack-cards { justify-content: center; }
 /* The live table: one observed position, with its turn, stack order and combat links. */
-.table-turn-banner { display: grid; grid-template-columns: 1fr 1.3fr 1fr; gap: 8px; align-self: start; }
-.table-turn-fact { display: grid; align-content: center; gap: 3px; min-width: 0; padding: 12px 16px; border-radius: 14px;
-  background: linear-gradient(130deg, #4d3159d9, #211b31ed); border: 1px solid #ce91c666; box-shadow: inset 0 1px #ffdeef22, 0 5px 18px #0b061244; }
-.table-turn-fact strong { font-family: var(--font-heading, 'Shantell Sans'), cursive; font-size: clamp(1rem, 1.4vw, 1.35rem); overflow-wrap: anywhere; }
-.table-turn-label { color: #d6bfdc; font-size: .72rem; letter-spacing: .1em; text-transform: uppercase; }
-.table-turn-fact--turn { border-color: #ff9edc88; box-shadow: 0 0 20px #ff74c821; }
+/* One slim strip of pills: whose turn, the phase, and who has priority. */
+.table-turn-fact { display: inline-flex; align-items: baseline; gap: 7px; min-width: 0; padding: 4px 12px; border-radius: 999px;
+  background: linear-gradient(130deg, #4d3159d9, #211b31ed); border: 1px solid #ce91c666; box-shadow: inset 0 1px #ffdeef22, 0 2px 8px #0b061233; }
+.table-turn-fact strong { font-family: var(--font-heading, 'Shantell Sans'), cursive; font-size: .98rem; line-height: 1.2; overflow-wrap: anywhere; }
+.table-turn-label { color: #d6bfdc; font-size: .62rem; letter-spacing: .1em; text-transform: uppercase; }
+.table-turn-fact--turn { border-color: #ff9edc88; box-shadow: 0 0 12px #ff74c821; }
 .table-turn-fact--turn strong { color: #ffc2e9; }
 .table-turn-fact--priority { border-color: #e6c47688; background: linear-gradient(130deg, #55432ee6, #282033ed); }
-.table-turn-fact--priority strong { color: #ffe0a0; }
-.table-turn-ended { grid-column: 1 / -1; font-size: .78rem; color: var(--muted); }
+.table-turn-fact--priority strong { color: #ffe0a0; text-shadow: 0 0 8px #ffd27a55; }
+.table-turn-ended { font-size: .74rem; color: var(--muted); }
 .table-middle { flex-wrap: wrap; align-items: stretch; }
 .table-middle > .table-stack { flex: 1 1 24rem; min-width: 0; padding: 12px; }
 .table-stack .table-zone { justify-self: start; margin: 0 0 6px; color: #efc8e0; }
 .table-stack .table-stack-cards { display: grid; width: 100%; gap: 8px; justify-content: stretch; }
 .table-stack-entry { display: flex; gap: 12px; padding: 10px; border-radius: 12px; border: 1px solid #a37cb04d; background: #160e2499; }
 .table-stack-entry.is-next { border-color: #f4ce8999; background: linear-gradient(120deg, #5c394b77, #251c2b); box-shadow: 0 0 14px #f7d4a01a; }
-.table-turn-banner { padding: 4px 12px; border-radius: 10px; background: rgba(15, 10, 24, .5); border: 1px solid rgba(199, 160, 255, .25); font-size: .86rem; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
+/* One strip above the board: the matchup on the left, the turn pills on the right. */
+.table-topline {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 14px;
+  position: relative; overflow: hidden; padding: 4px 8px; border-radius: 16px;
+  background: linear-gradient(100deg, rgba(110, 227, 154, .08), rgba(15, 10, 24, .55) 30%, rgba(15, 10, 24, .55) 70%, rgba(255, 196, 120, .08));
+  border: 1px solid rgba(199, 160, 255, .3); box-shadow: 0 0 14px rgba(185, 139, 255, .18);
+}
+/* The matchup's glitter sweep now crosses the whole strip. */
+.table-topline::after {
+  content: ''; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(115deg, transparent 40%, rgba(255, 255, 255, .10) 50%, transparent 60%);
+  transform: translateX(-100%); animation: mtg-matchup-sweep 7s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) { .table-topline::after { animation: none; display: none; } }
+.table-topline > .mtg-matchup { margin: 0; padding: 0 4px; background: none; border: 0; box-shadow: none; justify-content: flex-start; }
+.table-topline > .mtg-matchup::after { display: none; }
+.table-topline > .mtg-matchup { gap: 6px; flex-wrap: nowrap; }
+.table-topline .mtg-matchup-side { flex-wrap: nowrap; gap: 3px; }
+.table-topline .theme-chip { font-size: .58rem; padding: 0 6px; }
+.table-topline .arch-chip { font-size: .7rem; padding: 1px 8px; }
+.table-topline .table-turn-fact { padding: 3px 10px; gap: 5px; }
+.table-topline .table-turn-fact strong { font-size: .9rem; }
+.table-topline .table-turn-label { font-size: .56rem; }
+.table-topline .table-turn-ended { font-size: .68rem; }
+.table-turn-banner { margin-left: auto; font-size: .86rem; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px 8px; }
 .table-turn-banner h3, .table-turn-banner p { margin: 0; font-size: inherit; }
 .table-battlefield { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: flex-start; justify-content: center; }
 .table-anchor-band { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: flex-end; justify-content: center; }
@@ -3397,11 +3423,6 @@ main#workspace[data-view="table"] { width: calc(100% - 24px); max-width: none; m
 .decision-feedback-label textarea { resize: vertical; min-height: 3.5rem; }
 .decision-feedback .table-score-btn, .decision-feedback .table-tag-btn { min-height: 30px; }
 .table-live-action-title { margin: 10px 0 0; padding-top: 10px; border-top: 1px solid #b58ec544; font-size: .75rem; color: #bfb1ce; }
-@media (max-width: 700px) {
-  .table-turn-banner { grid-template-columns: 1fr 1fr; }
-  .table-turn-fact--phase { grid-column: 1 / -1; grid-row: 2; }
-  .table-turn-fact { padding: 10px; }
-}
 .table-setup-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
 .table-setup-decks { display: grid; grid-template-columns: repeat(auto-fit, minmax(22rem, 1fr)); gap: 14px; }
 .table-deck-picker { display: grid; gap: 6px; padding: 10px 12px; border-radius: 12px; background: var(--glass-well); border: 1px solid rgba(255, 255, 255, .08); align-content: start; }

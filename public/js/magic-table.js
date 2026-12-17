@@ -212,6 +212,7 @@ export class MagicTable {
       this.combatResize.observe(this.combatOverlay.parentElement);
     }
     this.turnBanner = get('table-turn-banner');
+    this.topline = get('table-topline');
     const feedbackRoot = get('table-decision-feedback');
     this.feedback = feedbackRoot ? new DecisionFeedback(document, feedbackRoot, {
       load: async (game, n) => {
@@ -978,7 +979,9 @@ export class MagicTable {
    * themes. When the opponent wasn't disclosed, the banner says so and shows what the record knows in a tooltip.
    */
   drawMatchup(matchup) {
-    let banner = this.gameEl.querySelector(':scope > .mtg-matchup');
+    // The matchup shares one strip with the turn pills (left and right), so the board starts higher.
+    const home = this.topline ?? this.gameEl;
+    let banner = home.querySelector(':scope > .mtg-matchup');
     if (!matchup) { banner?.remove(); return; }
     const told = matchup.opponent?.disclosed ?? {};
     const key = JSON.stringify([matchup.steve?.archetype, told.archetype, matchup.steve?.deck, told.deck]);
@@ -986,7 +989,7 @@ export class MagicTable {
     if (!banner) {
       banner = doc.createElement('div');
       banner.className = 'mtg-matchup';
-      this.gameEl.prepend(banner);
+      home.prepend(banner);
     }
     banner.dataset.key = key;
     const side = (cls, name, themes) => {
