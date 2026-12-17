@@ -1408,7 +1408,7 @@ export class MagicTable {
           row.append(head);
           if (version.criteria?.length && !entry.ending) {
             const criteria = version.criteria.map(rule => rule.kind === 'cast' ? `Cast ${rule.name}`
-              : `Control ${rule.count} ${rule.untapped ? 'untapped ' : ''}${rule.name ?? rule.type ?? rule.subtype}${rule.exclude ? ` other than ${rule.exclude}` : ''}`);
+              : `${rule.player === 'opponent' ? 'They control' : 'Control'} ${rule.max != null ? (rule.max === 0 ? 'no' : `at most ${rule.max}`) : rule.count} ${rule.untapped ? 'untapped ' : ''}${rule.name ?? rule.type ?? rule.subtype}${rule.exclude ? ` other than ${rule.exclude}` : ''}`);
             row.append(el('p', 'subtext', criteria.join(' · ')));
           }
           if (entry.ending) row.append(this.endingDetail(entry.ending));

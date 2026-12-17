@@ -8,7 +8,7 @@ import path from 'node:path';
 
 import { createMagicRuntime } from '../server/magic/runtime.mjs';
 import { createHash } from 'node:crypto';
-import { planningSystemPrompt, systemPrompt } from '../server/magic/decide.mjs';
+import { paymentLines, planningSystemPrompt, systemPrompt } from '../server/magic/decide.mjs';
 import { readGames } from '../server/magic/record.mjs';
 import { summarize, conditionKey } from '../server/magic/summarize.mjs';
 
@@ -281,6 +281,46 @@ test('a reconsider note reaches his later decisions, and his reason follows a sp
   runtime.decide({ action: 'approve' });
   await runtime.current().done;
   assert.doesNotMatch(seen[0][1].content, /in the middle of casting/, 'nothing carried before he started');
+});
+
+test('payment steps say what the spell costs, what is paid, and which color strands it (environment 28)', async (t) => {
+  // Game 2026-12-17_22-03-23 decisions 50-52: XMage tapped the Swamp itself, then asked about Stomping Ground with
+  // no cost in view; Steve chose {R}, and Blood Crypt could not make the {G}, so XMage cancelled Wrenn and Six.
+  const land = (id, name, rules, tapped = false) => ({ id, name, is_land: true, tapped, rules });
+  const crypt = (tapped) => land('p26', 'Blood Crypt', ['{T}: Add {B} or {R}.'], tapped);
+  const stomping = (tapped) => land('p13', 'Stomping Ground', ['{T}: Add {R} or {G}.'], tapped);
+  const swamp = (tapped) => land('p56', 'Swamp', ['{T}: Add {B}.'], tapped);
+  const seat = (bf) => [{ name: 'Steve', is_you: true, life: 8, battlefield: bf, hand: [] }, { name: 'Mage', life: 20, battlefield: [] }];
+  const ctx = 'T3 Precombat Main (Steve)';
+  const cast = { action_pending: true, action_type: 'GAME_SELECT', message: 'Play spells and abilities', response_type: 'select', context: ctx,
+    board: seat([crypt(false), stomping(false), swamp(false)]), choices: [{ id: 'p16', name: 'Wrenn and Six', action: 'cast', mana_cost: '{R}{G}' }] };
+  const fromStomping = { action_pending: true, action_type: 'GAME_CHOOSE_ABILITY', response_type: 'select', context: ctx,
+    message: 'Choose which mana to produce from Stomping Ground (tapping to pay for a spell)', stack: [{ name: 'Wrenn and Six', owner: 'Steve' }],
+    board: seat([crypt(false), stomping(false), swamp(true)]), choices: [{ index: 0, description: '{T}: Add {R}.' }, { index: 1, description: '{T}: Add {G}.' }] };
+  const fromCrypt = { ...fromStomping, message: 'Choose which mana to produce from Blood Crypt (tapping to pay for a spell)',
+    board: seat([crypt(false), stomping(true), swamp(true)]), choices: [{ index: 0, description: '{T}: Add {B}.' }, { index: 1, description: '{T}: Add {R}.' }] };
+  const { runtime, seen } = setup(t, ['{"choice": "p16", "why": "Wrenn"}', '{"choice": "1", "why": "green"}', '{"choice": "1", "why": "red"}'],
+    [cast, fromStomping, fromCrypt, { game_over: true }]);
+  await runtime.start({ mode: 'planning', run_mode: 'benchmark' });
+  await runtime.current().done;
+  const prompts = seen.map(m => m[1].content).filter(c => c.includes('=== PAYING ==='));
+  assert.equal(prompts.length, 2, 'both payment steps, and not the cast itself');
+  assert.match(prompts[0], /Wrenn and Six costs \{R\}\{G\}\.\nTapped for it so far: Swamp \{B\}; \{B\} fits no part of the cost and sits unused\.\nStill owed before this land: \{R\}\{G\}\./);
+  assert.match(prompts[0], /Your other untapped lands: p26 Blood Crypt \(\{B\} or \{R\}\)\./);
+  assert.match(prompts[0], /"0" \{R\} here: your other untapped lands can't make \{G\}, so the spell would be cancelled\./);
+  assert.match(prompts[0], /"1" \{G\} here: the rest \(\{R\}\) can be paid\./);
+  assert.match(prompts[1], /Tapped for it so far: Stomping Ground \{G\}, Swamp \{B\}/, 'his choice from the land before is remembered');
+  assert.match(prompts[1], /Still owed before this land: \{R\}\.[\s\S]*"1" \{R\} here: the rest \(nothing\) can be paid\./);
+});
+
+test('a "Pay {B}?" question says when nothing untapped can pay it', () => {
+  // Game 2026-12-17_21-32-35 decision 91: Nihil Spellbomb's draw, every land tapped, and he said yes.
+  const tapped = { id: 'p6', name: 'Blood Crypt', is_land: true, tapped: true, rules: ['{T}: Add {B} or {R}.'] };
+  const ask = (bf, pool) => ({ action_type: 'GAME_ASK', response_type: 'boolean', message: 'Pay {B} and draw a card?', board: [{ name: 'Steve', is_you: true, battlefield: bf, mana_pool: pool }] });
+  assert.deepEqual(paymentLines(ask([tapped])), ['Your untapped lands: none.', "{B} can't be paid from these (missing {B}): answering yes would fail."]);
+  assert.match(paymentLines(ask([{ ...tapped, tapped: false }])).join('\n'), /They can pay \{B\}\./);
+  assert.match(paymentLines(ask([tapped], { B: 1 })).join('\n'), /mana pool \{B\}[\s\S]*They can pay \{B\}\./, 'floating mana counts');
+  assert.deepEqual(paymentLines({ ...ask([tapped]), message: 'Pay {X}{B}?' }), [], 'costs it cannot model say nothing');
 });
 
 test('the Memory rung recalls at planning and at each decision, shows only matches, and records what it recalled', async (t) => {

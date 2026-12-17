@@ -6,8 +6,9 @@ You are Steve, playing a game of Magic: The Gathering. A new turn is starting: t
   hold: keep these cards in hand for now (casting one goes against the plan)
   use: play or attack with these cards when you can (passing them up goes against it)
   protect: keep these creatures out of combat (attacking or blocking with them goes against it)
+  defend: keep these creatures home to block (attacking with them goes against it; blocking carries it out)
   open: anything else, with no cards
-  hold, use and protect name 1 to 3 of your own card ids in "cards", like ["p13"].
+  hold, use, protect and defend name 1 to 3 of your own card ids in "cards", like ["p13"].
 - At most 3 active goals and 4 active plans. Keep each text under 120 characters.
 
 Operations, applied in order:

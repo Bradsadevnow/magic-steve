@@ -642,3 +642,78 @@ test('feasibility counts what each land taps for from its own text, Tron and col
   assert.match(text, /after playing p16 Urza's Mine: up to 8 \(makes C; no W\/U\/B\/R\/G\)/u);
   assert.match(text, /p41 Sowing Mycospawn \{3\}\{G\}: not payable from your lands — none of them make G\./u);
 });
+
+// ---- environment 29: the planner contract, from 70 planning calls in four Jund games (2026-12-17) ----------------
+
+test('a kind put in strength is named as a kind, and defend keeps a creature home to block', async () => {
+  const { evaluateMechanicalConstraint } = await import('../server/magic/plans.mjs');
+  const strategy = { op: 'establish', type: 'strategy', for: 'goal1', text: 'Stabilize, then win' };
+  const scope = { decisions: ['priority', 'declare_attackers', 'declare_blockers'] };
+  const copied = applyOps(createLedger({ commander: true }), [strategy,
+    { op: 'establish', type: 'policy', text: 'Keep Challenger home', strength: 'protect', kind: 'protect', cards: ['p10'], scope, when: ['behind_on_board'] },
+  ], { turn: 1, board: board(), planning: 1 });
+  assert.match(copied.rejected[0].error, /"strength" is how firmly the policy binds: forbid, require, or prefer\. "protect" is a kind; it belongs in "kind"\./u);
+
+  const held = applyOps(createLedger({ commander: true }), [strategy,
+    { op: 'establish', type: 'policy', text: 'Keep Challenger to block', strength: 'prefer', kind: 'hold', cards: ['p10'], scope, when: ['behind_on_board'] },
+  ], { turn: 1, board: board(), planning: 1 });
+  assert.match(held.rejected[0].error, /is on the battlefield \(protect keeps a creature out of combat; defend keeps it home to block\)/u);
+
+  const defend = applyOps(createLedger({ commander: true }), [strategy,
+    { op: 'establish', type: 'policy', text: 'Keep Challenger home to block', kind: 'defend', cards: ['p10'], scope, when: ['behind_on_board'] },
+    { op: 'establish', type: 'policy', text: 'Keep Burst Lightning home', kind: 'defend', cards: ['p3'], scope, when: ['behind_on_board'] },
+  ], { turn: 1, board: board(), planning: 1 });
+  assert.equal(defend.rejected.length, 1, 'a hand card cannot defend');
+  assert.match(defend.rejected[0].error, /a defend plan keeps creatures home to block; p3 Burst Lightning is not a creature you control/u);
+  const policy = defend.ledger.entries.find(e => e.type === 'policy' && e.status === 'active');
+  const v = policy.versions.at(-1);
+  assert.equal(v.constraint?.strength ?? v.strength, 'forbid', 'defend forbids, like protect');
+
+  const attack = { choices: [{ id: 'p10', choice_type: 'attacker' }] };
+  const block = { choices: [{ id: 'p10', choice_type: 'blocker' }] };
+  assert.equal(evaluateMechanicalConstraint(v, attack, { verb: 'mtg_choose', args: { attackers: 'p10' } }).verdict, 'contradicts');
+  assert.equal(evaluateMechanicalConstraint(v, attack, { verb: 'mtg_pass', args: {} }).verdict, 'consistent', 'staying home carries it out');
+  assert.equal(evaluateMechanicalConstraint(v, block, { verb: 'mtg_choose', args: { blockers: 'p10:p50' } }).verdict, 'consistent', 'blocking carries it out');
+  assert.equal(evaluateMechanicalConstraint({ kind: 'protect', cards: [{ id: 'p10' }] }, block, { verb: 'mtg_choose', args: { blockers: 'p10:p50' } }).verdict,
+    'contradicts', 'protect still keeps it out of blocks');
+});
+
+test('control counts by name over type, says "at most" with max, and can count the opponent', async () => {
+  const { scheduleTasks } = await import('../server/magic/scheduler.mjs');
+  const voice = { id: 'p50', name: 'Voice of Victory', power: 1, toughness: 3, type_line: 'Creature — Mouse Bard' };
+  const withVoice = [me(), { ...them, battlefield: [voice] }];
+  const objective = (criteria) => ({ op: 'establish', type: 'objective', for: 'strategy1', text: 'Shape the board', criteria });
+  const strategy = { op: 'establish', type: 'strategy', for: 'goal1', text: 'Stabilize, then win' };
+  const check = (criteria) => applyOps(createLedger({ commander: true }), [strategy, objective(criteria)], { turn: 1, board: withVoice, planning: 1 });
+
+  const both = check([{ kind: 'control', name: 'Emberheart Challenger', type: 'creature', count: 1 }]);
+  assert.deepEqual(both.rejected, []);
+  assert.deepEqual(both.ledger.entries.find(e => e.id === 'objective1').versions.at(-1).criteria,
+    [{ kind: 'control', name: 'Emberheart Challenger', count: 1, untapped: false, exclude: '' }], 'the name counts; the type is dropped');
+  assert.match(check([{ kind: 'control', name: 'Voice of Victory', count: 0 }]).rejected[0].error, /for "none", use "max": 0 \(and "player": "opponent"/u);
+  assert.match(check([{ kind: 'control', type: 'creature', count: 1, max: 2 }]).rejected[0].error, /"count" \(at least, 1 to 100\) or "max" \(at most, 0 to 100\)/u);
+  assert.match(check([{ kind: 'control', type: 'creature', count: 1, player: 'Mage' }]).rejected[0].error, /optional "player": "opponent"/u);
+
+  const removal = applyOps(createLedger({ commander: true }), [strategy,
+    objective([{ kind: 'control', player: 'opponent', name: 'Voice of Victory', max: 0 }]),
+    { op: 'establish', type: 'plan', for: 'objective1', text: 'Remove Voice before it shuts off my instants' },
+    { op: 'establish', type: 'task', for: 'plan1', text: 'Kill Voice of Victory', criteria: [{ kind: 'control', player: 'opponent', name: 'Voice of Victory', max: 0 }] },
+  ], { turn: 1, board: withVoice, planning: 1 });
+  assert.deepEqual(removal.rejected, [], 'naming their card is fine when the criterion counts their side');
+  const task = scheduleTasks(removal.ledger, { board: withVoice, choices: [{ id: 'p3', name: 'Burst Lightning', action: 'cast' }] }).tasks[0];
+  assert.deepEqual([task.status, task.reason], ['pursuing', 'the board has not reached it yet']);
+  assert.deepEqual(observeCommander(removal.ledger, { board: withVoice, decision: 5 }), [], 'not met while Voice is there');
+  const gone = observeCommander(removal.ledger, { board: [me(), { ...them, battlefield: [] }], decision: 6 });
+  assert.deepEqual(gone.map(x => x.id).sort(), ['objective1', 'plan1', 'task1'], 'its plan closes with it');
+  assert.deepEqual(gone.find(x => x.id === 'objective1').evidence[0].cards, []);
+});
+
+test('a type with a subtype counts by the subtype', () => {
+  const r = applyOps(createLedger({ commander: true }), [
+    { op: 'establish', type: 'strategy', for: 'goal1', text: 'Go wide' },
+    { op: 'establish', type: 'objective', for: 'strategy1', text: 'Make an Insect', criteria: [{ kind: 'control', type: 'creature', subtype: 'Insect', count: 1 }] },
+  ], { turn: 1, board: board(), planning: 1 });
+  assert.deepEqual(r.rejected, []);
+  assert.deepEqual(r.ledger.entries.find(e => e.id === 'objective1').versions.at(-1).criteria,
+    [{ kind: 'control', subtype: 'Insect', count: 1, untapped: false, exclude: '' }]);
+});

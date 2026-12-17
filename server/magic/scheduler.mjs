@@ -33,8 +33,9 @@ function castChoices(choices, name) {
     (c.playable_abilities ?? []).some(a => norm(a) === `cast ${want}`)).map(c => c.id);
 }
 
-function controlMet(rule, battlefield) {
-  const count = battlefield.filter(card => {
+function controlMet(rule, battlefield, board = []) {
+  const cards = rule.player === 'opponent' ? board.filter(seat => seat && !seat.is_you).flatMap(seat => seat.battlefield ?? []) : battlefield;
+  const count = cards.filter(card => {
     if (rule.exclude && norm(card.name) === norm(rule.exclude)) return false;
     if (rule.untapped && card.tapped !== false) return false;
     if (rule.name) return norm(card.name) === norm(rule.name);
@@ -42,7 +43,7 @@ function controlMet(rule, battlefield) {
     if (!card.type_line) return type === 'creature' ? card.power != null : type === 'land' ? isLandCard(card) : false;
     return norm(card.type_line).split(/[\s—–-]+/u).includes(type);
   }).length;
-  return count >= rule.count;
+  return rule.max != null ? count <= rule.max : count >= rule.count;
 }
 
 /** Why a cast isn't offered now, from what he can see. */
@@ -89,9 +90,10 @@ export function scheduleTasks(ledger, p) {
         else reasons.push(`${rule.name}: ${castBlocker(rule.name, me, untapped)}`);
         continue;
       }
-      if (controlMet(rule, battlefield)) continue;
-      // "Control Huntmaster": casting Huntmaster advances it. A type or count is an outcome he works toward.
-      const legal = rule.name ? castChoices(choices, rule.name) : [];
+      if (controlMet(rule, battlefield, p?.board ?? [])) continue;
+      // "Control Huntmaster": casting Huntmaster advances it. A type or count is an outcome he works toward, and so is
+      // "the opponent controls at most 0 of them" (removal, which no cast of that name serves).
+      const legal = rule.name && rule.player !== 'opponent' && rule.max == null ? castChoices(choices, rule.name) : [];
       if (legal.length) legal.forEach(id => ids.add(id));
       else pursuing = true;
     }
@@ -335,7 +337,7 @@ function checkPlayerScope(players, p, situationCurrent = null) {
 }
 
 function checkConstraintZone(kind, cards, p, situationCurrent) {
-  const zone = kind === 'protect' ? 'battlefield' : kind === 'hold' ? 'hand' : null;
+  const zone = kind === 'protect' || kind === 'defend' ? 'battlefield' : kind === 'hold' ? 'hand' : null;
   if (!zone || !cards?.length) return null;
   const board = p?.board ?? situationCurrent?.board;
   const seat = board?.find(player => player.is_you);
@@ -613,7 +615,7 @@ export function auditPolicyCompliance({ ledger, policyTrace, p, reply = {}, move
       }
     }
 
-    // 2. Direct mechanical constraint check (hold, use, combat protect).
+    // 2. Direct mechanical constraint check (hold, use, combat protect, defend).
     const mech = move ? evaluateMechanicalConstraint(v, p, move) : { verdict: 'unrelated', cards: [] };
     if (mech.verdict === 'consistent') {
       audits.push({

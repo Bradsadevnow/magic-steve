@@ -40,7 +40,7 @@ import { boardFacts, inferDecisionType, renderKnowledgeBlock, situationTags } fr
 import { lessonLine } from './lessons.mjs';
 import {
   MODES, PLANNING_MODES, MEMORY_MODES, KNOWLEDGE_MODES, RECALL_SHOWN, renderRecall, systemPrompt, planningSystemPrompt, assembleDecisionSystemPrompt, renderBoard, renderDecision, renderTurnFeasibility, protectedManaGuidance, parseReply, validateReply,
-  fallbackMove, onlyPass, passIsLegal, isPriority, isNumericDecision, exileCast,
+  fallbackMove, onlyPass, passIsLegal, isPriority, isNumericDecision, exileCast, paymentLines, noteManaChoice,
 } from './decide.mjs';
 import { createInvestigationService, MAX_INVESTIGATION_HOPS, parseInvestigationRequest } from './investigate.mjs';
 
@@ -107,8 +107,12 @@ function startedCasting(p, move, why, by) {
   const c = (p.choices || []).find((x) => String(x.id ?? x.index) === String(move.args.choice));
   if (!c || !['cast', 'activate'].includes(c.action)) return null;
   const fromExile = Boolean(exileCast(p, c));
+  // The cost and the lands untapped when it started let each payment step say what is paid and what is owed (environment 28).
+  const you = (p.board ?? []).find((pl) => pl.is_you);
+  const untapped = (you?.battlefield ?? []).filter((x) => !x.tapped && x.id != null).map((x) => String(x.id));
   return { name: c.name || c.description || 'spell', action: fromExile ? 'cast' : c.action,
-    ...(fromExile && { fromExile }), why: String(why || '').slice(0, 200), by };
+    ...(fromExile && { fromExile }), why: String(why || '').slice(0, 200), by,
+    ...(c.mana_cost && { cost: c.mana_cost, untapped }) };
 }
 import {
   createLedger, applyOps, raiseFlags, raisePolicyReviewFlags, expireTurnPolicies,
@@ -890,8 +894,13 @@ async function playGameLoop({
           const sbTotal = sideboard.reduce((s, c) => s + (c.count || 1), 0);
           prompt = `=== SIDEBOARD / WISHBOARD ===\nSideboard (${sbTotal}): ${sideboard.map(c => `${c.count || 1}× ${c.name}`).join(', ')}\n\n${prompt}`;
         }
+        const paying = paymentLines(p, casting);
+        if (paying.length) {
+          row.paying = paying;
+          prompt = `=== PAYING ===\n${paying.join('\n')}\n\n${prompt}`;
+        }
         if (casting) {
-          row.casting = casting;
+          row.casting = { ...casting };
           prompt = `=== IN PROGRESS ===\n${castingLine(casting)}\n\n${prompt}`;
         }
         let hasMemories = false;
@@ -1177,6 +1186,7 @@ async function playGameLoop({
         row.decided_by = 'brad';
         next = bradMoved.next;
         casting = startedCasting(p, { args: row.brad_move.args }, brad.why, 'brad') ?? casting;
+        noteManaChoice(casting, p, row.brad_move.args?.choice);
       } else if (moved) {
         strictPaymentStop = null;
         const first = failures === 0;
@@ -1185,6 +1195,7 @@ async function playGameLoop({
         next = moved.next;
         const ok = row.attempts.find((x) => x.result === 'ok');
         casting = startedCasting(p, ok?.move, ok?.parsed?.why, 'steve') ?? casting;
+        noteManaChoice(casting, p, ok?.move?.args?.choice);
         Object.assign(row, citedLessons(ok?.parsed?.lessons, row.recall?.shown));
         if (planningOn) {
           const rawExc = ok?.parsed?.exception_request ?? ok?.parsed?.override ?? null;

@@ -23,7 +23,9 @@
  */
 
 export const LIMITS = { goals: 3, plans: 4, text: 140, cards: 3 };
-export const PLAN_KINDS = ['hold', 'use', 'protect', 'open'];
+// defend (environment 29): keep creatures home to block. Steve reached for "Keep Ragavan untapped to block Constructs"
+// nine times in four games (2026-12-17) and was refused as hold (a hand card) and protect (which also forbids blocking).
+export const PLAN_KINDS = ['hold', 'use', 'protect', 'defend', 'open'];
 export const POLICY_STRENGTHS = ['forbid', 'require', 'prefer'];
 export const AUTHORITY_TIERS = { runtime: 0, operator: 1, planner: 2, preference: 3 };
 export const POLICY_DECISIONS = ['priority', 'declare_attackers', 'declare_blockers', 'target', 'discard', 'mana', 'mulligan', 'choice', 'boolean', 'multi_amount', 'combat'];
@@ -83,7 +85,7 @@ export function myCards(board) {
 function checkCards(op, kind, board) {
   const list = op.cards == null ? [] : Array.isArray(op.cards) ? op.cards.map((c) => String(c).trim()) : String(op.cards).split(',').map((c) => c.trim()).filter(Boolean);
   if (kind === 'open') {
-    if (list.length) return { error: 'an open plan names no cards; give it kind hold, use or protect to tie it to cards' };
+    if (list.length) return { error: 'an open plan names no cards; give it kind hold, use, protect or defend to tie it to cards' };
     return { cards: [] };
   }
   if (!list.length || list.length > LIMITS.cards) return { error: `a ${kind} plan names 1 to ${LIMITS.cards} of your card ids in "cards"` };
@@ -93,8 +95,9 @@ function checkCards(op, kind, board) {
     if (!CARD_ID.test(id)) return { error: `"${id}" is not a card id (they look like p13)` };
     const card = cards[id];
     if (!card) return { error: `${id} is not in your hand or on your battlefield` };
-    if (kind === 'hold' && card.zone !== 'hand') return { error: `a hold plan keeps cards in hand; ${id} ${card.name} is on the battlefield` };
+    if (kind === 'hold' && card.zone !== 'hand') return { error: `a hold plan keeps cards in hand; ${id} ${card.name} is on the battlefield (protect keeps a creature out of combat; defend keeps it home to block)` };
     if (kind === 'protect' && !(card.zone === 'battlefield' && card.creature)) return { error: `a protect plan keeps creatures out of combat; ${id} ${card.name} is not a creature you control` };
+    if (kind === 'defend' && !(card.zone === 'battlefield' && card.creature)) return { error: `a defend plan keeps creatures home to block; ${id} ${card.name} is not a creature you control` };
     out.push({ id, name: card.name });
   }
   return { cards: out };
@@ -116,19 +119,30 @@ function criteriaFor(type, criteria) {
       clean.push({ kind: 'cast', name: words(rule.name) });
       continue;
     }
-    const selectors = ['name', 'type', 'subtype'].filter(key => words(rule?.[key]));
-    if (rule?.kind !== 'control' || selectors.length !== 1 || !Number.isInteger(rule.count) || rule.count < 1 || rule.count > 100) {
-      return { error: 'Use control with one name, type or subtype and a count from 1 to 100, or cast with a card name for a task.' };
+    // The narrowest selector counts (environment 29): a name with a type (Tarmogoyf, creature) counts by the name, and a
+    // type with a subtype (creature, Insect) by the subtype. Steve wrote both in 9 of 13 refused criteria (2026-12-17).
+    const narrowest = ['name', 'subtype', 'type'].find(key => words(rule?.[key]));
+    const selectors = narrowest ? [narrowest] : [];
+    const hasCount = rule?.count !== undefined && rule?.count !== null;
+    const hasMax = rule?.max !== undefined && rule?.max !== null;
+    const player = rule?.player == null ? 'you' : words(String(rule.player)).toLowerCase();
+    const countOk = hasCount && !hasMax && Number.isInteger(rule.count) && rule.count >= 1 && rule.count <= 100;
+    const maxOk = hasMax && !hasCount && Number.isInteger(rule.max) && rule.max >= 0 && rule.max <= 100;
+    if (rule?.kind !== 'control' || selectors.length !== 1 || !(countOk || maxOk) || !['you', 'opponent'].includes(player)) {
+      return { error: rule?.kind === 'control' && rule.count === 0
+        ? 'A control count is at least 1; for "none", use "max": 0 (and "player": "opponent" for their permanents).'
+        : 'Use control with one name, type or subtype and "count" (at least, 1 to 100) or "max" (at most, 0 to 100), optional "player": "opponent"; or cast with a card name for a task.' };
     }
     const field = selectors[0];
     if (rule[field].trim().length > LIMITS.text || words(rule.exclude).length > LIMITS.text) return { error: 'Use a short card name or type.' };
-    clean.push({ kind: 'control', [field]: words(rule[field]), count: rule.count, untapped: rule.untapped === true, exclude: words(rule.exclude) });
+    clean.push({ kind: 'control', ...(player === 'opponent' && { player }), [field]: words(rule[field]),
+      ...(countOk ? { count: rule.count } : { max: rule.max }), untapped: rule.untapped === true, exclude: words(rule.exclude) });
   }
   return { criteria: clean };
 }
 
 function defaultStrengthForKind(kind) {
-  if (kind === 'hold' || kind === 'protect') return 'forbid';
+  if (kind === 'hold' || kind === 'protect' || kind === 'defend') return 'forbid';
   if (kind === 'use') return 'require';
   return 'prefer';
 }
@@ -176,7 +190,7 @@ function groundCommanderCriteria(type, criteria, op, board) {
     if (!rule.name) continue;
     const target = rule.name.toLowerCase();
     if (!oppOnlyNames.has(target)) continue;
-    if (rule.kind === 'control' && !GAIN_CONTROL_INTENT.test(intent)) {
+    if (rule.kind === 'control' && rule.player !== 'opponent' && !GAIN_CONTROL_INTENT.test(intent)) {
       return {
         error: `Cannot establish a ${type} to control opposing card "${rule.name}" without an explicit gain-control intent.`,
         fields: ['criteria'],
@@ -212,8 +226,8 @@ function canonicalCriteria(criteria) {
   return JSON.stringify((criteria ?? []).map((r) => (
     r.kind === 'cast'
       ? { kind: 'cast', name: normText(r.name) }
-      : { kind: 'control', name: r.name ? normText(r.name) : undefined, type: r.type ? normText(r.type) : undefined,
-        subtype: r.subtype ? normText(r.subtype) : undefined, count: r.count, untapped: Boolean(r.untapped), exclude: r.exclude ? normText(r.exclude) : '' }
+      : { kind: 'control', player: r.player ?? 'you', name: r.name ? normText(r.name) : undefined, type: r.type ? normText(r.type) : undefined,
+        subtype: r.subtype ? normText(r.subtype) : undefined, count: r.count, max: r.max, untapped: Boolean(r.untapped), exclude: r.exclude ? normText(r.exclude) : '' }
   )));
 }
 
@@ -270,7 +284,9 @@ function findPolicyConflict(ledger, spec, parentId = null) {
     const incompatibleKind = (spec.kind === 'hold' && v.kind === 'use') ||
       (spec.kind === 'use' && v.kind === 'hold') ||
       (spec.kind === 'protect' && v.kind === 'use') ||
-      (spec.kind === 'use' && v.kind === 'protect');
+      (spec.kind === 'use' && v.kind === 'protect') ||
+      (spec.kind === 'defend' && v.kind === 'use') ||
+      (spec.kind === 'use' && v.kind === 'defend');
     if (incompatibleStrength || incompatibleKind) {
       return { other, overlapDecisions };
     }
@@ -300,11 +316,16 @@ export function normalizePolicySpec(ledger, op, board, { issuer = 'steve', previ
   const rawConstraint = op.constraint && typeof op.constraint === 'object' ? op.constraint : {};
   const kindInput = rawConstraint.kind ?? op.kind ?? prevConstraint?.kind ?? 'open';
   const kind = words(String(kindInput)).toLowerCase();
-  if (!PLAN_KINDS.includes(kind)) return { error: 'Policy kind must be hold, use, protect, or open.' };
+  if (!PLAN_KINDS.includes(kind)) return { error: 'Policy kind must be hold, use, protect, defend, or open.' };
 
   const strengthInput = rawConstraint.strength ?? op.strength ?? (rawConstraint.kind || op.kind ? defaultStrengthForKind(kind) : prevConstraint?.strength) ?? defaultStrengthForKind(kind);
   const strength = words(String(strengthInput)).toLowerCase();
-  if (!POLICY_STRENGTHS.includes(strength)) return { error: 'Policy strength must be forbid, require, or prefer.' };
+  if (!POLICY_STRENGTHS.includes(strength)) {
+    // Steve copied the kind into strength 20 times in four games (2026-12-17): "strength":"protect","kind":"protect".
+    return { error: PLAN_KINDS.includes(strength)
+      ? `"strength" is how firmly the policy binds: forbid, require, or prefer. "${strength}" is a kind; it belongs in "kind".`
+      : 'Policy strength must be forbid, require, or prefer.' };
+  }
 
   const cardsSource = rawConstraint.cards !== undefined ? { cards: rawConstraint.cards }
     : op.cards !== undefined ? op
@@ -1034,7 +1055,8 @@ export function observeCommander(ledger, { board, history = '', turn, decision, 
           .find(text => text === expected);
         return line ? { source: 'engine_history', decision, line } : null;
       }
-      const matching = (player.battlefield ?? []).filter(card => {
+      const seats = rule.player === 'opponent' ? board.filter(seat => seat && !seat.is_you) : [player];
+      const matching = seats.flatMap(seat => seat.battlefield ?? []).filter(card => {
         if (rule.exclude && words(card.name).toLowerCase() === rule.exclude.toLowerCase()) return false;
         if (rule.untapped && card.tapped !== false) return false;
         if (rule.name) return words(card.name).toLowerCase() === rule.name.toLowerCase();
@@ -1046,7 +1068,7 @@ export function observeCommander(ledger, { board, history = '', turn, decision, 
         const part = typeLine.split(/\s+[—–-]\s+/u)[rule.subtype ? 1 : 0];
         return Boolean(part?.toLowerCase().split(/\s+/u).includes((rule.type ?? rule.subtype).toLowerCase()));
       });
-      if (matching.length < rule.count) return null;
+      if (rule.max != null ? matching.length > rule.max : matching.length < rule.count) return null;
       return { source: 'visible_board', decision, ...(observation && { observation, revision }),
         criterion: rule, cards: matching.map(card => ({ id: card.id, name: card.name })) };
     });
@@ -1266,11 +1288,14 @@ export function evaluateMechanicalConstraint(v, p, move) {
   const hit = ids.filter((id) => used.has(id));
   let offered;
   if (kind === 'protect') offered = ids.filter((id) => choices.some((c) => String(c.id) === id && (c.choice_type === 'attacker' || c.choice_type === 'blocker')));
+  else if (kind === 'defend') offered = ids.filter((id) => choices.some((c) => String(c.id) === id && (c.choice_type === 'attacker' || c.choice_type === 'blocker')));
   else if (kind === 'hold') offered = ids.filter((id) => choices.some((c) => String(c.id) === id && PLAY.has(c.action)));
   else offered = ids.filter((id) => choices.some((c) => String(c.id) === id && (PLAY.has(c.action) || c.choice_type === 'attacker')));
   let verdict = 'unrelated';
   if (kind === 'hold') verdict = hit.length ? 'contradicts' : offered.length ? 'consistent' : 'unrelated';
   else if (kind === 'protect') verdict = hit.length ? 'contradicts' : offered.length && (attackDecision || blockDecision) ? 'consistent' : 'unrelated';
+  // defend: home to block. Attacking with it breaks it; blocking with it, or leaving it back, carries it out.
+  else if (kind === 'defend') verdict = !offered.length ? 'unrelated' : attackDecision ? (hit.length ? 'contradicts' : 'consistent') : blockDecision ? 'consistent' : 'unrelated';
   else if (hit.length) verdict = 'consistent';
   else if (offered.length && (passed || attackDecision)) verdict = 'contradicts';
   return { verdict, cards: hit.length ? hit : offered };

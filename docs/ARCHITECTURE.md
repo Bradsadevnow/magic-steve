@@ -94,7 +94,7 @@ The Mana payment path applies this contract to normal casts with fixed printed c
 Commander policy entries separate four lifecycle dimensions without collapsing them into a single condition:
 
 - **Activation condition (`condition.when`)**: why the policy applies at the current moment (for example `behind_on_board` or `opponent_raw_lethal_pressure`). Preservation rules that must hold ahead of an opponent's combat activate on board pressure rather than `facing_attack`.
-- **Protected invariant (`constraint` + `scope`)**: what behavior is required, preferred, or forbidden (`hold`, `use`, `protect`, `open`) and which decisions, phases, seats, and cards it governs.
+- **Protected invariant (`constraint` + `scope`)**: what behavior is required, preferred, or forbidden (`hold`, `use`, `protect`, `defend`, `open`) and which decisions, phases, seats, and cards it governs.
 - **Lifetime (`lifetime.bind`)**: how long the policy persists (`turn` across the full round including the opponent's combat, `strategy#`/`objective#`/`plan#` until that entry closes, or `game`).
 - **Release condition (`exception.unless_tags` / bound closure)**: observable board conditions or verified higher-precedence policies (`authority_tier`, then `priority`) that permit deviation.
 

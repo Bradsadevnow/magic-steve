@@ -77,12 +77,17 @@ const PROMPTS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'prompts
  *      recall records its situation on an empty library (record only).
  *  26 / 21 2026-12-17 (format games / legacy Table): show XMage's cast-from-exile options as casts.
  *  27 / 22 2026-12-17 (format games / legacy Table): each player's exile lists its cards with ids and rules, like the
- *      battlefield, instead of one line of names. */
-export const TABLE_ENV_VERSION = 22;
+ *      battlefield, instead of one line of names.
+ *  28 / 23 2026-12-17: payment steps ("Choose which mana to produce from X", "Pay {B}…?") open with a PAYING block:
+ *      the spell's cost, what is tapped for it, what is still owed, and which color choice strands the spell (paymentLines).
+ *  29 / 24 2026-12-17: the planner contract, from 70 planning calls in four Jund games: strength has its own line and
+ *      a kind put in strength is named as one; control takes "max" (at most, so max 0 is none) and "player": "opponent",
+ *      and a name with a type counts by the name; a defend kind keeps creatures home to block. */
+export const TABLE_ENV_VERSION = 24;
 // ENV_VERSION is every format game's environment (Modern and Commander share it; Brad moved to Modern on 2026-12-17
 // for 2-player balance). It was COMMANDER_TABLE_ENV_VERSION, and the history above says "Commander only" for the
 // versions from before the move. TABLE_ENV_VERSION is the legacy Table's.
-export const ENV_VERSION = 27;
+export const ENV_VERSION = 29;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -507,6 +512,119 @@ export function landPaymentGap(cost, sources) {
   const missing = Object.entries(need).filter(([, n]) => n > 0).map(([col]) => col);
   if (missing.length) return missing;
   return spare >= generic ? [] : ['generic'];
+}
+
+/** A fixed cost's colored pips and generic amount: "{1}{R}{G}" → { pips: ['R','G'], generic: 1 }. */
+function costParts(cost) {
+  const pips = [];
+  let generic = 0;
+  for (const raw of String(cost ?? '').toUpperCase().match(/\{([^}]+)\}/gu) ?? []) {
+    const pip = raw.slice(1, -1);
+    if (/^\d+$/u.test(pip)) generic += Number(pip);
+    else if (/^[WUBRGC]$/u.test(pip)) pips.push(pip);
+    else return null; // hybrid, Phyrexian, X: not modeled, so say nothing rather than mislead
+  }
+  return { pips, generic };
+}
+
+/** Spend produced colors on a cost: matching pips first, then generic. Returns what is still owed and what fit nothing. */
+function applyMana(parts, colors) {
+  const pips = [...parts.pips];
+  let generic = parts.generic;
+  const unused = [];
+  for (const col of colors) {
+    const i = pips.indexOf(col);
+    if (i >= 0) pips.splice(i, 1);
+    else if (generic > 0) generic -= 1;
+    else unused.push(col);
+  }
+  return { pips, generic, unused };
+}
+
+const owedText = (o) => `${o.generic ? `{${o.generic}}` : ''}${o.pips.map(c => `{${c}}`).join('')}` || 'nothing';
+const MANA_FROM = /^Choose which mana to produce from (.+?) \(/u;
+const addedColors = (choice) => {
+  const m = /Add ((?:\{[WUBRGC]\})+)/u.exec(String(choice?.description ?? ''));
+  return m ? m[1].match(/[WUBRGC]/gu) : null;
+};
+
+/**
+ * Remember the color Steve chose from a land while paying for his spell, so the next payment step knows what is paid.
+ * The land is asked about while still untapped; once it taps, its color comes from here.
+ */
+export function noteManaChoice(casting, p, choice) {
+  if (!casting) return;
+  const land = MANA_FROM.exec(String(p?.message ?? ''))?.[1];
+  const picked = (p?.choices ?? []).find(c => String(c.id ?? c.index) === String(choice));
+  const colors = addedColors(picked);
+  if (land && colors) casting.chosen = { ...casting.chosen, [land]: colors };
+}
+
+/**
+ * What a payment step is paying for (environment 28). XMage asks "Choose which mana to produce from Stomping Ground"
+ * and "Pay {B} and draw a card?" without the spell's cost or what is still owed. Game 2026-12-17_22-03-23 had Steve
+ * tap Stomping Ground for {R} toward Wrenn and Six ({R}{G}) with only Blood Crypt ({B}/{R}) left, twice; XMage
+ * cancelled both casts. Game 2026-12-17_21-32-35 had him say yes to "Pay {B}" with every land tapped.
+ * Untapped lands and the mana pool are counted; other sources are named as unknown rather than assumed.
+ */
+export function paymentLines(p, casting = null) {
+  const you = (p?.board ?? []).find(pl => pl.is_you);
+  if (!you || isPriority(p)) return [];
+  const battlefield = you.battlefield ?? [];
+  const nonland = battlefield.filter(c => isManaPermanent(c) && !c.tapped).length;
+  const caveat = nonland ? ` (not counting your ${nonland} untapped nonland mana source${nonland === 1 ? '' : 's'})` : '';
+  const describe = (src) => `${src.id} ${src.name} (${src.colors.map(c => `{${c}}`).join(' or ')})`;
+  const msg = String(p.message ?? '');
+
+  const land = MANA_FROM.exec(msg)?.[1];
+  if (land && casting?.cost) {
+    const parts = costParts(casting.cost);
+    if (!parts) return [];
+    const lines = [`${casting.name} costs ${casting.cost}.`];
+    const paid = [];
+    let unknown = 0;
+    for (const c of battlefield) {
+      if (!isLandCard(c) || !c.tapped || !casting.untapped?.includes(String(c.id))) continue;
+      const colors = casting.chosen?.[c.name] ?? landMana(c, battlefield)?.colors;
+      if (colors?.length === 1 || casting.chosen?.[c.name]) paid.push({ name: c.name, colors: casting.chosen?.[c.name] ?? colors });
+      else unknown += 1;
+    }
+    const owed = applyMana(parts, paid.flatMap(x => x.colors));
+    if (paid.length) {
+      lines.push(`Tapped for it so far: ${paid.map(x => `${x.name} {${x.colors.join('}{')}}`).join(', ')}${owed.unused.length ? `; {${owed.unused.join('}{')}} fits no part of the cost and sits unused` : ''}.`);
+    }
+    if (unknown) lines.push(`${unknown} more land${unknown === 1 ? '' : 's'} tapped for it with a color not shown.`);
+    lines.push(`Still owed before this land: ${owedText(owed)}.`);
+    const asked = battlefield.find(c => isLandCard(c) && !c.tapped && c.name === land);
+    const others = landManaPool(battlefield.filter(c => c !== asked)).sources;
+    lines.push(`Your other untapped lands: ${others.length ? others.map(describe).join(', ') : 'none'}${caveat}.`);
+    for (const c of p.choices ?? []) {
+      const colors = addedColors(c);
+      if (!colors) continue;
+      const after = applyMana(owed, colors);
+      const gap = landPaymentGap(owedText(after) === 'nothing' ? '' : owedText(after), others);
+      const id = String(c.id ?? c.index);
+      lines.push(gap.length
+        ? `  "${id}" {${colors.join('}{')}} here: your other untapped lands can't make ${gap.map(g => g === 'generic' ? 'the generic part' : `{${g}}`).join(', ')}, so the spell would be cancelled.`
+        : `  "${id}" {${colors.join('}{')}} here: the rest (${owedText(after)}) can be paid.`);
+    }
+    return lines;
+  }
+
+  const pay = /^Pay ((?:\{[^}]+\})+)/u.exec(msg);
+  if (pay && p.response_type === 'boolean') {
+    const parts = costParts(pay[1]);
+    if (!parts) return [];
+    const pool = Object.entries(you.mana_pool ?? {}).flatMap(([col, n]) => Array(Math.max(0, Number(n) || 0)).fill(col));
+    const owed = applyMana(parts, pool);
+    const sources = landManaPool(battlefield).sources;
+    const gap = landPaymentGap(owedText(owed) === 'nothing' ? '' : owedText(owed), sources);
+    const have = `Your untapped lands: ${sources.length ? sources.map(describe).join(', ') : 'none'}${pool.length ? `; mana pool {${pool.join('}{')}}` : ''}${caveat}.`;
+    return [have, gap.length
+      ? `${pay[1]} can't be paid from these (missing ${gap.map(g => g === 'generic' ? 'the generic part' : `{${g}}`).join(', ')}): answering yes would fail.`
+      : `They can pay ${pay[1]}.`];
+  }
+  return [];
 }
 
 function landPlayedInCurrentTurn(recent, playerName) {
