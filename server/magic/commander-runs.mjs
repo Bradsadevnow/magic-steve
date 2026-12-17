@@ -43,6 +43,7 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
     const temperature = Number(input.temperature ?? 0.2);
     const run = input.run ?? (batch ? 'autonomous' : 'coaching');
     const calibration = input.calibration === true;
+    const file = !calibration && run !== 'benchmark';
     if (calibration && (batch || run !== 'coaching')) throw new Error('Calibration requires Deal One in Coaching mode.');
     if (!modes.has(run)) throw new Error('Choose a valid game mode.');
     if (!Number.isInteger(count) || count < 1 || count > 100) throw new Error('Choose a game count from 1 to 100.');
@@ -50,14 +51,20 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
     const format = input.format === 'modern' ? 'modern' : 'commander';
     const formatSpec = FORMAT_SPECS[format];
     const choices = workshop.deckChoices ? workshop.deckChoices(format) : workshop.commanderChoices();
-    const steve = workshop.resolveDeck ? workshop.resolveDeck(input.steve, choices, format) : workshop.resolveCommander(input.steve, choices);
-    const opponent = input.opponent === 'mirror' ? steve : (workshop.resolveDeck ? workshop.resolveDeck(input.opponent, choices, format) : workshop.resolveCommander(input.opponent, choices));
+    let steve = workshop.resolveDeck ? workshop.resolveDeck(input.steve, choices, format) : workshop.resolveCommander(input.steve, choices);
+    let opponent = input.opponent === 'mirror' ? steve : (workshop.resolveDeck ? workshop.resolveDeck(input.opponent, choices, format) : workshop.resolveCommander(input.opponent, choices));
     const pilot = await pinPilot(input.provider, input.model);
     const rules = input.rules === true;
     const rulesData = rules ? loadRules() : null;
     if (rules && !rulesData) throw new Error('Build the rules index in Workshop or turn off Rules on the Table.');
     const shared = input.shared !== false;
     const library = shared ? structuredClone(snapshotKnowledge()) : [];
+    if (file && steve.deckId?.startsWith('stock:')) {
+      // Keep playing the stock list, but give its game archive a Workshop deck the operator can open.
+      const { id } = workshop.openStock(input.steve, { format });
+      steve = { ...steve, id, deckId: `workshop:${id}` };
+      if (input.opponent === 'mirror') opponent = steve;
+    }
     const memoryBranch = 'main';
     // deck_memory "empty" plays without the deck's memory even when it has some (2026-12-15: seeded vs play-to-learn arms).
     const emptyChosen = input.deck_memory === 'empty';
@@ -100,7 +107,7 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
         knowledge_revisions: library.map(({ id, revision }) => ({ id, revision })),
         rules: rules ? { effective: rulesData.effective } : null,
       },
-      input: { mode: 'knowledge', run_mode: run, launch: true, file: false, rules, temperature,
+      input: { mode: 'knowledge', run_mode: run, launch: true, file, rules, temperature,
         calibration, paused: calibration || input.paused === true, review: calibration || input.review !== false },
       table: { format, deck: steve, opponent, files, pilot, rulesData, library, emptyMemory: memoryMode === 'empty', memoryBranch, pinnedRevision, recallConfig, promptMode, retrievalMode, policyMode, knowledgeRouting, pinnedPrompts, promptSha },
     };
@@ -112,7 +119,7 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
     openingCalibration = input.calibration === true;
     try {
       const match = await pin(input, false);
-      return await magic.start({ ...match.input, file: !match.input.calibration && match.input.run_mode !== 'benchmark' }, match.table);
+      return await magic.start(match.input, match.table);
     } finally { openingCalibration = false; opening = false; }
   }
 
@@ -130,6 +137,7 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
         const usage = totals => (totals?.prompt_tokens ?? 0) + (totals?.completion_tokens ?? 0);
         run.games.push({ id: game.id, status: completed ? 'completed' : 'interrupted',
           winner: completed ? game.result.winner : null, end: end ?? null, error: game.error,
+          ...(game.filed && { filed: game.filed }),
           decisions: game.totals?.decisions ?? null, decision_tokens: usage(game.totals), planning_tokens: usage(game.totals?.planning) });
         run.current = null;
         write(run);

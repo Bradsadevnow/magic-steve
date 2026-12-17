@@ -294,8 +294,19 @@
             <div class="table-board">
               <section id="table-turn-banner" class="table-turn-banner" aria-label="Turn and priority" aria-live="polite"></section>
               <section id="table-them" class="table-side table-side--them" aria-label="Opponent"></section>
-              <section id="table-middle" class="table-middle" aria-label="Stack and combat"></section>
+              <section id="table-middle" class="table-middle" aria-label="Stack"></section>
               <section id="table-me" class="table-side table-side--me" aria-label="Steve"></section>
+              <svg id="table-combat-arrows" class="table-combat-arrows" aria-hidden="true" focusable="false">
+                <defs>
+                  <marker id="table-attack-tip" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="4" markerHeight="4" orient="auto">
+                    <path d="M0 0 10 5 0 10Z" class="table-attack-tip"></path>
+                  </marker>
+                  <marker id="table-block-tip" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="4" markerHeight="4" orient="auto">
+                    <path d="M0 0 10 5 0 10Z" class="table-block-tip"></path>
+                  </marker>
+                </defs>
+                <g></g>
+              </svg>
             </div>
           </div>
         </div>

@@ -40,7 +40,7 @@ import { boardFacts, inferDecisionType, renderKnowledgeBlock, situationTags } fr
 import { lessonLine } from './lessons.mjs';
 import {
   MODES, PLANNING_MODES, MEMORY_MODES, KNOWLEDGE_MODES, RECALL_SHOWN, renderRecall, systemPrompt, planningSystemPrompt, assembleDecisionSystemPrompt, renderBoard, renderDecision, renderTurnFeasibility, protectedManaGuidance, parseReply, validateReply,
-  fallbackMove, onlyPass, passIsLegal, isPriority, isNumericDecision,
+  fallbackMove, onlyPass, passIsLegal, isPriority, isNumericDecision, exileCast,
 } from './decide.mjs';
 import { createInvestigationService, MAX_INVESTIGATION_HOPS, parseInvestigationRequest } from './investigate.mjs';
 
@@ -53,7 +53,8 @@ export function castingLine(casting) {
   if (!casting) return '';
   const verb = casting.action === 'activate' ? 'activating' : 'casting';
   const whose = casting.by === 'brad' ? 'Brad chose it for you' : 'your reason when you chose it';
-  return `You're in the middle of ${verb} your ${casting.name}; ${whose}: "${casting.why || 'none given'}". This decision is part of it.`;
+  const spell = casting.fromExile ? `${casting.name} from exile` : `your ${casting.name}`;
+  return `You're in the middle of ${verb} ${spell}; ${whose}: "${casting.why || 'none given'}". This decision is part of it.`;
 }
 
 const names = (cards) => (cards || []).map((c) => c.name).filter(Boolean);
@@ -105,7 +106,9 @@ function startedCasting(p, move, why, by) {
   if (!isPriority(p) || move?.args?.choice == null) return null;
   const c = (p.choices || []).find((x) => String(x.id ?? x.index) === String(move.args.choice));
   if (!c || !['cast', 'activate'].includes(c.action)) return null;
-  return { name: c.name || c.description || 'spell', action: c.action, why: String(why || '').slice(0, 200), by };
+  const fromExile = Boolean(exileCast(p, c));
+  return { name: c.name || c.description || 'spell', action: fromExile ? 'cast' : c.action,
+    ...(fromExile && { fromExile }), why: String(why || '').slice(0, 200), by };
 }
 import {
   createLedger, applyOps, raiseFlags, raisePolicyReviewFlags, expireTurnPolicies,

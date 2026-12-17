@@ -350,8 +350,11 @@ export function createMagicRuntime({
         // No post-game "did he follow it?" check (retired 2026-12-15, Brad: "that's theater"; lessons.mjs).
         g.status = 'finished';
         changed();
-        if (opts.file && fileGame && !['stopped', 'numeric_recovery_stopped'].includes(res.endReason)) {
-          try { g.filed = await fileGame(g.id); } catch (e) { g.filed = { ok: false, error: e.message }; }
+        const canFile = workshop
+          ? res.events > 0 && ['game_over', 'player_dead'].includes(res.endReason)
+          : !['stopped', 'numeric_recovery_stopped'].includes(res.endReason);
+        if (opts.file && fileGame && canFile) {
+          try { g.filed = await fileGame(g.id, { recap: !workshop?.batchId, automatic: true }); } catch (e) { g.filed = { ok: false, error: e.message }; }
           changed();
         }
       } catch (e) {

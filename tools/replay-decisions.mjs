@@ -15,6 +15,8 @@
 //     --scenarios scenarios.json --out ../magic-steve-experiments/elven-empire-env9/replay-1 \
 //     [--memory empty,recorded] [--recall situated,semantic] [--prompt modular,monolithic] [--repeats 1]
 //   ... or, without an answer key: --game <game id> --decisions 12,29,40
+//   --reasoning-effort low|medium|high asks a local model with effort levels (gpt-oss) to reason that hard.
+//   --thinking on|off and --max-tokens N override the recorded game's thinking and token cap on every call.
 //   --model <name> asks another model Unsloth serves (Studio's "Switch model by request" must be on for one that isn't
 //   loaded); --brain openai asks the configured OpenAI model instead (--model overrides it).
 //   The decision part of each prompt is drawn again by today's renderer; --as-recorded keeps the text the game showed.
@@ -577,7 +579,18 @@ async function main() {
     } else {
       const pinned = { ...memory.getLlmConfig(), ...(args.model ? { model: args.model } : {}) };
       modelName = pinned.model || 'loaded local model';
-      callModel = ({ messages, temperature, maxTokens, enableThinking }) => callUnslothChat({ messages, temperature, maxTokens, enableThinking, timeoutMs: 300000 }, pinned);
+      const reasoningEffort = args['reasoning-effort'] || undefined;
+      callModel = ({ messages, temperature, maxTokens, enableThinking }) => callUnslothChat({ messages, temperature, maxTokens, enableThinking, reasoningEffort, timeoutMs: 300000 }, pinned);
+      if (reasoningEffort) modelName += ` (reasoning ${reasoningEffort})`;
+    }
+    // --thinking on|off and --max-tokens N override every call (a reasoning model needs room to think; the recorded
+    // game's own settings are the default).
+    if (args.thinking != null || args['max-tokens'] != null) {
+      const base = callModel;
+      const thinking = args.thinking == null ? null : /^(on|true|1|yes)$/iu.test(args.thinking);
+      const cap = Number(args['max-tokens']) || null;
+      callModel = request => base({ ...request, ...(thinking != null && { enableThinking: thinking }), ...(cap && { maxTokens: cap }) });
+      modelName += ` (thinking ${thinking == null ? 'as recorded' : thinking ? 'on' : 'off'}${cap ? `, ${cap} tokens` : ''})`;
     }
     console.log(`Model: ${modelName}`);
     const recallOverride = args['recall-config'] ? JSON.parse(fs.readFileSync(args['recall-config'], 'utf8')) : {};

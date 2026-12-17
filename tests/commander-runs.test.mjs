@@ -36,7 +36,10 @@ test('Commander batch pins both lists, stops at a game boundary, and persists it
         assert.deepEqual(table.library, [{ id: 'elves', revision: 2 }]);
         assert.equal(table.files.deck.sha256, table.files.opponent.sha256);
         assert.equal(table.pilot.model, 'Test Gemma');
-        if (input.run_mode === 'coaching') return table;
+        if (input.run_mode === 'coaching') {
+          assert.equal(input.file, !input.calibration);
+          return table;
+        }
         assert.equal(input.run_mode, 'benchmark');
         assert.equal(input.file, false);
         assert.equal(table.emptyMemory, false);
@@ -82,13 +85,14 @@ test('Commander batch pins both lists, stops at a game boundary, and persists it
   const empty = await runs.deal({ ...input, deck_memory: 'empty' });
   assert.equal(empty.emptyMemory, true);
   assert.equal(empty.pinnedRevision, 0);
+  await runs.deal({ ...input, calibration: true });
   assert.equal((await runs.deal(input)).pinnedRevision, 5, 'latest stays the default');
 });
 
 test('a batch reads one knowledge snapshot for every game, so learning mid-batch can\'t change an arm (M-17)', async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'steve-commander-freeze-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const deck = { id: 'elf', deckId: 'workshop:elf', name: 'Elven Empire', version: 1, draft: { commander: 'Lathril' } };
+  const deck = { id: 'precon-elf', deckId: 'stock:elven-empire', name: 'Elven Empire', version: 'stock', draft: { commander: 'Lathril' } };
   let revision = 2;
   let snapshots = 0;
   let memoryRevision = 3;
@@ -97,17 +101,24 @@ test('a batch reads one knowledge snapshot for every game, so learning mid-batch
   let game = null;
   const runs = createCommanderRuns({
     directory: () => root,
-    workshop: { commanderChoices: () => [], resolveCommander: () => deck },
+    workshop: { commanderChoices: () => [], resolveCommander: () => deck,
+      openStock: () => ({ id: 'elf' }) },
     pinPilot: async provider => ({ provider, model: 'Test', thinking: false, maxTokens: 4096 }),
     snapshotKnowledge: () => { snapshots++; return [{ id: 'k_pressure', revision }]; },
-    readDeckMemory: () => ({ revision: memoryRevision }),
+    readDeckMemory: ({ deckId }) => {
+      assert.equal(deckId, 'workshop:elf');
+      return { revision: memoryRevision };
+    },
     getRecallConfig: () => recallConfig,
     prepare: () => { const file = path.join(root, 'elf.dck'); fs.writeFileSync(file, 'Elf deck'); return file; },
     magic: {
       current: () => game,
       async start(input, table) {
         assert.equal(input.run_mode, 'autonomous');
-        assert.equal(input.file, false, 'file selected games after the batch');
+        assert.equal(input.file, true, 'file each completed practice game');
+        assert.equal(table.deck.deckId, 'workshop:elf');
+        assert.equal(table.deck.version, 'stock');
+        assert.equal(table.opponent, table.deck);
         assert.equal(table.pinnedRevision, 3);
         assert.equal(table.recallConfig.context.decisionMemories, 4);
         assert.ok(table.pinnedPrompts.planning);
@@ -116,6 +127,7 @@ test('a batch reads one knowledge snapshot for every game, so learning mid-batch
         memoryRevision += 1;
         recallConfig.context.decisionMemories += 1;
         game = { id: `g${seen.length}`, busy: false, status: 'finished', done: Promise.resolve(),
+          filed: { ok: true, exchangeId: seen.length },
           result: { end_reason: 'player_dead', winner: 'opponent', events: 1 }, totals: { decisions: 1 } };
       },
     },
@@ -126,4 +138,5 @@ test('a batch reads one knowledge snapshot for every game, so learning mid-batch
   assert.equal(seen[0].pinnedPrompts, seen[1].pinnedPrompts);
   assert.match(run.settings.prompt_sha256, /^[a-f0-9]{64}$/u);
   assert.equal(snapshots, 1);
+  assert.deepEqual(runs.list()[0].games.map(({ filed }) => filed.exchangeId), [1, 2]);
 });

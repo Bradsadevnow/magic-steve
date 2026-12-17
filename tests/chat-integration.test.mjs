@@ -432,4 +432,25 @@ test('cockpit API streams drafts, commits once, persists thinking, and aborts cl
   const imageOnly = await (await post('/api/chat', { message: '', image: shotImage })).json();
   assert.equal(imageOnly.ok, false);
   assert.match(imageOnly.error, /empty/);
+
+  // A finished Workshop loss is available for extraction even when Steve's recap reply is invalid.
+  const gameId = '2026-12-17_12-00-00_knowledge';
+  const gameDir = path.join(root, 'data', 'magic', 'games', gameId);
+  fs.mkdirSync(gameDir, { recursive: true });
+  const deckId = 'workshop:' + workshopStart.deck.id;
+  fs.writeFileSync(path.join(gameDir, 'meta.json'), JSON.stringify({
+    deck: 'Integration brew', opponent_deck: 'Stock Tokens', run_mode: 'autonomous',
+    workshop: { id: workshopStart.deck.id, version: 1, deck_memory: { mode: 'empty', deck_id: deckId, branch: 'main', revision: 0 } },
+  }));
+  fs.writeFileSync(path.join(gameDir, 'result.json'), JSON.stringify({ end_reason: 'player_dead', winner: 'opponent', events: 1 }));
+  const fileGame = () => post(`/api/magic/games/${gameId}/file`, {});
+  assert.match((await (await fileGame()).json()).error, /saved in Deck Memory/);
+  assert.match((await (await fileGame()).json()).error, /saved in Deck Memory/);
+  const scope = '?deckId=' + encodeURIComponent(deckId);
+  const memoryResponse = await (await fetch(base + '/api/memory/exchanges' + scope)).json();
+  assert.equal(memoryResponse.exchanges.length, 1);
+  const archivedGame = await (await fetch(base + '/api/memory/exchanges/' + memoryResponse.exchanges[0].id + scope)).json();
+  assert.match(archivedGame.exchange.turns.at(-1).text, /Steve lost/);
+  assert.deepEqual(archivedGame.exchange.proposals, []);
+  assert.equal(fs.existsSync(path.join(gameDir, 'workshop-recap.json')), false);
 });

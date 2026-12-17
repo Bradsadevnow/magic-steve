@@ -223,6 +223,30 @@ test('fallbacks: pass where legal, otherwise the first legal option, labelled di
 
 // ---- a whole scripted game -------------------------------------------------------------
 
+test('a cast from exile keeps its XMage choice ID and is described as a spell during follow-up choices', async (t) => {
+  const { record } = tempRecord(t);
+  const exiled = { id: 'p105', name: 'Voice of Victory', rules: ["Your opponents can't cast spells during your turn."] };
+  const p = { ...D.burst,
+    board: [board[0], { ...board[1], exile: [exiled, { id: 'p106', name: 'Relic' }] }],
+    choices: [
+      { id: 'p105', name: exiled.name, action: 'activate', playable_abilities: ['Cast Voice of Victory'] },
+      { id: 'p106', name: 'Relic', action: 'activate', playable_abilities: ['Return Relic to your hand'] },
+      { id: 'p107', name: exiled.name, action: 'activate', playable_abilities: ['Cast Voice of Victory'] },
+    ],
+  };
+  const followup = { ...D.start, action_type: 'GAME_CHOOSE_ABILITY', message: 'Choose how to cast Voice of Victory',
+    choices: [{ index: 0, description: 'Cast Voice of Victory' }, { index: 1, description: 'Cancel' }] };
+  const bridge = fakeBridge([p, followup, D.over]);
+  const model = fakeModel(['{"choice":"p105","why":"Develop a threat"}', '{"choice":"0"}']);
+  await playGame({ bridge, callModel: model.call, record, mode: 'planning' });
+  const [first, second] = model.seen.map(call => call.messages.at(-1).content);
+  assert.match(first, /Cast Voice of Victory from exile · Your opponents can't cast spells during your turn\. -> "p105"/);
+  assert.match(first, /Relic \(activate\) -> "p106"/);
+  assert.match(first, /Voice of Victory \(activate\) -> "p107"/, 'a matching name does not establish the zone');
+  assert.match(second, /in the middle of casting Voice of Victory from exile/);
+  assert.deepEqual(bridge.calls.filter(([name]) => name === 'choose_action').map(([, args]) => args), [{ choice: 'p105' }, { choice: '0' }]);
+});
+
 test('a scripted game labels every outcome, keeps first failures, and records cost', async (t) => {
   const { dir, record } = tempRecord(t);
   const script = [D.start, D.mulligan, D.land, D.empty, D.burst, D.again, D.over];

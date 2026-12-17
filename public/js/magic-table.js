@@ -57,14 +57,13 @@ export function classifyPermanent(c, catalogType = '') {
 export function buildCombatMap(state) {
   const byId = new Map();
   const byName = new Map();
-  if (!state) return { byId, byName };
-  const combat = state.combat?.length
-    ? state.combat
-    : (state.incoming_attackers || []).map(a => ({ attackers: [a], defending: 'Steve', blockers: [] }));
+  const arrows = [];
+  const combat = state?.combat ?? (state?.incoming_attackers || []).map(a =>
+    ({ attackers: [a], defending: 'Steve', blockersUnreported: true }));
   const record = (card, info) => {
     if (!card) return;
     if (card.id != null && card.id !== '') byId.set(String(card.id), info);
-    if (card.name && !byName.has(card.name)) byName.set(card.name, info);
+    else if (card.name) byName.set(card.name, info);
   };
   for (const group of combat) {
     const attackers = group.attackers || [];
@@ -72,13 +71,34 @@ export function buildCombatMap(state) {
     const attackerNames = attackers.map(a => a.name).filter(Boolean);
     const blockerNames = blockers.map(b => b.name).filter(Boolean);
     for (const a of attackers) {
-      record(a, { role: 'attacker', target: group.defending || 'Defender', blockedBy: blockerNames });
+      record(a, { role: 'attacker', target: group.defending || 'Defender not reported',
+        blockedBy: blockerNames, blocked: group.blocked, blockersUnreported: group.blockersUnreported });
+      if (!a.id) continue;
+      if (blockers.length) {
+        for (const b of blockers) {
+          if (b.id) arrows.push({ kind: 'block', from: String(b.id), to: String(a.id) });
+        }
+      } else if (!group.blocked && !group.blockersUnreported && group.defending) {
+        arrows.push({ kind: 'attack', from: String(a.id), defender: group.defending });
+      }
     }
     for (const b of blockers) {
       record(b, { role: 'blocker', blocking: attackerNames });
     }
   }
-  return { byId, byName };
+  return { byId, byName, arrows };
+}
+
+function combatCurve(source, target, origin) {
+  const a = source.getBoundingClientRect();
+  const b = target.getBoundingClientRect();
+  const x1 = a.left + a.width / 2 - origin.left;
+  const x2 = b.left + b.width / 2 - origin.left;
+  const down = b.top + b.height / 2 > a.top + a.height / 2;
+  const y1 = (down ? a.bottom : a.top) - origin.top;
+  const y2 = (down ? b.top - 4 : b.bottom + 4) - origin.top;
+  const mid = (y1 + y2) / 2;
+  return `M ${x1} ${y1} C ${x1} ${mid}, ${x2} ${mid}, ${x2} ${y2}`;
 }
 
 // Counters whose number the card's own rules depend on ("enters with X charge counters", "the number of charge counters
@@ -178,6 +198,11 @@ export class MagicTable {
     this.them = get('table-them');
     this.me = get('table-me');
     this.middle = get('table-middle');
+    this.combatOverlay = get('table-combat-arrows');
+    if (this.combatOverlay && globalThis.ResizeObserver) {
+      this.combatResize = new ResizeObserver(() => this.queueCombatArrows());
+      this.combatResize.observe(this.combatOverlay.parentElement);
+    }
     this.turnBanner = get('table-turn-banner');
     const feedbackRoot = get('table-decision-feedback');
     this.feedback = feedbackRoot ? new DecisionFeedback(document, feedbackRoot, {
@@ -487,7 +512,11 @@ export class MagicTable {
     this.status.textContent = this.statusText(table);
     this.liveRecall?.update(g?.id, table.recalls, table.knowledge_recalls, table.decisions, table.plans);
     this.feedback?.update(g?.id, table.decisions || [], table.proposal || null, table.pending || null);
-    if (!g) return;
+    if (!g) {
+      this.combatArrows = [];
+      this.queueCombatArrows();
+      return;
+    }
     const canTalk = live && g.status === 'running' && g.run_mode !== 'benchmark';
     this.chatInput.disabled = !canTalk || Boolean(c.talking);
     this.chatInput.placeholder = !live ? 'The game is over.' : g.run_mode === 'benchmark' ? 'Benchmark games are unassisted: no chat.'
@@ -497,6 +526,8 @@ export class MagicTable {
     const combatMap = buildCombatMap(table.seat_state || table.pending);
     this.drawSide(this.them, players.find(p => !p.is_you), false, g.workshop?.commanders?.opponent, combatMap);
     this.drawSide(this.me, players.find(p => p.is_you), true, g.workshop?.commanders?.steve, combatMap);
+    this.combatArrows = combatMap.arrows;
+    this.queueCombatArrows();
     this.drawTurn(table);
     this.drawMiddle(table.seat_state || table.pending);
     this.drawDecision(table.pending, table.proposal);
@@ -542,8 +573,11 @@ export class MagicTable {
     node.type = 'button';
     const counterList = formatCounters(c);
     const attachList = Array.isArray(c.attachments) ? c.attachments.map(a => a.name || a).filter(Boolean) : [];
+    const combatStatus = combat?.blockedBy?.length ? `Blocked by ${combat.blockedBy.join(', ')}`
+      : combat?.blocked ? 'Blocked · no blockers remain'
+        : combat?.blockersUnreported ? 'Blockers not reported' : '';
     const combatNote = combat?.role === 'attacker'
-      ? `Attacking → ${combat.target}${combat.blockedBy?.length ? ` (blocked by ${combat.blockedBy.join(', ')})` : ''}`
+      ? [`Attacking → ${combat.target}`, combatStatus].filter(Boolean).join(' · ')
       : combat?.role === 'blocker'
         ? `Blocking ${combat.blocking?.join(', ') || 'attacker'}`
         : '';
@@ -568,7 +602,8 @@ export class MagicTable {
     if (c.mana_cost) node.append(el('span', 'mtg-card-cost', c.mana_cost.replace(/[{}]/gu, '')));
     if (c.power != null && c.toughness != null) node.append(el('span', 'mtg-card-pt', `${c.power}/${c.toughness}`));
     if (combat?.role === 'attacker') {
-      node.append(el('span', 'mtg-card-combat is-attacker', `⚔ → ${combat.target}`));
+      const label = combat.blocked && !combat.blockedBy.length ? '⚔ Blocked' : `⚔ → ${combat.target}`;
+      node.append(el('span', 'mtg-card-combat is-attacker', label));
     } else if (combat?.role === 'blocker') {
       const targetName = combat.blocking?.[0] || 'attacker';
       node.append(el('span', 'mtg-card-combat is-blocker', `🛡 ${targetName}`));
@@ -620,13 +655,14 @@ export class MagicTable {
         groups.push(entry);
       }
     }
-    return groups.map(g => this.card(g.card, {
-      choosable: g.choosable,
-      small,
-      stackCount: g.count,
-      isCommander: g.isCmdr,
-      combat: g.combat,
-    }));
+    return groups.map(g => {
+      const card = this.card(g.card, {
+        choosable: g.choosable, small, stackCount: g.count, isCommander: g.isCmdr, combat: g.combat,
+      });
+      if (g.card.id) card.dataset.permanentId = String(g.card.id);
+      if (g.count === 1) card.dataset.defender = g.card.name;
+      return card;
+    });
   }
 
   choiceIds() {
@@ -662,8 +698,10 @@ export class MagicTable {
     const lands = grouped.land;
     const untappedLands = lands.filter(c => !c.tapped).length;
     const head = el('div', 'table-side-head');
+    const life = el('span', 'table-life', `❤ ${player.life}`);
+    life.dataset.defender = player.name || (mine ? 'Steve' : '');
     head.append(el('span', 'table-name', mine ? 'Steve' : player.name),
-      el('span', 'table-life', `❤ ${player.life}`),
+      life,
       el('span', 'table-count', `🂠 ${player.hand_size ?? (player.hand || []).length} in hand`),
       zoneDrawer(`📚 ${player.library_size}`, 'Library', `${player.library_size ?? '?'} cards remaining in deck.`));
     if (lands.length) head.append(el('span', 'table-count', `🌿 ${untappedLands}/${lands.length} lands`));
@@ -783,31 +821,38 @@ export class MagicTable {
       this.middle.append(drawer);
     }
     if (!stack.length) this.middle.append(el('div', 'table-stack-clear', '✦ Stack clear'));
-    const combat = p.combat?.length ? p.combat : (p.incoming_attackers || []).map(a => ({ attackers: [a], defending: 'Steve' }));
-    if (combat.length) {
-      const box = el('section', 'table-combat');
-      box.append(el('h4', 'table-zone', '⚔ Combat · XMage assignments'));
-      for (const group of combat) {
-        const lane = el('div', 'table-combat-lane');
-        const attackers = el('div', 'table-combat-creatures');
-        for (const a of group.attackers || []) attackers.append(this.combatCard(a));
-        const blocks = el('div', 'table-combat-creatures');
-        for (const b of group.blockers || []) blocks.append(this.combatCard(b));
-        if (!group.blockers?.length) blocks.append(el('span', 'subtext', group.blocked
-          ? 'Blocked · no blockers remain in this group' : p.combat?.length ? 'No blockers assigned' : 'Blockers not reported'));
-        lane.append(attackers, el('span', 'table-combat-arrow', '⚔'), blocks,
-          el('span', 'table-combat-defender', `→ ${group.defending || 'Defender not reported'}`));
-        box.append(lane);
-      }
-      this.middle.append(box);
-    }
   }
 
-  combatCard(card) {
-    const wrap = el('div', 'table-combat-card');
-    wrap.append(this.card(card, { small: true }), el('span', '',
-      `${card.name}${card.id ? ` [${card.id}]` : ''}${card.power != null ? ` · ${card.power}/${card.toughness ?? '?'}` : ''}`));
-    return wrap;
+  queueCombatArrows() {
+    if (!this.combatOverlay || this.combatFrame != null) return;
+    this.combatFrame = requestAnimationFrame(() => {
+      this.combatFrame = null;
+      this.drawCombatArrows();
+    });
+  }
+
+  drawCombatArrows() {
+    const svg = this.combatOverlay;
+    const paths = svg.querySelector('g');
+    paths.replaceChildren();
+    if (!this.combatArrows?.length) return;
+    const bounds = svg.getBoundingClientRect();
+    if (!bounds.width || !bounds.height) return;
+    svg.setAttribute('viewBox', `0 0 ${bounds.width} ${bounds.height}`);
+    const board = svg.parentElement;
+    const cards = new Map([...board.querySelectorAll('[data-permanent-id]')].map(node => [node.dataset.permanentId, node]));
+    const defenders = [...board.querySelectorAll('[data-defender]')];
+    for (const arrow of this.combatArrows) {
+      const source = cards.get(arrow.from);
+      const matches = arrow.defender ? defenders.filter(node => node.dataset.defender === arrow.defender) : [];
+      const target = arrow.to ? cards.get(arrow.to) : matches.length === 1 ? matches[0] : null;
+      if (!source || !target) continue;
+      const path = doc.createElementNS(svg.namespaceURI, 'path');
+      path.setAttribute('d', combatCurve(source, target, bounds));
+      path.setAttribute('class', `table-combat-link table-combat-link--${arrow.kind}`);
+      path.setAttribute('marker-end', `url(#table-${arrow.kind}-tip)`);
+      paths.append(path);
+    }
   }
 
   /**

@@ -74,12 +74,13 @@ const PROMPTS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'prompts
  *  25      2026-12-17: the gameplay identity no longer says "a Commander player" (every Modern game read it); it is
  *      format-neutral, and the matchup line opens with the format ("This is a Modern game: two players, 20 life
  *      each."). The planning prompt's task example casts a <Card Name>, not a <Commander Name>. Situated knowledge
- *      recall records its situation on an empty library (record only). */
-export const TABLE_ENV_VERSION = 20;
+ *      recall records its situation on an empty library (record only).
+ *  26 / 21 2026-12-17 (format games / legacy Table): show XMage's cast-from-exile options as casts. */
+export const TABLE_ENV_VERSION = 21;
 // ENV_VERSION is every format game's environment (Modern and Commander share it; Brad moved to Modern on 2026-12-17
 // for 2-player balance). It was COMMANDER_TABLE_ENV_VERSION, and the history above says "Commander only" for the
 // versions from before the move. TABLE_ENV_VERSION is the legacy Table's.
-export const ENV_VERSION = 25;
+export const ENV_VERSION = 26;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -768,10 +769,26 @@ function playerBlock(p, { includeHand = true } = {}) {
 
 const ACTION_WORDS = { land: 'play land', cast: 'cast', activate: 'activate', attack: 'attack with', block: 'block with' };
 
+/** The bridge can label a spell outside the hand as "activate". Match its cast option to the exiled object by ID. */
+export function exileCast(p, choice) {
+  if (!isPriority(p) || choice?.id == null) return null;
+  const abilities = choice.playable_abilities ?? [];
+  const isCast = choice.action === 'cast' ||
+    (choice.action === 'activate' && abilities.length > 0 && abilities.every(ability => /^cast\s/iu.test(ability)));
+  if (!isCast) return null;
+  const id = String(choice.id);
+  return (p.board ?? []).flatMap(player => player.exile ?? []).find(card => card.id != null && String(card.id) === id) ?? null;
+}
+
 /** One legal choice, with its answer set apart in quotes at the end. Game 2 showed that a
  * line starting "p13: land Mountain" gets copied whole; the quoted id is the thing to copy. */
-function choiceLine(c, owners = new Map()) {
+function choiceLine(c, owners, exiled) {
   const key = c.id ?? String(c.index);
+  if (exiled) {
+    const cost = c.mana_cost || exiled.mana_cost;
+    const details = [cost ? `mana cost ${cost}` : '', ...cleanRules(exiled.rules)];
+    return `  Cast ${exiled.name || c.name} from exile${details.filter(Boolean).map(detail => ` · ${detail}`).join('')} -> "${key}"`;
+  }
   const reportedAbility = [c.source_card, c.ability_text].filter(Boolean).join(' - ');
   const what = c.description ?? (reportedAbility || (c.name === 'Ability' ? 'Ability (source and effect unavailable)' : c.name)) ?? key;
   const detail = [];
@@ -952,7 +969,7 @@ export function renderDecision(p, { recent = '', feasibility = false, paymentGui
     out.push('', isBlocker ? '=== AVAILABLE BLOCKERS (use these IDs before the colon in each pair) ==='
       : '=== LEGAL CHOICES (answer with the quoted id after the arrow) ===');
     const owners = permanentOwners(p.board);
-    for (const c of p.choices) out.push(choiceLine(c, owners));
+    for (const c of p.choices) out.push(choiceLine(c, owners, exileCast(p, c)));
   } else if (isNumericDecision(p)) {
     out.push('', p.response_type === 'multi_amount'
       ? 'Submit an amounts list for this decision.' : 'Submit a whole number in the JSON field "amount".');

@@ -279,7 +279,7 @@ export function extractJsonProposal(rawText) {
   };
 }
 
-export async function callUnslothChat({ messages, temperature, maxTokens, timeoutMs = 45000, enableThinking, onDelta, signal }, pinnedConfig = null) {
+export async function callUnslothChat({ messages, temperature, maxTokens, timeoutMs = 45000, enableThinking, reasoningEffort, onDelta, signal }, pinnedConfig = null) {
   const cfg = pinnedConfig ?? getLlmConfig();
   const model = cfg.model || await resolveActiveModel();
   const url = `${cfg.baseUrl}/chat/completions`;
@@ -295,6 +295,8 @@ export async function callUnslothChat({ messages, temperature, maxTokens, timeou
       stream: typeof onDelta === 'function',
       ...(typeof onDelta === 'function' ? { stream_options: { include_usage: true } } : {}),
       ...(typeof enableThinking === 'boolean' ? { enable_thinking: enableThinking } : {}),
+      // gpt-oss and other models with effort levels (low, medium, high); only sent when asked for.
+      ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
     }),
     signal: chatSignal(signal, timeoutMs),
   });

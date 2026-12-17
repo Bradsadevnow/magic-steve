@@ -249,23 +249,53 @@ test('the turn banner uses the observed phase and priority, with an honest legac
   assert.equal(table.turnBanner.children[2].children[1].textContent, 'Not reported', 'a decision request is not proof of priority');
 });
 
-test('combat preserves XMage groups, multiple blockers, missing blockers and an empty newer stack', () => {
-  const table = new MagicTable({ getElementById: () => null, createElement: () => new Element() });
-  table.middle = new Element(); table.picked = new Set();
-  table.drawMiddle({ stack: [], combat: [
-    { attackers: [{ id: 'a1', name: 'Attacker', power: 5, toughness: 5 }],
+test('combat arrows connect the recorded cards and clear without a combat panel', () => {
+  const table = new MagicTable({
+    getElementById: () => null, createElement: () => new Element(), createElementNS: () => new Element(),
+  });
+  table.middle = new Element();
+  const paths = new Element();
+  const rect = (left, top, width, height) => ({ left, top, width, height, bottom: top + height });
+  const anchor = (key, id, x, y) => ({ dataset: { [key]: id }, getBoundingClientRect: () => rect(x, y, 40, 30) });
+  const cards = [
+    anchor('permanentId', 'a1', 100, 100), anchor('permanentId', 'a3', 200, 200),
+    anchor('permanentId', 'b1', 160, 200), anchor('permanentId', 'b2', 250, 200),
+  ];
+  table.combatOverlay = new Element();
+  Object.assign(table.combatOverlay, {
+    querySelector: () => paths, getBoundingClientRect: () => rect(10, 30, 400, 260),
+    parentElement: { querySelectorAll: selector => selector === '[data-permanent-id]'
+      ? cards : [anchor('defender', 'Wrenn and Six', 200, 100)] },
+  });
+  const combat = [
+    { attackers: [{ id: 'a1', name: 'Attacker' }],
       blockers: [{ id: 'b1', name: 'Elf' }, { id: 'b2', name: 'Elf' }], defending: 'Steve', blocked: true },
     { attackers: [{ id: 'a2', name: 'Second attacker' }], blocked: true, defending: 'Mage' },
-    { attackers: [{ id: 'a3', name: 'Third attacker' }], blocked: false, defending: 'Mage' },
-  ] });
-  assert.equal(table.middle.children[0].textContent, '✦ Stack clear');
-  const lanes = table.middle.children[1].children.slice(1);
-  assert.equal(lanes[0].children[0].children[0].children[1].textContent, 'Attacker [a1] · 5/5');
-  assert.deepEqual(lanes[0].children[2].children.map(n => n.children[1].textContent), ['Elf [b1]', 'Elf [b2]']);
-  assert.match(lanes[1].children[2].children[0].textContent, /Blocked · no blockers remain/);
-  assert.equal(lanes[2].children[2].children[0].textContent, 'No blockers assigned');
-  table.drawMiddle({ stack: [], combat: [] });
-  assert.equal(table.middle.children.length, 1, 'finished combat clears rather than keeping old attackers');
+    { attackers: [{ id: 'a3', name: 'Third attacker' }], blocked: false, defending: 'Wrenn and Six' },
+    { attackers: [{ id: 'a4', name: 'Fourth attacker' }], blocked: false, defending: 'Mage' },
+  ];
+  const map = buildCombatMap({ combat });
+  assert.equal(map.byId.get('a2').blocked, true);
+  assert.equal(map.byName.has('Elf'), false, 'a same-name permanent outside the group must stay out of combat');
+  assert.deepEqual(map.arrows, [
+    { kind: 'block', from: 'b1', to: 'a1' }, { kind: 'block', from: 'b2', to: 'a1' },
+    { kind: 'attack', from: 'a3', defender: 'Wrenn and Six' }, { kind: 'attack', from: 'a4', defender: 'Mage' },
+  ]);
+  table.combatArrows = map.arrows;
+  table.drawCombatArrows();
+  assert.deepEqual(paths.children.map(path => path['marker-end']), [
+    'url(#table-block-tip)', 'url(#table-block-tip)', 'url(#table-attack-tip)',
+  ]);
+  assert.equal(paths.children[0].d, 'M 170 170 C 170 137, 110 137, 110 104');
+  assert.notEqual(paths.children[0].d, paths.children[1].d);
+  table.drawMiddle({ stack: [], combat });
+  assert.equal(table.middle.children.length, 1, 'the middle only shows the stack');
+  table.combatArrows = buildCombatMap({ combat: [], incoming_attackers: combat[0].attackers }).arrows;
+  table.drawCombatArrows();
+  assert.equal(paths.children.length, 0, 'empty observed combat clears the overlay');
+  const legacy = buildCombatMap({ incoming_attackers: combat[0].attackers });
+  assert.equal(legacy.byId.get('a1').blockersUnreported, true);
+  assert.deepEqual(legacy.arrows, []);
 });
 
 test('history opens dock feedback and a late save cannot contaminate the next game scores', async () => {

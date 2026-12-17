@@ -204,14 +204,14 @@ let chatsInProgress = 0;
 
 /** Files a finished game: its postgame runs as a real turn and the conversation is saved for review.
  * Only this server writes Steve's database. Bedtime and one-reply-at-a-time apply as in chat. */
-async function fileMagicGame(id) {
+async function fileMagicGame(id, options) {
   if (!GAME_ID.test(id)) throw new Error('That is not a game record.');
+  const folder = path.join(gamesDir(), id);
+  const meta = JSON.parse(fsSync.readFileSync(path.join(folder, 'meta.json'), 'utf8'));
+  if (meta.workshop) return fileWorkshopGame(folder, id, meta.workshop, options);
   if (chatsInProgress) throw Object.assign(new Error('Wait for Steve to finish his current reply.'), { status: 409 });
   chatsInProgress++;
   try {
-    const folder = path.join(gamesDir(), id);
-    const meta = JSON.parse(fsSync.readFileSync(path.join(folder, 'meta.json'), 'utf8'));
-    if (meta.workshop) return await fileWorkshopGame(folder, id, meta.workshop);
     const filed = await debriefGame(folder, { runTurn: runGovernedTurn, onBrainUpdate: broadcastBrain });
     if (!filed.alreadyFiled) broadcastBrain();
     return { ok: true, ...filed };
@@ -256,28 +256,12 @@ const workshop = createWorkshop({
   recall: recallMagicMemory,
 });
 
-async function fileWorkshopGame(folder, id, deck) {
+async function fileWorkshopGame(folder, id, deck, { recap: writeRecap = true, automatic = false } = {}) {
   const file = path.join(folder, 'workshop-recap.json');
-  if (fsSync.existsSync(file)) return { ok: true, alreadyFiled: true, workshop: true };
   const game = gameConversation(folder);
-  if (game.result.end_reason === 'stopped') throw new Error('That game was stopped.');
-  const evidence = game.turns.map(({ kind, content }) => ({ kind, content })).slice(-45);
-  const result = await workshopModel({ messages: [
-    { role: 'system', content: magicIdentity('review') + "\nWrite a private postgame note for this deck version. Cite events or decisions, attribute Brad’s coaching, and give one next test. Keep the note scoped to this deck. Return JSON {\"recap\":\"...\"}." },
-    { role: 'user', content: JSON.stringify({ deck: game.meta.deck, version: deck.version, evidence }) },
-  ] });
-  const parsed = extractJsonProposal(result?.content ?? '');
-  const recap = typeof parsed.parsed?.recap === 'string' ? parsed.parsed.recap.trim().slice(0, 2600) : '';
-  if (!recap) throw new Error('Steve could not summarize this game. Its record is still in the Workshop.');
-  const startingMemoryRevision = Number.isInteger(deck?.deck_memory?.revision) ? deck.deck_memory.revision : null;
-  const memoryMode = deck?.deck_memory?.mode ?? null;
-  fsSync.writeFileSync(file, JSON.stringify({
-    recap, game: id, version: deck.version, source: 'game record', interpretation: true,
-    ...(startingMemoryRevision != null && { starting_memory_revision: startingMemoryRevision }),
-    ...(memoryMode && { memory_mode: memoryMode }),
-  }));
+  if (!['game_over', 'player_dead'].includes(game.result.end_reason)) throw new Error('That game did not finish.');
   const deckId = deck?.deck_memory?.deck_id || (deck?.id ? `workshop:${deck.id}` : null);
-  const archived = deckId ? fileWorkshopGameExchange({
+  const archived = fileWorkshopGameExchange({
     gameId: id,
     deckId,
     deckName: game.meta.deck || 'Commander Deck',
@@ -285,14 +269,47 @@ async function fileWorkshopGame(folder, id, deck) {
     deckVersion: Number.isInteger(deck?.version) ? deck.version : null,
     turns: game.turns,
     title: game.title,
-  }) : null;
-  if (archived && !archived.replayed) broadcastBrain();
-  return { ok: true, workshop: true, recap, ...(archived && { exchangeId: archived.exchangeId }) };
+  });
+  if (!archived) throw new Error('The game has no deck memory archive.');
+  if (!archived.replayed) broadcastBrain();
+  const filed = { ok: true, workshop: true, exchangeId: archived.exchangeId, alreadyFiled: archived.replayed };
+  if (!writeRecap || fsSync.existsSync(file)) return filed;
+  try {
+    if (chatsInProgress) throw Object.assign(new Error('Wait for Steve to finish his current reply.'), { status: 409 });
+    chatsInProgress++;
+    try {
+      return { ...filed, recap: await writeWorkshopGameRecap(file, id, deck, game) };
+    } finally {
+      chatsInProgress--;
+    }
+  } catch (error) {
+    if (!automatic) throw error;
+    return { ...filed, recapError: error.message };
+  }
+}
+
+async function writeWorkshopGameRecap(file, id, deck, game) {
+  const evidence = game.turns.map(({ kind, content }) => ({ kind, content })).slice(-45);
+  const result = await workshopModel({ messages: [
+    { role: 'system', content: magicIdentity('review') + "\nWrite a private postgame note for this deck version. Cite events or decisions, attribute Brad’s coaching, and give one next test. Keep the note scoped to this deck. Return JSON {\"recap\":\"...\"}." },
+    { role: 'user', content: JSON.stringify({ deck: game.meta.deck, version: deck.version, evidence }) },
+  ] });
+  const parsed = extractJsonProposal(result?.content ?? '');
+  const recap = typeof parsed.parsed?.recap === 'string' ? parsed.parsed.recap.trim().slice(0, 2600) : '';
+  if (!recap) throw new Error('Steve could not write a recap. The game is saved in Deck Memory.');
+  const startingMemoryRevision = Number.isInteger(deck?.deck_memory?.revision) ? deck.deck_memory.revision : null;
+  const memoryMode = deck?.deck_memory?.mode ?? null;
+  fsSync.writeFileSync(file, JSON.stringify({
+    recap, game: id, version: deck.version, source: 'game record', interpretation: true,
+    ...(startingMemoryRevision != null && { starting_memory_revision: startingMemoryRevision }),
+    ...(memoryMode && { memory_mode: memoryMode }),
+  }));
+  return recap;
 }
 
 const magic = createMagicRuntime({
   onUpdate: table => broadcast({ type: 'magic_update', table }),
-  fileGame: id => fileMagicGame(id),
+  fileGame: fileMagicGame,
   resolveModel: () => (magicBrain === 'openai' ? (getOpenAiConfig()?.chatModel || 'gpt-5.6-terra') : resolveActiveModel()),
   callModel: ({ messages, temperature, maxTokens }) => {
     const budget = Math.max(Number(maxTokens) || 0, 4096);

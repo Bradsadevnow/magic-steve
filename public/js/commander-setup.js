@@ -686,6 +686,11 @@ export class CommanderSetup {
           wins + ' wins / ' + losses + ' losses · ' + counts.format(tokens) + ' tokens', 'subtext'));
       const error = run.error || run.games.at(-1)?.error;
       if (error) body.append(this.el('span', error, 'subtext'));
+      const saved = run.games.filter(game => game.filed?.ok).length;
+      if (saved) body.append(this.el('span', saved + ' saved to Deck Memory', 'subtext'));
+      for (const game of run.games.filter(game => game.filed?.ok === false)) {
+        body.append(this.el('span', `Deck Memory filing failed for ${game.id}. ${game.filed.error}`, 'subtext'));
+      }
       row.append(body);
       if (!current) {
         const copy = this.el('button', 'Duplicate Setup', 'btn sm quiet');
