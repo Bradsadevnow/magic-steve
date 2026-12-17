@@ -70,12 +70,16 @@ const PROMPTS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'prompts
  *      minimum score. Decisions are typed by what XMage asks (casting is priority, bottoming for a mulligan is the
  *      mulligan, modes, X values, targets and library picks have their own types). Deck-memory lessons are gated by
  *      the opponent archetype they were learned against. The library restarted empty (the Commander Elf lessons were
- *      retired, history kept). */
+ *      retired, history kept).
+ *  25      2026-12-17: the gameplay identity no longer says "a Commander player" (every Modern game read it); it is
+ *      format-neutral, and the matchup line opens with the format ("This is a Modern game: two players, 20 life
+ *      each."). The planning prompt's task example casts a <Card Name>, not a <Commander Name>. Situated knowledge
+ *      recall records its situation on an empty library (record only). */
 export const TABLE_ENV_VERSION = 20;
 // ENV_VERSION is every format game's environment (Modern and Commander share it; Brad moved to Modern on 2026-12-17
 // for 2-player balance). It was COMMANDER_TABLE_ENV_VERSION, and the history above says "Commander only" for the
 // versions from before the move. TABLE_ENV_VERSION is the legacy Table's.
-export const ENV_VERSION = 24;
+export const ENV_VERSION = 25;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who

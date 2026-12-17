@@ -138,6 +138,12 @@ const archetypeWord = (a) => (a ? ARCHETYPE_LABELS[a] : 'an unknown archetype');
 const themePhrase = (themes) => (themes?.length ? `; themes: ${themes.map((t) => THEME_LABELS[t] ?? t).join(', ')}` : '');
 
 /** The line Steve reads at the top of every prompt: what he is playing, and what he has been told about the opponent. */
+// Environment 25: the game's format is stated here, since the identity line no longer names one.
+const FORMAT_LINES = Object.freeze({
+  modern: 'This is a Modern game: two players, 20 life each. ',
+  commander: 'This is a Commander game: 40 life each, with commanders in the command zone. ',
+});
+
 export function matchupLine(matchup) {
   if (!matchup) return '';
   const me = matchup.steve ?? {};
@@ -146,7 +152,7 @@ export function matchupLine(matchup) {
   const theirs = them.archetype || them.deck
     ? `${archetypeWord(them.archetype)}${them.deck ? ` (${them.deck}${themePhrase(them.themes)})` : ''}`
     : 'an opponent whose deck you have not been told';
-  return `You are playing ${mine} against ${theirs}.`;
+  return `${FORMAT_LINES[matchup.format] ?? ''}You are playing ${mine} against ${theirs}.`;
 }
 
 /**

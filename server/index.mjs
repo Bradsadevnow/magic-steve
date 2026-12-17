@@ -45,7 +45,7 @@ import { judgeMemoryUse, listRecentGames } from './magic/memory-use.mjs';
 import { trackedDecks, trackRecords } from './magic/track-records.mjs';
 import { summarize } from './magic/summarize.mjs';
 import { createMagicRuntime } from './magic/runtime.mjs';
-import { COMMANDER_IDENTITY, magicIdentity } from './magic/identity.mjs';
+import { MAGIC_IDENTITY, magicIdentity } from './magic/identity.mjs';
 import { createCommanderRuns } from './magic/commander-runs.mjs';
 import { createWorkshop, workshopRef } from './magic/workshop.mjs';
 import { catalogFile } from './magic/catalog.mjs';
@@ -435,7 +435,7 @@ function getBrainSnapshot() {
     proposals: listProposals('pending', 25),
     facts: listActiveFacts(40),
     identityContext: getIdentityContext(),
-    identityAnchors: [COMMANDER_IDENTITY],
+    identityAnchors: [MAGIC_IDENTITY],
     identityRevision: getLatestIdentityRevision(),
     receipts: getRecentReceipts(15),
     sleepRunning: isSleepRunning(),
@@ -565,7 +565,7 @@ const server = http.createServer(async (req, res) => {
       if (versions.at(-1)?.content !== row.content) versions.push({ id: row.id, content: row.content, createdAt: row.created_at });
     }
     return sendJson(res, 200, {
-      ok: true, charter: [COMMANDER_IDENTITY], notes: getIdentityContext(),
+      ok: true, charter: [MAGIC_IDENTITY], notes: getIdentityContext(),
       versions: versions.reverse().slice(0, 20), conversationPrompt: getConversationPrompt(), lastPrompt: getLastPrompt(),
     });
   }

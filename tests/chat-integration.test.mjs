@@ -402,7 +402,7 @@ test('cockpit API streams drafts, commits once, persists thinking, and aborts cl
   const identity = await (await fetch(base + '/api/identity')).json();
   assert.equal(identity.ok, true);
   assert.match(identity.conversationPrompt, /Talk about Magic/);
-  assert.match(identity.charter.join(' '), /a Commander player/);
+  assert.match(identity.charter.join(' '), /a Magic: The Gathering player/);
   assert.ok(identity.lastPrompt.systemPrompt.includes(identity.conversationPrompt), 'the last prompt carries the conversation prompt');
   assert.ok(identity.charter.every(line => identity.lastPrompt.systemPrompt.includes(line)), 'and the charter');
   assert.ok(Array.isArray(identity.versions));

@@ -45,8 +45,10 @@ export function recallKnowledge({
   if (!domain) return { query, nodes: [], rendered: '' };
 
   const all = (library ?? listKnowledge({ domain }, db ? { db } : {})).filter((n) => n.domain === domain && n.standing !== 'gap');
-  if (!all.length) return { query, nodes: [], rendered: '' };
+  // Situated recall runs even on an empty library, so each decision still records the situation it was checked
+  // against (decision type, scope, score floor) for auditing.
   if (situated) return recallSituated({ all, query, situated, weights, limit });
+  if (!all.length) return { query, nodes: [], rendered: '' };
 
   const wantedBuckets = new Set(buckets.map((b) => String(b).toLowerCase()));
   const wantedTopics = topics.map((t) => String(t).toLowerCase());

@@ -8,7 +8,7 @@
     },
     "commander": {
       "layer": "domain",
-      "description": "Commander gameplay identity and 40-life format framing",
+      "description": "Gameplay identity (format-neutral; the matchup line states the format)",
       "useMagicIdentity": "gameplay"
     },
     "execution_contract": {

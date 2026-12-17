@@ -13,7 +13,7 @@ import { pathToFileURL } from 'node:url';
 
 import { knowledgeSituation, inferDecisionType } from '../server/knowledge-context.mjs';
 import { recallKnowledge } from '../server/knowledge-recall.mjs';
-import { describeScope, normalizeScope, scopeFromEvidence, scopeGate, situationPhases, widerThanEvidence } from '../server/knowledge-scope.mjs';
+import { describeScope, normalizeScope, scopeFromEvidence, scopeGate, scopeSituation, situationPhases, widerThanEvidence } from '../server/knowledge-scope.mjs';
 import { buildMatchup, deckLabels, evidenceMatchup, matchupLine, normalizeArchetype } from '../server/magic/archetypes.mjs';
 
 const tron = { name: 'Urza Tron', deckId: 'workshop:tron', source: { kind: 'metagame_seed', strategy: 'Ramp' } };
@@ -65,7 +65,7 @@ test('deck labels and the matchup line: archetype from the seed, themes curated,
   assert.equal(normalizeArchetype('Toolbox'), 'midrange');
   assert.equal(normalizeArchetype('Sligh'), null, 'a word outside the list is unknown, not a guess');
   assert.equal(deckLabels({ name: 'Brad brew' }).archetype, null);
-  assert.equal(matchupLine(modern), 'You are playing Ramp (Urza Tron; themes: big mana, artifacts, lands) against Aggro (Boros Energy; themes: energy, tokens).');
+  assert.equal(matchupLine(modern), 'This is a Modern game: two players, 20 life each. You are playing Ramp (Urza Tron; themes: big mana, artifacts, lands) against Aggro (Boros Energy; themes: energy, tokens).');
   assert.equal(modern.opponent.disclosure, 'given');
   assert.deepEqual(modern.opponent.actual.archetype, modern.opponent.disclosed.archetype, 'today Steve is told the truth');
   assert.equal(unknownOpp.opponent.actual.archetype, 'aggro', 'the record keeps the actual deck');
@@ -243,4 +243,27 @@ test('every curated deck theme is a known theme', async () => {
   for (const [deck, themes] of Object.entries(DECK_THEMES)) {
     for (const theme of themes) assert.ok(THEMES.includes(theme), `${deck}: ${theme}`);
   }
+});
+
+test('an empty library still records the situation it was checked against', async () => {
+  const { recallKnowledge } = await import('../server/knowledge-recall.mjs');
+  const scope = scopeSituation({ matchup: buildMatchup({ format: 'modern', deck: { name: 'Jund', source: { kind: 'metagame_seed', strategy: 'Midrange' } }, opponent: { name: 'Hammer Time', source: { kind: 'metagame_seed', strategy: 'Aggro' } } }), format: 'modern', decisionType: 'mulligan', facts: {} });
+  const found = await recallKnowledge({ domain: 'mtg', situation: 'Mulligan down to 6 cards?', situated: { decisionType: 'mulligan', format: 'modern', archetype: 'midrange', scope } }, { library: [] });
+  assert.equal(found.nodes.length, 0);
+  assert.equal(found.rendered || '', '');
+  assert.equal(found.query.decision_type, 'mulligan');
+  assert.equal(found.query.scope.as, 'midrange');
+  assert.equal(found.query.scope.against, 'aggro');
+  assert.ok(found.query.min_score > 0);
+});
+
+test('no gameplay prompt calls Steve a Commander player; the matchup line states the format', async () => {
+  const { pinCommanderPrompts, assembleDecisionSystemPrompt } = await import('../server/magic/decide.mjs');
+  const pinned = pinCommanderPrompts();
+  const decision = assembleDecisionSystemPrompt({ action_type: 'GAME_SELECT', message: 'Play spells and abilities', choices: [] }, { commander: true, pinnedPrompts: pinned });
+  for (const text of [pinned.system, pinned.planning, decision.prompt ?? decision.system ?? JSON.stringify(decision)]) {
+    assert.doesNotMatch(text, /Commander player|<Commander Name>/u);
+  }
+  const commander = buildMatchup({ format: 'commander', deck: { name: 'Elven Empire' }, opponent: { name: 'Mage' } });
+  assert.match(matchupLine(commander), /^This is a Commander game: 40 life each/u);
 });
