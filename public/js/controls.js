@@ -176,7 +176,7 @@ const magicTable = new MagicTable(document, {
   onTalk: open => steveDock.talk(open),
   onFeedback: () => { if (magicTable.screen !== 'coach') steveDock.setChannel('table', { focus: true }); },
   onTableLine: () => steveDock.notify('table'),
-  onWorkshop: async (id, version) => { showView('workshop'); await workshop.open(id, version); },
+  onWorkshop: async (id, version) => { showView('workshop', { skipWorkshopRefresh: true }); await workshop.open(id, version); },
 });
 document.getElementById('commander-replays')?.addEventListener('click', () => {
   showView('nerdstats');
@@ -418,7 +418,7 @@ for (const btn of memorySubviewButtons) {
   });
 }
 
-function showView(requestedView) {
+function showView(requestedView, { skipWorkshopRefresh = false } = {}) {
   const previousView = workspace.dataset.view;
   const previousMemorySubview = memorySubview;
   let view = requestedView;
@@ -446,7 +446,7 @@ function showView(requestedView) {
   if (view === 'workshop') {
     steveDock.setChannel('workshop');
     steveDock.setFolded(window.matchMedia('(max-width: 760px)').matches);
-    void workshop?.refresh();
+    if (!skipWorkshopRefresh) void workshop?.refresh();
   } else if (view === 'table') {
     if (steveDock.channel !== 'talk') steveDock.setChannel('table');
   } else {

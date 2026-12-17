@@ -10,6 +10,7 @@ Give each fact one home. Use current documents to describe the checkout, and app
 | [Agent instructions](../AGENTS.md) | Standing rules, maintainer preferences, and approval boundaries |
 | [Roadmap](../ROADMAP.md) | Tracked work and status across Steve's fork |
 | [Commander learning roadmap](COMMANDER-ROADMAP.md) | Commander milestones, comparison protocol, and verification checkpoints |
+| [Modern metagame manifest](MODERN-METAGAME.md) | Seeded 2026 Modern metagame archetypes, provenance, and XMage exclusions |
 | [Handoff](HANDOFF.md) | Current work, last verified results, limits, and next steps |
 | [Architecture](ARCHITECTURE.md) | Current system shape, code map, and contracts |
 | [Decisions](DECISIONS.md) | Durable choices, their sources, and unresolved questions |

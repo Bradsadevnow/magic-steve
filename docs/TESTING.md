@@ -20,7 +20,7 @@ Use Node.js 24 and install the locked dependencies with `npm ci`. Run `npm test`
 
 Tests that need app state use temporary workspaces. Keep provider fakes and synthetic fixtures out of Steve's actual `data/`. For provider checks, use a synthetic prompt and report precisely which API path ran. See [local-data rules](../AGENTS.md#house-rules) and [security boundaries](SECURITY.md).
 
-## Commander environment verification
+## Environment verification
 
 `node --test tests/commander-runs.test.mjs` covers the selected batch mode, frozen prompts and recall settings, memory and knowledge revision pins across games, and stopping at a game boundary. Full suite after the batch change: 307 passed.
 
@@ -28,6 +28,7 @@ The isolated suite passed **307 tests** after the feedback attribution and obser
 
 - Run `node --test tests/magic-situation.test.mjs tests/magic-runtime.test.mjs tests/cockpit.test.mjs` for isolated observation ordering and duplicate handling, seat privacy, Lathril leaving between choices without a model call, and reconsideration of a legal move after its premise changes.
 - Run `node --test tests/magic.test.mjs tests/commander-runs.test.mjs tests/deck-memory.test.mjs tests/workshop.test.mjs` for Windows prompt formatting, blocker validation, pinned setup, deck scope, Brew catalog grounding, situated recall, and continuing Brew after a save.
+- Run `node --test tests/magic-planning.test.mjs` for the planning ledger. It covers endings passed to children, an orphan from an older ledger closed before an answer is checked (the Urza Tron jam of game `2026-12-17_15-26-42`), a failed planning call held until a new turn or change, and land mana read from rules text (Tron, duals, unseen conditions, missing colors).
 - Run `node --test tests/magic-matrix.test.mjs` for the 10-scenario decision routing, situated recall filtering, safe monolithic fallback, and modular vs monolithic A/B comparison matrix.
 - Run the full `npm test` suite for release verification. The December 14 environment 9 checkpoint passed 278 tests. The recorded menace position was also replayed against live Gemma with the earlier blocker fix. This confirms the model's submitted pairs, while the coaching-path test exercises execution against a fake bridge.
 - The isolated environment 9 XMage shakedown verified an opponent-driven removal, a new seat revision, and plan invalidation before another model call. Environment 13 Mind & Scoring was checked against a real recorded game. Live named multi-block coaching and browser inspection of a populated freshness transition remain open.

@@ -113,7 +113,7 @@ export function decisionSnapshot(history, n) {
     state_revision: row.state_revision ?? null, observation: row.observation ?? null,
     ledger: { text: ledgerText, seen_at: seenIn?.n ?? null, carried: seenIn ? seenIn.n !== n : false, tree, flags: ledger.flags },
     planning: planning && { n: planning.n, applied: planning.applied ?? [], rejected: planning.rejected ?? [], cited: planning.lessons_cited ?? [],
-      recall: planningRecall },
+      recall: planningRecall, knowledge_recall: planning.knowledge_recall ?? null },
     lastPlanning: lastPlanning ? { n: lastPlanning.n, at: lastPlanning.at_decision } : null,
     schedule, policyTrace, recall, knowledge, cited: row.lessons_cited ?? [], citedUnknown: row.lessons_cited_unknown ?? [],
     checks: { plan_check: row.plan_check ?? [], serves: row.serves ?? null, serves_valid: row.serves_valid ?? null, ledger_changes: after },

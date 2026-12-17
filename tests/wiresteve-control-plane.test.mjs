@@ -46,6 +46,7 @@ test('authority tiers are stamped by runtime, resist planner self-escalation, an
     {
       op: 'establish', type: 'policy', text: 'Do not attack with Imperious Perfect',
       kind: 'protect', cards: ['p10'], priority: 5, why: 'Operator lock',
+      scope: { decisions: ['declare_attackers'] }, when: ['early_game'],
     },
   ], { turn: 1, board: baseBoard(), issuer: 'operator' });
   assert.deepEqual(opRes.rejected, []);
@@ -62,11 +63,12 @@ test('authority tiers are stamped by runtime, resist planner self-escalation, an
     {
       op: 'establish', type: 'policy', text: 'All-out swing',
       authority: 'operator', strength: 'require', kind: 'use', cards: ['p10'], priority: 1,
+      scope: { decisions: ['declare_attackers'] }, when: ['ahead_on_board'],
       sources: ['k_aggro@r2', 'm42'],
     },
     {
-      op: 'establish', type: 'policy', text: 'Evaluate draw before land drops',
-      strength: 'prefer', kind: 'open', scope: { phases: ['precombat_main'], decisions: ['priority'] },
+      op: 'establish', type: 'policy', text: 'Evaluate target before land drops',
+      strength: 'prefer', kind: 'open', scope: { phases: ['precombat_main'], decisions: ['target'] }, when: ['early_game'],
     },
   ], { turn: 1, board: baseBoard(), issuer: 'steve' });
 
@@ -92,13 +94,15 @@ test('WireSteve resolves MATCH, SKIP, and UNKNOWN without collapsing missing tel
       op: 'establish', type: 'policy', text: 'Protect Lathril in combat unless opponent low',
       kind: 'protect', cards: ['p4'], priority: 3,
       scope: { decisions: ['declare_attackers', 'declare_blockers'], phases: ['combat'] },
+      when: ['mid_game'],
       unless_tags: ['opponent_low_life'],
       sources: ['m98'],
     },
     {
-      op: 'establish', type: 'policy', text: 'Sequence card draw in precombat main',
+      op: 'establish', type: 'policy', text: 'Sequence target selection in precombat main',
       strength: 'prefer', kind: 'open',
-      scope: { phases: ['precombat_main'], decisions: ['priority'] },
+      scope: { phases: ['precombat_main'], decisions: ['target'] },
+      when: ['early_game'],
     },
     {
       op: 'establish', type: 'policy', text: 'Press lethal when opponent is at low life',
@@ -110,6 +114,7 @@ test('WireSteve resolves MATCH, SKIP, and UNKNOWN without collapsing missing tel
     {
       op: 'establish', type: 'policy', text: ' prefer wide attacks when opponent wide',
       strength: 'prefer', kind: 'open',
+      scope: { decisions: ['declare_attackers'] },
       when: ['opponent_wide'],
     },
   ], { turn: 4, board: baseBoard() });
@@ -163,7 +168,7 @@ test('exception requests are independently verified: verified vs unverified vs d
   let ledger = createLedger({ commander: true });
   // policy1: Tier-1 operator lock on p10 (overridable: false, priority 5)
   ledger = applyOps(ledger, [
-    { op: 'establish', type: 'policy', text: 'Keep Imperious Perfect out of combat', kind: 'protect', cards: ['p10'], priority: 5 },
+    { op: 'establish', type: 'policy', text: 'Keep Imperious Perfect out of combat', kind: 'protect', cards: ['p10'], priority: 5, scope: { decisions: ['declare_attackers'] }, when: ['mid_game'] },
   ], { turn: 5, board: baseBoard({ oppLife: 6 }), issuer: 'operator' }).ledger;
 
   // policy2: Tier-2 protect Lathril (p4), priority 3
@@ -171,10 +176,10 @@ test('exception requests are independently verified: verified vs unverified vs d
   // policy4: Tier-2 open heuristic priority 1 ("Eliminate opponent when lethal line exists")
   // policy5: Tier-2 open policy priority 4 (lower precedence than policy2!)
   const planRes = applyOps(ledger, [
-    { op: 'establish', type: 'policy', text: 'Protect Lathril in combat', kind: 'protect', cards: ['p4'], priority: 3, scope: { decisions: ['declare_attackers'] } },
+    { op: 'establish', type: 'policy', text: 'Protect Lathril in combat', kind: 'protect', cards: ['p4'], priority: 3, scope: { decisions: ['declare_attackers'] }, when: ['mid_game'] },
     { op: 'establish', type: 'policy', text: 'Attack with Lathril to finish low opponent', kind: 'use', cards: ['p4'], priority: 1, when: ['opponent_low_life'], scope: { decisions: ['declare_attackers'] } },
-    { op: 'establish', type: 'policy', text: 'Close the game when lethal combat line exists', strength: 'require', kind: 'open', priority: 1, scope: { decisions: ['declare_attackers'] } },
-    { op: 'establish', type: 'policy', text: 'Chip in for Elf tokens', strength: 'require', kind: 'open', priority: 4, scope: { decisions: ['declare_attackers'] } },
+    { op: 'establish', type: 'policy', text: 'Close the game when lethal combat line exists', strength: 'require', kind: 'open', priority: 1, scope: { decisions: ['declare_attackers'] }, when: ['opponent_low_life'] },
+    { op: 'establish', type: 'policy', text: 'Chip in for Elf tokens', strength: 'require', kind: 'open', priority: 4, scope: { decisions: ['declare_attackers'] }, when: ['mid_game'] },
   ], { turn: 5, board: baseBoard({ oppLife: 6 }), issuer: 'steve' });
   assert.deepEqual(planRes.rejected, []);
   ledger = planRes.ledger;
@@ -233,8 +238,9 @@ test('lifetime cascades bound policies and expires turn policies, incrementing l
   let ledger = applyOps(createLedger({ commander: true }), [
     { op: 'establish', type: 'strategy', for: 'goal1', text: 'Elf board' },
     { op: 'establish', type: 'objective', for: 'strategy1', text: 'Three creatures', criteria: [{ kind: 'control', type: 'creature', count: 3 }] },
-    { op: 'establish', type: 'policy', text: 'Hold Poison while building board', kind: 'hold', cards: ['p25'], bind: 'objective1' },
-    { op: 'establish', type: 'policy', text: 'Hold mana this turn only', kind: 'open', bind: 'turn' },
+    { op: 'establish', type: 'plan', for: 'objective1', text: 'Play Elves onto the board' },
+    { op: 'establish', type: 'policy', text: 'Hold Poison while building board', kind: 'hold', cards: ['p25'], bind: 'objective1', scope: { decisions: ['priority'] }, when: ['early_game'] },
+    { op: 'establish', type: 'policy', text: 'Hold mana this turn only', kind: 'open', bind: 'turn', scope: { decisions: ['mana'] }, when: ['early_game'] },
   ], { turn: 2, board: baseBoard() }).ledger;
 
   const revBefore = ledger.revision;
@@ -279,6 +285,7 @@ test('playGame routes domain knowledge exclusively to Planner when knowledgeRout
   };
 
   const seenPrompts = [];
+  const recallCalls = [];
   const replies = [
     JSON.stringify({
       ops: [
@@ -287,12 +294,14 @@ test('playGame routes domain knowledge exclusively to Planner when knowledgeRout
           op: 'establish', type: 'policy', text: 'Hold Poison the Cup for a real threat',
           kind: 'hold', cards: ['p25'], priority: 2,
           scope: { decisions: ['priority'], phases: ['precombat_main'] },
+          when: ['early_game'],
           sources: ['k_hold@r3'],
         },
         {
           op: 'establish', type: 'policy', text: 'Trade favorably when blocking',
           strength: 'prefer', kind: 'open',
           scope: { decisions: ['declare_blockers'], phases: ['combat'] },
+          when: ['early_game'],
           sources: ['k_combat@r1'],
         },
       ],
@@ -305,6 +314,7 @@ test('playGame routes domain knowledge exclusively to Planner when knowledgeRout
     record,
     mode: 'knowledge',
     commander: true,
+    sideboard: [{ count: 1, name: 'Ensnaring Bridge' }],
     policyMode: 'filtered',
     knowledgeRouting: 'planner_only',
     deckMemoryRevision: 15,
@@ -313,7 +323,10 @@ test('playGame routes domain knowledge exclusively to Planner when knowledgeRout
       seenPrompts.push(messages.at(-1).content);
       return { content: replies.shift() };
     },
-    recall: async () => ({ memories: [], details: [] }),
+    recall: async (_q, opts) => {
+      recallCalls.push(opts?.situated?.decisionType ?? 'unknown');
+      return { memories: [], details: [] };
+    },
     recallKnowledge: async () => ({
       nodes: [{ id: 'k_hold', revision: 3, title: 'Hold removal', principle: 'Save removal for high-impact threats.', standing: 'supported' }],
       rendered: 'Domain knowledge you have learned:\n- [k_hold@r3 · SUPPORTED · r3] Hold removal: Save removal for high-impact threats.',
@@ -322,7 +335,11 @@ test('playGame routes domain knowledge exclusively to Planner when knowledgeRout
   });
 
   assert.equal(seenPrompts.length, 2);
+  assert.deepEqual(recallCalls, ['choice'], 'Commander Planner never calls experiential deck memory; only Decision Engine does');
+  assert.equal(rows.plans[0].recall, undefined, 'Commander planning row records no deck memory recall');
   const [plannerUserPrompt, executorUserPrompt] = seenPrompts;
+  assert.match(plannerUserPrompt, /=== SIDEBOARD \/ WISHBOARD ===[\s\S]*1× Ensnaring Bridge/, 'Planner sees sideboard wishboard targets');
+  assert.match(executorUserPrompt, /=== SIDEBOARD \/ WISHBOARD ===[\s\S]*1× Ensnaring Bridge/, 'Executor sees sideboard wishboard targets');
   assert.match(plannerUserPrompt, /=== DOMAIN KNOWLEDGE ===/, 'Planner receives domain knowledge');
   assert.ok(!executorUserPrompt.includes('=== DOMAIN KNOWLEDGE ==='), 'Executor does NOT receive raw domain knowledge in planner_only mode');
   assert.match(executorUserPrompt, /policy1 \[T2 P2 forbid .*src k_hold@r3\]: Hold Poison the Cup/, 'MATCHed policy1 routed to Executor');
@@ -451,6 +468,7 @@ test('Item #2: turnFeasibility, opponent_raw_lethal_pressure, discard routing, a
     {
       op: 'establish', type: 'policy', text: 'Keep Marwyn untapped to block',
       strength: 'require', kind: 'protect', cards: ['p41'], priority: 1,
+      scope: { decisions: ['priority', 'declare_attackers', 'declare_blockers'] },
       when: ['opponent_raw_lethal_pressure'], bind: 'turn',
     },
   ], { turn: 5, board: stop65.board });
@@ -484,7 +502,7 @@ test('Item #2: turnFeasibility, opponent_raw_lethal_pressure, discard routing, a
 
   // Advisory Tier-3 preference -> ADVISORY, never silently promoted to HOLD.
   const advLedger = applyOps(createLedger({ commander: true }), [
-    { op: 'establish', type: 'policy', text: 'Prefer keeping Marwyn open', strength: 'prefer', kind: 'protect', cards: ['p41'] },
+    { op: 'establish', type: 'policy', text: 'Prefer keeping Marwyn open', strength: 'prefer', kind: 'protect', cards: ['p41'], scope: { decisions: ['priority'] }, when: ['mid_game'] },
   ], { turn: 5, board: stop65.board }).ledger;
   const advTrace = resolvePolicies(advLedger, stop65, { stateRevision: 244 });
   const advisory = auditPolicyCompliance({

@@ -9,7 +9,7 @@ const turn1 = applyOps(createLedger({ commander: true }), [
   { op: 'establish', type: 'objective', for: 'strategy1', text: 'Three creatures', criteria: [{ kind: 'control', type: 'creature', count: 3 }] },
   { op: 'establish', type: 'plan', for: 'objective1', text: 'Ramp, then engines' },
   { op: 'establish', type: 'task', for: 'plan1', text: 'Cast Wood Elves', criteria: [{ kind: 'cast', name: 'Wood Elves' }] },
-  { op: 'establish', type: 'policy', text: 'Save removal', kind: 'open' },
+  { op: 'establish', type: 'policy', text: 'Save removal', kind: 'open', scope: { decisions: ['target'] }, when: ['early_game'] },
 ], { turn: 1, board, planning: 1 }).ledger;
 const afterCast = structuredClone(turn1);
 observeCommander(afterCast, { board, history: 'Steve cast Wood Elves', turn: 2, decision: 8 });

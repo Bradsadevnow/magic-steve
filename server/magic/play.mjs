@@ -260,7 +260,7 @@ export async function playGame(options) {
 }
 
 /** Build the situated state projection passed to recall from the current prompt and ledger. */
-export function buildSituatedContext(p, { ledger, recent = '', kind = 'decision', stateRevision = null, applicability = false } = {}) {
+export function buildSituatedContext(p, { ledger, recent = '', kind = 'decision', stateRevision = null, applicability = false, triggerReason = null, format = null } = {}) {
   const me = (p?.board || []).find((pl) => pl.is_you) || {};
   const them = (p?.board || []).filter((pl) => !pl.is_you);
   const visibleCards = [...new Set([
@@ -277,11 +277,21 @@ export function buildSituatedContext(p, { ledger, recent = '', kind = 'decision'
   const level = (e) => e.type ?? e.kind;
   const strategyEntry = activeEntries.find((e) => level(e) === 'strategy') || activeEntries.find((e) => level(e) === 'goal');
   const activeObjectives = activeEntries.map((e) => e.versions?.at(-1)?.text).filter(Boolean);
+  const plannerScopes = { strategy: [], objective: [], plan: [], task: [], policy: [] };
+  for (const e of activeEntries) {
+    const t = level(e);
+    if (!Object.hasOwn(plannerScopes, t)) continue;
+    const v = e.versions?.at(-1);
+    if (v?.text) plannerScopes[t].push({ id: e.id, text: v.text, ...(v.scope?.decisions?.length && { decisions: v.scope.decisions }) });
+  }
   return {
     decisionType: inferDecisionType(p, kind),
     phase: p?.context || null,
     activeStrategy: strategyEntry?.versions?.at(-1)?.text || '',
     activeObjectives,
+    plannerScopes,
+    ...(triggerReason && { triggerReason }),
+    ...(format && { format }),
     visibleCards,
     ...(applicability && { applicability, handCards: Array.isArray(me.hand) ? names(me.hand) : null }),
     recentChanges: String(recent || '').slice(-400),
@@ -308,7 +318,7 @@ export function commanderPlanningTrigger(p, { ready = false, lastReview = 0, fla
 async function playGameLoop({
   bridge, callModel, record, mode = 'planning', temperature = 0.2, maxTokens = 300,
   log = () => {}, clock = () => performance.now(), startRetries = 150, startRetryMs = 2000, planMaxTokens = 600,
-  control = null, recall = null, recallKnowledge = null, rules = null, deckMemory = '', captureVisibleState = false, commander = false, promptMode = 'modular',
+  control = null, recall = null, recallKnowledge = null, rules = null, deckMemory = '', captureVisibleState = false, commander = false, format = null, sideboard = [], promptMode = 'modular',
   retrievalMode = 'hybrid', policyMode = 'shadow', knowledgeRouting = 'both', deckMemoryRevision = null, knowledgeRevisions = null,
   context = null, scheduler = 'shadow', investigateHandlers = null, pinnedPrompts = null, calibration = false, readTerminal = null,
 }, keepObserver) {
@@ -360,6 +370,7 @@ async function playGameLoop({
       row.knowledge_recall = {
         query: found?.query ?? null, candidates: found?.candidates, matches: found?.matches,
         ...(found?.algorithm && { algorithm: found.algorithm }),
+        ...(found?.lanes && { lanes: found.lanes }),
         ...(found?.filtered_out?.length && { filtered_out: found.filtered_out }),
         ...(absorbed.length && { absorbed }),
         details: found?.details ?? [], injected_text: text,
@@ -518,6 +529,9 @@ async function playGameLoop({
   let lastPlannedTurn = 0;
   let planningReady = false;
   let lastPlanningAttempt;
+  // A planning call that failed waits for a new turn or a new planning change before trying again. Keyed on the board
+  // revision alone, it re-ran at nearly every decision: 51 failed calls (102 model calls) in game 2026-12-17_15-26-42.
+  let failedPlanning = null;
   const reviewedFlags = new Set();
   if (MEMORY_MODES.has(mode)) totals.memory = { recalls: 0, shown: 0, distinct: 0 };
   if (planningOn) totals.planning = { calls: 0, model_calls: 0, prompt_tokens: 0, completion_tokens: 0, think_ms_total: 0, outcomes: {} };
@@ -533,10 +547,21 @@ async function playGameLoop({
       ...(trigger && { trigger: { ...trigger } }),
       ...(situation && { state_revision: situation.current?.game_seq === p.game_seq ? situation.current.revision : null }),
       open_flags_before: openFlags(ledger).map((f) => f.id), attempts: [], calls: [] };
-    const situatedPlan = buildSituatedContext(p, { ledger, kind: 'planning', stateRevision: row.state_revision ?? null, applicability: commander });
-    const recalledPlan = autoRetrieval ? await remember(row, planningQuery(p, ledger), caps.planningMemories, situatedPlan) : '';
+    const situatedPlan = buildSituatedContext(p, { ledger, kind: 'planning', stateRevision: row.state_revision ?? null, applicability: commander, triggerReason: trigger?.reason ?? null, format });
+    // Architectural boundary: Commander Planner receives observable state, authoritative rules, scope-aware
+    // domain knowledge, and the existing intent ledger — never experiential deck memories.
+    const recalledPlan = !commander && autoRetrieval ? await remember(row, planningQuery(p, ledger), caps.planningMemories, situatedPlan) : '';
     const knowledgeText = autoRetrieval ? await rememberKnowledge(row, p, situatedPlan) : '';
     const remembered = absorbRecalled(row, recalledPlan);
+    const planRules = commander && rules ? (() => { try { return rules(p); } catch { return null; } })() : null;
+    const sbLine = Array.isArray(sideboard) && sideboard.length
+      ? `Sideboard (${sideboard.reduce((s, c) => s + (c.count || 1), 0)}): ${sideboard.map(c => `${c.count || 1}× ${c.name}`).join(', ')}`
+      : '';
+    if (sbLine) row.prompt = prompt = `=== SIDEBOARD / WISHBOARD ===\n${sbLine}\n\n${prompt}`;
+    if (planRules?.text) {
+      row.rules = planRules.ids;
+      row.prompt = prompt = `=== RULES ===\nThe official rules for keywords in view:\n${planRules.text}\n\n${prompt}`;
+    }
     if (remembered) row.prompt = prompt = `${remembered}\n\n${prompt}`;
     if (knowledgeText) row.prompt = prompt = `=== DOMAIN KNOWLEDGE ===\n${knowledgeText}\n\n${prompt}`;
     const coachNotes = control?.coachNotes?.() || '';
@@ -708,8 +733,11 @@ async function playGameLoop({
       const revision = situation?.current?.game_seq === p.game_seq ? situation?.current?.revision ?? null : null;
       const attemptKey = JSON.stringify([revision ?? p.context, turnNow, planningTrigger?.reason, flags.map(flag => flag.id)]);
       if (planningTrigger) planningTrigger = { ...planningTrigger, state_revision: revision };
-      const shouldPlan = commander ? planningTrigger.status === 'triggered' && attemptKey !== lastPlanningAttempt
+      const sameFailure = failedPlanning && failedPlanning.turn === turnNow && failedPlanning.reason === planningTrigger?.reason &&
+        failedPlanning.pending === pendingPlanningChanges.length;
+      const shouldPlan = commander ? planningTrigger.status === 'triggered' && attemptKey !== lastPlanningAttempt && !sameFailure
         : turnNow && turnNow > lastPlannedTurn;
+      if (sameFailure && planningTrigger?.status === 'triggered') planningTrigger.waiting = 'failed_this_turn';
       if (planningTrigger?.status === 'triggered' && !shouldPlan) planningTrigger.status = 'incomplete';
       if (shouldPlan) {
         lastPlanningAttempt = attemptKey;
@@ -718,6 +746,7 @@ async function playGameLoop({
         const { applied, completed } = await plan(p, turnNow, planningTrigger);
         if (commander) {
           planningTrigger.status = completed ? 'completed' : 'incomplete';
+          failedPlanning = completed ? null : { turn: turnNow, reason: planningTrigger.reason, pending: pendingPlanningChanges.length };
           if (completed) {
             planningReady = true;
             lastPlannedTurn = turnNow;
@@ -814,13 +843,17 @@ async function playGameLoop({
           row.rules = rulesFound.ids;
           prompt = `=== RULES ===\nThe official rules for keywords in view:\n${rulesFound.text}\n\n${prompt}`;
         }
+        if (Array.isArray(sideboard) && sideboard.length) {
+          const sbTotal = sideboard.reduce((s, c) => s + (c.count || 1), 0);
+          prompt = `=== SIDEBOARD / WISHBOARD ===\nSideboard (${sbTotal}): ${sideboard.map(c => `${c.count || 1}× ${c.name}`).join(', ')}\n\n${prompt}`;
+        }
         if (casting) {
           row.casting = casting;
           prompt = `=== IN PROGRESS ===\n${castingLine(casting)}\n\n${prompt}`;
         }
         let hasMemories = false;
         let hasKnowledge = false;
-        const situatedDec = buildSituatedContext(p, { ledger, recent: evidence.peekRecent(caps.decisionRecentChars), kind: 'decision', stateRevision: row.state_revision ?? null, applicability: commander });
+        const situatedDec = buildSituatedContext(p, { ledger, recent: evidence.peekRecent(caps.decisionRecentChars), kind: 'decision', stateRevision: row.state_revision ?? null, applicability: commander, format });
         const recalledDec = autoRetrieval ? await remember(row, decisionQuery(p), caps.decisionMemories, situatedDec) : '';
         const injectDecisionKnowledge = autoRetrieval && knowledgeRouting !== 'planner_only';
         const knowledgeText = injectDecisionKnowledge ? await rememberKnowledge(row, p, situatedDec) : '';

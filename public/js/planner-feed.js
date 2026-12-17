@@ -3,18 +3,19 @@
 
 const CLOSED = { completed: 'done', abandoned: 'dropped', invalidated: 'dropped', failed: 'dropped' };
 const ORDER = ['goal', 'strategy', 'objective', 'plan', 'task', 'policy'];
-const OP_VERB = { establish: 'established', revise: 'revised', keep: 'kept', completed: 'completed', complete: 'completed',
-  abandoned: 'abandoned', abandon: 'abandoned', invalidated: 'invalidated', invalidate: 'invalidated', failed: 'failed', fail: 'failed' };
+const OP_VERB = { establish: 'established', revise: 'revised', keep: 'kept', promote: 'promoted', demote: 'demoted',
+  completed: 'completed', complete: 'completed', abandoned: 'abandoned', abandon: 'abandoned',
+  invalidated: 'invalidated', invalidate: 'invalidated', failed: 'failed', fail: 'failed' };
 
 const text = e => e.versions?.at(-1)?.text ?? '';
 
-/** Active entries as a tree (a closed parent still shows when an active child hangs off it), plus done and dropped shelves. */
+/** Active and proposed entries as a tree (a closed parent still shows when a working child hangs off it), plus done and dropped shelves. */
 export function plannerModel(ledger, decisions = [], selectedDecisionN = null) {
   const entries = ledger?.entries ?? [];
   const byId = new Map(entries.map(e => [e.id, e]));
-  const active = entries.filter(e => e.status === 'active');
-  const keep = new Set(active.map(e => e.id));
-  for (const e of active) for (let p = byId.get(e.parent); p; p = byId.get(p.parent)) keep.add(p.id);
+  const working = entries.filter(e => e.status === 'active' || e.status === 'proposed');
+  const keep = new Set(working.map(e => e.id));
+  for (const e of working) for (let p = byId.get(e.parent); p; p = byId.get(p.parent)) keep.add(p.id);
   const children = new Map();
   for (const e of entries.filter(x => keep.has(x.id))) children.set(e.parent ?? null, [...(children.get(e.parent ?? null) ?? []), e]);
   const sortKids = list => [...list].sort((a, b) => ORDER.indexOf(a.type) - ORDER.indexOf(b.type));
@@ -35,6 +36,10 @@ export function plannerModel(ledger, decisions = [], selectedDecisionN = null) {
       ...(e.type === 'policy' && {
         version: v?.v ?? 1,
         cards: v?.constraint?.cards ?? v?.cards ?? [],
+        scope: v?.scope ?? null,
+        when: v?.condition?.when ?? [],
+        unless_tags: v?.exception?.unless_tags ?? [],
+        unless_text: v?.exception?.unless_text ?? null,
         authority: e.authority ?? v?.authority ?? null,
         authority_tier: e.authority_tier ?? v?.authority_tier ?? null,
         priority: v?.priority ?? null,
@@ -79,7 +84,7 @@ function descends(entry, ancestorId, byId) {
 /** Within a turn: his planning call first (closes, the cascade they cause, revisions, then new entries, as he writes
  * them), then the engine's checks at later decisions. Op order across entries isn't recorded, so this follows how a
  * planning call reads. */
-const RANK = { completed: 0, abandoned: 0, invalidated: 0, failed: 0, kept: 2, revised: 2, established: 3 };
+const RANK = { completed: 0, abandoned: 0, invalidated: 0, failed: 0, demoted: 1, kept: 2, revised: 2, promoted: 3, established: 3 };
 function orderKey(h, op) {
   if (h.by === 'engine') return 10000 + (h.decision ?? 0);
   return (RANK[op] ?? 1) + (h.by === 'cascade' ? 0.5 : 0);
@@ -109,9 +114,9 @@ export function ledgerDiff(before, after) {
   for (const e of after?.entries ?? []) {
     const old = prev.get(e.id);
     if (!old) { out.added.push(e.id); continue; }
-    if (old.status === 'active' && e.status === 'completed') out.completed.push(e.id);
-    else if (old.status === 'active' && CLOSED[e.status] === 'dropped') out.dropped.push(e.id);
-    else if ((e.versions?.length ?? 0) > (old.versions?.length ?? 0)) out.revised.push(e.id);
+    if ((old.status === 'active' || old.status === 'proposed') && e.status === 'completed') out.completed.push(e.id);
+    else if ((old.status === 'active' || old.status === 'proposed') && CLOSED[e.status] === 'dropped') out.dropped.push(e.id);
+    else if ((old.status !== e.status && (e.status === 'active' || e.status === 'proposed')) || (e.versions?.length ?? 0) > (old.versions?.length ?? 0)) out.revised.push(e.id);
   }
   return out;
 }

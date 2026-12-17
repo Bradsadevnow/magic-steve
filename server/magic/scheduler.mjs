@@ -473,6 +473,13 @@ export function resolvePolicies(ledger, p, {
       strength,
       kind,
       cards: v.constraint?.cards ?? v.cards ?? [],
+      scope: {
+        decisions: scope.decisions ?? [],
+        phases: scope.phases ?? [],
+        players: scope.players ?? [],
+        cards: scope.cards ?? [],
+      },
+      when,
       overridable,
       unless_tags: v.exception?.unless_tags ?? [],
       unless_text: v.exception?.unless_text ?? null,
@@ -489,6 +496,10 @@ export function resolvePolicies(ledger, p, {
     resolver_version: WIRESTEVE_VERSION,
     policy_mode: policyMode,
     knowledge_routing: knowledgeRouting,
+    observed: {
+      decisions: dTypes ?? [],
+      phases: phases ?? [],
+    },
     versions: {
       state_revision: stateRevision ?? situationCurrent?.revision ?? null,
       observation: observation ?? situationCurrent?.observation ?? null,

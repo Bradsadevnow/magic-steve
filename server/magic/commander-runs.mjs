@@ -2,11 +2,11 @@ import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { workshopDeckFile } from './workshop.mjs';
+import { FORMAT_SPECS, workshopDeckFile } from './workshop.mjs';
 import { loadRules } from './rules.mjs';
 import { getDeckMemoryRevision } from '../deck-memory.mjs';
 import { getMagicRecallConfig } from '../memory.mjs';
-import { COMMANDER_TABLE_ENV_VERSION, pinCommanderPrompts } from './decide.mjs';
+import { ENV_VERSION, pinCommanderPrompts } from './decide.mjs';
 
 const modes = new Set(['coaching', 'autonomous', 'benchmark']);
 
@@ -47,9 +47,11 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
     if (!modes.has(run)) throw new Error('Choose a valid game mode.');
     if (!Number.isInteger(count) || count < 1 || count > 100) throw new Error('Choose a game count from 1 to 100.');
     if (!Number.isFinite(temperature) || temperature < 0 || temperature > 2) throw new Error('Temperature must be between 0 and 2.');
-    const choices = workshop.commanderChoices();
-    const steve = workshop.resolveCommander(input.steve, choices);
-    const opponent = input.opponent === 'mirror' ? steve : workshop.resolveCommander(input.opponent, choices);
+    const format = input.format === 'modern' ? 'modern' : 'commander';
+    const formatSpec = FORMAT_SPECS[format];
+    const choices = workshop.deckChoices ? workshop.deckChoices(format) : workshop.commanderChoices();
+    const steve = workshop.resolveDeck ? workshop.resolveDeck(input.steve, choices, format) : workshop.resolveCommander(input.steve, choices);
+    const opponent = input.opponent === 'mirror' ? steve : (workshop.resolveDeck ? workshop.resolveDeck(input.opponent, choices, format) : workshop.resolveCommander(input.opponent, choices));
     const pilot = await pinPilot(input.provider, input.model);
     const rules = input.rules === true;
     const rulesData = rules ? loadRules() : null;
@@ -76,15 +78,15 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
     const seat = (deck, file, ref) => ({
       ref, id: deck.id, name: deck.name, commander: deck.draft.commander, version: deck.version, sha256: file.sha256,
     });
-    const setup = { steve: input.steve, opponent: input.opponent, provider: pilot.provider, count, run, temperature, rules, shared,
+    const setup = { format, steve: input.steve, opponent: input.opponent, provider: pilot.provider, count, run, temperature, rules, shared,
       deck_memory: emptyChosen ? 'empty' : 'latest', review: input.review !== false,
       ...(input.model != null && { model: pilot.model }) };
     return {
       setup,
       settings: {
         seats: { steve: seat(steve, files.deck, setup.steve), opponent: seat(opponent, files.opponent, setup.opponent) },
-        format: 'Commander Two Player Duel', starting_life: 40, opponent_pilot: 'XMage',
-        env_version: COMMANDER_TABLE_ENV_VERSION,
+        format: formatSpec.gameType, game_format: format, starting_life: formatSpec.startingLife, opponent_pilot: 'XMage',
+        env_version: ENV_VERSION,
         prompt_sha256: promptSha, prompt_library_version: pinnedPrompts.library.version,
         inference_endpoint: pilot.endpoint ?? null,
         model: pilot.model, provider: pilot.provider, temperature: pilot.provider === 'local' ? temperature : null,
@@ -100,7 +102,7 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
       },
       input: { mode: 'knowledge', run_mode: run, launch: true, file: false, rules, temperature,
         calibration, paused: calibration || input.paused === true, review: calibration || input.review !== false },
-      table: { deck: steve, opponent, files, pilot, rulesData, library, emptyMemory: memoryMode === 'empty', memoryBranch, pinnedRevision, recallConfig, promptMode, retrievalMode, policyMode, knowledgeRouting, pinnedPrompts, promptSha },
+      table: { format, deck: steve, opponent, files, pilot, rulesData, library, emptyMemory: memoryMode === 'empty', memoryBranch, pinnedRevision, recallConfig, promptMode, retrievalMode, policyMode, knowledgeRouting, pinnedPrompts, promptSha },
     };
   }
 

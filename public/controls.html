@@ -393,7 +393,11 @@
         <div id="table-screen-setup" class="table-screen table-setup-screen commander-setup" hidden>
           <form id="commander-setup-form" class="card commander-form" aria-labelledby="commander-setup-title">
             <header class="commander-setup-head">
-              <div><h3 id="commander-setup-title">Commander Setup</h3><p>Two seats · 40 life</p></div>
+              <div><h3 id="commander-setup-title">Commander Setup</h3><p id="commander-setup-sub">Two seats · 40 life</p></div>
+              <div id="commander-format-tabs" class="table-screens" role="tablist" aria-label="Match format">
+                <button type="button" class="btn sm is-active" data-format="commander" aria-selected="true">👑 Commander</button>
+                <button type="button" class="btn sm quiet" data-format="modern" aria-selected="false">⚡ Modern</button>
+              </div>
               <div class="table-preflight" aria-live="polite">
                 <span id="commander-xmage" class="table-preflight-pill">XMage · checking</span>
                 <span id="commander-model-status" class="table-preflight-pill">Unsloth · checking</span>
@@ -510,7 +514,13 @@
 
       <section id="workshop-panel" class="settings workshop-page" aria-label="Workshop" hidden>
         <div id="workshop-library" class="workshop-library">
-          <header class="workshop-hero workshop-library-hero"><h1>Workshop</h1></header>
+          <header class="workshop-hero workshop-library-hero">
+            <h1>Workshop</h1>
+            <div id="workshop-format-tabs" class="table-screens" role="tablist" aria-label="Deck format">
+              <button type="button" class="btn sm is-active" data-format="commander" aria-selected="true">👑 Commander</button>
+              <button type="button" class="btn sm quiet" data-format="modern" aria-selected="false">⚡ Modern</button>
+            </div>
+          </header>
           <div class='commander-gallery-filters'><input id='workshop-deck-search' type='search' placeholder='Search decks or commanders…' aria-label='Search Workshop decks'></div>
           <div id='workshop-deck-pips' class='deck-color-pips' role='group' aria-label='Filter Workshop decks by color identity'></div>
           <div id="workshop-deck-tiles" class="workshop-deck-tiles" aria-label="Workshop decks"></div>

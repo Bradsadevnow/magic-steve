@@ -20,12 +20,12 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { createBridge } from './bridge.mjs';
 import { createGameRecord, gamesDir } from './record.mjs';
 import { playGame, finishTotals } from './play.mjs';
-import { MODES, TABLE_ENV_VERSION, COMMANDER_TABLE_ENV_VERSION, systemPrompt, renderDecision, renderBoard, validateReply, PLANNING_MODES, targetsSelf } from './decide.mjs';
+import { MODES, TABLE_ENV_VERSION, ENV_VERSION, systemPrompt, renderDecision, renderBoard, validateReply, PLANNING_MODES, targetsSelf } from './decide.mjs';
 import { renderLedger, openFlags } from './plans.mjs';
 import { describeMove } from './file-game.mjs';
 import { openTable as defaultOpenTable } from './launch.mjs';
 import { loadRules, rulesBlock } from './rules.mjs';
-import { COMMANDER_DECK, COMMANDER_GAME, workshopDeckFile } from './workshop.mjs';
+import { FORMAT_SPECS, workshopDeckFile } from './workshop.mjs';
 
 export const RUN_MODES = ['benchmark', 'autonomous', 'coaching'];
 
@@ -68,6 +68,7 @@ export function brief(row) {
     planning_evidence: row.planning_evidence ?? null, rules: row.rules ?? null, schedule: row.schedule ?? null,
     policy_trace: row.policy_trace ?? null,
     state_revision: row.state_revision ?? null, observation: row.observation ?? null,
+    lessons_cited: row.lessons_cited ?? null,
     revalidation: (row.attempts ?? []).filter(a => a.revalidation).map(a => ({ from: a.state_revision, ...a.revalidation })),
     attempt: ok?.n ?? null, attempts: (row.attempts || []).length, think_ms: row.think_ms ?? null,
   };
@@ -121,7 +122,19 @@ export function createMagicRuntime({
       seat_state: game.seatState ?? null,
       ledger: game.ledger ? { revision: game.ledger.revision ?? 1, text: renderLedger(game.ledger), entries: game.ledger.entries, flags: openFlags(game.ledger) } : null,
       decisions: game.decisions.map(brief),
-      plans: game.plans.slice(-6).map((r) => ({ n: r.n, at_decision: r.at_decision, turn: r.turn, outcome: r.outcome, applied: r.applied, rejected: r.rejected })),
+      plans: game.plans.slice(-6).map((r) => ({
+        n: r.n, at_decision: r.at_decision, turn: r.turn, outcome: r.outcome, applied: r.applied, rejected: r.rejected,
+        ...(r.knowledge_recall && {
+          knowledge_recall: {
+            lanes: r.knowledge_recall.lanes ?? null,
+            details: r.knowledge_recall.details ?? [],
+            nodes: (r.knowledge_recall.nodes ?? []).map(({ id, revision, title, standing }) => ({ id, revision, title, standing })),
+          },
+        }),
+        ...(r.recall && {
+          recall: { shown: r.recall.shown ?? [], selected: r.recall.selected ?? [] },
+        }),
+      })),
       chat: game.chat,
       recalls: game.recalls.slice(-20),
       knowledge_recalls: (game.knowledge_recalls || []).slice(-20),
@@ -244,9 +257,9 @@ export function createMagicRuntime({
     const knowledgeRouting = workshop?.knowledgeRouting ?? recallConfig?.knowledgeRouting ?? opts.knowledge_routing ?? 'both';
     const knowledgeRevisions = library ? library.map(node => ({ id: node.id, revision: node.revision })) : null;
     if (workshop) { opts.deck = deckLabel; opts.opponent_deck = oppLabel; }
-    if (baseline) opts.file = false;
+    if (opts.run_mode === 'benchmark') opts.file = false;
     const record = createGameRecord({
-      env_version: workshop ? COMMANDER_TABLE_ENV_VERSION : TABLE_ENV_VERSION, ...(workshop && { scheduler: 'shadow' }), mode: opts.mode, run_mode: opts.run_mode, provider: workshop?.pilot?.provider ?? 'local', model, temperature: opts.temperature,
+      env_version: workshop ? ENV_VERSION : TABLE_ENV_VERSION, ...(workshop && { scheduler: 'shadow' }), mode: opts.mode, run_mode: opts.run_mode, provider: workshop?.pilot?.provider ?? 'local', model, temperature: opts.temperature,
       max_tokens: workshop?.pilot?.maxTokens ?? opts.max_tokens, thinking: workshop?.pilot?.thinking ?? false,
       opponent: opts.opponent, opponent_deck: oppLabel, deck: deckLabel, bridge: opts.bridge,
       ...(workshop?.batchId && { batch_id: workshop.batchId }),
@@ -276,7 +289,9 @@ export function createMagicRuntime({
       recalls: [], knowledge_recalls: [],
     };
     const g = game;
-    if (workshop) g.workshop = { id: workshop.deck.id, deck_id: workshop.deck.deckId ?? null, version: workshop.deck.version, name: workshop.deck.name,
+    const format = workshop?.format === 'modern' ? 'modern' : (opts.format === 'modern' ? 'modern' : 'commander');
+    const formatSpec = FORMAT_SPECS[format] ?? FORMAT_SPECS.commander;
+    if (workshop) g.workshop = { id: workshop.deck.id, deck_id: workshop.deck.deckId ?? null, format, version: workshop.deck.version, name: workshop.deck.name,
       commanders, deck_memory: deckMemoryMeta };
     changed();
     g.done = (async () => {
@@ -287,8 +302,8 @@ export function createMagicRuntime({
           table = await openTable({
             deck: opts.deck,
             opponentDeck: opts.opponent_deck || 'selesnya-landfall',
-            deckType: workshop ? COMMANDER_DECK : opts.deck_type || 'Constructed - Freeform',
-            ...(workshop && { gameType: COMMANDER_GAME,
+            deckType: workshop ? formatSpec.deckType : opts.deck_type || 'Constructed - Freeform',
+            ...(workshop && { gameType: formatSpec.gameType,
               terminalFile: path.resolve(record.folder, 'terminal-evidence.json'),
               deckFile: workshop.files?.deck.file ?? prepareWorkshopDeck(workshop.deck, path.join(path.dirname(record.folder), 'workshop-lists')),
               opponentFile: workshop.files?.opponent.file ?? prepareWorkshopDeck(workshop.opponent, path.join(path.dirname(record.folder), 'workshop-lists')) }),
@@ -307,7 +322,9 @@ export function createMagicRuntime({
           : (recall ? (text, extra = {}) => recall(text, { ...extra, recallConfig }) : null);
         const res = await playGame({
           bridge, callModel: workshop?.pilot?.call ?? callModel, record, mode: opts.mode, temperature: opts.temperature, maxTokens: opts.max_tokens, log, control, recall: gameRecall,
-          captureVisibleState: Boolean(workshop), commander: Boolean(workshop), promptMode, retrievalMode, policyMode, knowledgeRouting,
+          captureVisibleState: Boolean(workshop), commander: Boolean(workshop), format,
+          sideboard: workshop?.deck?.draft?.sideboard ?? [],
+          promptMode, retrievalMode, policyMode, knowledgeRouting,
           readTerminal: table?.terminalFile ? () => readTerminalEvidence(table.terminalFile) : null,
           deckMemoryRevision: pinnedRevision, knowledgeRevisions,
           context: recallConfig?.context ?? null, scheduler: workshop ? 'shadow' : 'off',

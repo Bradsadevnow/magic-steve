@@ -229,8 +229,9 @@ export class MindView {
     const folded = new Map((kr.absorbed ?? []).map(a => [a.node, a.memory]));
     for (const d of kr.details ?? []) {
       const node = nodes.get(d.id);
+      const laneTag = d.lane ? ` · ${d.lane}${d.matched_scope && d.matched_scope !== d.lane ? `:${d.matched_scope}` : ''}` : '';
       box.append(this.button(`mi-chip mk-chip is-injected${this.openPrinciple === d.id ? ' is-open' : ''}`,
-        `📚 ${node?.title ?? d.id} · ${ORD(d.rank)}${d.score != null ? ` · ${num(d.score)}` : ''}${folded.has(d.id) ? ` · + m${folded.get(d.id)}` : ''}`, () => {
+        `📚 ${node?.title ?? d.id} · ${ORD(d.rank)}${d.score != null ? ` · ${num(d.score)}` : ''}${laneTag}${folded.has(d.id) ? ` · + m${folded.get(d.id)}` : ''}`, () => {
           this.openPrinciple = this.openPrinciple === d.id ? null : d.id;
           this.render();
         }, node?.principle ?? ''));
@@ -241,8 +242,11 @@ export class MindView {
     if (open) {
       const node = nodes.get(open.id) ?? {};
       const detail = this.el('div', 'mi-detail mk-detail');
+      const laneMeta = open.lane
+        ? ` · lane: ${open.lane}${open.matched_scope ? ` (${open.matched_scope}${open.scope_contribution != null ? ` ${num(open.scope_contribution)}` : ''})` : ''}`
+        : '';
       detail.append(this.el('p', 'mi-detail-fact', node.principle ?? ''),
-        this.el('p', 'subtext', `${node.standing ?? ''} · r${node.revision ?? '?'}${node.decks?.length ? ` · seen with ${node.decks.length} deck${node.decks.length === 1 ? '' : 's'}` : ''}${open.learned_from ? ` · learned from ${open.learned_from} situated decision${open.learned_from === 1 ? '' : 's'}` : ''}`));
+        this.el('p', 'subtext', `${node.standing ?? ''} · r${open.revision ?? node.revision ?? '?'}${laneMeta}${node.decks?.length ? ` · seen with ${node.decks.length} deck${node.decks.length === 1 ? '' : 's'}` : ''}${open.learned_from ? ` · learned from ${open.learned_from} situated decision${open.learned_from === 1 ? '' : 's'}` : ''}`));
       if (open.conditions_want?.length) {
         const conds = this.el('p', 'mk-conds');
         for (const t of open.conditions_want) conds.append(this.el('span', `mk-pill ${open.conditions_hold?.includes(t) ? 'is-holding' : 'is-missing'}`, `${open.conditions_hold?.includes(t) ? '✓' : '·'} ${t.replace(/_/gu, ' ')}`));
@@ -342,9 +346,18 @@ export class MindView {
       }
       if (snap.planning) {
         box.append(this.el('p', 'subtext', `Planning call ${snap.planning.n} ran right before this decision.`));
-        for (const a of snap.planning.applied) box.append(this.el('p', 'mind-op', `✓ ${a.op} ${a.id ?? ''}${a.text ? `: ${a.text}` : ''}${a.why ? ` — ${a.why}` : ''}`));
-        for (const r of snap.planning.rejected) box.append(this.el('p', 'mind-op refused', `✗ ${r.error}`));
-        if (snap.planning.recall) box.append(this.el('p', 'subtext', 'Memories in the planning prompt:'), ...this.memoryChips(snap.planning.recall, snap.planning.cited));
+        for (const a of snap.planning.applied) {
+          const adm = a.admission ? ` [${a.admission}]` : '';
+          const warn = a.grounding_warnings?.length ? ` ⚠ ${a.grounding_warnings.join('; ')}` : '';
+          box.append(this.el('p', 'mind-op', `✓ ${a.op} ${a.id ?? ''}${adm}${a.text ? `: ${a.text}` : ''}${a.why ? ` — ${a.why}` : ''}${warn}`));
+        }
+        for (const r of snap.planning.rejected) {
+          const meta = [r.admission, r.fields?.length ? `fields: ${r.fields.join(', ')}` : null, r.conflicts_with?.length ? `conflicts: ${r.conflicts_with.join(', ')}` : null]
+            .filter(Boolean).join(' · ');
+          box.append(this.el('p', 'mind-op refused', `✗ ${r.error}${meta ? ` (${meta})` : ''}`));
+        }
+        if (snap.planning.knowledge_recall) box.append(this.el('p', 'subtext', 'Scope-aware knowledge in the planning prompt (deck memories excluded):'), ...this.knowledgeChips(snap.planning.knowledge_recall));
+        if (snap.planning.recall) box.append(this.el('p', 'subtext', 'Memories in the planning prompt (legacy):'), ...this.memoryChips(snap.planning.recall, snap.planning.cited));
       } else {
         box.append(this.el('p', 'subtext', snap.lastPlanning ? `No planning here: the ledger is the one planning call ${snap.lastPlanning.n} left at decision #${snap.lastPlanning.at}, plus engine updates since.` : 'No ledger yet.'));
       }

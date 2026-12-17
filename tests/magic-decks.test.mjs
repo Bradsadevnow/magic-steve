@@ -74,3 +74,21 @@ test('card art waits out Scryfall\'s "slow down", and only a card that doesn\'t 
   assert.equal(calls['Not A Card'], 1, 'a card that does not exist is asked about once');
   assert.ok(fs.existsSync(path.join(root, 'data', 'magic', 'art')), 'art is kept in the copy\'s own data folder');
 });
+
+test('cleanDeckDisplayName and deckSignatureCards format Modern archetype names and top spells', async () => {
+  const { cleanDeckDisplayName, deckSignatureCards } = await import('../server/magic/decks.mjs');
+  assert.equal(cleanDeckDisplayName('Boros-Energy'), 'Boros Energy');
+  assert.equal(cleanDeckDisplayName('Death-S-Shadow'), "Death's Shadow");
+  assert.equal(cleanDeckDisplayName('4-5c-Omnath'), '4-5c Omnath');
+  assert.equal(cleanDeckDisplayName("Anthony Eason's Red Deck Wins (5-0) Top 8"), 'Red Deck Wins');
+  assert.equal(cleanDeckDisplayName('2014 GP Prague - Burn by Jane Doe'), 'Burn');
+  assert.deepEqual(deckSignatureCards({
+    main: [
+      { name: 'Mountain', count: 20 },
+      { name: 'Monastery Swiftspear', count: 4 },
+      { name: 'Lightning Bolt', count: 4 },
+      { name: 'Eidolon of the Great Revel', count: 3 },
+      { name: 'Lava Spike', count: 2 },
+    ],
+  }, 3), ['Monastery Swiftspear', 'Lightning Bolt', 'Eidolon of the Great Revel']);
+});

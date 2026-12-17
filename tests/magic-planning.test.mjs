@@ -240,7 +240,7 @@ test('Commander keeps its game goal across a pivot and records observed accompli
     { op: 'establish', type: 'objective', for: 'strategy1', text: 'Establish two untapped Elves', criteria: [{ kind: 'control', count: 2, untapped: true, subtype: 'Elf' }] },
     { op: 'establish', type: 'plan', for: 'objective1', text: 'Develop mana, then deploy Elves' },
     { op: 'establish', type: 'task', for: 'plan1', text: 'Cast Elvish Mystic', criteria: [{ kind: 'cast', name: 'Elvish Mystic' }] },
-    { op: 'establish', type: 'policy', text: 'Reserve removal for threats to the setup' },
+    { op: 'establish', type: 'policy', text: 'Reserve removal for threats to the setup', kind: 'open', scope: { decisions: ['target'] }, when: ['behind_on_board'] },
   ], { planning: 1, decision: 1 });
   assert.deepEqual(first.rejected, []);
   const premature = applyOps(first.ledger, [
@@ -260,16 +260,19 @@ test('Commander keeps its game goal across a pivot and records observed accompli
   visible[0].battlefield[1].type_line = 'Creature — Elf Druid';
   const met = observeCommander(first.ledger, { board: visible, decision: 4 });
   assert.equal(met[0].evidence[0].source, 'visible_board');
+  // The objective was met, so its plan ended with it: completed, by cascade, with no evidence of its own.
+  const plan1 = first.ledger.entries.find(entry => entry.id === 'plan1');
+  assert.deepEqual([plan1.status, plan1.ending.by, plan1.ending.verification], ['completed', 'cascade', 'unverified']);
   const second = applyOps(first.ledger, [
     { op: 'fail', id: 'goal1', why: 'The drain line stalled' },
     { op: 'abandon', id: 'plan1', why: 'My pressure is better spent attacking' },
     { op: 'abandon', id: 'strategy1', why: 'Pivot to combat' },
     { op: 'establish', type: 'strategy', for: 'goal1', text: 'Win through combat' },
   ], { planning: 2, decision: 5 });
-  assert.equal(second.rejected.length, 1);
+  assert.equal(second.rejected.length, 2, 'goal1 cannot fail mid-game, and plan1 already completed with its objective');
   assert.equal(second.ledger.entries.find(entry => entry.id === 'goal1').status, 'active');
   assert.equal(second.ledger.entries.find(entry => entry.id === 'policy1').status, 'active');
-  assert.equal(second.ledger.entries.find(entry => entry.id === 'plan1').ending.status, 'abandoned');
+  assert.equal(second.ledger.entries.find(entry => entry.id === 'plan1').ending.status, 'completed');
   assert.equal(second.ledger.entries.find(entry => entry.id === 'objective1').status, 'completed');
   assert.match(renderLedger(second.ledger), /strategy2 for goal1: Win through combat/);
   finishCommanderGoal(second.ledger, { winner: 'opponent', turn: 5, decision: 9, endReason: 'player_dead' });
@@ -404,4 +407,235 @@ test('recent turns: no empty notices, one line per turn, whole lines, and rounds
   // XMage's context counts rounds; its history counts each player's turn.
   assert.equal(whenLine('T6 Precombat Main/Precombat Main (Steve) YOUR_MAIN'), 'Round 6 Precombat Main/Precombat Main (Steve) YOUR_MAIN');
   assert.equal(whenLine(''), '?');
+});
+
+test('Commander admission contract acceptance suite: policy grounding, uniqueness, proposed lifecycle, and observability', async () => {
+  const { scheduleTasks } = await import('../server/magic/scheduler.mjs');
+  const cmdBoard = [
+    {
+      is_you: true,
+      name: 'Steve',
+      life: 40,
+      hand: [{ id: 'p3', name: 'Burst Lightning', mana_cost: '{R}' }, { id: 'p7', name: 'Llanowar Tribe', mana_cost: '{G}{G}{G}' }],
+      battlefield: [
+        { id: 'p10', name: 'Elvish Mystic', power: 1, toughness: 1, tapped: false },
+        { id: 'p20', name: 'Forest', is_land: true, tapped: false },
+      ],
+      commanders: [{ id: 'p1', name: 'Ezuri, Renegade Leader' }],
+    },
+    {
+      is_you: false,
+      name: 'Mage',
+      life: 40,
+      hand_size: 4,
+      battlefield: [{ id: 'p50', name: 'Lathril, Blade of the Elves', power: 2, toughness: 3, tapped: false }],
+      commanders: [{ id: 'p50', name: 'Lathril, Blade of the Elves' }],
+    },
+  ];
+
+  let ledger = createLedger({ commander: true });
+
+  // 1 & 2. Reject "None" policy, unscoped policy, missing condition.when, and unrestricted priority open policy.
+  const badPolicies = applyOps(ledger, [
+    { op: 'establish', type: 'strategy', for: 'goal1', text: 'Go wide with Elves' },
+    { op: 'establish', type: 'policy', text: 'None', kind: 'open', scope: { decisions: ['declare_blockers'] }, when: ['early_game'] },
+    { op: 'establish', type: 'policy', text: 'Hold Burst Lightning', kind: 'hold', cards: ['p3'], when: ['early_game'] },
+    { op: 'establish', type: 'policy', text: 'Hold Burst Lightning', kind: 'hold', cards: ['p3'], scope: { decisions: ['priority'] } },
+    { op: 'establish', type: 'policy', text: 'Play smart', kind: 'open', scope: { decisions: ['priority'] }, when: ['early_game'] },
+  ], { turn: 1, board: cmdBoard, planning: 1 });
+  assert.equal(badPolicies.rejected.length, 4);
+  assert.deepEqual(badPolicies.rejected[0].fields, ['text']);
+  assert.deepEqual(badPolicies.rejected[1].fields, ['scope.decisions']);
+  assert.deepEqual(badPolicies.rejected[2].fields, ['condition.when']);
+  assert.deepEqual(badPolicies.rejected[3].fields, ['kind', 'scope.cards', 'scope.decisions']);
+  assert.equal(badPolicies.applied.length, 1);
+  assert.equal(badPolicies.applied[0].admission, 'accepted');
+  assert.ok(badPolicies.applied[0].grounding);
+  ledger = badPolicies.ledger;
+
+  // 5. Reject protecting opposing commander or controlling opposing commander without gain-control intent;
+  // allow gain-control intent; emit non-blocking grounding_warnings for text-only opposing card mention.
+  const badGrounding = applyOps(ledger, [
+    { op: 'establish', type: 'policy', text: 'Protect Lathril', kind: 'protect', cards: ['p50'], scope: { decisions: ['declare_attackers'] }, when: ['early_game'] },
+    { op: 'establish', type: 'objective', for: 'strategy1', text: 'Enable Lathril', criteria: [{ kind: 'control', name: 'Lathril, Blade of the Elves', count: 1 }] },
+    { op: 'establish', type: 'objective', for: 'strategy1', text: 'Steal Lathril with Control Magic', criteria: [{ kind: 'control', name: 'Lathril, Blade of the Elves', count: 1 }] },
+    { op: 'establish', type: 'plan', for: 'objective1', text: 'Ramp while watching Lathril, Blade of the Elves' },
+  ], { turn: 1, board: cmdBoard, planning: 2 });
+  assert.equal(badGrounding.rejected.length, 2);
+  assert.deepEqual(badGrounding.rejected[1].fields, ['criteria']);
+  assert.equal(badGrounding.applied.some(a => a.id === 'plan1' && a.grounding_warnings?.length > 0), true);
+  ledger = badGrounding.ledger;
+
+  // 6. Objective without a plan stays proposed (bounded by proposed cap 3); attaching a plan promotes it.
+  const propRes = applyOps(ledger, [
+    { op: 'establish', type: 'objective', for: 'strategy1', text: 'Two creatures', criteria: [{ kind: 'control', type: 'creature', count: 2 }] },
+    { op: 'establish', type: 'objective', for: 'strategy1', text: 'Three creatures', criteria: [{ kind: 'control', type: 'creature', count: 3 }] },
+    { op: 'establish', type: 'objective', for: 'strategy1', text: 'Four creatures', criteria: [{ kind: 'control', type: 'creature', count: 4 }] },
+    { op: 'establish', type: 'objective', for: 'strategy1', text: 'Five creatures', criteria: [{ kind: 'control', type: 'creature', count: 5 }] },
+  ], { turn: 2, board: cmdBoard, planning: 3 });
+  assert.equal(propRes.rejected.length, 1, '4th proposed objective exceeds proposed cap of 3');
+  assert.equal(propRes.applied[0].admission, 'proposed');
+  assert.deepEqual(propRes.applied[0].missing_requirements, ['active_plan']);
+  ledger = propRes.ledger;
+
+  // 3. Duplicate objective reuses existing entry before capacity checks; attaching a plan promotes objective2.
+  const promoAndDup = applyOps(ledger, [
+    { op: 'establish', type: 'objective', for: 'strategy1', text: 'Two creatures again', criteria: [{ kind: 'control', type: 'creature', count: 2 }] },
+    { op: 'establish', type: 'plan', for: 'objective2', text: 'Deploy Elf bodies', requires: ['p10'] },
+  ], { turn: 2, board: cmdBoard, planning: 4 });
+  assert.deepEqual(promoAndDup.rejected, []);
+  assert.equal(promoAndDup.applied[0].admission, 'deduplicated');
+  assert.equal(promoAndDup.applied[0].id, 'objective2');
+  assert.equal(promoAndDup.applied.some(a => a.op === 'promote' && a.id === 'objective2' && a.admission === 'promoted'), true);
+  ledger = promoAndDup.ledger;
+
+  // 4. Policy deduplication (exact match reuses; differing lifetime/exception is distinct) & conflict detection.
+  const polRes = applyOps(ledger, [
+    { op: 'establish', type: 'policy', text: 'Hold Burst Lightning', kind: 'hold', cards: ['p3'], scope: { decisions: ['priority'] }, when: ['early_game'], bind: 'game' },
+    { op: 'establish', type: 'policy', text: 'Hold Burst Lightning', kind: 'hold', cards: ['p3'], scope: { decisions: ['priority'] }, when: ['early_game'], bind: 'game' },
+    { op: 'establish', type: 'policy', text: 'Hold Burst Lightning this turn', kind: 'hold', cards: ['p3'], scope: { decisions: ['priority'] }, when: ['early_game'], bind: 'turn' },
+    { op: 'establish', type: 'policy', text: 'Cast Burst Lightning now', kind: 'use', cards: ['p3'], scope: { decisions: ['priority'] }, when: ['early_game'], bind: 'game' },
+  ], { turn: 2, board: cmdBoard, planning: 5 });
+  assert.equal(polRes.rejected.length, 1);
+  assert.equal(polRes.rejected[0].admission, 'conflicted');
+  assert.deepEqual(polRes.rejected[0].conflicts_with, ['policy1']);
+  assert.deepEqual(polRes.rejected[0].conflicting_scopes, ['priority']);
+  assert.equal(polRes.applied[1].admission, 'deduplicated');
+  assert.equal(polRes.applied[1].id, 'policy1');
+  assert.equal(polRes.applied[2].id, 'policy2', 'differing lifetime creates a separate policy');
+  ledger = polRes.ledger;
+
+  // 7 & 8. Future task lacking current mana is blocked (not rejected); valid-but-poor plan is admitted.
+  const futureAndPoor = applyOps(ledger, [
+    { op: 'establish', type: 'task', for: 'plan2', text: 'Cast Llanowar Tribe', criteria: [{ kind: 'cast', name: 'Llanowar Tribe' }] },
+    { op: 'establish', type: 'plan', for: 'objective2', text: 'Skip land drops and pass forever' },
+  ], { turn: 2, board: cmdBoard, planning: 6 });
+  assert.deepEqual(futureAndPoor.rejected, []);
+  assert.equal(futureAndPoor.applied[1].admission, 'accepted');
+  const sched = scheduleTasks(futureAndPoor.ledger, { board: cmdBoard, choices: [{ id: 'p20', action: 'land' }] });
+  assert.equal(sched.tasks[0].status, 'blocked');
+  assert.match(sched.tasks[0].reason, /needs 3 mana/);
+  ledger = futureAndPoor.ledger;
+
+  // 9. Losing supporting plans demotes active objective back to proposed; parent invalidation cascades.
+  const demoteRes = applyOps(ledger, [
+    { op: 'abandon', id: 'plan2', why: 'Changed approach' },
+    { op: 'abandon', id: 'plan3', why: 'Changed approach' },
+  ], { turn: 3, board: cmdBoard, planning: 7 });
+  assert.equal(demoteRes.applied.some(a => a.op === 'demote' && a.id === 'objective2' && a.admission === 'demoted'), true);
+  assert.equal(demoteRes.ledger.entries.find(e => e.id === 'objective2').status, 'proposed');
+
+  // 10. Policy subject leaving applicable zone flags the policy.
+  const leftBoard = structuredClone(cmdBoard);
+  leftBoard[0].hand = [];
+  const flags = raiseFlags(ledger, leftBoard, { turn: 3, decision: 10 });
+  assert.equal(flags.some(f => f.plan === 'policy1'), true);
+});
+
+test('an objective the engine completes takes its plan and tasks with it, and a leftover orphan cannot jam planning', () => {
+  // Game 2026-12-17_15-26-42 (Urza Tron): the engine completed objective2 when Urza's Mine landed, plan3 stayed open
+  // under it, and every later planning answer (51 of them) was rolled back for plan3's sake.
+  const tron = applyOps(createLedger({ commander: true }), [
+    { op: 'establish', type: 'strategy', for: 'goal1', text: 'Assemble Tron, then deploy threats' },
+    { op: 'establish', type: 'objective', for: 'strategy1', text: 'Control three lands', criteria: [{ kind: 'control', type: 'land', count: 3 }] },
+    { op: 'establish', type: 'plan', for: 'objective1', text: 'Play the missing Urza land' },
+    { op: 'establish', type: 'task', for: 'plan1', text: 'Cast Sowing Mycospawn', criteria: [{ kind: 'cast', name: 'Sowing Mycospawn' }] },
+  ], { turn: 3, planning: 1 });
+  assert.deepEqual(tron.rejected, []);
+  const lands = board({ battlefield: ['Urza\'s Tower', 'Urza\'s Power Plant', 'Urza\'s Mine']
+    .map((name, i) => ({ id: `p${i + 1}`, name, type_line: 'Land — Urza\'s', tapped: false })) });
+  const done = observeCommander(tron.ledger, { board: lands, turn: 4, decision: 50 });
+  const status = id => tron.ledger.entries.find(entry => entry.id === id);
+  assert.deepEqual(done.map(item => [item.id, item.status, item.by]),
+    [['objective1', 'completed', 'engine'], ['plan1', 'completed', 'cascade'], ['task1', 'completed', 'cascade']]);
+  assert.equal(status('task1').ending.verification, 'unverified', 'the task has no evidence of its own');
+  assert.equal(status('strategy1').status, 'active');
+
+  const next = applyOps(tron.ledger, [
+    { op: 'establish', type: 'objective', for: 'strategy1', text: 'Control five lands', criteria: [{ kind: 'control', type: 'land', count: 5 }] },
+    { op: 'establish', type: 'plan', for: 'objective2', text: 'Cast Mycospawn for a land' },
+  ], { turn: 4, planning: 2 });
+  assert.deepEqual(next.rejected, []);
+
+  // A ledger from before the fix: the plan is still open under a completed objective. The answer is still taken.
+  const jammed = structuredClone(tron.ledger);
+  for (const id of ['plan1', 'task1']) Object.assign(jammed.entries.find(entry => entry.id === id), { status: 'active', ending: undefined });
+  const repaired = applyOps(jammed, [
+    { op: 'establish', type: 'objective', for: 'strategy1', text: 'Control five lands', criteria: [{ kind: 'control', type: 'land', count: 5 }] },
+    { op: 'establish', type: 'plan', for: 'objective2', text: 'Cast Mycospawn for a land' },
+  ], { turn: 4, planning: 2 });
+  assert.deepEqual(repaired.rejected, []);
+  assert.deepEqual(repaired.applied.filter(item => item.repair).map(item => [item.id, item.op]),
+    [['plan1', 'completed'], ['task1', 'completed']]);
+
+  // Abandoning is a different ending from completing, and it passes down as abandoned.
+  const pivot = applyOps(next.ledger, [{ op: 'abandon', id: 'strategy1', why: 'They have a counterspell up' }], { turn: 5, planning: 3 });
+  assert.deepEqual(['objective2', 'plan2'].map(id => pivot.ledger.entries.find(entry => entry.id === id).status), ['abandoned', 'abandoned']);
+  assert.equal(pivot.ledger.entries.find(entry => entry.id === 'plan1').status, 'completed', 'earlier endings stay as they were');
+});
+
+test('a failed planning call waits for a new turn or a new planning change instead of re-running every decision', async t => {
+  const dir = tempDir(t);
+  const record = createGameRecord({ mode: 'planning' }, { dir });
+  const mystic = board({ battlefield: [{ id: 'p5', name: 'Elvish Mystic', power: 1, toughness: 1 }] });
+  const choose = [{ id: 'p8', name: 'Mountain', action: 'land' }];
+  const { bridge } = scriptedBridge([
+    decision('T1 Precombat Main (Steve)', choose),
+    decision('T1 Precombat Main (Steve)', choose, { board: mystic }),   // objective met: planning is due
+    decision('T1 Combat (Steve)', choose, { board: mystic }),           // same turn, nothing new: no retry
+    decision('T1 End (Steve)', choose, { board: mystic }),
+    decision('T2 Precombat Main (Steve)', choose, { board: mystic }),   // a new turn: one more try
+    { game_over: true },
+  ]);
+  const planningCalls = [];
+  const callModel = async ({ messages }) => {
+    const text = messages.map(m => m.content).join('\n');
+    if (/"ops"/u.test(text)) {
+      planningCalls.push(planningCalls.length);
+      return { content: JSON.stringify(planningCalls.length === 1 ? { ops: [
+        { op: 'establish', type: 'strategy', for: 'goal1', text: 'Go wide' },
+        { op: 'establish', type: 'objective', for: 'strategy1', text: 'Get Mystic out', criteria: [{ kind: 'control', name: 'Elvish Mystic', count: 1 }] },
+        { op: 'establish', type: 'plan', for: 'objective1', text: 'Cast Mystic' },
+      ] } : { ops: [{ op: 'establish', type: 'objective', for: 'nowhere', text: 'Broken' }] }) };
+    }
+    return { content: JSON.stringify({ choice: 'p8' }) };
+  };
+  await playGame({ bridge, record, commander: true, callModel });
+  record.finish({ winner: null });
+  const [game] = readGames(dir);
+  assert.deepEqual(game.plans.map(row => [row.turn, row.trigger.reason, row.outcome]), [
+    [1, 'required_context_available', 'planned'],
+    [1, 'objective_changed', 'plan_failed'],
+    [2, 'objective_changed', 'plan_failed'],
+  ]);
+});
+
+test('feasibility counts what each land taps for from its own text, Tron and colors included', async () => {
+  const { landMana, landPaymentGap, renderTurnFeasibility } = await import('../server/magic/decide.mjs');
+  const land = (id, name, rules) => ({ id, name, rules, card_types: ['Land'], tapped: false });
+  const tower = land('p23', 'Urza\'s Tower', ['{T}: Add {C}. If you control an Urza\'s Mine and an Urza\'s Power-Plant, add {C}{C}{C} instead.']);
+  const plant = land('p22', 'Urza\'s Power Plant', ['{T}: Add {C}. If you control an Urza\'s Mine and an Urza\'s Tower, add {C}{C} instead.']);
+  const mine = land('p16', 'Urza\'s Mine', ['{T}: Add {C}. If you control an Urza\'s Power-Plant and an Urza\'s Tower, add {C}{C} instead.']);
+  const labyrinth = land('p21', 'Ugin\'s Labyrinth', ['{T}: Add {C}. If a card is exiled with {this}, add {C}{C} instead.']);
+  assert.equal(landMana(tower, [tower, plant]).amount, 1, 'no Tron without the Mine');
+  assert.equal(landMana(tower, [tower, plant, mine]).amount, 3, 'Power-Plant matches XMage\'s "Power Plant"');
+  assert.match(landMana(labyrinth, [labyrinth]).condition, /not visible/u);
+  assert.deepEqual(landMana(land('p1', 'Llanowar Wastes', ['{T}: Add {C}.', '{T}: Add {B} or {G}. {this} deals 1 damage to you.']), []).colors, ['C', 'B', 'G']);
+  assert.deepEqual(landMana(land('p2', 'Command Tower', ['{T}: Add one mana of any color in your commander\'s color identity.']), []), null,
+    'a phrase it cannot read is left uncounted, not guessed');
+  assert.deepEqual(landMana({ id: 'p3', name: 'Forest' }, []), { id: 'p3', name: 'Forest', amount: 1, colors: ['G'] });
+  assert.deepEqual(landPaymentGap('{3}{G}', [landMana(tower, [tower, plant, mine])]), ['G']);
+  assert.deepEqual(landPaymentGap('{3}{G}', [landMana(tower, [tower, plant, mine]), { amount: 1, colors: ['G'] }]), []);
+
+  // The Urza Tron board from game 2026-12-17_15-26-42, decision 50.
+  const text = renderTurnFeasibility({
+    action_pending: true, response_type: 'select', message: 'Play spells and abilities', context: 'T4 Precombat Main (Steve)',
+    choices: [{ id: 'p16', name: 'Urza\'s Mine', action: 'land' }],
+    board: [{ name: 'Steve', is_you: true, is_active: true, life: 20, battlefield: [labyrinth, plant, tower],
+      hand: [{ ...mine, is_land: true }, { id: 'p41', name: 'Sowing Mycospawn', mana_cost: '{3}{G}' }] },
+    { name: 'Mage', life: 20, battlefield: [] }],
+  });
+  assert.match(text, /untapped lands make up to 3 mana now/u);
+  assert.match(text, /after playing p16 Urza's Mine: up to 8 \(makes C; no W\/U\/B\/R\/G\)/u);
+  assert.match(text, /p41 Sowing Mycospawn \{3\}\{G\}: not payable from your lands — none of them make G\./u);
 });

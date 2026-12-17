@@ -422,3 +422,55 @@ test('Start fresh clears the Brew conversation and its extraction marks, and ref
   assert.equal(deck.turns.length, 0);
   assert.deepEqual(deck.brewArchived, {});
 });
+
+test('Modern Workshop validates 60-card 4-of limits, card-specific exceptions, and generates commander-free .dck files', async t => {
+  const { checkDraft, MODERN_GAME, MODERN_DECK } = await import('../server/magic/workshop.mjs');
+  const { modernDecks } = await import('../server/magic/decks.mjs');
+  assert.equal(MODERN_GAME, 'Two Player Duel');
+  assert.equal(MODERN_DECK, 'Constructed - Modern');
+  assert.ok(Array.isArray(modernDecks()));
+
+  const modCards = [
+    { name: 'Mountain', identity: 'R', type: 'Basic Land', text: '', legal: ['commander', 'modern'], xmage: true },
+    { name: 'Lightning Bolt', identity: 'R', type: 'Instant', text: 'Lightning Bolt deals 3 damage to any target.', legal: ['commander', 'modern'], xmage: true },
+    { name: 'Relentless Rats', identity: 'B', type: 'Creature', text: 'A deck can have any number of cards named Relentless Rats.', legal: ['commander', 'modern'], xmage: true },
+    { name: 'Sol Ring', identity: '', type: 'Artifact', text: '{T}: Add {C}{C}.', legal: ['commander'], xmage: true },
+  ];
+  const modCat = { cards: modCards, byName: new Map(modCards.map(c => [c.name.toLowerCase(), c])) };
+  const modPrintings = new Map(modCards.map((c, i) => [c.name.toLowerCase(), { name: c.name, set: 'MOD', number: i + 1 }]));
+
+  const badCount = checkDraft({ format: 'modern', commander: '', cards: [{ name: 'Lightning Bolt', count: 5 }, { name: 'Mountain', count: 55 }] }, modCat);
+  assert.ok(badCount.issues.some(i => /copy limit/i.test(i)), 'nonbasic > 4 copies rejected in Modern');
+
+  const badLegal = checkDraft({ format: 'modern', commander: '', cards: [{ name: 'Sol Ring', count: 1 }, { name: 'Mountain', count: 59 }] }, modCat);
+  assert.ok(badLegal.issues.some(i => /unavailable for Modern/i.test(i)), 'non-Modern-legal card rejected');
+
+  const valid = checkDraft({ format: 'modern', commander: '', cards: [{ name: 'Lightning Bolt', count: 4 }, { name: 'Relentless Rats', count: 36 }, { name: 'Mountain', count: 20 }] }, modCat);
+  assert.deepEqual(valid.issues, [], 'Relentless Rats exception + 4-of Bolt + 20 Mountain passes Modern validation');
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'steve-modern-ws-'));
+  const db = new DatabaseSync(path.join(dir, 'deck.sqlite'));
+  t.after(() => { db.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const ws = createWorkshop({ db: () => db, load: () => modCat, directory: () => dir });
+  let deck = ws.create('Modern Burn', { format: 'modern' });
+  assert.equal(deck.draft.format, 'modern');
+  deck = ws.change(deck.id, { generation: deck.generation, edits: [{ action: 'add', name: 'Lightning Bolt', count: 4 }, { action: 'add', name: 'Mountain', count: 56 }] });
+  const saved = await ws.save(deck.id, { generation: deck.generation });
+  const resolved = ws.resolve(workshopRef(deck.id, saved.versions[0].version));
+  const dckPath = workshopDeckFile(resolved, dir, modPrintings);
+  const dckText = fs.readFileSync(dckPath, 'utf8');
+  assert.ok(!dckText.includes('SB:'), 'Modern .dck has no commander sideboard entry when sideboard is empty');
+  assert.match(dckText, /4 \[MOD:2\] Lightning Bolt/);
+
+  const sbDck = workshopDeckFile({
+    id: 'wish-test',
+    version: 1,
+    name: 'Tron Wishboard',
+    draft: { format: 'modern', commander: '', cards: [{ name: 'Mountain', count: 60 }], sideboard: [{ name: 'Relentless Rats', count: 1 }] },
+  }, dir, modPrintings);
+  assert.match(fs.readFileSync(sbDck, 'utf8'), /^SB: 1 \[MOD:3\] Relentless Rats$/mu, 'Modern .dck preserves sideboard/wishboard entries');
+
+  const sbAnalysis = analyzeDeck({ format: 'modern', commander: '', cards: [{ name: 'Mountain', count: 60 }], sideboard: [{ name: 'Relentless Rats', count: 2 }] }, modCat);
+  assert.equal(sbAnalysis.sideboardCount, 2);
+  assert.ok(sbAnalysis.cards['Relentless Rats'], 'analyzeDeck populates sideboard card metadata for Workshop UI');
+});

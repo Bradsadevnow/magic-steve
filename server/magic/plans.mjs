@@ -34,7 +34,7 @@ export const POLICY_TAGS = [
   'empty_hand', 'full_hand', 'mana_short', 'mana_rich', 'facing_attack', 'stack_active',
 ];
 export const POLICY_TRIGGERS = ['card_left', 'low_life', 'opponent_raw_lethal_pressure', 'behind_on_board', 'opponent_low_life', 'facing_attack'];
-export const STATUSES = ['active', 'achieved', 'completed', 'failed', 'abandoned', 'invalidated'];
+export const STATUSES = ['active', 'proposed', 'achieved', 'completed', 'failed', 'abandoned', 'invalidated'];
 const CLOSERS = { achieve: 'achieved', complete: 'completed', fail: 'failed', abandon: 'abandoned', invalidate: 'invalidated' };
 const OPS = ['establish', 'keep', 'revise', ...Object.keys(CLOSERS)];
 const ENTRY_ID = /^(goal|strategy|objective|plan|task|policy)[1-9][0-9]*$/u;
@@ -43,6 +43,12 @@ const SOURCE_ID = /^(?:k[a-z0-9_-]+(?:@r\d+)?|knowledge:[a-z0-9_-]+(?:@r\d+)?|m\
 const CARD_ID = /^p[0-9]+$/u;
 const COMMANDER_PARENTS = { strategy: 'goal', objective: 'strategy', plan: 'objective', task: 'plan', policy: null };
 const COMMANDER_LIMITS = { strategy: 1, objective: 3, plan: 4, task: 5, policy: 5 };
+const COMMANDER_PROPOSED_LIMITS = { objective: 3 };
+const NON_PRIORITY_OPEN_DECISIONS = new Set([
+  'declare_attackers', 'declare_blockers', 'mulligan', 'target', 'discard', 'mana', 'combat', 'choice', 'boolean', 'multi_amount',
+]);
+const VACUOUS_POLICY_TEXT = /^(?:no policy|none|n\/a|na|nothing|null|empty|default|no policies|-)$/iu;
+const GAIN_CONTROL_INTENT = /\b(?:steal|gain control|take control|control magic|commandeer|act of treason|claim)\b/iu;
 
 export function createLedger({ commander = false } = {}) {
   if (commander) return {
@@ -58,8 +64,11 @@ export function createLedger({ commander = false } = {}) {
 const clone = (ledger) => structuredClone(ledger);
 const find = (ledger, id) => ledger.entries.find((e) => e.id === id);
 const active = (ledger, type) => ledger.entries.filter((e) => e.status === 'active' && (!type || e.type === type));
+const proposed = (ledger, type) => ledger.entries.filter((e) => e.status === 'proposed' && (!type || e.type === type));
+const working = (ledger, type) => ledger.entries.filter((e) => (e.status === 'active' || e.status === 'proposed') && (!type || e.type === type));
 const current = (entry) => entry.versions.at(-1);
 const words = (s) => (typeof s === 'string' ? s.trim() : '');
+const normText = (s) => words(s).toLowerCase().replace(/\s+/gu, ' ');
 
 /** His own cards on the board, by id: { p13: { name, zone: 'hand' | 'battlefield', creature } }. */
 export function myCards(board) {
@@ -130,12 +139,158 @@ function asStringList(raw) {
   return String(raw).split(',').map(x => words(x)).filter(Boolean);
 }
 
+/** Inspect own vs opposing card names and permanent IDs from the visible board. */
+function boardOwnership(board) {
+  const me = (board || []).find((pl) => pl.is_you);
+  const myNames = new Set();
+  const oppNames = new Set();
+  const oppIds = new Set();
+  const addName = (set, item) => {
+    const n = typeof item === 'string' ? item : item?.name;
+    if (words(n)) set.add(words(n).toLowerCase());
+  };
+  if (me) {
+    for (const zone of ['hand', 'battlefield', 'commanders', 'command_zone', 'graveyard', 'exile']) {
+      for (const c of me[zone] || []) addName(myNames, c);
+    }
+  }
+  for (const pl of board || []) {
+    if (pl.is_you) continue;
+    for (const zone of ['battlefield', 'commanders', 'command_zone']) {
+      for (const c of pl[zone] || []) {
+        addName(oppNames, c);
+        if (c?.id) oppIds.add(c.id);
+      }
+    }
+  }
+  const oppOnlyNames = new Set([...oppNames].filter((n) => !myNames.has(n)));
+  return { myNames, oppOnlyNames, oppIds };
+}
+
+function groundCommanderCriteria(type, criteria, op, board) {
+  if (!board || !criteria?.length) return null;
+  const { oppOnlyNames } = boardOwnership(board);
+  if (!oppOnlyNames.size) return null;
+  const intent = `${words(op.text)} ${words(op.why)}`;
+  for (const rule of criteria) {
+    if (!rule.name) continue;
+    const target = rule.name.toLowerCase();
+    if (!oppOnlyNames.has(target)) continue;
+    if (rule.kind === 'control' && !GAIN_CONTROL_INTENT.test(intent)) {
+      return {
+        error: `Cannot establish a ${type} to control opposing card "${rule.name}" without an explicit gain-control intent.`,
+        fields: ['criteria'],
+      };
+    }
+    if (rule.kind === 'cast') {
+      return {
+        error: `Cannot establish a cast task for opposing card "${rule.name}" that is not in your hand or command zone.`,
+        fields: ['criteria'],
+      };
+    }
+  }
+  return null;
+}
+
+function textGroundingWarnings(text, board, structuredNames = []) {
+  if (!board || !words(text)) return [];
+  const { oppOnlyNames } = boardOwnership(board);
+  if (!oppOnlyNames.size) return [];
+  const lower = words(text).toLowerCase();
+  const known = new Set(structuredNames.map((n) => words(n).toLowerCase()));
+  const warnings = [];
+  for (const name of oppOnlyNames) {
+    if (known.has(name)) continue;
+    if (lower.includes(name) && !GAIN_CONTROL_INTENT.test(text)) {
+      warnings.push(`Text mentions opposing card "${name}" without a structured reference.`);
+    }
+  }
+  return warnings;
+}
+
+function canonicalCriteria(criteria) {
+  return JSON.stringify((criteria ?? []).map((r) => (
+    r.kind === 'cast'
+      ? { kind: 'cast', name: normText(r.name) }
+      : { kind: 'control', name: r.name ? normText(r.name) : undefined, type: r.type ? normText(r.type) : undefined,
+        subtype: r.subtype ? normText(r.subtype) : undefined, count: r.count, untapped: Boolean(r.untapped), exclude: r.exclude ? normText(r.exclude) : '' }
+  )));
+}
+
+function policyEquivalenceKey(parentId, spec) {
+  return JSON.stringify({
+    parent: parentId ?? null,
+    kind: spec.kind,
+    strength: spec.strength,
+    cards: (spec.cards ?? []).map((c) => c.id).sort(),
+    scope: {
+      decisions: [...(spec.scope?.decisions ?? [])].sort(),
+      phases: [...(spec.scope?.phases ?? [])].sort(),
+      players: [...(spec.scope?.players ?? [])].sort(),
+      cards: [...(spec.scope?.cards ?? [])].sort(),
+    },
+    when: [...(spec.condition?.when ?? [])].sort(),
+    exception: {
+      overridable: Boolean(spec.exception?.overridable),
+      unless_tags: [...(spec.exception?.unless_tags ?? [])].sort(),
+      unless_text: normText(spec.exception?.unless_text ?? ''),
+    },
+    lifetime: {
+      bind: spec.lifetime?.bind ?? 'game',
+      review_on: [...(spec.lifetime?.review_on ?? [])].sort(),
+    },
+  });
+}
+
+function findPolicyConflict(ledger, spec, parentId = null) {
+  const sDecisions = spec.scope?.decisions ?? [];
+  const sWhen = spec.condition?.when ?? [];
+  const sCards = new Set((spec.cards ?? []).map((c) => c.id));
+  const sBind = spec.lifetime?.bind ?? 'game';
+  for (const other of active(ledger, 'policy')) {
+    const v = current(other);
+    if ((other.parent ?? null) !== (parentId ?? null)) continue;
+    const oDecisions = v.scope?.decisions ?? [];
+    const overlapDecisions = sDecisions.filter((d) => oDecisions.includes(d));
+    if (!overlapDecisions.length) continue;
+    const oWhen = v.condition?.when ?? [];
+    const overlapWhen = sWhen.filter((w) => oWhen.includes(w));
+    if (!overlapWhen.length) continue;
+    const oBind = v.lifetime?.bind ?? 'game';
+    if (sBind !== oBind && sBind !== 'game' && oBind !== 'game') continue;
+
+    const oCards = new Set((v.cards ?? []).map((c) => c.id));
+    const sharedCards = [...sCards].filter((id) => oCards.has(id));
+    const bothSubjectless = sCards.size === 0 && oCards.size === 0 &&
+      JSON.stringify([...(spec.scope?.cards ?? [])].sort()) === JSON.stringify([...(v.scope?.cards ?? [])].sort());
+    if (!sharedCards.length && !bothSubjectless) continue;
+
+    const incompatibleStrength = (spec.strength === 'forbid' && v.strength === 'require') ||
+      (spec.strength === 'require' && v.strength === 'forbid');
+    const incompatibleKind = (spec.kind === 'hold' && v.kind === 'use') ||
+      (spec.kind === 'use' && v.kind === 'hold') ||
+      (spec.kind === 'protect' && v.kind === 'use') ||
+      (spec.kind === 'use' && v.kind === 'protect');
+    if (incompatibleStrength || incompatibleKind) {
+      return { other, overlapDecisions };
+    }
+  }
+  return null;
+}
+
 /**
  * Normalize and validate separated policy attributes:
  *   scope (where), condition (when), constraint (what), authority (stamped by runtime),
  *   priority (within tier), exception, lifetime, and provenance.
  */
 export function normalizePolicySpec(ledger, op, board, { issuer = 'steve', previous = null } = {}) {
+  const policyText = words(op.text ?? previous?.text ?? '');
+  if (ledger?.commander && VACUOUS_POLICY_TEXT.test(policyText)) {
+    return {
+      error: 'Policy text cannot be empty or a placeholder ("No policy" / "None"); omit policies instead.',
+      fields: ['text'],
+    };
+  }
   const prevConstraint = previous?.constraint ?? (previous ? {
     strength: previous.strength ?? defaultStrengthForKind(previous.kind ?? 'open'),
     kind: previous.kind ?? 'open',
@@ -225,7 +380,9 @@ export function normalizePolicySpec(ledger, op, board, { issuer = 'steve', previ
   if (!BIND_ID.test(bind)) return { error: 'Policy lifetime "bind" must be "game", "turn", or an active strategy/objective/plan id.' };
   if (bind !== 'game' && bind !== 'turn') {
     const target = find(ledger, bind);
-    if (!target || target.status !== 'active' || !['strategy', 'objective', 'plan'].includes(target.type)) {
+    const targetOk = target && ['strategy', 'objective', 'plan'].includes(target.type) &&
+      (target.status === 'active' || (target.type === 'objective' && target.status === 'proposed'));
+    if (!targetOk) {
       return { error: `Policy lifetime "bind" target "${bind}" is not an active strategy, objective, or plan.` };
     }
   }
@@ -242,8 +399,41 @@ export function normalizePolicySpec(ledger, op, board, { issuer = 'steve', previ
     ? [...new Set(asStringList(rawProv?.sources ?? op.sources))].slice(0, 4)
     : [...(previous?.provenance?.sources ?? [])];
   if (sources.some(src => !SOURCE_ID.test(src))) {
-    return { error: 'Policy sources must reference knowledge/memory/rule IDs like "k3@r1", "m98", or "rule:702.1".' };
+    return { error: 'Policy sources must reference knowledge/memory/rule IDs like "k3@r1", "m98", or "rule:702.1".', fields: ['provenance.sources'] };
   }
+
+  if (ledger?.commander) {
+    if (!decisions.length) {
+      return { error: 'Commander policies require at least one recognized scope.decisions entry.', fields: ['scope.decisions'] };
+    }
+    if (!when.length) {
+      return { error: 'Commander policies require explicit condition.when applicability tags (binding a card alone does not establish when a policy applies).', fields: ['condition.when'] };
+    }
+    if (board) {
+      const { oppIds } = boardOwnership(board);
+      const badScopeCard = scopeCards.find((id) => CARD_ID.test(id) && oppIds.has(id));
+      if (badScopeCard) {
+        return { error: `Policy scope.cards (${badScopeCard}) cannot reference an opposing permanent as your own.`, fields: ['scope.cards'] };
+      }
+    }
+    if (kind === 'open') {
+      const hasCardSubject = scopeCards.length > 0;
+      const hasOperationalDecision = decisions.some((d) => NON_PRIORITY_OPEN_DECISIONS.has(d));
+      if (!hasCardSubject && !hasOperationalDecision) {
+        return {
+          error: 'Unrestricted open policies without a resolvable subject or operational decision scope are not allowed; use hold/use/protect with cards or specify scope.cards / a combat, mulligan, target, discard, or mana decision.',
+          fields: ['kind', 'scope.cards', 'scope.decisions'],
+        };
+      }
+    }
+  }
+
+  const grounding = {
+    subject: checkedCards.cards.length ? checkedCards.cards.map((c) => c.id) : (scopeCards.length ? scopeCards : decisions),
+    scope: decisions,
+    condition: when,
+    lifetime: bind,
+  };
 
   return {
     spec: {
@@ -260,41 +450,143 @@ export function normalizePolicySpec(ledger, op, board, { issuer = 'steve', previ
       lifetime: { bind, review_on },
       provenance: { by, sources },
     },
+    grounding,
   };
+}
+
+function findDuplicateCommanderEntry(ledger, { type, parentId, op, criteria, requirements, order, policySpec }) {
+  for (const existing of working(ledger, type)) {
+    if ((existing.parent ?? null) !== (parentId ?? null)) continue;
+    const v = current(existing);
+    if (type === 'strategy' && normText(v.text) === normText(op.text)) return existing;
+    if (type === 'objective') {
+      if (criteria.length && canonicalCriteria(v.criteria) === canonicalCriteria(criteria)) return existing;
+      if (!criteria.length && normText(v.text) === normText(op.text)) return existing;
+    }
+    if (type === 'plan') {
+      const reqA = (v.requires ?? []).map((c) => c.id).sort().join(',');
+      const reqB = (requirements ?? []).map((c) => c.id).sort().join(',');
+      if (normText(v.text) === normText(op.text) && reqA === reqB) return existing;
+    }
+    if (type === 'task') {
+      const afterA = [...(v.after ?? [])].sort().join(',');
+      const afterB = [...(order ?? [])].sort().join(',');
+      const sameCriteria = criteria.length && canonicalCriteria(v.criteria) === canonicalCriteria(criteria);
+      if ((sameCriteria || normText(v.text) === normText(op.text)) && afterA === afterB) return existing;
+    }
+    if (type === 'policy' && policyEquivalenceKey(existing.parent ?? null, v) === policyEquivalenceKey(parentId ?? null, policySpec)) {
+      return existing;
+    }
+  }
+  return null;
 }
 
 function commanderEntry(ledger, op, { turn, board, planning, issuer = 'steve' }) {
   const type = op.type;
-  if (!Object.hasOwn(COMMANDER_PARENTS, type)) return { error: 'Establish a strategy, objective, plan, task, or policy.' };
+  if (!Object.hasOwn(COMMANDER_PARENTS, type)) return { error: 'Establish a strategy, objective, plan, task, or policy.', fields: ['type'] };
   const error = checkText(op.text, type);
-  if (error) return { error };
+  if (error) return { error, fields: ['text'] };
   const parentType = COMMANDER_PARENTS[type];
   const parent = parentType ? find(ledger, op.for) : null;
-  if (parentType && (parent?.type !== parentType || parent.status !== 'active')) return { error: `A ${type} needs "for": an active ${parentType} id.` };
-  if (active(ledger, type).length >= COMMANDER_LIMITS[type]) return { error: `Close an active ${type} first.` };
+  const parentOk = !parentType || (parent?.type === parentType && (parent.status === 'active' || (type === 'plan' && parent.status === 'proposed')));
+  if (!parentOk) {
+    return {
+      error: type === 'plan'
+        ? `A plan needs "for": an active or proposed objective id.`
+        : `A ${type} needs "for": an active ${parentType} id.`,
+      fields: ['for'],
+    };
+  }
   const criteria = criteriaFor(type, op.criteria);
-  if (criteria.error) return criteria;
+  if (criteria.error) return { error: criteria.error, fields: ['criteria'] };
+  const criteriaGrounding = groundCommanderCriteria(type, criteria.criteria, op, board);
+  if (criteriaGrounding) return criteriaGrounding;
+
   let policySpec = null;
+  let policyGrounding = null;
   if (type === 'policy') {
     const normalized = normalizePolicySpec(ledger, op, board, { issuer });
-    if (normalized.error) return { error: normalized.error };
+    if (normalized.error) return { error: normalized.error, fields: normalized.fields ?? ['policy'] };
     policySpec = normalized.spec;
+    policyGrounding = normalized.grounding;
   }
   const requirements = battlefieldRequirements(type, op.requires, board);
-  if (requirements.error) return { error: requirements.error };
+  if (requirements.error) return { error: requirements.error, fields: ['requires'] };
   const order = taskOrder(ledger, type, op.after);
-  if (order.error) return order;
+  if (order.error) return { error: order.error, fields: ['after'] };
+
+  // Deduplicate before capacity checks.
+  const duplicate = findDuplicateCommanderEntry(ledger, {
+    type, parentId: parent?.id ?? null, op, criteria: criteria.criteria,
+    requirements: requirements.cards, order: order.after, policySpec,
+  });
+  if (duplicate) {
+    return {
+      reused: duplicate,
+      change: {
+        op: 'keep', id: duplicate.id, type,
+        admission: 'deduplicated', reused: true, why: words(op.why),
+      },
+    };
+  }
+
+  // Detect conflicting active policies separately from duplicates.
+  if (type === 'policy') {
+    const conflict = findPolicyConflict(ledger, policySpec, parent?.id ?? null);
+    if (conflict) {
+      return {
+        error: `Policy conflicts with active ${conflict.other.id} on ${conflict.overlapDecisions.join(', ')}. Revise or close ${conflict.other.id} first.`,
+        admission: 'conflicted',
+        conflicts_with: [conflict.other.id],
+        conflicting_scopes: conflict.overlapDecisions,
+        fields: ['constraint', 'scope'],
+      };
+    }
+  }
+
+  if (type === 'objective') {
+    if (proposed(ledger, 'objective').length >= COMMANDER_PROPOSED_LIMITS.objective) {
+      return { error: `Too many proposed objectives (${COMMANDER_PROPOSED_LIMITS.objective}); attach a plan or abandon one first.`, fields: ['type'] };
+    }
+  } else if (active(ledger, type).length >= COMMANDER_LIMITS[type]) {
+    return { error: `Close an active ${type} first.`, fields: ['type'] };
+  }
+
   const id = `${type}${ledger.next[type]++}`;
   const why = words(op.why);
   const by = issuer === 'operator' ? 'operator' : 'steve';
+  const initialStatus = type === 'objective' ? 'proposed' : 'active';
   const version = { v: 1, text: words(op.text), why, turn, criteria: criteria.criteria,
     ...(requirements.cards.length && { requires: requirements.cards }),
     ...(order.after.length && { after: order.after }),
     ...(policySpec && policySpec) };
-  const entry = { id, type, parent: parent?.id ?? null, status: 'active', established_turn: turn, closed_turn: null,
+  const entry = { id, type, parent: parent?.id ?? null, status: initialStatus, established_turn: turn, closed_turn: null,
     ...(policySpec && { authority: policySpec.authority, authority_tier: policySpec.authority_tier }),
     versions: [version], history: [{ op: 'establish', turn, why, by, planning }] };
-  return { entry, change: { op: 'establish', id, type, text: version.text, why, ...(policySpec && { authority: policySpec.authority, priority: policySpec.priority, sources: policySpec.provenance.sources }) } };
+  const structuredNames = [
+    ...criteria.criteria.map((c) => c.name).filter(Boolean),
+    ...requirements.cards.map((c) => c.name),
+    ...(policySpec?.cards ?? []).map((c) => c.name),
+  ];
+  const warnings = textGroundingWarnings(version.text, board, structuredNames);
+  const grounding = policyGrounding ?? {
+    parent: parent?.id ?? null,
+    ...(criteria.criteria.length && { criteria: criteria.criteria }),
+    ...(requirements.cards.length && { requires: requirements.cards.map((c) => c.id) }),
+    ...(order.after.length && { after: order.after }),
+  };
+  return {
+    entry,
+    change: {
+      op: 'establish', id, type, text: version.text, why,
+      status: initialStatus,
+      admission: initialStatus === 'proposed' ? 'proposed' : 'accepted',
+      ...(initialStatus === 'proposed' && { missing_requirements: ['active_plan'] }),
+      grounding,
+      ...(warnings.length && { grounding_warnings: warnings }),
+      ...(policySpec && { authority: policySpec.authority, priority: policySpec.priority, sources: policySpec.provenance.sources }),
+    },
+  };
 }
 
 /** A task's "after": the active tasks it waits on (shadow scheduler, 2026-12-15). Only tasks take it. */
@@ -324,6 +616,55 @@ function closeCommander(entry, status, { turn, why, by, planning = null, decisio
   entry.history.push({ op: status, turn, ...entry.ending });
 }
 
+function reconcileObjectives(ledger, { turn = null, planning = null, decision = null } = {}) {
+  const changes = [];
+  const activePlansByObjective = new Set(active(ledger, 'plan').map((p) => p.parent).filter(Boolean));
+  for (const obj of proposed(ledger, 'objective')) {
+    if (!activePlansByObjective.has(obj.id)) continue;
+    if (active(ledger, 'objective').length >= COMMANDER_LIMITS.objective) continue;
+    obj.status = 'active';
+    obj.history.push({ op: 'promote', turn, by: 'engine', why: 'Grounded plan attached.', planning, decision });
+    changes.push({
+      op: 'promote', id: obj.id, type: 'objective',
+      admission: 'promoted', status: 'active',
+      satisfied_requirements: ['active_plan'],
+    });
+  }
+  for (const obj of active(ledger, 'objective')) {
+    if (activePlansByObjective.has(obj.id)) continue;
+    obj.status = 'proposed';
+    obj.history.push({ op: 'demote', turn, by: 'engine', why: 'No active supporting plan.', planning, decision });
+    changes.push({
+      op: 'demote', id: obj.id, type: 'objective',
+      admission: 'demoted', status: 'proposed',
+      lost_requirements: ['active_plan'],
+    });
+  }
+  return changes;
+}
+
+function validateCommanderHierarchy(ledger) {
+  for (const entry of working(ledger)) {
+    const parentType = COMMANDER_PARENTS[entry.type];
+    if (!parentType) continue;
+    const parent = find(ledger, entry.parent);
+    const parentValid = parent && parent.type === parentType &&
+      (parent.status === 'active' || (entry.type === 'plan' && parent.status === 'proposed'));
+    if (!parentValid) {
+      return `${entry.id} (${entry.type}) has invalid or closed parent ${entry.parent ?? 'none'}.`;
+    }
+  }
+  for (const [type, limit] of Object.entries(COMMANDER_LIMITS)) {
+    if (active(ledger, type).length > limit) {
+      return `Active ${type} count exceeds limit of ${limit}.`;
+    }
+  }
+  if (proposed(ledger, 'objective').length > COMMANDER_PROPOSED_LIMITS.objective) {
+    return `Proposed objective count exceeds limit of ${COMMANDER_PROPOSED_LIMITS.objective}.`;
+  }
+  return null;
+}
+
 /**
  * Apply one planning answer's operations in order, to a copy. Returns the new ledger and what
  * was applied and refused; the caller decides whether to keep it. Each op stands alone: a
@@ -335,19 +676,46 @@ export function applyOps(ledger, ops, { turn = null, board = null, planning = nu
   const applied = [];
   const rejected = [];
   const touched = new Set();
-  if (!Array.isArray(ops)) return { ledger: next, applied, rejected: [{ op: ops, error: '"ops" must be a list' }] };
+  if (!Array.isArray(ops)) return { ledger: next, applied, rejected: [{ op: ops, error: '"ops" must be a list', fields: ['ops'] }] };
+  // An entry left open under a closed parent must not veto an answer that never touched it (game
+  // 2026-12-17_15-26-42 lost 51 planning calls that way). Close it with its parent's ending first, as the
+  // engine's own act, recorded with the answer.
+  if (next.commander) {
+    for (const entry of working(next)) {
+      const parent = entry.parent ? find(next, entry.parent) : null;
+      if (!parent || ['active', 'proposed'].includes(parent.status)) continue;
+      const ended = cascadeChildren(next, new Set([parent.id]), parent.status, { turn, planning, decision });
+      for (const child of ended) {
+        touched.add(child.id);
+        applied.push({ op: child.status, id: child.id, why: child.why, cascade: true, repair: true,
+          ending: find(next, child.id).ending });
+      }
+    }
+  }
 
-  const refuse = (op, error) => rejected.push({ op, error });
+  const refuse = (op, error, extra = null) => rejected.push({
+    op,
+    error,
+    ...(extra?.fields && { fields: extra.fields }),
+    ...(extra?.admission && { admission: extra.admission }),
+    ...(extra?.conflicts_with && { conflicts_with: extra.conflicts_with }),
+    ...(extra?.conflicting_scopes && { conflicting_scopes: extra.conflicting_scopes }),
+  });
   for (const op of ops) {
     if (!op || typeof op !== 'object') { refuse(op, 'each op is an object like {"op": "keep", "id": "plan1", "why": "..."}'); continue; }
     const kind = String(op.op || '').trim().toLowerCase();
     const why = words(op.why);
-    if (!OPS.includes(kind)) { refuse(op, `"${op.op}" is not an op (one of ${OPS.join(', ')})`); continue; }
+    if (!OPS.includes(kind)) { refuse(op, `"${op.op}" is not an op (one of ${OPS.join(', ')})`, { fields: ['op'] }); continue; }
 
     if (kind === 'establish') {
       if (next.commander) {
         const result = commanderEntry(next, op, { turn, board, planning, issuer });
-        if (result.error) { refuse(op, result.error); continue; }
+        if (result.error) { refuse(op, result.error, result); continue; }
+        if (result.reused) {
+          touched.add(result.reused.id);
+          applied.push(result.change);
+          continue;
+        }
         next.entries.push(result.entry);
         touched.add(result.entry.id);
         applied.push(result.change);
@@ -387,13 +755,14 @@ export function applyOps(ledger, ops, { turn = null, board = null, planning = nu
 
     const id = String(op.id || '').trim();
     const entry = ENTRY_ID.test(id) ? find(next, id) : null;
-    if (!entry) { refuse(op, `"${op.id ?? ''}" is not one of your goals or plans`); continue; }
-    if (next.commander && entry.type === 'goal') { refuse(op, 'XMage determines the result of the fixed game goal. Update its strategy instead.'); continue; }
-    if (entry.status !== 'active') { refuse(op, `${id} is already ${entry.status}`); continue; }
-    if (touched.has(id)) { refuse(op, `${id} already has an op in this answer`); continue; }
+    if (!entry) { refuse(op, `"${op.id ?? ''}" is not one of your goals or plans`, { fields: ['id'] }); continue; }
+    if (next.commander && entry.type === 'goal') { refuse(op, 'XMage determines the result of the fixed game goal. Update its strategy instead.', { fields: ['id'] }); continue; }
+    const isWorking = entry.status === 'active' || (next.commander && entry.status === 'proposed');
+    if (!isWorking) { refuse(op, `${id} is already ${entry.status}`, { fields: ['id'] }); continue; }
+    if (touched.has(id)) { refuse(op, `${id} already has an op in this answer`, { fields: ['id'] }); continue; }
     const entryAuthority = entry.authority ?? current(entry)?.authority ?? null;
     if (entryAuthority === 'operator' && by !== 'operator' && kind !== 'keep') {
-      refuse(op, `${id} is a Tier-1 operator policy and cannot be modified or closed by the planner.`);
+      refuse(op, `${id} is a Tier-1 operator policy and cannot be modified or closed by the planner.`, { fields: ['id'] });
       continue;
     }
 
@@ -412,7 +781,9 @@ export function applyOps(ledger, ops, { turn = null, board = null, planning = nu
       let version = { v: before.v + 1, text, turn, why };
       if (next.commander) {
         const criteria = criteriaFor(entry.type, op.criteria ?? before.criteria);
-        if (criteria.error) { refuse(op, criteria.error); continue; }
+        if (criteria.error) { refuse(op, criteria.error, { fields: ['criteria'] }); continue; }
+        const criteriaGrounding = groundCommanderCriteria(entry.type, criteria.criteria, { text, why }, board);
+        if (criteriaGrounding) { refuse(op, criteriaGrounding.error, criteriaGrounding); continue; }
         version.criteria = criteria.criteria;
         if (op.requires === undefined && before.requires) version.requires = before.requires;
         if (op.requires !== undefined) {
@@ -439,7 +810,14 @@ export function applyOps(ledger, ops, { turn = null, board = null, planning = nu
         version = { ...version, kind: planKind, cards };
       } else if (entry.type === 'policy') {
         const normalized = normalizePolicySpec(next, op, board, { issuer, previous: before });
-        if (normalized.error) { refuse(op, normalized.error); continue; }
+        if (normalized.error) { refuse(op, normalized.error, normalized); continue; }
+        const conflict = findPolicyConflict({ ...next, entries: next.entries.filter((e) => e.id !== id) }, normalized.spec, entry.parent ?? null);
+        if (conflict) {
+          refuse(op, `Policy conflicts with active ${conflict.other.id} on ${conflict.overlapDecisions.join(', ')}. Revise or close ${conflict.other.id} first.`, {
+            admission: 'conflicted', conflicts_with: [conflict.other.id], conflicting_scopes: conflict.overlapDecisions, fields: ['constraint', 'scope'],
+          });
+          continue;
+        }
         version = { ...version, ...normalized.spec };
         entry.authority = normalized.spec.authority;
         entry.authority_tier = normalized.spec.authority_tier;
@@ -485,25 +863,11 @@ export function applyOps(ledger, ops, { turn = null, board = null, planning = nu
       closeCommander(entry, outcome, context);
       touched.add(id);
       applied.push({ op: kind, id, why, ending: entry.ending });
-      // Entries are created after their parents, so one pass closes descendants in order, plus bound policies.
       const closed = new Set([id]);
-      for (const child of active(next).filter(item => item.parent)) {
-        if (!closed.has(child.parent)) continue;
-        const reason = `Parent ${child.parent} ended.`;
-        closeCommander(child, outcome === 'invalidated' ? 'invalidated' : 'abandoned',
-          { turn, why: reason, by: 'cascade', planning, decision });
-        closed.add(child.id);
+      for (const child of [...cascadeChildren(next, closed, outcome, { turn, planning, decision }),
+        ...cascadeBoundPolicies(next, closed, outcome, { turn, planning, decision })]) {
         touched.add(child.id);
-        applied.push({ op: child.status, id: child.id, why: reason, cascade: true, ending: child.ending });
-      }
-      for (const pol of active(next, 'policy')) {
-        const bind = current(pol)?.lifetime?.bind;
-        if (!bind || !closed.has(bind)) continue;
-        const reason = `Bound ${bind} ended.`;
-        closeCommander(pol, outcome === 'invalidated' ? 'invalidated' : (outcome === 'completed' ? 'completed' : 'abandoned'),
-          { turn, why: reason, by: 'cascade', planning, decision });
-        touched.add(pol.id);
-        applied.push({ op: pol.status, id: pol.id, why: reason, cascade: true, ending: pol.ending });
+        applied.push({ op: child.status, id: child.id, why: child.why, cascade: true, ending: find(next, child.id).ending });
       }
       continue;
     }
@@ -534,8 +898,42 @@ export function applyOps(ledger, ops, { turn = null, board = null, planning = nu
       flagResolved = true;
     }
   }
+  if (next.commander) {
+    const lifecycleChanges = reconcileObjectives(next, { turn, planning, decision });
+    applied.push(...lifecycleChanges);
+    const hierarchyError = validateCommanderHierarchy(next);
+    if (hierarchyError) {
+      return {
+        ledger: clone(ledger),
+        applied: [],
+        rejected: [...rejected, { op: null, error: hierarchyError, fields: ['hierarchy'] }],
+        rolled_back: true,
+      };
+    }
+  }
   if (applied.length || flagResolved) next.revision = (next.revision ?? 1) + 1;
   return { ledger: next, applied, rejected };
+}
+
+/**
+ * Close the open descendants of closed entries with the same outcome as their parent: a plan under a completed
+ * objective completed with it, one under an abandoned objective was abandoned. Completed and abandoned are different
+ * endings (Brad, 2026-12-17); until then Steve's own completions abandoned the children, and the engine's left them
+ * open, which jammed every later planning answer in game 2026-12-17_15-26-42 (51 calls). The child has no evidence of
+ * its own, so its ending is unverified and says it came from the parent. Adds the closed ids to closedIds.
+ */
+function cascadeChildren(ledger, closedIds, status, context) {
+  const closed = [];
+  // Entries are created after their parents, so one pass closes descendants in order.
+  for (const child of working(ledger)) {
+    if (!child.parent || !closedIds.has(child.parent)) continue;
+    const parent = find(ledger, child.parent);
+    const why = `Parent ${child.parent} ${parent?.status ?? status}.`;
+    closeCommander(child, status, { ...context, by: 'cascade', why });
+    closedIds.add(child.id);
+    closed.push({ id: child.id, type: child.type, text: current(child).text, ...child.ending });
+  }
+  return closed;
 }
 
 function cascadeBoundPolicies(ledger, closedIds, status, context) {
@@ -612,6 +1010,7 @@ export function reconcileCommander(ledger, observation) {
   }
   if (closedIds.size) {
     invalidated.push(...cascadeBoundPolicies(ledger, closedIds, 'invalidated', { turn: observation.turn }));
+    invalidated.push(...reconcileObjectives(ledger, { turn: observation.turn }));
     ledger.revision = (ledger.revision ?? 1) + 1;
   }
   return invalidated;
@@ -663,6 +1062,7 @@ export function observeCommander(ledger, { board, history = '', turn, decision, 
     found.push({ id: entry.id, type: entry.type, text: version.text, ...entry.ending });
   }
   if (closedIds.size) {
+    found.push(...cascadeChildren(ledger, closedIds, 'completed', { turn, decision }));
     found.push(...cascadeBoundPolicies(ledger, closedIds, 'completed', { turn, decision }));
     ledger.revision = (ledger.revision ?? 1) + 1;
   }
@@ -730,9 +1130,9 @@ function policyBracket(v, traceOutcome = null) {
 export function renderLedger(ledger) {
   if (ledger.commander) {
     const lines = ['Goal, strategy, objectives, plans, tasks and policies:'];
-    const open = active(ledger);
+    const open = working(ledger);
     const parents = new Set(open.map(entry => entry.parent));
-    for (const entry of ledger.entries.filter(item => item.status === 'active' || parents.has(item.id))) {
+    for (const entry of ledger.entries.filter(item => item.status === 'active' || item.status === 'proposed' || parents.has(item.id))) {
       const v = current(entry);
       const scope = entry.parent ? ` for ${entry.parent}` : '';
       const bracket = entry.type === 'policy'
@@ -740,7 +1140,8 @@ export function renderLedger(ledger) {
         : (v.cards?.length ? ` [${v.kind}: ${cardList(v.cards)}]` : '');
       const criteria = v.criteria?.length ? ` | confirm ${JSON.stringify(v.criteria)}` : '';
       const after = v.after?.length && entry.status === 'active' ? ` | after ${v.after.join(', ')}` : '';
-      lines.push(`  ${entry.id}${scope}${bracket}: ${v.text}${entry.status === 'active' ? criteria : ` [${entry.status}]`}${after}`);
+      const statusSuffix = entry.status === 'active' ? criteria : (entry.status === 'proposed' ? `${criteria} [proposed · needs plan]` : ` [${entry.status}]`);
+      lines.push(`  ${entry.id}${scope}${bracket}: ${v.text}${statusSuffix}${after}`);
     }
     for (const f of openFlags(ledger)) lines.push(`  Flag ${f.plan}: ${f.card} ${f.name} ${f.where}.`);
     return lines.join('\n');

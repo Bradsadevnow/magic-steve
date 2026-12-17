@@ -296,3 +296,73 @@ test('a recalled deck memory that is an example of a recalled principle is shown
   assert.deepEqual(row.recall.shown, [7, 8], 'both still count as shown, so citing m7 is valid');
   assert.match(row.recall.selected.find((s) => s.id === 7).reason, /example under principle k_lands/u);
 });
+
+test('scoped three-lane knowledge recall preserves board reality, weights planner scopes, and activates revision lane', async () => {
+  const { buildSituatedContext } = await import('../server/magic/play.mjs');
+  const { applyOps, createLedger } = await import('../server/magic/plans.mjs');
+
+  const board = [
+    {
+      is_you: true, name: 'Steve', life: 12,
+      hand: [{ id: 'p3', name: 'Tower Defense', mana_cost: '{1}{G}' }],
+      battlefield: [{ id: 'p10', name: 'Elvish Mystic', power: 1, toughness: 1, tapped: false }],
+    },
+    {
+      is_you: false, name: 'Mage', life: 35,
+      battlefield: [{ id: 'p50', name: 'Dragon', power: 14, toughness: 6, tapped: false }],
+    },
+  ];
+  let ledger = applyOps(createLedger({ commander: true }), [
+    { op: 'establish', type: 'strategy', for: 'goal1', text: 'Aggressive elf swarm racing' },
+    { op: 'establish', type: 'objective', for: 'strategy1', text: 'Deploy four creatures', criteria: [{ kind: 'control', type: 'creature', count: 4 }] },
+    { op: 'establish', type: 'plan', for: 'objective1', text: 'Ramp and deploy bodies' },
+    { op: 'establish', type: 'policy', text: 'Reserve Tower Defense for blockers', kind: 'hold', cards: ['p3'], scope: { decisions: ['declare_blockers'] }, when: ['behind_on_board'] },
+  ], { turn: 5, board }).ledger;
+
+  const p = { action_type: 'GAME_SELECT', context: 'T5 Declare Blockers (Steve)', message: 'Select blockers', board, choices: [{ id: 'p10', name: 'Elvish Mystic', choice_type: 'blocker' }] };
+  const ctx = buildSituatedContext(p, { ledger, kind: 'decision', triggerReason: 'material_state_change' });
+  assert.ok(ctx.plannerScopes.strategy.length === 1);
+  assert.ok(ctx.plannerScopes.policy.length === 1);
+  assert.equal(ctx.triggerReason, 'material_state_change');
+
+  const scopedLib = [
+    node('k_board', { buckets: ['fundamentals'], topic: 'blocking', title: 'Chump block lethal attackers',
+      principle: 'Assign blockers when opposing power threatens lethal damage.', conditions: 'Applies when behind on board.', standing: 'supported', revision: 4 }),
+    node('k_intent_policy', { buckets: ['fundamentals'], topic: 'resource_conservation', title: 'Hold combat tricks for blocker math',
+      principle: 'Reserve Tower Defense and combat tricks until blockers are declared.', conditions: '', standing: 'supported', revision: 3 }),
+    node('k_revision', { buckets: ['control'], topic: 'tempo', title: 'Pivot to stabilization under lethal threat',
+      principle: 'Abandon pure racing when opposing lethal threat requires defense.', conditions: 'Applies when behind on board.', standing: 'contested', revision: 2 }),
+    node('k_swarm', { buckets: ['aggro'], topic: 'racing', title: 'Swarm racing pressure',
+      principle: 'Push aggressive elf swarm damage.', conditions: 'Applies when ahead on board.', standing: 'supported', revision: 1 }),
+  ];
+
+  const situated = {
+    ...knowledgeSituation(p, ctx),
+  };
+  assert.ok(situated.plannerScopes?.policy?.length === 1, 'knowledgeSituation preserves plannerScopes');
+  assert.equal(situated.triggerReason, 'material_state_change', 'knowledgeSituation preserves triggerReason');
+  const found = recallKnowledge({ domain: 'mtg', situation: 'Select blockers against Dragon', cards: [], limit: 4, situated }, { library: scopedLib });
+
+  assert.ok(found.lanes.board.includes('k_board'), 'board lane reserves slot for board reality despite aggro strategy');
+  assert.ok(found.lanes.revision.includes('k_revision'), 'revision lane activates on material_state_change');
+  const policyDetail = found.details.find((d) => d.id === 'k_intent_policy');
+  assert.ok(policyDetail, 'policy-scoped knowledge retrieved');
+  assert.equal(policyDetail.matched_scope, 'policy');
+  assert.ok(policyDetail.scope_contribution > 0);
+  assert.equal(policyDetail.revision, 3);
+});
+
+test('Modern format gates out Commander-only principles while preserving universal MTG principles', () => {
+  const modLib = [
+    node('k_cmd_tax', { buckets: ['fundamentals'], topic: 'mana_curve', title: 'Account for commander tax',
+      principle: 'Plan mana for commander tax on recast from the command zone.', conditions: 'Applies when ahead on board.', standing: 'supported', revision: 1 }),
+    node('k_burn', { buckets: ['aggro'], topic: 'racing', title: 'Count lethal burn',
+      principle: 'Point burn spells at the opponent when ahead on board.', conditions: 'Applies when ahead on board.', standing: 'supported', revision: 1 }),
+  ];
+  const situated = {
+    ...knowledgeSituation(attackBoard, { decisionType: 'declare_attackers', activeStrategy: 'Burn them out fast', format: 'modern' }),
+  };
+  const found = recallKnowledge({ domain: 'mtg', situation: 'Attack for lethal', cards: [], limit: 4, situated }, { library: modLib });
+  assert.deepEqual(found.nodes.map(n => n.id), ['k_burn']);
+  assert.equal(found.filtered_out.find(f => f.id === 'k_cmd_tax')?.reason, 'commander_only_principle');
+});

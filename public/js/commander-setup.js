@@ -11,6 +11,7 @@ export class CommanderSetup {
     this.hooks = { onDeal, onWorkshop, onWatch };
     this.choices = [];
     this.runs = [];
+    this.format = 'commander';
     this.timer = null;
     this.pending = false;
     this.live = false;
@@ -25,6 +26,9 @@ export class CommanderSetup {
     this.get('stop').addEventListener('click', () => void this.stop());
     this.get('watch').addEventListener('click', onWatch);
     this.get('refresh').addEventListener('click', () => void this.refresh());
+    this.get('format-tabs')?.querySelectorAll('[data-format]').forEach(btn => {
+      btn.addEventListener('click', () => void this.setFormat(btn.dataset.format));
+    });
     this.get('provider').addEventListener('change', () => this.renderPilot());
     this.get('local-model').addEventListener('change', () => {
       this.localModel = this.get('local-model').value;
@@ -87,16 +91,36 @@ export class CommanderSetup {
     finally { this.get('refresh').disabled = false; }
   }
 
+  async setFormat(format) {
+    const next = format === 'modern' ? 'modern' : 'commander';
+    if (this.format === next) return;
+    this.format = next;
+    this.get('format-tabs')?.querySelectorAll('[data-format]').forEach(btn => {
+      const active = btn.dataset.format === next;
+      btn.classList.toggle('is-active', active);
+      btn.classList.toggle('quiet', !active);
+      btn.setAttribute('aria-selected', String(active));
+    });
+    const title = this.get('setup-title');
+    if (title) title.textContent = next === 'modern' ? 'Modern Setup' : 'Commander Setup';
+    const sub = this.get('setup-sub');
+    if (sub) sub.textContent = next === 'modern' ? 'Two seats · 20 life · Constructed' : 'Two seats · 40 life';
+    await this.loadChoices();
+  }
+
   async loadChoices() {
     const prev = { steve: this.get('steve').value, opponent: this.get('opponent').value };
-    const { choices } = await this.api('decks');
+    const { choices } = await this.api('decks?format=' + encodeURIComponent(this.format));
     this.choices = choices;
+    const stockLabel = this.format === 'modern' ? 'Stock decks' : 'Stock precons';
+    const workshopLabel = this.format === 'modern' ? 'Modern Metagame & Workshop' : 'Saved Workshop revisions';
+    const emptyLabel = this.format === 'modern' ? 'Choose a Modern deck' : 'Choose a Commander deck';
     for (const seat of ['steve', 'opponent']) {
       const select = this.get(seat);
       const option = (value, label) => Object.assign(this.el('option', label), { value });
       select.replaceChildren(option(seat === 'opponent' ? 'mirror' : '',
-        seat === 'opponent' ? 'Mirror Steve’s deck' : 'Choose a Commander deck'));
-      for (const [source, name] of [['stock', 'Stock precons'], ['workshop', 'Saved Workshop revisions']]) {
+        seat === 'opponent' ? 'Mirror Steve’s deck' : emptyLabel));
+      for (const [source, name] of [['workshop', workshopLabel], ['stock', stockLabel]]) {
         const group = Object.assign(this.el('optgroup'), { label: name });
         for (const choice of choices.filter(choice => choice.source === source)) {
           group.append(option(choice.ref, choice.version ? choice.name + ' · v' + choice.version : choice.name));
@@ -104,7 +128,12 @@ export class CommanderSetup {
         if (group.children.length) select.append(group);
       }
       if (choices.some(choice => choice.ref === prev[seat]) || prev[seat] === 'mirror') select.value = prev[seat];
-      else if (seat === 'steve') select.value = (choices.find(choice => /elven empire/i.test(choice.name)) ?? choices[0])?.ref ?? '';
+      else if (seat === 'steve') {
+        const preferred = this.format === 'modern'
+          ? (choices.find(choice => /\bburn\b/i.test(choice.name) && choice.legal !== false) ?? choices.find(choice => choice.legal !== false) ?? choices[0])
+          : (choices.find(choice => /elven empire/i.test(choice.name)) ?? choices[0]);
+        select.value = preferred?.ref ?? '';
+      }
     }
     this.renderSeats();
   }
@@ -167,7 +196,7 @@ export class CommanderSetup {
       face.replaceChildren();
       const colors = [...(deck?.colors || 'C')].filter(color => tones[color]);
       face.style.setProperty('--commander-color', tones[colors.at(-1)] ?? tones.C);
-      if (deck?.commander) {
+      if (deck?.art || deck?.commander) {
         const art = this.el('img', '', 'commander-card-art');
         art.alt = '';
         art.src = deck.art || '/api/magic/art?name=' + encodeURIComponent(deck.commander);
@@ -179,8 +208,12 @@ export class CommanderSetup {
       for (const color of colors) pips.append(manaSymbol(this.document, color));
       if (!deck) info.append(this.el('strong', 'Choose a deck'));
       else {
-        info.append(this.el('span', deck.source === 'stock' ? 'Stock precon' : 'Workshop · v' + deck.version),
-          this.el('strong', deck.name), this.el('span', deck.commander), pips);
+        const subLabel = deck.commander || deck.subtitle || (this.format === 'modern' ? 'Modern · 60-card' : '');
+        const badgeText = deck.source === 'stock'
+          ? (this.format === 'modern' ? 'Historical stock' : 'Stock precon')
+          : (deck.seeded ? `Meta 2026${deck.strategy ? ` · ${deck.strategy}` : ''} · v${deck.version}` : 'Workshop · v' + deck.version);
+        info.append(this.el('span', badgeText),
+          this.el('strong', deck.name), ...(subLabel ? [this.el('span', subLabel)] : []), pips);
       }
       face.append(info);
       this.get(seat + '-workshop').disabled = !deck;
@@ -384,7 +417,7 @@ export class CommanderSetup {
       return c.includes(col);
     };
     const list = this.choices
-      .filter(c => (!src || c.source === src) && matchColor(c) && (!q || `${c.name} ${c.commander || ''} ${c.colors || ''}`.toLowerCase().includes(q)))
+      .filter(c => (!src || c.source === src) && matchColor(c) && (!q || `${c.name} ${c.commander || ''} ${c.subtitle || ''} ${c.colors || ''}`.toLowerCase().includes(q)))
       .sort((a, b) => Number(favs.has(b.ref)) - Number(favs.has(a.ref)));
 
     grid.replaceChildren();
@@ -407,7 +440,7 @@ export class CommanderSetup {
       card.type = 'button';
       const colors = [...(deck.colors || 'C')].filter(c => tones[c]);
       card.style.setProperty('--commander-color', tones[colors.at(-1)] ?? tones.C);
-      if (deck.commander) {
+      if (deck.art || deck.commander) {
         const img = this.el('img', '', 'commander-gallery-art');
         img.alt = '';
         img.loading = 'lazy';
@@ -417,7 +450,7 @@ export class CommanderSetup {
       }
       const scrim = this.el('div', '', 'commander-gallery-scrim');
       const top = this.el('div', '', 'commander-gallery-top');
-      top.append(this.el('span', deck.source === 'stock' ? 'Precon' : `v${deck.version}`, 'commander-gallery-badge'));
+      top.append(this.el('span', deck.source === 'stock' ? (this.format === 'modern' ? 'Historical' : 'Precon') : (deck.seeded ? `Meta · v${deck.version}` : `v${deck.version}`), 'commander-gallery-badge'));
       const star = this.el('span', favs.has(deck.ref) ? '★' : '☆', `commander-gallery-star${favs.has(deck.ref) ? ' is-fav' : ''}`);
       star.title = 'Toggle favorite';
       star.addEventListener('click', e => {
@@ -516,6 +549,7 @@ export class CommanderSetup {
 
   inputs() {
     return {
+      format: this.format,
       steve: this.get('steve').value, opponent: this.get('opponent').value, provider: this.get('provider').value,
       ...(this.get('provider').value === 'local' && { model: this.get('local-model').value }),
       run: this.get('mode').value, temperature: Number(this.get('temperature').value), count: Number(this.get('count').value),
@@ -554,8 +588,8 @@ export class CommanderSetup {
     const button = this.get(seat + '-workshop');
     button.disabled = true;
     try {
-      const id = deck.id || (await this.api('workshop', { ref: deck.ref })).id;
-      await this.hooks.onWorkshop(id, deck.version);
+      const id = deck.id || (await this.api('workshop', { ref: deck.ref, format: this.format })).id;
+      await this.hooks.onWorkshop(id, deck.version && deck.version !== 'draft' ? deck.version : null);
     } catch (error) { this.say(error.message); }
     finally { button.disabled = !this.selection(seat); }
   }

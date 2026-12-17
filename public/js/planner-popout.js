@@ -8,8 +8,8 @@ import { outcomeText } from './task-scheduler.js';
 
 const root = document.getElementById('planner-app');
 const ICON = { goal: '🏆', strategy: '🧭', objective: '🎯', plan: '🗺️', task: '✦', policy: '📜' };
-const OP_ICON = { established: '✨', revised: '✏️', kept: '🤝', completed: '✅', abandoned: '🪦', invalidated: '💥', failed: '💔' };
-let state = { ledger: null, decisions: [], game: null, source: 'none', pinnedDecisionN: null, fx: { added: [], completed: [], dropped: [], revised: [] } };
+const OP_ICON = { established: '✨', revised: '✏️', kept: '🤝', promoted: '⬆️', demoted: '⬇️', completed: '✅', abandoned: '🪦', invalidated: '💥', failed: '💔' };
+let state = { ledger: null, decisions: [], plans: [], recalls: [], knowledgeRecalls: [], game: null, source: 'none', pinnedDecisionN: null, fx: { added: [], completed: [], dropped: [], revised: [] } };
 let updateVersion = 0;
 let reconnecting = false;
 
@@ -39,6 +39,9 @@ function take(table) {
   setState({
     ledger: table.ledger ? { entries: table.ledger.entries } : null,
     decisions: table.decisions ?? [],
+    plans: table.plans ?? [],
+    recalls: table.recalls ?? [],
+    knowledgeRecalls: table.knowledge_recalls ?? [],
     game: { ...table.game, winner: table.game.result?.winner },
     source: table.active ? 'live' : 'last',
   });
@@ -62,7 +65,9 @@ async function loadLast() {
     const h = await getJson(`/api/magic/history?id=${encodeURIComponent(g.id)}`);
     if (version !== updateVersion) return;
     const last = [...(h.plans ?? [])].reverse().find(p => p.ledger_after);
-    state = { ledger: last?.ledger_after ?? null, decisions: h.decisions ?? [], game: { id: g.id, status: 'finished', winner: g.winner, turns: g.turns, deck: g.deck },
+    state = { ledger: last?.ledger_after ?? null, decisions: h.decisions ?? [], plans: h.plans ?? [], recalls: h.recalls ?? [],
+      knowledgeRecalls: h.knowledge_recalls ?? [],
+      game: { id: g.id, status: 'finished', winner: g.winner, turns: g.turns, deck: g.deck },
       source: 'last', pinnedDecisionN: null, fx: { added: [], completed: [], dropped: [], revised: [] } };
   } catch (error) {
     if (version !== updateVersion) return;
@@ -126,7 +131,8 @@ function tree(model) {
     top.append(el('span', 'pp-icon', ICON[e.type] ?? '•'), el('span', 'pp-id', e.id), el('span', 'pp-text', e.text));
     row.append(top);
     const meta = el('div', 'pp-meta');
-    if (e.status !== 'active') meta.append(el('span', 'pp-pill closed', e.status));
+    if (e.status === 'proposed') meta.append(el('span', 'pp-pill after', 'proposed · needs plan'));
+    else if (e.status !== 'active') meta.append(el('span', 'pp-pill closed', e.status));
     if (e.schedule) meta.append(el('span', `pp-pill ${e.schedule.status}`, e.schedule.status === 'ready' ? `ready · ${e.schedule.choices.join(', ')}` : e.schedule.status));
     if (e.schedule?.reason) meta.append(el('span', 'pp-reason', e.schedule.reason));
     if (e.after.length) meta.append(el('span', 'pp-pill after', `after ${e.after.join(', ')}`));
@@ -254,6 +260,13 @@ function policiesInline(model) {
       meta.append(el('span', 'pp-pill', cardNames ? `${e.kind}: ${cardNames}` : e.kind));
     }
     if (e.bind && e.bind !== 'game') meta.append(el('span', 'pp-pill ws-bind', `bind ${e.bind}`));
+    const polScope = ws?.scope ?? e.scope;
+    const polWhen = ws?.when ?? e.when ?? [];
+    const polUnless = ws?.unless_tags ?? e.unless_tags ?? [];
+    if (polScope?.decisions?.length) meta.append(el('span', 'pp-pill', `on ${polScope.decisions.join('/')}`));
+    if (polScope?.phases?.length) meta.append(el('span', 'pp-pill', `in ${polScope.phases.join('/')}`));
+    if (polWhen.length) meta.append(el('span', 'pp-pill', `when ${polWhen.join(', ')}`));
+    if (polUnless.length) meta.append(el('span', 'pp-pill', `unless ${polUnless.join(', ')}`));
     for (const src of e.sources ?? []) meta.append(el('span', 'pp-pill ws-src', src));
     if (e.verdict && e.verdict.verdict !== 'unrelated') {
       meta.append(el('span', `pp-pill verdict-${e.verdict.verdict}`, VERDICT_LABEL[e.verdict.verdict] || e.verdict.verdict));
@@ -352,6 +365,54 @@ function feed(model) {
   return box;
 }
 
+function recallProvenance() {
+  const box = el('section', 'pp-tree pp-provenance');
+  box.append(el('h2', null, '🔍 Cognitive Boundary & Recall Provenance'));
+  const lastPlan = [...(state.plans ?? [])].reverse().find(p => p.knowledge_recall || p.recall);
+  const kr = lastPlan?.knowledge_recall ?? [...(state.knowledgeRecalls ?? [])].reverse().find(k => k.kind === 'planning') ?? null;
+  box.append(el('p', 'subtext', `🧭 Planner inputs${lastPlan ? ` (#${lastPlan.n ?? '?'})` : ''}: Board · Rules · Scope-aware Knowledge · Intent Ledger (deck memories excluded)`));
+  if (kr?.details?.length) {
+    const nodes = new Map((kr.nodes ?? []).map(n => [n.id, n]));
+    for (const d of kr.details) {
+      const node = nodes.get(d.id);
+      const row = el('div', 'pp-entry');
+      const top = el('div', 'pp-entry-top');
+      top.append(el('span', 'pp-id', d.id), el('span', 'pp-text', node?.title ?? d.id));
+      row.append(top);
+      const meta = el('div', 'pp-meta');
+      if (d.lane) meta.append(el('span', 'pp-pill', `lane: ${d.lane}`));
+      if (d.matched_scope) meta.append(el('span', 'pp-pill', `scope: ${d.matched_scope}${d.scope_contribution != null ? ` (${Number(d.scope_contribution).toFixed(2)})` : ''}`));
+      if (d.revision != null) meta.append(el('span', 'pp-pill', `r${d.revision}`));
+      if (d.conditions_hold?.length) meta.append(el('span', 'pp-pill', `✓ ${d.conditions_hold.join(', ')}`));
+      if (meta.childElementCount) row.append(meta);
+      box.append(row);
+    }
+  } else {
+    box.append(el('p', 'subtext', 'No scoped knowledge recorded for the latest planning call.'));
+  }
+
+  const decRecall = [...(state.recalls ?? [])].reverse().find(r => r.kind === 'decision' && (r.shown?.length || r.selected?.length));
+  const lastDec = [...(state.decisions ?? [])].reverse().find(d => d.n === decRecall?.n) ?? state.decisions?.at(-1);
+  box.append(el('p', 'subtext', `⚡ Decision Engine inputs${decRecall ? ` (#${decRecall.n})` : ''}: Board · Rules · Knowledge · Applicable Ledger · Situated Deck Memories`));
+  if (decRecall?.selected?.length) {
+    const cited = new Set(lastDec?.lessons_cited ?? []);
+    for (const m of decRecall.selected.slice(0, 6)) {
+      const row = el('div', 'pp-entry');
+      const top = el('div', 'pp-entry-top');
+      top.append(el('span', 'pp-id', `m${m.id}`), el('span', 'pp-text', m.fact || m.reason || `Memory #${m.id}`));
+      row.append(top);
+      const meta = el('div', 'pp-meta');
+      if (m.reason) meta.append(el('span', 'pp-pill', m.reason));
+      if (cited.has(`m${m.id}`) || cited.has(String(m.id))) meta.append(el('span', 'pp-pill ready', '✦ cited'));
+      if (meta.childElementCount) row.append(meta);
+      box.append(row);
+    }
+  } else {
+    box.append(el('p', 'subtext', 'No deck memories supplied at the latest decision.'));
+  }
+  return box;
+}
+
 function lastMove() {
   const d = [...state.decisions].reverse().find(x => x.schedule?.outcome);
   if (!d) return null;
@@ -368,7 +429,7 @@ function render(keepScroll = true) {
   if (move) parts.push(move);
   const grid = el('div', 'pp-grid');
   const left = el('div', 'pp-col');
-  left.append(tree(model), policiesInline(model));
+  left.append(tree(model), policiesInline(model), recallProvenance());
   const right = el('div', 'pp-col');
   const changes = feed(model);
   right.append(changes, shelf('Done this game', model.done, 'done'), shelf('Dropped', model.dropped, 'dropped'));

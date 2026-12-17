@@ -53,9 +53,18 @@ const PROMPTS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'prompts
  *  19      2026-12-16 (Commander only): authoritative turn feasibility for planning (land-play availability, basic-land vs
  *      creature mana separation, raw opposing printed power), opponent_raw_lethal_pressure tag, pre-execution WireSteve
  *      policy compliance audit, and protected-mana-creature basic-land payment guidance.
- *  20 / 21 2026-12-16 (legacy / Commander): typed numeric replies and bounded recovery. */
+ *  20 / 21 2026-12-16 (legacy / Commander): typed numeric replies and bounded recovery.
+ *  22      2026-12-17 (the format pipeline, Modern and Commander; legacy Table stays 20): planning stops jamming and counts every land. In game 2026-12-17_15-26-42 the
+ *      engine completed two objectives but left their plans open, and 51 planning answers were rolled back for it.
+ *      A closed entry's open descendants now end with its outcome (completed stays completed, abandoned stays
+ *      abandoned), a leftover orphan is closed before an answer is checked, and a failed planning call waits for a
+ *      new turn or change. Feasibility reads each untapped land's mana from its rules text (Tron, duals, any-color)
+ *      and what a legal land drop would add, and names colors no land makes. */
 export const TABLE_ENV_VERSION = 20;
-export const COMMANDER_TABLE_ENV_VERSION = 21;
+// ENV_VERSION is every format game's environment (Modern and Commander share it; Brad moved to Modern on 2026-12-17
+// for 2-player balance). It was COMMANDER_TABLE_ENV_VERSION, and the history above says "Commander only" for the
+// versions from before the move. TABLE_ENV_VERSION is the legacy Table's.
+export const ENV_VERSION = 22;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -382,6 +391,84 @@ function ownUntappedBasics(you) {
     .map(c => ({ id: c.id, name: c.name, color: basicMana[c.name] }));
 }
 
+// What one untapped land taps for, read from its own rules text. Added 2026-12-17: the feasibility block counted only
+// basic lands, so in game 2026-12-17_15-26-42 Steve was told "+3 nonbasic/conditional" and planned to "reach six
+// mana" with Tron, which makes eight there. Only "{T}: Add ..." abilities count (no other cost); "If you control
+// A and B, add X instead" is checked against the battlefield; a condition it can't see is reported, not assumed.
+const COLORS = ['W', 'U', 'B', 'R', 'G'];
+const sameName = (a, b) => String(a).toLowerCase().replace(/[-\u2010-\u2015]/gu, ' ').replace(/\s+/gu, ' ').trim() ===
+  String(b).toLowerCase().replace(/[-\u2010-\u2015]/gu, ' ').replace(/\s+/gu, ' ').trim();
+
+function manaPhrase(text) {
+  const t = String(text).trim();
+  const symbols = t.match(/^(?:\{[WUBRGC]\})+$/u) ? t.match(/\{([WUBRGC])\}/gu).map(x => x[1]) : null;
+  if (symbols) return { amount: symbols.length, colors: [...new Set(symbols)] };
+  const any = /^(one|two|three) mana of any (?:one )?color$/iu.exec(t) || /^(one|two|three) mana in any combination of colors$/iu.exec(t);
+  if (any) return { amount: { one: 1, two: 2, three: 3 }[any[1].toLowerCase()], colors: COLORS };
+  const choice = t.match(/^\{[WUBRGC]\}(?:,? (?:or )?\{[WUBRGC]\})+$/u);
+  if (choice) return { amount: 1, colors: [...new Set(t.match(/\{([WUBRGC])\}/gu).map(x => x[1]))] };
+  return null;
+}
+
+export function landMana(card, battlefield = []) {
+  const lines = Array.isArray(card?.rules) ? card.rules.map(line => String(line).replace(/\{this\}/gu, card.name)) : [];
+  const options = [];
+  let condition = null;
+  for (const line of lines) {
+    const m = /^\{T\}: Add (.+?)\.(?:\s+(.*))?$/u.exec(line.trim());
+    if (!m) continue;
+    let mana = manaPhrase(m[1]);
+    if (!mana) continue;
+    const instead = /^If (.+?), add (.+?) instead\./u.exec(m[2] ?? '');
+    if (instead) {
+      const better = manaPhrase(instead[2]);
+      const needs = /^you control (.+)$/u.exec(instead[1]);
+      const names = needs ? needs[1].split(/,? and /u).map(part => part.replace(/^an? /u, '').trim()) : null;
+      if (better && names?.every(name => battlefield.some(c => sameName(c.name, name)))) mana = better;
+      else if (better && !names) condition = `${instead[2]} instead if ${instead[1].replace(/^a card/u, 'a card')} (not visible)`;
+    }
+    options.push(mana);
+  }
+  if (!options.length && Object.hasOwn(basicMana, card?.name)) options.push({ amount: 1, colors: [basicMana[card.name]] });
+  if (!options.length) return null;
+  return {
+    id: card.id, name: card.name,
+    amount: Math.max(...options.map(o => o.amount)),
+    colors: [...new Set(options.flatMap(o => o.colors))],
+    ...(condition && { condition }),
+  };
+}
+
+/** Untapped lands' mana: each taps once, for its best option in one color it can make. */
+export function landManaPool(battlefield = []) {
+  const sources = battlefield.filter(c => isLandCard(c) && !c.tapped && !c.card_types?.includes('Creature'))
+    .map(c => landMana(c, battlefield));
+  return { sources: sources.filter(Boolean), unread: sources.filter(x => !x).length };
+}
+
+/** Can these land sources pay a fixed cost? Returns the colors still missing, or [] when it can. */
+export function landPaymentGap(cost, sources) {
+  const pips = String(cost).toUpperCase().match(/\{([^}]+)\}/gu)?.map(x => x.slice(1, -1)) ?? [];
+  const need = {};
+  let generic = 0;
+  for (const pip of pips) {
+    if (/^\d+$/u.test(pip)) generic += Number(pip);
+    else need[pip] = (need[pip] ?? 0) + 1;
+  }
+  let spare = 0;
+  // Fewest color choices first, each spent on the color it can make that is still most needed.
+  for (const src of [...sources].sort((a, b) => a.colors.length - b.colors.length)) {
+    const pick = src.colors.filter(col => need[col] > 0).sort((a, b) => need[b] - need[a])[0];
+    if (!pick) { spare += src.amount; continue; }
+    const used = Math.min(need[pick], src.amount);
+    need[pick] -= used;
+    spare += src.amount - used;
+  }
+  const missing = Object.entries(need).filter(([, n]) => n > 0).map(([col]) => col);
+  if (missing.length) return missing;
+  return spare >= generic ? [] : ['generic'];
+}
+
 function landPlayedInCurrentTurn(recent, playerName) {
   if (!recent || !playerName) return null;
   const blocks = String(recent).split(/(?=^Turn \d+ \()/mu).filter(Boolean);
@@ -464,6 +551,30 @@ export function turnFeasibility(p, { recent = '' } = {}) {
   if (tappedManaPerms.length) {
     manaParts.push(`tapped mana permanents: ${tappedManaPerms.map(c => `${c.id} ${c.name}`).join(', ')} (unavailable now)`);
   }
+  const pool = landManaPool(bf);
+  const total = pool.sources.reduce((sum, src) => sum + src.amount, 0);
+  const colorsOf = sources => {
+    const made = [...new Set(sources.flatMap(src => src.colors))];
+    const missing = COLORS.filter(col => !made.includes(col));
+    return `makes ${made.length ? made.join('/') : 'nothing'}${missing.length ? `; no ${missing.join('/')}` : ''}`;
+  };
+  const landLine = src => `${src.id} ${src.name} ${src.amount}${src.colors.length === 1 ? ` ${src.colors[0]}` : ` of ${src.colors.join('/')}`}${src.condition ? ` (${src.condition})` : ''}`;
+  if (pool.sources.length) {
+    manaParts.push(`untapped lands make up to ${total} mana now (${pool.sources.map(landLine).join(', ')}; ${colorsOf(pool.sources)})${pool.unread ? `; ${pool.unread} land${pool.unread === 1 ? '' : 's'} with unread mana text` : ''}`);
+  }
+  const handById = new Map((hand ?? []).map(card => [card.id, card]));
+  const afterDrops = legalLandChoices.map(choice => {
+    const card = handById.get(choice.id) ?? choice;
+    const next = [...bf, { ...card, tapped: false, card_types: card.card_types ?? ['Land'], is_land: true }];
+    const after = landManaPool(next);
+    return { id: choice.id, name: choice.name, sources: after.sources, total: after.sources.reduce((sum, src) => sum + src.amount, 0) };
+  });
+  const distinct = afterDrops.filter((drop, i) => afterDrops.findIndex(other => other.name === drop.name) === i);
+  for (const drop of distinct) {
+    if (drop.total !== total || drop.sources.length > pool.sources.length) {
+      manaParts.push(`after playing ${drop.id} ${drop.name}: up to ${drop.total} (${colorsOf(drop.sources)})`);
+    }
+  }
   const manaText = `Mana sources: ${manaParts.join('; ')}.`;
 
   const legalBasicLandDrops = legalLandChoices
@@ -496,6 +607,23 @@ export function turnFeasibility(p, { recent = '' } = {}) {
           id: card.id, name: card.name, cost, status: 'conditional_on_land_play', land: drop, mana_plan: afterDrop,
           text: `${card.id} ${card.name} ${cost}: conditional — payable from basic lands after playing ${drop.id} ${drop.name}${preserveNote}.`,
         };
+      }
+    }
+    if (pool.sources.length > untappedBasics.length) {
+      const gap = landPaymentGap(cost, pool.sources);
+      if (!gap.length) {
+        return { id: card.id, name: card.name, cost, status: 'available_now',
+          text: `${card.id} ${card.name} ${cost}: payable now from untapped lands.` };
+      }
+      const drop = distinct.find(d => !landPaymentGap(cost, d.sources).length);
+      if (drop) {
+        return { id: card.id, name: card.name, cost, status: 'conditional_on_land_play', land: { id: drop.id, name: drop.name },
+          text: `${card.id} ${card.name} ${cost}: conditional — payable from lands after playing ${drop.id} ${drop.name}.` };
+      }
+      const colors = gap.filter(col => col !== 'generic');
+      if (!untappedOtherMana.length && !untappedCreatureMana.length) {
+        return { id: card.id, name: card.name, cost, status: 'unpayable_now',
+          text: `${card.id} ${card.name} ${cost}: not payable from your lands${colors.length ? ` — none of them make ${colors.join('/')}` : ` — they make ${total} mana`}.` };
       }
     }
     if (untappedNonbasics.length || untappedOtherMana.length || untappedCreatureMana.length) {
@@ -540,7 +668,7 @@ export function renderTurnFeasibility(p, opts = {}) {
   if (!f) return '';
   const lines = [f.landPlay.text, f.manaText];
   if (f.spellChecks.length) {
-    lines.push('Hand spell costs vs basic lands:', ...f.spellChecks.map(s => `  - ${s.text}`));
+    lines.push('Hand spell costs vs your lands:', ...f.spellChecks.map(s => `  - ${s.text}`));
   }
   for (const pr of f.pressure) lines.push(pr.text);
   return lines.join('\n');

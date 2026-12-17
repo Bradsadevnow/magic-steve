@@ -6,42 +6,53 @@ import { extractJsonProposal } from '../llm.mjs';
 import { cardByName, loadCatalog } from './catalog.mjs';
 import { cardSearch, cardResultText, rulesLookup } from './card-tools.mjs';
 import { gamesDir } from './record.mjs';
-import { colorSortRank, commanderPrecons, LAUNCHERS_DIR, listDecks, parseDeck, readDeckDetail } from './decks.mjs';
+import { cleanDeckDisplayName, colorSortRank, commanderPrecons, deckSignatureCards, LAUNCHERS_DIR, listDecks, modernDecks, parseDeck, readDeckDetail } from './decks.mjs';
 import { fileWorkshopBrewExchange } from '../deck-memory.mjs';
 import { interviewMessages } from './starter-interview.mjs';
 import { lessonFor, lessonsFile, readLessons } from './lessons.mjs';
 
 export const COMMANDER_GAME = 'Commander Two Player Duel';
 export const COMMANDER_DECK = 'Variant Magic - Commander';
+export const MODERN_GAME = 'Two Player Duel';
+export const MODERN_DECK = 'Constructed - Modern';
+export const FORMAT_SPECS = {
+  commander: { format: 'commander', gameType: COMMANDER_GAME, deckType: COMMANDER_DECK, startingLife: 40, hasCommander: true },
+  modern: { format: 'modern', gameType: MODERN_GAME, deckType: MODERN_DECK, startingLife: 20, hasCommander: false },
+};
 const refPattern = /^workshop:([0-9a-f-]{36}):([1-9][0-9]*|draft)$/u;
 export const workshopRef = (id, version) => ['workshop', id, version].join(':');
 const label = (value, size) => String(value ?? '').trim().slice(0, size);
 export const BREW_REPLY_MAX = 30000;
 const copies = { two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9 };
 
-function copyLimit(card) {
+function copyLimit(card, format = 'commander') {
   if (/^Basic\s/u.test(card.type) || /a deck can have any number of cards named/iu.test(card.text)) return 99;
   const word = /a deck can have up to (\w+) cards named/iu.exec(card.text)?.[1]?.toLowerCase();
-  return copies[word] || Number(word) || 1;
+  return copies[word] || Number(word) || (format === 'modern' ? 4 : 1);
 }
 
-function legality(card) {
-  return Boolean(card?.legal.includes('commander') && card.xmage !== false);
+function legality(card, format = 'commander') {
+  return Boolean(card?.legal?.includes(format) && card.xmage !== false);
 }
 
 export function checkDraft(draft, catalog) {
-  const commander = cardByName(catalog, draft.commander);
-  const count = draft.cards.reduce((sum, card) => sum + card.count, Number(Boolean(draft.commander)));
+  const format = draft?.format === 'modern' ? 'modern' : 'commander';
+  const commander = format === 'commander' ? cardByName(catalog, draft.commander) : null;
+  const count = draft.cards.reduce((sum, card) => sum + card.count, format === 'commander' ? Number(Boolean(draft.commander)) : 0);
   const issues = [];
   if (!catalog) issues.push('Build the local card catalog to search and save decks.');
-  if (!legality(commander) || !commander.commander) issues.push('Choose one legal Commander.');
-  if (count !== 100) issues.push('A Commander deck needs 100 cards including its commander.');
+  if (format === 'commander') {
+    if (!legality(commander, 'commander') || !commander.commander) issues.push('Choose one legal Commander.');
+    if (count !== 100) issues.push('A Commander deck needs 100 cards including its commander.');
+  } else {
+    if (count < 60) issues.push('A Modern deck needs at least 60 cards in the maindeck.');
+  }
   if (catalog) for (const entry of draft.cards) {
     const card = cardByName(catalog, entry.name);
-    if (!legality(card)) issues.push(entry.name + ' is unavailable for Commander.');
-    else if (card.name === commander?.name) issues.push(card.name + ' is already in the command zone.');
-    else if (commander && [...card.identity].some(color => !commander.identity.includes(color))) issues.push(card.name + ' is outside the commander’s color identity.');
-    else if (entry.count > copyLimit(card)) issues.push(card.name + ' exceeds its copy limit.');
+    if (!legality(card, format)) issues.push(`${entry.name} is unavailable for ${format === 'modern' ? 'Modern' : 'Commander'}.`);
+    else if (format === 'commander' && card.name === commander?.name) issues.push(card.name + ' is already in the command zone.');
+    else if (format === 'commander' && commander && [...card.identity].some(color => !commander.identity.includes(color))) issues.push(card.name + ' is outside the commander’s color identity.');
+    else if (entry.count > copyLimit(card, format)) issues.push(card.name + ' exceeds its copy limit.');
   }
   return { count, issues };
 }
@@ -91,9 +102,20 @@ export function analyzeDeck(draft, catalog) {
     }
   }
 
+  for (const entry of draft.sideboard ?? []) {
+    const card = cardByName(catalog, entry.name);
+    if (!card?.type || Object.hasOwn(cards, entry.name)) continue;
+    const frontType = card.type.split(' // ')[0].split(/\s+[—–-]\s+/u)[0];
+    const type = frontType.match(/\b(Land|Creature|Artifact|Enchantment|Instant|Sorcery|Planeswalker|Battle)\b/gu)?.at(-1) ?? 'Other';
+    const isLand = type === 'Land';
+    const manaValue = Number.isFinite(card.mv) && card.mv >= 0 ? card.mv : null;
+    cards[entry.name] = { art: card.art ?? null, manaValue, isLand, commander: card.commander, cost: card.cost ?? '', type: card.type, text: card.text ?? '' };
+  }
+
   const commander = cardByName(catalog, draft.commander);
+  const sideboardCount = (draft.sideboard ?? []).reduce((sum, entry) => sum + (entry.count || 0), 0);
   return {
-    mainCount, covered, catalogReady: Boolean(catalog), curve, composition: [land, spell], colors,
+    mainCount, covered, sideboardCount, catalogReady: Boolean(catalog), curve, composition: [land, spell], colors,
     types: [...types.values()].sort((a, b) => b.count - a.count || a.label.localeCompare(b.label)),
     roles: [...roles.values()], cards,
     commanderArt: commander?.art ?? null, commanderIdentity: commander?.identity ?? '',
@@ -111,6 +133,7 @@ export function analyzeDeck(draft, catalog) {
 
 export function editDraft(draft, edits, catalog) {
   if (!Array.isArray(edits) || !edits.length || edits.length > 20) throw new Error('Use 1–20 edits at a time.');
+  const format = draft?.format === 'modern' ? 'modern' : 'commander';
   const next = structuredClone(draft);
   const changes = [];
   for (const edit of edits) {
@@ -119,6 +142,7 @@ export function editDraft(draft, edits, catalog) {
     if (!name || !['commander', 'add', 'remove'].includes(action) || !Number.isInteger(count) || count < 1 || count > 99) {
       throw new Error('Each edit needs a valid action, card name, and copy count.');
     }
+    if (action === 'commander' && format === 'modern') throw new Error('Modern decks do not have a commander.');
     const card = cardByName(catalog, name);
     const index = next.cards.findIndex(entry => entry.name.toLowerCase() === (card?.name ?? name).toLowerCase());
     if (action === 'remove') {
@@ -127,14 +151,14 @@ export function editDraft(draft, edits, catalog) {
       if (!next.cards[index].count) next.cards.splice(index, 1);
       changes.push('−' + count + ' ' + name);
     } else {
-      if (!legality(card)) throw new Error('No playable Commander card matched ' + name + '.');
+      if (!legality(card, format)) throw new Error(`No playable ${format === 'modern' ? 'Modern' : 'Commander'} card matched ${name}.`);
       if (action === 'commander') {
         if (!card.commander) throw new Error(card.name + ' cannot be the commander.');
         next.commander = card.name;
         changes.push('Commander → ' + card.name);
       } else {
         const total = count + (next.cards[index]?.count ?? 0);
-        if (total > copyLimit(card)) throw new Error(card.name + ' exceeds its copy limit.');
+        if (total > copyLimit(card, format)) throw new Error(card.name + ' exceeds its copy limit.');
         if (index >= 0) next.cards[index].count = total;
         else next.cards.push({ name: card.name, count });
         changes.push('+' + count + ' ' + card.name);
@@ -215,9 +239,23 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
   function list() {
     const catalog = load();
     return sortDecksByColor(store().prepare('SELECT data FROM workshop_decks ORDER BY updated DESC').all().map(row => {
-      const { id, draft, versions } = JSON.parse(row.data);
-      const commander = cardByName(catalog, draft.commander);
-      return { id, name: draft.name, commander: draft.commander, art: commander?.art ?? null, colors: commander?.identity ?? '', version: versions.at(-1)?.version ?? null };
+      const { id, draft, versions, source } = JSON.parse(row.data);
+      const format = draft.format === 'modern' ? 'modern' : 'commander';
+      const coverName = format === 'modern' ? (deckSignatureCards({ main: draft.cards }, 1)[0] || draft.cards?.[0]?.name) : draft.commander;
+      const coverCard = cardByName(catalog, coverName);
+      let colors = coverCard?.identity ?? '';
+      if (format === 'modern' && catalog && draft.cards?.length) {
+        const found = new Set();
+        for (const entry of draft.cards) {
+          for (const ch of cardByName(catalog, entry.name)?.identity ?? '') found.add(ch);
+        }
+        colors = ['W', 'U', 'B', 'R', 'G'].filter(ch => found.has(ch)).join('') || 'C';
+      }
+      const subtitle = format === 'modern' ? deckSignatureCards({ main: draft.cards }, 3).join(' · ') : '';
+      return { id, name: draft.name, format, commander: draft.commander, art: coverCard?.art ?? null,
+        colors, version: versions.at(-1)?.version ?? null,
+        ...(subtitle && { subtitle }),
+        ...(source?.kind === 'metagame_seed' && { seeded: true, strategy: source.strategy || null }) };
     }));
   }
 
@@ -227,8 +265,9 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
     return name;
   }
 
-  function create(name) {
-    return insert({ name: deckName(name), commander: '', cards: [] });
+  function create(name, { format = 'commander' } = {}) {
+    const cleanFormat = format === 'modern' ? 'modern' : 'commander';
+    return insert({ name: deckName(name), format: cleanFormat, commander: '', cards: [] });
   }
 
   function insert(draft, source) {
@@ -237,7 +276,8 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
     return detail(deck.id);
   }
 
-  function importSources() {
+  function importSources(format = 'commander') {
+    if (format === 'modern') return [];
     return listDecks().filter(deck => deck.count >= 90 && deck.count <= 100 && deck.sideCount >= 0 && deck.sideCount <= 2)
       .map(({ name, category, path }) => ({ name, category, path }));
   }
@@ -274,7 +314,21 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
     return { source, commanders, marked: false };
   }
 
-  function importDeck(reference, commander) {
+  function importDeck(reference, commander, { format = 'commander' } = {}) {
+    const cleanFormat = format === 'modern' ? 'modern' : 'commander';
+    if (cleanFormat === 'modern') {
+      const source = readDeckDetail(reference);
+      if (source.mainCount < 60) throw new Error('Choose a Modern deck with at least 60 maindeck cards.');
+      const catalog = load();
+      const cards = new Map();
+      for (const entry of source.main) {
+        const name = cardByName(catalog, entry.name)?.name ?? entry.name;
+        const key = name.toLowerCase();
+        cards.set(key, { name, count: (cards.get(key)?.count ?? 0) + entry.count });
+      }
+      const draft = { name: deckName(source.name), format: 'modern', commander: '', cards: [...cards.values()] };
+      return insert(draft, { path: source.path, draft: structuredClone(draft) });
+    }
     const { source, commanders, marked } = importOptions(reference);
     const leader = commander || commanders[0] || '';
     if (!commanders.includes(leader)) throw new Error('Choose a commander from the selected deck.');
@@ -286,7 +340,7 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
       const key = name.toLowerCase();
       cards.set(key, { name, count: (cards.get(key)?.count ?? 0) + entry.count });
     }
-    const draft = { name: deckName(source.name), commander: cardByName(catalog, leader)?.name ?? leader, cards: [...cards.values()] };
+    const draft = { name: deckName(source.name), format: 'commander', commander: cardByName(catalog, leader)?.name ?? leader, cards: [...cards.values()] };
     return insert(draft, { path: source.path, draft: structuredClone(draft) });
   }
 
@@ -409,7 +463,7 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
       composition: counts(stats.composition), primaryTypes: counts(stats.types), coloredCostSymbols: counts(stats.colors),
       taggedRoles: counts(stats.roles),
     };
-    const currentDeckCards = [draft.commander, ...draft.cards.map(c => c.name)].filter(Boolean);
+    const currentDeckCards = [draft.commander, ...draft.cards.map(c => c.name), ...(draft.sideboard ?? []).map(c => c.name)].filter(Boolean);
     const recalled = await recall(text, {
       deckId: 'workshop:' + id,
       memoryBranch: String(branch || 'main'),
@@ -441,7 +495,8 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
         playbook: (saved ?? deck.versions.at(-1))?.playbook,
         games: history(id).slice(0, 5).map(gameLine),
       }),
-      'Deck stats are from the list, excluding the commander. Color counts are cost symbols, not mana sources. Role counts cover catalog tags only.',
+      'Deck stats are from the list, excluding the commander and sideboard. Color counts are cost symbols, not mana sources. Role counts cover catalog tags only.',
+      draft.sideboard?.length ? 'draft.sideboard lists the deck\'s sideboard / wishboard (outside the maindeck). Distinguish maindeck from sideboard/wishboard when reasoning about wish targets or postboard plans.' : '',
       deckMemories.length ? 'deckMemories contains what Steve has learned from past games, coaching, and earlier brewing on this deck. A memory with source "brew" is his own earlier analysis: treat one marked "untested in play" as a hypothesis, not a proven fact.' : '',
       saved ? 'You are inspecting a saved version. Ask Brad to return to the draft before proposing edits.' : '',
       shared(),
@@ -522,50 +577,94 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
     };
   }
 
-  function commanderChoices() {
+  function deckChoices(format = 'commander') {
+    const cleanFormat = format === 'modern' ? 'modern' : 'commander';
     const catalog = load();
-    const summarize = (draft, fields) => {
-      const commander = cardByName(catalog, draft.commander);
-      return { ...fields, name: draft.name, commander: draft.commander,
-        art: commander?.art ?? null, colors: commander?.identity ?? fields.colors ?? '' };
+    const deckColorsFromCatalog = (cardsList, fallback = '') => {
+      if (!catalog || !cardsList?.length) return fallback;
+      const found = new Set();
+      for (const entry of cardsList) {
+        const card = cardByName(catalog, entry.name);
+        for (const ch of card?.identity ?? '') found.add(ch);
+      }
+      const ordered = ['W', 'U', 'B', 'R', 'G'].filter(ch => found.has(ch)).join('');
+      return ordered || fallback || 'C';
     };
-    const savedRows = store().prepare('SELECT data FROM workshop_decks ORDER BY updated DESC').all().map(row => JSON.parse(row.data));
+    const summarize = (draft, fields) => {
+      const coverName = cleanFormat === 'modern'
+        ? (fields.cover || draft.cards?.[0]?.name)
+        : draft.commander;
+      const coverCard = cardByName(catalog, coverName);
+      const colors = cleanFormat === 'modern'
+        ? (fields.colors || deckColorsFromCatalog(draft.cards, ''))
+        : (coverCard?.identity ?? fields.colors ?? '');
+      return { ...fields, name: draft.name, format: cleanFormat, commander: draft.commander || '',
+        art: coverCard?.art ?? null, colors };
+    };
+    const savedRows = store().prepare('SELECT data FROM workshop_decks ORDER BY updated DESC').all()
+      .map(row => JSON.parse(row.data))
+      .filter(deck => (deck.draft?.format === 'modern' ? 'modern' : 'commander') === cleanFormat);
     const byPath = new Map(savedRows.filter(deck => deck.source?.path).map(deck => [deck.source.path, deck]));
     const savedPaths = new Set(savedRows.filter(deck => deck.versions.length && deck.source?.path).map(deck => deck.source.path));
-    const precons = commanderPrecons();
-    const preconPaths = new Set(precons.map(deck => deck.path));
-    const stock = precons.flatMap(deck => {
+    const stockList = cleanFormat === 'modern' ? [] : commanderPrecons();
+    const stockPaths = new Set(stockList.map(deck => deck.path));
+    const stock = stockList.flatMap(deck => {
       if (savedPaths.has(deck.path)) return [];
       const text = fs.readFileSync(deck.path, 'utf8');
       const parsed = parseDeck(text);
-      const leader = parsed.sideboard[0]?.name;
-      if (parsed.mainCount !== 99 || parsed.sideCount !== 1 || !leader) return [];
+      const leader = cleanFormat === 'commander' ? parsed.sideboard[0]?.name : '';
+      if (cleanFormat === 'commander' && (parsed.mainCount !== 99 || parsed.sideCount !== 1 || !leader)) return [];
+      if (cleanFormat === 'modern' && parsed.mainCount < 60) return [];
+      const check = cleanFormat === 'modern' && catalog
+        ? checkDraft({ format: 'modern', commander: '', cards: parsed.main }, catalog)
+        : { issues: [] };
       const hash = createHash('sha256').update(text).digest('hex');
       const imported = byPath.get(deck.path);
-      return [{ ...summarize({ name: deck.name, commander: leader }, {
-        ref: 'precon:' + hash, source: 'stock', colors: deck.colors,
+      const displayName = cleanFormat === 'modern' ? (cleanDeckDisplayName(deck.name) || deck.name) : deck.name;
+      const subtitle = cleanFormat === 'modern' ? deckSignatureCards(parsed, 3).join(' · ') : '';
+      const resolvedColors = cleanFormat === 'modern' ? deckColorsFromCatalog(parsed.main, deck.colors) : deck.colors;
+      return [{ ...summarize({ name: displayName, commander: leader, cards: parsed.main }, {
+        ref: 'precon:' + hash, source: 'stock', colors: resolvedColors, cover: deck.cover,
+        ...(subtitle && { subtitle }),
+        legal: check.issues.length === 0,
+        ...(check.issues.length && { issues: check.issues }),
         ...(imported && { id: imported.id, deckId: `workshop:${imported.id}` }),
       }), path: deck.path }];
     });
     const saved = savedRows.flatMap(({ id, draft, versions, source }) => {
+      const seededMeta = source?.kind === 'metagame_seed'
+        ? { seeded: true, strategy: source.strategy || null, provenance: { pilot: source.pilot, event: source.event, date: source.date, placement: source.placement, source_url: source.source_url } }
+        : {};
       if (versions.length) {
-        return versions.toReversed().map(({ version, draft: verDraft }) => summarize(verDraft, {
-          ref: workshopRef(id, version), source: 'workshop', id, deckId: `workshop:${id}`, version,
-        }));
+        return versions.toReversed().map(({ version, draft: verDraft }) => {
+          const cover = cleanFormat === 'modern' ? (deckSignatureCards({ main: verDraft.cards }, 1)[0] || verDraft.cards?.[0]?.name) : undefined;
+          const subtitle = cleanFormat === 'modern' ? deckSignatureCards({ main: verDraft.cards }, 3).join(' · ') : '';
+          return summarize(verDraft, {
+            ref: workshopRef(id, version), source: 'workshop', id, deckId: `workshop:${id}`, version, legal: true,
+            ...(cover && { cover }), ...(subtitle && { subtitle }), ...seededMeta,
+          });
+        });
       }
-      if (source?.path && preconPaths.has(source.path)) return [];
+      if (source?.path && stockPaths.has(source.path)) return [];
       if (checkDraft(draft, catalog).issues.length) return [];
+      const cover = cleanFormat === 'modern' ? (deckSignatureCards({ main: draft.cards }, 1)[0] || draft.cards?.[0]?.name) : undefined;
+      const subtitle = cleanFormat === 'modern' ? deckSignatureCards({ main: draft.cards }, 3).join(' · ') : '';
       return [summarize(draft, {
-        ref: workshopRef(id, 'draft'), source: 'workshop', id, deckId: `workshop:${id}`, version: 'draft',
+        ref: workshopRef(id, 'draft'), source: 'workshop', id, deckId: `workshop:${id}`, version: 'draft', legal: true,
+        ...(cover && { cover }), ...(subtitle && { subtitle }), ...seededMeta,
       })];
     });
     return sortDecksByColor([...stock, ...saved]);
   }
 
-  function resolveCommander(reference, choices) {
-    if (refPattern.test(String(reference))) return resolve(reference);
+  function resolveDeck(reference, choices, format = 'commander') {
+    const cleanFormat = format === 'modern' ? 'modern' : 'commander';
+    if (refPattern.test(String(reference))) {
+      const resolved = resolve(reference);
+      return { ...resolved, format: resolved.draft?.format === 'modern' ? 'modern' : 'commander' };
+    }
     const stock = choices.find(choice => choice.source === 'stock' && choice.ref === reference);
-    if (!stock) throw new Error('Choose an available stock Commander deck or a saved Workshop version.');
+    if (!stock) throw new Error(`Choose an available ${cleanFormat === 'modern' ? 'Modern' : 'Commander'} deck or a saved Workshop version.`);
     const stockText = fs.readFileSync(stock.path, 'utf8');
     const hash = createHash('sha256').update(stockText).digest('hex');
     if ('precon:' + hash !== reference) throw new Error('The stock list changed. Refresh Setup and choose it again.');
@@ -577,10 +676,13 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
     const deckId = imported
       ? `workshop:${imported.id}`
       : `stock:${stock.name.toLowerCase().replace(/[^a-z0-9]+/gu, '-').replace(/^-|-$/gu, '')}`;
-    return { id, deckId, version: 'stock', name: stock.name,
-      draft: { name: stock.name, commander: stock.commander, cards: parsed.main },
+    return { id, deckId, format: cleanFormat, version: 'stock', name: stock.name,
+      draft: { name: stock.name, format: cleanFormat, commander: stock.commander || '', cards: parsed.main },
       currentDeckCards, stockText, memory: '', gameRefs: [] };
   }
+
+  const commanderChoices = () => deckChoices('commander');
+  const resolveCommander = (reference, choices) => resolveDeck(reference, choices, 'commander');
 
   /** The starter interview's messages for this deck's draft, with three hands dealt from it now. */
   function interview(id) {
@@ -620,16 +722,17 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
     return result;
   }
 
-  function openStock(reference) {
-    const source = commanderChoices().find(choice => choice.ref === reference && choice.source === 'stock');
+  function openStock(reference, { format = 'commander' } = {}) {
+    const cleanFormat = format === 'modern' ? 'modern' : 'commander';
+    const source = deckChoices(cleanFormat).find(choice => choice.ref === reference && choice.source === 'stock');
     if (!source) throw new Error('This stock deck is no longer in the picker.');
     const imported = store().prepare('SELECT data FROM workshop_decks ORDER BY updated DESC').all()
       .map(row => JSON.parse(row.data)).find(deck => deck.source?.path === source.path);
-    return imported ? detail(imported.id) : importDeck(source.path);
+    return imported ? detail(imported.id) : importDeck(source.path, undefined, { format: cleanFormat });
   }
 
   return { create, list, detail, change, search, chat, save, resolve, history, importSources, importOptions, importDeck, analysis,
-    commanderChoices, resolveCommander, openStock, archiveBrew, interview, clearBrew };
+    deckChoices, resolveDeck, commanderChoices, resolveCommander, openStock, archiveBrew, interview, clearBrew };
 }
 
 let printingCache;
@@ -660,8 +763,11 @@ export function workshopDeckFile(saved, dir, printings = null) {
     if (!printing) throw new Error('No XMage printing found for ' + name + '.');
     return count + ' [' + printing.set + ':' + printing.number + '] ' + printing.name;
   };
-  const text = saved.stockText ?? ['NAME:' + saved.name, ...saved.draft.cards.map(line),
-    'SB: ' + line({ name: saved.draft.commander, count: 1 }), ''].join('\n');
+  const lines = ['NAME:' + saved.name, ...saved.draft.cards.map(line)];
+  if (saved.draft?.commander) lines.push('SB: ' + line({ name: saved.draft.commander, count: 1 }));
+  for (const sb of saved.draft?.sideboard ?? []) lines.push('SB: ' + line(sb));
+  lines.push('');
+  const text = saved.stockText ?? lines.join('\n');
   try { fs.writeFileSync(file, text, { flag: 'wx' }); }
   catch (error) {
     if (error.code !== 'EEXIST' || fs.readFileSync(file, 'utf8') !== text) throw error;

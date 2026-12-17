@@ -195,27 +195,71 @@ function learnedSituations(node) {
   return { count: n, tags: common, types: [...types] };
 }
 
+const REVISION_TRIGGERS = new Set(['material_state_change', 'policy_or_plan_review', 'objective_changed']);
+const SCOPE_TOPICS = {
+  strategy: new Set(['racing', 'tempo', 'archetype', 'win_condition', 'resource_conservation']),
+  objective: new Set(['tempo', 'mana_curve', 'board_development', 'racing']),
+  plan: new Set(['mana_curve', 'sequencing', 'resource_conservation', 'opening_hand']),
+  task: new Set(['combat', 'blocking', 'targeting', 'racing', 'timing']),
+  policy: new Set(['resource_conservation', 'removal', 'interaction', 'combat', 'blocking']),
+};
+const REVISION_RE = /\b(?:threat|stabiliz|defen|block|counter|removal|wipe|survive|lethal|pivot|alternative)\b/iu;
+const COMMANDER_ONLY_RE = /\b(?:commander tax|command zone|commander damage|color identity)\b/iu;
+
+function scopeMatchForNode(node, textToks, plannerScopes, decisionType) {
+  if (!plannerScopes) return { matchedScope: null, contribution: 0 };
+  const nodeTopic = String(node.topic || '').toLowerCase();
+  let bestScope = null;
+  let bestScore = 0;
+  for (const [scope, entries] of Object.entries(plannerScopes)) {
+    if (!Array.isArray(entries) || !entries.length) continue;
+    const scopeText = entries.map((e) => (typeof e === 'string' ? e : e.text)).filter(Boolean).join(' ');
+    const toks = tokenize(scopeText).filter((t) => !GOAL_FILLER.has(t));
+    const overlap = toks.filter((t) => textToks.has(t)).length;
+    const topicBoost = SCOPE_TOPICS[scope]?.has(nodeTopic) ? 0.35 : 0;
+    const policyDecisionMatch = scope === 'policy' && entries.some((e) => Array.isArray(e.decisions) && e.decisions.includes(decisionType)) ? 0.25 : 0;
+    const tokRatio = toks.length ? Math.min(1, overlap / Math.min(3, toks.length)) * 0.65 : 0;
+    const total = Math.min(1, tokRatio + (overlap > 0 || policyDecisionMatch > 0 ? topicBoost : 0) + policyDecisionMatch);
+    if (total > bestScore) {
+      bestScore = total;
+      bestScope = scope;
+    }
+  }
+  return { matchedScope: bestScore > 0 ? bestScope : null, contribution: round(bestScore, 4) };
+}
+
 /**
  * Situated recall for knowledge (M-17): the same situated context memory recall gets, a decision-type gate, then
- * seven tunable factors. Every factor is 0..1 before its weight, so the breakdown reads like memory's.
+ * seven tunable factors, plus three independent retrieval lanes (board, intent, revision) when plannerScopes are present.
  */
 function recallSituated({ all, query, situated, weights, limit }) {
   const w = { semantic: 1, decision: 1, objective: 1, conditions: 1, archetype: 1, standing: 1, evidence: 1, ...(weights || {}) };
   const tagsNow = new Set(situated.tags || situationTags(situated.facts));
   const archetype = situated.archetype !== undefined ? situated.archetype : strategyArchetype(situated.activeStrategy);
   const queryTokens = tokenize([query.situation, ...(query.cards || [])].join(' '));
+  const plannerScopes = situated.plannerScopes ?? null;
+  const isRevision = REVISION_TRIGGERS.has(situated.triggerReason) ||
+    (archetype === 'aggro' && (tagsNow.has('behind_on_board') || tagsNow.has('opponent_raw_lethal_pressure')));
   // Words every ledger says ("Win the current game") would match any principle that mentions winning.
-  const objTokens = tokenize([situated.activeStrategy, ...(situated.activeObjectives || [])].join(' ')).filter((t) => !GOAL_FILLER.has(t));
+  const scopeStrings = plannerScopes
+    ? Object.values(plannerScopes).flat().map((e) => (typeof e === 'string' ? e : e.text)).filter(Boolean)
+    : [];
+  const objTokens = tokenize([situated.activeStrategy, ...(situated.activeObjectives || []), ...scopeStrings].join(' ')).filter((t) => !GOAL_FILLER.has(t));
   const filtered = [];
   const scored = [];
   for (const node of all) {
     if (node.standing === 'superseded') continue;
+    const text = `${node.title} ${node.topic} ${node.principle} ${node.conditions}`.toLowerCase();
+    if (situated.format === 'modern' && COMMANDER_ONLY_RE.test(text)) {
+      filtered.push({ id: node.id, title: node.title, reason: 'commander_only_principle' });
+      continue;
+    }
     const gate = topicFit(node.topic, situated.decisionType);
     if (!gate.ok) { filtered.push({ id: node.id, title: node.title, reason: gate.reason }); continue; }
-    const text = `${node.title} ${node.topic} ${node.principle} ${node.conditions}`.toLowerCase();
     const textToks = new Set(tokenize(text));
     const matchedTerms = queryTokens.filter((t) => textToks.has(t) || text.includes(t));
     const objectiveTerms = objTokens.filter((t) => textToks.has(t));
+    const { matchedScope, contribution: scopeContribution } = scopeMatchForNode(node, textToks, plannerScopes, situated.decisionType);
     const learned = learnedSituations(node);
     // Conditions: what the principle says it needs (its words, plus the situations it was learned in) vs today's tags.
     const wants = [...new Set([...textTags(`${node.conditions} ${node.principle}`), ...learned.tags])];
@@ -229,39 +273,96 @@ function recallSituated({ all, query, situated, weights, limit }) {
       ? (buckets.includes(archetype) ? 1 : buckets.includes('fundamentals') ? 0.8 : 0.35)
       : (buckets.includes('fundamentals') ? 0.8 : 0.5);
     const tension = node.tension ?? tensionOf(node.evidence_refs);
+    const objectiveRaw = objTokens.length
+      ? Math.min(1, Math.max(objectiveTerms.length / Math.min(4, objTokens.length), scopeContribution))
+      : 0.25;
     const raw = {
       semantic: Math.min(1, matchedTerms.length / 5),
       decision: decisionFit,
-      objective: objTokens.length ? Math.min(1, objectiveTerms.length / Math.min(4, objTokens.length)) : 0.25,
+      objective: objectiveRaw,
       conditions,
       archetype: archetypeFit,
       standing: STANDING_FACTOR[node.standing] ?? 0.6,
       evidence: (tension.supporting + 1) / (tension.supporting + tension.contradicting + 2),
     };
-    // Something about this moment has to speak to it: shared words, a condition that holds, his objectives, or a
-    // decision it was made for. Otherwise a small library would show every principle at every decision.
-    const signal = matchedTerms.length > 0 || holds.length > 0 || objectiveTerms.length > 0 || decisionFit >= 0.8;
+    const boardSignal = matchedTerms.length > 0 || holds.length > 0 || decisionFit >= 0.8;
+    const revisionMatch = isRevision && (
+      node.standing === 'contested' ||
+      REVISION_RE.test(text) ||
+      (archetype && !buckets.includes(archetype) && !buckets.includes('fundamentals'))
+    );
+    const signal = boardSignal || objectiveTerms.length > 0 || scopeContribution > 0 || revisionMatch;
     if (!signal) { filtered.push({ id: node.id, title: node.title, reason: 'nothing_in_this_situation' }); continue; }
     const factors = {};
     let score = 0;
+    let boardScore = 0;
     for (const [k, v] of Object.entries(raw)) {
       const weight = Number.isFinite(Number(w[k])) ? Number(w[k]) : 1;
       factors[k] = { raw: round(v), weight, weighted: round(v * weight, 4) };
       score += v * weight;
+      if (k !== 'objective' && k !== 'archetype') boardScore += v * weight;
     }
-    scored.push({ node, score: round(score, 4), factors, matchedTerms, holds, wants, exceptionHits, learnedFrom: learned.count });
+    const revisionScore = revisionMatch ? round(boardScore + (node.standing === 'contested' ? 0.5 : 0.35), 4) : 0;
+    scored.push({
+      node, score: round(score, 4), boardScore: round(boardScore, 4), revisionScore,
+      boardSignal, revisionMatch, matchedScope, scopeContribution,
+      factors, matchedTerms, holds, wants, exceptionHits, learnedFrom: learned.count,
+    });
   }
-  const picked = scored.sort((a, b) => b.score - a.score || b.node.revision - a.node.revision).slice(0, limit);
+
+  // Three-lane selection within existing limit: reserve board-driven and revision capacity when applicable.
+  const picked = [];
+  const pickedIds = new Set();
+  const take = (item, lane) => {
+    picked.push({ ...item, lane });
+    pickedIds.add(item.node.id);
+  };
+  const byTotal = [...scored].sort((a, b) => b.score - a.score || b.node.revision - a.node.revision);
+  const byBoard = scored.filter((s) => s.boardSignal).sort((a, b) => b.boardScore - a.boardScore || b.node.revision - a.node.revision);
+  const byRevision = scored.filter((s) => s.revisionMatch).sort((a, b) => b.revisionScore - a.revisionScore || b.node.revision - a.node.revision);
+
+  const hasPlannerScopes = Boolean(plannerScopes && Object.values(plannerScopes).some((arr) => arr?.length));
+  const boardQuota = hasPlannerScopes && byBoard.length && limit >= 2 ? Math.max(1, Math.floor(limit * 0.35)) : 0;
+  const revisionQuota = isRevision && byRevision.length && limit >= 2 ? Math.max(1, Math.floor(limit * 0.25)) : 0;
+
+  for (const item of byBoard) {
+    if (picked.length >= boardQuota) break;
+    take(item, 'board');
+  }
+  let revTaken = 0;
+  for (const item of byRevision) {
+    if (picked.length >= limit || revTaken >= revisionQuota) break;
+    if (pickedIds.has(item.node.id)) continue;
+    take(item, 'revision');
+    revTaken++;
+  }
+  for (const item of byTotal) {
+    if (picked.length >= limit) break;
+    if (pickedIds.has(item.node.id)) continue;
+    const lane = item.matchedScope || item.scopeContribution > 0 ? 'intent' : (item.revisionMatch ? 'revision' : 'board');
+    take(item, lane);
+  }
+
   const nodes = picked.map((s) => ({ ...s.node, instances: principleInstances(s.node), decks: principleDecks(s.node) }));
   return {
-    query: { ...query, algorithm: 'situated', decision_type: situated.decisionType, archetype, tags: [...tagsNow], facts: situated.facts ?? null },
+    query: { ...query, algorithm: 'situated', decision_type: situated.decisionType, archetype, tags: [...tagsNow], facts: situated.facts ?? null,
+      ...(situated.triggerReason && { trigger_reason: situated.triggerReason }) },
     algorithm: 'situated',
+    lanes: {
+      board: picked.filter((p) => p.lane === 'board').map((p) => p.node.id),
+      intent: picked.filter((p) => p.lane === 'intent').map((p) => p.node.id),
+      revision: picked.filter((p) => p.lane === 'revision').map((p) => p.node.id),
+    },
     nodes,
     candidates: all.length,
     matches: scored.length,
     filtered_out: filtered,
     details: picked.map((s, index) => ({
-      id: s.node.id, rank: index + 1, score: s.score, factors: s.factors, matchedTerms: s.matchedTerms,
+      id: s.node.id, revision: s.node.revision, rank: index + 1, score: s.score,
+      lane: s.lane,
+      matched_scope: s.lane === 'revision' ? (s.matchedScope ?? 'revision') : s.matchedScope,
+      scope_contribution: s.scopeContribution,
+      factors: s.factors, matchedTerms: s.matchedTerms,
       conditions_hold: s.holds, conditions_want: s.wants, exception_hits: s.exceptionHits, learned_from: s.learnedFrom,
     })),
     rendered: renderKnowledgeBlock(nodes),

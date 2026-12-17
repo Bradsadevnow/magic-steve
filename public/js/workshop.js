@@ -10,8 +10,10 @@ export class Workshop {
     this.getBranch = getBranch;
     this.onTrained = onTrained;
     this.subview = 'deck';
+    this.format = 'commander';
     this.deck = null;
     this.decks = [];
+    this.stockDecks = { commander: [], modern: [] };
     this.deckColorFilter = '';
     this.busy = false;
     this.version = null;
@@ -22,22 +24,35 @@ export class Workshop {
     this.analytics = new WorkshopAnalytics(this.get('analytics'), (name, card) => this.showCard(name, card));
     const on = (id, event, fn) => this.get(id).addEventListener(event, fn);
     const submit = (id, fn) => on(id, 'submit', event => { event.preventDefault(); void fn(); });
+    this.get('format-tabs')?.querySelectorAll('[data-format]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        this.format = btn.dataset.format === 'modern' ? 'modern' : 'commander';
+        this.get('format-tabs')?.querySelectorAll('[data-format]').forEach(b => {
+          const active = b.dataset.format === this.format;
+          b.classList.toggle('is-active', active);
+          b.classList.toggle('quiet', !active);
+          b.setAttribute('aria-selected', String(active));
+        });
+        void this.loadStockFormat(this.format);
+        this.renderDeckTiles();
+      });
+    });
     submit('new', () => this.run(async () => {
-      const data = await this.request('', { name: this.get('new-name').value });
+      const data = await this.request('', { name: this.get('new-name').value, format: this.format });
       this.select(data.deck);
       this.get('new-name').value = '';
       await this.refreshList();
     }));
     on('import', 'toggle', () => {
-      if (this.get('import').open) void this.run(() => this.loadImports(), 'Looking for Commander decks.');
+      if (this.get('import').open) void this.run(() => this.loadImports(), `Looking for ${this.format === 'modern' ? 'Modern' : 'Commander'} decks.`);
     });
     on('import-deck', 'change', () => void this.run(() => this.loadImportCommanders()));
     on('import-leader', 'change', () => this.setAvailable());
     submit('import-form', () => this.run(async () => {
       const reference = this.get('import-deck').value;
       const commander = this.get('import-leader').value;
-      if (!reference || !commander) return;
-      const { deck } = await this.request('/import', { reference, commander });
+      if (!reference || (this.format !== 'modern' && !commander)) return;
+      const { deck } = await this.request('/import', { reference, commander, format: this.format });
       this.select(deck);
       this.get('import').open = false;
       this.say('Imported ' + deck.draft.name + ' as a new draft.');
@@ -204,8 +219,11 @@ export class Workshop {
   }
 
   async loadImports() {
-    const { sources } = await this.request('/import');
-    this.get('import-deck').replaceChildren(this.option('', sources.length ? 'Choose a Commander deck' : 'No Commander lists found'),
+    const { sources } = await this.request('/import?format=' + encodeURIComponent(this.format));
+    const emptyLabel = this.format === 'modern'
+      ? (sources.length ? 'Choose a Modern deck' : 'No Modern lists found')
+      : (sources.length ? 'Choose a Commander deck' : 'No Commander lists found');
+    this.get('import-deck').replaceChildren(this.option('', emptyLabel),
       ...sources.map(source => this.option(source.path, source.name + ' (' + source.category + ')')));
     await this.loadImportCommanders();
   }
@@ -215,7 +233,10 @@ export class Workshop {
     const picker = this.get('import-leader');
     picker.replaceChildren();
     this.get('import-leader-label').hidden = true;
-    if (!reference) return;
+    if (!reference || this.format === 'modern') {
+      this.setAvailable();
+      return;
+    }
     const { commanders, marked } = await this.request('/import?' + new URLSearchParams({ deck: reference }));
     picker.replaceChildren(...commanders.map(name => this.option(name, name)));
     if (!marked) {
@@ -223,6 +244,25 @@ export class Workshop {
       picker.value = '';
     }
     this.get('import-leader-label').hidden = false;
+    this.setAvailable();
+  }
+
+  async loadStockFormat() {
+    this.stockDecks.modern = [];
+  }
+
+  async openStockDeck(ref) {
+    await this.run(async () => {
+      const res = await fetch('/api/commander/workshop', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ref, format: this.format }),
+      });
+      const data = await res.json();
+      if (!data?.ok) throw new Error(data?.error || 'Could not open stock deck.');
+      await this.open(data.id);
+      await this.refreshList();
+    }, 'Opening deck in Workshop…');
   }
 
   renderDeckTiles() {
@@ -235,20 +275,27 @@ export class Workshop {
       if (col === 'C') return c === 'C';
       return c.includes(col);
     };
-    const filtered = this.decks.filter(deck =>
-      matchColor(deck) && (!q || `${deck.name} ${deck.commander || ''} ${deck.colors || ''}`.toLowerCase().includes(q)));
+    const combined = this.format === 'modern'
+      ? [...this.decks, ...this.stockDecks.modern]
+      : this.decks;
+    const filtered = combined.filter(deck =>
+      (deck.format || 'commander') === this.format &&
+      matchColor(deck) && (!q || `${deck.name} ${deck.commander || ''} ${deck.subtitle || ''} ${deck.colors || ''}`.toLowerCase().includes(q)));
     const tiles = this.get('deck-tiles');
     if (!filtered.length) {
       tiles.replaceChildren(this.node('p', 'No Workshop decks match those filters.', 'subtext'));
       return;
     }
     tiles.replaceChildren(...filtered.map(deck => {
-      const tile = this.button('', () => void this.open(deck.id), 'workshop-deck-tile deck-box-hero');
+      const tile = this.button('', () => void (deck.id ? this.open(deck.id) : this.openStockDeck(deck.ref)), 'workshop-deck-tile deck-box-hero');
       this.setArt(tile, deck.art);
       const info = this.node('span', '', 'workshop-tile-info');
       const pips = this.node('span', '', 'deck-box-pips');
       for (const color of deck.colors ?? '') pips.append(manaSymbol(this.document, color));
-      info.append(this.node('strong', deck.name), this.node('span', deck.commander || 'Choose a commander'), pips);
+      const sub = deck.format === 'modern'
+        ? `${deck.seeded ? `Meta 2026${deck.strategy ? ` · ${deck.strategy}` : ''} · ` : (deck.source === 'stock' ? 'Historical · ' : '')}${deck.subtitle || 'Modern · 60-card'}`
+        : (deck.commander || 'Choose a commander');
+      info.append(this.node('strong', deck.name), this.node('span', sub), pips);
       tile.append(info);
       return tile;
     }));
@@ -259,6 +306,7 @@ export class Workshop {
     this.decks = decks;
     this.get('setup').hidden = Boolean(references?.cards && references?.rules);
     this.get('editor-setup').hidden = this.get('setup').hidden;
+    if (this.format === 'modern') void this.loadStockFormat('modern');
     this.renderDeckTiles();
     this.renderVersion();
   }
@@ -275,6 +323,7 @@ export class Workshop {
   async open(id, version) {
     return this.run(async () => {
       this.select(id ? (await this.request('/' + id)).deck : null);
+      if (this.deck?.draft?.format) this.format = this.deck.draft.format === 'modern' ? 'modern' : 'commander';
       if (!id || !version) return;
       this.savedAnalysis = (await this.request('/' + id + '/analysis?version=' + version)).analysis;
       this.version = version;
@@ -438,7 +487,7 @@ export class Workshop {
     const usable = Boolean(this.deck) && !this.busy;
     const editable = usable && !this.version;
     for (const id of ['back', 'versions', 'new-name', 'reload', 'setup', 'editor-setup', 'import-deck', 'import-leader']) this.get(id).disabled = this.busy;
-    this.get('import-submit').disabled = this.busy || !this.get('import-deck').value || !this.get('import-leader').value;
+    this.get('import-submit').disabled = this.busy || !this.get('import-deck').value || (this.format !== 'modern' && !this.get('import-leader').value);
     for (const id of ['chat-input', 'chat-send', 'name']) this.get(id).disabled = !usable;
     this.get('undo').disabled = !editable || !this.deck?.canUndo;
     this.get('save').disabled = !editable || Boolean(this.deck?.checks.issues.length);
@@ -626,11 +675,15 @@ export class Workshop {
     if (!bar) return;
     bar.replaceChildren();
     if (!list) return;
+    const isModern = list.format === 'modern';
     const totalCards = (list.commander ? 1 : 0) + (list.cards || []).reduce((sum, c) => sum + (c.count || 1), 0);
+    const sbCount = (list.sideboard || []).reduce((sum, c) => sum + (c.count || 1), 0);
     const issues = deck?.checks?.issues || [];
     const summary = this.node('div', '', 'workshop-stats-summary');
     summary.append(
-      this.node('span', `${totalCards}/100 cards`, `workshop-stat-pill${totalCards === 100 ? ' is-ok' : ''}`),
+      this.node('span', isModern ? `${totalCards}/60+ main` : `${totalCards}/100 cards`,
+        `workshop-stat-pill${isModern ? (totalCards >= 60 ? ' is-ok' : '') : (totalCards === 100 ? ' is-ok' : '')}`),
+      ...(sbCount ? [this.node('span', `${sbCount} sideboard`, 'workshop-stat-pill')] : []),
       this.node('span', issues.length ? `${issues.length} check${issues.length === 1 ? '' : 's'}` : '✓ Legal',
         `workshop-stat-pill${issues.length ? ' is-warn' : ' is-ok'}`),
     );
@@ -695,7 +748,7 @@ export class Workshop {
     rendered.replaceChildren();
     rendered.className = viewMode === 'stacks' ? 'workshop-list workshop-columns' : 'workshop-list';
 
-    const buildTile = ({ name, count, card, isCommander = false }) => {
+    const buildTile = ({ name, count, card, isCommander = false, isSideboard = false }) => {
       const tooltip = [
         isCommander ? `${name} (Commander)` : name,
         [card.cost, card.type].filter(Boolean).join(' · '),
@@ -719,7 +772,7 @@ export class Workshop {
         btn.append(qty, info);
         if (card.cost) btn.append(this.manaPips(card.cost));
         row.append(btn);
-        if (!saved && !isCommander) {
+        if (!saved && !isCommander && !isSideboard) {
           this.makeDraggable(btn, { name, source: 'deck', commander: card.commander });
           const remove = this.button('×', () => void this.edit({ edits: [{ action: 'remove', name }] }), 'workshop-remove-card');
           remove.title = 'Remove a copy of ' + name;
@@ -777,6 +830,24 @@ export class Workshop {
       for (const item of cards) tiles.append(buildTile(item));
       section.append(tiles);
       rendered.append(section);
+    }
+      const sbList = (list.sideboard || [])
+      .filter(entry => {
+        const card = Object.hasOwn(analysis.cards, entry.name) ? analysis.cards[entry.name] : {};
+        return !filterText || `${entry.name} ${card.type || ''} ${card.text || ''}`.toLowerCase().includes(filterText);
+      })
+      .sort((a, b) => a.name.localeCompare(b.name));
+    if (sbList.length) {
+      const sbTotal = sbList.reduce((s, c) => s + (c.count || 1), 0);
+      const sbSection = this.node('section', '', viewMode === 'stacks' ? 'workshop-column workshop-column--sideboard' : 'workshop-mana-group');
+      sbSection.append(this.node('h3', `🎒 Sideboard (${sbTotal})`));
+      const sbTiles = this.node('ul', '', viewMode === 'stacks' ? 'workshop-stack-list' : 'workshop-card-grid');
+      for (const entry of sbList) {
+        const card = Object.hasOwn(analysis.cards, entry.name) ? analysis.cards[entry.name] : {};
+        sbTiles.append(buildTile({ ...entry, card, isSideboard: true }));
+      }
+      sbSection.append(sbTiles);
+      rendered.append(sbSection);
     }
     if (!rendered.childElementCount) rendered.append(this.node('p', saved ? 'This list is empty.' : filterText ? 'No cards match that filter.' : 'Ask Steve for cards in Brew, then drag them here.'));
   }

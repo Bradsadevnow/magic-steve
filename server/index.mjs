@@ -269,7 +269,13 @@ async function fileWorkshopGame(folder, id, deck) {
   const parsed = extractJsonProposal(result?.content ?? '');
   const recap = typeof parsed.parsed?.recap === 'string' ? parsed.parsed.recap.trim().slice(0, 2600) : '';
   if (!recap) throw new Error('Steve could not summarize this game. Its record is still in the Workshop.');
-  fsSync.writeFileSync(file, JSON.stringify({ recap, game: id, version: deck.version, source: 'game record', interpretation: true }));
+  const startingMemoryRevision = Number.isInteger(deck?.deck_memory?.revision) ? deck.deck_memory.revision : null;
+  const memoryMode = deck?.deck_memory?.mode ?? null;
+  fsSync.writeFileSync(file, JSON.stringify({
+    recap, game: id, version: deck.version, source: 'game record', interpretation: true,
+    ...(startingMemoryRevision != null && { starting_memory_revision: startingMemoryRevision }),
+    ...(memoryMode && { memory_mode: memoryMode }),
+  }));
   const deckId = deck?.deck_memory?.deck_id || (deck?.id ? `workshop:${deck.id}` : null);
   const archived = deckId ? fileWorkshopGameExchange({
     gameId: id,
@@ -786,7 +792,8 @@ const server = http.createServer(async (req, res) => {
     const answer = fields => sendJson(res, 200, { ok: true, ...fields });
     try {
       if (req.method === 'GET' && action === 'decks') {
-        return answer({ choices: workshop.commanderChoices().map(({ path, ...choice }) => choice) });
+        const format = reqUrl.searchParams.get('format') === 'modern' ? 'modern' : 'commander';
+        return answer({ format, choices: workshop.deckChoices(format).map(({ path, ...choice }) => choice) });
       }
       if (req.method === 'GET' && action === 'runs') return answer({ runs: commanderRuns.list(), busy: commanderRuns.busy() });
       const memMatch = action.match(/^memory\/([^/]+?)(?:\/(branch|snapshot|restore|clear))?$/u);
@@ -831,7 +838,7 @@ const server = http.createServer(async (req, res) => {
         }
         if (action === 'runs') return answer({ run: await commanderRuns.start(body) });
         if (action === 'stop') return answer({ run: commanderRuns.stop() });
-        if (action === 'workshop') return answer({ id: workshop.openStock(body.ref).id });
+        if (action === 'workshop') return answer({ id: workshop.openStock(body.ref, { format: body.format }).id });
       }
       return sendJson(res, 405, { ok: false, error: 'Method unavailable.' });
     } catch (error) {
@@ -849,13 +856,14 @@ const server = http.createServer(async (req, res) => {
       if (pathname === '/api/workshop/import') {
         if (req.method === 'GET') {
           const reference = reqUrl.searchParams.get('deck');
-          if (!reference) return answer({ sources: workshop.importSources() });
+          const format = reqUrl.searchParams.get('format') === 'modern' ? 'modern' : 'commander';
+          if (!reference) return answer({ sources: workshop.importSources(format) });
           const { commanders, marked } = workshop.importOptions(reference);
           return answer({ commanders, marked });
         }
         if (req.method === 'POST') {
-          const { reference, commander } = await readJsonBody(req, 24 * 1024);
-          return answer({ deck: workshop.importDeck(reference, commander) });
+          const { reference, commander, format } = await readJsonBody(req, 24 * 1024);
+          return answer({ deck: workshop.importDeck(reference, commander, { format }) });
         }
       }
       if (req.method === 'POST' && pathname === '/api/workshop/setup') return answer(await buildWorkshopReferences());
@@ -875,7 +883,7 @@ const server = http.createServer(async (req, res) => {
       }
       if (req.method !== 'POST' || !workshopRoute) return sendJson(res, 405, { ok: false, error: 'Method unavailable.' });
       const body = await readJsonBody(req, 24 * 1024);
-      if (!id) return answer({ deck: workshop.create(body.name) });
+      if (!id) return answer({ deck: workshop.create(body.name, { format: body.format }) });
       if (action === 'edit') return answer({ deck: workshop.change(id, body) });
       if (action === 'interview') return answer({ steps: workshop.interview(id) });
       if (action === 'clear') {

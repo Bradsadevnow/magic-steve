@@ -186,6 +186,9 @@ export function knowledgeSituation(p, situated = {}) {
     activeObjectives: situated?.activeObjectives || [],
     // The strategy says how he means to win; objectives only break the tie when it doesn't.
     archetype: strategyArchetype(situated?.activeStrategy) ?? strategyArchetype((situated?.activeObjectives || []).join(' ')),
+    ...(situated?.plannerScopes && { plannerScopes: situated.plannerScopes }),
+    ...(situated?.triggerReason && { triggerReason: situated.triggerReason }),
+    ...(situated?.format && { format: situated.format }),
     facts,
     tags: situationTags(facts),
   };

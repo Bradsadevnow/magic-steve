@@ -82,6 +82,8 @@ export function renderWireSteve(document, trace, { decisionN = null, turn = null
   const verBar = el('div', 'ws-versions');
   const pins = [
     trace.resolver_version || 'wiresteve-v1',
+    trace.observed?.decisions?.length ? `dec: ${trace.observed.decisions.join('/')}` : null,
+    trace.observed?.phases?.length ? `phase: ${trace.observed.phases.join('/')}` : null,
     v.state_revision != null ? `state r${v.state_revision}` : 'state —',
     v.observation ? v.observation : null,
     v.ledger_revision != null ? `ledger r${v.ledger_revision}` : null,
@@ -135,6 +137,20 @@ export function renderWireSteve(document, trace, { decisionN = null, turn = null
     if (entry.bind && entry.bind !== 'game') top.append(el('span', 'ws-bind', `bind ${entry.bind}`));
     for (const src of entry.sources || []) top.append(el('span', 'ws-src', src));
     left.append(top, el('p', 'ws-text', entry.text));
+
+    const scopeParts = [];
+    if (entry.scope?.decisions?.length) scopeParts.push(`on ${entry.scope.decisions.join('/')}`);
+    if (entry.scope?.phases?.length) scopeParts.push(`in ${entry.scope.phases.join('/')}`);
+    if (entry.scope?.players?.length) scopeParts.push(`vs ${entry.scope.players.join(', ')}`);
+    if (entry.scope?.cards?.length) scopeParts.push(`cards ${entry.scope.cards.join(', ')}`);
+    if (entry.when?.length) scopeParts.push(`when ${entry.when.join(', ')}`);
+    if (entry.unless_tags?.length) scopeParts.push(`unless ${entry.unless_tags.join(', ')}`);
+    if (entry.unless_text) scopeParts.push(`unless "${entry.unless_text}"`);
+    if (scopeParts.length) {
+      const scopeLine = el('div', 'ws-checks');
+      for (const sp of scopeParts) scopeLine.append(el('span', 'ws-pin', sp));
+      left.append(scopeLine);
+    }
 
     const checksLine = el('div', 'ws-checks');
     for (const chk of entry.checks || []) {

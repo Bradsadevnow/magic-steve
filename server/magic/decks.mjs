@@ -101,16 +101,36 @@ const CATEGORY_ORDER = [
 ];
 
 const BASIC_LANDS = new Set(['Plains', 'Island', 'Swamp', 'Mountain', 'Forest', 'Wastes']);
-const LANDISH = /\b(Plains|Island|Swamp|Mountain|Forest|Wastes|Foundry|Shrine|Fountain|Garden|Vantage|Verge|Retreat|Fortress|Chapel|Grove|Strand|Heath|Flats|Mesa|Koilos|Forge|Brushland|Grave|Vents|Pool|Canal|Shores|Catacombs?|Falls|Harbor|Delta|Tarn|Rainforest|River|Reef|Coast|Crypt|Tomb|Cliffs|Summit|Cemetery|Mire|Springs|Ground|Thicket|Gorge|Crag|Foothills|Lair|Passage|Temple|Sanctum|Gate|Bog|Fen|Cavern|Tower|Citadel|Campus|Triome|Meadow|Bivouac|Monastery|Outpost|Palace|Frontier|Grotto|Quarry|Marsh|Heathland)\b/iu;
+const LANDISH = /\b(Plains|Island|Swamp|Mountain|Forest|Wastes|Foundry|Shrine|Fountain|Garden|Vantage|Verge|Retreat|Fortress|Chapel|Grove|Strand|Heath|Flats|Mesa|Koilos|Forge|Brushland|Grave|Vents|Pool|Canal|Shores|Catacombs?|Falls|Harbor|Delta|Tarn|Rainforest|River|Reef|Coast|Crypt|Tomb|Cliffs|Summit|Cemetery|Mire|Springs|Ground|Thicket|Gorge|Crag|Foothills|Lair|Passage|Temple|Sanctum|Gate|Bog|Fen|Cavern|Tower|Citadel|Campus|Triome|Meadow|Bivouac|Mystic Monastery|Outpost|Palace|Frontier|Grotto|Quarry|Marsh|Heathland)\b/iu;
 
 /** A deck's cover for the deck picker: the spell it runs the most copies of (the first listed on a tie), never a land. */
 export function deckCover(parsed) {
-  let best = null;
-  for (const c of parsed.main || []) {
-    if (BASIC_LANDS.has(c.name) || /^Snow-Covered /u.test(c.name) || LANDISH.test(c.name)) continue;
-    if (!best || c.count > best.count) best = c;
+  return deckSignatureCards(parsed, 1)[0] ?? null;
+}
+
+/** Top nonland spells in a list, sorted by copy count descending. */
+export function deckSignatureCards(parsed, limit = 3) {
+  const spells = (parsed?.main || [])
+    .filter((c) => !(BASIC_LANDS.has(c.name) || /^Snow-Covered /u.test(c.name) || LANDISH.test(c.name)))
+    .sort((a, b) => (b.count ?? 0) - (a.count ?? 0));
+  return spells.slice(0, limit).map((c) => c.name);
+}
+
+/** Normalize noisy XMage/tournament filenames into clean, readable archetype names. */
+export function cleanDeckDisplayName(raw) {
+  let s = String(raw || '').trim();
+  if (!s) return '';
+  s = s.replace(/^\[[^\]]+\]\s*/u, '');
+  s = s.replace(/^\d{4}\s+(?:GP|PT|SCG|Worlds?|World Championship(?:s)?(?:\s+Deck)?)\b[^-–—]*[-–—]\s*/iu, '');
+  s = s.replace(/\s*\(\d+-\d+(?:-\d+)?\)\s*/gu, ' ');
+  s = s.replace(/\s+\b(?:top\s*\d+|1st\s*place|\d+-\d+(?:-\d+)?)\b/giu, '');
+  s = s.replace(/\s+by\s+[A-Z][\w'.-]+(?:\s+[A-Z][\w'.-]+){0,2}$/u, '');
+  s = s.replace(/^[A-Z][\w.-]+(?:\s+[A-Z][\w.-]+){0,2}'s\s+/u, '');
+  // Convert kebab-case filenames like Boros-Energy or Death-S-Shadow while keeping 4-5c intact.
+  if (!/\s/u.test(s) && /-/u.test(s)) {
+    s = s.replace(/-S-/gu, "'s ").replace(/(?<!\b\d)-(?!\d)/gu, ' ');
   }
-  return best?.name ?? null;
+  return s.replace(/\s+/gu, ' ').trim();
 }
 
 function walkDecks(baseDir, rootLabel, currentDir = baseDir, out = []) {
@@ -194,5 +214,11 @@ export function commanderPrecons() {
   const root = path.join(sample.dir, 'Commander');
   return listDecks({ roots: [{ label: 'Commander', dir: root }] })
     .filter(deck => deck.count === 99 && deck.sideCount === 1 && path.relative(root, deck.path).includes(path.sep))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+export function modernDecks({ roots = defaultDeckRoots() } = {}) {
+  return listDecks({ roots })
+    .filter(deck => deck.category === 'Modern' && (deck.count ?? 0) >= 60)
     .sort((a, b) => a.name.localeCompare(b.name));
 }
