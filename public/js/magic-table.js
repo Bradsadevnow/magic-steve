@@ -4,7 +4,7 @@
  * each move (let him, ask him to reconsider, or play your own pick). It renders the server's snapshot and owns
  * no game state. */
 import { DecisionFeedback } from './decision-feedback.js';
-import { burstFrom } from './sparkle.js';
+import { burstFrom, victory } from './sparkle.js';
 import { CommanderSetup } from './commander-setup.js';
 import { LiveRecall, RecallTuning } from './live-recall.js';
 import { MemoryInspector } from './memory-inspector.js';
@@ -675,6 +675,7 @@ export class MagicTable {
     this.chatInput.placeholder = !live ? 'The game is over.' : g.run_mode === 'benchmark' ? 'Benchmark games are unassisted: no chat.'
       : c.talking ? 'Steve is answering…' : 'Ask about the board, explain a play, teach him something…';
     this.drawBoard(table);
+    this.celebrate(table);
     this.drawDecision(table.pending, table.proposal);
     this.drawProposal(table.proposal, table.pending);
     this.drawLedger(table.ledger, table.situation);
@@ -690,6 +691,146 @@ export class MagicTable {
       decision: table.calibration_review, recalls: table.recalls || [], plans: table.plans || [],
     } : null);
     this.drawChat(table.chat || []);
+  }
+
+  /**
+   * Steve won: once per game, the whole screen celebrates. Ten glitter explosions, a giant banner over the board, a gold
+   * glow and a hop on his side, then a 👑 pill in the top strip that stays for the rest of the view. ?victory=1 plays it
+   * on demand (with ?sample=1) so it can be seen without winning.
+   * Display only, and never in the way: nothing on the server waits for it (filing, memory, receipts, the next deal),
+   * the banner lets clicks through to what is under it, any click or key ends it early, and a new game clears it.
+   */
+  celebrate(table) {
+    let g = table.game;
+    if (!g || this.boardReplay) return;
+    const preview = new URLSearchParams(globalThis.location?.search || '').get('victory') === '1' && this.samplePinned;
+    const won = preview || (g.status === 'finished' && g.result?.winner === 'steve');
+    if (!won) {
+      this.endVictory?.();
+      this.topline?.querySelectorAll('.table-victory-pill').forEach(n => n.remove());
+      return;
+    }
+    this.crownPill(g.id);
+    const key = `steve.victory.${g.id}`;
+    if (!preview && (this.celebrated === g.id || globalThis.localStorage?.getItem(key))) return;
+    this.celebrated = g.id;
+    if (!preview) globalThis.localStorage?.setItem(key, String(Date.now()));
+
+    // The preview board has no finished game behind it, so it borrows the totals of a real win (2026-12-17_22-18-55).
+    if (preview && !g.result) {
+      g = { ...g, result: { end_reason: 'preview', totals: { turns: 7, asked: 77, prompt_tokens: 169983, completion_tokens: 3369,
+        planning: { prompt_tokens: 57827, completion_tokens: 3533 } },
+      ledger: { entries: Array.from({ length: 6 }, () => ({ type: 'objective', status: 'completed' })) } } };
+    }
+    const players = table.seat_board || table.pending?.board || [];
+    const me = players.find(p => p.is_you);
+    const them = players.find(p => !p.is_you);
+    const turns = g.result?.totals?.turns ?? readContext(table.pending?.context).turn;
+    const banner = el('div', 'table-victory');
+    banner.setAttribute('role', 'status');
+    banner.append(
+      el('div', 'table-victory-stars', '✦ ✧ ✦ ✧ ✦'),
+      el('div', 'table-victory-title', '✨ STEVE WINS! ✨'),
+      el('div', 'table-victory-sub', [
+        turns ? `Turn ${turns}` : null,
+        me?.life != null ? `❤ ${me.life} to ${them?.life ?? '?'}` : null,
+        g.result?.end_reason ? String(g.result.end_reason).replace(/_/gu, ' ') : (preview ? 'preview' : null),
+      ].filter(Boolean).join(' · ')),
+      this.victoryReport(g, table),
+      el('div', 'table-victory-hint', 'any click or key carries on'),
+    );
+    const done = () => {
+      doc.removeEventListener('pointerdown', done, true);
+      doc.removeEventListener('keydown', done, true);
+      this.endVictory = null;
+      if (!banner.isConnected) return;
+      banner.classList.add('is-leaving');
+      setTimeout(() => banner.remove(), 650);
+      this.gameEl.classList.remove('is-victory');
+      this.me?.classList.remove('is-victory-hop');
+    };
+    this.endVictory?.();
+    this.endVictory = done;
+    // Listening only: the click or key still reaches whatever it was meant for.
+    setTimeout(() => {
+      if (this.endVictory !== done) return;
+      doc.addEventListener('pointerdown', done, true);
+      doc.addEventListener('keydown', done, true);
+    }, 600);
+    this.gameEl.append(banner);
+    this.gameEl.classList.add('is-victory');
+    this.me?.classList.add('is-victory-hop');
+    const sparkled = victory();
+    const life = this.me?.querySelector('.table-life');
+    if (life) {
+      life.classList.add('is-victory');
+      if (sparkled) for (let i = 0; i < 3; i++) setTimeout(() => burstFrom(life, { count: 22, speed: 160 }), 400 + i * 600);
+    }
+    setTimeout(done, 12000);
+  }
+
+  /**
+   * The victory report: turns, decisions Steve made himself, objectives the engine confirmed, and the tokens the
+   * game recorded, each counting up. The bill is not known here (calls outside the decision loop and planning, like
+   * memory extraction, are not in the totals, and prices live with the provider), so it says so in style.
+   */
+  victoryReport(g, table) {
+    const totals = g.result?.totals ?? {};
+    const ledger = g.result?.ledger ?? table.ledger;
+    const objectives = (ledger?.entries ?? []).filter(e => e.type === 'objective' && e.status === 'completed').length;
+    const tokens = [totals.prompt_tokens, totals.completion_tokens, totals.planning?.prompt_tokens, totals.planning?.completion_tokens]
+      .reduce((sum, n) => sum + (Number(n) || 0), 0);
+    const stats = [
+      ['🕰', 'turns played', totals.turns ?? readContext(table.pending?.context).turn],
+      ['🧠', 'decisions made', totals.asked],
+      ['🎯', 'objectives completed', objectives],
+      ['🪙', 'tokens counted', tokens],
+    ].filter(([, , n]) => Number.isFinite(Number(n)) && n != null);
+    const report = el('div', 'table-victory-report');
+    const grid = el('div', 'table-victory-stats');
+    stats.forEach(([icon, label, n], i) => {
+      const cell = el('div', 'table-victory-stat');
+      const value = el('span', 'table-victory-number', '0');
+      cell.append(el('span', 'table-victory-icon', icon), value, el('span', 'table-victory-label', label));
+      grid.append(cell);
+      this.countUp(value, Number(n), 900 + i * 450);
+    });
+    const bill = el('div', 'table-victory-bill');
+    bill.append(el('span', 'table-victory-bill-label', 'TOTAL COST OF ABSOLUTE DOMINATION:'),
+      el('span', 'table-victory-bill-amount', '💸 $check your provider for further details'));
+    report.append(grid, bill);
+    return report;
+  }
+
+  /** Count a number up from 0, easing out; shows the final number at once without animation frames or with less motion. */
+  countUp(node, target, delay) {
+    const show = n => { node.textContent = Math.round(n).toLocaleString('en-US'); };
+    const raf = globalThis.requestAnimationFrame;
+    const still = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (!raf || still || !(target > 0)) { show(target || 0); return; }
+    const duration = 1400;
+    setTimeout(() => {
+      const start = performance.now();
+      const step = now => {
+        const t = Math.min(1, (now - start) / duration);
+        show(target * (1 - (1 - t) ** 3));
+        if (t < 1) raf(step);
+        else node.classList.add('is-done');
+      };
+      raf(step);
+    }, delay);
+  }
+
+  /** The 👑 pill in the top strip after a win; drawn again whenever the strip is redrawn. */
+  crownPill(gameId) {
+    const home = this.topline ?? this.gameEl;
+    if (!home) return;
+    const pills = [...home.querySelectorAll('.table-victory-pill')];
+    if (pills.some(n => n.dataset.game === gameId)) return;
+    pills.forEach(n => n.remove());
+    const pill = el('span', 'table-victory-pill', '👑 Steve won');
+    pill.dataset.game = gameId;
+    home.prepend(pill);
   }
 
   drawBoard(table) {

@@ -82,12 +82,14 @@ const PROMPTS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'prompts
  *      the spell's cost, what is tapped for it, what is still owed, and which color choice strands the spell (paymentLines).
  *  29 / 24 2026-12-17: the planner contract, from 70 planning calls in four Jund games: strength has its own line and
  *      a kind put in strength is named as one; control takes "max" (at most, so max 0 is none) and "player": "opponent",
- *      and a name with a type counts by the name; a defend kind keeps creatures home to block. */
-export const TABLE_ENV_VERSION = 24;
+ *      and a name with a type counts by the name; a defend kind keeps creatures home to block.
+ *  30 / 25 2026-12-17: a library search ("Select up to one Swamp or Mountain card") says which offered cards fit, or that
+ *      none do; a pick that doesn't fit is refused before XMage sees it (searchFit). */
+export const TABLE_ENV_VERSION = 25;
 // ENV_VERSION is every format game's environment (Modern and Commander share it; Brad moved to Modern on 2026-12-17
 // for 2-player balance). It was COMMANDER_TABLE_ENV_VERSION, and the history above says "Commander only" for the
 // versions from before the move. TABLE_ENV_VERSION is the legacy Table's.
-export const ENV_VERSION = 29;
+export const ENV_VERSION = 30;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -512,6 +514,34 @@ export function landPaymentGap(cost, sources) {
   const missing = Object.entries(need).filter(([, n]) => n > 0).map(([col]) => col);
   if (missing.length) return missing;
   return spare >= generic ? [] : ['generic'];
+}
+
+// Words a search filter may use that every catalog type line spells out (supertypes, card types, basic land types).
+const TYPE_WORDS = new Set(['basic', 'snow', 'legendary', 'land', 'creature', 'artifact', 'enchantment', 'instant', 'sorcery',
+  'planeswalker', 'battle', 'plains', 'island', 'swamp', 'mountain', 'forest', 'wastes']);
+
+/**
+ * Which offered cards fit a library search (environment 30). XMage's "Select up to one Swamp or Mountain card" offers
+ * the whole library and silently asks again when a card doesn't fit. Game 2026-12-17_23-00-50 decisions 115-133: no
+ * Swamp or Mountain was left, Steve picked Fatal Push, Haywire Mite and Forest 19 times, and XMage then resolved the
+ * fetch with nothing. Reads the filter from the message ("Swamp or Mountain", "a basic land", "a land") and the type
+ * lines from the card catalog; returns null for filters it can't read (colors, mana values) or cards it can't look up.
+ */
+export function searchFit(p) {
+  if (isPriority(p)) return null;
+  const m = /^Select (?:up to )?(?:one|two|three|\d+)? ?(.+?) cards?$/iu.exec(String(p?.message ?? '').trim());
+  const cards = (p?.choices ?? []).filter(c => c?.target_type === 'card' && c.name);
+  if (!m || !cards.length || cards.length !== (p.choices ?? []).length) return null;
+  const filter = m[1].replace(/^an? /iu, '').trim();
+  const alternatives = filter.split(/,? or |, /u).map(alt => alt.toLowerCase().split(/\s+/u).filter(Boolean));
+  if (!alternatives.length || alternatives.some(words => !words.length || words.some(w => !TYPE_WORDS.has(w)))) return null;
+  const typed = cards.map(c => ({ c, type: catalogCard(c.name)?.type }));
+  if (typed.some(x => !x.type)) return null;
+  const fits = typed.filter(({ type }) => {
+    const words = type.split(' // ')[0].toLowerCase().split(/[\s—–-]+/u);
+    return alternatives.some(alt => alt.every(w => words.includes(w)));
+  }).map(x => x.c);
+  return { filter, fits };
 }
 
 /** A fixed cost's colored pips and generic amount: "{1}{R}{G}" → { pips: ['R','G'], generic: 1 }. */
@@ -1095,6 +1125,12 @@ export function renderDecision(p, { recent = '', feasibility = false, paymentGui
       : '=== LEGAL CHOICES (answer with the quoted id after the arrow) ===');
     const owners = permanentOwners(p.board);
     for (const c of p.choices) out.push(choiceLine(c, owners, exileCast(p, c)));
+    const search = searchFit(p);
+    if (search) {
+      out.push(search.fits.length
+        ? `Only these are ${search.filter} cards: ${search.fits.map(c => `${c.id ?? c.index} ${c.name}`).join(', ')}. XMage lists the others too, but picking one of them is refused.`
+        : `None of these is a ${search.filter} card, so none can be picked.${passIsLegal(p) ? ' Answer "no" to choose nothing.' : ''}`);
+    }
   } else if (isNumericDecision(p)) {
     out.push('', p.response_type === 'multi_amount'
       ? 'Submit an amounts list for this decision.' : 'Submit a whole number in the JSON field "amount".');
@@ -1280,6 +1316,14 @@ export function validateReply(reply, p) {
       return { ok: false, error: `"${choice}" is a whole line; the choice must be only the id, like "${lead}"` };
     }
     return { ok: false, error: `"${choice}" is not one of the legal choices (${preferredKeys(p).join(', ') || 'only passing'})` };
+  }
+  const search = searchFit(p);
+  if (search && !search.fits.some(c => String(c.id ?? c.index) === choice)) {
+    const picked = (p.choices ?? []).find(c => String(c.id ?? c.index) === choice);
+    const pass = passIsLegal(p) ? 'answer "no" to choose nothing' : null;
+    return { ok: false, error: `${choice} ${picked?.name ?? ''} is not a ${search.filter} card; ${search.fits.length
+      ? `pick one of ${search.fits.map(c => c.id ?? c.index).join(', ')}${pass ? `, or ${pass}` : ''}`
+      : `none of the cards offered is one${pass ? `, so ${pass}` : ''}`}.` };
   }
   return { ok: true, verb: 'mtg_choose', args: { choice }, passed: false, why };
 }

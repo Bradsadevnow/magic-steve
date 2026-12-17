@@ -275,6 +275,66 @@ export function fireworks(element) {
   }
 }
 
+// The celebration's ceiling: past this many particles in flight it skips a pop rather than pile on (Brad: "maybe we cap
+// those", 2026-12-17, after the uncapped first cut put about 2,000 on screen at Max).
+const VICTORY_CAP = 600;
+const VICTORY_COLORS = ['#ffd98a', '#ffe9a8', '#fff3ff', '#ff9fdc', '#f58ad5', '#c9a6ff', '#9fe8ff'];
+
+/**
+ * Steve won: ten glitter explosions across the whole screen, each bigger than the last, a triple finale in the middle,
+ * and glitter raining down for about six seconds. Returns false when Sparkle is Off or motion is reduced, so the
+ * caller keeps its banner and glow without particles.
+ */
+export function victory() {
+  if (level === 'off' || reducedMotion()) return false;
+  const scale = BURST_SCALE[level];
+  const waves = 10;
+  const pop = (x, y, options) => { if (particles.length < VICTORY_CAP) spawn(x, y, options); };
+  for (let i = 0; i < waves; i++) {
+    setTimeout(() => {
+      if (document.hidden) return;
+      const grow = 1 + i * 0.08;
+      const x = innerWidth * (0.12 + Math.random() * 0.76);
+      const y = innerHeight * (0.12 + Math.random() * 0.55);
+      pop(x, y, { count: Math.round(20 * grow * scale), speed: 200 + i * 22, life: 1.3, size: 6 + i * 0.3, gravity: 110, colors: VICTORY_COLORS });
+      // A ring of little after-pops around each explosion.
+      for (let k = 0; k < 3; k++) {
+        const a = ((Math.PI * 2) / 3) * k + Math.random();
+        setTimeout(() => pop(x + Math.cos(a) * 80 * grow, y + Math.sin(a) * 60 * grow,
+          { count: Math.round(5 * scale), speed: 110, life: 0.8, size: 4, gravity: 80, colors: VICTORY_COLORS }), 180 + k * 80);
+      }
+      schedule();
+    }, i * 380 + Math.random() * 90);
+  }
+  setTimeout(() => {
+    if (document.hidden) return;
+    const cx = innerWidth / 2;
+    const cy = innerHeight * 0.42;
+    for (const dx of [-0.22, 0, 0.22]) {
+      pop(cx + innerWidth * dx, cy, { count: Math.round(30 * scale), speed: 360, life: 1.6, size: 7, gravity: 120, colors: VICTORY_COLORS });
+    }
+    schedule();
+  }, waves * 380 + 250);
+  // Glitter rain: a steady drizzle from the top edge, drifting as it falls.
+  const until = performance.now() + 6500;
+  const rain = () => {
+    if (performance.now() > until || level === 'off') return;
+    if (!document.hidden && particles.length < VICTORY_CAP) {
+      for (let i = 0; i < Math.round(1.5 * scale); i++) {
+        particles.push({
+          x: Math.random() * innerWidth, y: -8, vx: (Math.random() - 0.5) * 40, vy: 60 + Math.random() * 90,
+          age: 0, life: 2.6 + Math.random() * 1.4, size: 3 + Math.random() * 4, color: pick(VICTORY_COLORS),
+          spin: Math.random() * Math.PI, spinRate: (Math.random() - 0.5) * 9, gravity: 70, dot: Math.random() < 0.4,
+        });
+      }
+      schedule();
+    }
+    setTimeout(rain, 90);
+  };
+  rain();
+  return true;
+}
+
 /** One drop of trail glitter: mostly tiny dots, some twinkling stars, drifting down as they fade. */
 function trailDrop(x, y, { per, size }) {
   for (let i = 0; i < per; i++) {

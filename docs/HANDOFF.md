@@ -12,7 +12,7 @@ Updated December 17, 2026. Resume in the **Magic Steve** checkout on branch `mag
 
 Last updated: 2026-12-17
 
-The working tree has Modern and Commander environment 29 and legacy Table environment 24 (December 17: 29 is the planner contract, with strength separated from kind, control `max` and `player`, and a defend kind; 28 shows the cost and what's owed at payment steps; 27 brought exile with ids and rules). The checked-in base is `3431d93`. The Windows launcher uses port 3740 and defaults to GPT when configured. Set `STEVE_BRAIN=local` to use Unsloth. XMage uses port 17171 and the bridge normally uses 19000.
+The working tree has Modern and Commander environment 30 and legacy Table environment 25 (December 17: 30 makes library searches name the cards that fit and refuse the rest; 29 is the planner contract, with strength separated from kind, control `max` and `player`, and a defend kind; 28 shows the cost and what's owed at payment steps; 27 brought exile with ids and rules). The checked-in base is `3431d93`. The Windows launcher uses port 3740 and defaults to GPT when configured. Set `STEVE_BRAIN=local` to use Unsloth. XMage uses port 17171 and the bridge normally uses 19000.
 
 | Area | Where to look |
 | --- | --- |

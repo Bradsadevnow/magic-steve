@@ -39,6 +39,7 @@ class Element {
   addEventListener(type, fn) { this.listeners[type] = fn; }
   append(...elements) { this.children.push(...elements); }
   appendChild(element) { this.children.push(element); }
+  prepend(...elements) { this.children.unshift(...elements); }
   insertBefore(element, ref) {
     const i = this.children.indexOf(ref);
     if (i === -1) this.children.push(element);
@@ -1582,4 +1583,57 @@ test('what Chalice of the Void is set to shows on the Table and in Steve\'s boar
   const text = renderBoard([{ name: 'Steve', is_you: true, battlefield: [marwyn] }, { name: 'Mage', battlefield: [chalice] }]);
   assert.match(text, /counters \{"charge":0\}\] p33 Chalice of the Void/u);
   assert.doesNotMatch(text, /counters \{"\+1\/\+1":0\}/u);
+});
+
+test('Steve winning sets off the celebration once per game, never for a loss, and never in the way', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const saved = new Map();
+  globalThis.localStorage = { getItem: key => saved.get(key) ?? null, setItem: (key, value) => saved.set(key, value) };
+  t.after(() => { delete globalThis.localStorage; });
+  const listening = new Map();
+  const fakeDoc = {
+    getElementById: () => null, createElement: () => new Element(),
+    addEventListener: (type, fn) => listening.set(type, fn), removeEventListener: (type) => listening.delete(type),
+  };
+  const table = new MagicTable(fakeDoc);
+  table.gameEl = new Element();
+  table.topline = new Element();
+  table.me = new Element();
+  const won = { id: 'g1', status: 'finished', result: { winner: 'steve', end_reason: 'player_dead',
+    totals: { turns: 8, asked: 77, prompt_tokens: 1000, completion_tokens: 200, planning: { prompt_tokens: 300, completion_tokens: 34 } },
+    ledger: { entries: [{ type: 'objective', status: 'completed' }, { type: 'objective', status: 'failed' }, { type: 'objective', status: 'completed' }] } } };
+  const board = [{ name: 'Steve', is_you: true, life: 13 }, { name: 'Mage', life: 0 }];
+
+  table.celebrate({ game: { ...won, result: { ...won.result, winner: 'opponent' } }, seat_board: board });
+  assert.equal(table.gameEl.children.length, 0, 'a loss stays quiet');
+
+  table.celebrate({ game: won, seat_board: board });
+  const banner = table.gameEl.children.find(n => n.className === 'table-victory');
+  assert.ok(banner, 'the banner drops in');
+  assert.equal(banner.children[1].textContent, '✨ STEVE WINS! ✨');
+  assert.equal(banner.children[2].textContent, 'Turn 8 · ❤ 13 to 0 · player dead');
+  assert.equal(table.topline.children[0].textContent, '👑 Steve won');
+  assert.ok(saved.has('steve.victory.g1'), 'remembered, so a reload does not fire it again');
+  const report = banner.children.find(n => n.className === 'table-victory-report');
+  const [grid, bill] = report.children;
+  assert.deepEqual(grid.children.map(c => [c.children[2].textContent, c.children[1].textContent]),
+    [['turns played', '8'], ['decisions made', '77'], ['objectives completed', '2'], ['tokens counted', '1,534']],
+    'without animation frames the numbers land at once; only completed objectives count');
+  assert.deepEqual(bill.children.map(n => n.textContent), ['TOTAL COST OF ABSOLUTE DOMINATION:', '💸 $check your provider for further details']);
+
+  t.mock.timers.tick(700);
+  assert.deepEqual([...listening.keys()].sort(), ['keydown', 'pointerdown'], 'any click or key ends it, without catching it');
+  table.celebrate({ game: won, seat_board: board });
+  assert.equal(table.gameEl.children.filter(n => n.className === 'table-victory').length, 1, 'once per game');
+
+  table.celebrate({ game: { id: 'g2', status: 'running' }, seat_board: board });
+  assert.equal(listening.size, 0, 'a new game clears it');
+  assert.equal(table.endVictory, null);
+
+  const fresh = new MagicTable(fakeDoc);
+  fresh.gameEl = new Element();
+  fresh.topline = new Element();
+  fresh.celebrate({ game: won, seat_board: board });
+  assert.equal(fresh.gameEl.children.length, 0, 'a reloaded page does not celebrate an old win again');
+  assert.equal(fresh.topline.children[0].textContent, '👑 Steve won', 'but keeps the crown');
 });

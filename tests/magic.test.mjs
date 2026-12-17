@@ -523,3 +523,44 @@ test('a terminal reply with a stale board preserves last-seen life separately', 
     assert.deepEqual(result.terminal.last_observed_life, [{ seat: 'Steve', life: 5 }, { seat: 'Mage', life: 20 }]);
   }
 });
+
+test('env 30: a library search says which cards fit, and a card that does not fit is refused before XMage sees it', async (t) => {
+  // Game 2026-12-17_23-00-50 decisions 115-133: Bloodstained Mire's search showed the whole library, no Swamp or Mountain
+  // was left, and Steve picked Fatal Push, Haywire Mite and Forest 19 times until XMage resolved the fetch with nothing.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'steve-catalog-'));
+  const file = path.join(dir, 'catalog.json');
+  fs.writeFileSync(file, JSON.stringify({ cards: [
+    { name: 'Fatal Push', type: 'Instant' }, { name: 'Forest', type: 'Basic Land — Forest' },
+    { name: 'Blood Crypt', type: 'Land — Swamp Mountain' }, { name: 'Swamp', type: 'Basic Land — Swamp' },
+    { name: 'Bloodstained Mire', type: 'Land' },
+  ] }));
+  const { clearCatalogCache } = await import('../server/magic/catalog.mjs');
+  const before = process.env.STEVE_CATALOG_FILE;
+  process.env.STEVE_CATALOG_FILE = file;
+  clearCatalogCache();
+  t.after(() => {
+    if (before == null) delete process.env.STEVE_CATALOG_FILE; else process.env.STEVE_CATALOG_FILE = before;
+    clearCatalogCache();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const { renderDecision, validateReply, searchFit } = await import('../server/magic/decide.mjs');
+  const card = (id, name) => ({ id, name, target_type: 'card', index: Number(id.slice(1)) });
+  const search = (message, choices) => ({ action_pending: true, action_type: 'GAME_TARGET', response_type: 'index', required: false,
+    message, context: 'T7 Precombat Main (Steve)', choices, board: [{ name: 'Steve', is_you: true, life: 13, battlefield: [], hand: [] }] });
+
+  const none = search('Select up to one Swamp or Mountain card', [card('p31', 'Bloodstained Mire'), card('p37', 'Fatal Push'), card('p41', 'Forest')]);
+  assert.match(renderDecision(none), /None of these is a Swamp or Mountain card, so none can be picked\. Answer "no" to choose nothing\./u);
+  assert.deepEqual(validateReply({ choice: 'p37', why: 'x' }, none),
+    { ok: false, error: 'p37 Fatal Push is not a Swamp or Mountain card; none of the cards offered is one, so answer "no" to choose nothing.' });
+  assert.equal(validateReply({ choice: 'no', why: 'nothing fits' }, none).passed, true);
+
+  const some = search('Select up to one Swamp or Mountain card', [card('p12', 'Blood Crypt'), card('p37', 'Fatal Push'), card('p49', 'Swamp')]);
+  assert.match(renderDecision(some), /Only these are Swamp or Mountain cards: p12 Blood Crypt, p49 Swamp\. XMage lists the others too, but picking one of them is refused\./u);
+  assert.equal(validateReply({ choice: 'p12', why: 'x' }, some).ok, true);
+  assert.match(validateReply({ choice: 'p37', why: 'x' }, some).error, /pick one of p12, p49, or answer "no"/u);
+
+  assert.deepEqual(searchFit(search('Select up to one a land card', [card('p37', 'Fatal Push')])).filter, 'land');
+  assert.equal(searchFit(search('Select up to one a basic land card', [card('p41', 'Forest'), card('p12', 'Blood Crypt')])).fits.map(c => c.id).join(), 'p41');
+  assert.equal(searchFit(search('Select a green creature card', [card('p37', 'Fatal Push')])), null, 'filters it cannot read say nothing');
+  assert.equal(searchFit(search('Select up to one Swamp or Mountain card', [card('p99', 'Unknown Card')])), null, 'nor cards it cannot look up');
+});
