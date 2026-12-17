@@ -3008,11 +3008,20 @@ main#workspace[data-view="table"] { width: calc(100% - 24px); max-width: none; m
 .table-start-row input[type="number"] { width: 6rem; }
 .table-msg { margin: 0; color: var(--amber); min-height: 1.2em; }
 
-.table-game { display: grid; grid-template-columns: 1fr; grid-template-areas: "board"; gap: 12px; align-items: start; zoom: 1.25; }
+.table-game {
+  position: relative; display: grid; grid-template-columns: 0 minmax(0, 1fr);
+  column-gap: 0; row-gap: 12px; align-items: start; zoom: 1.25;
+  transition: grid-template-columns .4s cubic-bezier(.2, .8, .2, 1), column-gap .4s ease;
+}
+.table-game[data-stack="open"] { grid-template-columns: minmax(15rem, 19rem) minmax(0, 1fr); column-gap: 12px; }
+/* The matchup banner spans both columns above the board; the stack rail and board share the row below it. */
+.table-game > .mtg-matchup { grid-column: 1 / -1; }
+.table-game > .table-stack-rail { grid-column: 1; }
+.table-game > .table-board { grid-column: 2; }
 @media (max-width: 1360px) { .table-game { zoom: 1; } }
 .table-board {
   position: relative;
-  grid-area: board; display: grid; gap: 8px; padding: 10px 14px; border-radius: var(--radius-panel); min-height: 0;
+  display: grid; gap: 8px; padding: 10px 14px; border-radius: var(--radius-panel); min-height: 0;
   background:
     radial-gradient(120% 80% at 50% 50%, rgb(74 44 92 / .55), transparent 70%),
     radial-gradient(60% 40% at 20% 10%, rgb(255 175 216 / .10), transparent 70%),
@@ -3331,15 +3340,43 @@ main#workspace[data-view="table"] { width: calc(100% - 24px); max-width: none; m
 .table-command-status { font-size: .74rem; color: #e9d7c0; padding: 4px 6px; border-radius: 6px; background: rgba(15, 10, 24, .55); border: 1px dashed rgba(247, 212, 160, .3); }
 .table-type-label { font-size: .66rem; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
 .table-type-cards { display: flex; flex-wrap: wrap; gap: 6px; }
-.table-stack-drawer { position: relative; z-index: 3; }
-.table-stack-pill {
-  list-style: none; cursor: pointer; padding: 4px 12px; border-radius: 999px; font-size: .84rem; font-weight: 700;
-  background: #2a1736eb; border: 1px solid var(--gold); color: var(--gold); box-shadow: 0 0 14px #f7d4a044;
+/* The stack rail: slides in from the board's left edge while anything is on the stack, and away when it empties. */
+.table-middle:empty { display: none; }
+.table-stack-rail {
+  position: sticky; top: 8px; align-self: start; min-width: 0; max-height: 78vh; overflow: hidden auto;
+  display: grid; gap: 8px; padding: 12px 10px; border-radius: var(--radius-panel);
+  background:
+    radial-gradient(80% 40% at 30% 0%, rgb(255 209 140 / .16), transparent 70%),
+    radial-gradient(70% 50% at 0% 100%, rgb(255 143 207 / .12), transparent 70%),
+    linear-gradient(170deg, #3a2148f2, #1b1429f2);
+  border: 1px solid #f4ce8999; box-shadow: 0 0 22px #f7d4a033, inset 0 1px #ffe6c233, var(--surface-shadow);
+  opacity: 0; transform: translateX(-28px); visibility: hidden; pointer-events: none;
+  transition: opacity .3s ease, transform .4s cubic-bezier(.2, .8, .2, 1), visibility 0s linear .4s;
 }
-.table-stack-popover {
-  position: absolute; left: 50%; top: calc(100% + 6px); transform: translateX(-50%); z-index: 40;
-  min-width: min(92vw, 34rem); max-height: 60vh; overflow-y: auto;
-  box-shadow: 0 14px 36px rgba(6, 3, 14, .85);
+.table-game[data-stack="open"] .table-stack-rail {
+  opacity: 1; transform: none; visibility: visible; pointer-events: auto;
+  transition: opacity .3s ease .08s, transform .4s cubic-bezier(.2, .8, .2, 1), visibility 0s;
+}
+.table-stack-rail-title {
+  margin: 0; font-family: var(--font-heading, 'Shantell Sans'), cursive; font-size: 1rem; color: var(--gold);
+  text-shadow: 0 0 10px #f7d4a066;
+}
+.table-stack-rail .table-stack-cards { display: grid; gap: 8px; }
+.table-stack-rail .table-stack-entry { animation: table-stack-in .38s cubic-bezier(.2, .9, .3, 1.2) both; animation-delay: calc(var(--stack-i, 0) * 70ms); }
+.table-stack-rail .table-stack-entry.is-next { animation: table-stack-in .38s cubic-bezier(.2, .9, .3, 1.2) both, table-stack-next 2.4s ease-in-out .4s infinite; }
+.table-stack-rail .table-stack-clear { justify-self: start; }
+@keyframes table-stack-in { from { opacity: 0; transform: translateX(-14px) scale(.96); } to { opacity: 1; transform: none; } }
+@keyframes table-stack-next {
+  0%, 100% { box-shadow: 0 0 10px #f7d4a01f; border-color: #f4ce8999; }
+  50% { box-shadow: 0 0 22px #f7d4a066, 0 0 4px #ffe9c4aa inset; border-color: #ffe0a0; }
+}
+@media (max-width: 1100px) {
+  .table-game[data-stack="open"] { grid-template-columns: 0 minmax(0, 1fr); column-gap: 0; }
+  .table-stack-rail { position: absolute; left: 0; top: 0; z-index: 30; width: min(19rem, 82vw); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .table-game, .table-stack-rail { transition: none; }
+  .table-stack-rail .table-stack-entry, .table-stack-rail .table-stack-entry.is-next { animation: none; }
 }
 .table-page .table-stack-entry .mtg-card { flex: 0 0 84px; width: 84px; height: 60px; }
 .table-stack-detail { display: grid; gap: 3px; align-content: start; min-width: 0; overflow-wrap: anywhere; }

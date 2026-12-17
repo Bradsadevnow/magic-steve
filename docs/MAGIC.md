@@ -117,7 +117,7 @@ If he fails twice, a reviewed game waits for your pick before the runtime's fall
 
 ### Blockers and priority
 
-Hover a stack item to see its specific ability when XMage supplies the text, along with its owner and any targets.
+The stack appears in a rail on the board's left edge while it holds anything, and slides away when it empties; in a narrow window the rail overlays the board instead. Each item lists its order, owner, ability and targets; hover a stack item to see its specific ability when XMage supplies the text, along with its owner and any targets. A recorded board without a captured stack says so in the rail.
 
 In coaching with Review enabled, assign each creature under the attacker it should block, then choose **Play my pick instead**. The same attacker may have several assigned blockers. Menace requires two or more distinct blockers on that attacker, or it goes unblocked. The model receives the same grouping rule and the runtime checks the complete declaration before submission. XMage handles combat legality. Proposed and recorded assignments show both creature names when available. The review can stay open when Steve chooses no blocks and blockers are available.
 

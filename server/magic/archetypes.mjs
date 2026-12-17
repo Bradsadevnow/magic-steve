@@ -73,7 +73,7 @@ export const DECK_THEMES = Object.freeze({
   "death's shadow": ['graveyard', 'discard'],
   'izzet phoenix': ['spells', 'graveyard'],
   'izzet tempo': ['spells', 'prison'],
-  jund: ['discard', 'artifacts'],
+  jund: ['discard', 'graveyard'],
   'orzhov midrange': ['blink', 'lifegain', 'tokens'],
   'mardu energy': ['energy', 'tokens', 'sacrifice'],
   'jeskai control': ['blink', 'spells'],

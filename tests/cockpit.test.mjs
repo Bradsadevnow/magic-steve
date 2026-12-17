@@ -214,9 +214,11 @@ test('the Table assigns multiple blockers to a named attacker and moves a blocke
   assert.equal(table.pickReply(), null);
 });
 
-test('stack hover shows the specific ability beside its owner and target', () => {
+test('the stack slides into a left rail while it holds anything, with ability, owner and target', () => {
   const table = new MagicTable({ getElementById: () => null, createElement: () => new Element() });
   table.middle = new Element();
+  table.stackRail = new Element();
+  table.tableGame = new Element();
   table.picked = new Set();
   const ability = 'Tap four untapped creatures you control: Destroy target artifact or enchantment.';
   table.drawMiddle({ stack: [{
@@ -225,15 +227,29 @@ test('stack hover shows the specific ability beside its owner and target', () =>
   }, {
     name: 'Putrefy', rules: ['Destroy target artifact or creature.'],
   }] });
-  const drawer = table.middle.children[0];
-  assert.match(drawer.children[0].textContent, /Stack \(2\): Nullmage Shepherd/);
-  const entries = drawer.children[1].children[1].children;
+  assert.equal(table.tableGame.dataset.stack, 'open');
+  assert.equal(table.stackRail['aria-hidden'], 'false');
+  assert.equal(table.middle.children.length, 0, 'nothing pops up in the middle strip');
+  assert.equal(table.stackRail.children[0].textContent, '⚡ Stack · 2 pending');
+  const entries = table.stackRail.children[1].children;
   const [trigger, spell] = entries.map(item => item.children[0]);
   assert.equal(trigger.title, `Nullmage Shepherd\nAbility: ${ability}\nOwner: Mage\nTargets: Prowess of the Fair`);
   assert.equal(spell.title, 'Putrefy\nDestroy target artifact or creature.');
   assert.equal(entries[0].children[1].children[0].textContent, '✦ Next to resolve');
   assert.equal(entries[1].children[1].children[0].textContent, '2 · Then');
   assert.equal(entries[0].children[1].children.at(-1).textContent, '→ Prowess of the Fair');
+
+  table.drawMiddle({ stack: [] });
+  assert.equal(table.tableGame.dataset.stack, 'closed', 'an empty stack slides the rail away');
+  assert.equal(table.stackRail['aria-hidden'], 'true');
+  assert.equal(table.stackRail.children.length, 2, 'the old entries stay while the rail slides out');
+  table.drawMiddle(null);
+  assert.equal(table.tableGame.dataset.stack, 'closed');
+
+  table.boardReplay = { game: 'g', n: 1 };
+  table.drawMiddle({ board: [] });
+  assert.equal(table.tableGame.dataset.stack, 'open', 'a recording without a stack says so in the rail');
+  assert.equal(table.stackRail.children[1].textContent, 'Stack unavailable in this recording');
 });
 
 test('the turn banner uses the observed phase and priority, with an honest legacy fallback', () => {
@@ -290,7 +306,7 @@ test('combat arrows connect the recorded cards and clear without a combat panel'
   assert.equal(paths.children[0].d, 'M 170 170 C 170 137, 110 137, 110 104');
   assert.notEqual(paths.children[0].d, paths.children[1].d);
   table.drawMiddle({ stack: [], combat });
-  assert.equal(table.middle.children.length, 1, 'the middle only shows the stack');
+  assert.equal(table.middle.children.length, 0, 'the middle strip stays empty; the stack has its own rail');
   table.combatArrows = buildCombatMap({ combat: [], incoming_attackers: combat[0].attackers }).arrows;
   table.drawCombatArrows();
   assert.equal(paths.children.length, 0, 'empty observed combat clears the overlay');

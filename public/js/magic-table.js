@@ -204,6 +204,8 @@ export class MagicTable {
     this.them = get('table-them');
     this.me = get('table-me');
     this.middle = get('table-middle');
+    this.stackRail = get('table-stack-rail');
+    this.tableGame = get('table-game');
     this.combatOverlay = get('table-combat-arrows');
     if (this.combatOverlay && globalThis.ResizeObserver) {
       this.combatResize = new ResizeObserver(() => this.queueCombatArrows());
@@ -882,54 +884,61 @@ export class MagicTable {
     }
   }
 
+  /** The stack lives in a left rail that slides in while anything is on it, and slides away when it empties. */
+  setStackRail(open) {
+    if (this.tableGame) this.tableGame.dataset.stack = open ? 'open' : 'closed';
+    this.stackRail?.setAttribute('aria-hidden', String(!open));
+  }
+
   drawMiddle(p) {
     this.middle.replaceChildren();
-    if (!p) return;
-    if (this.boardReplay && p.stack == null) {
-      this.middle.append(el('div', 'table-stack-clear', 'Stack unavailable in this recording'));
+    const rail = this.stackRail;
+    if (!rail) return;
+    const stack = p?.stack || [];
+    if (!p || (!stack.length && !(this.boardReplay && p.stack == null))) {
+      this.setStackRail(false);
       return;
     }
-    const stack = p.stack || [];
-    if (stack.length) {
-      const drawer = el('details', 'table-stack-drawer');
-      const top = stack[0];
-      drawer.append(el('summary', 'table-stack-pill', `⚡ Stack (${stack.length}): ${top.name || top.description || 'Spell'} ▾`));
-      const box = el('div', 'table-stack table-stack-popover');
-      box.append(el('h4', 'table-zone', `Stack · ${stack.length} pending`));
-      const row = el('div', 'table-row table-stack-cards');
-      const choices = this.choiceIds();
-    const canPick = !this.boardReplay && Boolean(this.table?.proposal);
-      // BridgeCardFormatter preserves GameView's LinkedHashMap order, from SpellStack's deque: top first.
-      for (const [index, s] of stack.entries()) {
-        const ability = s.ability_text?.trim();
-        const rules = s.rules?.length ? s.rules : [s.description].filter(text => text && text !== s.name);
-        const cardData = {
-          id: s.id || '',
-          name: s.name || s.description || 'Stack item',
-          mana_cost: s.mana_cost,
-          rules: ability ? [`Ability: ${ability}`, ...rules.filter(line => line.trim() !== ability)] : rules,
-        };
-        const cardEl = this.card(cardData, { choosable: Boolean(canPick && s.id && choices.has(String(s.id))) });
-        if (s.owner || s.targets?.length) {
-          const targets = (s.targets || []).map(t => t.name || t).join(', ');
-          cardEl.title = [cardEl.title, s.owner ? `Owner: ${s.owner}` : '', targets ? `Targets: ${targets}` : ''].filter(Boolean).join('\n');
-        }
-        const item = el('section', `table-stack-entry${index === 0 ? ' is-next' : ''}`);
-        const detail = el('div', 'table-stack-detail');
-        detail.append(el('strong', 'table-stack-order', index === 0 ? '✦ Next to resolve' : `${index + 1} · Then`),
-          el('strong', 'table-stack-name', cardData.name),
-          el('span', 'table-stack-owner', s.owner ? `Owner: ${s.owner}` : 'Owner not reported'));
-        if (ability) detail.append(el('p', 'table-stack-ability', ability));
-        detail.append(el('span', 'table-stack-target', s.targets?.length
-          ? `→ ${(s.targets || []).map(t => t.name || t.id || t).join(', ')}` : 'No targets reported'));
-        item.append(cardEl, detail);
-        row.append(item);
-      }
-      box.append(row);
-      drawer.append(box);
-      this.middle.append(drawer);
+    // Keep the old entries while the rail slides out; replace them only when there is something to show.
+    rail.replaceChildren();
+    if (this.boardReplay && p.stack == null) {
+      rail.append(el('h4', 'table-stack-rail-title', '⚡ Stack'), el('div', 'table-stack-clear', 'Stack unavailable in this recording'));
+      this.setStackRail(true);
+      return;
     }
-    if (!stack.length) this.middle.append(el('div', 'table-stack-clear', '✦ Stack clear'));
+    rail.append(el('h4', 'table-stack-rail-title', `⚡ Stack · ${stack.length} pending`));
+    const list = el('div', 'table-stack-cards');
+    const choices = this.choiceIds();
+    const canPick = !this.boardReplay && Boolean(this.table?.proposal);
+    // BridgeCardFormatter preserves GameView's LinkedHashMap order, from SpellStack's deque: top first.
+    for (const [index, s] of stack.entries()) {
+      const ability = s.ability_text?.trim();
+      const rules = s.rules?.length ? s.rules : [s.description].filter(text => text && text !== s.name);
+      const cardData = {
+        id: s.id || '',
+        name: s.name || s.description || 'Stack item',
+        mana_cost: s.mana_cost,
+        rules: ability ? [`Ability: ${ability}`, ...rules.filter(line => line.trim() !== ability)] : rules,
+      };
+      const cardEl = this.card(cardData, { choosable: Boolean(canPick && s.id && choices.has(String(s.id))) });
+      if (s.owner || s.targets?.length) {
+        const targets = (s.targets || []).map(t => t.name || t).join(', ');
+        cardEl.title = [cardEl.title, s.owner ? `Owner: ${s.owner}` : '', targets ? `Targets: ${targets}` : ''].filter(Boolean).join('\n');
+      }
+      const item = el('section', `table-stack-entry${index === 0 ? ' is-next' : ''}`);
+      item.style.setProperty('--stack-i', String(index));
+      const detail = el('div', 'table-stack-detail');
+      detail.append(el('strong', 'table-stack-order', index === 0 ? '✦ Next to resolve' : `${index + 1} · Then`),
+        el('strong', 'table-stack-name', cardData.name),
+        el('span', 'table-stack-owner', s.owner ? `Owner: ${s.owner}` : 'Owner not reported'));
+      if (ability) detail.append(el('p', 'table-stack-ability', ability));
+      detail.append(el('span', 'table-stack-target', s.targets?.length
+        ? `→ ${(s.targets || []).map(t => t.name || t.id || t).join(', ')}` : 'No targets reported'));
+      item.append(cardEl, detail);
+      list.append(item);
+    }
+    rail.append(list);
+    this.setStackRail(true);
   }
 
   queueCombatArrows() {
