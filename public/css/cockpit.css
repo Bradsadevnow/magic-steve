@@ -3062,6 +3062,18 @@ main#workspace[data-view="table"] { width: calc(100% - 24px); max-width: none; m
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .mtg-card.is-stacked .mtg-card-flags, .mtg-card.is-commander-zone .mtg-card-flags { top: 19px; }
+/* What a card is set to (Chalice of the Void's X, Aether Vial's charge), from counters its own rules count. */
+.mtg-card-setting {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 1px 8px; border-radius: 999px;
+  font-size: .78rem; font-weight: 900; letter-spacing: .02em; white-space: nowrap; color: #e9fbff;
+  background: radial-gradient(circle at 30% 30%, rgba(120, 230, 255, .35), rgba(18, 10, 30, .94) 70%);
+  border: 1px solid #7fe7ff; box-shadow: 0 0 10px rgba(127, 231, 255, .65), inset 0 0 6px rgba(127, 231, 255, .35);
+  text-shadow: 0 0 6px rgba(127, 231, 255, .9); animation: mtg-setting-glow 2.4s ease-in-out infinite; pointer-events: none;
+}
+.mtg-card-setting.is-zero { border-color: #ffd166; color: #fff6dc; text-shadow: 0 0 6px rgba(255, 209, 102, .95);
+  box-shadow: 0 0 10px rgba(255, 209, 102, .6), inset 0 0 6px rgba(255, 209, 102, .3); }
+@keyframes mtg-setting-glow { 50% { filter: brightness(1.25); box-shadow: 0 0 16px rgba(127, 231, 255, .85); } }
+@media (prefers-reduced-motion: reduce) { .mtg-card-setting { animation: none; } }
 .mtg-card.is-attacker { border-color: #ff5c7c; box-shadow: 0 0 0 1px rgba(255, 92, 124, .55), 0 0 16px rgba(255, 92, 124, .45); }
 .mtg-card.is-blocker { border-color: #5ca8ff; box-shadow: 0 0 0 1px rgba(92, 168, 255, .55), 0 0 16px rgba(92, 168, 255, .45); }
 .mtg-card-combat {

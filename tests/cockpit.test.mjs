@@ -16,7 +16,8 @@ import { feelingLabel } from '../public/js/feelings.js';
 import { applyMoodTint, chatMascot, MASCOT_LINES, moodTint, newIds, PRESSURE_CAT_TITLES, pressureCatState } from '../public/js/cockpit-charm.js';
 import { describeSnapshot, snapshotCounts, snapshotTime, SnapshotsPanel } from '../public/js/memory-snapshots.js';
 import { ToolsPanel } from '../public/js/tools-panel.js';
-import { MagicTable, buildCombatMap, classifyPermanent, readContext } from '../public/js/magic-table.js';
+import { MagicTable, buildCombatMap, classifyPermanent, readContext, settingPills } from '../public/js/magic-table.js';
+import { renderBoard } from '../server/magic/decide.mjs';
 import { LiveRecall } from '../public/js/live-recall.js';
 import { DecisionFeedback } from '../public/js/decision-feedback.js';
 import { renderChatMarkdown } from '../public/js/chat-markdown.js';
@@ -1351,4 +1352,21 @@ test('ThoughtRoute opens the archived decision and resolves the memory at that g
   assert.equal(requests[1], '/api/magic/memory-source?deck=elves&branch=main&revision=129&id=136');
   const text = node => node?.children ? [node.textContent, ...node.children.map(text)].join(' ') : String(node ?? '');
   assert.match(text(root), /Mulligan one-land hands without development.*129.*Raw relevance rank.*5.*Skipped.*slots.*turn record 1097/su);
+});
+
+test('what Chalice of the Void is set to shows on the Table and in Steve\'s board, zero included', () => {
+  // Game 2026-12-17_16-15-21: Mage's Chalice entered with X = 0. The bridge sends counters only when there are some.
+  const chalice = { id: 'p33', name: 'Chalice of the Void', card_types: ['Artifact'], tapped: false, rules: [
+    '{this} enters with X charge counters on it.',
+    'Whenever a player casts a spell with mana value equal to the number of charge counters on {this}, counter that spell.'] };
+  const vial = { id: 'p40', name: 'Aether Vial', card_types: ['Artifact'], counters: { charge: 3 }, rules: [
+    '{T}: You may put a creature card with mana value equal to the number of charge counters on {this} from your hand onto the battlefield.'] };
+  const marwyn = { id: 'p5', name: 'Marwyn, the Nurturer', rules: ['Whenever another Elf you control enters, put a +1/+1 counter on {this}.'] };
+  assert.deepEqual(settingPills(chalice).map(p => p.text), ['X = 0']);
+  assert.deepEqual(settingPills({ ...chalice, counters: { charge: 2 } }).map(p => p.text), ['X = 2']);
+  assert.deepEqual(settingPills(vial).map(p => p.text), ['charge 3']);
+  assert.deepEqual(settingPills(marwyn), [], 'a counter the card only adds is not a setting');
+  const text = renderBoard([{ name: 'Steve', is_you: true, battlefield: [marwyn] }, { name: 'Mage', battlefield: [chalice] }]);
+  assert.match(text, /counters \{"charge":0\}\] p33 Chalice of the Void/u);
+  assert.doesNotMatch(text, /counters \{"\+1\/\+1":0\}/u);
 });

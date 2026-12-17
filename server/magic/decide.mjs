@@ -59,12 +59,15 @@ const PROMPTS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'prompts
  *      A closed entry's open descendants now end with its outcome (completed stays completed, abandoned stays
  *      abandoned), a leftover orphan is closed before an answer is checked, and a failed planning call waits for a
  *      new turn or change. Feasibility reads each untapped land's mana from its rules text (Tron, duals, any-color)
- *      and what a legal land drop would add, and names colors no land makes. */
+ *      and what a legal land drop would add, and names colors no land makes.
+ *  23      2026-12-17: a counter a card's own rules count (Chalice of the Void's X, Aether Vial's, Engineered Explosives')
+ *      is shown even at 0. The bridge leaves out empty counters, so a Chalice for X = 0 showed no count at all. Land
+ *      mana that can only be spent on some spells (Eldrazi Temple's {C}{C}) is named in feasibility, not counted. */
 export const TABLE_ENV_VERSION = 20;
 // ENV_VERSION is every format game's environment (Modern and Commander share it; Brad moved to Modern on 2026-12-17
 // for 2-player balance). It was COMMANDER_TABLE_ENV_VERSION, and the history above says "Commander only" for the
 // versions from before the move. TABLE_ENV_VERSION is the legacy Table's.
-export const ENV_VERSION = 22;
+export const ENV_VERSION = 23;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -287,13 +290,31 @@ function cleanRules(rules) {
     .filter((r) => r && r !== ':');
 }
 
+// Counters whose number the card's own rules depend on ("enters with X charge counters", "the number of charge counters
+// on {this}"): Chalice of the Void, Engineered Explosives, Aether Vial. The bridge sends "counters" only when a permanent
+// has some (BridgeGameStateBuilder), so a missing count here is zero, and it is shown as 0, not left out. Added
+// 2026-12-17: Mage's Chalice entered with X = 0 and neither Steve nor the Table showed what it was set to.
+// The same helper is in public/js/magic-table.js and server/magic/decide.mjs.
+export function countedCounters(card) {
+  const rules = Array.isArray(card?.rules) ? card.rules.join('\n') : '';
+  const kinds = new Set();
+  for (const m of rules.matchAll(/\bwith X ([a-z+/0-9-]+) counters?\b|\bnumber of ([a-z+/0-9-]+) counters? on \{this\}/giu)) {
+    kinds.add((m[1] ?? m[2]).toLowerCase());
+  }
+  if (!kinds.size) return card?.counters ?? null;
+  const counters = { ...(card.counters ?? {}) };
+  for (const kind of kinds) if (!Object.keys(counters).some(k => k.toLowerCase() === kind)) counters[kind] = 0;
+  return counters;
+}
+
 function cardStatusFlags(c, { showTapState = false } = {}) {
   const flags = [];
   if (showTapState) flags.push(c.tapped ? 'TAPPED' : 'UNTAPPED');
   else if (c.tapped) flags.push('TAPPED');
   if (c.summoning_sick) flags.push('SUMMONING SICK');
   if (c.playable) flags.push('playable');
-  if (c.counters && Object.keys(c.counters).length) flags.push(`counters ${JSON.stringify(c.counters)}`);
+  const counters = countedCounters(c);
+  if (counters && Object.keys(counters).length) flags.push(`counters ${JSON.stringify(counters)}`);
   return flags;
 }
 
@@ -427,6 +448,10 @@ export function landMana(card, battlefield = []) {
       if (better && names?.every(name => battlefield.some(c => sameName(c.name, name)))) mana = better;
       else if (better && !names) condition = `${instead[2]} instead if ${instead[1].replace(/^a card/u, 'a card')} (not visible)`;
     }
+    // Mana that can only be spent on some spells (Eldrazi Temple's {C}{C}) is named, not counted: smoke game
+    // 2026-12-17_16-15-21 read Temple as two colorless for anything.
+    const only = /^Spend this mana only (.+?)\.?$/u.exec(m[2] ?? '');
+    if (only) { condition = `${m[1]} only ${only[1].replace(/\.$/u, '')}`; continue; }
     options.push(mana);
   }
   if (!options.length && Object.hasOwn(basicMana, card?.name)) options.push({ amount: 1, colors: [basicMana[card.name]] });

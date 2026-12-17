@@ -80,11 +80,44 @@ export function buildCombatMap(state) {
   return { byId, byName };
 }
 
-function formatCounters(counters) {
+// Counters whose number the card's own rules depend on ("enters with X charge counters", "the number of charge counters
+// on {this}"): Chalice of the Void, Engineered Explosives, Aether Vial. The bridge sends "counters" only when a permanent
+// has some (BridgeGameStateBuilder), so a missing count here is zero, and it is shown as 0, not left out. Added
+// 2026-12-17: Mage's Chalice entered with X = 0 and neither Steve nor the Table showed what it was set to.
+// The same helper is in public/js/magic-table.js and server/magic/decide.mjs.
+function countedCounters(card) {
+  const rules = Array.isArray(card?.rules) ? card.rules.join('\n') : '';
+  const kinds = new Set();
+  for (const m of rules.matchAll(/\bwith X ([a-z+/0-9-]+) counters?\b|\bnumber of ([a-z+/0-9-]+) counters? on \{this\}/giu)) {
+    kinds.add((m[1] ?? m[2]).toLowerCase());
+  }
+  if (!kinds.size) return card?.counters ?? null;
+  const counters = { ...(card.counters ?? {}) };
+  for (const kind of kinds) if (!Object.keys(counters).some(k => k.toLowerCase() === kind)) counters[kind] = 0;
+  return counters;
+}
+
+/** The glowing pill for counts a card's rules depend on: "X = 0" when it entered with X of them, else "charge 2". */
+export function settingPills(card) {
+  const counted = Object.keys(countedCounters({ rules: card.rules }) ?? {});
+  if (!counted.length) return [];
+  const counters = countedCounters(card);
+  const rules = (card.rules ?? []).join('\n');
+  return counted.map(kind => {
+    const value = Object.entries(counters).find(([k]) => k.toLowerCase() === kind)?.[1] ?? 0;
+    const isX = new RegExp(`\\bwith X ${kind.replace(/[.*+?^${}()|[\]\\/]/gu, '\\$&')} counters?\\b`, 'iu').test(rules);
+    return { kind, value, text: isX ? `X = ${value}` : `${kind} ${value}` };
+  });
+}
+
+/** Badge text for a permanent's counters. A count its rules depend on is always shown, zero included (charge: 0). */
+function formatCounters(card) {
+  const counters = countedCounters(card);
   if (!counters || typeof counters !== 'object') return [];
+  const counted = new Set(Object.keys(countedCounters({ rules: card.rules }) ?? {}));
   return Object.entries(counters)
-    .filter(([, v]) => v != null && v !== 0 && v !== false)
-    .map(([k, v]) => (typeof v === 'number' && v > 1 ? `${k} ×${v}` : typeof v === 'number' && v === 1 ? k : `${k}: ${v}`));
+    .filter(([k, v]) => v != null && v !== false && (v !== 0 || counted.has(k)))
+    .map(([k, v]) => (counted.has(k) ? `${k}: ${v}` : typeof v === 'number' && v > 1 ? `${k} ×${v}` : typeof v === 'number' && v === 1 ? k : `${k}: ${v}`));
 }
 
 function zoneDrawer(pillText, title, bodyText) {
@@ -505,7 +538,7 @@ export class MagicTable {
     const roleClass = combat?.role === 'attacker' ? ' is-attacker' : combat?.role === 'blocker' ? ' is-blocker' : '';
     const node = el('button', `mtg-card${c.tapped ? ' is-tapped' : ''}${isLand(c) ? ' is-land' : ''}${small ? ' is-small' : ''}${choosable ? ' is-choice' : ''}${this.picked.has(String(c.id)) ? ' is-picked' : ''}${stackCount > 1 ? ' is-stacked' : ''}${showCmdr ? ' is-commander-zone' : ''}${roleClass}`);
     node.type = 'button';
-    const counterList = formatCounters(c.counters);
+    const counterList = formatCounters(c);
     const attachList = Array.isArray(c.attachments) ? c.attachments.map(a => a.name || a).filter(Boolean) : [];
     const combatNote = combat?.role === 'attacker'
       ? `Attacking → ${combat.target}${combat.blockedBy?.length ? ` (blocked by ${combat.blockedBy.join(', ')})` : ''}`
@@ -540,7 +573,12 @@ export class MagicTable {
     }
     const flags = [];
     if (c.summoning_sick) flags.push('💤');
-    if (counterList.length) flags.push(counterList.join(' '));
+    const pills = settingPills(c);
+    const otherCounters = formatCounters(c).filter(text => !pills.some(pill => text.startsWith(`${pill.kind}:`)));
+    if (otherCounters.length) flags.push(otherCounters.join(' '));
+    for (const pill of pills) {
+      node.append(el('span', `mtg-card-setting${pill.value === 0 ? ' is-zero' : ''}`, pill.text));
+    }
     if (attachList.length) flags.push(`🔗${attachList.length}`);
     else if (c.attached_to) flags.push('🔗');
     if (c.base_power != null && c.base_toughness != null && (c.base_power !== c.power || c.base_toughness !== c.toughness)) {
@@ -571,7 +609,7 @@ export class MagicTable {
         groups.push({ card: c, choosable, isCmdr, combat, count: 1 });
         continue;
       }
-      const key = JSON.stringify([c.name, Boolean(c.tapped), Boolean(c.summoning_sick), c.power ?? null, c.toughness ?? null, c.counters || null]);
+      const key = JSON.stringify([c.name, Boolean(c.tapped), Boolean(c.summoning_sick), c.power ?? null, c.toughness ?? null, countedCounters(c) || null]);
       const existing = byKey.get(key);
       if (existing) existing.count += 1;
       else {

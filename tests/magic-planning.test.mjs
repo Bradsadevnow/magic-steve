@@ -624,6 +624,9 @@ test('feasibility counts what each land taps for from its own text, Tron and col
   assert.deepEqual(landMana(land('p2', 'Command Tower', ['{T}: Add one mana of any color in your commander\'s color identity.']), []), null,
     'a phrase it cannot read is left uncounted, not guessed');
   assert.deepEqual(landMana({ id: 'p3', name: 'Forest' }, []), { id: 'p3', name: 'Forest', amount: 1, colors: ['G'] });
+  const temple = landMana(land('p11', 'Eldrazi Temple', ['{T}: Add {C}.', '{T}: Add {C}{C}. Spend this mana only to cast colorless Eldrazi spells or activate abilities of colorless Eldrazi.']), []);
+  assert.equal(temple.amount, 1, 'restricted mana is not counted for anything');
+  assert.match(temple.condition, /\{C\}\{C\} only to cast colorless Eldrazi spells/u);
   assert.deepEqual(landPaymentGap('{3}{G}', [landMana(tower, [tower, plant, mine])]), ['G']);
   assert.deepEqual(landPaymentGap('{3}{G}', [landMana(tower, [tower, plant, mine]), { amount: 1, colors: ['G'] }]), []);
 
