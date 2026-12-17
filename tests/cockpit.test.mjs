@@ -16,7 +16,7 @@ import { feelingLabel } from '../public/js/feelings.js';
 import { applyMoodTint, chatMascot, MASCOT_LINES, moodTint, newIds, PRESSURE_CAT_TITLES, pressureCatState } from '../public/js/cockpit-charm.js';
 import { describeSnapshot, snapshotCounts, snapshotTime, SnapshotsPanel } from '../public/js/memory-snapshots.js';
 import { ToolsPanel } from '../public/js/tools-panel.js';
-import { MagicTable, buildCombatMap, classifyPermanent, readContext, settingPills } from '../public/js/magic-table.js';
+import { MagicTable, buildCombatMap, classifyPermanent, readContext, settingPills, stackTargets } from '../public/js/magic-table.js';
 import { findOpenGameTable, plannerBoardPacket, readBoardReplay, tableReplayHref } from '../public/js/table-replay.js';
 import { renderBoard } from '../server/magic/decide.mjs';
 import { LiveRecall } from '../public/js/live-recall.js';
@@ -237,7 +237,9 @@ test('the stack slides into a left rail while it holds anything, with ability, o
   assert.equal(spell.title, 'Putrefy\nDestroy target artifact or creature.');
   assert.equal(entries[0].children[1].children[0].textContent, '✦ Next to resolve');
   assert.equal(entries[1].children[1].children[0].textContent, '2 · Then');
-  assert.equal(entries[0].children[1].children.at(-1).textContent, '→ Prowess of the Fair');
+  const targetBox = entries[0].children[1].children.at(-1);
+  assert.equal(targetBox.children[0].textContent, '🎯 Prowess of the Fair', 'with no board drawn, a target shows as a pill');
+  assert.equal(entries[1].children[1].children.at(-1).children[0].textContent, 'No target');
 
   table.drawMiddle({ stack: [] });
   assert.equal(table.tableGame.dataset.stack, 'closed', 'an empty stack slides the rail away');
@@ -250,6 +252,43 @@ test('the stack slides into a left rail while it holds anything, with ability, o
   table.drawMiddle({ board: [] });
   assert.equal(table.tableGame.dataset.stack, 'open', 'a recording without a stack says so in the rail');
   assert.equal(table.stackRail.children[1].textContent, 'Stack unavailable in this recording');
+});
+
+test('stack targets: cards by id, players by name, and hands under attack', () => {
+  const board = [
+    { name: 'Steve', is_you: true, battlefield: [{ id: 'p7', name: 'Tarmogoyf' }], hand: [{ id: 'p9', name: 'Fatal Push' }] },
+    { name: 'Mage', battlefield: [{ id: 'p30', name: 'Skateboard' }] },
+  ];
+  const stack = [
+    { name: 'Thoughtseize', owner: 'Steve', rules: ['Target player reveals their hand. You choose a nonland card from it. That player discards that card. You lose 2 life.'],
+      targets: [{ name: 'Mage', id: 'p1' }] },
+    { name: 'Lightning Bolt', owner: 'Mage', rules: ['Lightning Bolt deals 3 damage to any target.'],
+      targets: [{ name: 'Tarmogoyf (4/5) (yours)', id: 'p7' }, { name: 'Tarmogoyf (4/5) (yours)', id: 'p7' }] },
+    { name: 'Fireblast', owner: 'Mage', rules: ['Fireblast deals 4 damage to any target.'], targets: [{ name: 'Steve (you)', id: 'p2' }] },
+    { name: 'Raven\'s Crime', owner: 'Mage', rules: ['Each opponent discards a card.'], targets: [] },
+  ];
+  const t = stackTargets(stack, board);
+  assert.deepEqual(t.cards.get('p7'), [{ index: 1, source: 'Lightning Bolt' }], 'a target listed twice by one item counts once');
+  assert.deepEqual(t.players.get('Mage'), [{ index: 0, source: 'Thoughtseize' }]);
+  assert.deepEqual(t.players.get('Steve'), [{ index: 2, source: 'Fireblast' }], '"Steve (you)" is Steve');
+  assert.deepEqual(t.hands.get('Mage'), [{ index: 0, source: 'Thoughtseize' }], 'Thoughtseize attacks the hand');
+  assert.deepEqual(t.hands.get('Steve'), [{ index: 3, source: 'Raven\'s Crime' }], 'each opponent of its owner');
+  assert.equal(t.hands.has('Mage') && t.hands.get('Mage').some(e => e.index === 3), false, 'not its owner');
+  assert.equal(t.cards.has('p30'), false);
+
+  const table = new MagicTable({ getElementById: () => null, createElement: () => new Element() });
+  table.targets = t;
+  const chips = table.targetChips(stack[1]);
+  assert.equal(chips.children.length, 1);
+  assert.equal(chips.children[0].children[1].textContent, 'Tarmogoyf', 'a card target is an art chip with its board name');
+  assert.equal(table.targetChips(stack[0]).children[0].textContent, '🎯 Mage');
+
+  const lit = [];
+  const node = { classList: { toggle: (cls, on) => lit.push([cls, on]) } };
+  table.gameEl = { querySelectorAll: selector => (selector === '[data-target-of~="s1"]' ? [node] : []) };
+  table.lightTargets(1, true);
+  table.lightTargets(1, false);
+  assert.deepEqual(lit, [['is-hot', true], ['is-hot', false]], 'hovering a stack item brightens its targets');
 });
 
 test('the turn banner uses the observed phase and priority, with an honest legacy fallback', () => {

@@ -55,6 +55,57 @@ export function classifyPermanent(c, catalogType = '') {
   return 'other';
 }
 
+// A stack item that makes a player discard or show their hand: Thoughtseize, Inquisition, Grief, Duress.
+const HAND_ATTACK = /\bdiscards?\b|\breveals? (?:their|his or her) hand\b|\blooks? at (?:target (?:player|opponent)'s|their) hand\b/iu;
+const EACH_HAND = /\beach (opponent|player) (?:discards?|reveals?)\b/iu;
+
+/**
+ * What the stack aims at, keyed for the board: card id → the stack items targeting it, player name → the same, and
+ * players whose hand a stack item attacks. XMage reports a player target as `{name: "Steve (you)", id: "p2"}` with
+ * an id no card carries, so players are matched by name. A target listed twice by one item counts once.
+ */
+export function stackTargets(stack = [], board = []) {
+  const cards = new Map();
+  const players = new Map();
+  const hands = new Map();
+  const cardById = new Map();
+  const add = (map, key, entry) => { if (!map.has(key)) map.set(key, []); map.get(key).push(entry); };
+  for (const p of board || []) {
+    for (const c of [...(p.battlefield || []), ...(p.hand || [])]) if (c?.id != null) cardById.set(String(c.id), c);
+  }
+  const playerNamed = raw => {
+    const name = String(raw ?? '').replace(/\s*\(you\)\s*$/u, '').trim();
+    return (board || []).find(p => p.name === name)?.name ?? null;
+  };
+  for (const [index, s] of (stack || []).entries()) {
+    const entry = { index, source: s.name || s.description || 'Stack item' };
+    const text = [s.ability_text, ...(s.rules || []), s.description].filter(Boolean).join(' ');
+    const seen = new Set();
+    for (const t of s.targets || []) {
+      const id = t?.id != null ? String(t.id) : null;
+      const key = id ?? String(t?.name ?? t);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (id && cardById.has(id)) { add(cards, id, entry); continue; }
+      const player = playerNamed(t?.name ?? t);
+      if (!player) continue;
+      add(players, player, entry);
+      if (HAND_ATTACK.test(text)) add(hands, player, entry);
+    }
+    const each = EACH_HAND.exec(text);
+    if (each) {
+      for (const p of board || []) {
+        if (each[1].toLowerCase() === 'opponent' && p.name === s.owner) continue;
+        if (!(hands.get(p.name) || []).some(e => e.index === index)) add(hands, p.name, entry);
+      }
+    }
+  }
+  return { cards, players, hands, cardById };
+}
+
+const targetOf = entries => entries.map(e => `s${e.index}`).join(' ');
+const targetedBy = entries => [...new Set(entries.map(e => e.source))].join(', ');
+
 export function buildCombatMap(state) {
   const byId = new Map();
   const byName = new Map();
@@ -284,6 +335,7 @@ export class MagicTable {
     this.reviewWrap = get('table-review-wrap');
     this.review = get('table-review');
     this.cardTypes = new Map();
+    this.cardText = new Map();
     this.cardTypePending = new Set();
     this.table = null;
     this.picked = new Set();   // your pick, for "play my pick instead"
@@ -646,12 +698,38 @@ export class MagicTable {
     const players = table.seat_board || table.pending?.board || [];
     const observed = table.seat_state || table.pending;
     const combatMap = buildCombatMap(observed);
+    const stack = this.withCardText(observed?.stack);
+    this.targets = stackTargets(stack, players);
     this.drawSide(this.them, players.find(p => !p.is_you), false, workshop?.commanders?.opponent, combatMap);
     this.drawSide(this.me, players.find(p => p.is_you), true, workshop?.commanders?.steve, combatMap);
     this.combatArrows = combatMap.arrows;
     this.queueCombatArrows();
     this.drawTurn(table);
-    this.drawMiddle(observed);
+    this.drawMiddle(observed && stack ? { ...observed, stack } : observed);
+  }
+
+  /**
+   * Recorded audits keep a stack item's name, owner and targets but not its text. Fill the text in from the card
+   * catalog, so a replayed Thoughtseize still reads as a hand attack; redraw once the lookup lands.
+   */
+  withCardText(stack) {
+    if (!Array.isArray(stack)) return stack;
+    return stack.map(s => {
+      if (s?.rules?.length || s?.ability_text || !s?.name) return s;
+      const text = this.cardText?.get(s.name);
+      if (text) return { ...s, rules: [text] };
+      if (this.cardText && this.api && !this.cardText.has(s.name)) {
+        this.cardText.set(s.name, '');
+        void this.api(`/api/magic/card?name=${encodeURIComponent(s.name)}`).then(res => {
+          const oracle = res?.ok ? res.card?.oracle_text || '' : '';
+          if (!oracle) return;
+          this.cardText.set(s.name, oracle);
+          if (this.boardReplay) this.renderBoardReplay();
+          else if (this.table) this.render(this.table, { fromSample: this.samplePinned });
+        }).catch(() => {});
+      }
+      return s;
+    });
   }
 
   statusText(table) {
@@ -731,6 +809,13 @@ export class MagicTable {
       flags.push(`${dp >= 0 ? '+' : ''}${dp}/${dt >= 0 ? '+' : ''}${dt}`);
     }
     if (flags.length) node.append(el('span', 'mtg-card-flags', flags.join(' · ')));
+    const aimed = c.id != null ? this.targets?.cards.get(String(c.id)) : null;
+    if (aimed?.length) {
+      node.className += ' is-targeted';
+      node.dataset.targetOf = targetOf(aimed);
+      node.append(el('span', 'mtg-card-target', '🎯'));
+      node.title = `🎯 Targeted by ${targetedBy(aimed)}\n${node.title}`;
+    }
     node.dataset.id = c.id;
     if (choosable) node.addEventListener('click', () => this.togglePick(String(c.id)));
     else node.tabIndex = -1;
@@ -748,7 +833,8 @@ export class MagicTable {
       const choosable = canPick && choices.has(String(c.id));
       const isCmdr = Boolean(commander && c.name === commander);
       const combat = combatFor(c);
-      const stackable = !choosable && !isCmdr && !combat && (forceStack || /\bToken\b/iu.test(String(c.name || '')));
+      const aimed = c.id != null && this.targets?.cards.has(String(c.id));
+      const stackable = !choosable && !isCmdr && !combat && !aimed && (forceStack || /\bToken\b/iu.test(String(c.name || '')));
       if (!stackable) {
         groups.push({ card: c, choosable, isCmdr, combat, count: 1 });
         continue;
@@ -808,9 +894,22 @@ export class MagicTable {
     const head = el('div', 'table-side-head');
     const life = el('span', 'table-life', `❤ ${player.life}`);
     life.dataset.defender = player.name || (mine ? 'Steve' : '');
+    const aimedAt = this.targets?.players.get(player.name) ?? [];
+    const handAttacked = this.targets?.hands.get(player.name) ?? [];
+    const handCount = el('span', `table-count${handAttacked.length ? ' is-hand-attacked' : ''}`, `🂠 ${player.hand_size ?? (player.hand || []).length} in hand`);
+    if (handAttacked.length) {
+      handCount.title = `Hand under attack: ${targetedBy(handAttacked)}`;
+      handCount.dataset.targetOf = targetOf(handAttacked);
+    }
+    if (aimedAt.length) {
+      head.className += ' is-targeted';
+      head.dataset.targetOf = targetOf(aimedAt);
+      head.title = `🎯 Targeted by ${targetedBy(aimedAt)}`;
+    }
     head.append(el('span', 'table-name', mine ? 'Steve' : player.name),
+      ...(aimedAt.length ? [el('span', 'table-target-badge', `🎯 ${targetedBy(aimedAt)}`)] : []),
       life,
-      el('span', 'table-count', `🂠 ${player.hand_size ?? (player.hand || []).length} in hand`),
+      handCount,
       zoneDrawer(`📚 ${player.library_size}`, 'Library', `${player.library_size ?? '?'} cards remaining in deck.`));
     if (lands.length) head.append(el('span', 'table-count', `🌿 ${untappedLands}/${lands.length} lands`));
     if (player.graveyard?.length) {
@@ -871,7 +970,12 @@ export class MagicTable {
       root.append(field, landRow);
       const handBand = el('div', 'table-anchor-band table-hand-band');
       if (cmdGroup) handBand.append(cmdGroup);
-      const handGroup = el('section', 'table-hand-group');
+      const handAttack = this.targets?.hands.get(player.name) ?? [];
+      const handGroup = el('section', `table-hand-group${handAttack.length ? ' is-hand-attacked' : ''}`);
+      if (handAttack.length) {
+        handGroup.dataset.targetOf = targetOf(handAttack);
+        handGroup.title = `Hand under attack: ${targetedBy(handAttack)}`;
+      }
       const hand = el('div', 'table-row table-hand');
       for (const c of player.hand || []) hand.append(this.card(c, { choosable: canPick && choices.has(String(c.id)) }));
       handGroup.append(el('h4', 'table-zone', 'Hand'), hand);
@@ -883,6 +987,40 @@ export class MagicTable {
       resourcesBand.append(landRow);
       root.append(resourcesBand, field);
     }
+  }
+
+  /** A stack item's targets as art chips (cards) and 🎯 pills (players), each listed once. */
+  targetChips(s) {
+    const box = el('div', 'table-stack-target');
+    const seen = new Set();
+    for (const t of s.targets || []) {
+      const id = t?.id != null ? String(t.id) : null;
+      const key = id ?? String(t?.name ?? t);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const card = id ? this.targets?.cardById.get(id) : null;
+      const label = String(t?.name ?? t?.id ?? t);
+      if (card) {
+        const chip = el('span', 'table-target-chip');
+        const img = el('img', 'table-target-art');
+        img.alt = '';
+        img.loading = 'lazy';
+        img.src = art(card.name);
+        img.addEventListener('error', () => img.remove(), { once: true });
+        chip.append(img, el('span', '', card.name));
+        chip.title = label;
+        box.append(chip);
+      } else {
+        box.append(el('span', 'table-target-chip is-player', `🎯 ${label}`));
+      }
+    }
+    if (!seen.size) box.append(el('span', 'table-target-none', 'No target'));
+    return box;
+  }
+
+  /** Hovering a stack item brightens what it targets on the board. */
+  lightTargets(index, on) {
+    for (const node of this.gameEl?.querySelectorAll?.(`[data-target-of~="s${index}"]`) ?? []) node.classList.toggle('is-hot', on);
   }
 
   /** The stack lives in a left rail that slides in while anything is on it, and slides away when it empties. */
@@ -933,9 +1071,10 @@ export class MagicTable {
         el('strong', 'table-stack-name', cardData.name),
         el('span', 'table-stack-owner', s.owner ? `Owner: ${s.owner}` : 'Owner not reported'));
       if (ability) detail.append(el('p', 'table-stack-ability', ability));
-      detail.append(el('span', 'table-stack-target', s.targets?.length
-        ? `→ ${(s.targets || []).map(t => t.name || t.id || t).join(', ')}` : 'No targets reported'));
+      detail.append(this.targetChips(s));
       item.append(cardEl, detail);
+      item.addEventListener('mouseenter', () => this.lightTargets(index, true));
+      item.addEventListener('mouseleave', () => this.lightTargets(index, false));
       list.append(item);
     }
     rail.append(list);
