@@ -234,7 +234,7 @@ export class MemoryConversations {
   }
 
   setDetail(exchange) {
-    const { turns, proposals, ...summary } = exchange;
+    const { turns, proposals, extractionDiagnostics, ...summary } = exchange;
     this.detail = exchange;
     this.selected = exchange.id;
     this.exchanges = this.exchanges.map(item => item.id === exchange.id ? summary : item);
@@ -275,8 +275,11 @@ export class MemoryConversations {
     this.summary.textContent = detail
       ? [when(detail.createdAt), plural(detail.turnCount, 'message'), detail.activities.map(this.activityLabel).join(' → ')].join(' · ') : '';
     this.proposals.innerHTML = '';
-    this.proposalsBox.hidden = !detail?.proposals?.length;
-    if (detail) this.renderProposals(detail.proposals);
+    this.proposalsBox.hidden = !detail?.proposals?.length && !detail?.extractionDiagnostics;
+    if (detail) {
+      this.renderProposals(detail.proposals);
+      if (detail.extractionDiagnostics) this.renderExtractionDiagnostics(detail.extractionDiagnostics);
+    }
     this.renderTranscript();
   }
 
@@ -343,6 +346,28 @@ export class MemoryConversations {
     this.proposals.append(folded);
   }
 
+  renderExtractionDiagnostics({ model, notes, candidates, error }) {
+    const panel = element(this.document, 'details', undefined, 'convo-reviewed convo-extraction-diagnostics');
+    const rejected = candidates.filter(candidate => candidate.status === 'rejected').length;
+    panel.open = !this.detail.proposals.length;
+    panel.append(element(this.document, 'summary',
+      `Extraction details · ${plural(candidates.length, 'candidate')} · ${rejected} rejected`, 'convo-group-label'));
+    if (model) panel.append(element(this.document, 'p', model, 'subtext'));
+    if (error) panel.append(element(this.document, 'p', error, 'subtext'));
+    else if (!candidates.length) panel.append(element(this.document, 'p', 'Steve proposed no lessons on this run.', 'subtext'));
+    for (const note of notes) panel.append(element(this.document, 'p', note, 'subtext'));
+    const labels = { staged: 'Sent to review', merged: 'Combined with a matching suggestion', rejected: 'Rejected', uncommitted: 'Run failed before saving' };
+    for (const candidate of candidates) {
+      const row = element(this.document, 'article', undefined, 'memory-item memory-exchange-proposal');
+      const refs = candidate.decisions.map(n => `#${n}`).join(', ');
+      row.append(element(this.document, 'p', [labels[candidate.status], refs].filter(Boolean).join(' · '), 'memory-meta-tag'),
+        element(this.document, 'h3', candidate.fact || 'Candidate with no lesson text'));
+      for (const reason of candidate.reasons) row.append(element(this.document, 'p', reason, 'subtext'));
+      panel.append(row);
+    }
+    this.proposals.append(panel);
+  }
+
   renderProposal(proposal) {
     const pending = proposal.status === 'pending';
     const row = element(this.document, 'article', undefined, 'memory-item memory-exchange-proposal');
@@ -358,6 +383,19 @@ export class MemoryConversations {
     if (proposal.action === 'correction') row.append(element(this.document, 'p', `Current memory · ${proposal.target}`, 'subtext'));
     if (proposal.cardNames?.length) row.append(element(this.document, 'p', `🃏 ${proposal.cardNames.join(' · ')}`, 'memory-card-names'));
     appendMemoryEvidence(this.document, row, proposal.evidence, this.activityLabel);
+    const grounding = proposal.grounding;
+    if (grounding?.game && grounding.checks?.length) {
+      const links = element(this.document, 'div', undefined, 'row');
+      for (const n of new Set(grounding.checks.map(check => check.decision))) {
+        if (!Number.isSafeInteger(n) || n < 1) continue;
+        const link = element(this.document, 'a', `Inspect decision #${n}`, 'btn sm quiet');
+        link.href = '/planner.html?' + new URLSearchParams({ game: grounding.game, decision: n });
+        link.target = 'steve-planner';
+        link.rel = 'noopener';
+        links.append(link);
+      }
+      row.append(links);
+    }
     if (pending) {
       const actions = element(this.document, 'div', undefined, 'row');
       for (const [decision, label] of [['approved', 'Approve'], ['rejected', 'Dismiss']]) {
@@ -401,7 +439,7 @@ export class MemoryConversations {
       else if (consolidation?.busy) this.status.textContent = 'Extracted! Consolidation is already running.';
     } catch (error) {
       this.busy = false;
-      this.render();
+      await this.loadDetail(id, { quiet: true });
       this.status.textContent = error.message;
     }
   }

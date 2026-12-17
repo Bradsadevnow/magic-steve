@@ -1,0 +1,109 @@
+import { describeMove } from './file-game.mjs';
+
+const ATTENTION = /reject|failed|fallback|forced|held|stopped|superseded|retry|override/iu;
+const conflict = row => row.policy_trace?.compliance?.overall_disposition === 'HOLD' ||
+  row.policy_compliance?.overall_disposition === 'HOLD' ||
+  row.plan_check?.some(check => check.verdict === 'contradicts');
+
+function promptLedger(prompt) {
+  return typeof prompt === 'string' ? /^=== GOALS & PLANS ===\r?\n([\s\S]*?)(?=^=== |$(?![\s\S]))/mu.exec(prompt)?.[1]?.trim() ?? null : null;
+}
+
+function execution(row) {
+  const recorded = row.audit?.execution;
+  if (Array.isArray(recorded)) return recorded;
+  // Older records kept Warden's decision beside the validated move, but no receipt link or bridge reply.
+  return [...(row.attempts ?? []).map(attempt => ({ ...attempt, actor: 'steve', attempt: attempt.n })),
+    ...(row.brad_move ? [{ ...row.brad_move, actor: 'brad', move: row.brad_move }] : []),
+    ...(row.runtime_move ? [{ ...row.runtime_move, actor: 'runtime', move: row.runtime_move }] : [])]
+    .filter(attempt => attempt.warden)
+    .map(attempt => ({
+      actor: attempt.actor, attempt: attempt.attempt ?? null, warden: attempt.warden, receipt: null,
+      authorized: attempt.warden === 'ACCEPT' ? attempt.move ?? null : null,
+      bridge: attempt.result === 'ok' ? { status: 'accepted' }
+        : attempt.result === 'bridge_rejected' || attempt.bridge_error || (attempt.warden === 'ACCEPT' && attempt.error)
+          ? { status: 'rejected', error: attempt.error || attempt.bridge_error } : null,
+    }));
+}
+
+export function plannerAudit(history, selectedN = null) {
+  const decisions = history.decisions ?? [];
+  const plans = history.plans ?? [];
+  const lastPlan = plans.findLast(plan => Array.isArray(plan.ledger_after?.entries));
+  const lastDecision = decisions.findLast(row => Array.isArray(row.audit?.before?.ledger?.entries));
+  const overview = Array.isArray(history.finalLedger?.entries) ? { source: 'final', ledger: history.finalLedger }
+    : lastDecision && lastDecision.n >= (lastPlan?.at_decision ?? 0)
+      ? { source: 'decision', at: lastDecision.n, ledger: lastDecision.audit.before.ledger }
+      : lastPlan ? { source: 'planning', at: lastPlan.n, ledger: lastPlan.ledger_after } : null;
+  const plansAt = new Map();
+  for (const plan of plans) {
+    if (!Number.isSafeInteger(plan.at_decision)) continue;
+    if (!plansAt.has(plan.at_decision)) plansAt.set(plan.at_decision, []);
+    plansAt.get(plan.at_decision).push(plan);
+  }
+  const timeline = decisions.map(row => {
+    const planning = plansAt.get(row.n) ?? [];
+    const flags = [];
+    if ((row.attempts?.length ?? 0) > 1 || planning.some(plan => (plan.attempts?.length ?? 0) > 1)) flags.push('Retry');
+    if (ATTENTION.test(row.outcome ?? '') || row.attempts?.some(attempt => attempt.error) || row.brad_move?.error) flags.push('Execution issue');
+    if (conflict(row) || row.claim_mismatch) flags.push('Plan or policy conflict');
+    if (planning.some(plan => plan.rejected?.length || plan.outcome === 'plan_failed' ||
+      plan.attempts?.some(attempt => attempt.error || attempt.rejected?.length))) flags.push('Planner rejection');
+    if (planning.some(plan => plan.applied?.some(change => change.type === 'strategy' && ['establish', 'revise', 'abandon'].includes(change.op))) ||
+      row.planning_evidence?.some(change => change.type === 'strategy')) flags.push('Strategy change');
+    return {
+      n: row.n, turn: row.turn, message: row.message, move: describeMove(row), flags,
+      routine: !flags.length && ['auto_passed', 'passed'].includes(row.outcome),
+    };
+  });
+  const row = selectedN == null ? decisions.at(-1) : decisions.find(item => item.n === selectedN);
+  if (!row) return { overview, timeline, frame: null };
+  const auditBefore = row.audit?.before;
+  const revision = auditBefore?.revision ?? row.prompt_revision ?? row.state_revision ?? null;
+  const observationId = auditBefore?.observation ?? (revision === row.state_revision ? row.observation : null);
+  const observation = revision != null ? (history.observations ?? []).find(item =>
+    item.revision === revision && (!observationId || item.observation === observationId)) : null;
+  const visible = revision === (row.state_revision ?? null) ? row.visible_state : null;
+  const version = row.policy_trace?.versions?.ledger_revision;
+  // Never carry a plan forward on proximity alone. Engine closures can occur between planning calls.
+  const matchedLedger = version == null ? null : plans.findLast(plan =>
+    Number.isSafeInteger(plan.at_decision) && plan.at_decision <= row.n && plan.ledger_after?.revision === version)?.ledger_after;
+  const lastPrompt = row.attempts?.findLast(attempt => attempt.reconsider_prompt)?.reconsider_prompt ?? row.prompt;
+  const matchingRecall = (history.recalls ?? []).findLast(item => item.kind === 'decision' && item.n === row.n &&
+    (item.state_revision ?? null) === revision);
+  const following = decisions[decisions.indexOf(row) + 1];
+  const eventsAt = n => (history.events ?? []).filter(event => event.at_decision === n && (event.event_count > 0 ||
+    (event.event_count == null && event.history && !/^No game events recorded yet\.?$/iu.test(event.history.trim()))));
+  const frame = {
+    n: row.n, turn: row.turn, message: row.message, outcome: row.outcome, actor: row.decided_by, table: history.table ?? null,
+    context: auditBefore?.context ?? row.context,
+    before: { revision, observation: observationId ?? observation?.observation ?? null,
+      turn: auditBefore?.turn ?? observation?.turn ?? row.turn ?? null,
+      active_player: auditBefore?.active_player ?? observation?.active_player ?? null,
+      priority_player: auditBefore?.priority_player ?? observation?.priority_player ?? null,
+      phase: auditBefore?.phase ?? observation?.phase ?? null,
+      step: auditBefore?.step ?? observation?.step ?? null,
+      board: auditBefore?.board ?? visible?.board ?? observation?.board ?? null,
+      stack: auditBefore?.stack ?? visible?.stack ?? observation?.stack ?? null,
+      combat: auditBefore?.combat ?? visible?.combat ?? observation?.combat ?? null,
+      changes: observation?.changed_facts ?? null, changedCards: observation?.changed_cards ?? null, gap: observation?.gap ?? null },
+    ledger: auditBefore?.ledger ?? matchedLedger ?? null,
+    ledgerText: promptLedger(lastPrompt),
+    trace: row.policy_trace ?? null,
+    schedule: row.schedule ?? null, planCheck: row.plan_check ?? null,
+    recall: row.recall?.state_revision != null && row.recall.state_revision !== revision
+      ? matchingRecall ?? null : row.recall ?? matchingRecall ?? null,
+    knowledge: row.knowledge_recall ?? null,
+    planning: (plansAt.get(row.n) ?? []).map(({ n, outcome, applied, rejected, attempts, knowledge_recall, recall }) =>
+      ({ n, outcome, applied, rejected, attempts: attempts?.map(({ result, error, rejected }) => ({ result, error, rejected })),
+        knowledge: knowledge_recall ?? null, recall: recall ?? null })),
+    changes: row.planning_evidence ?? [],
+    attempts: (row.attempts ?? []).map(({ n, parsed, raw, move, error, result, observation, state_revision }) =>
+      ({ n, request: parsed ?? raw ?? null, validated: move ?? null, error, result, observation, revision: state_revision })),
+    coaching: row.coaching ?? [],
+    execution: execution(row), payments: row.delegated_payments ?? [],
+    events: eventsAt(row.n),
+    following: following ? { n: following.n, events: eventsAt(following.n) } : null,
+  };
+  return { overview, timeline, frame };
+}

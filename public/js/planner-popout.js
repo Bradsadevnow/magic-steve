@@ -1,468 +1,557 @@
-// The Planner pop-out (Brad, 2026-12-15): Steve's ledger as its own live window. It follows the running game over the
-// cockpit's WebSocket and animates each change: new entries sparkle in, completions burst and move to Done, abandoned
-// or invalidated ones slide to Dropped with his reason, revisions flash. With no game running it shows the latest
-// game's ledger as of its last planning call.
-import { initSparkle, burstFrom } from './sparkle.js';
-import { ledgerDiff, plannerModel } from './planner-feed.js';
-import { outcomeText } from './task-scheduler.js';
+import { plannerModel } from './planner-feed.js';
+import { outcomeText, renderWireSteve } from './task-scheduler.js';
+import { TABLE_CHANNEL, findOpenGameTable, plannerBoardPacket } from './table-replay.js';
 
 const root = document.getElementById('planner-app');
-const ICON = { goal: '🏆', strategy: '🧭', objective: '🎯', plan: '🗺️', task: '✦', policy: '📜' };
-const OP_ICON = { established: '✨', revised: '✏️', kept: '🤝', promoted: '⬆️', demoted: '⬇️', completed: '✅', abandoned: '🪦', invalidated: '💥', failed: '💔' };
-let state = { ledger: null, decisions: [], plans: [], recalls: [], knowledgeRecalls: [], game: null, source: 'none', pinnedDecisionN: null, fx: { added: [], completed: [], dropped: [], revised: [] } };
-let updateVersion = 0;
-let reconnecting = false;
-
-const el = (tag, cls, text) => {
-  const n = document.createElement(tag);
-  if (cls) n.className = cls;
-  if (text != null) n.textContent = text;
-  return n;
+const params = new URLSearchParams(location.search);
+const unavailable = 'Unavailable in this recording.';
+const labels = { goal: 'Goal', strategy: 'Strategy', objective: 'Objective', plan: 'Plan', task: 'Task', policy: 'Policy' };
+const state = {
+  games: [], live: null, game: params.get('game'), pinned: Number(params.get('decision')) || null,
+  timeline: [], frame: null, loading: false, error: null, reconnecting: false,
 };
+let requestVersion = 0;
+let refreshTimer;
+let liveStamp = '';
+let overviewStamp = '';
+const openPasses = new Set();
+let boardChannel;
+let boardTarget;
 
-async function getJson(url) {
-  const res = await fetch(url);
-  const data = await res.json();
-  if (!data?.ok) throw new Error(data?.error || 'No answer.');
-  return data;
+function followOnTable() {
+  const packet = plannerBoardPacket(state.loadedGame, state.frame);
+  if (boardTarget && packet) boardChannel.postMessage({ type: 'planner-board', target: boardTarget, ...packet });
 }
 
-/** Keep the current ledger at match end and replace it when the next game starts. */
-function take(table) {
-  updateVersion++;
-  const wasReconnecting = reconnecting;
-  reconnecting = false;
-  if (!table?.game) {
-    if (wasReconnecting) render();
-    return loadLast();
+async function sendToOpenTable() {
+  if (state.sendingBoard || !plannerBoardPacket(state.loadedGame, state.frame)) return;
+  if (typeof BroadcastChannel !== 'function') {
+    state.boardNotice = 'This browser cannot share a board between tabs.';
+    return render();
   }
-  setState({
-    ledger: table.ledger ? { entries: table.ledger.entries } : null,
-    decisions: table.decisions ?? [],
-    plans: table.plans ?? [],
-    recalls: table.recalls ?? [],
-    knowledgeRecalls: table.knowledge_recalls ?? [],
-    game: { ...table.game, winner: table.game.result?.winner },
-    source: table.active ? 'live' : 'last',
-  });
-}
-
-function setState(next) {
-  const sameGame = next.game?.id && next.game.id === state.game?.id;
-  const fx = sameGame ? ledgerDiff(state.ledger, next.ledger) : { added: [], completed: [], dropped: [], revised: [] };
-  const pinnedDecisionN = sameGame ? state.pinnedDecisionN : null;
-  state = { ...next, pinnedDecisionN, fx };
-  render(Boolean(sameGame));
-}
-
-async function loadLast() {
-  if (state.source === 'last') return;
-  const version = updateVersion;
-  try {
-    const { games } = await getJson('/api/magic/recent');
-    const g = games.find(x => x.deck) ?? games[0];
-    if (!g) return render();
-    const h = await getJson(`/api/magic/history?id=${encodeURIComponent(g.id)}`);
-    if (version !== updateVersion) return;
-    const last = [...(h.plans ?? [])].reverse().find(p => p.ledger_after);
-    state = { ledger: last?.ledger_after ?? null, decisions: h.decisions ?? [], plans: h.plans ?? [], recalls: h.recalls ?? [],
-      knowledgeRecalls: h.knowledge_recalls ?? [],
-      game: { id: g.id, status: 'finished', winner: g.winner, turns: g.turns, deck: g.deck },
-      source: 'last', pinnedDecisionN: null, fx: { added: [], completed: [], dropped: [], revised: [] } };
-  } catch (error) {
-    if (version !== updateVersion) return;
-    state.error = error.message;
+  boardChannel ??= new BroadcastChannel(TABLE_CHANNEL);
+  boardChannel.unref?.();
+  state.sendingBoard = true;
+  state.boardNotice = 'Looking for an idle Game Table…';
+  render();
+  const request = crypto.randomUUID();
+  boardTarget = await findOpenGameTable(boardChannel, request);
+  const packet = plannerBoardPacket(state.loadedGame, state.frame);
+  if (boardTarget && packet) {
+    const confirmed = await new Promise(resolve => {
+      const timer = setTimeout(() => finish(false), 800);
+      const ack = ({ data }) => {
+        if (data?.type === 'planner-board-ack' && data.request === request && data.target === boardTarget) finish(true);
+      };
+      function finish(ok) {
+        clearTimeout(timer);
+        boardChannel.removeEventListener('message', ack);
+        resolve(ok);
+      }
+      boardChannel.addEventListener('message', ack);
+      boardChannel.postMessage({ type: 'planner-board', target: boardTarget, request, activate: true, ...packet });
+    });
+    if (!confirmed) boardTarget = null;
+    else if (state.frame?.n !== packet.frame.n || state.loadedGame !== packet.game) followOnTable();
+    state.boardNotice = confirmed ? 'Sent to your open Game Table.' : 'The Game Table is no longer available.';
+  } else {
+    boardTarget = null;
+    state.boardNotice = 'Open Game Table in an idle cockpit tab, then try again.';
   }
+  state.sendingBoard = false;
   render();
 }
 
-function header() {
-  const head = el('header', 'pp-head');
-  const title = el('div', 'pp-title');
-  title.append(el('h1', null, '🗺️ Steve\'s planner'));
-  const g = state.game;
-  const live = state.source === 'live';
-  const badge = el('span', `pp-badge ${live ? 'live' : 'last'}`, live ? '● Live' : '⏸ Last game');
-  const sub = g ? [g.deck, g.id?.replace(/_knowledge$/u, '').replace('_', ' '), live ? g.status : g.winner ? (g.winner === 'steve' ? `won${g.turns ? ` T${g.turns}` : ''}` : `lost${g.turns ? ` T${g.turns}` : ''}`) : null]
-    .filter(Boolean).join(' · ') : 'No game yet';
-  title.append(el('p', 'subtext', sub));
-  if (reconnecting) {
-    badge.className = 'pp-badge last';
-    badge.textContent = 'Reconnecting';
-  }
-  head.append(title, badge);
-  return head;
+function el(tag, cls, text) {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  if (text != null) node.textContent = text;
+  return node;
 }
 
-function strategyRibbon(model) {
-  const s = model.tree.find(e => e.type === 'strategy' && e.status === 'active');
-  if (!s) return null;
-  const box = el('section', `pp-strategy${state.fx.added.includes(s.id) ? ' fx-new' : ''}${state.fx.revised.includes(s.id) ? ' fx-revised' : ''}`);
-  box.dataset.id = s.id;
-  box.append(el('span', 'pp-strategy-label', `🧭 ${s.id}`), el('strong', null, s.text));
-  const age = el('p', 'pp-age');
-  age.append(el('span', 'pp-age-pill', s.since ? `since T${s.since}` : 'new'), el('span', 'pp-age-pill done', `${s.done_under} done under it`));
-  if (s.revisions) age.append(el('span', 'pp-age-pill', `revised ${s.revisions}×`));
-  box.append(age);
-  return box;
-}
-
-function btn(cls, text, onClick) {
-  const b = el('button', cls, text);
-  b.type = 'button';
-  b.addEventListener?.('click', onClick);
-  return b;
-}
-
-function tree(model) {
-  const box = el('section', 'pp-tree');
-  box.append(el('h2', null, 'Active plan'));
-  const rows = model.tree.filter(e => e.type !== 'policy' && (e.type !== 'strategy' || e.status !== 'active'));
-  if (!rows.length) box.append(el('p', 'subtext', state.ledger ? 'Nothing active right now.' : 'He sets his plan at the start of his first turn.'));
-  for (const e of rows) {
-    const cls = ['pp-entry', `type-${e.type}`, `status-${e.status}`];
-    if (state.fx.added.includes(e.id)) cls.push('fx-new');
-    if (state.fx.revised.includes(e.id)) cls.push('fx-revised');
-    if (e.schedule?.status) cls.push(`sched-${e.schedule.status}`);
-    const row = el('div', cls.join(' '));
-    row.dataset.id = e.id;
-    row.style.setProperty('--depth', Math.max(0, e.depth - 1));
-    const top = el('div', 'pp-entry-top');
-    top.append(el('span', 'pp-icon', ICON[e.type] ?? '•'), el('span', 'pp-id', e.id), el('span', 'pp-text', e.text));
-    row.append(top);
-    const meta = el('div', 'pp-meta');
-    if (e.status === 'proposed') meta.append(el('span', 'pp-pill after', 'proposed · needs plan'));
-    else if (e.status !== 'active') meta.append(el('span', 'pp-pill closed', e.status));
-    if (e.schedule) meta.append(el('span', `pp-pill ${e.schedule.status}`, e.schedule.status === 'ready' ? `ready · ${e.schedule.choices.join(', ')}` : e.schedule.status));
-    if (e.schedule?.reason) meta.append(el('span', 'pp-reason', e.schedule.reason));
-    if (e.after.length) meta.append(el('span', 'pp-pill after', `after ${e.after.join(', ')}`));
-    if (e.since && e.type !== 'goal') meta.append(el('span', 'pp-since', `T${e.since}`));
-    if (meta.childElementCount) row.append(meta);
-    if (e.previous && state.fx.revised.includes(e.id)) row.append(el('p', 'pp-was', `was: ${e.previous}`));
-    box.append(row);
-  }
-  return box;
-}
-
-const VERDICT_LABEL = {
-  consistent: '✓ consistent',
-  exception_verified: '⚡ exception verified',
-  exception_unverified: '⚠ exception unverified',
-  exception_denied: '✗ exception denied',
-  contradicts: '✗ contradicts',
+const overviewHost = el('div', 'pp-overview-host');
+const sub = text => el('p', 'subtext', text);
+const tag = text => el('span', 'pp-pill', text);
+const human = text => String(text ?? '').replaceAll('_', ' ');
+const gameName = game => [game.deck, game.opponent_deck && 'vs ' + game.opponent_deck, game.winner === 'steve' ? 'Won' : game.winner === 'opponent' ? 'Lost' : null].filter(Boolean).join(' ') || game.id;
+const btn = (text, run, disabled = false) => {
+  const button = el('button', 'btn sm quiet', text);
+  button.type = 'button';
+  button.disabled = disabled;
+  button.addEventListener('click', run);
+  return button;
 };
 
-function policiesInline(model) {
-  const box = el('section', 'pp-tree pp-policies');
-  const activePolicies = model.tree.filter(e => e.type === 'policy');
-  const activeTrace = model.activeTrace;
-  const trace = activeTrace?.trace ?? null;
-  const tracedList = model.tracedDecisions ?? [];
+async function getJson(url) {
+  const response = await fetch(url);
+  const data = await response.json();
+  if (!response.ok || !data.ok) throw new Error(data.error || 'Planner data is unavailable.');
+  return data;
+}
 
-  const head = el('div', 'pp-pol-head');
-  head.append(el('h2', null, `📜 Policies · 📡 WireSteve${activePolicies.length ? ` (${activePolicies.length})` : ''}`));
-  if (trace) {
-    head.append(
-      el('span', `ws-mode ws-mode-${trace.policy_mode || 'shadow'}`, trace.policy_mode || 'shadow'),
-      el('span', 'ws-mode', `knowledge: ${trace.knowledge_routing || 'both'}`),
-    );
+function deepLink(game, n = null) {
+  const query = new URLSearchParams({ game });
+  if (n != null) query.set('decision', n);
+  return '/planner.html?' + query;
+}
+
+function select(game, n = null) {
+  if (game && game !== state.loadedGame) state.timeline = [];
+  state.game = game;
+  state.pinned = n;
+  state.frame = null;
+  state.announceBoard = Boolean(game);
+  if (!game && boardTarget) {
+    boardChannel.postMessage({ type: 'planner-board-live', target: boardTarget });
+    boardTarget = null;
+    state.boardNotice = '';
   }
-  box.append(head);
+  history.replaceState(null, '', game ? deepLink(game, n) : '/planner.html');
+  load();
+}
 
-  if (tracedList.length && activeTrace) {
-    const idx = tracedList.findIndex(d => d.n === activeTrace.n);
-    const isLive = state.pinnedDecisionN == null;
-    const nav = el('div', 'pp-ws-nav');
-    const prevBtn = btn('btn sm quiet', '◀', () => {
-      if (idx > 0) { state.pinnedDecisionN = tracedList[idx - 1].n; render(); }
-    });
-    const nextBtn = btn('btn sm quiet', '▶', () => {
-      if (idx >= 0 && idx < tracedList.length - 1) { state.pinnedDecisionN = tracedList[idx + 1].n; render(); }
-      else { state.pinnedDecisionN = null; render(); }
-    });
-    const liveBtn = btn(`btn sm quiet${isLive ? ' active' : ''}`, isLive ? '● Live' : '↩ Live', () => {
-      state.pinnedDecisionN = null;
-      render();
-    });
-    const labelText = `#${activeTrace.n}${activeTrace.turn ? ` · T${activeTrace.turn}` : ''}${activeTrace.message ? ` · ${activeTrace.message}` : ''}${activeTrace.move ? ` → ${activeTrace.move}` : ''}`;
-    nav.append(prevBtn, el('span', 'pp-ws-decision', labelText), nextBtn, liveBtn);
-    box.append(nav);
-  }
-
-  if (trace) {
-    const v = trace.versions || {};
-    const verBar = el('div', 'ws-versions');
-    for (const pin of [
-      trace.resolver_version || 'wiresteve-v1',
-      v.state_revision != null ? `state r${v.state_revision}` : null,
-      v.observation || null,
-      v.ledger_revision != null ? `ledger r${v.ledger_revision}` : (state.ledger?.revision ? `ledger r${state.ledger.revision}` : null),
-      v.deck_memory_revision != null ? `mem r${v.deck_memory_revision}` : null,
-      Array.isArray(v.knowledge_revisions) ? `knowledge ${v.knowledge_revisions.length} pinned` : null,
-    ].filter(Boolean)) {
-      verBar.append(el('span', 'ws-pin', pin));
+async function load() {
+  const game = state.game ?? state.live?.id ?? state.games[0]?.id;
+  if (!game) return render();
+  const version = ++requestVersion;
+  const pinned = state.pinned;
+  const query = new URLSearchParams({ id: game });
+  if (pinned != null) query.set('n', pinned);
+  state.loading = state.frame == null;
+  state.error = null;
+  if (state.loading) render();
+  try {
+    const data = await getJson('/api/magic/planner?' + query);
+    if (version !== requestVersion) return;
+    state.timeline = data.timeline;
+    state.frame = data.frame;
+    state.overview = data.overview;
+    state.loadedGame = game;
+    if (state.announceBoard && data.frame) {
+      state.announceBoard = false;
+      followOnTable();
     }
-    box.append(verBar);
-  } else if (activeTrace) {
-    box.append(el('p', 'subtext', 'Recorded before WireSteve — deal a fresh game to stream live MATCH / SKIP / UNKNOWN policy packets.'));
+  } catch (error) {
+    if (version !== requestVersion) return;
+    state.error = error.message;
   }
+  if (version === requestVersion) {
+    state.loading = false;
+    render();
+  }
+}
 
-  // Merge active policies with any historical policies recorded on a scrubbed decision's trace.
-  const activeIds = new Set(activePolicies.map(p => p.id));
-  const historicalFromTrace = (trace?.entries ?? [])
-    .filter(te => !activeIds.has(te.id))
-    .map(te => ({
-      id: te.id, type: 'policy', text: te.text, status: 'closed_since',
-      version: te.policy_version, cards: te.cards ?? [],
-      authority: te.authority, authority_tier: te.authority_tier,
-      priority: te.priority, strength: te.strength, kind: te.kind,
-      overridable: te.overridable, bind: te.bind, sources: te.sources ?? [],
-      wiresteve: te,
-      verdict: (activeTrace?.planCheck ?? []).find(v => v.plan === te.id) ?? null,
-    }));
-  const rows = [...activePolicies, ...historicalFromTrace];
+function take(table) {
+  if (!table) return;
+  state.reconnecting = false;
+  state.live = table.game ? { ...table.game, active: table.active } : null;
+  state.liveLedger = table.ledger ?? null;
+  const nextOverview = [state.live?.id, state.live?.active, state.liveLedger?.revision].join(':');
+  if (nextOverview !== overviewStamp) {
+    overviewStamp = nextOverview;
+    renderOverview();
+  }
+  const stamp = [table.game?.id, table.game?.status, table.decisions?.at(-1)?.n].join(':');
+  if (stamp === liveStamp) return;
+  liveStamp = stamp;
+  if (!state.game || state.game === state.live?.id) {
+    clearTimeout(refreshTimer);
+    refreshTimer = setTimeout(load, 180);
+  }
+}
 
-  if (!rows.length) {
-    box.append(el('p', 'subtext', 'No active policies yet — Steve compiles domain principles and tactical constraints here during planning.'));
+function panel(title, more = '') {
+  const box = el('section', 'pp-tree' + (more ? ' ' + more : ''));
+  box.append(el('h2', null, title));
+  return box;
+}
+
+function fold(title, open = false) {
+  const box = el('details', 'pp-fold');
+  box.open = open;
+  box.append(el('summary', null, title));
+  return box;
+}
+
+function header() {
+  const top = el('header', 'pp-head');
+  const title = el('div', 'pp-title');
+  title.append(el('h1', null, "Steve’s Planner"), sub('Game timeline'));
+  const nav = el('div', 'pp-nav');
+  const selected = state.game ?? state.live?.id ?? state.games[0]?.id;
+  const live = !state.game && state.live?.active;
+  const liveButton = btn('● Live', () => select(null));
+  liveButton.setAttribute('aria-pressed', String(Boolean(live)));
+  const selectGame = el('select', 'pp-game-select');
+  selectGame.setAttribute('aria-label', 'Recorded game');
+  const games = new Map(state.games.map(game => [game.id, game]));
+  if (state.live?.id) games.set(state.live.id, state.live);
+  if (selected && !games.has(selected)) games.set(selected, { id: selected });
+  for (const game of games.values()) {
+    const option = el('option', null, gameName(game));
+    option.value = game.id;
+    option.selected = game.id === selected;
+    selectGame.append(option);
+  }
+  selectGame.addEventListener('change', () => select(selectGame.value));
+  nav.append(el('span', 'pp-badge ' + (live ? 'live' : 'last'), state.reconnecting && live ? 'Reconnecting' : live ? 'Live' : 'Replay'),
+    liveButton, selectGame);
+  top.append(title, nav);
+  return top;
+}
+
+function renderOverview() {
+  const selected = state.game ?? state.live?.id ?? state.games[0]?.id;
+  const live = state.live?.active;
+  const observed = state.loadedGame === selected ? state.overview : null;
+  const useLive = live || (state.live?.id === selected && state.liveLedger && observed?.source !== 'final');
+  const ledger = useLive ? state.liveLedger : observed?.ledger;
+  const scope = live ? (state.reconnecting ? 'Last live update' : 'Live game') : useLive || observed?.source === 'final' ? 'End of game'
+    : observed?.source === 'decision' ? `Recorded at decision #${observed.at}`
+      : observed?.source === 'planning' ? `Last planning call P${observed.at}` : '';
+  const game = useLive ? state.live : state.games.find(item => item.id === selected);
+  const overview = panel('Active plan', 'pp-overview');
+  overview.append(sub([scope, game && gameName(game), ledger?.revision != null ? `Ledger r${ledger.revision}` : null].filter(Boolean).join(' · ')));
+  const entries = plannerModel(ledger).tree.filter(entry => entry.status === 'active' || entry.status === 'proposed');
+  const strategies = entries.filter(entry => entry.type === 'strategy' && entry.status === 'active');
+  const other = entries.filter(entry => !strategies.includes(entry));
+  const grid = el('div', 'pp-overview-grid');
+  if (strategies.length) {
+    const spotlight = el('div', 'pp-strategy');
+    for (const strategy of strategies) {
+      spotlight.append(el('span', 'pp-strategy-label', `Strategy · ${strategy.id}`), el('strong', null, strategy.text));
+      const age = el('div', 'pp-age');
+      if (strategy.since != null) age.append(el('span', 'pp-age-pill', `Since T${strategy.since}`));
+      if (strategy.done_under) age.append(el('span', 'pp-age-pill done', `${strategy.done_under} completed`));
+      if (age.childElementCount) spotlight.append(age);
+    }
+    grid.append(spotlight);
+  }
+  if (other.length) {
+    const list = el('div', 'pp-overview-entries');
+    for (const item of other) {
+      const row = el('div', `pp-entry type-${item.type} status-${item.status}`);
+      row.style.setProperty('--depth', Math.min(item.depth, 4));
+      row.append(el('span', 'pp-id', `${labels[item.type] ?? item.type} · ${item.id}`), el('span', 'pp-text', item.text));
+      if (item.status === 'proposed') row.append(tag('Proposed'));
+      list.append(row);
+    }
+    grid.append(list);
+  }
+  if (entries.length) overview.append(grid);
+  else overview.append(sub(ledger ? 'No active or proposed entries.' : live ? 'Waiting for the first plan.' : 'No recorded plan to summarize.'));
+  overviewHost.replaceChildren(overview);
+}
+
+function ledgerView(frame) {
+  const box = panel('Intent at this decision');
+  const model = plannerModel(frame.ledger, [{ n: frame.n, schedule: frame.schedule, policy_trace: frame.trace, plan_check: frame.planCheck }], frame.n);
+  if (frame.ledger) {
+    box.append(sub('Recorded ledger' + (frame.ledger.revision != null ? ' · r' + frame.ledger.revision : '')));
+    if (!model.tree.length) box.append(sub('No active or proposed entries were recorded.'));
+    for (const item of model.tree) {
+      const row = el('div', 'pp-entry type-' + item.type + ' status-' + item.status);
+      row.style.setProperty('--depth', Math.max(0, item.depth - 1));
+      const line = el('div', 'pp-entry-top');
+      line.append(el('span', 'pp-id', item.id), el('span', 'pp-text', item.text));
+      const meta = el('div', 'pp-meta');
+      meta.append(tag(labels[item.type] ?? item.type), tag(item.status));
+      if (item.schedule?.status) meta.append(tag(item.schedule.status));
+      if (item.schedule?.reason) meta.append(sub(item.schedule.reason));
+      if (item.after.length) meta.append(tag('After ' + item.after.join(', ')));
+      row.append(line, meta);
+      box.append(row);
+    }
+    for (const [label, entries] of [['Completed', model.done], ['Dropped', model.dropped]]) {
+      if (!entries.length) continue;
+      const shelf = fold(label + ' · ' + entries.length);
+      for (const item of entries) shelf.append(sub([item.id, item.text, item.why].filter(Boolean).join(' · ')));
+      box.append(shelf);
+    }
+  } else {
+    box.append(sub('Structured ledger: ' + unavailable));
+  }
+  if (frame.ledgerText) {
+    const prompt = fold('Ledger shown in the recorded prompt', !frame.ledger);
+    prompt.append(el('pre', 'pp-record-text', frame.ledgerText));
+    box.append(prompt);
+  }
+  if (frame.schedule) box.append(sub('Task scheduler · ' + outcomeText(frame.schedule.outcome)));
+  return box;
+}
+
+function boardView(board) {
+  const area = el('div', 'pp-seats');
+  if (!Array.isArray(board)) {
+    area.append(sub('Board: ' + unavailable));
+    return area;
+  }
+  for (const seat of board) {
+    const side = el('section', 'pp-seat');
+    side.append(el('h3', null, [seat.name ?? (seat.is_you ? 'Steve' : 'Seat'), seat.life != null ? seat.life + ' life' : 'life unavailable'].join(' · ')));
+    const cards = el('div', 'pp-card-tags');
+    if (!Array.isArray(seat.battlefield)) cards.append(sub('Battlefield unavailable.'));
+    else if (!seat.battlefield.length) cards.append(sub('Empty battlefield.'));
+    for (const card of seat.battlefield ?? []) {
+      const chip = tag([card.name, card.power != null && card.toughness != null ? card.power + '/' + card.toughness : null,
+        card.tapped ? 'tapped' : null, card.attachments?.length ? 'attached: ' + card.attachments.map(item => item.name ?? item).join(', ') : null].filter(Boolean).join(' · '));
+      chip.title = [card.id, ...(card.rules ?? [])].filter(Boolean).join('\n');
+      cards.append(chip);
+    }
+    side.append(cards);
+    if (seat.is_you && Array.isArray(seat.hand)) side.append(sub('Hand · ' + (seat.hand.map(card => card.name).join(', ') || 'empty')));
+    const zones = fold('Public zones');
+    for (const [field, label] of [['command_zone', 'Command zone'], ['graveyard', 'Graveyard'], ['exile', 'Exile']]) {
+      const zone = seat[field];
+      zones.append(sub(label + ' · ' + (Array.isArray(zone)
+        ? zone.map(card => card.name ?? card).join(', ') || 'empty' : 'unavailable')));
+    }
+    side.append(zones);
+    area.append(side);
+  }
+  return area;
+}
+
+function positionDetails(container, position) {
+  container.append(boardView(position.board));
+  const stack = position.stack;
+  container.append(sub('Stack · ' + (stack == null ? 'unavailable' : stack.length ? stack.map(item => item.name ?? item.description ?? 'Unknown item').join(' → ') : 'empty')));
+  if (position.combat?.length) {
+    for (const group of position.combat) {
+      const attack = (group.attackers ?? []).map(card => card.name ?? card.id).join(', ');
+      const blockers = (group.blockers ?? []).map(card => card.name ?? card.id).join(', ');
+      container.append(sub([attack, group.defending && 'attacking ' + group.defending,
+        blockers ? 'blocked by ' + blockers : group.blocked ? 'blocked' : null].filter(Boolean).join(' · ')));
+    }
+  } else container.append(sub('Combat · ' + (position.combat == null ? 'unavailable' : 'none recorded')));
+}
+
+function observations(frame) {
+  const pair = el('div', 'pp-observation-grid');
+  const before = panel('Before Steve decided');
+  const send = btn('Send to open Game Table', sendToOpenTable,
+    state.sendingBoard || Boolean(state.live?.active) || !Array.isArray(frame.before.board));
+  before.append(send);
+  if (state.boardNotice) before.append(el('p', 'subtext', state.boardNotice));
+  before.append(sub([frame.before.observation, frame.before.revision != null ? 'seat r' + frame.before.revision : null, frame.context].filter(Boolean).join(' · ') || unavailable));
+  if (frame.before.changes?.length) before.append(sub('Changed since the prior observation · ' + frame.before.changes.join(', ')));
+  if (frame.before.changedCards?.length) {
+    const names = new Map((frame.before.board ?? []).flatMap(seat => [seat.battlefield ?? [], seat.graveyard ?? [], seat.exile ?? [], seat.hand ?? []]
+      .flat().map(card => [card.id, card.name])));
+    before.append(sub('Changed cards · ' + frame.before.changedCards.map(id => names.get(id) ?? id).join(', ')));
+  }
+  if (frame.before.gap) before.append(el('p', 'pp-alert', 'XMage reported a gap before this observation.'));
+  positionDetails(before, frame.before);
+  const after = panel('After the move');
+  const accepted = frame.execution.findLast(step => step.bridge?.status === 'accepted')?.bridge;
+  if (accepted?.board) positionDetails(after, accepted);
+  else after.append(sub('Post-move board: ' + unavailable));
+  if (accepted?.gameSeq != null) after.append(sub('XMage sequence ' + accepted.gameSeq));
+  if (accepted?.message) after.append(sub(accepted.message));
+  if (accepted?.gameOver) after.append(sub('XMage reported game over.'));
+  if (frame.events.length) {
+    after.append(el('h3', null, 'XMage events recorded at this decision'));
+    for (const event of frame.events) after.append(el('pre', 'pp-record-text', event.history));
+  } else after.append(sub('No XMage events recorded at this decision.'));
+  if (frame.following?.events.length) {
+    const following = fold('Events captured at #' + frame.following.n, !frame.events.length);
+    for (const event of frame.following.events) following.append(el('pre', 'pp-record-text', event.history));
+    after.append(following);
+  }
+  pair.append(before, after);
+  return pair;
+}
+
+const payload = data => data == null ? unavailable : typeof data === 'string' ? data : JSON.stringify(data, null, 2);
+
+function executionView(frame) {
+  const box = panel('Execution');
+  if (!frame.attempts.length && !frame.execution.length && !frame.coaching.length) {
+    box.append(sub('Execution provenance: ' + unavailable));
     return box;
   }
+  for (const attempt of frame.attempts) {
+    const step = frame.execution.find(row => row.actor === 'steve' && row.attempt === attempt.n);
+    const details = fold('Steve’s attempt ' + attempt.n + ' · ' + human(attempt.result), true);
+    if (attempt.observation || attempt.revision != null) details.append(sub([attempt.observation, attempt.revision != null ? 'seat r' + attempt.revision : null].filter(Boolean).join(' · ')));
+    details.append(el('h3', null, 'Requested'), el('pre', 'pp-record-text', payload(attempt.request)));
+    if (attempt.error) details.append(el('p', 'pp-alert', attempt.error));
+    executionStages(details, step);
+    box.append(details);
+  }
+  for (const step of frame.execution.filter(row => row.actor !== 'steve')) {
+    const detail = fold(step.actor === 'brad' ? 'Brad’s override' : 'Runtime action', true);
+    const choice = frame.coaching.findLast(item => item.kind === 'override');
+    if (step.actor === 'brad' && choice) detail.append(el('h3', null, 'Requested'), el('pre', 'pp-record-text', payload(choice.chosen)));
+    executionStages(detail, step);
+    box.append(detail);
+  }
+  if (frame.planCheck?.length) {
+    const checks = fold('Plan and move checks', frame.planCheck.some(check => check.verdict === 'contradicts'));
+    for (const check of frame.planCheck) checks.append(sub([check.plan, human(check.verdict), check.reason].filter(Boolean).join(' · ')));
+    box.append(checks);
+  }
+  return box;
+}
 
-  for (const e of rows) {
-    const ws = e.wiresteve;
-    const outcomeKey = ws?.outcome ? ws.outcome.toLowerCase() : null;
-    const cls = ['pp-entry', 'type-policy', `status-${e.status}`];
-    if (outcomeKey) cls.push(`ws-inline-${outcomeKey}`);
-    if (state.fx.added.includes(e.id)) cls.push('fx-new');
-    if (state.fx.revised.includes(e.id)) cls.push('fx-revised');
+function executionStages(container, step) {
+  container.append(el('h3', null, 'Warden'), sub(step
+    ? `${step.warden} · ${step.receipt ? 'receipt ' + step.receipt : 'receipt link unavailable'}` : unavailable));
+  if (step?.authorized) container.append(el('pre', 'pp-record-text', payload(step.authorized)));
+  container.append(el('h3', null, 'XMage response'));
+  if (step?.bridge?.status === 'accepted') container.append(sub('Bridge accepted the action. See After the move for recorded effects.'));
+  else container.append(sub(step?.bridge?.error ?? unavailable));
+}
 
-    const row = el('div', cls.join(' '));
-    row.dataset.id = e.id;
-    row.style.setProperty('--depth', 0);
+function recallBlock(container, label, recall, countKey) {
+  container.append(el('h3', null, label));
+  if (!recall) container.append(sub(unavailable));
+  else if (recall.error) container.append(sub(recall.error));
+  else if (recall.injected_text) container.append(el('pre', 'pp-record-text', recall.injected_text));
+  else if (Array.isArray(recall[countKey]) && recall[countKey].length === 0) container.append(sub('None supplied.'));
+  else if (countKey === 'nodes' && Array.isArray(recall.nodes)) {
+    for (const node of recall.nodes) container.append(sub([node.title ?? node.id, node.revision != null ? 'r' + node.revision : null, node.principle].filter(Boolean).join(' · ')));
+  } else if (recall.absorbed?.length) container.append(sub('Shown as examples under shared principles.'));
+  else container.append(sub('Injected text: ' + unavailable));
+}
 
-    const top = el('div', 'pp-entry-top pp-pol-top');
-    const idRef = ws?.ref || (e.version ? `${e.id}@v${e.version}` : e.id);
-    top.append(el('span', 'pp-icon', '📜'), el('span', 'pp-id', idRef), el('span', 'pp-text', e.text));
-    if (ws?.outcome) {
-      top.append(el('span', `ws-outcome ws-out-${outcomeKey}`, ws.outcome));
-    }
-    row.append(top);
+function recallView(frame) {
+  const box = panel('Recall provenance');
+  recallBlock(box, 'Decision · deck memory', frame.recall, 'shown');
+  recallBlock(box, 'Decision · shared knowledge', frame.knowledge, 'nodes');
+  for (const plan of frame.planning) {
+    const detail = fold('Planning call P' + plan.n);
+    recallBlock(detail, 'Planner · shared knowledge', plan.knowledge, 'nodes');
+    if (plan.recall) recallBlock(detail, 'Planner · recall', plan.recall, 'shown');
+    box.append(detail);
+  }
+  return box;
+}
 
-    const meta = el('div', 'pp-meta');
-    if (e.status === 'closed_since') meta.append(el('span', 'pp-pill closed', 'closed later'));
-    if (e.authority_tier != null || e.priority != null) {
-      const tierLabel = e.authority === 'operator' ? 'T1 OP' : e.authority_tier === 2 ? 'T2 PLAN' : 'T3 PREF';
-      meta.append(el('span', `pp-pill ws-tier-${e.authority_tier ?? 2}`, `${tierLabel} · P${e.priority ?? 3}`));
-    }
-    if (e.strength) meta.append(el('span', `pp-pill ws-str-${e.strength}`, e.strength.toUpperCase()));
-    if (e.overridable === false) meta.append(el('span', 'pp-pill ws-lock', '🔒 locked'));
-    if (e.kind && e.kind !== 'open') {
-      const cardNames = (e.cards ?? []).map(c => c.name || c.id).join(', ');
-      meta.append(el('span', 'pp-pill', cardNames ? `${e.kind}: ${cardNames}` : e.kind));
-    }
-    if (e.bind && e.bind !== 'game') meta.append(el('span', 'pp-pill ws-bind', `bind ${e.bind}`));
-    const polScope = ws?.scope ?? e.scope;
-    const polWhen = ws?.when ?? e.when ?? [];
-    const polUnless = ws?.unless_tags ?? e.unless_tags ?? [];
-    if (polScope?.decisions?.length) meta.append(el('span', 'pp-pill', `on ${polScope.decisions.join('/')}`));
-    if (polScope?.phases?.length) meta.append(el('span', 'pp-pill', `in ${polScope.phases.join('/')}`));
-    if (polWhen.length) meta.append(el('span', 'pp-pill', `when ${polWhen.join(', ')}`));
-    if (polUnless.length) meta.append(el('span', 'pp-pill', `unless ${polUnless.join(', ')}`));
-    for (const src of e.sources ?? []) meta.append(el('span', 'pp-pill ws-src', src));
-    if (e.verdict && e.verdict.verdict !== 'unrelated') {
-      meta.append(el('span', `pp-pill verdict-${e.verdict.verdict}`, VERDICT_LABEL[e.verdict.verdict] || e.verdict.verdict));
-    }
-    if (e.since) meta.append(el('span', 'pp-since', `T${e.since}`));
-    if (meta.childElementCount) row.append(meta);
-
-    if (ws?.checks?.length) {
-      const checks = el('div', 'ws-checks pp-ws-checks');
-      for (const chk of ws.checks) {
-        const mark = chk.outcome === 'MATCH' ? '✓' : chk.outcome === 'SKIP' ? '✗' : '·';
-        checks.append(el('span', `ws-check ws-chk-${String(chk.outcome || '').toLowerCase()}`, `${mark} ${chk.reason}`));
+function changesView(frame) {
+  const box = panel('Planning changes');
+  if (!frame.planning.length && !frame.changes.length) box.append(sub('No changes recorded at this decision.'));
+  for (const plan of frame.planning) {
+    const section = fold('Planning call P' + plan.n + ' · ' + human(plan.outcome), true);
+    for (const change of plan.applied ?? []) section.append(sub([change.id, human(change.op), change.text, change.why].filter(Boolean).join(' · ')));
+    for (const rejected of plan.rejected ?? []) section.append(el('pre', 'pp-record-text pp-alert', payload(rejected)));
+    for (const attempt of plan.attempts ?? []) {
+      if (attempt.error) section.append(el('p', 'pp-alert', attempt.error));
+      for (const rejected of attempt.rejected ?? []) {
+        if (!(plan.rejected ?? []).some(item => JSON.stringify(item) === JSON.stringify(rejected))) {
+          section.append(el('pre', 'pp-record-text pp-alert', payload(rejected)));
+        }
       }
-      row.append(checks);
     }
-
-    if (e.previous && state.fx.revised.includes(e.id)) row.append(el('p', 'pp-was', `was: ${e.previous}`));
-    box.append(row);
+    box.append(section);
   }
-
-  if (trace?.exception_audit) {
-    const ex = trace.exception_audit;
-    const statusKey = String(ex.status || 'unverified').toLowerCase();
-    const exBox = el('div', `ws-exception ws-exc-${statusKey}`);
-    const exHead = el('div', 'ws-exc-head');
-    exHead.append(
-      el('strong', null, `⚡ Exception request: ${ex.target_policy}${ex.citing_policy ? ` ← ${ex.citing_policy}` : ''}`),
-      el('span', `ws-exc-badge ws-exc-${statusKey}`, (ex.status || 'unverified').toUpperCase()),
-    );
-    exBox.append(exHead);
-    if (ex.why) exBox.append(el('p', 'ws-exc-why', `Claimed: “${ex.why}”`));
-    exBox.append(el('p', 'ws-exc-reason', ex.reason || ''));
-    const steps = el('div', 'ws-checks');
-    for (const c of ex.checks || []) {
-      const mark = c.ok === true ? '✓' : c.ok === false ? '✗' : '·';
-      const tone = c.ok === true ? 'match' : c.ok === false ? 'skip' : 'unknown';
-      steps.append(el('span', `ws-check ws-chk-${tone}`, `${mark} ${c.detail}`));
-    }
-    exBox.append(steps);
-    box.append(exBox);
-  }
-
-  if (trace?.compliance?.entries?.length) {
-    const comp = trace.compliance;
-    const disp = String(comp.overall_disposition || 'ALLOW').toLowerCase();
-    const label = comp.overall_disposition === 'HOLD' && !comp.enforced ? 'WOULD HOLD (UNENFORCED)' : comp.overall_disposition;
-    const cBox = el('div', `ws-exception ws-comp-${disp}`);
-    const cHead = el('div', 'ws-exc-head');
-    cHead.append(
-      el('strong', null, '🛡️ Pre-execution Compliance'),
-      el('span', `ws-exc-badge ws-comp-badge-${disp}`, label),
-    );
-    cBox.append(cHead);
-    const steps = el('div', 'ws-checks');
-    for (const item of comp.entries) {
-      const tone = item.status?.startsWith('compliant') ? 'match' : item.status === 'unknown' ? 'unknown' : 'skip';
-      steps.append(el('span', `ws-check ws-chk-${tone}`, `${item.policy} [${item.disposition}]: ${item.reason}`));
-    }
-    cBox.append(steps);
-    box.append(cBox);
-  }
-
+  for (const change of frame.changes) box.append(sub([change.id, change.status, change.text, change.why, change.verification].filter(Boolean).join(' · ')));
   return box;
 }
 
-function shelf(title, items, kind) {
-  const box = el('section', `pp-shelf pp-${kind}`);
-  box.append(el('h2', null, `${title} · ${items.length}`));
-  for (const it of items.slice(0, 12)) {
-    const fresh = state.fx[kind === 'done' ? 'completed' : 'dropped'].includes(it.id);
-    const row = el('div', `pp-shelf-item${fresh ? ` fx-${kind}` : ''}`);
-    row.dataset.id = it.id;
-    const top = el('div', 'pp-entry-top');
-    top.append(el('span', 'pp-icon', kind === 'done' ? '✅' : it.status === 'invalidated' ? '💥' : '🪦'), el('span', 'pp-id', it.id), el('span', 'pp-text', it.text));
-    row.append(top);
-    const by = kind === 'done' ? (it.verification === 'confirmed' ? 'engine confirmed' : it.by === 'engine' ? 'engine' : 'his call') : it.by === 'steve' ? 'his call' : it.by ?? '';
-    row.append(el('p', 'pp-reason', [it.turn ? `T${it.turn}` : null, by, it.why].filter(Boolean).join(' · ')));
-    box.append(row);
+function frameView(frame) {
+  const body = el('div', 'pp-col pp-audit-frame');
+  if (!frame) {
+    body.append(panel(state.loading ? 'Loading decision…' : 'No recorded decision selected'));
+    return body;
   }
-  if (items.length > 12) box.append(el('p', 'subtext', `+${items.length - 12} earlier`));
-  return box;
+  const flags = state.timeline.find(row => row.n === frame.n)?.flags ?? [];
+  const intro = panel('#' + frame.n + ' · ' + (frame.message ?? 'Decision'), 'pp-frame-intro');
+  intro.append(sub([frame.turn != null ? 'Turn ' + frame.turn : null, human(frame.outcome), frame.actor].filter(Boolean).join(' · ')));
+  flags.forEach(flag => intro.append(el('span', 'pp-pill pp-alert', flag)));
+  const permalink = el('a', 'pp-decision-link', 'Link to #' + frame.n);
+  permalink.href = deepLink(state.loadedGame, frame.n);
+  intro.append(permalink);
+  body.append(intro, ledgerView(frame), observations(frame), executionView(frame), changesView(frame));
+  if (frame.trace || frame.payments.length) {
+    const policies = renderWireSteve(document, { ...frame.trace, delegated_payments: frame.payments },
+      { decisionN: frame.n, turn: frame.turn });
+    if (frame.trace) policies.prepend(sub('Match means applicable. Skip means out of scope or its conditions failed. Unknown means applicability was unverified.'));
+    body.append(policies);
+  }
+  else {
+    const policy = panel('Policy applicability');
+    policy.append(sub(unavailable));
+    body.append(policy);
+  }
+  body.append(recallView(frame));
+  return body;
 }
 
-function feed(model) {
-  const box = el('section', 'pp-feed');
-  box.append(el('h2', null, 'What changed'));
-  let turn;
-  for (const f of model.feed.slice(0, 40)) {
-    if (f.turn !== turn) { turn = f.turn; box.append(el('h3', 'pp-feed-turn', `Turn ${turn ?? '?'}`)); }
-    const row = el('div', `pp-feed-row op-${f.op}`);
-    row.append(el('span', 'pp-icon', OP_ICON[f.op] ?? '•'), el('span', 'pp-id', f.id), el('span', 'pp-feed-op', f.op),
-      el('span', 'pp-feed-by', f.by === 'steve' ? '' : `(${f.by})`));
-    row.append(el('p', 'pp-reason', f.why || f.text));
-    box.append(row);
+function timelineView() {
+  const box = panel('Timeline', 'pp-audit-timeline');
+  if (!state.timeline.length) box.append(sub('No decisions recorded yet.'));
+  const groups = new Map();
+  for (const row of state.timeline.toReversed()) {
+    if (!groups.has(row.turn)) groups.set(row.turn, []);
+    groups.get(row.turn).push(row);
+  }
+  const buttonFor = row => {
+    const button = btn('', () => select(state.loadedGame, row.n), state.loading);
+    button.className = 'pp-timeline-choice' + (row.flags.length ? ' has-flags' : '');
+    button.dataset.decision = row.n;
+    if (state.frame?.n === row.n) button.setAttribute('aria-current', 'step');
+    button.append(el('strong', 'pp-id', '#' + row.n), el('span', null, row.move && row.move !== row.message ? row.move : row.message));
+    if (row.flags.length) button.append(el('span', 'pp-timeline-flags', row.flags.join(' · ')));
+    return button;
+  };
+  for (const [turn, rows] of groups) {
+    box.append(el('h3', 'pp-feed-turn', turn == null ? 'Turn unavailable' : 'Turn ' + turn));
+    let passes = [];
+    const flush = () => {
+      if (!passes.length) return;
+      const key = state.loadedGame + ':' + passes.at(-1).n;
+      const details = fold(passes.length + (passes.length === 1 ? ' routine pass' : ' routine passes'),
+        openPasses.has(key) || passes.some(row => row.n === state.frame?.n));
+      details.addEventListener('toggle', () => { if (details.open) openPasses.add(key); else openPasses.delete(key); });
+      for (const row of passes) details.append(buttonFor(row));
+      box.append(details);
+      passes = [];
+    };
+    for (const row of rows) {
+      if (row.routine) passes.push(row);
+      else { flush(); box.append(buttonFor(row)); }
+    }
+    flush();
   }
   return box;
 }
 
-function recallProvenance() {
-  const box = el('section', 'pp-tree pp-provenance');
-  box.append(el('h2', null, '🔍 Cognitive Boundary & Recall Provenance'));
-  const lastPlan = [...(state.plans ?? [])].reverse().find(p => p.knowledge_recall || p.recall);
-  const kr = lastPlan?.knowledge_recall ?? [...(state.knowledgeRecalls ?? [])].reverse().find(k => k.kind === 'planning') ?? null;
-  box.append(el('p', 'subtext', `🧭 Planner inputs${lastPlan ? ` (#${lastPlan.n ?? '?'})` : ''}: Board · Rules · Scope-aware Knowledge · Intent Ledger (deck memories excluded)`));
-  if (kr?.details?.length) {
-    const nodes = new Map((kr.nodes ?? []).map(n => [n.id, n]));
-    for (const d of kr.details) {
-      const node = nodes.get(d.id);
-      const row = el('div', 'pp-entry');
-      const top = el('div', 'pp-entry-top');
-      top.append(el('span', 'pp-id', d.id), el('span', 'pp-text', node?.title ?? d.id));
-      row.append(top);
-      const meta = el('div', 'pp-meta');
-      if (d.lane) meta.append(el('span', 'pp-pill', `lane: ${d.lane}`));
-      if (d.matched_scope) meta.append(el('span', 'pp-pill', `scope: ${d.matched_scope}${d.scope_contribution != null ? ` (${Number(d.scope_contribution).toFixed(2)})` : ''}`));
-      if (d.revision != null) meta.append(el('span', 'pp-pill', `r${d.revision}`));
-      if (d.conditions_hold?.length) meta.append(el('span', 'pp-pill', `✓ ${d.conditions_hold.join(', ')}`));
-      if (meta.childElementCount) row.append(meta);
-      box.append(row);
-    }
-  } else {
-    box.append(el('p', 'subtext', 'No scoped knowledge recorded for the latest planning call.'));
-  }
-
-  const decRecall = [...(state.recalls ?? [])].reverse().find(r => r.kind === 'decision' && (r.shown?.length || r.selected?.length));
-  const lastDec = [...(state.decisions ?? [])].reverse().find(d => d.n === decRecall?.n) ?? state.decisions?.at(-1);
-  box.append(el('p', 'subtext', `⚡ Decision Engine inputs${decRecall ? ` (#${decRecall.n})` : ''}: Board · Rules · Knowledge · Applicable Ledger · Situated Deck Memories`));
-  if (decRecall?.selected?.length) {
-    const cited = new Set(lastDec?.lessons_cited ?? []);
-    for (const m of decRecall.selected.slice(0, 6)) {
-      const row = el('div', 'pp-entry');
-      const top = el('div', 'pp-entry-top');
-      top.append(el('span', 'pp-id', `m${m.id}`), el('span', 'pp-text', m.fact || m.reason || `Memory #${m.id}`));
-      row.append(top);
-      const meta = el('div', 'pp-meta');
-      if (m.reason) meta.append(el('span', 'pp-pill', m.reason));
-      if (cited.has(`m${m.id}`) || cited.has(String(m.id))) meta.append(el('span', 'pp-pill ready', '✦ cited'));
-      if (meta.childElementCount) row.append(meta);
-      box.append(row);
-    }
-  } else {
-    box.append(el('p', 'subtext', 'No deck memories supplied at the latest decision.'));
-  }
-  return box;
-}
-
-function lastMove() {
-  const d = [...state.decisions].reverse().find(x => x.schedule?.outcome);
-  if (!d) return null;
-  return el('p', 'pp-lastmove', `🗓️ #${d.n}${d.turn ? ` T${d.turn}` : ''}: ${outcomeText(d.schedule.outcome)}`);
-}
-
-function render(keepScroll = true) {
-  const model = plannerModel(state.ledger, state.decisions, state.pinnedDecisionN);
-  const parts = [header()];
-  if (state.error) parts.push(el('p', 'mi-error', state.error));
-  const s = strategyRibbon(model);
-  if (s) parts.push(s);
-  const move = lastMove();
-  if (move) parts.push(move);
-  const grid = el('div', 'pp-grid');
-  const left = el('div', 'pp-col');
-  left.append(tree(model), policiesInline(model), recallProvenance());
-  const right = el('div', 'pp-col');
-  const changes = feed(model);
-  right.append(changes, shelf('Done this game', model.done, 'done'), shelf('Dropped', model.dropped, 'dropped'));
-  grid.append(left, right);
-  const scroll = keepScroll ? root.querySelector('.pp-feed')?.scrollTop ?? 0 : 0;
-  parts.push(grid);
-  root.replaceChildren(...parts);
-  changes.scrollTop = scroll;
-  // Celebrate after layout: a burst on each fresh completion, a smaller one on new entries.
-  requestAnimationFrame(() => {
-    for (const id of state.fx.completed) { const n = root.querySelector(`.pp-done [data-id="${id}"]`); if (n) burstFrom(n, { count: 26 }); }
-    for (const id of state.fx.added) { const n = root.querySelector(`[data-id="${id}"]`); if (n) burstFrom(n, { count: 10 }); }
-  });
+function render() {
+  const last = root.querySelector('.pp-audit-timeline')?.scrollTop ?? 0;
+  const focus = document.activeElement?.dataset?.decision;
+  const top = header();
+  const grid = el('div', 'pp-grid pp-audit-grid');
+  const timeline = timelineView();
+  grid.append(frameView(state.frame), timeline);
+  const message = state.error ? el('p', 'pp-alert', state.error) : null;
+  renderOverview();
+  root.replaceChildren(top, overviewHost, ...(message ? [message] : []), grid);
+  timeline.scrollTop = last;
+  if (focus) root.querySelector('[data-decision="' + focus + '"]')?.focus({ preventScroll: true });
 }
 
 function connect() {
-  const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/ws`);
+  const ws = new WebSocket((location.protocol === 'https:' ? 'wss:' : 'ws:') + '//' + location.host + '/ws');
   ws.addEventListener('message', event => {
-    let msg;
-    try { msg = JSON.parse(event.data); } catch { return; }
-    if (msg.type === 'magic_update') take(msg.table);
-    else if (msg.type === 'init' && msg.magic) take(msg.magic);
+    try {
+      const packet = JSON.parse(event.data);
+      if (packet.type === 'magic_update') take(packet.table);
+      else if (packet.type === 'init') take(packet.magic);
+    } catch { /* The next valid update can still be read. */ }
   });
   ws.addEventListener('close', () => {
-    reconnecting = true;
+    state.reconnecting = true;
+    liveStamp = '';
     render();
     setTimeout(connect, 2000);
   });
 }
 
-initSparkle();
 render();
-getJson('/api/magic/state')
-  .then(table => { if (updateVersion === 0) take(table); })
-  .catch(() => { if (updateVersion === 0) void loadLast(); });
+Promise.allSettled([getJson('/api/magic/recent'), getJson('/api/magic/state')]).then(([recent, table]) => {
+  if (recent.status === 'fulfilled') state.games = recent.value.games ?? [];
+  if (table.status === 'fulfilled' && !liveStamp) take(table.value);
+  load();
+});
 connect();

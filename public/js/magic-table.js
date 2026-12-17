@@ -11,6 +11,7 @@ import { MemoryInspector } from './memory-inspector.js';
 import { outcomeText } from './task-scheduler.js';
 import { MindView } from './mind-view.js';
 import { matchupChips, themeChips } from './archetype-chips.js';
+import { TABLE_CHANNEL, boardReplayRef, readBoardReplay, tableReplayHref } from './table-replay.js';
 import { blockAttackers, blockerChoices, blockError } from '../../server/magic/block-assignment.mjs';
 
 const art = name => `/api/magic/art?name=${encodeURIComponent(name)}`;
@@ -178,6 +179,11 @@ export class MagicTable {
     this.status = get('table-status');
     this.gameEl = get('table-game');
     this.emptyEl = get('table-empty');
+    this.replayBanner = get('table-board-replay');
+    this.replayMessage = get('table-board-replay-message');
+    this.replayPlannerLink = get('table-board-replay-planner');
+    this.replayExit = get('table-board-replay-exit');
+    this.replayExit?.addEventListener('click', () => this.leaveBoardReplay());
     this.exitSampleBtn = get('table-exit-sample');
     this.exitSampleBtn?.addEventListener('click', () => {
       this.samplePinned = false;
@@ -291,9 +297,13 @@ export class MagicTable {
     this.screenBtnCoach?.addEventListener('click', () => this.setScreen('coach'));
     this.screenBtnSetup?.addEventListener('click', () => this.setScreen('setup'));
     this.setScreen(this.screen);
-    this.channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('magic-steve-table') : null;
+    const search = globalThis.location?.search || '';
+    this.plannerTableId = globalThis.crypto.randomUUID();
+    this.plannerFocusedAt = Date.now();
+    this.channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel(TABLE_CHANNEL) : null;
     this.channel?.unref?.(); // Node only (the tests): an open channel must not keep the process alive. Browsers have no unref.
     this.channel?.addEventListener('message', ({ data }) => {
+      this.receivePlannerBoard(data);
       if (data?.type === 'scores') this.applyScoresUpdate(data);
       if (data?.type === 'picked' && this.table) {
         if (data.game !== this.table.game?.id || data.decision !== this.table.proposal?.n) return;
@@ -302,6 +312,7 @@ export class MagicTable {
       }
     });
     globalThis.window?.addEventListener('focus', () => {
+      this.plannerFocusedAt = Date.now();
       void this.refresh();
       if (this.scoreGameId) void this.loadScores(this.scoreGameId);
     });
@@ -328,12 +339,14 @@ export class MagicTable {
     this.talk.form?.addEventListener('submit', event => { event.preventDefault(); void this.sendTalk(); });
     get('table-talk-close')?.addEventListener('click', event => { burstFrom(event.currentTarget); void this.closeTalk(); });
     get('table-talk-hide')?.addEventListener('click', () => { this.talk.panel.hidden = true; this.hooks.onTalk?.(false); });
+    const replay = readBoardReplay(search);
+    if (replay) void this.openBoardReplay(replay);
     void this.refresh();
   }
 
   async refresh({ ignoreSampleParam = false } = {}) {
     try {
-      const sample = ignoreSampleParam ? null : new URLSearchParams(globalThis.location?.search || '').get('sample');
+      const sample = ignoreSampleParam || this.boardReplay ? null : new URLSearchParams(globalThis.location?.search || '').get('sample');
       if (sample) {
         this.samplePinned = true;
         if (await this.loadSample(sample)) return;
@@ -343,6 +356,83 @@ export class MagicTable {
       const data = await res.json();
       if (data.ok) this.render(data);
     } catch { /* the socket will bring the next update */ }
+  }
+
+  canReceivePlannerBoard() {
+    return !this.root.hidden && this.screen === 'game' && (this.replayLiveTable ?? this.table)?.active === false;
+  }
+
+  receivePlannerBoard(data) {
+    if (data?.type === 'planner-board-find' && this.canReceivePlannerBoard()) {
+      this.channel.postMessage({ type: 'planner-board-offer', request: data.request,
+        target: this.plannerTableId, focusedAt: this.plannerFocusedAt });
+    }
+    if (data?.target !== this.plannerTableId) return;
+    if (data.type === 'planner-board-live' && this.boardReplay?.fromPlanner) this.leaveBoardReplay();
+    if (data.type !== 'planner-board' || !this.canReceivePlannerBoard() || (!data.activate && !this.boardReplay?.fromPlanner)) return;
+    const ref = boardReplayRef(data.game, data.frame?.n);
+    if (!ref || !Array.isArray(data.frame.before?.board)) return;
+    this.boardReplay = { ...ref, frame: data.frame, fromPlanner: true };
+    this.samplePinned = false;
+    this.renderBoardReplay();
+    if (data.request) this.channel.postMessage({ type: 'planner-board-ack', request: data.request, target: this.plannerTableId });
+  }
+
+  async openBoardReplay(ref) {
+    if (this.boardReplay?.game === ref.game && this.boardReplay?.n === ref.n && !this.boardReplay.error) return;
+    const replay = { ...ref, frame: null };
+    this.boardReplay = replay;
+    this.samplePinned = false;
+    this.setScreen('game');
+    if (globalThis.history) globalThis.history.replaceState(null, '', tableReplayHref(ref.game, ref.n));
+    this.renderBoardReplay();
+    try {
+      const query = new URLSearchParams({ id: ref.game, n: ref.n });
+      const data = await this.api('/api/magic/planner?' + query);
+      if (!data?.ok || data.frame?.n !== ref.n) throw new Error(data?.error || 'Recorded decision unavailable.');
+      replay.frame = data.frame;
+    } catch (error) {
+      replay.error = error.message;
+    }
+    if (this.boardReplay === replay) this.renderBoardReplay();
+  }
+
+  leaveBoardReplay() {
+    if (!this.boardReplay) return;
+    this.boardReplay = null;
+    this.replayBanner.hidden = true;
+    delete this.root.dataset.boardReplay;
+    if (globalThis.history && globalThis.location?.href) {
+      const url = new URL(globalThis.location.href);
+      url.searchParams.delete('replay');
+      url.searchParams.delete('followPlanner');
+      globalThis.history.replaceState(null, '', url);
+    }
+    const live = this.replayLiveTable ?? this.table;
+    this.replayLiveTable = null;
+    if (live) this.render(live);
+    else void this.refresh({ ignoreSampleParam: true });
+  }
+
+  renderBoardReplay() {
+    const replay = this.boardReplay;
+    if (!replay) return;
+    const frame = replay.frame;
+    const before = frame?.before;
+    this.root.dataset.boardReplay = 'true';
+    this.replayBanner.hidden = false;
+    this.emptyEl.hidden = true;
+    this.gameEl.hidden = !Array.isArray(before?.board);
+    if (this.exitSampleBtn) this.exitSampleBtn.hidden = true;
+    this.status.textContent = 'Board replay · #' + replay.n;
+    this.replayPlannerLink.href = '/planner.html?' + new URLSearchParams({ game: replay.game, decision: replay.n });
+    this.replayMessage.textContent = replay.error || (!frame ? 'Loading recorded board…' :
+      [before?.observation, frame.message, !Array.isArray(before?.board) ? 'Board unavailable in this recording.' : '',
+        before?.stack == null ? 'Stack unavailable.' : '', before?.combat == null ? 'Combat unavailable.' : ''].filter(Boolean).join(' · '));
+    if (!this.gameEl.hidden) {
+      this.drawBoard({ replay: true, seat_board: before.board, seat_state: before,
+        pending: { context: frame.context }, game: { workshop: frame.table } });
+    }
   }
 
   async loadSample(sample) {
@@ -369,6 +459,7 @@ export class MagicTable {
   }
 
   async post(route, body = {}) {
+    if (this.boardReplay) return { ok: false, error: 'Return to the live game to use game controls.' };
     const res = await fetch(`/api/magic/${route}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const data = await res.json().catch(() => ({ ok: false, error: 'No answer from the server.' }));
     if (data.ok && data.game !== undefined) this.render(data);
@@ -401,6 +492,7 @@ export class MagicTable {
 
   setScreen(screen) {
     this.screen = ['mind', 'coach', 'setup', 'memory'].includes(screen) ? screen : 'game';
+    if (this.screen !== 'game' && this.boardReplay) this.leaveBoardReplay();
     if (this.screenMemory) this.screenMemory.hidden = this.screen !== 'memory';
     this.screenBtnMemory?.classList.toggle('active', this.screen === 'memory');
     this.screenBtnMemory?.setAttribute('aria-pressed', String(this.screen === 'memory'));
@@ -478,6 +570,7 @@ export class MagicTable {
   }
 
   async toggleBrain() {
+    if (this.boardReplay) return;
     const next = this.brain === 'openai' ? 'local' : 'openai';
     const data = await this.api('/api/magic/brain', { brain: next });
     if (data?.ok) this.applyBrainUpdate(data);
@@ -487,6 +580,11 @@ export class MagicTable {
   // ---- drawing -------------------------------------------------------------------------------
 
   render(table, { fromSample = false } = {}) {
+    if (this.boardReplay) {
+      if (!fromSample) this.replayLiveTable = table;
+      if (!fromSample && table.active && this.boardReplay.fromPlanner) this.leaveBoardReplay();
+      return;
+    }
     if (this.samplePinned && !fromSample) return;
     if (!this.root) return;
     if (this.exitSampleBtn) this.exitSampleBtn.hidden = !this.samplePinned;
@@ -521,15 +619,7 @@ export class MagicTable {
     this.chatInput.disabled = !canTalk || Boolean(c.talking);
     this.chatInput.placeholder = !live ? 'The game is over.' : g.run_mode === 'benchmark' ? 'Benchmark games are unassisted: no chat.'
       : c.talking ? 'Steve is answering…' : 'Ask about the board, explain a play, teach him something…';
-    this.drawMatchup(g.workshop?.matchup ?? null);
-    const players = table.seat_board || table.pending?.board || [];
-    const combatMap = buildCombatMap(table.seat_state || table.pending);
-    this.drawSide(this.them, players.find(p => !p.is_you), false, g.workshop?.commanders?.opponent, combatMap);
-    this.drawSide(this.me, players.find(p => p.is_you), true, g.workshop?.commanders?.steve, combatMap);
-    this.combatArrows = combatMap.arrows;
-    this.queueCombatArrows();
-    this.drawTurn(table);
-    this.drawMiddle(table.seat_state || table.pending);
+    this.drawBoard(table);
     this.drawDecision(table.pending, table.proposal);
     this.drawProposal(table.proposal, table.pending);
     this.drawLedger(table.ledger, table.situation);
@@ -545,6 +635,20 @@ export class MagicTable {
       decision: table.calibration_review, recalls: table.recalls || [], plans: table.plans || [],
     } : null);
     this.drawChat(table.chat || []);
+  }
+
+  drawBoard(table) {
+    const workshop = table.game?.workshop;
+    this.drawMatchup(workshop?.matchup ?? null);
+    const players = table.seat_board || table.pending?.board || [];
+    const observed = table.seat_state || table.pending;
+    const combatMap = buildCombatMap(observed);
+    this.drawSide(this.them, players.find(p => !p.is_you), false, workshop?.commanders?.opponent, combatMap);
+    this.drawSide(this.me, players.find(p => p.is_you), true, workshop?.commanders?.steve, combatMap);
+    this.combatArrows = combatMap.arrows;
+    this.queueCombatArrows();
+    this.drawTurn(table);
+    this.drawMiddle(observed);
   }
 
   statusText(table) {
@@ -569,7 +673,7 @@ export class MagicTable {
   card(c, { choosable = false, small = false, stackCount = 1, commanderZone = false, isCommander = false, combat = null } = {}) {
     const showCmdr = commanderZone || isCommander;
     const roleClass = combat?.role === 'attacker' ? ' is-attacker' : combat?.role === 'blocker' ? ' is-blocker' : '';
-    const node = el('button', `mtg-card${c.tapped ? ' is-tapped' : ''}${isLand(c) ? ' is-land' : ''}${small ? ' is-small' : ''}${choosable ? ' is-choice' : ''}${this.picked.has(String(c.id)) ? ' is-picked' : ''}${stackCount > 1 ? ' is-stacked' : ''}${showCmdr ? ' is-commander-zone' : ''}${roleClass}`);
+    const node = el('button', `mtg-card${c.tapped ? ' is-tapped' : ''}${isLand(c) ? ' is-land' : ''}${small ? ' is-small' : ''}${choosable ? ' is-choice' : ''}${!this.boardReplay && this.picked.has(String(c.id)) ? ' is-picked' : ''}${stackCount > 1 ? ' is-stacked' : ''}${showCmdr ? ' is-commander-zone' : ''}${roleClass}`);
     node.type = 'button';
     const counterList = formatCounters(c);
     const attachList = Array.isArray(c.attachments) ? c.attachments.map(a => a.name || a).filter(Boolean) : [];
@@ -687,7 +791,8 @@ export class MagicTable {
               this.cardTypeRenderQueued = true;
               queueMicrotask(() => {
                 this.cardTypeRenderQueued = false;
-                if (this.table) this.render(this.table, { fromSample: this.samplePinned });
+              if (this.boardReplay) this.renderBoardReplay();
+              else if (this.table) this.render(this.table, { fromSample: this.samplePinned });
               });
             }
           }
@@ -713,7 +818,7 @@ export class MagicTable {
     }
     root.append(head);
     const choices = this.choiceIds();
-    const canPick = Boolean(this.table?.proposal);
+    const canPick = !this.boardReplay && Boolean(this.table?.proposal);
     const field = el('div', 'table-row table-battlefield');
     let cmdGroup = null;
     if (commander) {
@@ -780,6 +885,10 @@ export class MagicTable {
   drawMiddle(p) {
     this.middle.replaceChildren();
     if (!p) return;
+    if (this.boardReplay && p.stack == null) {
+      this.middle.append(el('div', 'table-stack-clear', 'Stack unavailable in this recording'));
+      return;
+    }
     const stack = p.stack || [];
     if (stack.length) {
       const drawer = el('details', 'table-stack-drawer');
@@ -789,7 +898,7 @@ export class MagicTable {
       box.append(el('h4', 'table-zone', `Stack · ${stack.length} pending`));
       const row = el('div', 'table-row table-stack-cards');
       const choices = this.choiceIds();
-      const canPick = Boolean(this.table?.proposal);
+    const canPick = !this.boardReplay && Boolean(this.table?.proposal);
       // BridgeCardFormatter preserves GameView's LinkedHashMap order, from SpellStack's deque: top first.
       for (const [index, s] of stack.entries()) {
         const ability = s.ability_text?.trim();
@@ -894,8 +1003,8 @@ export class MagicTable {
     const state = table.seat_state;
     const context = readContext(table.pending?.context);
     const turn = state ? state.turn : context.turn;
-    const active = state ? state.active_player : context.player || table.pending?.board?.find(p => p.is_active)?.name;
-    const phase = state ? [state.phase, state.step].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join(' · ') : context.phase;
+    const active = state?.active_player || context.player || (table.seat_board ?? table.pending?.board)?.find(p => p.is_active)?.name;
+    const phase = (state ? [state.phase, state.step].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join(' · ') : '') || context.phase;
     const priority = state?.priority_player;
     this.turnBanner.replaceChildren();
     for (const [label, value, cls] of [
@@ -907,7 +1016,7 @@ export class MagicTable {
       item.append(el('span', 'table-turn-label', label), el('strong', '', value));
       this.turnBanner.append(item);
     }
-    if (!table.active) this.turnBanner.append(el('span', 'table-turn-ended', 'Last reported position · game inactive'));
+    if (!table.active && !table.replay) this.turnBanner.append(el('span', 'table-turn-ended', 'Last reported position · game inactive'));
   }
 
   drawDecision(p, proposal) {

@@ -41,6 +41,7 @@ import { deleteMemoryExchange, extractMemoryExchange, getMemoryExchange, listMem
 import { debriefGame, talkAtTable } from './magic/debrief.mjs';
 import net from 'node:net';
 import { gamesDir, readGames } from './magic/record.mjs';
+import { plannerAudit } from './magic/planner-audit.mjs';
 import { judgeMemoryUse, listRecentGames } from './magic/memory-use.mjs';
 import { trackedDecks, trackRecords } from './magic/track-records.mjs';
 import { summarize } from './magic/summarize.mjs';
@@ -1102,7 +1103,7 @@ const server = http.createServer(async (req, res) => {
     }
   }
   // The table itself: state and controls, local only (the cockpit, or play.mjs on this machine).
-  const magicApi = pathname.match(/^\/api\/magic\/(state|choices|plans|history|observation|recent|games|pause|resume|step|stop|review|decision|chat|memory-use)$/u);
+  const magicApi = pathname.match(/^\/api\/magic\/(state|choices|plans|history|planner|observation|recent|games|pause|resume|step|stop|review|decision|chat|memory-use)$/u);
   if (magicApi) {
     if (!isLocalRequest(req) || (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`)) {
       return sendJson(res, 403, { ok: false, error: 'The table is local only.' });
@@ -1116,10 +1117,16 @@ const server = http.createServer(async (req, res) => {
         if (what === 'plans') return sendJson(res, 200, { ok: true, ledger: table.ledger, plans: magic.history()?.plans ?? [] });
         if (what === 'observation') return sendJson(res, 200, { ok: true, observation: magic.observation() });
         if (what === 'recent') return sendJson(res, 200, { ok: true, games: listRecentGames(gamesDir()) });
-        if (what === 'history') {
+        if (what === 'history' || what === 'planner') {
           const id = reqUrl.searchParams.get('id');
           if (id && !/^[0-9_-]+_[a-z]+$/u.test(id)) return sendJson(res, 400, { ok: false, error: 'That is not a game id.' });
-          const history = magic.history(id || null);
+          const history = magic.history(id || null, { includeFinalLedger: what === 'planner' });
+          if (what === 'planner') {
+            const selected = reqUrl.searchParams.get('n');
+            if (selected != null && !/^[1-9][0-9]*$/u.test(selected)) return sendJson(res, 400, { ok: false, error: 'That is not a decision number.' });
+            if (!history) return sendJson(res, 404, { ok: false, error: 'No such game.' });
+            return sendJson(res, 200, { ok: true, ...plannerAudit(history, selected == null ? null : Number(selected)) });
+          }
           return history ? sendJson(res, 200, { ok: true, ...history }) : sendJson(res, 404, { ok: false, error: 'No such game.' });
         }
         return sendJson(res, 405, { ok: false, error: 'Method unavailable.' });

@@ -210,7 +210,8 @@ export function initMemoryStore() {
       run_token TEXT NOT NULL,
       started_at INTEGER NOT NULL,
       finished_at TEXT,
-      model TEXT
+      model TEXT,
+      diagnostics_json TEXT
     );
     CREATE TABLE IF NOT EXISTS memory_evidence (
       proposal_id INTEGER NOT NULL REFERENCES memory_proposals(id),
@@ -395,6 +396,9 @@ export function initMemoryStore() {
     );
     CREATE INDEX IF NOT EXISTS memory_sleep_changes_run ON memory_sleep_changes(run_id);`);
   const proposalColumns = db.prepare('PRAGMA table_info(memory_proposals)').all();
+  if (!db.prepare('PRAGMA table_info(memory_extractions)').all().some(column => column.name === 'diagnostics_json')) {
+    db.exec('ALTER TABLE memory_extractions ADD COLUMN diagnostics_json TEXT');
+  }
   if (!db.prepare('PRAGMA table_info(memory_sleep_changes)').all().some(column => column.name === 'evidence_json')) {
     db.exec('ALTER TABLE memory_sleep_changes ADD COLUMN evidence_json TEXT');
   }

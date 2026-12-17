@@ -118,7 +118,8 @@ export function renderWireSteve(document, trace, { decisionN = null, turn = null
   }
 
   if (!trace.entries?.length) {
-    panel.append(el('p', 'subtext ws-empty', 'No active policies in the ledger at this decision.'));
+    panel.append(el('p', 'subtext ws-empty', Array.isArray(trace.entries)
+      ? 'No active policies in the ledger at this decision.' : 'Policy applicability was not recorded.'));
     return panel;
   }
 

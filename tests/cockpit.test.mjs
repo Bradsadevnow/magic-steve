@@ -17,6 +17,7 @@ import { applyMoodTint, chatMascot, MASCOT_LINES, moodTint, newIds, PRESSURE_CAT
 import { describeSnapshot, snapshotCounts, snapshotTime, SnapshotsPanel } from '../public/js/memory-snapshots.js';
 import { ToolsPanel } from '../public/js/tools-panel.js';
 import { MagicTable, buildCombatMap, classifyPermanent, readContext, settingPills } from '../public/js/magic-table.js';
+import { findOpenGameTable, plannerBoardPacket, readBoardReplay, tableReplayHref } from '../public/js/table-replay.js';
 import { renderBoard } from '../server/magic/decide.mjs';
 import { LiveRecall } from '../public/js/live-recall.js';
 import { DecisionFeedback } from '../public/js/decision-feedback.js';
@@ -296,6 +297,89 @@ test('combat arrows connect the recorded cards and clear without a combat panel'
   const legacy = buildCombatMap({ incoming_attackers: combat[0].attackers });
   assert.equal(legacy.byId.get('a1').blockersUnreported, true);
   assert.deepEqual(legacy.arrows, []);
+});
+
+test('the Game Table draws the pinned Planner position and ignores stale fetches and live boards', async () => {
+  const table = new MagicTable({ getElementById: () => null, createElement: () => new Element() });
+  const game = '2026-12-17_20-12-45_knowledge';
+  const ref = n => readBoardReplay(new URL(tableReplayHref(game, n), 'http://localhost').search);
+  assert.deepEqual(ref(42), { game, n: 42 });
+  assert.equal(readBoardReplay('?replay=wrong:42'), null);
+  table.root = new Element();
+  for (const key of ['replayBanner', 'replayMessage', 'replayPlannerLink', 'status', 'emptyEl', 'gameEl']) table[key] = new Element();
+  table.setScreen = () => {};
+  const drawn = [];
+  table.drawBoard = view => drawn.push(view);
+  let resolveFirst;
+  const early = { board: [{ name: 'Mage', life: 18 }], stack: [{ name: 'Fatal Push' }], combat: [], observation: 'O139' };
+  const later = { board: [{ name: 'Mage', life: 8 }], stack: [], combat: [], observation: 'O389' };
+  table.api = async url => {
+    const n = Number(new URL(url, 'http://localhost').searchParams.get('n'));
+    if (n === 42) return new Promise(resolve => { resolveFirst = resolve; });
+    return { ok: true, frame: { n, before: n === 115 ? later : { board: null } } };
+  };
+  const first = table.openBoardReplay(ref(42));
+  await table.openBoardReplay(ref(115));
+  resolveFirst({ ok: true, frame: { n: 42, before: early } });
+  await first;
+  const live = { game: { id: 'live' }, seat_board: [{ name: 'Mage', life: 20 }] };
+  table.render(live);
+  assert.deepEqual(drawn.map(view => view.seat_board), [later.board]);
+  assert.equal(drawn[0].seat_state, later);
+  assert.match(table.replayMessage.textContent, /O389/);
+  assert.match((await table.post('stop')).error, /Return to the live game/);
+  await table.openBoardReplay(ref(116));
+  assert.equal(table.gameEl.hidden, true);
+  assert.match(table.replayMessage.textContent, /Board unavailable/);
+  let restored;
+  table.render = view => { restored = view; };
+  table.leaveBoardReplay();
+  assert.equal(restored, live);
+  assert.equal(table.replayBanner.hidden, true);
+});
+
+test('Planner sends its existing frame only to a targeted idle Game Table', async () => {
+  const table = new MagicTable({ getElementById: () => null, createElement: () => new Element() });
+  const messages = [];
+  table.channel = { postMessage: message => messages.push(message) };
+  table.root = new Element();
+  table.screen = 'mind';
+  table.table = { active: false };
+  table.plannerTableId = 'game-table';
+  table.plannerFocusedAt = 10;
+  table.renderBoardReplay = () => {};
+  table.api = () => assert.fail('A Planner push should reuse the snapshot already loaded');
+  const find = { type: 'planner-board-find', request: 'probe' };
+  table.receivePlannerBoard(find);
+  assert.deepEqual(messages, []);
+  table.screen = 'game';
+  table.receivePlannerBoard(find);
+  assert.deepEqual(messages.pop(), { type: 'planner-board-offer', request: 'probe', target: 'game-table', focusedAt: 10 });
+
+  const before = { board: [{ name: 'Mage', life: 18 }], stack: [{ name: 'Fatal Push' }] };
+  const packet = plannerBoardPacket('2026-12-17_20-12-45_knowledge', { n: 42, before, execution: [{}] });
+  const push = { type: 'planner-board', target: 'game-table', request: 'probe', ...packet };
+  table.receivePlannerBoard(push);
+  assert.equal(table.boardReplay, undefined, 'a following update requires an explicit initial send');
+  table.receivePlannerBoard({ ...push, activate: true, target: 'another-table' });
+  assert.equal(table.boardReplay, undefined);
+  table.receivePlannerBoard({ ...push, activate: true });
+  assert.equal(table.boardReplay.frame.before, before);
+  assert.equal(table.boardReplay.frame.execution, undefined);
+  assert.equal(messages.pop().type, 'planner-board-ack');
+  table.receivePlannerBoard({ ...push, frame: { n: 43, before } });
+  assert.equal(table.boardReplay.n, 43);
+  table.replayLiveTable = { active: true };
+  table.receivePlannerBoard({ ...push, activate: true });
+  assert.equal(table.boardReplay.n, 43, 'a live game does not accept a replay push');
+
+  const channel = new EventTarget();
+  channel.postMessage = ({ request }) => {
+    for (const [target, focusedAt] of [['older', 1], ['current', 10]]) {
+      channel.dispatchEvent(new MessageEvent('message', { data: { type: 'planner-board-offer', request, target, focusedAt } }));
+    }
+  };
+  assert.equal(await findOpenGameTable(channel, 'probe', 1), 'current');
 });
 
 test('history opens dock feedback and a late save cannot contaminate the next game scores', async () => {
@@ -1120,6 +1204,29 @@ test('Conversations are named by their card and split into to-extract and done',
   } finally {
     globalThis.fetch = original;
   }
+});
+
+test('Deck Memory shows the extraction report even when no proposals survive', () => {
+  const elements = new Map();
+  const document = {
+    getElementById: id => { if (!elements.has(id)) elements.set(id, new Element()); return elements.get(id); },
+    createElement: () => new Element(),
+  };
+  const panel = new MemoryConversations(document, { activityLabel: id => id, onDecision() {} });
+  const exchange = { id: 60, createdAt: new Date().toISOString(), turnCount: 0, status: 'complete',
+    topics: [], activities: [], turns: [], proposals: [] };
+  panel.exchanges = [exchange];
+  panel.setDetail({ ...exchange, extractionDiagnostics: { model: 'fixture', notes: [], candidates: [
+    { fact: 'The carrier mattered.', decisions: [42], status: 'rejected', reasons: ['The cited decision did not establish that.'] },
+  ] } });
+  const [report] = panel.proposals.children;
+  assert.equal(panel.proposalsBox.hidden, false);
+  assert.equal(report.open, true);
+  assert.match(report.children[0].textContent, /1 candidate · 1 rejected/);
+  assert.deepEqual(report.children.at(-1).children.map(child => child.textContent),
+    ['Rejected · #42', 'The carrier mattered.', 'The cited decision did not establish that.']);
+  panel.setDetail({ ...exchange, extractionDiagnostics: { model: 'fixture', notes: [], candidates: [] } });
+  assert.match(panel.proposals.children[0].children.at(-1).textContent, /proposed no lessons/);
 });
 
 test('Consolidation steps say what each one did', () => {

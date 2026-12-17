@@ -1,8 +1,8 @@
 # Magic Steve
 
-Magic Steve is a Commander client and brewing partner. He plays Magic: The Gathering through XMage and the [mage-bench](https://github.com/GregorStocks/mage-bench) bridge. The project measures what planning, deck-scoped memory, and shared Magic knowledge add to his play. The Windows launcher defaults to GPT. Gemma remains available through local Unsloth Studio.
+Magic Steve is a Commander and Modern client and brewing partner. He plays Magic: The Gathering through XMage and the [mage-bench](https://github.com/GregorStocks/mage-bench) bridge. The project measures what planning, deck-scoped memory, and shared Magic knowledge add to his play. The Windows launcher defaults to GPT. Gemma remains available through local Unsloth Studio.
 
-The cockpit includes a Commander Table, a Workshop for brewing and training deck memories, Mind & Scoring for live and replayed decisions, and a separate live Planner window. Steve's Commander seat view can advance between decision requests.
+The cockpit includes the Game Table, Workshop, Mind & Scoring, and a Planner window with one timeline for Live and Replay.
 
 ## Run Magic Steve
 
@@ -17,7 +17,9 @@ On Windows, `Start Steve.bat` does the same and opens the [cockpit](http://127.0
 
 ## Play Magic
 
-The XMage server, mage-bench and launchers live in `C:\Users\bradl\dev`. Open **Table → Setup**, choose both Commander decks, and use **Deal One** for a live game or **Run Batch** for a series of games under one pinned setup. Finish the current game before restarting Steve after a server change. See [the Magic table](docs/MAGIC.md#commander-setup) and the [Commander learning roadmap](docs/COMMANDER-ROADMAP.md).
+The XMage server, mage-bench and launchers live in `C:\Users\bradl\dev`. Open **Table → Setup**, choose a format and two decks, and use **Deal One** for a live game or **Run Batch** to pin settings across games. Finish the current game before restarting Steve after a server change. [Setup guide](docs/MAGIC.md#commander-setup)
+
+Completed Autonomous and Coaching games appear under the piloted deck in **Workshop → Deck Memory**. You can extract lessons, see why candidates were kept or rejected, and review eligible proposals there. Open **Planner** from the Game Table to see Steve's active plan or inspect a recorded decision. You can send that decision's board to an already open idle Game Table. [Workshop guide](docs/MAGIC.md#workshop) · [Planner guide](docs/MAGIC.md#planner-and-decision-replay)
 
 **Build cards & rules** in Workshop prepares the local card catalog and searchable rules. The [command-line guide](docs/MAGIC.md#running-games) covers the existing launcher scripts and `node server/magic/summarize.mjs`.
 
@@ -25,7 +27,8 @@ The XMage server, mage-bench and launchers live in `C:\Users\bradl\dev`. Open **
 
 | Tab | What it's for |
 | --- | --- |
-| **Table** | Commander setup, live play, coaching, live Memory and Mind & Scoring. |
+| **Table** | Commander and Modern setup, live play, coaching, live Memory and Mind & Scoring. |
+| **Planner** | Active strategy and plan, with a decision timeline for board, policy, execution and recall evidence. |
 | **Workshop** | Brew and edit decks, save list versions, inspect deck analytics, and train deck memory. |
 | **Steve's dock** | Chat and the Mood Prism beside most views. On the Table, **Coach & Score** puts coaching and feedback in its own workspace, and **Game** gives the board the full width. |
 | **Memory** | Memory map, saved conversations and games to review, identity notes, and snapshots. |

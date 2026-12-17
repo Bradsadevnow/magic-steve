@@ -96,6 +96,10 @@ Calibration is one autonomous stock Elven Empire mirror against XMage on Command
 
 Use this game as the fixed input to the grounded extractor. Inspect every proposed and rejected lesson for decision utility, grounding, applicability, general knowledge lineage and revisability. A run can yield zero lessons. Tune and freeze extraction on the fixed record before collecting fresh learning games. Measure subsequent decisions under the frozen pipeline, keeping gameplay and extraction calibration evidence separate. No manual lesson authoring or admissions during calibration. [Decision](DECISIONS.md#d-030-calibrate-extraction-before-measuring-learning-2026-12-16-status-accepted)
 
+### Modern extraction calibration
+
+The turn-six Jund win over Hammer Time (`2026-12-17_20-12-45_knowledge`, Workshop exchange 60) verified that a completed Autonomous game played with Empty memory reaches the piloted deck. Brad's extraction completed with zero proposals before the diagnostic report was added. Use the same archive to check candidate utility and grounding once the provider is reachable. **Extraction details** records the latest attempt, and **Inspect decision** opens the cited board, intent and execution evidence in Planner. Keep the Jund and Elven Empire calibration records separate. Their matchups, formats and pinned knowledge differ. [Handoff verification](HANDOFF.md#verification)
+
 ## Replay scoring
 
 | Relevant memory retrieved | Correct decision | Interpretation |
@@ -150,7 +154,7 @@ The [bridge telemetry patch](MAGIC.md#bridge-build) buffers up to 256 ordered st
 
 ### Current replay and planning tools
 
-Environment 12 records memory citations. Commander environment 13 records shadow task scheduling and task dependencies. Mind & Scoring replays each decision from its own records. The separate Planner shows the live ledger. Setup offers **Latest** and **Empty** memory conditions.
+Environment 12 records memory citations. Commander environment 13 records shadow task scheduling and task dependencies. Mind & Scoring replays each decision from its own records. Planner combines the active ledger with a newest-first decision timeline for Live and Replay and can send the selected recorded board to an idle Game Table. Setup offers **Latest** and **Empty** memory conditions. [Planner guide](MAGIC.md#planner-and-decision-replay)
 
 ### Step 3 implementation checkpoint
 

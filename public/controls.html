@@ -286,6 +286,16 @@
         </header>
 
         <div id="table-screen-game" class="table-screen">
+          <aside id="table-board-replay" class="table-board-replay" hidden>
+            <div>
+              <strong>Before Steve decided</strong>
+              <p id="table-board-replay-message" class="subtext" role="status"></p>
+            </div>
+            <div class="row">
+              <a id="table-board-replay-planner" class="btn sm quiet" target="steve-planner" rel="noopener">Open in Planner</a>
+              <button id="table-board-replay-exit" class="btn sm" type="button">Return to live game</button>
+            </div>
+          </aside>
           <div id="table-empty" class="card table-empty">
             <p class="subtext">No active game on the table.</p>
             <button id="table-load-sample" class="btn sm quiet" type="button">🧪 Preview sample board (Turn 13)</button>

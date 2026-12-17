@@ -28,6 +28,12 @@ For automatic Workshop filing, the Setup suite covers practice and benchmark bat
 
 The combat overlay fixture in `tests/cockpit.test.mjs` checks separate paths for two same-name blockers, a named planeswalker defender, a missing endpoint, and clearing older arrows when the current observation reports empty combat.
 
+Run `node --test tests/planner-audit.test.mjs tests/planner-feed.test.mjs tests/workshop.test.mjs tests/cockpit.test.mjs` for the shared Planner timeline and Table replay. The fixtures cover stable replay selection during reconnect, exact ledger and observation matching, missing historical fields, retry and conflict surfacing, and a new game recording the Warden receipt and bridge response against its original choice.
+
+The cockpit replay fixtures check that Planner targets the most recently focused idle Game Table, forwards the loaded board without fetching it again, and leaves other screens and live games alone. They also cover late replies, missing snapshots, and restoring the latest live state when replay ends.
+
+December 17, 2026. The full Node suite passed 360 tests. A separate Chrome check on an isolated server used the archived Jund win to verify #42 and #115, the final Active plan above the pinned historical intent, the board update in an already open idle Table, and **Return to live game**. Live capture of the expanded Planner execution evidence in an XMage match remains open.
+
 The cast-from-exile fixture in `tests/magic.test.mjs` covers Ragavan’s observed bridge shape, including an `activate` choice carrying a cast ability. It checks the prompt, ID-based submission through Warden to a scripted bridge, and the follow-up cast prompt. Resolving a stolen spell in live XMage remains a separate check.
 
 The isolated suite passed **307 tests** after the feedback attribution and observation gap fixes on base `f7badd5`. The 307-test checkpoint used Commander environment 16 and legacy Table environment 12. The earlier 315-test pass covered the first Table and dock editor before Coach & Score and the newer Commander changes. Tests use isolated data. On Windows, use `npm.cmd test` if the PowerShell shim is blocked.
@@ -97,6 +103,10 @@ Raw records were written to temporary folders `steve-gemma-game-F01m6l`, `steve-
 ### Grounded Workshop learning
 
 The deck-memory integration test exercises the path from a Workshop game archive to proposal review. It covers Command Tower contradicting a false structured premise, an unanchored decision, prose that contradicts the board despite a valid structured check, rejection of legacy ungrounded pending proposals, and a checked hypothesis surviving an immutable revision with decision-type filtering.
+
+The same fixture sends both model requests through the OpenAI adapter against a fake endpoint that enforces the JSON-mode message requirement. This covers the candidate extraction call and the grounding review call that runs only when a candidate survives the recorded-fact checks.
+
+The fixture also checks that the reviewer receives the public board and chosen move for the cited decision, including a failed review followed by a retry. Candidate explanations persist across a reload. The cockpit test covers showing the report when no candidates were proposed or none survived.
 
 December 16, 2026. An isolated copy of Elven Empire preserved 106 existing memories at revision 180 and cleared its copied main branch at revision 181. The grounded experiment branch began at revision 0. GPT-OSS 20B proposed the no-early-green explanation again on the focused source loss, and the separate review blocked it. The opening excerpt from win `2026-12-15_22-47-07_knowledge` also yielded zero admissible lessons. No lesson was admitted in either live-model extraction. The synthetic test covers a positive admission with simulated model replies.
 

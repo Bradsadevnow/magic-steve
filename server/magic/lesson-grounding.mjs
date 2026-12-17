@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { openingHandFeasibility } from './decide.mjs';
 import { refsInTurn } from './evidence.mjs';
-import { GAME_ID } from './file-game.mjs';
+import { describeMove, GAME_ID } from './file-game.mjs';
 import { inferDecisionType } from '../knowledge-context.mjs';
 import { gameMatchup } from './archetypes.mjs';
 
@@ -17,6 +17,10 @@ export function lessonEvidence(game, directory) {
     const own = row.visible_state?.board?.find(seat => seat.is_you === true);
     if (!own || !Number.isSafeInteger(row.n)) continue;
     const facts = {};
+    const move = describeMove(row);
+    if (row.attempts?.some(attempt => attempt.result === 'ok') || (row.brad_move?.args && !row.brad_move.error)) {
+      facts.move = move;
+    }
     if (Number.isFinite(own.life)) facts.own_life = own.life;
     if (Array.isArray(own.battlefield)) facts.own_permanents = own.battlefield.length;
     const hand = own.hand;
@@ -34,7 +38,19 @@ export function lessonEvidence(game, directory) {
     const principles = (row.knowledge_recall?.nodes ?? [])
       .filter(node => node.id != null && Number.isSafeInteger(node.revision))
       .map(node => `${node.id}@r${node.revision}`);
-    records.set(row.n, { n: row.n, observation: row.observation ?? null, message: row.message, decisionType: inferDecisionType(row), facts, principles });
+    const { board, stack, combat } = row.visible_state;
+    records.set(row.n, {
+      n: row.n, observation: row.observation ?? null, message: row.message, context: row.context,
+      decisionType: inferDecisionType(row), facts, principles,
+      evidence: {
+        board: board.map(seat => ({
+          player: seat.name, isYou: seat.is_you === true, life: seat.life,
+          battlefield: seat.battlefield?.map(({ id, name, power, toughness, tapped, attachments, attached_to }) =>
+            ({ id, name, power, toughness, tapped, attachments, attachedTo: attached_to })),
+        })),
+        stack, combat, move, decidedBy: row.decided_by, outcome: row.outcome,
+      },
+    });
   }
   // The game's matchup (environment 24): a lesson learned here says which opponent archetype it was learned against.
   try { records.matchup = gameMatchup(JSON.parse(fs.readFileSync(path.join(directory, game, 'meta.json'), 'utf8'))); } catch { records.matchup = null; }

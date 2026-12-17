@@ -26,15 +26,18 @@ test('Workshop game extraction checks quoted opening-hand premises before review
   const { load, dataDir, setCleanup } = makeTempServer(t);
   const memory = await load('memory.mjs');
   const { fileWorkshopGameExchange, getDeckMemoryRevision } = await load('deck-memory.mjs');
-  const { extractMemoryExchange } = await load('memory-extraction.mjs');
+  const { extractMemoryExchange, getMemoryExchange } = await load('memory-extraction.mjs');
   const { gamesDir } = await load('magic/record.mjs');
-  const previousBrain = process.env.STEVE_BRAIN;
-  process.env.STEVE_BRAIN = 'local';
+  const env = { STEVE_JOBS_BRAIN: 'openai', STEVE_OPENAI_API_KEY: 'fixture-key' };
+  const previousEnv = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
+  Object.assign(process.env, env);
   memory.initMemoryStore();
   setCleanup(() => {
     memory.closeMemoryStore();
-    if (previousBrain === undefined) delete process.env.STEVE_BRAIN;
-    else process.env.STEVE_BRAIN = previousBrain;
+    for (const [key, value] of Object.entries(previousEnv)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
   });
   const game = '2026-12-16_18-06-26_knowledge';
   const deckId = 'workshop:elves';
@@ -47,17 +50,35 @@ test('Workshop game extraction checks quoted opening-hand premises before review
   const hand = [{ name: 'Command Tower', is_land: true }, { name: 'Swamp' }];
   fs.writeFileSync(path.join(folder, 'decisions.jsonl'), JSON.stringify({
     n: 2, observation: 'O3', message: 'Mulligan for free, draw another 7 cards?',
-    visible_state: { board: [{ is_you: true, hand_size: 2, hand, commanders: ['Lathril, Blade of the Elves'] }] },
+    attempts: [{ result: 'ok', move: { args: { choice: 'yes' } } }],
+    visible_state: { board: [{ name: 'Steve', is_you: true, hand_size: 2, hand, commanders: ['Lathril, Blade of the Elves'] },
+      { name: 'Mage', battlefield: [{ id: 'p17', name: 'Colossus Hammer' }], hand: [{ name: 'Hidden card' }] }] },
   }) + '\n');
   const quote = 'This hand has no early green source.';
   const filed = fileWorkshopGameExchange({ gameId: game, deckId, turns: [
     { role: 'assistant', kind: 'in_game', game_turn: 1, decisions: [2], content: `1. (#2) ${quote}` },
   ] });
-  const { exchange, dropped } = await extractMemoryExchange(filed.exchangeId, {
-    callModel: async ({ messages }) => {
+  const calls = [];
+  let failReview = true;
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(url, 'https://api.openai.com/v1/chat/completions');
+    const { messages, response_format } = JSON.parse(options.body);
+    assert.deepEqual(response_format, { type: 'json_object' });
+    calls.push(messages[0].content);
+    if (!messages.some(message => /json/iu.test(message.content))) {
+      return Response.json({ error: { message: 'JSON mode requires a message requesting JSON.' } }, { status: 400 });
+    }
+    if (failReview && messages[0].content.startsWith('Check whether the wording')) {
+      return Response.json({ error: { message: 'Fixture grounding review failed.' } }, { status: 400 });
+    }
+    const answer = (() => {
       if (messages[0].content.startsWith('Check whether the wording')) {
         const candidates = JSON.parse(messages[1].content);
         assert.equal(candidates.length, 2);
+        const [decision] = candidates[0].decisions;
+        assert.equal(decision.evidence.move, 'chose yes');
+        assert.deepEqual(decision.evidence.board[1].battlefield, [{ id: 'p17', name: 'Colossus Hammer' }]);
+        assert.equal(decision.evidence.board[1].hand, undefined, 'keep the opponent hand out of the reviewer prompt');
         return { model: 'fixture-auditor', content: JSON.stringify({ verdicts: [
           { index: 0, verdict: 'consistent', reason: 'Green was available from the first land.' },
           { index: 1, verdict: 'contradicted', reason: 'The wording denies a known source.' },
@@ -65,6 +86,8 @@ test('Workshop game extraction checks quoted opening-hand premises before review
       }
       const { turns, observedFacts } = JSON.parse(messages[1].content);
       assert.equal(observedFacts[0].facts['first_land.G'], true);
+      assert.equal(observedFacts[0].facts.move, 'chose yes');
+      assert.equal(observedFacts[0].evidence, undefined, 'send the full board only for reviewed decisions');
       assert.equal(turns[0].kind, 'in_game');
       const proposal = expected => ({
         about: 'steve', key: 'opening_green', category: 'mistake', action: 'new', reason: 'Affects a keep.',
@@ -77,12 +100,27 @@ test('Workshop game extraction checks quoted opening-hand premises before review
         ...proposal(true), key: 'uncited', fact: 'Steve should check other openings.',
         learning: { ...proposal(true).learning, checks: [{ decision: 3, field: 'first_land.G', expected: true }] },
       }, { ...proposal(true), key: 'false_prose', fact: 'Steve correctly ruled out green on the first land.' }] }) };
-    },
+    })();
+    return Response.json({ model: answer.model, choices: [{ message: { content: answer.content }, finish_reason: 'stop' }] });
   });
+  await assert.rejects(extractMemoryExchange(filed.exchangeId), /Fixture grounding review failed/);
+  const failed = getMemoryExchange(filed.exchangeId);
+  assert.equal(failed.status, 'unprocessed');
+  assert.equal(failed.proposals.length, 0);
+  assert.deepEqual(failed.extractionDiagnostics.candidates.map(item => item.status), ['rejected', 'uncommitted', 'rejected', 'uncommitted']);
+  failReview = false;
+  calls.length = 0;
+  const { exchange, dropped } = await extractMemoryExchange(filed.exchangeId);
+  assert.equal(calls.length, 2, 'both extraction and grounding review must pass the JSON-mode requirement');
   assert.equal(exchange.proposals.length, 1);
   assert.match(dropped[0].why, /recorded true, claimed false/u);
   assert.match(dropped[1].why, /anchored in a cited decision/u);
   assert.match(dropped[2].why, /wording denies/u);
+  const { extractionDiagnostics } = getMemoryExchange(filed.exchangeId);
+  assert.deepEqual(extractionDiagnostics.candidates.map(item => item.status), ['rejected', 'staged', 'rejected', 'rejected']);
+  assert.match(extractionDiagnostics.candidates[0].reasons[0], /recorded true, claimed false/u);
+  assert.match(extractionDiagnostics.candidates[3].reasons[0], /wording denies/u);
+  assert.deepEqual(extractionDiagnostics.candidates[3].decisions, [2]);
   assert.deepEqual(exchange.proposals[0].grounding.checks, [{ decision: 2, observation: 'O3', field: 'first_land.G', observed: true }]);
   assert.equal(memory.reviewProposal(exchange.proposals[0].id, 'approved').ok, true);
   const { revision, items: [item] } = getDeckMemoryRevision({ deckId });

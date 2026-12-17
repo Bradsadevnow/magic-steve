@@ -45,12 +45,14 @@ test('a ledger update is diffed into the changes the window animates', () => {
   assert.deepEqual(ledgerDiff(null, turn2), { added: [], completed: [], dropped: [], revised: [] }, 'the first look at a game animates nothing');
 });
 
-test('the Planner catches up from the initial snapshot when its socket reconnects', async t => {
+test('the Planner shows one audit view through reconnects and pinned replay', async t => {
   const node = () => ({
-    dataset: {}, style: { setProperty() {} }, children: [],
+    dataset: {}, style: { setProperty() {} }, children: [], listeners: {},
     append(...children) { this.children.push(...children); },
     replaceChildren(...children) { this.children = children; },
     querySelector() { return null; },
+    setAttribute() {},
+    addEventListener(type, listener) { this.listeners[type] = listener; },
   });
   const root = node();
   const sockets = [];
@@ -61,11 +63,9 @@ test('the Planner catches up from the initial snapshot when its socket reconnect
     receive(message) { this.listeners.message({ data: JSON.stringify(message) }); }
   }
   const globals = {
-    document: { documentElement: node(), getElementById: () => root, createElement: node, addEventListener() {} },
-    location: { protocol: 'http:', host: 'localhost' },
-    matchMedia: () => ({ matches: true }),
-    requestAnimationFrame() {},
-    addEventListener() {},
+    document: { getElementById: () => root, createElement: node },
+    location: { protocol: 'http:', host: 'localhost', search: '' },
+    history: { replaceState() {} },
     WebSocket: Socket,
   };
   for (const [key, value] of Object.entries(globals)) {
@@ -73,23 +73,68 @@ test('the Planner catches up from the initial snapshot when its socket reconnect
     Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
     t.after(() => previous ? Object.defineProperty(globalThis, key, previous) : delete globalThis[key]);
   }
+  const table = (id, n, ledger = id === 'game1' ? turn2 : turn1) =>
+    ({ active: true, game: { id, status: 'running' }, decisions: [{ n }], ledger });
   let initial;
-  t.mock.method(globalThis, 'fetch', () => new Promise(resolve => { initial = resolve; }));
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', url => {
+    if (url.endsWith('/state')) return new Promise(resolve => { initial = resolve; });
+    if (url.endsWith('/recent')) return Promise.resolve(Response.json({ ok: true, games: [] }));
+    const query = new URL(url, 'http://localhost').searchParams;
+    const game = query.get('id');
+    const pinned = query.get('n');
+    calls.push({ game, pinned });
+    const latest = game === 'game1' ? 9 : 10;
+    const n = pinned ? Number(pinned) : latest;
+    return Promise.resolve(Response.json({ ok: true,
+      timeline: [
+        { n: 6, turn: 1, message: 'Play a land', flags: [] },
+        { n: 7, turn: 2, message: 'Pass', move: 'passed', routine: true, flags: [] },
+        { n: 8, turn: 2, message: 'Pass', move: 'passed', routine: true, flags: [] },
+        { n: latest, turn: 2, message: 'Play a card', flags: ['Strategy change'] },
+      ],
+      frame: { n, context: 'Combat', before: {}, ledger: game === 'game1' && !pinned ? turn2 : turn1,
+        execution: [], coaching: [], attempts: [], planning: [], changes: [], payments: [], events: [] },
+    }));
+  });
+  let scheduled;
+  t.mock.method(globalThis, 'setTimeout', callback => { scheduled = callback; return 1; });
+  const settle = () => new Promise(resolve => setImmediate(resolve));
   await import('../public/js/planner-popout.js');
-  const table = ledger => ({ active: true, game: { id: 'game1', status: 'running' }, ledger });
-  const contents = n => [n.textContent, ...n.children.map(contents)].join(' ');
-  sockets[0].receive({ type: 'init', magic: table(turn2) });
-  initial(Response.json({ ok: true, ...table(turn1) }));
-  await new Promise(resolve => setImmediate(resolve));
+  const contents = n => [n?.textContent, ...(n?.children ?? []).map(contents)].join(' ');
+  const find = (n, predicate) => predicate(n) ? n : n.children?.filter(child => child && typeof child === 'object')
+    .map(child => find(child, predicate)).find(Boolean);
+  sockets[0].receive({ type: 'init', magic: table('game1', 9) });
+  initial(Response.json({ ok: true, ...table('old-game', 1) }));
+  await settle();
   assert.match(contents(root), /Rebuild with tokens/);
+  const overview = () => contents(find(root, item => item.className === 'pp-overview-host'));
+  const frame = () => contents(find(root, item => item.className?.includes('pp-audit-frame')));
+  assert.match(overview(), /Active plan.*Live game.*Rebuild with tokens/);
+  const timeline = find(root, item => item.className?.includes('pp-audit-timeline'));
+  assert.match(contents(timeline), /Turn 2.*#9.*2 routine passes.*#8.*#7.*Turn 1.*#6/);
+  assert.ok(!calls.some(call => call.game === 'old-game'));
 
-  let reconnect;
-  const timer = t.mock.method(globalThis, 'setTimeout', callback => { reconnect = callback; });
+  find(root, item => item.dataset?.decision === 8).listeners.click();
+  await settle();
+  assert.match(contents(root), /#8 · Decision/);
+  assert.match(frame(), /Go wide/);
+  assert.doesNotMatch(frame(), /Rebuild with tokens/);
+  assert.match(overview(), /Rebuild with tokens/);
+  sockets[0].receive({ type: 'magic_update', table: table('game1', 9, {
+    revision: turn2.revision + 1, entries: turn2.entries.map(item => item.id === 'strategy2'
+      ? { ...item, versions: [{ text: 'Pressure with tokens now' }] } : item),
+  }) });
+  assert.match(overview(), /Pressure with tokens now/);
+  assert.match(frame(), /Go wide/);
+
   sockets[0].listeners.close();
-  assert.match(contents(root), /Reconnecting/);
-  timer.mock.restore();
-  reconnect();
-  sockets[1].receive({ type: 'init', magic: { ...table(turn1), game: { id: 'game2', status: 'running' } } });
-  assert.match(contents(root), /Go wide/);
-  assert.doesNotMatch(contents(root), /Reconnecting|Rebuild with tokens/);
+  scheduled();
+  sockets[1].receive({ type: 'init', magic: table('game2', 10) });
+  await settle();
+  assert.equal(calls.at(-1).game, 'game1', 'reconnect preserves the pinned game');
+  find(root, item => item.textContent === '● Live').listeners.click();
+  await settle();
+  assert.deepEqual(calls.at(-1), { game: 'game2', pinned: null });
+  assert.match(contents(root), /#10 · Decision/);
 });

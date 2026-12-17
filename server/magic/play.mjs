@@ -791,6 +791,37 @@ async function playGameLoop({
       } }),
       ...(p.items ? { items: p.items, total_min: p.total_min ?? null, total_max: p.total_max ?? null } : {}),
     };
+    // Keep the actual decision context. A reconsideration may replace it with a newly observed position.
+    function captureAuditBefore() {
+      row.audit ??= { execution: [] };
+      row.audit.before = {
+        observation: basedOn?.observation ?? null, revision: basedOn?.revision ?? null,
+        turn: basedOn?.turn ?? null, active_player: basedOn?.active_player ?? null,
+        priority_player: basedOn?.priority_player ?? null, phase: basedOn?.phase ?? null, step: basedOn?.step ?? null,
+        context: p.context, board: Array.isArray(p.board) ? seatBoard(p.board) : null,
+        stack: structuredClone(p.stack ?? null), combat: structuredClone(p.combat ?? null),
+        ledger: planningOn ? structuredClone(ledger) : null,
+      };
+    }
+    function captureExecution(actor, r, attempt = null) {
+      if (!row.audit) return;
+      const response = r.fetched;
+      const error = r.decision === 'ACCEPT' ? bridgeRejected(response) : null;
+      const beforeSeq = basedOn?.game_seq ?? p.game_seq;
+      const newer = Number.isSafeInteger(response?.game_seq) && Number.isSafeInteger(beforeSeq) && response.game_seq > beforeSeq;
+      row.audit.execution.push({
+        actor, attempt, receipt: r.receipt?.id ?? null, warden: r.decision,
+        authorized: r.decision === 'ACCEPT' ? r.receipt?.claim ?? null : null,
+        bridge: r.decision !== 'ACCEPT' ? null : error
+          ? { status: 'rejected', error } : response ? {
+            status: 'accepted', gameSeq: response.game_seq ?? null, message: response.message ?? null,
+            context: response.context ?? null, board: newer && Array.isArray(response.board) ? seatBoard(response.board) : null,
+            stack: newer ? response.stack ?? null : null, combat: newer ? response.combat ?? null : null,
+            gameOver: response.game_over === true || response.player_dead === true,
+          } : null,
+      });
+    }
+    if (commander) captureAuditBefore();
     let next = null;
     // The shadow scheduler & WireSteve policy trace: resolved against live decision + pinned versions.
     const schedule = scheduler === 'shadow' && planningOn && !onlyPass(p) ? scheduleTasks(ledger, p) : null;
@@ -825,6 +856,7 @@ async function playGameLoop({
         next = current;
       } else {
         const r = await warden.act('table_runtime', 'mtg_pass', {}, 'Passing is the only legal option.');
+        captureExecution('runtime', r);
         record.receipt(r.receipt);
         row.outcome = 'auto_passed';
         row.decided_by = 'auto';
@@ -836,6 +868,7 @@ async function playGameLoop({
       // Coaching only: the runtime may hold here (pause, step) before Steve is asked.
       if (control?.beforeDecision) await control.beforeDecision({ p, n: row.n, turn: row.turn });
       async function decisionPrompt() {
+        if (commander) captureAuditBefore();
         if (situation) row.prompt_revision = basedOn?.revision ?? null;
         const startPolicy = clock();
         const activeTrace = resolveTrace();
@@ -1053,6 +1086,7 @@ async function playGameLoop({
               } else {
                 if (verdict?.action === 'approve') (row.coaching ||= []).push({ kind: 'approve', at_attempt: attempt });
                 const r = await warden.act('steve', v.verb, v.args, v.why);
+                captureExecution('steve', r, attempt);
                 notePayment(a, parsed.reply, v, r.payment);
                 if (a.payment) r.receipt.delegated_payment = a.payment;
                 record.receipt(r.receipt);
@@ -1128,6 +1162,7 @@ async function playGameLoop({
         const v = validateMove(brad.reply);
         if (v.ok) {
           const r = await warden.act('brad', v.verb, v.args, brad.why || 'Brad picked this move.');
+          captureExecution('brad', r);
           const paymentAttempt = {};
           notePayment(paymentAttempt, brad.reply, v, r.payment);
           if (paymentAttempt.payment) r.receipt.delegated_payment = paymentAttempt.payment;
@@ -1198,6 +1233,7 @@ async function playGameLoop({
           endReason = 'stopped';
         } else {
           const r = await warden.act('table_runtime', fb.verb, fb.args, `Steve failed twice (${lastError}); keeping the game moving.`);
+          captureExecution('runtime', r);
           record.receipt(r.receipt);
           strictPaymentStop = null;
           row.outcome = fb.label;

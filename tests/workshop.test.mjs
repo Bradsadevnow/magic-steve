@@ -193,6 +193,15 @@ test('A Workshop game pins deck memory and shared revisions, deals exported Comm
   assert.equal(seen.some(messages => /THIS DECK’S PLAYBOOK/.test(messages.at(-1).content)), false);
   assert.ok(recallScopes.some(s => s?.deckId === deck.deckId && s?.memoryBranch === 'main'));
   assert.deepEqual(filed, [game.id]);
+  const [recorded] = game.decisions;
+  const [execution] = recorded.audit.execution;
+  const receipts = fs.readFileSync(path.join(dir, game.id, 'receipts.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
+  assert.deepEqual(recorded.audit.before.board, state.board);
+  assert.ok(recorded.audit.before.ledger.entries.length);
+  assert.equal(execution.receipt, receipts.find(receipt => receipt.claim?.args?.choice === 'p8').id);
+  assert.deepEqual(execution.authorized.args, { choice: 'p8' });
+  assert.equal(execution.bridge.status, 'accepted');
+  assert.equal(execution.bridge.gameOver, true);
 
   const unrelated = createGameRecord({ mode: 'planning', deck: 'Red Workshop' }, { dir });
   unrelated.finish({ end_reason: 'game_over', winner: 'opponent' });

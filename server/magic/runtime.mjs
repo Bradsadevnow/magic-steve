@@ -465,13 +465,18 @@ export function createMagicRuntime({
         }
       }
     },
-    history(id) {
+    history(id, { includeFinalLedger = false } = {}) {
       const folder = id ? path.join(dir || gamesDir(), id) : game?.folder;
       if (!folder || !fs.existsSync(folder)) return null;
       const read = (name) => (fs.existsSync(path.join(folder, name)) ? fs.readFileSync(path.join(folder, name), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
       const metaPath = path.join(folder, 'meta.json');
-      const memoryPin = fs.existsSync(metaPath) ? JSON.parse(fs.readFileSync(metaPath, 'utf8')).workshop?.deck_memory ?? null : null;
-      return { id: path.basename(folder), memoryPin, decisions: read('decisions.jsonl'), plans: read('plans.jsonl'), events: read('events.jsonl'),
+      const meta = fs.existsSync(metaPath) ? JSON.parse(fs.readFileSync(metaPath, 'utf8')) : {};
+      const memoryPin = meta.workshop?.deck_memory ?? null;
+      const table = { deck: meta.deck, opponent: meta.opponent_deck, commanders: meta.workshop?.commanders, matchup: meta.workshop?.matchup };
+      const resultPath = path.join(folder, 'result.json');
+      const finalLedger = includeFinalLedger && fs.existsSync(resultPath) ? JSON.parse(fs.readFileSync(resultPath, 'utf8')).ledger ?? null : null;
+      return { id: path.basename(folder), memoryPin, table, ...(includeFinalLedger && { finalLedger }),
+        decisions: read('decisions.jsonl'), plans: read('plans.jsonl'), events: read('events.jsonl'),
         observations: read('observations.jsonl'), coach: read('coach.jsonl'), recalls: read('recall.jsonl'), memory_use: read('memory-use.jsonl') };
     },
     planningOn: () => Boolean(game && PLANNING_MODES.has(game.opts.mode)),
