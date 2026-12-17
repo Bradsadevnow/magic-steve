@@ -29,7 +29,7 @@
  * Warden).
  */
 import { castChoice, hasPayment, paymentFields } from './mana-payment.mjs';
-import { auditPolicyCompliance, resolvePolicies, scheduleOutcome, scheduleTasks, verifyExceptionRequest } from './scheduler.mjs';
+import { auditPolicyCompliance, resolvePolicies, scheduleOutcome, scheduleTasks, taskMetrics, trackerLines, verifyExceptionRequest } from './scheduler.mjs';
 import { performance } from 'node:perf_hooks';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -510,6 +510,7 @@ async function playGameLoop({
   let lastBoard = null;
   let pendingPlanningChanges = [];
 
+  const taskRows = []; // environment 33: what each scheduled decision did with his tasks, for the game's task numbers
   const totals = {
     decisions: 0, asked: 0, first_attempt_valid: 0, model_calls: 0, prompt_tokens: 0, completion_tokens: 0,
     tokens_estimated: false, think_ms: [], outcomes: {}, turns: 0,
@@ -915,6 +916,11 @@ async function playGameLoop({
         if (remembered) prompt = `=== RECALLED LESSONS ===\n${remembered}\n\n${prompt}`;
         if (knowledgeText) { hasKnowledge = true; prompt = `=== DOMAIN KNOWLEDGE ===\n${knowledgeText}\n\n${prompt}`; }
         if (matchupText) prompt = `=== MATCHUP ===\n${matchupText}\n\n${prompt}`;
+        // Environment 33: where each task stands, from the schedule that ran in shadow. The exact lines are kept on the row
+        // so the Planner replay shows what he saw.
+        const tracker = schedule ? trackerLines(schedule, ledger, activeTrace) : [];
+        if (schedule) row.schedule.tracker = tracker;
+        if (tracker.length) prompt = `=== TASK TRACKER ===\n${tracker.join('\n')}\n\n${prompt}`;
         if (planningOn) {
           // Only the active ledger goes in; its full history stays in plans.jsonl.
           row.ledger_tokens = ledgerTokens(ledgerText);
@@ -1218,7 +1224,7 @@ async function playGameLoop({
             : checkAdherence(ledger, p, ok.move);
           Object.assign(row, checkServes(ledger, ok.parsed?.serves, row.plan_check, ok.move));
         }
-        if (schedule) row.schedule.outcome = scheduleOutcome(schedule, ok.move, ok.parsed?.serves ?? null);
+        if (schedule) row.schedule.outcome = scheduleOutcome(schedule, ok.move, ok.parsed?.serves ?? null, ok.parsed?.defer ?? null);
       } else if (superseded) {
         row.outcome = 'situation_superseded';
         row.decided_by = null;
@@ -1268,6 +1274,7 @@ async function playGameLoop({
     row.think_ms = Math.round((fulfillStartedAt ?? clock()) - t0);
     if (row.decided_by !== 'auto') totals.think_ms.push(row.think_ms);
     totals.decisions += 1;
+    if (row.schedule) taskRows.push({ schedule: { outcome: row.schedule.outcome ?? null }, decided_by: row.decided_by, serves: row.serves ?? null });
     totals.outcomes[row.outcome] = (totals.outcomes[row.outcome] || 0) + 1;
     if (commander) {
       const history = await evidence.pull(row.n);
@@ -1287,6 +1294,7 @@ async function playGameLoop({
 
   const winner = decideWinner({ endReason, last: p, lastBoard, logText: evidence.logText });
   if (['game_over', 'player_dead'].includes(endReason)) finishCommanderGoal(ledger, { winner, turn: totals.turns, decision: totals.decisions, endReason });
+  if (taskRows.length) totals.tasks = taskMetrics(taskRows, ledger);
   if (totals.memory) {
     totals.memory.distinct = recalledIds.size;
     totals.memory.recalled = Object.fromEntries(recalledIds);

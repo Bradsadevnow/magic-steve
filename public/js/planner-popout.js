@@ -126,6 +126,7 @@ async function load() {
     state.timeline = data.timeline;
     state.frame = data.frame;
     state.overview = data.overview;
+    state.tasks = data.tasks ?? null;
     state.loadedGame = game;
     if (state.announceBoard && data.frame) {
       state.announceBoard = false;
@@ -240,6 +241,7 @@ function renderOverview() {
   }
   if (entries.length) overview.append(grid);
   else overview.append(sub(ledger ? 'No active or proposed entries.' : live ? 'Waiting for the first plan.' : 'No recorded plan to summarize.'));
+  if (state.tasks && state.loadedGame === selected) overview.append(taskStrip(state.tasks));
   overviewHost.replaceChildren(overview);
 }
 
@@ -449,6 +451,54 @@ function changesView(frame) {
   return box;
 }
 
+// Environment 33: the TASK TRACKER exactly as his prompt showed it, one styled row per line, then what his move did.
+const TRACK_KINDS = [['▶', 'ready', 'Ready'], ['⚠', 'warn', 'Policy'], ['⏸', 'blocked', 'Blocked'], ['…', 'pursuing', 'Pursuing'], ['✓', 'done', 'Done']];
+function trackerView(frame) {
+  if (!frame.schedule && !frame.tracker) return null;
+  const box = panel('Task tracker', 'pp-tracker');
+  if (!frame.tracker) {
+    box.append(sub('Not shown to Steve: this decision was recorded before environment 33.'));
+  } else if (!frame.tracker.length) {
+    box.append(sub('Nothing to track at this decision, so his prompt had no TASK TRACKER block.'));
+  } else {
+    const list = el('div', 'pp-track-list');
+    for (const line of frame.tracker) {
+      const text = line.trim();
+      const [glyph, kind, label] = TRACK_KINDS.find(([g]) => text.startsWith(g)) ?? ['', 'note', ''];
+      const row = el('div', `pp-track-line kind-${kind}`);
+      if (glyph) row.append(el('span', 'pp-track-glyph', glyph), el('span', 'pp-track-label', label));
+      row.append(el('span', 'pp-track-text', glyph ? text.slice(glyph.length).replace(/^\s*(ready|blocked|pursuing|done):\s*/u, '') : text));
+      list.append(row);
+    }
+    box.append(list);
+    const exact = fold('Exact text in his prompt');
+    exact.append(el('pre', 'pp-record-text', frame.tracker.join('\n')));
+    box.append(exact);
+  }
+  const outcome = frame.schedule?.outcome;
+  if (outcome) box.append(el('p', `pp-track-outcome sched-${outcome.kind}${outcome.dependency_violation ? ' is-early' : ''}`, '🗓️ ' + outcomeText(outcome)));
+  return box;
+}
+
+const pct = (a, b) => (b ? Math.round((100 * a) / b) + '%' : '–');
+function taskStrip(t) {
+  const strip = el('div', 'pp-task-strip');
+  const chip = (label, value, hint, cls = '') => {
+    const c = el('span', 'pp-task-chip ' + cls);
+    c.title = hint;
+    c.append(el('strong', null, value), el('span', null, label));
+    strip.append(c);
+  };
+  const reasons = Object.entries(t.defer_reasons ?? {}).map(([k, v]) => `${k} ${v}`).join(', ');
+  chip('ready taken', `${t.took_ready}/${t.ready_decisions}`, `Uptake ${pct(t.took_ready, t.ready_decisions)}. A baseline, not a target: a justified deferral is good play.`, 'is-ready');
+  chip('deferred', `${t.deferred}`, `${t.deferred_with_reason} with a stated reason${reasons ? ` (${reasons})` : ''}.`, 'is-defer');
+  chip('done, verified', `${t.completed_verified}`, `Completed by the game's own evidence. ${t.completed_with_plan} more closed when their plan completed.`, 'is-done');
+  chip('dropped by Steve', `${t.abandoned_by_steve}`, `Tasks he abandoned or invalidated himself. ${t.closed_otherwise} more were closed by the engine or a cascade.`, 'is-drop');
+  chip('ahead of plan', `${t.dependency_violations}`, 'Moves that cast a task still waiting on another task.', t.dependency_violations ? 'is-early' : '');
+  chip('name a task', `${t.serves_a_task}/${t.decisions_with_tasks}`, 'Decisions whose "serves" names a specific task.', 'is-serves');
+  return strip;
+}
+
 function frameView(frame) {
   const body = el('div', 'pp-col pp-audit-frame');
   if (!frame) {
@@ -462,7 +512,7 @@ function frameView(frame) {
   const permalink = el('a', 'pp-decision-link', 'Link to #' + frame.n);
   permalink.href = deepLink(state.loadedGame, frame.n);
   intro.append(permalink);
-  body.append(intro, ledgerView(frame), observations(frame), executionView(frame), changesView(frame));
+  body.append(intro, ...[trackerView(frame)].filter(Boolean), ledgerView(frame), observations(frame), executionView(frame), changesView(frame));
   if (frame.trace || frame.payments.length) {
     const policies = renderWireSteve(document, { ...frame.trace, delegated_payments: frame.payments },
       { decisionN: frame.n, turn: frame.turn });
@@ -492,6 +542,10 @@ function timelineView() {
     button.dataset.decision = row.n;
     if (state.frame?.n === row.n) button.setAttribute('aria-current', 'step');
     button.append(el('strong', 'pp-id', '#' + row.n), el('span', null, row.move && row.move !== row.message ? row.move : row.message));
+    if (row.task) {
+      const took = row.task.kind === 'took_ready';
+      button.append(el('span', `pp-timeline-task ${took ? 'is-took' : 'is-defer'}`, took ? `▶ ${row.task.task}` : `⏭ deferred${row.task.defer ? ': ' + row.task.defer : ''}`));
+    }
     if (row.flags.length) button.append(el('span', 'pp-timeline-flags', row.flags.join(' · ')));
     return button;
   };

@@ -86,12 +86,17 @@ const PROMPTS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'prompts
  *  30 / 25 2026-12-17: a library search ("Select up to one Swamp or Mountain card") says which offered cards fit, or that
  *      none do; a pick that doesn't fit is refused before XMage sees it (searchFit).
  *  31 / 26 2026-12-17: exiled cards and cast-from-exile options show the catalog's mana cost when XMage sends none, and an
- *      X announcement says what each point of X costs, the mana he can see, and the most X can be (xCostLines). */
-export const TABLE_ENV_VERSION = 26;
+ *      X announcement says what each point of X costs, the mana he can see, and the most X can be (xCostLines).
+ *  32 / 27 2026-12-17: an activate option lists the abilities it can use now, in full ("Shadowspear (activate: Equip {2}
+ *      · {1}: …)"), instead of "(activate)"; XMage's cut-off ability text is completed from the card's rules.
+ *  33 / 27 2026-12-17 (the legacy Table runs no scheduler and is unchanged): a TASK TRACKER block shows where each task stands (ready with its choices, blocked, pursuing, and
+ *      done only when the game confirmed it); ready is an option, not an order, policies still govern, and he may say
+ *      why he deferred ("defer"). The exact lines are recorded for the Planner replay; totals.tasks keeps the numbers. */
+export const TABLE_ENV_VERSION = 27;
 // ENV_VERSION is every format game's environment (Modern and Commander share it; Brad moved to Modern on 2026-12-17
 // for 2-player balance). It was COMMANDER_TABLE_ENV_VERSION, and the history above says "Commander only" for the
 // versions from before the move. TABLE_ENV_VERSION is the legacy Table's.
-export const ENV_VERSION = 31;
+export const ENV_VERSION = 33;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -971,7 +976,24 @@ export function exileCast(p, choice) {
 
 /** One legal choice, with its answer set apart in quotes at the end. Game 2 showed that a
  * line starting "p13: land Mountain" gets copied whole; the quoted id is the thing to copy. */
-function choiceLine(c, owners, exiled) {
+/**
+ * The abilities an activate option can use now, in full (environment 32). XMage sends them as playable_abilities, cut at
+ * about 50 characters ("{1}: Permanents your opponents control lose hexpr..."), and the prompt showed only
+ * "Shadowspear (activate)". Steve never equipped Shadowspear in 77 games: Equip {2} was offered 25 times in five
+ * games, and he only ever clicked in for the hexproof ability. A cut-off ability is completed from the card's rules.
+ */
+function activeAbilities(c, rulesById) {
+  const offered = Array.isArray(c.playable_abilities) ? c.playable_abilities.map(a => String(a).trim()).filter(Boolean) : [];
+  if (!offered.length) return [];
+  const rules = (rulesById?.get(String(c.id)) ?? []).flatMap(r => [r.replace(/\{this\}/gu, c.name ?? ''), r]);
+  return offered.map(ability => {
+    if (!ability.endsWith('...')) return ability;
+    const head = ability.slice(0, -3).replace(/\{this\}/gu, c.name ?? '');
+    return rules.find(r => r.startsWith(head)) ?? ability;
+  });
+}
+
+function choiceLine(c, owners, exiled, rulesById) {
   const key = c.id ?? String(c.index);
   if (exiled) {
     // XMage leaves the cost off a cast-from-exile option: Steve cast the Mage's Walking Ballista "for free" off a
@@ -983,7 +1005,9 @@ function choiceLine(c, owners, exiled) {
   const reportedAbility = [c.source_card, c.ability_text].filter(Boolean).join(' - ');
   const what = c.description ?? (reportedAbility || (c.name === 'Ability' ? 'Ability (source and effect unavailable)' : c.name)) ?? key;
   const detail = [];
-  if (c.action && !c.description) detail.push(ACTION_WORDS[c.action] || c.action);
+  const abilities = c.action === 'activate' && !c.description ? activeAbilities(c, rulesById) : [];
+  if (abilities.length) detail.push(`activate: ${abilities.join(' · ')}`);
+  else if (c.action && !c.description) detail.push(ACTION_WORDS[c.action] || c.action);
   if (c.mana_cost) detail.push(c.mana_cost);
   if (c.power != null && c.toughness != null) detail.push(`${c.power}/${c.toughness}`);
   if (c.is_you) detail.push('you');
@@ -1160,7 +1184,10 @@ export function renderDecision(p, { recent = '', feasibility = false, paymentGui
     out.push('', isBlocker ? '=== AVAILABLE BLOCKERS (use these IDs before the colon in each pair) ==='
       : '=== LEGAL CHOICES (answer with the quoted id after the arrow) ===');
     const owners = permanentOwners(p.board);
-    for (const c of p.choices) out.push(choiceLine(c, owners, exileCast(p, c)));
+    const rulesById = new Map((p.board ?? []).flatMap(pl => ['battlefield', 'hand', 'graveyard', 'exile', 'command_zone']
+      .flatMap(zone => (Array.isArray(pl[zone]) ? pl[zone] : []))).filter(card => card?.id != null)
+      .map(card => [String(card.id), cleanRules(card.rules)]));
+    for (const c of p.choices) out.push(choiceLine(c, owners, exileCast(p, c), rulesById));
     const search = searchFit(p);
     if (search) {
       out.push(search.fits.length

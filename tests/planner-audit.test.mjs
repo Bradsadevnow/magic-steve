@@ -64,3 +64,22 @@ test('a missing historical snapshot stays missing and the recorded prompt can st
   assert.equal(frame.recall, null);
   assert.deepEqual(timeline[0].flags, ['Execution issue', 'Plan or policy conflict']);
 });
+
+test('env 33: the Planner carries the exact tracker, task badges, and the game task numbers', () => {
+  const tracker = ['▶ ready: task1 Cast Bowmasters → "p11"', 'A ready task is an option, not an order: answer the board first.'];
+  const history = { decisions: [
+    { n: 1, turn: 1, message: 'Play spells and abilities', outcome: 'chose', decided_by: 'steve', serves: 'task1',
+      schedule: { tasks: [], tracker, outcome: { kind: 'took_ready', task: 'task1', deferred: [] } } },
+    { n: 2, turn: 1, message: 'Play spells and abilities', outcome: 'chose', decided_by: 'steve', serves: 'none',
+      schedule: { tasks: [], tracker: [], outcome: { kind: 'other_move', task: null, deferred: ['task2'], defer: 'threat', dependency_violation: 'task3' } } },
+    { n: 3, turn: 2, message: 'Play spells and abilities', outcome: 'chose', decided_by: 'steve', schedule: { tasks: [], outcome: { kind: 'none_ready', task: null, deferred: [] } } },
+  ] };
+  const one = plannerAudit(history, 1);
+  assert.deepEqual(one.frame.tracker, tracker, 'the lines he saw, verbatim');
+  assert.deepEqual(plannerAudit(history, 2).frame.tracker, []);
+  assert.deepEqual(one.timeline.map(t => t.task), [{ kind: 'took_ready', task: 'task1', defer: null }, { kind: 'other_move', task: null, defer: 'threat' }, null]);
+  assert.ok(one.timeline[1].flags.includes('Ahead of plan'));
+  assert.deepEqual([one.tasks.ready_decisions, one.tasks.took_ready, one.tasks.deferred_with_reason, one.tasks.dependency_violations, one.tasks.serves_a_task],
+    [2, 1, 1, 1, 1]);
+  assert.equal(plannerAudit({ decisions: [{ n: 1, turn: 1 }] }).tasks, null, 'no schedule, no numbers');
+});

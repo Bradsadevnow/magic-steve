@@ -78,7 +78,12 @@ export function scheduleTasks(ledger, p) {
     const v = task.versions.at(-1);
     const base = { id: task.id, text: v.text, plan: task.parent };
     const waiting = (v.after ?? []).filter(id => activeIds.has(id));
-    if (waiting.length) return { ...base, status: 'blocked', reason: `waiting on ${waiting.join(', ')}` };
+    if (waiting.length) {
+      // What casting it now would be: a move the plan put after another task (a dependency violation, environment 33).
+      const early = [...new Set((v.criteria ?? []).filter(r => r.kind === 'cast' || (r.name && r.player !== 'opponent' && r.max == null))
+        .flatMap(r => castChoices(choices, r.name)))];
+      return { ...base, status: 'blocked', reason: `waiting on ${waiting.join(', ')}`, after: waiting, ...(early.length && { early }) };
+    }
     const ids = new Set();
     const reasons = [];
     let pursuing = false;
@@ -105,16 +110,100 @@ export function scheduleTasks(ledger, p) {
   return { tasks: out, ready: count('ready'), blocked: count('blocked'), pursuing: count('pursuing') };
 }
 
-/** What his move did with the schedule: took a ready task, deferred them (his call, not a fault), or neither. */
-export function scheduleOutcome(schedule, move, serves = null) {
+export const DEFER_REASONS = ['threat', 'better', 'save', 'changed'];
+
+/** His optional "defer" field, normalized: one of DEFER_REASONS, or null. */
+export function deferReason(value) {
+  const v = norm(value);
+  return DEFER_REASONS.includes(v) ? v : null;
+}
+
+/**
+ * What his move did with the schedule: took a ready task, deferred them (his call, not a fault), or neither. A deferral
+ * carries his optional reason (environment 33). Taking a task that waits on another is a dependency violation.
+ */
+export function scheduleOutcome(schedule, move, serves = null, defer = null) {
   if (!schedule?.tasks?.length) return null;
   const ready = schedule.tasks.filter(t => t.status === 'ready');
   const choice = move?.verb === 'mtg_pass' ? null : move?.args?.choice != null ? String(move.args.choice) : null;
+  const early = choice ? schedule.tasks.find(t => t.status === 'blocked' && t.early?.includes(choice)) ?? null : null;
+  const violation = early ? { dependency_violation: early.id } : {};
   const took = choice ? ready.find(t => t.choices.includes(choice)) ?? null : null;
-  if (took) return { kind: 'took_ready', task: took.id, deferred: ready.filter(t => t !== took).map(t => t.id) };
-  if (!ready.length) return { kind: 'none_ready', task: null, deferred: [] };
+  if (took) return { kind: 'took_ready', task: took.id, deferred: ready.filter(t => t !== took).map(t => t.id), ...violation };
+  if (!ready.length) return { kind: 'none_ready', task: null, deferred: [], ...violation };
+  const reason = deferReason(defer);
   return { kind: move?.verb === 'mtg_choose' ? 'other_move' : 'passed', task: null, deferred: ready.map(t => t.id),
-    ...(serves && { serves }) };
+    ...(reason && { defer: reason }), ...(defer != null && !reason && { defer_raw: String(defer).slice(0, 60) }), ...(serves && { serves }), ...violation };
+}
+
+const DEFER_WORDS = { threat: 'an immediate threat', better: 'a better opportunity', save: 'preserving resources', changed: 'circumstances changed' };
+
+/**
+ * The TASK TRACKER block (environment 33): where each of his tasks stands at this decision, from the scheduler that ran
+ * in shadow since 2026-12-15 without him seeing it. Every ready task is listed in plan order, which is not a priority.
+ * A ready task whose card a matching policy covers says so: readiness never overrides a policy or the Warden. Done
+ * tasks are the ones the game's own evidence completed, never the ones he chose an action for.
+ */
+export function trackerLines(schedule, ledger, policyTrace = null) {
+  if (!schedule?.tasks) return [];
+  const byId = new Map((ledger?.entries ?? []).map(e => [e.id, e]));
+  const policies = (policyTrace?.entries ?? []).filter(e => e.outcome === 'MATCH');
+  const lines = [];
+  const ready = schedule.tasks.filter(t => t.status === 'ready');
+  for (const t of ready) {
+    const deps = (byId.get(t.id)?.versions?.at(-1)?.after ?? []);
+    const depText = deps.map(d => `${d} ${byId.get(d)?.status === 'completed' ? '✓' : `(${byId.get(d)?.status ?? 'closed'})`}`);
+    lines.push(`▶ ready: ${t.id} ${t.text} → ${t.choices.map(id => `"${id}"`).join(' or ')}${deps.length ? ` (after ${depText.join(', ')})` : ''}`);
+    for (const pol of policies) {
+      const ids = new Set([...(pol.cards ?? []).map(c => String(c.id)), ...(pol.scope?.cards ?? []).map(String)]);
+      if (!t.choices.some(id => ids.has(String(id)))) continue;
+      lines.push(`   ⚠ ${pol.id} (${pol.strength ?? pol.authority} ${pol.kind}) covers this card: "${pol.text}". The policy still governs; a ready task doesn't override it.`);
+    }
+  }
+  for (const t of schedule.tasks.filter(t => t.status === 'blocked')) lines.push(`⏸ blocked: ${t.id} ${t.text} — ${t.reason}`);
+  for (const t of schedule.tasks.filter(t => t.status === 'pursuing')) lines.push(`… pursuing: ${t.id} ${t.text} — ${t.reason}`);
+  const done = (ledger?.entries ?? []).filter(e => e.type === 'task' && e.status === 'completed' && e.ending?.verification === 'confirmed').slice(-3);
+  for (const e of done) {
+    const proof = e.ending.evidence?.[0]?.line;
+    lines.push(`✓ done: ${e.id} ${e.versions.at(-1).text}${proof ? ` (the game shows: ${proof})` : ''}`);
+  }
+  if (!lines.length) return [];
+  lines.push(ready.length > 1 ? `${ready.length} tasks are ready; they are listed in plan order, not by priority. Pick by the board.`
+    : ready.length ? 'A ready task is an option, not an order: answer the board first.' : 'No task can be acted on right now.');
+  if (ready.length) lines.push(`If you choose something else while a task is ready, you may add "defer": "threat", "better", "save" or "changed" (${Object.values(DEFER_WORDS).join(', ')}).`);
+  return lines;
+}
+
+/**
+ * The game's task numbers (environment 33). Uptake is not a score to push to 100%: a justified deferral is good play.
+ * `rows` are the decision rows; `ledger` is the final ledger.
+ */
+export function taskMetrics(rows = [], ledger = null) {
+  const scheduled = rows.filter(r => r.schedule?.outcome);
+  const withReady = scheduled.filter(r => r.schedule.outcome.kind !== 'none_ready');
+  const deferrals = withReady.filter(r => r.schedule.outcome.kind !== 'took_ready');
+  const reasons = {};
+  for (const r of deferrals) if (r.schedule.outcome.defer) reasons[r.schedule.outcome.defer] = (reasons[r.schedule.outcome.defer] ?? 0) + 1;
+  const tasks = (ledger?.entries ?? []).filter(e => e.type === 'task');
+  const count = f => tasks.filter(f).length;
+  const asked = rows.filter(r => r.decided_by === 'steve' && r.schedule);
+  const servesTask = asked.filter(r => /^task\d+$/u.test(String(r.serves ?? r.attempts?.at(-1)?.parsed?.serves ?? ''))).length;
+  return {
+    ready_decisions: withReady.length,
+    took_ready: withReady.length - deferrals.length,
+    deferred: deferrals.length,
+    deferred_with_reason: deferrals.filter(r => r.schedule.outcome.defer).length,
+    defer_reasons: reasons,
+    dependency_violations: scheduled.filter(r => r.schedule.outcome.dependency_violation).length,
+    created: tasks.length,
+    completed_verified: count(e => e.status === 'completed' && e.ending?.verification === 'confirmed'),
+    completed_with_plan: count(e => e.status === 'completed' && e.ending?.verification !== 'confirmed'),
+    abandoned_by_steve: count(e => ['abandoned', 'invalidated'].includes(e.status) && e.ending?.by === 'steve'),
+    closed_otherwise: count(e => ['abandoned', 'invalidated'].includes(e.status) && e.ending?.by !== 'steve'),
+    still_active: count(e => e.status === 'active'),
+    decisions_with_tasks: asked.length,
+    serves_a_task: servesTask,
+  };
 }
 
 // ---- WireSteve: tri-state policy resolution & independent exception verification ----

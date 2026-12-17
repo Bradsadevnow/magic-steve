@@ -1,13 +1,17 @@
 // Mind & Scoring → Task scheduler (shadow mode, 2026-12-15): which of his tasks were ready, blocked or still being
-// pursued at the latest decision, and what his move did with them. Recorded only; Steve never sees this card's data.
+// pursued at the latest decision, and what his move did with them. Since environment 33 (2026-12-17) Steve sees the same
+// schedule as the TASK TRACKER block in his prompt, and can say why he deferred a ready task.
+const DEFER = { threat: 'an immediate threat', better: 'a better opportunity', save: 'preserving resources', changed: 'circumstances changed' };
+const why = o => (o.defer ? `: ${DEFER[o.defer] ?? o.defer}` : '');
+const early = o => (o.dependency_violation ? ` · ahead of its plan (${o.dependency_violation})` : '');
 const OUTCOME = {
   took_ready: o => `took ${o.task}${o.deferred.length ? `, deferred ${o.deferred.join(', ')}` : ''}`,
-  passed: o => `passed with ${o.deferred.join(', ')} ready (his call)`,
-  other_move: o => `chose another move with ${o.deferred.join(', ')} ready (his call)`,
+  passed: o => `passed with ${o.deferred.join(', ')} ready (his call${why(o)})`,
+  other_move: o => `chose another move with ${o.deferred.join(', ')} ready (his call${why(o)})`,
   none_ready: () => 'no task was ready',
 };
 
-export const outcomeText = o => (o ? (OUTCOME[o.kind]?.(o) ?? o.kind) : 'waiting for his move');
+export const outcomeText = o => (o ? `${OUTCOME[o.kind]?.(o) ?? o.kind}${early(o)}` : 'waiting for his move');
 
 /** The latest decision that recorded a schedule, and the game's running tally of what his moves did with it. */
 export function scheduleView(decisions = []) {

@@ -1,3 +1,4 @@
+import { taskMetrics } from './scheduler.mjs';
 import { describeMove } from './file-game.mjs';
 
 const ATTENTION = /reject|failed|fallback|forced|held|stopped|superseded|retry|override/iu;
@@ -47,17 +48,22 @@ export function plannerAudit(history, selectedN = null) {
     if ((row.attempts?.length ?? 0) > 1 || planning.some(plan => (plan.attempts?.length ?? 0) > 1)) flags.push('Retry');
     if (ATTENTION.test(row.outcome ?? '') || row.attempts?.some(attempt => attempt.error) || row.brad_move?.error) flags.push('Execution issue');
     if (conflict(row) || row.claim_mismatch) flags.push('Plan or policy conflict');
+    if (row.schedule?.outcome?.dependency_violation) flags.push('Ahead of plan');
     if (planning.some(plan => plan.rejected?.length || plan.outcome === 'plan_failed' ||
       plan.attempts?.some(attempt => attempt.error || attempt.rejected?.length))) flags.push('Planner rejection');
     if (planning.some(plan => plan.applied?.some(change => change.type === 'strategy' && ['establish', 'revise', 'abandon'].includes(change.op))) ||
       row.planning_evidence?.some(change => change.type === 'strategy')) flags.push('Strategy change');
     return {
       n: row.n, turn: row.turn, message: row.message, move: describeMove(row), flags,
+      task: row.schedule?.outcome && row.schedule.outcome.kind !== 'none_ready'
+        ? { kind: row.schedule.outcome.kind, task: row.schedule.outcome.task ?? null, defer: row.schedule.outcome.defer ?? null } : null,
       routine: !flags.length && ['auto_passed', 'passed'].includes(row.outcome),
     };
   });
   const row = selectedN == null ? decisions.at(-1) : decisions.find(item => item.n === selectedN);
-  if (!row) return { overview, timeline, frame: null };
+  // Environment 33: the game's task numbers, from the same function that files totals.tasks.
+  const tasks = decisions.some(r => r.schedule?.outcome) ? taskMetrics(decisions, overview?.ledger ?? null) : null;
+  if (!row) return { overview, timeline, frame: null, tasks };
   const auditBefore = row.audit?.before;
   const revision = auditBefore?.revision ?? row.prompt_revision ?? row.state_revision ?? null;
   const observationId = auditBefore?.observation ?? (revision === row.state_revision ? row.observation : null);
@@ -91,6 +97,8 @@ export function plannerAudit(history, selectedN = null) {
     ledgerText: promptLedger(lastPrompt),
     trace: row.policy_trace ?? null,
     schedule: row.schedule ?? null, planCheck: row.plan_check ?? null,
+    // Environment 33: the exact TASK TRACKER lines in his prompt; null before it existed, [] when there was nothing to show.
+    tracker: Array.isArray(row.schedule?.tracker) ? row.schedule.tracker : null,
     recall: row.recall?.state_revision != null && row.recall.state_revision !== revision
       ? matchingRecall ?? null : row.recall ?? matchingRecall ?? null,
     knowledge: row.knowledge_recall ?? null,
@@ -105,5 +113,5 @@ export function plannerAudit(history, selectedN = null) {
     events: eventsAt(row.n),
     following: following ? { n: following.n, events: eventsAt(following.n) } : null,
   };
-  return { overview, timeline, frame };
+  return { overview, timeline, frame, tasks };
 }

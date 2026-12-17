@@ -241,8 +241,9 @@ test('a cast from exile keeps its XMage choice ID and is described as a spell du
   await playGame({ bridge, callModel: model.call, record, mode: 'planning' });
   const [first, second] = model.seen.map(call => call.messages.at(-1).content);
   assert.match(first, /Cast Voice of Victory from exile(?: · mana cost \{1\}\{W\})? · Your opponents can't cast spells during your turn\. -> "p105"/);
-  assert.match(first, /Relic \(activate\) -> "p106"/);
-  assert.match(first, /Voice of Victory \(activate\) -> "p107"/, 'a matching name does not establish the zone');
+  assert.match(first, /Relic \(activate: Return Relic to your hand\) -> "p106"/);
+  assert.match(first, /Voice of Victory \(activate: Cast Voice of Victory\) -> "p107"/, 'a matching name does not establish the zone');
+  assert.doesNotMatch(first, /from exile[^\n]*-> "p107"/);
   assert.match(second, /in the middle of casting Voice of Victory from exile/);
   assert.deepEqual(bridge.calls.filter(([name]) => name === 'choose_action').map(([, args]) => args), [{ choice: 'p105' }, { choice: '0' }]);
 });
@@ -612,4 +613,23 @@ test('env 31: exiled cards show their cost, and an X announcement says what X co
   const sickElf = { id: 'p40', name: 'Llanowar Elves', power: 1, toughness: 1, summoning_sick: true, rules: ['{T}: Add {G}.'] };
   assert.match(xCostLines(ask([sickElf, treasure])).join('\n'), /Mana you can see: 1 \(p86 Treasure Token\)/u, 'a summoning-sick creature cannot tap for it');
   assert.deepEqual(xCostLines(ask([], 'Choose a number')), [], 'only X announcements');
+});
+
+test('env 32: an activate option lists what it can do now, in full, so Equip is visible', async () => {
+  // Steve never equipped Shadowspear in 77 games: the option read "Shadowspear (activate)", and XMage's list of what it
+  // could do ("Equip {2}", "{1}: Permanents your opponents control lose hexpr...") never reached him.
+  const { renderDecision } = await import('../server/magic/decide.mjs');
+  const spear = { id: 'p49', name: 'Shadowspear', rules: ['Equipped creature gets +1/+1 and has trample and lifelink.',
+    '{1}: Permanents your opponents control lose hexproof and indestructible until end of turn.', 'Equip {2}'] };
+  const wrenn = { id: 'p16', name: 'Wrenn and Six', rules: ['+1: Return up to one target land card from your graveyard to your hand.', '-1: {this} deals 1 damage to any target.'] };
+  const text = renderDecision({ action_pending: true, action_type: 'GAME_SELECT', response_type: 'select', message: 'Play spells and abilities',
+    context: 'T4 Precombat Main (Steve)', board: [{ name: 'Steve', is_you: true, life: 15, battlefield: [spear, wrenn], hand: [] }, { name: 'Mage', life: 9, battlefield: [] }],
+    choices: [
+      { id: 'p49', name: 'Shadowspear', action: 'activate', playable_abilities: ['Equip {2}', '{1}: Permanents your opponents control lose hexpr...'] },
+      { id: 'p16', name: 'Wrenn and Six', action: 'activate', playable_abilities: ['-1: Wrenn and Six deals 1 damage to any...'] },
+      { id: 'p77', name: 'Mystery Relic', action: 'activate' },
+    ] });
+  assert.match(text, /  Shadowspear \(activate: Equip \{2\} · \{1\}: Permanents your opponents control lose hexproof and indestructible until end of turn\.\) -> "p49"/u);
+  assert.match(text, /  Wrenn and Six \(activate: -1: Wrenn and Six deals 1 damage to any target\.\) -> "p16"/u, 'completed from {this} rules, with the name');
+  assert.match(text, /  Mystery Relic \(activate\) -> "p77"/u, 'no list, no change');
 });

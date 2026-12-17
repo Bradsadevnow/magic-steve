@@ -5319,3 +5319,41 @@ body.planner-popout { margin: 0; min-height: 100dvh; background: radial-gradient
 @media (prefers-reduced-motion: reduce) {
   .table-victory-stat, .table-victory-number.is-done, .table-victory-bill, .table-victory-bill-amount { animation: none; }
 }
+
+/* Planner → Task tracker (environment 33): the TASK TRACKER block Steve saw, one glowing row per line. */
+.pp-tracker { position: relative; overflow: hidden; border-color: color-mix(in srgb, #ff7ad9 38%, var(--border)); box-shadow: var(--surface-shadow), 0 0 24px -8px #ff7ad966; }
+.pp-tracker::before { content: ''; position: absolute; inset: 0; pointer-events: none; background: radial-gradient(120% 60% at 0% 0%, #ff7ad91f, transparent 60%), radial-gradient(90% 60% at 100% 100%, #7ad7ff1a, transparent 60%); }
+.pp-tracker > h2::after { content: ' ✦'; color: #ffb3ec; animation: pp-track-twinkle 2.4s ease-in-out infinite; }
+.pp-track-list { position: relative; display: grid; gap: 5px; }
+.pp-track-line { display: grid; grid-template-columns: 1.4em 5.6em 1fr; align-items: baseline; gap: 6px; padding: 5px 9px; border-radius: 10px; border: 1px solid var(--border); background: color-mix(in srgb, var(--glass-panel) 70%, transparent); font-size: .86rem; line-height: 1.35; }
+.pp-track-glyph { text-align: center; }
+.pp-track-label { font: 700 .66rem/1.6 var(--label); text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.pp-track-text { min-width: 0; overflow-wrap: anywhere; }
+.pp-track-line.kind-ready { border-color: #6dffb0aa; background: linear-gradient(90deg, #6dffb024, transparent 70%); animation: pp-track-ready 2.6s ease-in-out infinite; }
+.pp-track-line.kind-ready .pp-track-label { color: #6dffb0; }
+.pp-track-line.kind-warn { margin-left: 1.6em; border-color: #ffc85799; background: linear-gradient(90deg, #ffc8571f, transparent 75%); }
+.pp-track-line.kind-warn .pp-track-label { color: #ffc857; }
+.pp-track-line.kind-blocked { opacity: .78; border-style: dashed; }
+.pp-track-line.kind-pursuing .pp-track-label { color: #7ad7ff; }
+.pp-track-line.kind-done { border-color: #ffd86b88; background: linear-gradient(90deg, #ffd86b1f, transparent 70%); }
+.pp-track-line.kind-done .pp-track-label, .pp-track-line.kind-done .pp-track-glyph { color: #ffd86b; text-shadow: 0 0 8px #ffd86b99; }
+.pp-track-line.kind-note { grid-template-columns: 1fr; border: 0; background: none; padding: 2px 9px; font-size: .78rem; color: var(--muted); font-style: italic; }
+.pp-track-outcome { position: relative; margin: 2px 0 0; padding: 6px 10px; border-radius: 999px; font: 650 .8rem/1.4 var(--label); background: #ffffff0d; border: 1px solid var(--border); justify-self: start; }
+.pp-track-outcome.sched-took_ready { border-color: #6dffb0aa; color: #b8ffd8; box-shadow: 0 0 14px -4px #6dffb088; }
+.pp-track-outcome.sched-other_move, .pp-track-outcome.sched-passed { border-color: #c79bff99; color: #e2ccff; }
+.pp-track-outcome.is-early { border-color: #ff7a7aaa; color: #ffc4c4; }
+.pp-task-strip { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 4px; }
+.pp-task-chip { display: inline-flex; align-items: baseline; gap: 6px; padding: 4px 11px; border-radius: 999px; border: 1px solid var(--border); background: var(--glass-panel); font: 650 .74rem/1.4 var(--label); color: var(--muted); cursor: help; }
+.pp-task-chip strong { font-size: .95rem; color: var(--text); }
+.pp-task-chip.is-ready { border-color: #6dffb088; } .pp-task-chip.is-ready strong { color: #6dffb0; text-shadow: 0 0 10px #6dffb077; }
+.pp-task-chip.is-defer strong { color: #c79bff; }
+.pp-task-chip.is-done { border-color: #ffd86b88; } .pp-task-chip.is-done strong { color: #ffd86b; text-shadow: 0 0 10px #ffd86b77; }
+.pp-task-chip.is-drop strong { color: #7ad7ff; }
+.pp-task-chip.is-early { border-color: #ff7a7aaa; } .pp-task-chip.is-early strong { color: #ff9a9a; }
+.pp-task-chip.is-serves strong { color: #ffb3ec; }
+.pp-timeline-task { display: block; font: 650 .68rem/1.4 var(--label); }
+.pp-timeline-task.is-took { color: #6dffb0; }
+.pp-timeline-task.is-defer { color: #c79bff; }
+@keyframes pp-track-ready { 0%, 100% { box-shadow: 0 0 0 0 #6dffb000; } 50% { box-shadow: 0 0 14px -3px #6dffb077; } }
+@keyframes pp-track-twinkle { 0%, 100% { opacity: .35; } 50% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .pp-track-line.kind-ready, .pp-tracker > h2::after { animation: none; } }
