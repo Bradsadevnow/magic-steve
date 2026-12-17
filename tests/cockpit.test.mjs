@@ -296,7 +296,7 @@ test('Steve reads each exiled card with its id and rules, and casts from exile a
   const cauldronFood = { id: 'p88', name: 'Zabaz, the Glimmerwasp', rules: ['Modular 1', '{R}: Destroy target artifact you control.'] };
   const text = renderBoard([{ name: 'Steve', is_you: true, battlefield: [] }, { name: 'Mage', battlefield: [], exile: [cauldronFood] }]);
   assert.match(text, /^ Exile \(1\):$/mu);
-  assert.match(text, /^  p88 Zabaz, the Glimmerwasp — Modular 1 \/ \{R\}: Destroy target artifact you control\.$/mu);
+  assert.match(text, /^  p88 Zabaz, the Glimmerwasp(?: \{1\})? — Modular 1 \/ \{R\}: Destroy target artifact you control\.$/mu);
   assert.doesNotMatch(text, /Exile: /u, 'no bare list of names');
 
   const table = new MagicTable({ getElementById: () => null, createElement: () => new Element() });

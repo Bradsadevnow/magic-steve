@@ -240,7 +240,7 @@ test('a cast from exile keeps its XMage choice ID and is described as a spell du
   const model = fakeModel(['{"choice":"p105","why":"Develop a threat"}', '{"choice":"0"}']);
   await playGame({ bridge, callModel: model.call, record, mode: 'planning' });
   const [first, second] = model.seen.map(call => call.messages.at(-1).content);
-  assert.match(first, /Cast Voice of Victory from exile · Your opponents can't cast spells during your turn\. -> "p105"/);
+  assert.match(first, /Cast Voice of Victory from exile(?: · mana cost \{1\}\{W\})? · Your opponents can't cast spells during your turn\. -> "p105"/);
   assert.match(first, /Relic \(activate\) -> "p106"/);
   assert.match(first, /Voice of Victory \(activate\) -> "p107"/, 'a matching name does not establish the zone');
   assert.match(second, /in the middle of casting Voice of Victory from exile/);
@@ -563,4 +563,53 @@ test('env 30: a library search says which cards fit, and a card that does not fi
   assert.equal(searchFit(search('Select up to one a basic land card', [card('p41', 'Forest'), card('p12', 'Blood Crypt')])).fits.map(c => c.id).join(), 'p41');
   assert.equal(searchFit(search('Select a green creature card', [card('p37', 'Fatal Push')])), null, 'filters it cannot read say nothing');
   assert.equal(searchFit(search('Select up to one Swamp or Mountain card', [card('p99', 'Unknown Card')])), null, 'nor cards it cannot look up');
+});
+
+test('env 31: exiled cards show their cost, and an X announcement says what X costs and the most it can be', async (t) => {
+  // Game 2026-12-17_23-15-39 decisions 33-35: Steve cast the Mage's Walking Ballista from exile "for free" off a Ragavan
+  // hit, announced X = 1 for {X}{X} with one Treasure and every land tapped, and XMage cancelled the spell.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'steve-catalog-'));
+  const file = path.join(dir, 'catalog.json');
+  fs.writeFileSync(file, JSON.stringify({ cards: [
+    { name: 'Walking Ballista', type: 'Artifact Creature — Construct', cost: '{X}{X}' },
+    { name: 'Fireball', type: 'Sorcery', cost: '{X}{R}' },
+    { name: 'Mountain', type: 'Basic Land — Mountain' },
+  ] }));
+  const { clearCatalogCache } = await import('../server/magic/catalog.mjs');
+  const before = process.env.STEVE_CATALOG_FILE;
+  process.env.STEVE_CATALOG_FILE = file;
+  clearCatalogCache();
+  t.after(() => {
+    if (before == null) delete process.env.STEVE_CATALOG_FILE; else process.env.STEVE_CATALOG_FILE = before;
+    clearCatalogCache();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const { renderDecision, xCostLines } = await import('../server/magic/decide.mjs');
+  const treasure = { id: 'p86', name: 'Treasure Token', rules: ['{T}, Sacrifice this artifact: Add one mana of any color.'] };
+  const tapped = { id: 'p20', name: 'Mountain', is_land: true, tapped: true };
+  const seat = (battlefield, extra = {}) => [{ name: 'Steve', is_you: true, life: 17, battlefield, hand: [], ...extra },
+    { name: 'Mage', life: 18, battlefield: [], exile: [{ id: 'p85', name: 'Walking Ballista', rules: ['{this} enters with X +1/+1 counters on it.'] }] }];
+
+  const offer = renderDecision({ action_pending: true, action_type: 'GAME_SELECT', response_type: 'select', message: 'Play spells and abilities',
+    context: 'T2 Postcombat Main (Steve)', board: seat([tapped, treasure]),
+    choices: [{ id: 'p85', name: 'Walking Ballista', action: 'activate', playable_abilities: ['Cast Walking Ballista'] }] });
+  assert.match(offer, /p85 Walking Ballista \{X\}\{X\} — /u, 'the exiled card shows its cost');
+  assert.match(offer, /Cast Walking Ballista from exile · mana cost \{X\}\{X\}/u, 'and so does the option to cast it');
+
+  const ask = (battlefield, message = 'Announce the value for {X}{X} (source: Walking Ballista)', extra) => ({
+    action_pending: true, action_type: 'GAME_GET_AMOUNT', response_type: 'amount', message, context: 'T2 Postcombat Main (Steve)', board: seat(battlefield, extra) });
+  assert.deepEqual(xCostLines(ask([tapped, treasure])), [
+    '{X}{X} (Walking Ballista, {X}{X}): each point of X costs 2 mana, so X = 1 is 2 mana and X = 2 is 4.',
+    'Mana you can see: 1 (p86 Treasure Token).',
+    'So X can be at most 0.',
+  ]);
+  assert.match(renderDecision(ask([tapped, treasure])), /Submit a whole number in the JSON field "amount"\.\n\{X\}\{X\} \(Walking Ballista/u);
+  const mountains = [1, 2, 3].map(i => ({ id: `p3${i}`, name: 'Mountain', is_land: true, tapped: false }));
+  assert.deepEqual(xCostLines(ask(mountains, 'Announce the value for {X} (source: Fireball)')).slice(-2), [
+    'Mana you can see: 3 (p31 Mountain, p32 Mountain, p33 Mountain).', 'So X can be at most 2.']);
+  assert.match(xCostLines(ask([], 'Announce the value for {X} (source: Fireball)', { mana_pool: { R: 1 } })).join('\n'),
+    /on top of \{R\} for the rest[\s\S]*Mana you can see: 1 \(1 in your pool\)[\s\S]*So X can be at most 0, which pays only the rest of the cost\./u);
+  const sickElf = { id: 'p40', name: 'Llanowar Elves', power: 1, toughness: 1, summoning_sick: true, rules: ['{T}: Add {G}.'] };
+  assert.match(xCostLines(ask([sickElf, treasure])).join('\n'), /Mana you can see: 1 \(p86 Treasure Token\)/u, 'a summoning-sick creature cannot tap for it');
+  assert.deepEqual(xCostLines(ask([], 'Choose a number')), [], 'only X announcements');
 });

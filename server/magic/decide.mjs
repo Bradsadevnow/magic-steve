@@ -84,12 +84,14 @@ const PROMPTS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'prompts
  *      a kind put in strength is named as one; control takes "max" (at most, so max 0 is none) and "player": "opponent",
  *      and a name with a type counts by the name; a defend kind keeps creatures home to block.
  *  30 / 25 2026-12-17: a library search ("Select up to one Swamp or Mountain card") says which offered cards fit, or that
- *      none do; a pick that doesn't fit is refused before XMage sees it (searchFit). */
-export const TABLE_ENV_VERSION = 25;
+ *      none do; a pick that doesn't fit is refused before XMage sees it (searchFit).
+ *  31 / 26 2026-12-17: exiled cards and cast-from-exile options show the catalog's mana cost when XMage sends none, and an
+ *      X announcement says what each point of X costs, the mana he can see, and the most X can be (xCostLines). */
+export const TABLE_ENV_VERSION = 26;
 // ENV_VERSION is every format game's environment (Modern and Commander share it; Brad moved to Modern on 2026-12-17
 // for 2-player balance). It was COMMANDER_TABLE_ENV_VERSION, and the history above says "Commander only" for the
 // versions from before the move. TABLE_ENV_VERSION is the legacy Table's.
-export const ENV_VERSION = 30;
+export const ENV_VERSION = 31;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -544,6 +546,37 @@ export function searchFit(p) {
   return { filter, fits };
 }
 
+/**
+ * What X costs at an "Announce the value for {X}{X}" question (environment 31): how many times X is paid, the rest of
+ * the spell's cost, and the mana he can see. Game 2026-12-17_23-15-39 decision 35: he announced X=1 for Walking
+ * Ballista with one Treasure and every land tapped; {X}{X} at X=1 is 2 mana, and XMage cancelled the spell.
+ * Counts untapped lands, the mana pool, and each untapped nonland mana source that isn't summoning sick as one.
+ */
+export function xCostLines(p) {
+  const m = /^Announce the value for ((?:\{X\})+)(?: \(source: (.+?)\))?/u.exec(String(p?.message ?? ''));
+  if (!m) return [];
+  const xs = m[1].length / 3;
+  const source = m[2]?.trim();
+  const printed = source ? catalogCard(source)?.cost : null;
+  const rest = printed ? String(printed).replace(/\{X\}/gu, '') : null;
+  const parts = rest != null ? costParts(rest) : null;
+  const restMana = parts ? parts.generic + parts.pips.length : null;
+  const you = (p.board ?? []).find(pl => pl.is_you);
+  const bf = you?.battlefield ?? [];
+  const lands = landManaPool(bf).sources;
+  const others = bf.filter(c => isManaPermanent(c) && !c.tapped && !(c.summoning_sick && isCreatureCard(c)));
+  const pool = Object.values(you?.mana_pool ?? {}).reduce((sum, n) => sum + (Number(n) || 0), 0);
+  const have = lands.reduce((sum, src) => sum + src.amount, 0) + others.length + pool;
+  const lines = [`${m[1]}${source ? ` (${source}${printed ? `, ${printed}` : ''})` : ''}: each point of X costs ${xs} mana${xs > 1 ? `, so X = 1 is ${xs} mana and X = 2 is ${xs * 2}` : ''}${restMana ? `, on top of ${owedText(parts)} for the rest` : ''}.`];
+  const seen = [...lands.map(src => `${src.id} ${src.name}`), ...others.map(c => `${c.id} ${c.name}`)];
+  lines.push(`Mana you can see: ${have}${seen.length || pool ? ` (${[...seen, ...(pool ? [`${pool} in your pool`] : [])].join(', ')})` : ' (nothing untapped)'}.`);
+  if (restMana != null) {
+    const most = Math.floor((have - restMana) / xs);
+    lines.push(most >= 0 ? `So X can be at most ${most}${most === 0 && restMana ? ', which pays only the rest of the cost' : ''}.` : `That isn't enough for the rest of the cost, even with X = 0.`);
+  }
+  return lines;
+}
+
 /** A fixed cost's colored pips and generic amount: "{1}{R}{G}" → { pips: ['R','G'], generic: 1 }. */
 function costParts(cost) {
   const pips = [];
@@ -917,7 +950,8 @@ function playerBlock(p, { includeHand = true } = {}) {
   // and foretold or adventure cards are cast from there, so names alone hid what the zone can do.
   if (p.exile?.length) {
     lines.push(` Exile (${p.exile.length}):`);
-    for (const c of p.exile) lines.push(cardLine(c));
+    // XMage sends no cost for exiled cards; the catalog's makes a castable one read as what it costs (environment 31).
+    for (const c of p.exile) lines.push(cardLine(c.mana_cost ? c : { ...c, mana_cost: catalogCard(c.name)?.cost || undefined }));
   }
   return lines.join('\n');
 }
@@ -940,7 +974,9 @@ export function exileCast(p, choice) {
 function choiceLine(c, owners, exiled) {
   const key = c.id ?? String(c.index);
   if (exiled) {
-    const cost = c.mana_cost || exiled.mana_cost;
+    // XMage leaves the cost off a cast-from-exile option: Steve cast the Mage's Walking Ballista "for free" off a
+    // Ragavan hit and had one Treasure for its {X}{X} (game 2026-12-17_23-15-39, decision 33). The catalog fills it in.
+    const cost = c.mana_cost || exiled.mana_cost || catalogCard(exiled.name || c.name)?.cost;
     const details = [cost ? `mana cost ${cost}` : '', ...cleanRules(exiled.rules)];
     return `  Cast ${exiled.name || c.name} from exile${details.filter(Boolean).map(detail => ` · ${detail}`).join('')} -> "${key}"`;
   }
@@ -1134,6 +1170,7 @@ export function renderDecision(p, { recent = '', feasibility = false, paymentGui
   } else if (isNumericDecision(p)) {
     out.push('', p.response_type === 'multi_amount'
       ? 'Submit an amounts list for this decision.' : 'Submit a whole number in the JSON field "amount".');
+    out.push(...xCostLines(p));
   } else {
     out.push('', '=== LEGAL CHOICES ===', 'None besides passing.');
   }
