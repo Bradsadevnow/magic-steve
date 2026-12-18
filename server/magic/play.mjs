@@ -31,6 +31,7 @@
 import { castChoice, hasPayment, paymentFields } from './mana-payment.mjs';
 import { auditPolicyCompliance, resolvePolicies, scheduleOutcome, scheduleTasks, taskMetrics, trackerLines, verifyExceptionRequest, windowStatus } from './scheduler.mjs';
 import { defendRecheck } from './static-facts.mjs';
+import { settleSuspend, suspendRecord, watchSuspend, withSuspends } from './suspends.mjs';
 import { createLandEntries, finishLandEntries, landEntryMetrics, observeLandEntries, recordLandEntry } from './land-entries.mjs';
 import { attemptBrief, attemptLines, attemptMetrics, createAttempts, followUp, inProgress, observeAttempts, startAttempt, usedThisTurn } from './attempts.mjs';
 import { performance } from 'node:perf_hooks';
@@ -182,8 +183,11 @@ export function createEvidence(bridge, record, { keepChars = 1400 } = {}) {
   let logText = '';
   let recent = '';
   let rolling = '';
+  let lastPullAt = null;
   return {
     get events() { return events; },
+    /** When the last history call that answered was sent (ms): the bridge log covers what came after (environment 45). */
+    get lastPullAt() { return lastPullAt; },
     get logText() { return logText; },
     get historyText() { return rolling; },
     /** XMage's history since the last call, for the planning call: the newest 1500 characters. */
@@ -192,8 +196,10 @@ export function createEvidence(bridge, record, { keepChars = 1400 } = {}) {
     peekRecent(maxChars = 700) { return recentWindow(rolling, maxChars); },
     async pull(atDecision) {
       let observed = '';
+      const sentAt = Date.now();
       try {
         const h = await bridge.call('get_game_history', historyCursor != null ? { cursor: historyCursor } : {});
+        lastPullAt = sentAt;
         if (h?.history && String(h.history).trim()) {
           record.events([{ at_decision: atDecision, event_count: h.event_count ?? null, history: h.history }]);
           const chunk = historyChunk(h.history, rolling);
@@ -391,7 +397,7 @@ async function playGameLoop({
   log = () => {}, clock = () => performance.now(), startRetries = 150, startRetryMs = 2000, planMaxTokens = 600,
   control = null, recall = null, recallKnowledge = null, rules = null, deckMemory = '', captureVisibleState = false, commander = false, format = null, sideboard = [], promptMode = 'modular',
   retrievalMode = 'hybrid', policyMode = 'shadow', knowledgeRouting = 'both', deckMemoryRevision = null, knowledgeRevisions = null,
-  context = null, scheduler = 'shadow', investigateHandlers = null, pinnedPrompts = null, calibration = false, readTerminal = null,
+  context = null, scheduler = 'shadow', investigateHandlers = null, pinnedPrompts = null, calibration = false, readTerminal = null, readEnding = null,
   matchup = null, stackDelayMs = 0,
 }, keepObserver) {
   // matchup (environment 24, archetypes.mjs): both seats' archetypes and themes, the opponent's as disclosed to Steve.
@@ -778,6 +784,8 @@ async function playGameLoop({
   let endReason = null;
   let terminal = null;
   let casting = null;   // his spell or ability being put together, and why he started it
+  let suspendWatch = null;          // a suspend card he chose, until we see where it went (environment 45)
+  const suspended = new Map();      // his cards in exile that he suspended
   await evidence.pull(0);
   while (true) {
     if (p?.board) lastBoard = p.board;
@@ -791,7 +799,21 @@ async function playGameLoop({
       terminal = { game_seq: p.game_seq ?? null, life: final?.life ?? [],
         ...(final && { source: final.source, game_id: final.game_id }),
         last_observation: latest?.observation ?? null, last_observed_life: life(latest?.board ?? lastBoard) };
+      const pulledBefore = evidence.lastPullAt;
       const history = await evidence.pull(totals.decisions);
+      // The bridge exits about a second after GAME_OVER, so the pull above usually fails and END_GAME_INFO never comes.
+      // What happened since the last pull that answered is read from the bridge's log (environment 45).
+      if (evidence.lastPullAt === pulledBefore && pulledBefore != null && readEnding) {
+        const ending = await readEnding(pulledBefore).catch(error => { log(`Bridge log ending unavailable: ${error.message}`); return null; });
+        if (ending) {
+          terminal.ending = ending;
+          if (!terminal.life.length && ending.life.length) terminal.final_life = { source: 'bridge_log', life: ending.life };
+          if (ending.events.length) {
+            record.events([{ at_decision: totals.decisions, source: 'bridge_log', event_count: ending.events.length, history: `  After the last decision (from the bridge's log):\n${ending.events.map(e => `    - ${e}`).join('\n')}` }]);
+            record.appendLog(`\n[After the last decision, from the bridge's log]\n${ending.events.join('\n')}\n`);
+          }
+        } else terminal.ending = { status: 'unrecorded', reason: 'the bridge exited before answering, and its log had nothing after the last pull' };
+      }
       observeCommander(ledger, { board: latest?.board ?? lastBoard, history, turn: totals.turns, decision: totals.decisions });
       break;
     }
@@ -1001,6 +1023,15 @@ async function playGameLoop({
     }
 
     // Back at a priority stop, the spell is on the stack or was cancelled: either way, it's done being put together.
+    // Where the suspend card he chose went: exile means suspended, not cast (environment 45).
+    if (suspendWatch && suspendWatch.chosen_at !== row.n) {
+      const outcome = settleSuspend(suspendWatch, p);
+      if (outcome) {
+        row.suspend = suspendRecord(suspendWatch, outcome);
+        if (outcome === 'suspended') suspended.set(suspendWatch.id, suspendWatch);
+        suspendWatch = null;
+      } else if (++suspendWatch.waited > 6) suspendWatch = null;
+    }
     if (isPriority(p)) casting = null;
     if (onlyPass(p)) {
       const current = situation?.current?.game_seq > p.game_seq && bridge.readChoice ? await bridge.readChoice() : p;
@@ -1036,7 +1067,7 @@ async function playGameLoop({
           ? (policyMode === 'filtered' && activeTrace ? renderFilteredLedger(ledger, activeTrace) : renderLedger(ledger))
           : '';
         const paymentGuidance = commander ? protectedManaGuidance(p, activeTrace) : null;
-        let prompt = renderDecision(p, { recent: evidence.peekRecent(caps.decisionRecentChars), feasibility: commander, paymentGuidance });
+        let prompt = renderDecision(withSuspends(p, suspended), { recent: evidence.peekRecent(caps.decisionRecentChars), feasibility: commander, paymentGuidance });
         const rulesFound = rules ? (() => { try { return rules(p); } catch { return null; } })() : null;
         if (rulesFound?.text) {
           row.rules = rulesFound.ids;
@@ -1358,6 +1389,7 @@ async function playGameLoop({
         row.decided_by = 'brad';
         next = bradMoved.next;
         casting = startedCasting(p, { args: row.brad_move.args }, brad.why, 'brad') ?? casting;
+        suspendWatch = watchSuspend(p, row.brad_move.args?.choice, { n: row.n, turn }) ?? suspendWatch;
         noteManaChoice(casting, p, row.brad_move.args?.choice);
       } else if (moved) {
         strictPaymentStop = null;
@@ -1367,6 +1399,7 @@ async function playGameLoop({
         next = moved.next;
         const ok = row.attempts.find((x) => x.result === 'ok');
         casting = startedCasting(p, ok?.move, ok?.parsed?.why, 'steve') ?? casting;
+        suspendWatch = watchSuspend(p, ok?.move?.args?.choice, { n: row.n, turn }) ?? suspendWatch;
         noteManaChoice(casting, p, ok?.move?.args?.choice);
         Object.assign(row, citedLessons(ok?.parsed?.lessons, row.recall?.shown));
         if (planningOn) {
@@ -1485,7 +1518,8 @@ async function playGameLoop({
     p = next ?? await bridge.call('pass_priority', {});
   }
 
-  const winner = decideWinner({ endReason, last: p, lastBoard, logText: evidence.logText });
+  const winner = decideWinner({ endReason, last: p, lastBoard,
+    logText: `${evidence.logText}${terminal?.ending?.events?.length ? `\n${terminal.ending.events.join('\n')}` : ''}` });
   if (['game_over', 'player_dead'].includes(endReason)) finishCommanderGoal(ledger, { winner, turn: totals.turns, decision: totals.decisions, endReason });
   finishLandEntries(landEntries);
   if (landEntries.list.length) totals.land_entries = landEntryMetrics(landEntries);

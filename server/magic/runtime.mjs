@@ -25,6 +25,7 @@ import { MODES, TABLE_ENV_VERSION, ENV_VERSION, systemPrompt, renderDecision, re
 import { renderLedger, openFlags } from './plans.mjs';
 import { describeMove } from './file-game.mjs';
 import { openTable as defaultOpenTable } from './launch.mjs';
+import { bridgeLogFile, readBridgeEnding } from './bridge-ending.mjs';
 import { loadRules, rulesBlock } from './rules.mjs';
 import { FORMAT_SPECS, workshopDeckFile } from './workshop.mjs';
 
@@ -333,6 +334,8 @@ export function createMagicRuntime({
           sideboard: workshop?.deck?.draft?.sideboard ?? [],
           promptMode, retrievalMode, policyMode, knowledgeRouting,
           readTerminal: table?.terminalFile ? () => readTerminalEvidence(table.terminalFile) : null,
+          // Environment 45: the bridge's log holds the ending its exit takes from us (bridge-ending.mjs).
+          readEnding: (since) => readBridgeEnding(bridgeLogFile(new URL(opts.bridge).port || 19000), { since }),
           deckMemoryRevision: pinnedRevision, knowledgeRevisions,
           context: recallConfig?.context ?? null, scheduler: workshop ? 'shadow' : 'off',
           pinnedPrompts: workshop?.pinnedPrompts, calibration: opts.calibration === true, matchup,

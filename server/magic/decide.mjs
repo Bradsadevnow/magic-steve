@@ -133,12 +133,15 @@ const PROMPTS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'prompts
  *      allowed values; the models copied example content (GPT "Control two creatures" 63 times) and form.
  *  44 / 27 2026-12-18: the prompt says "criteria" is a list of objects with "kind", and shows operation and criterion
  *      shapes made only of <slots>; a slot copied as written is refused. Criteria keyed by kind ({"life": {...}},
- *      {"cast": "p14"}) or a single criterion object are read; criteria refusals say what came in and what's taken. */
-export const TABLE_ENV_VERSION = 27;
+ *      {"cast": "p14"}) or a single criterion object are read; criteria refusals say what came in and what's taken.
+ *  45 / 28 2026-12-18: a card with another way to cast it (suspend, evoke, ...) says which of its costs his untapped
+ *      lands pay; a suspend card he chose that lands in his exile is recorded as suspended, not cast, and his exile
+ *      marks it as coming off at his next upkeep (inferred); the ending the bridge's exit hid is read from its log. */
+export const TABLE_ENV_VERSION = 28;
 // ENV_VERSION is every format game's environment (Modern and Commander share it; Brad moved to Modern on 2026-12-17
 // for 2-player balance). It was COMMANDER_TABLE_ENV_VERSION, and the history above says "Commander only" for the
 // versions from before the move. TABLE_ENV_VERSION is the legacy Table's.
-export const ENV_VERSION = 44;
+export const ENV_VERSION = 45;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -1072,7 +1075,11 @@ function playerBlock(p, { includeHand = true, board = null } = {}) {
   if (p.exile?.length) {
     lines.push(` Exile (${p.exile.length}):`);
     // XMage sends no cost for exiled cards; the catalog's makes a castable one read as what it costs (environment 31).
-    for (const c of p.exile) lines.push(cardLine(c.mana_cost ? c : { ...c, mana_cost: catalogCard(c.name)?.cost || undefined }));
+    for (const c of p.exile) {
+      const line = cardLine(c.mana_cost ? c : { ...c, mana_cost: catalogCard(c.name)?.cost || undefined });
+      // Environment 45: a card he suspended says so (suspends.mjs), so Rift Bolt in exile reads as coming, not gone.
+      lines.push(c.suspend_note ? line.replace(/^ {2}/u, `  [${c.suspend_note}] `) : line);
+    }
   }
   return lines.join('\n');
 }
@@ -1115,25 +1122,46 @@ const COST = '((?:\\{[^}]+\\})+)';
  * (cast, {2}{R})" though XMage offered it for suspend's {R}: Gemma passed twice on turn 1 with "cannot cast Rift Bolt",
  * and later said casting it "will win the game immediately" when it was suspended to the next upkeep.
  */
-export function castModes(rules = []) {
+export function castModes(rules = [], pay = null) {
   const out = [];
+  const note = (cost) => (pay ? pay(cost) : '');
   for (const raw of rules) {
     const r = String(raw).replace(/&mdash;|—|–/gu, '-');
     let m;
     if ((m = new RegExp(`^Suspend (\\d+)\\s*-\\s*${COST}`, 'u').exec(r))) {
       const n = Number(m[1]);
-      out.push(`or suspend ${n} for ${m[2]}: cast free ${n === 1 ? 'at your next upkeep' : `after ${n} of your upkeeps`}, not now`);
-    } else if ((m = new RegExp(`^Evoke ${COST}`, 'u').exec(r))) out.push(`or evoke for ${m[1]}: sacrificed as it enters`);
-    else if ((m = new RegExp(`^Spectacle ${COST}`, 'u').exec(r))) out.push(`or spectacle for ${m[1]} if an opponent lost life this turn`);
-    else if ((m = new RegExp(`^Dash ${COST}`, 'u').exec(r))) out.push(`or dash for ${m[1]}: haste, back to hand at the end step`);
-    else if ((m = new RegExp(`^Overload ${COST}`, 'u').exec(r))) out.push(`or overload for ${m[1]}: "each" instead of "target"`);
-    else if ((m = new RegExp(`^Blitz ${COST}`, 'u').exec(r))) out.push(`or blitz for ${m[1]}: haste, sacrificed at the end step, draws a card when it dies`);
-    else if ((m = new RegExp(`^Emerge ${COST}`, 'u').exec(r))) out.push(`or emerge for ${m[1]} by sacrificing a creature, less its mana value`);
+      out.push(`or suspend ${n} for ${m[2]}${note(m[2])}: cast free ${n === 1 ? 'at your next upkeep' : `after ${n} of your upkeeps`}, not now`);
+    } else if ((m = new RegExp(`^Evoke ${COST}`, 'u').exec(r))) out.push(`or evoke for ${m[1]}${note(m[1])}: sacrificed as it enters`);
+    else if ((m = new RegExp(`^Spectacle ${COST}`, 'u').exec(r))) out.push(`or spectacle for ${m[1]}${note(m[1])} if an opponent lost life this turn`);
+    else if ((m = new RegExp(`^Dash ${COST}`, 'u').exec(r))) out.push(`or dash for ${m[1]}${note(m[1])}: haste, back to hand at the end step`);
+    else if ((m = new RegExp(`^Overload ${COST}`, 'u').exec(r))) out.push(`or overload for ${m[1]}${note(m[1])}: "each" instead of "target"`);
+    else if ((m = new RegExp(`^Blitz ${COST}`, 'u').exec(r))) out.push(`or blitz for ${m[1]}${note(m[1])}: haste, sacrificed at the end step, draws a card when it dies`);
+    else if ((m = new RegExp(`^Emerge ${COST}`, 'u').exec(r))) out.push(`or emerge for ${m[1]}${note(m[1])} by sacrificing a creature, less its mana value`);
   }
   return out;
 }
 
-function choiceLine(c, owners, exiled, rulesById) {
+/**
+ * Which of a card's costs his untapped lands can pay (environment 45, 2026-12-18). Game 2026-12-18_19-19-15 offered
+ * "Rift Bolt (cast, {2}{R}, or suspend 1 for {R}: ...)" with two Mountains untapped. He chose it as "a direct win
+ * condition if cast now" and XMage suspended it, the only mode he could pay. Returns a note for each cost, or '' when
+ * the cost can't be checked (X, hybrid, Phyrexian). Other mana sources are named as not counted, never assumed.
+ */
+export function paymentNote(battlefield = []) {
+  const pool = landManaPool(battlefield);
+  const lands = pool.sources.reduce((n, s) => n + s.amount, 0);
+  const other = battlefield.filter(c => !c.tapped && isManaPermanent(c) && !isLandCard(c));
+  const caveat = other.length || pool.unread ? `; ${[...other.map(c => c.name), ...(pool.unread ? ['lands whose mana is unread'] : [])].join(', ')} not counted` : '';
+  return (cost) => {
+    const pips = String(cost).match(/\{([^}]+)\}/gu) ?? [];
+    if (!pips.length || pips.some(p => /[X/]|P\}/u.test(p) || !/^\{(\d+|[WUBRGC])\}$/u.test(p))) return '';
+    return landPaymentGap(cost, pool.sources).length
+      ? ` — not payable from your untapped lands (they make ${lands})${caveat}`
+      : ' — payable from your untapped lands';
+  };
+}
+
+function choiceLine(c, owners, exiled, rulesById, pay = null) {
   const key = c.id ?? String(c.index);
   if (exiled) {
     // XMage leaves the cost off a cast-from-exile option: Steve cast the Mage's Walking Ballista "for free" off a
@@ -1148,8 +1176,10 @@ function choiceLine(c, owners, exiled, rulesById) {
   const abilities = c.action === 'activate' && !c.description ? activeAbilities(c, rulesById) : [];
   if (abilities.length) detail.push(`activate: ${abilities.join(' · ')}`);
   else if (c.action && !c.description) detail.push(ACTION_WORDS[c.action] || c.action);
-  if (c.mana_cost) detail.push(c.mana_cost);
-  if (c.action === 'cast') detail.push(...castModes(rulesById?.get(String(c.id)) ?? []));
+  // Environment 45: with another way to cast it, each cost says whether his lands pay it.
+  const modes = c.action === 'cast' ? castModes(rulesById?.get(String(c.id)) ?? [], pay) : [];
+  if (c.mana_cost) detail.push(`${c.mana_cost}${modes.length && pay ? pay(c.mana_cost) : ''}`);
+  detail.push(...modes);
   if (c.power != null && c.toughness != null) detail.push(`${c.power}/${c.toughness}`);
   if (c.is_you) detail.push('you');
   // A permanent you might target says whose it is: he gave double strike to the Mage's creature in 28 of 47 tries.
@@ -1385,7 +1415,8 @@ export function renderDecision(p, { recent = '', feasibility = false, paymentGui
     const rulesById = new Map((p.board ?? []).flatMap(pl => ['battlefield', 'hand', 'graveyard', 'exile', 'command_zone']
       .flatMap(zone => (Array.isArray(pl[zone]) ? pl[zone] : []))).filter(card => card?.id != null)
       .map(card => [String(card.id), cleanRules(card.rules)]));
-    for (const c of p.choices) out.push(choiceLine(c, owners, exileCast(p, c), rulesById));
+    const pay = paymentNote((p.board ?? []).find(pl => pl.is_you)?.battlefield ?? []);
+    for (const c of p.choices) out.push(choiceLine(c, owners, exileCast(p, c), rulesById, pay));
     const search = searchFit(p);
     if (search) {
       out.push(search.fits.length
