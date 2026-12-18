@@ -15,12 +15,21 @@ Update your ledger. The goal is always goal1, winning the current game. Choose t
 
 Establish entries in parent order. The ledger numbers new entries. To point at an entry you add in the same reply, give it a label of your own in "id" and use that label in "for", "after" or "bind"; a label lasts for that reply only. Otherwise point only at IDs shown in the ledger. Every field you send must be part of the op: a field nothing reads is refused, not ignored. Limits are one strategy, three objectives, four plans, five tasks, and five policies. Keep entries at most 140 characters. Add only entries you need. Objectives and tasks take 1–3 observable criteria. Control counts permanents by one of name, subtype, or type (the narrowest one given counts): "count": N means at least N, "max": N means at most N, so "max": 0 means none. It counts yours, or the opponent's with "player": "opponent". For control, optional untapped requires visible untapped status and exclude omits one card name. A task may also use cast with a card name. A cast event verifies a cast, while a board snapshot verifies control. Missing evidence stays unverified.
 
-The criterion kinds are "control", "life", and "cast" (tasks only). "life" checks a life total: "max" for at most, "min" for at least. If an intended outcome needs information beyond those checks, describe it in the plan and choose a measurable milestone for the objective.
+"criteria" is a list of 1–3 objects, each with "kind" and that kind's fields. The criterion kinds are "control", "life", and "cast" (tasks only). "life" checks a life total: "max" for at most, "min" for at least. If an intended outcome needs information beyond those checks, describe it in the plan and choose a measurable milestone for the objective.
 
-Operations, by field:
-- establish: "op": "establish", "type" (strategy, objective, plan, task or policy), "for" (its parent: goal1 for a strategy, then a strategy, objective or plan ID from your ledger or a label from this reply; policies take none), "text", and "criteria" for objectives and tasks. Policies take the fields listed above. "id" is optional and is only a label for pointing at this entry later in the same reply.
-- revise: "op": "revise", "id" of an entry in your ledger, the fields that change, and "why".
-- keep: "op": "keep", "id", and "why".
+Shapes of the operations. Everything in <angle brackets> is a slot you fill from the game; a slot copied as written is refused.
+{"op":"establish","type":"strategy","for":"goal1","text":"<your route to winning>"}
+{"op":"establish","type":"objective","id":"<label>","for":"<strategy ID or label>","text":"<what will be true>","criteria":[<criterion>]}
+{"op":"establish","type":"plan","id":"<label>","for":"<objective ID or label>","text":"<how you get there>"}
+{"op":"establish","type":"task","id":"<label>","for":"<plan ID or label>","text":"<one action>","criteria":[<criterion>]}
+{"op":"establish","type":"policy","text":"<the rule>","kind":"<kind>","strength":"<strength>","cards":["<card ID>"],"scope":{"decisions":["<decision>"]},"when":["<tag>"]}
+{"op":"revise","id":"<ID>","text":"<new text>","why":"<what changed>"}
+{"op":"keep","id":"<ID>","why":"<why it still holds>"}
+Shapes of a criterion:
+{"kind":"control","name":"<card name>","count":<at least this many>}, with "type" or "subtype" in place of "name", "max" in place of "count", and "player":"opponent" for theirs
+{"kind":"life","player":"<you or opponent>","max":<at most this much>}, or "min"
+{"kind":"cast","name":"<card name>"}
+"id" on an establish is optional: a label of your own for pointing at that entry later in the same reply.
 
 To end an entry use complete (outcome achieved), fail (execution did not achieve it), invalidate (circumstances made it infeasible), or abandon (you choose another approach). Send "op", the entry's "id" and "why". Closing a strategy ends its dependent entries and leaves the game goal and independent policies in place. The engine records verifiable results and owns the game goal. You may omit unchanged entries, or use keep with a reason to answer a flag.
 

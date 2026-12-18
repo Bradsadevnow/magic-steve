@@ -188,6 +188,13 @@ function unreadText(op, unread, reads) {
   return `${unread.map(f => `"${f}"`).join(', ')} ${unread.length > 1 ? 'were' : 'was'} not read on this ${what}, so ${unread.length > 1 ? 'they' : 'it'} would be lost and the op is refused.${hints} Fields read here: ${used.map(f => `"${f}"`).join(', ') || 'none'}.`;
 }
 
+function slotCopied(value, path = '') {
+  if (typeof value === 'string') return /^<[^<>]+>$/u.test(value.trim()) ? { path: path || 'a field', value: value.trim() } : null;
+  if (Array.isArray(value)) { for (const [i, v] of value.entries()) { const hit = slotCopied(v, `${path}[${i}]`); if (hit) return hit; } return null; }
+  if (value && typeof value === 'object') { for (const [k, v] of Object.entries(value)) { const hit = slotCopied(v, path ? `${path}.${k}` : `"${k}"`); if (hit) return hit; } }
+  return null;
+}
+
 /** "report" and other invented ops: name the op he used and the one that does what he meant. */
 function unknownOpText(op) {
   const name = String(op.op ?? '');
@@ -268,6 +275,13 @@ export function normalizeOp(raw, ledger = null) {
       op.sources = list.map(s => s.trim());
       delete op.source;
     }
+  }
+  // Environment 44: criteria sent keyed by kind (game 2026-12-18_19-09-02, after the examples were cut):
+  // {"life": {"player": "opponent", "max": 4}} or {"cast": "p14"}. Read only when the shape fixes the meaning; every
+  // field still goes through the criterion schema.
+  if (op.criteria !== undefined) {
+    const read = readCriteriaShape(op.criteria);
+    if (read.transforms.length) { op.criteria = read.criteria; transforms.push(...read.transforms); }
   }
   // "why" aliases.
   const why = op.why != null ? words(String(op.why)) : '';
@@ -396,6 +410,46 @@ export function cardReference(raw, board) {
   return { error: `No card is named "${text}". Use a card's exact name, without its id.` };
 }
 
+const CRITERION_KINDS = ['control', 'life', 'cast'];
+const isPlainObject = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
+
+/** One criterion keyed by its kind, read as {"kind": ...}; null when the shape doesn't fix the meaning. */
+function keyedCriterion(c) {
+  if (!isPlainObject(c) || c.kind !== undefined) return null;
+  const keys = Object.keys(c);
+  if (keys.length !== 1 || !CRITERION_KINDS.includes(keys[0])) return null;
+  const kind = keys[0];
+  const value = c[kind];
+  if (kind === 'cast' && typeof value === 'string' && value.trim()) return { kind, name: value.trim() };
+  if (kind === 'cast' && isPlainObject(value) && Object.keys(value).length === 1 && typeof (value.name ?? value.card) === 'string') {
+    return { kind, name: String(value.name ?? value.card).trim() };
+  }
+  if (isPlainObject(value) && value.kind === undefined) return { kind, ...value };
+  return null;
+}
+
+/** Environment 44: a single criterion object, or criteria keyed by kind, as the list the contract takes. */
+function readCriteriaShape(criteria) {
+  const transforms = [];
+  let list = criteria;
+  if (isPlainObject(criteria)) {
+    if (criteria.kind !== undefined) { list = [criteria]; transforms.push('a single criterion object read as a list of one'); }
+    else {
+      const one = keyedCriterion(criteria);
+      if (one) { list = [one]; transforms.push(`criteria keyed by "${one.kind}" read as [{"kind": "${one.kind}", ...}]`); }
+      return { criteria: one ? list : criteria, transforms };
+    }
+  }
+  if (Array.isArray(list)) {
+    list = list.map(c => {
+      const one = keyedCriterion(c);
+      if (one) transforms.push(`criterion keyed by "${one.kind}" read as {"kind": "${one.kind}", ...}`);
+      return one ?? c;
+    });
+  }
+  return { criteria: list, transforms };
+}
+
 const CRITERION_FIELDS = {
   life: ['kind', 'player', 'max', 'min'],
   cast: ['kind', 'name', 'instance', 'ref_from'],
@@ -404,7 +458,23 @@ const CRITERION_FIELDS = {
 
 function criteriaFor(type, criteria, board = null) {
   if (!['objective', 'task'].includes(type)) return { criteria: [] };
-  if (!Array.isArray(criteria) || !criteria.length || criteria.length > 3) return { error: 'Supply one to three observable criteria.' };
+  // Environment 44: say what came in and what the contract takes (the bare "Supply one to three observable criteria"
+  // was refused 8 times in game 2026-12-18_19-09-02 without telling him the shape).
+  const list = 'a list of 1 to 3 objects, each with "kind" ("control", "life" or "cast") and that kind\'s fields';
+  const shape = `"criteria" must be ${list}`;
+  if (criteria == null) return { error: `${type === 'objective' ? 'An objective' : 'A task'} needs "criteria": ${list}.` };
+  if (!Array.isArray(criteria)) {
+    return { error: `${shape}. You sent ${isPlainObject(criteria) ? `an object with ${Object.keys(criteria).map(k => `"${k}"`).join(', ') || 'no fields'}` : `a ${typeof criteria}`}.` };
+  }
+  if (!criteria.length || criteria.length > 3) return { error: `${shape}. You sent ${criteria.length}.` };
+  const badKind = criteria.findIndex(c => !isPlainObject(c) || !CRITERION_KINDS.includes(c.kind));
+  if (badKind >= 0) {
+    const c = criteria[badKind];
+    return { error: `Criterion ${badKind + 1} ${isPlainObject(c) ? (c.kind === undefined ? `has no "kind" (it has ${Object.keys(c).map(k => `"${k}"`).join(', ')})` : `has "kind": "${c.kind}"`) : 'is not an object'}. ${shape}.` };
+  }
+  if (type === 'objective' && criteria.some(c => c.kind === 'cast')) {
+    return { error: `"cast" criteria are for tasks; an objective is checked on the board with "control" or "life". ${shape}.` };
+  }
   const clean = [];
   for (const raw of criteria) {
     // Environment 41: a criterion field nothing reads is refused, never dropped (silently dropping one could change
@@ -1205,6 +1275,9 @@ export function applyOps(ledger, ops, { turn = null, board = null, planning = nu
     if (norm.error) { refuse(original, norm.error, { fields: norm.fields }); continue; }
     if (!op || typeof op !== 'object') { refuse(op, 'each op is an object like {"op": "keep", "id": "plan1", "why": "..."}'); continue; }
     if (next.commander) {
+      // Environment 44: the prompt's operation shapes are slots in <angle brackets>; one copied as written is refused.
+      const slot = slotCopied(op);
+      if (slot) { refuse(op, `${slot.path} is "${slot.value}", a slot from the operation shapes copied as written. Fill it from the game.`, { fields: [slot.path] }); continue; }
       const isEstablish = String(op.op ?? '').toLowerCase() === 'establish';
       label = isEstablish && op.id != null ? String(op.id) : null;
       if (label && labelCount.get(label) > 1) {

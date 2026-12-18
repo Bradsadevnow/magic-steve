@@ -130,12 +130,15 @@ const PROMPTS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'prompts
  *      for a new entry), and its policy example is valid. "source" is "sources" when every item is a source id, and a
  *      knowledge id must start k<digit> or k_.
  *  43 / 27 2026-12-18: the planning prompt has no example ops, ids or labels at all, only field descriptions and the
- *      allowed values; the models copied example content (GPT "Control two creatures" 63 times) and form. */
+ *      allowed values; the models copied example content (GPT "Control two creatures" 63 times) and form.
+ *  44 / 27 2026-12-18: the prompt says "criteria" is a list of objects with "kind", and shows operation and criterion
+ *      shapes made only of <slots>; a slot copied as written is refused. Criteria keyed by kind ({"life": {...}},
+ *      {"cast": "p14"}) or a single criterion object are read; criteria refusals say what came in and what's taken. */
 export const TABLE_ENV_VERSION = 27;
 // ENV_VERSION is every format game's environment (Modern and Commander share it; Brad moved to Modern on 2026-12-17
 // for 2-player balance). It was COMMANDER_TABLE_ENV_VERSION, and the history above says "Commander only" for the
 // versions from before the move. TABLE_ENV_VERSION is the legacy Table's.
-export const ENV_VERSION = 43;
+export const ENV_VERSION = 44;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who

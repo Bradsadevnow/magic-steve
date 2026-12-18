@@ -387,6 +387,24 @@ The planning prompt now carries no example ops, ids or labels:
 
 A test refuses any example op, entry id, card id, memory or knowledge id, or `new_` label in the prompt. When he gets a field wrong, the refusal tells him the exact shape. Those hints stay, because they arrive only after the mistake they describe.
 
+### Shapes, not examples
+
+Environment 44 (2026-12-18) came from 19-09-02, a win in which planning went 0 for 6. With the examples gone, nothing in the prompt said that `"criteria"` is a list of objects, each with `"kind"`. Gemma sent `{"life": {"player": "opponent", "max": 4}}` and `{"cast": "p14"}`. Every objective was refused with the bare "Supply one to three observable criteria.", and everything labelled under it was refused too. Labels themselves worked: from his second planning call he labelled every new entry and pointed at the labels.
+
+- **The prompt** now states the criteria shape in words. Brad's call: examples are back, but only as shapes. Every value is a `<slot>` ("<what will be true>", "<card name>", "<strategy ID or label>"), with no text, ids, cards or tags to copy.
+- **Copied slots are refused.** Any field whose whole value is a `<slot>` is refused, naming the field. A test fails if the shapes ever carry a value other than a slot or a fixed token (an op name, a type, goal1, a criterion kind, opponent).
+- **Keyed criteria are read** where the shape fixes the meaning:
+  - one known kind holding its fields, `{"life": {...}}`;
+  - a cast with a card name or id, `{"cast": "p14"}` or `{"cast": {"card": "p29"}}`;
+  - a single criterion object instead of a list.
+
+  The reading is recorded. Everything still goes through the criterion schema, so `{"life": {..., "by": "burn"}}` is refused for `"by"`. Anything else, like `{"count": {...}, "min": 1}`, is left as sent.
+- **Criteria refusals** name the problem:
+  - what was sent: "You sent an object with "count", "min"";
+  - a criterion with no `"kind"`: "Criterion 1 has no "kind" (it has "name")";
+  - a cast criterion on an objective: "cast criteria are for tasks; an objective is checked on the board".
+- **Replay of 19-09-02.** Refusals fell from 45 to 30. The life objectives in planning calls 3 to 6 apply with their labelled plans and tasks.
+
 ## Commander state between decisions
 
 Commander environment 9 polls XMage's seat-visible snapshots independently of decision requests (environment 10, 2026-12-15, keeps that and fixes what the prompt shows: nonbasic lands that XMage leaves unflagged on the battlefield count as mana by the card catalog's type, a spell on the stack shows its rules text, and recent turns keep one event a line; the legacy table moved to 11). Environment 12 (both tables, 2026-12-15) puts each recalled memory's id in front of it (`[m96]`) and lets a reply list the ones he relied on (`"lessons": ["m96"]`), recorded as `lessons_cited` on the decision or planning row, with ids that weren't in the prompt kept apart as `lessons_cited_unknown`. Commander environment 13 lets a task wait on other tasks (`"after": ["task1"]`, shown as `| after task1`) and adds the shadow task scheduler (`server/magic/scheduler.mjs`): at each decision with more than a pass on offer it sorts his active tasks into ready (a legal choice advances it, named by id), blocked (waiting on a task, not in hand, short of mana by untapped lands, or not castable now) and pursuing (a board outcome not reached yet), records that as `schedule` on the decision row with what his move did (`took_ready`, `passed`, `other_move`, `none_ready`), and records `scheduler: "shadow"` in the game's meta. It establishes feasibility only: nothing reaches his prompt, and deferring a ready task is his call, not an error. A new observation can invalidate an active plan with an explicit battlefield requirement, record the loss against a seat revision, and mark earlier recall stale. Existing objective and task criteria can still be checked against observed board state. The deterministic update requires no model call. Steve reasons about his next action when XMage offers a decision.

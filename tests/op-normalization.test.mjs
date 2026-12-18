@@ -71,7 +71,7 @@ test('env 39: "op": "task" establishes a task only when nothing else is meant; a
   assert.deepEqual(fresh.applied[0].normalization.transforms, ['op "task" read as establish type task']);
   assert.deepEqual(fresh.applied[0].label, { label: 'task9', assigned: 'task2' }, 'env 40: the id is a reply-local label');
   const unchecked = applyOps(base(), [{ op: 'task', for: 'plan1', text: 'Cast Lightning Bolt' }], { planning: 2, board });
-  assert.match(unchecked.rejected[0].error, /Supply one to three observable criteria/, 'the normalized op still meets the contract');
+  assert.match(unchecked.rejected[0].error, /A task needs "criteria": a list of 1 to 3 objects, each with "kind"/, 'the normalized op still meets the contract');
 });
 
 test('env 39: "report" names complete as the op that does that', () => {
@@ -289,11 +289,53 @@ test('env 41: lessons cited on an op are kept with what it did', () => {
 // Environment 42: the prompt teaches labels by example, and "source" is "sources" only for a list of source ids.
 import { readFileSync } from 'node:fs';
 
-test('env 43: the planning prompt carries no example ops or example ids for him to copy', () => {
+test('env 44: the planning prompt\'s operation shapes are slots only: no example text, ids, cards or tags to copy', () => {
   const prompt = readFileSync(new URL('../server/magic/prompts/commander-planning.md', import.meta.url), 'utf8');
-  assert.doesNotMatch(prompt, /\{"op"/u, 'no example op');
+  const shapes = prompt.split('\n').filter(l => l.startsWith('{"op"') || l.startsWith('{"kind"'));
+  assert.equal(shapes.length, 10);
+  const literal = new Set(['establish', 'revise', 'keep', 'strategy', 'objective', 'plan', 'task', 'policy', 'goal1', 'control', 'life', 'cast', 'opponent']);
+  for (const line of shapes) {
+    for (const [, value] of line.matchAll(/":"([^"]*)"/gu)) assert.ok(literal.has(value) || /^<[^<>]+>$/u.test(value), `"${value}" in ${line}`);
+    for (const [, value] of line.matchAll(/\["([^"]*)"\]/gu)) assert.match(value, /^<[^<>]+>$/u, line);
+  }
   assert.doesNotMatch(prompt, /\b(strategy|objective|plan|task|policy)[1-9]\b|\bp\d+\b|\bm\d+\b|k\d+@r\d+|new_[a-z]+/u, 'no example ids or labels');
   assert.doesNotMatch(renderPlanning({ ledger: base(), boardText: 'Board: test.', turn: 1 }).split('\n').slice(-3).join('\n'), /new_|Next free/u);
+});
+
+test('env 44: a slot copied as written is refused, not applied', () => {
+  const r = applyOps(base(), [
+    { op: 'establish', type: 'task', for: 'plan1', text: '<one action>', criteria: [{ kind: 'cast', name: '<card name>' }] },
+    { op: 'establish', type: 'objective', for: '<strategy ID or label>', text: 'x', criteria: [{ kind: 'life', player: 'opponent', max: 0 }] },
+  ], { planning: 2, board });
+  assert.equal(r.applied.length, 0);
+  assert.equal(r.rejected.length, 2);
+  const plan = applyOps(base(), [{ op: 'establish', type: 'plan', for: 'objective1', text: '<how you get there>' }], { planning: 2, board });
+  assert.match(plan.rejected[0].error, /"text" is "<how you get there>", a slot from the operation shapes copied as written/);
+});
+
+test('env 44: criteria keyed by kind are read where the shape fixes the meaning, and still checked', () => {
+  const life = normalizeOp({ op: 'establish', type: 'objective', criteria: { life: { player: 'opponent', max: 4 } } });
+  assert.deepEqual(life.op.criteria, [{ kind: 'life', player: 'opponent', max: 4 }]);
+  assert.deepEqual(life.transforms, ['criteria keyed by "life" read as [{"kind": "life", ...}]']);
+  assert.deepEqual(normalizeOp({ op: 'establish', type: 'task', criteria: { cast: 'p14' } }).op.criteria, [{ kind: 'cast', name: 'p14' }]);
+  assert.deepEqual(normalizeOp({ op: 'establish', type: 'task', criteria: { cast: { card: 'p29' } } }).op.criteria, [{ kind: 'cast', name: 'p29' }]);
+  assert.deepEqual(normalizeOp({ op: 'establish', type: 'task', criteria: { kind: 'cast', name: 'Lightning Bolt' } }).op.criteria, [{ kind: 'cast', name: 'Lightning Bolt' }]);
+  assert.deepEqual(normalizeOp({ op: 'establish', type: 'task', criteria: [{ life: { player: 'opponent', max: 0 } }] }).op.criteria, [{ kind: 'life', player: 'opponent', max: 0 }]);
+  // Not fixed by the shape: left as sent, and refused with what was sent and what is taken.
+  const count = { op: 'establish', type: 'objective', for: 'strategy1', text: 'board', criteria: { count: { card_type: 'creature', player: 'self' }, min: 1 } };
+  assert.deepEqual(normalizeOp(count).transforms, []);
+  const r = applyOps(base(), [count], { planning: 2, board });
+  assert.match(r.rejected[0].error, /"criteria" must be a list of 1 to 3 objects, each with "kind" \("control", "life" or "cast"\) and that kind's fields\. You sent an object with "count", "min"\./);
+  // Read, then still checked by the schema and the evidence rules.
+  const objCast = applyOps(base(), [{ op: 'establish', type: 'objective', for: 'strategy1', text: 'Eidolon', criteria: { cast: 'p14' } }], { planning: 2, board });
+  assert.match(objCast.rejected[0].error, /"cast" criteria are for tasks; an objective is checked on the board/);
+  const extra = applyOps(base(), [{ op: 'establish', type: 'objective', for: 'strategy1', text: 'Burn', criteria: { life: { player: 'opponent', max: 4, by: 'burn' } } }], { planning: 2, board });
+  assert.match(extra.rejected[0].error, /"by" is not read on a life criterion/);
+  const ok = applyOps(base(), [{ op: 'establish', type: 'objective', for: 'strategy1', text: 'Burn to 4', criteria: { life: { player: 'opponent', max: 4 } } }], { planning: 2, board });
+  assert.deepEqual(ok.rejected, []);
+  assert.deepEqual(ok.applied[0].normalization.transforms, ['criteria keyed by "life" read as [{"kind": "life", ...}]']);
+  const noKind = applyOps(base(), [{ op: 'establish', type: 'task', for: 'plan1', text: 'x', criteria: [{ name: 'Lightning Bolt' }] }], { planning: 2, board });
+  assert.match(noKind.rejected[0].error, /Criterion 1 has no "kind" \(it has "name"\)/);
 });
 
 test('env 42: "source" is read as "sources" only when every item is a source id', () => {
