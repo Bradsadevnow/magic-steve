@@ -54,6 +54,73 @@ const OP_ALIASES = { update: 'revise', remove: 'abandon' };
  * are read; each reading is recorded, and the result goes through every existing check.
  * Returns { op, transforms } or { error, fields } for a conflict or an ambiguous alias.
  */
+/**
+ * Resolve this reply's references (environment 40): labels in "for", "id", "after" and "bind", then card ids in
+ * "after". Returns { op } with references rewritten, or { error, fields }. Every resolution is pushed to resolutions as
+ * { field, original, resolved, outcome }.
+ */
+function resolveReplyRefs(ledger, op, { labels, labelCount, isEstablish, resolutions }) {
+  const out = { ...op };
+  const one = (field, value) => {
+    const v = String(value);
+    const known = labels.get(v);
+    if (known?.status === 'created') {
+      resolutions.push({ field, original: v, resolved: known.assigned, outcome: known.reused ? 'label_resolved_to_existing' : 'label_resolved' });
+      return { value: known.assigned };
+    }
+    if (known?.status === 'failed') {
+      resolutions.push({ field, original: v, resolved: null, outcome: 'label_failed' });
+      return { error: `"${field}": "${v}" names the entry this reply tried to establish as ${v}, which was refused. It does not mean ${v} from earlier in the game: fix that op first.`, fields: [field] };
+    }
+    if (labelCount.has(v)) {
+      resolutions.push({ field, original: v, resolved: null, outcome: 'label_later' });
+      return { error: `"${field}": "${v}" is established later in this reply. List an entry before the ops that point to it.`, fields: [field] };
+    }
+    return { value };
+  };
+  for (const field of ['for', 'bind']) {
+    if (out[field] == null) continue;
+    const r = one(field, out[field]);
+    if (r.error) return r;
+    out[field] = r.value;
+  }
+  if (out.lifetime && typeof out.lifetime === 'object' && out.lifetime.bind != null) {
+    const r = one('lifetime.bind', out.lifetime.bind);
+    if (r.error) return r;
+    out.lifetime = { ...out.lifetime, bind: r.value };
+  }
+  if (!isEstablish && out.id != null) {
+    const r = one('id', out.id);
+    if (r.error) return r;
+    out.id = r.value;
+  }
+  if (Array.isArray(out.after)) {
+    const after = [];
+    for (const item of out.after) {
+      const r = one('after', item);
+      if (r.error) return r;
+      let value = String(r.value);
+      // "after": ["p45"] names the task that casts card p45: in the same plan, and only if exactly one does.
+      if (/^p\d+$/u.test(value)) {
+        const plan = out.for != null ? String(out.for) : null;
+        const candidates = (ledger.entries ?? []).filter(e => e.type === 'task' && ['active', 'proposed'].includes(e.status)
+          && e.parent === plan && (current(e).criteria ?? []).some(c => c.instance === value));
+        if (candidates.length !== 1) {
+          resolutions.push({ field: 'after', original: value, resolved: null, outcome: candidates.length ? 'card_ambiguous' : 'card_unmatched' });
+          return { error: candidates.length
+            ? `"after": "${value}" matches ${candidates.map(c => c.id).join(' and ')} in ${plan}. Name the task id.`
+            : `"after": "${value}" is a card, and no task in ${plan ?? 'this plan'} names that card. "after" lists task ids, like "task2".`, fields: ['after'] };
+        }
+        resolutions.push({ field: 'after', original: value, resolved: candidates[0].id, outcome: 'card_resolved' });
+        value = candidates[0].id;
+      }
+      after.push(value);
+    }
+    out.after = after;
+  }
+  return { op: out };
+}
+
 /** "report" and other invented ops: name the op he used and the one that does what he meant. */
 function unknownOpText(op) {
   const name = String(op.op ?? '');
@@ -78,11 +145,11 @@ export function normalizeOp(raw, ledger = null) {
     if (op.type != null && String(op.type).toLowerCase() !== name) {
       return { error: `"op": "${op.op}" with "type": "${op.type}" is ambiguous. To add a ${name}, use {"op": "establish", "type": "${name}", ...}${op.type === 'cast' ? '; "cast" belongs in "criteria": [{"kind": "cast", "name": ...}]' : ''}.`, fields: ['op', 'type'] };
     }
-    if (op.id != null && ledger && find(ledger, String(op.id))) {
+    const named = op.id != null && ledger ? find(ledger, String(op.id)) : null;
+    if (named && ['active', 'proposed'].includes(named.status)) {
       return { error: `"op": "${op.op}" names ${op.id}, which already exists. To change it use {"op": "revise", "id": "${op.id}", ...}; to add a new ${name}, use {"op": "establish", "type": "${name}"} with no "id".`, fields: ['op', 'id'] };
     }
     transforms.push(`op "${op.op}" read as establish type ${name}`);
-    if (op.id != null) { transforms.push(`"id": "${op.id}" dropped (new entries are numbered by the ledger)`); delete op.id; }
     op.op = 'establish';
     op.type = name;
   }
@@ -963,14 +1030,50 @@ export function applyOps(ledger, ops, { turn = null, board = null, planning = nu
     ...(extra?.conflicts_with && { conflicts_with: extra.conflicts_with }),
     ...(extra?.conflicting_scopes && { conflicting_scopes: extra.conflicting_scopes }),
   });
-  for (const original of ops) {
+  // Reply-local labels (environment 40, 2026-12-18). Gemma 12B numbered its own new entries: {"type": "objective",
+  // "id": "objective3"} then {"type": "plan", "for": "objective3"}. The ledger made it objective5, and "objective3" was
+  // an old closed entry, so the plan and its tasks were refused (game 2026-12-18_17-15-35, planning 6 and 8, both
+  // attempts). An "id" on an establish is a label for this reply only; later references in the reply resolve to what
+  // that op created. A label whose establish failed never falls through to an older entry with the same id.
+  const normalizedOps = ops.map(o => normalizeOp(o, next));
+  const labelCount = new Map();
+  for (const n of normalizedOps) {
+    const o = n.op;
+    if (!n.error && o && typeof o === 'object' && String(o.op ?? '').toLowerCase() === 'establish' && o.id != null) {
+      labelCount.set(String(o.id), (labelCount.get(String(o.id)) ?? 0) + 1);
+    }
+  }
+  const labels = new Map(); // label -> { status: 'created' | 'failed', assigned }
+  // Labels shadow only entries that existed before this reply: he can't know what the ledger numbered his new ones.
+  const before = new Set((next.entries ?? []).map(e => e.id));
+  for (const [index, original] of ops.entries()) {
     const a0 = applied.length;
     const r0 = rejected.length;
-    const norm = normalizeOp(original, next);
-    const op = norm.op;
+    const norm = normalizedOps[index];
+    let op = norm.op;
+    const resolutions = [];
+    let label = null;
     try {
     if (norm.error) { refuse(original, norm.error, { fields: norm.fields }); continue; }
     if (!op || typeof op !== 'object') { refuse(op, 'each op is an object like {"op": "keep", "id": "plan1", "why": "..."}'); continue; }
+    if (next.commander) {
+      const isEstablish = String(op.op ?? '').toLowerCase() === 'establish';
+      label = isEstablish && op.id != null ? String(op.id) : null;
+      if (label && labelCount.get(label) > 1) {
+        refuse(op, `"id": "${label}" labels ${labelCount.get(label)} new entries in this reply. Give each new entry its own label, or none.`, { fields: ['id'] });
+        continue;
+      }
+      if (label) {
+        const existing = before.has(label) ? find(next, label) : null;
+        if (existing && ['active', 'proposed'].includes(existing.status)) {
+          refuse(op, `"id": "${label}" is already your ${existing.type} "${current(existing).text}". Leave "id" out to add a new ${op.type ?? 'entry'}, or revise ${label}.`, { fields: ['id'] });
+          continue;
+        }
+      }
+      const resolved = resolveReplyRefs(next, op, { labels, labelCount, isEstablish, resolutions });
+      if (resolved.error) { refuse(op, resolved.error, { fields: resolved.fields }); continue; }
+      op = resolved.op;
+    }
     const kind = String(op.op || '').trim().toLowerCase();
     const why = words(op.why);
     if (!OPS.includes(kind)) { refuse(op, unknownOpText(op), { fields: ['op'] }); continue; }
@@ -1189,6 +1292,16 @@ export function applyOps(ledger, ops, { turn = null, board = null, planning = nu
       }
     }
     } finally {
+      // Environment 40: what a label became, so later ops in this reply resolve to it (or refuse when it failed).
+      if (label && !labels.has(label)) {
+        const made = applied.slice(a0).find(x => !x.cascade && (x.op === 'establish' || x.reused));
+        labels.set(label, made ? { status: 'created', assigned: made.id, reused: Boolean(made.reused) } : { status: 'failed' });
+        if (made) made.label = { label, assigned: made.id, ...(made.reused && { reused: true }) };
+      }
+      if (resolutions.length) {
+        const outcome = rejected.length > r0 ? 'rejected' : 'applied';
+        for (const item of [...applied.slice(a0), ...rejected.slice(r0)]) if (!item.cascade) item.resolution = resolutions.map(r => ({ ...r, op_outcome: outcome }));
+      }
       // Provenance (environment 39): what he sent, what was read, and how it came out.
       if (norm.transforms?.length || norm.error) {
         const normalization = { original, normalized: norm.error ? null : op, transforms: norm.transforms ?? [], outcome: rejected.length > r0 ? 'rejected' : 'applied' };

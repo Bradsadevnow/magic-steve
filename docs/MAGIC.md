@@ -310,6 +310,29 @@ Environment 39 (2026-12-18) came from the first Gemma 4 12B game that drove the 
 
 Replayed against the game's recorded ledgers and boards, refusals fell from 45 to 27. All of the "reason", "update", "remove" and cascade refusals resolved. The rest are real contract violations: references to closed or missing parents, ambiguous ops, completion claimed without evidence, and cards not where he says.
 
+### Reply-local labels
+
+Environment 40 (2026-12-18) came from Gemma 12B's win 17-15-35. 13 of its 21 refusals were one pattern: he numbered his own new entries and pointed at them. He wrote `{"type": "objective", "id": "objective3"}` then `{"type": "plan", "for": "objective3"}`, but the ledger numbered the new objective objective5. objective3 was an old, closed entry, so the plan and its tasks were refused.
+
+- **Labels last one reply.** An `"id"` on an establish is a label for that reply only. Later `"for"`, `"id"`, `"after"` and `"bind"` in the same reply resolve to the entry it created, or to the entry deduplication reused. The ledger still assigns every persistent id.
+- **Failure isolation.** If the labelled establish is refused, every later reference to the label is refused too ("names the entry this reply tried to establish as objective2, which was refused. It does not mean objective2 from earlier in the game"). A failed establish never authorizes an op against an unrelated historical entry.
+- **Refused:**
+  - the same label on two establishes in one reply;
+  - a label equal to an entry that was active before the reply (use revise, or leave "id" out);
+  - a reference to a label established later in the reply.
+
+  A label equal to an id the ledger just assigned to another of his new entries in the same reply is not a collision. Inside his reply, his label wins.
+- **`"after"` a card id.** `"after": ["p45"]` resolves to the task whose criteria name instance p45. The task must be in the same plan, and exactly one must match; otherwise the op is refused with the candidates. The stored dependency is the task id, and it is met only when that task is `completed` from XMage evidence. Seeing the card leave his hand doesn't count.
+- **Provenance.** An establish with a label carries `label: {label, assigned, reused?}`. An op with a resolved reference carries `resolution: [{field, original, resolved, outcome, op_outcome}]`. The outcomes are label_resolved, label_resolved_to_existing, label_failed, label_later, card_resolved, card_ambiguous and card_unmatched.
+
+Replayed from the recorded ledgers and boards, refusals fell from 21 to 11 in 17-15-35 and from 45 to 13 in 16-59-14. What's left are real violations:
+- a policy with no `scope.decisions`;
+- `"kind": "prefer"`;
+- `requires` naming a card in hand;
+- the plan cap;
+- completion claimed without evidence;
+- cards not where he says.
+
 ## Commander state between decisions
 
 Commander environment 9 polls XMage's seat-visible snapshots independently of decision requests (environment 10, 2026-12-15, keeps that and fixes what the prompt shows: nonbasic lands that XMage leaves unflagged on the battlefield count as mana by the card catalog's type, a spell on the stack shows its rules text, and recent turns keep one event a line; the legacy table moved to 11). Environment 12 (both tables, 2026-12-15) puts each recalled memory's id in front of it (`[m96]`) and lets a reply list the ones he relied on (`"lessons": ["m96"]`), recorded as `lessons_cited` on the decision or planning row, with ids that weren't in the prompt kept apart as `lessons_cited_unknown`. Commander environment 13 lets a task wait on other tasks (`"after": ["task1"]`, shown as `| after task1`) and adds the shadow task scheduler (`server/magic/scheduler.mjs`): at each decision with more than a pass on offer it sorts his active tasks into ready (a legal choice advances it, named by id), blocked (waiting on a task, not in hand, short of mana by untapped lands, or not castable now) and pursuing (a board outcome not reached yet), records that as `schedule` on the decision row with what his move did (`took_ready`, `passed`, `other_move`, `none_ready`), and records `scheduler: "shadow"` in the game's meta. It establishes feasibility only: nothing reaches his prompt, and deferring a ready task is his call, not an error. A new observation can invalidate an active plan with an explicit battlefield requirement, record the loss against a seat revision, and mark earlier recall stale. Existing objective and task criteria can still be checked against observed board state. The deterministic update requires no model call. Steve reasons about his next action when XMage offers a decision.
