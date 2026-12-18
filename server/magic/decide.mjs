@@ -136,12 +136,15 @@ const PROMPTS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'prompts
  *      {"cast": "p14"}) or a single criterion object are read; criteria refusals say what came in and what's taken.
  *  45 / 28 2026-12-18: a card with another way to cast it (suspend, evoke, ...) says which of its costs his untapped
  *      lands pay; a suspend card he chose that lands in his exile is recorded as suspended, not cast, and his exile
- *      marks it as coming off at his next upkeep (inferred); the ending the bridge's exit hid is read from its log. */
-export const TABLE_ENV_VERSION = 28;
+ *      marks it as coming off at his next upkeep (inferred); the ending the bridge's exit hid is read from its log.
+ *  46 / 29 2026-12-18: a zone_count criterion counts a player's graveyard or exile (optionally one card name); XMage's
+ *      alternative-cost question says which cost his lands pay, and what XMage did with the pick is recorded; removal
+ *      written without "player" is told to add it; objectives naming a zone with no zone criterion get an advisory. */
+export const TABLE_ENV_VERSION = 29;
 // ENV_VERSION is every format game's environment (Modern and Commander share it; Brad moved to Modern on 2026-12-17
 // for 2-player balance). It was COMMANDER_TABLE_ENV_VERSION, and the history above says "Commander only" for the
 // versions from before the move. TABLE_ENV_VERSION is the legacy Table's.
-export const ENV_VERSION = 45;
+export const ENV_VERSION = 46;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -1147,18 +1150,36 @@ export function castModes(rules = [], pay = null) {
  * condition if cast now" and XMage suspended it, the only mode he could pay. Returns a note for each cost, or '' when
  * the cost can't be checked (X, hybrid, Phyrexian). Other mana sources are named as not counted, never assumed.
  */
-export function paymentNote(battlefield = []) {
+export function paymentCheck(battlefield = []) {
   const pool = landManaPool(battlefield);
   const lands = pool.sources.reduce((n, s) => n + s.amount, 0);
   const other = battlefield.filter(c => !c.tapped && isManaPermanent(c) && !isLandCard(c));
-  const caveat = other.length || pool.unread ? `; ${[...other.map(c => c.name), ...(pool.unread ? ['lands whose mana is unread'] : [])].join(', ')} not counted` : '';
+  const uncounted = [...other.map(c => c.name), ...(pool.unread ? ['lands whose mana is unread'] : [])];
+  const caveat = uncounted.length ? `; ${uncounted.join(', ')} not counted` : '';
   return (cost) => {
     const pips = String(cost).match(/\{([^}]+)\}/gu) ?? [];
-    if (!pips.length || pips.some(p => /[X/]|P\}/u.test(p) || !/^\{(\d+|[WUBRGC])\}$/u.test(p))) return '';
+    if (!pips.length || pips.some(p => /[X/]|P\}/u.test(p) || !/^\{(\d+|[WUBRGC])\}$/u.test(p))) {
+      return { state: 'unchecked', note: ' — not checked: the cost has X, hybrid or Phyrexian mana', uncounted };
+    }
     return landPaymentGap(cost, pool.sources).length
-      ? ` — not payable from your untapped lands (they make ${lands})${caveat}`
-      : ' — payable from your untapped lands';
+      ? { state: 'not_payable', note: ` — not payable from your untapped lands (they make ${lands})${caveat}`, uncounted }
+      : { state: 'payable', note: ' — payable from your untapped lands', uncounted };
   };
+}
+
+export function paymentNote(battlefield = []) {
+  const check = paymentCheck(battlefield);
+  return (cost) => { const r = check(cost); return r.state === 'unchecked' ? '' : r.note; };
+}
+
+/**
+ * XMage's "choose an alternative cost" question (environment 46): "Cast with Dash alternative cost: {1}{R}" and "Cast
+ * with no alternative cost: {R}". At decision 22 of 2026-12-18_19-40-40 the cast option said dash was not payable; this
+ * question said nothing, he chose dash, and XMage cancelled the spell. Returns { cost, state, note } or null.
+ */
+export function altCostCheck(choice, battlefield = []) {
+  const m = /alternative cost:\s*((?:\{[^}]+\})+)/iu.exec(String(choice?.description ?? choice?.name ?? ''));
+  return m ? { cost: m[1], ...paymentCheck(battlefield)(m[1]) } : null;
 }
 
 function choiceLine(c, owners, exiled, rulesById, pay = null) {
@@ -1171,7 +1192,10 @@ function choiceLine(c, owners, exiled, rulesById, pay = null) {
     return `  Cast ${exiled.name || c.name} from exile${details.filter(Boolean).map(detail => ` · ${detail}`).join('')} -> "${key}"`;
   }
   const reportedAbility = [c.source_card, c.ability_text].filter(Boolean).join(' - ');
-  const what = c.description ?? (reportedAbility || (c.name === 'Ability' ? 'Ability (source and effect unavailable)' : c.name)) ?? key;
+  const what0 = c.description ?? (reportedAbility || (c.name === 'Ability' ? 'Ability (source and effect unavailable)' : c.name)) ?? key;
+  // Environment 46: each alternative cost says whether his lands pay it, as the cast option did.
+  const alt = pay?.battlefield ? altCostCheck(c, pay.battlefield) : null;
+  const what = alt ? String(what0).replace(alt.cost, `${alt.cost}${alt.note}`) : what0;
   const detail = [];
   const abilities = c.action === 'activate' && !c.description ? activeAbilities(c, rulesById) : [];
   if (abilities.length) detail.push(`activate: ${abilities.join(' · ')}`);
@@ -1415,7 +1439,8 @@ export function renderDecision(p, { recent = '', feasibility = false, paymentGui
     const rulesById = new Map((p.board ?? []).flatMap(pl => ['battlefield', 'hand', 'graveyard', 'exile', 'command_zone']
       .flatMap(zone => (Array.isArray(pl[zone]) ? pl[zone] : []))).filter(card => card?.id != null)
       .map(card => [String(card.id), cleanRules(card.rules)]));
-    const pay = paymentNote((p.board ?? []).find(pl => pl.is_you)?.battlefield ?? []);
+    const myField = (p.board ?? []).find(pl => pl.is_you)?.battlefield ?? [];
+    const pay = Object.assign(paymentNote(myField), { battlefield: myField });
     for (const c of p.choices) out.push(choiceLine(c, owners, exileCast(p, c), rulesById, pay));
     const search = searchFit(p);
     if (search) {

@@ -5392,3 +5392,12 @@ body.planner-popout { margin: 0; min-height: 100dvh; background: radial-gradient
 @keyframes pp-track-shimmer { from { background-position: 100% 0; } to { background-position: -120% 0; } }
 @keyframes pp-diverge-pulse { 50% { box-shadow: 0 0 20px -2px #ff7a7aee; } }
 @media (prefers-reduced-motion: reduce) { .pp-track-line.kind-progress, .table-chip.exec-diverged { animation: none; } }
+
+/* Environment 46: a criteria advisory in the planner — a soft amber glow, for review only. */
+.table-advisory {
+  color: color-mix(in srgb, #f6c177 80%, var(--heading-lilac));
+  text-shadow: 0 0 6px color-mix(in srgb, #f6c177 45%, transparent);
+  border-left: 2px solid color-mix(in srgb, #f6c177 60%, transparent);
+  padding-left: .45rem;
+  margin-top: .15rem;
+}

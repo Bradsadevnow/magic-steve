@@ -410,7 +410,34 @@ export function cardReference(raw, board) {
   return { error: `No card is named "${text}". Use a card's exact name, without its id.` };
 }
 
-const CRITERION_KINDS = ['control', 'life', 'cast'];
+const CRITERION_KINDS = ['control', 'life', 'cast', 'zone_count'];
+/** Zones whose cards XMage shows for both seats (environment 46). Hands and libraries are hidden or counted only. */
+export const VISIBLE_ZONES = ['graveyard', 'exile'];
+
+/**
+ * A zone_count criterion against the visible board (environment 46): { count, cards } or null when the seat or the
+ * zone isn't in the observation. Missing is never read as zero.
+ */
+export function zoneCount(rule, board) {
+  const seat = rule.player === 'opponent' ? (board ?? []).find(s => s && !s.is_you) : (board ?? []).find(s => s?.is_you);
+  const zone = seat?.[rule.zone];
+  if (!Array.isArray(zone)) return null;
+  const cards = zone.filter(c => !rule.name || words(c?.name).toLowerCase() === rule.name.toLowerCase());
+  return { count: cards.length, cards: cards.map(c => ({ id: c.id ?? null, name: c.name })) };
+}
+export const zoneMet = (rule, n) => (rule.max != null ? n <= rule.max : n >= rule.min);
+
+/**
+ * Advisory only (environment 46): an objective or task whose text names a graveyard or exile while none of its criteria
+ * counts a zone. "Limit opponent's graveyard access" closed in 2026-12-18_19-40-40 on "control Nethergoyf". This never
+ * changes verification or refuses anything; it is shown in the planner and counted in the scorecard.
+ */
+export function criteriaAdvisories(type, text, criteria = []) {
+  if (!['objective', 'task'].includes(type) || !criteria.length) return [];
+  const zone = /\b(graveyards?|yards?|exile[ds]?)\b/iu.exec(String(text ?? ''))?.[1];
+  if (!zone || criteria.some(c => c.kind === 'zone_count')) return [];
+  return [`the text names a ${/exile/iu.test(zone) ? 'exile' : 'graveyard'}, but no criterion counts a zone: completion will be judged on ${[...new Set(criteria.map(c => c.kind))].join(' and ')} only`];
+}
 const isPlainObject = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
 
 /** One criterion keyed by its kind, read as {"kind": ...}; null when the shape doesn't fix the meaning. */
@@ -454,13 +481,14 @@ const CRITERION_FIELDS = {
   life: ['kind', 'player', 'max', 'min'],
   cast: ['kind', 'name', 'instance', 'ref_from'],
   control: ['kind', 'player', 'name', 'subtype', 'type', 'count', 'max', 'untapped', 'exclude', 'instance', 'ref_from', 'normalized'],
+  zone_count: ['kind', 'player', 'zone', 'name', 'max', 'min', 'normalized'],
 };
 
 function criteriaFor(type, criteria, board = null) {
   if (!['objective', 'task'].includes(type)) return { criteria: [] };
   // Environment 44: say what came in and what the contract takes (the bare "Supply one to three observable criteria"
   // was refused 8 times in game 2026-12-18_19-09-02 without telling him the shape).
-  const list = 'a list of 1 to 3 objects, each with "kind" ("control", "life" or "cast") and that kind\'s fields';
+  const list = 'a list of 1 to 3 objects, each with "kind" ("control", "life", "cast" or "zone_count") and that kind\'s fields';
   const shape = `"criteria" must be ${list}`;
   if (criteria == null) return { error: `${type === 'objective' ? 'An objective' : 'A task'} needs "criteria": ${list}.` };
   if (!Array.isArray(criteria)) {
@@ -473,7 +501,7 @@ function criteriaFor(type, criteria, board = null) {
     return { error: `Criterion ${badKind + 1} ${isPlainObject(c) ? (c.kind === undefined ? `has no "kind" (it has ${Object.keys(c).map(k => `"${k}"`).join(', ')})` : `has "kind": "${c.kind}"`) : 'is not an object'}. ${shape}.` };
   }
   if (type === 'objective' && criteria.some(c => c.kind === 'cast')) {
-    return { error: `"cast" criteria are for tasks; an objective is checked on the board with "control" or "life". ${shape}.` };
+    return { error: `"cast" criteria are for tasks; an objective is checked on the board with "control", "life" or "zone_count". ${shape}.` };
   }
   const clean = [];
   for (const raw of criteria) {
@@ -487,6 +515,35 @@ function criteriaFor(type, criteria, board = null) {
       }
     }
     let rule = raw;
+    // Environment 46: how many cards a player has in a visible zone. "player" is required: a removal objective without
+    // it read as his own board in 2026-12-18_19-40-40, and a graveyard count without it would do the same.
+    if (rule?.kind === 'zone_count') {
+      const player = rule.player == null ? null : words(String(rule.player)).toLowerCase();
+      const zone = words(String(rule.zone ?? '')).toLowerCase();
+      const hasMax = rule.max !== undefined && rule.max !== null;
+      const hasMin = rule.min !== undefined && rule.min !== null;
+      const shapeText = 'A zone_count criterion is {"kind": "zone_count", "player": "opponent" or "you", "zone": "graveyard" or "exile", and "max" (at most, 0 to 100) or "min" (at least, 1 to 100)}, with an optional "name" to count one card';
+      if (!['you', 'opponent'].includes(player)) return { error: `${shapeText}. "player" is required.`, fields: ['criteria.player'] };
+      if (!VISIBLE_ZONES.includes(zone)) {
+        return { error: `${shapeText}. ${zone ? `"${zone}" can't be counted: ${/hand|library/u.test(zone) ? 'its cards are hidden' : 'it is not a zone the board shows'}.` : '"zone" is required.'}`, fields: ['criteria.zone'] };
+      }
+      if (hasMax && hasMin) return { error: `${shapeText}. Give "max" or "min", not both.`, fields: ['criteria.max', 'criteria.min'] };
+      const maxOk = hasMax && Number.isInteger(rule.max) && rule.max >= 0 && rule.max <= 100;
+      const minOk = hasMin && Number.isInteger(rule.min) && rule.min >= 1 && rule.min <= 100;
+      if (!maxOk && !minOk) return { error: `${shapeText}. ${hasMax || hasMin ? 'That threshold is out of range.' : 'It needs "max" or "min".'}`, fields: ['criteria'] };
+      let name = '';
+      let normalized = rule.normalized;
+      if (words(rule.name)) {
+        if (words(rule.name).length > LIMITS.text) return { error: 'Use a short card name.' };
+        const ref = cardReference(rule.name, board);
+        if (ref.error) return { error: ref.error };
+        name = ref.name;
+        // A card id is read as its name: a zone count counts by name (the instance is not kept).
+        if (ref.instance) normalized = [normalized, `${ref.ref_from ?? rule.name} counted by name "${ref.name}"`].filter(Boolean).join('; ');
+      }
+      clean.push({ kind: 'zone_count', player, zone, ...(name && { name }), ...(maxOk ? { max: rule.max } : { min: rule.min }), ...(normalized && { normalized }) });
+      continue;
+    }
     // Environment 37: card references are normalized with their identity kept (cardReference).
     if (words(rule?.name) && !rule.instance) {
       const ref = cardReference(rule.name, board);
@@ -530,7 +587,7 @@ function criteriaFor(type, criteria, board = null) {
     if (rule?.kind !== 'control' || selectors.length !== 1 || !(countOk || maxOk) || !['you', 'opponent'].includes(player)) {
       return { error: rule?.kind === 'control' && rule.count === 0
         ? 'A control count is at least 1; for "none", use "max": 0 (and "player": "opponent" for their permanents).'
-        : 'Use control with one name, type or subtype and "count" (at least, 1 to 100) or "max" (at most, 0 to 100), optional "player": "opponent"; life with "player" and "max" or "min"; or cast with a card name for a task.' };
+        : 'Use control with one name, type or subtype and "count" (at least, 1 to 100) or "max" (at most, 0 to 100), optional "player": "opponent"; life with "player" and "max" or "min"; zone_count with "player", "zone" and "max" or "min"; or cast with a card name for a task.' };
     }
     const field = selectors[0];
     if (rule[field].trim().length > LIMITS.text || words(rule.exclude).length > LIMITS.text) return { error: 'Use a short card name or type.' };
@@ -591,8 +648,17 @@ function groundCommanderCriteria(type, criteria, op, board) {
     const target = rule.name.toLowerCase();
     if (!oppOnlyNames.has(target)) continue;
     if (rule.kind === 'control' && rule.player !== 'opponent' && !GAIN_CONTROL_INTENT.test(intent)) {
+      // Environment 46: "max": 0 on a card only the opponent has is removal missing "player". In 2026-12-18_19-40-40
+      // "Remove opponent's early threats" with {"name": "Exhibition Tidecaller", "max": 0} was told it lacked a
+      // gain-control intent, and everything labelled under it fell with it.
+      if (rule.max === 0) {
+        return {
+          error: `"${rule.name}" is only on the opponent's side, and without "player" a control criterion counts your permanents, so "max": 0 is already true. To remove it, add "player": "opponent".`,
+          fields: ['criteria.player'],
+        };
+      }
       return {
-        error: `Cannot establish a ${type} to control opposing card "${rule.name}" without an explicit gain-control intent.`,
+        error: `Cannot establish a ${type} to control opposing card "${rule.name}" without an explicit gain-control intent. To count the opponent's, add "player": "opponent".`,
         fields: ['criteria'],
       };
     }
@@ -625,6 +691,7 @@ function textGroundingWarnings(text, board, structuredNames = []) {
 function canonicalCriteria(criteria) {
   return JSON.stringify((criteria ?? []).map((r) => (
     r.kind === 'life' ? { kind: 'life', player: r.player, max: r.max, min: r.min }
+    : r.kind === 'zone_count' ? { kind: 'zone_count', player: r.player, zone: r.zone, name: r.name ? normText(r.name) : undefined, max: r.max, min: r.min }
     : r.kind === 'cast'
       ? { kind: 'cast', name: normText(r.name), instance: r.instance }
       : { kind: 'control', player: r.player ?? 'you', name: r.name ? normText(r.name) : undefined, type: r.type ? normText(r.type) : undefined,
@@ -1043,6 +1110,8 @@ function commanderEntry(ledger, op, { turn, board, planning, issuer = 'steve', r
     ...(usesSpec.uses && { uses: usesSpec.uses }),
     ...(winSpec.window && { window: winSpec.window }),
     ...(policySpec && policySpec) };
+  const advisories = criteriaAdvisories(type, version.text, version.criteria);
+  if (advisories.length) version.advisories = advisories;
   const entry = { id, type, parent: parent?.id ?? null, status: initialStatus, established_turn: turn, closed_turn: null,
     ...(policySpec && { authority: policySpec.authority, authority_tier: policySpec.authority_tier }),
     versions: [version], history: [{ op: 'establish', turn, why, by, planning }] };
@@ -1476,6 +1545,8 @@ export function applyOps(ledger, ops, { turn = null, board = null, planning = nu
         applied.push({ op: 'keep', id, why, as: 'unchanged_revise' });
         continue;
       }
+      const advisories = criteriaAdvisories(entry.type, version.text, version.criteria);
+      if (advisories.length) version = { ...version, advisories };
       entry.versions.push(version);
       entry.history.push({ op: 'revise', turn, why, by, planning, v: version.v });
       touched.add(id);
@@ -1774,6 +1845,12 @@ export function observeCommander(ledger, { board, history = '', turn, decision, 
         if (!Number.isFinite(life)) return null;
         const met = rule.max != null ? life <= rule.max : life >= rule.min;
         return met ? { source: 'visible_board', decision, ...(observation && { observation, revision }), criterion: rule, life } : null;
+      }
+      if (rule.kind === 'zone_count') {
+        const seen = zoneCount(rule, board);
+        if (!seen || !zoneMet(rule, seen.count)) return null;
+        return { source: 'visible_board', decision, ...(observation && { observation, revision }), criterion: rule,
+          player: rule.player, zone: rule.zone, ...(rule.name && { name: rule.name }), count: seen.count, cards: seen.cards };
       }
       if (rule.kind === 'cast') {
         const expected = `${player.name} cast ${rule.name}`;

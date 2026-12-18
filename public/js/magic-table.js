@@ -1542,9 +1542,12 @@ export class MagicTable {
             const criteria = version.criteria.map(rule => rule.kind === 'life'
               ? `${rule.player === 'opponent' ? 'They are' : 'You are'} at ${rule.max != null ? `most ${rule.max}` : `least ${rule.min}`} life`
               : rule.kind === 'cast' ? `Cast ${rule.name}`
+              : rule.kind === 'zone_count' ? `${rule.player === 'opponent' ? 'Their' : 'Your'} ${rule.zone} holds ${rule.max != null ? (rule.max === 0 ? 'no' : `at most ${rule.max}`) : `at least ${rule.min}`} ${rule.name ?? 'cards'}`
               : `${rule.player === 'opponent' ? 'They control' : 'Control'} ${rule.max != null ? (rule.max === 0 ? 'no' : `at most ${rule.max}`) : rule.count} ${rule.untapped ? 'untapped ' : ''}${rule.name ?? rule.type ?? rule.subtype}${rule.exclude ? ` other than ${rule.exclude}` : ''}`);
             row.append(el('p', 'subtext', criteria.join(' · ')));
           }
+          // Environment 46: an advisory for Brad, never shown to Steve and never part of verification.
+          for (const note of version.advisories ?? []) row.append(el('p', 'subtext table-advisory', `⚠ ${note}`));
           if (entry.ending) row.append(this.endingDetail(entry.ending));
           draw(entry.id, row);
           root.append(row);

@@ -44,7 +44,7 @@ import { boardFacts, inferDecisionType, renderKnowledgeBlock, situationTags } fr
 import { lessonLine } from './lessons.mjs';
 import {
   MODES, PLANNING_MODES, MEMORY_MODES, KNOWLEDGE_MODES, RECALL_SHOWN, renderRecall, systemPrompt, planningSystemPrompt, assembleDecisionSystemPrompt, renderBoard, renderDecision, landEntryChoice, renderTurnFeasibility, protectedManaGuidance, parseReply, validateReply,
-  fallbackMove, onlyPass, passIsLegal, isPriority, isNumericDecision, exileCast, paymentLines, noteManaChoice,
+  fallbackMove, onlyPass, passIsLegal, isPriority, isNumericDecision, exileCast, paymentLines, noteManaChoice, altCostCheck,
 } from './decide.mjs';
 import { createInvestigationService, MAX_INVESTIGATION_HOPS, parseInvestigationRequest } from './investigate.mjs';
 
@@ -104,6 +104,41 @@ export function decisionQuery(p) {
   const stack = (p.stack || []).map((s) => s.name).filter(Boolean);
   const choices = (p.choices || []).map((c) => c.description || c.name).filter(Boolean);
   return [p.message, ...stack, ...choices].filter(Boolean).join('. ');
+}
+
+const untappedIds = (p) => ((p?.board ?? []).find(pl => pl.is_you)?.battlefield ?? []).filter(c => !c.tapped && c.id != null).map(c => String(c.id));
+
+/** The alternative cost he picked on XMage's question and how it was labelled (environment 46), or null. */
+export function altCostPick(p, choice, { n, spell = null, logOffset = 0 } = {}) {
+  if (choice == null) return null;
+  const c = (p?.choices ?? []).find(x => String(x.id ?? x.index) === String(choice));
+  const field = (p?.board ?? []).find(pl => pl.is_you)?.battlefield ?? [];
+  const check = c && altCostCheck(c, field);
+  if (!check) return null;
+  const source = /\(source: ([^)]+)\)/u.exec(String(c.description ?? ''))?.[1] ?? spell;
+  return { chosen_at: n, choice: String(c.description ?? c.name).replace(/\s*\(source:[^)]*\)/u, ''), spell: source, cost: check.cost,
+    label: check.state, ...(check.uncounted.length && { not_counted: check.uncounted }), untapped_before: untappedIds(p), logOffset };
+}
+
+/**
+ * What XMage did with it, at the next priority stop: "cancelled" when the log says the spell was cancelled, "accepted"
+ * when the spell was cast, else "unknown". A cancel records what it cost: lands still untapped and the card back in hand.
+ */
+export function altCostResult(pick, p, logText = '') {
+  const since = String(logText).slice(pick.logOffset);
+  const me = (p?.board ?? []).find(pl => pl.is_you);
+  const cancelled = /Spell cancelled/iu.test(since);
+  const cast = pick.spell && (new RegExp(`cast ${pick.spell.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')}`, 'u').test(since)
+    || (p?.stack ?? []).some(s => s.name === pick.spell && s.owner === me?.name));
+  const outcome = cancelled ? 'cancelled' : cast ? 'accepted' : 'unknown';
+  const after = untappedIds(p);
+  const { logOffset, untapped_before, ...rest } = pick;
+  return { ...rest, outcome,
+    discrepancy: (pick.label === 'payable' && outcome === 'cancelled') || (pick.label === 'not_payable' && outcome === 'accepted'),
+    ...(outcome === 'cancelled' && { cost_of_cancel: {
+      lands_tapped: untapped_before.filter(id => !after.includes(id)),
+      back_in_hand: pick.spell ? (me?.hand ?? []).some(c => c.name === pick.spell) : null,
+    } }) };
 }
 
 function startedCasting(p, move, why, by) {
@@ -785,6 +820,7 @@ async function playGameLoop({
   let terminal = null;
   let casting = null;   // his spell or ability being put together, and why he started it
   let suspendWatch = null;          // a suspend card he chose, until we see where it went (environment 45)
+  let altCostWatch = null;          // an alternative cost he picked, until XMage accepts or cancels it (environment 46)
   const suspended = new Map();      // his cards in exile that he suspended
   await evidence.pull(0);
   while (true) {
@@ -1031,6 +1067,11 @@ async function playGameLoop({
         if (outcome === 'suspended') suspended.set(suspendWatch.id, suspendWatch);
         suspendWatch = null;
       } else if (++suspendWatch.waited > 6) suspendWatch = null;
+    }
+    // What XMage did with the alternative cost he picked (environment 46), once back at a priority stop.
+    if (altCostWatch && altCostWatch.chosen_at !== row.n && isPriority(p)) {
+      row.alt_cost_result = altCostResult(altCostWatch, p, evidence.logText);
+      altCostWatch = null;
     }
     if (isPriority(p)) casting = null;
     if (onlyPass(p)) {
@@ -1390,6 +1431,8 @@ async function playGameLoop({
         next = bradMoved.next;
         casting = startedCasting(p, { args: row.brad_move.args }, brad.why, 'brad') ?? casting;
         suspendWatch = watchSuspend(p, row.brad_move.args?.choice, { n: row.n, turn }) ?? suspendWatch;
+        altCostWatch = altCostPick(p, row.brad_move.args?.choice, { n: row.n, spell: casting?.name, logOffset: evidence.logText.length }) ?? altCostWatch;
+        if (altCostWatch?.chosen_at === row.n) row.alt_cost = { cost: altCostWatch.cost, label: altCostWatch.label };
         noteManaChoice(casting, p, row.brad_move.args?.choice);
       } else if (moved) {
         strictPaymentStop = null;
@@ -1400,6 +1443,8 @@ async function playGameLoop({
         const ok = row.attempts.find((x) => x.result === 'ok');
         casting = startedCasting(p, ok?.move, ok?.parsed?.why, 'steve') ?? casting;
         suspendWatch = watchSuspend(p, ok?.move?.args?.choice, { n: row.n, turn }) ?? suspendWatch;
+        altCostWatch = altCostPick(p, ok?.move?.args?.choice, { n: row.n, spell: casting?.name, logOffset: evidence.logText.length }) ?? altCostWatch;
+        if (altCostWatch?.chosen_at === row.n) row.alt_cost = { cost: altCostWatch.cost, label: altCostWatch.label };
         noteManaChoice(casting, p, ok?.move?.args?.choice);
         Object.assign(row, citedLessons(ok?.parsed?.lessons, row.recall?.shown));
         if (planningOn) {

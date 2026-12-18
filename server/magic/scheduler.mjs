@@ -7,7 +7,7 @@
 
 import { isLandCard, matchBasicLandPayment } from './decide.mjs';
 import { castChoice, hasPayment, paymentError } from './mana-payment.mjs';
-import { evaluateMechanicalConstraint } from './plans.mjs';
+import { evaluateMechanicalConstraint, zoneCount, zoneMet } from './plans.mjs';
 
 export const SCHEDULER_MODES = ['off', 'shadow'];
 export const POLICY_MODES = ['shadow', 'filtered']; // 'enforced' reserved for Warden integration
@@ -137,7 +137,7 @@ export function scheduleTasks(ledger, p, { inProgress = null, usedAt = null } = 
     const unmet = (v.after ?? []).filter(id => byId.get(id)?.status !== 'completed');
     if (unmet.length) {
       // What casting it now would be: a move the plan put after another task (a dependency violation, environment 33).
-      const early = [...new Set((v.criteria ?? []).filter(r => r.kind === 'cast' || (r.name && r.player !== 'opponent' && r.max == null))
+      const early = [...new Set((v.criteria ?? []).filter(r => r.kind === 'cast' || (r.kind === 'control' && r.name && r.player !== 'opponent' && r.max == null))
         .flatMap(r => castChoices(choices, r.name)))];
       const reasons = unmet.map(id => {
         const dep = byId.get(id);
@@ -165,6 +165,12 @@ export function scheduleTasks(ledger, p, { inProgress = null, usedAt = null } = 
         const seat = rule.player === 'opponent' ? (p?.board ?? []).find(s => !s.is_you) : me;
         const life = Number(seat?.life);
         if (!(Number.isFinite(life) && (rule.max != null ? life <= rule.max : life >= rule.min))) pursuing = true;
+        continue;
+      }
+      if (rule.kind === 'zone_count') {
+        // A zone count is an outcome too (environment 46): no single choice is the task action.
+        const seen = zoneCount(rule, p?.board ?? []);
+        if (!seen || !zoneMet(rule, seen.count)) pursuing = true;
         continue;
       }
       if (controlMet(rule, battlefield, p?.board ?? [])) continue;

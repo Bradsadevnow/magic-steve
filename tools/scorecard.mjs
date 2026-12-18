@@ -44,7 +44,11 @@ for (const g of fs.readdirSync(dir).filter((d) => !prefixes.length || prefixes.s
     if (r.serves != null && String(r.serves) !== 'none') {
       add('serves_named'); if (r.serves_valid) add('serves_valid');
       else if (/^(goal|strategy|objective)\d+$/u.test(String(r.serves))) add('serves_wrong_level');
-    }
+      else add('serves_unknown');
+    } else if (r.decided_by === 'steve') add('serves_none');
+    // Environment 46: alternative costs picked on XMage's question, their label and what XMage did.
+    if (r.alt_cost) { add('alt_picked'); if (r.alt_cost.label === 'not_payable') add('alt_not_payable'); }
+    if (r.alt_cost_result) { add(`alt_${r.alt_cost_result.outcome}`); if (r.alt_cost_result.discrepancy) add('alt_discrepancy'); }
     if (r.claim_mismatch) add('claim_mismatch');
     for (const e of r.policy_compliance?.entries ?? []) { add('policy_checks'); if (e.status && e.status !== 'compliant' && e.applicability === 'MATCH') add('policy_contradicted'); }
     if (r.execution?.diverged || r.execution?.credited === false) add('divergence');
@@ -99,6 +103,13 @@ for (const g of fs.readdirSync(dir).filter((d) => !prefixes.length || prefixes.s
   add('tasks_created', t.tasks?.created ?? 0); add('tasks_verified', t.tasks?.completed_verified ?? 0);
   add('interventions', t.runtime_interventions?.length ?? t.runtime_interventions ?? 0);
   add('shock_unused_life', t.land_entries?.unused_life ?? 0);
+  // Environment 46: zone_count criteria, from the final ledger. Verified means the engine closed the entry on evidence,
+  // not a cascade from its parent.
+  for (const e of result?.ledger?.entries ?? []) {
+    const zone = (e.versions ?? []).some((v) => (v.criteria ?? []).some((c) => c.kind === 'zone_count'));
+    if (zone) { add('zone_established'); if (e.status === 'completed' && e.ending?.by === 'engine' && e.ending?.evidence) add('zone_verified'); else add('zone_unverified'); }
+    if ((e.versions ?? []).some((v) => v.advisories?.length)) add('criteria_advisories');
+  }
 }
 
 for (const [key, a] of groups) {
@@ -111,9 +122,11 @@ for (const [key, a] of groups) {
     `RECOVERY     same decision error repeated ${s.repeat_invalid ?? 0} (of ${s.had_invalid ?? 0} decisions with an error) | same planner rejection resubmitted ${s.ops_rejected_again ?? 0} | broken replies salvaged ${s.replies_salvaged ?? 0} | identical resubmissions ${s.identical_resubmissions ?? 0} (env 38+) | aliases normalized: applied ${s.normalized_applied ?? 0}, still rejected ${s.normalized_rejected ?? 0} (env 39+)`,
     `EXECUTIVE    established: strategy ${s.est_strategy ?? 0}, objective ${s.est_objective ?? 0}, plan ${s.est_plan ?? 0}, task ${s.est_task ?? 0}, policy ${s.est_policy ?? 0} | strategies without why ${s.strategy_no_why ?? 0} | turns with >1 strategy ${churnTurns} | planning calls leaving duplicate tasks ${s.calls_with_duplicate_tasks ?? 0} (env 39+)`,
     `CONTINUITY   active plans/strategies surviving a planning call ${pct(s.carried_through ?? 0, s.carried_in)} of ${s.carried_in ?? 0} | closed: abandon ${s.closed_abandon ?? 0}, invalidate ${s.closed_invalidate ?? 0}; within a turn of creation ${s.closed_within_a_turn ?? 0}`,
-    `OPERATIONAL  serves valid ${pct(s.serves_valid ?? 0, s.serves_named)} of ${s.serves_named ?? 0} (named a goal/strategy/objective ${s.serves_wrong_level ?? 0}) | claim mismatch ${s.claim_mismatch ?? 0} | ready uptake ${pct(s.took_ready ?? 0, s.ready_decisions)} of ${s.ready_decisions ?? 0} | deferrals with reason ${s.deferred_with_reason ?? 0}/${s.deferred ?? 0} | policy contradicted ${s.policy_contradicted ?? 0}/${s.policy_checks ?? 0} | divergences ${s.divergence ?? 0} | tasks verified ${s.tasks_verified ?? 0}/${s.tasks_created ?? 0}`,
+    // Environment 46: serves says which kind of entry he named; it is a reference check, not a judgement of the move.
+    `OPERATIONAL  serves named: plan/task ${s.serves_valid ?? 0}, goal/strategy/objective ${s.serves_wrong_level ?? 0}, unknown id ${s.serves_unknown ?? 0}, none ${s.serves_none ?? 0} | claim mismatch ${s.claim_mismatch ?? 0} | ready uptake ${pct(s.took_ready ?? 0, s.ready_decisions)} of ${s.ready_decisions ?? 0} | deferrals with reason ${s.deferred_with_reason ?? 0}/${s.deferred ?? 0} | policy contradicted ${s.policy_contradicted ?? 0}/${s.policy_checks ?? 0} | divergences ${s.divergence ?? 0} | tasks verified ${s.tasks_verified ?? 0}/${s.tasks_created ?? 0}`,
     `GROUNDING    (proxy) cited ids not visible ${s.ids_unseen ?? 0} of ${s.ids_cited ?? 0}`,
-    `DOMAIN       won ${a.wins}/${a.finished} | shockland life unused ${s.shock_unused_life ?? 0} (env 36+ only)`,
+    `DOMAIN       won ${a.wins}/${a.finished} | shockland life unused ${s.shock_unused_life ?? 0} (env 36+ only) | alternative costs picked ${s.alt_picked ?? 0}, labelled not payable ${s.alt_not_payable ?? 0}, cancelled ${s.alt_cancelled ?? 0}, label vs outcome mismatches ${s.alt_discrepancy ?? 0} (env 46+)`,
+    `CRITERIA     zone_count established ${s.zone_established ?? 0}, verified ${s.zone_verified ?? 0}, unverified ${s.zone_unverified ?? 0} | criteria advisories ${s.criteria_advisories ?? 0} (env 46+)`,
     `PERFORMANCE  decision ms median ${median(s.dec_ms ?? [])}, prompt tokens median ${median(s.dec_prompt ?? [])} max ${Math.max(0, ...(s.dec_prompt ?? []).filter(Number.isFinite))} | planning ms median ${median(s.plan_ms ?? [])}, prompt median ${median(s.plan_prompt ?? [])} max ${Math.max(0, ...(s.plan_prompt ?? []).filter(Number.isFinite))} | completion tokens ${(s.dec_completion ?? 0) + (s.plan_completion ?? 0)}`,
   ];
   const top = Object.entries(s.reject_reasons ?? {}).sort((x, y) => y[1] - x[1]).slice(0, 4);

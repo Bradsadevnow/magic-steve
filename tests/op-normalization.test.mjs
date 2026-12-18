@@ -292,8 +292,8 @@ import { readFileSync } from 'node:fs';
 test('env 44: the planning prompt\'s operation shapes are slots only: no example text, ids, cards or tags to copy', () => {
   const prompt = readFileSync(new URL('../server/magic/prompts/commander-planning.md', import.meta.url), 'utf8');
   const shapes = prompt.split('\n').filter(l => l.startsWith('{"op"') || l.startsWith('{"kind"'));
-  assert.equal(shapes.length, 10);
-  const literal = new Set(['establish', 'revise', 'keep', 'strategy', 'objective', 'plan', 'task', 'policy', 'goal1', 'control', 'life', 'cast', 'opponent']);
+  assert.equal(shapes.length, 11);
+  const literal = new Set(['establish', 'revise', 'keep', 'strategy', 'objective', 'plan', 'task', 'policy', 'goal1', 'control', 'life', 'cast', 'zone_count', 'opponent']);
   for (const line of shapes) {
     for (const [, value] of line.matchAll(/":"([^"]*)"/gu)) assert.ok(literal.has(value) || /^<[^<>]+>$/u.test(value), `"${value}" in ${line}`);
     for (const [, value] of line.matchAll(/\["([^"]*)"\]/gu)) assert.match(value, /^<[^<>]+>$/u, line);
@@ -325,7 +325,7 @@ test('env 44: criteria keyed by kind are read where the shape fixes the meaning,
   const count = { op: 'establish', type: 'objective', for: 'strategy1', text: 'board', criteria: { count: { card_type: 'creature', player: 'self' }, min: 1 } };
   assert.deepEqual(normalizeOp(count).transforms, []);
   const r = applyOps(base(), [count], { planning: 2, board });
-  assert.match(r.rejected[0].error, /"criteria" must be a list of 1 to 3 objects, each with "kind" \("control", "life" or "cast"\) and that kind's fields\. You sent an object with "count", "min"\./);
+  assert.match(r.rejected[0].error, /"criteria" must be a list of 1 to 3 objects, each with "kind" \("control", "life", "cast" or "zone_count"\) and that kind's fields\. You sent an object with "count", "min"\./);
   // Read, then still checked by the schema and the evidence rules.
   const objCast = applyOps(base(), [{ op: 'establish', type: 'objective', for: 'strategy1', text: 'Eidolon', criteria: { cast: 'p14' } }], { planning: 2, board });
   assert.match(objCast.rejected[0].error, /"cast" criteria are for tasks; an objective is checked on the board/);
