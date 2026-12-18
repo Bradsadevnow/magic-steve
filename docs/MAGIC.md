@@ -368,10 +368,24 @@ The planning prompt ended with "Next free ids: objective5, plan7, …", and the 
 
 Environment 42 (2026-12-18) came from Gemma 12B's win 18-51-27. Only 46% of its planning calls succeeded, because it numbered its new entries from 1 within each reply. It established two objectives (the ledger made them objective3 and objective4) and pointed plans at `objective1` and `objective2`. The planning prompt's examples taught that: every establish example chained new entries by predicted id (`"for": "objective1"`, `"for": "plan1"`, `"after": ["task1"]`). Environment 41 removed "Next free ids" but left these.
 
-- **Examples.** The establish examples in [commander-planning.md](../server/magic/prompts/commander-planning.md) are now one reply with labels: `"id": "new_race"`, then `"for": "new_race"`, and so on down to the task, and the `"after"` example names a task label. The revise example says it uses the id the ledger shows.
-- **The policy example was invalid.** It had no `scope.decisions` and no `when`. A test now sends the examples exactly as written and requires every op to apply.
+- **Examples.** Environment 42 rewrote the establish examples as one labelled reply. Environment 43 cut them entirely (see below).
+- **The policy example was invalid.** It had no `scope.decisions` and no `when`.
 - **`"source"` → `"sources"`.** Read only when every item is a source id. In 18-51 he wrote `"source": ["m98"]`; free text such as `"standard_burn_play"` is still refused as unread.
 - **Knowledge ids** must start with `k` and a digit or underscore (`k3@r1`, `k_7ab7f9f0-818@r5`). Before, any word starting with k passed, including Gemma's bare `"knowledge"`, the only recorded citation this now rejects.
+
+### No examples
+
+Environment 43 (2026-12-18), Brad's call: the models latch onto examples, and nothing we build can tell a copied value from an intended one. Across the recorded games:
+- GPT wrote the example objective "Control two creatures" 63 times.
+- Gemma copied the example policy shape (`"priority": 1`, `"bind": "turn"`) and the example memory id (`"source": ["m98"]`).
+
+The planning prompt now carries no example ops, ids or labels:
+- **Operations are described by field** (establish, revise, keep, and the closing ops).
+- **The policy schema** names what goes in `"cards"`, `"bind"` and `"sources"` instead of showing sample ids.
+- **The allowed-value lists stay:** decisions, phases, `when` tags, kinds and strengths.
+- **The planning prompt's last line** says to give a new entry "a label of your own".
+
+A test refuses any example op, entry id, card id, memory or knowledge id, or `new_` label in the prompt. When he gets a field wrong, the refusal tells him the exact shape. Those hints stay, because they arrive only after the mistake they describe.
 
 ## Commander state between decisions
 

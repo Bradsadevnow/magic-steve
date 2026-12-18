@@ -253,7 +253,7 @@ test('env 41: "requirements", "plan_id", "objective_id" and a type-less establis
 test('env 41: the prompt advertises no future ids; a guessed id after a refused establish of its type is refused', () => {
   const text = renderPlanning({ ledger: base(), boardText: 'Board: test.', turn: 1 });
   assert.doesNotMatch(text, /Next free ids/);
-  assert.match(text, /give it a label \("id": "new_plan"\) and use that label; the ledger numbers it/);
+  assert.match(text, /give it a label of your own in "id" and use that label; the ledger numbers it/);
   // The first plan is refused, so the second becomes plan2. "for": "plan2" is a guess and must not bind to it.
   const r = applyOps(base(), [
     { op: 'establish', type: 'plan', for: 'objective9', text: 'Refused plan' },
@@ -289,16 +289,11 @@ test('env 41: lessons cited on an op are kept with what it did', () => {
 // Environment 42: the prompt teaches labels by example, and "source" is "sources" only for a list of source ids.
 import { readFileSync } from 'node:fs';
 
-test('env 42: the prompt\'s establish examples, sent as written in one reply, all apply through their labels', () => {
+test('env 43: the planning prompt carries no example ops or example ids for him to copy', () => {
   const prompt = readFileSync(new URL('../server/magic/prompts/commander-planning.md', import.meta.url), 'utf8');
-  const lines = prompt.split('\n').filter(l => l.startsWith('{"op":"establish"'));
-  assert.equal(lines.length, 7);
-  assert.doesNotMatch(lines.join('\n'), /"for":"(strategy|objective|plan)\d/u, 'no example points at a predicted id');
-  const ops = lines.map(l => JSON.parse(l.replaceAll('<Card Name>', 'Tarmogoyf').replaceAll('<Spell Name>', 'Lightning Bolt')));
-  const r = applyOps(createLedger({ commander: true }), ops, { planning: 1, board });
-  assert.deepEqual(r.rejected.map(x => x.error), []);
-  assert.equal(r.ledger.entries.find(e => e.type === 'task').parent, r.ledger.entries.find(e => e.type === 'plan').id);
-  assert.equal(r.applied.filter(x => x.resolution?.some(z => z.outcome === 'label_resolved')).length, 5);
+  assert.doesNotMatch(prompt, /\{"op"/u, 'no example op');
+  assert.doesNotMatch(prompt, /\b(strategy|objective|plan|task|policy)[1-9]\b|\bp\d+\b|\bm\d+\b|k\d+@r\d+|new_[a-z]+/u, 'no example ids or labels');
+  assert.doesNotMatch(renderPlanning({ ledger: base(), boardText: 'Board: test.', turn: 1 }).split('\n').slice(-3).join('\n'), /new_|Next free/u);
 });
 
 test('env 42: "source" is read as "sources" only when every item is a source id', () => {

@@ -128,12 +128,14 @@ const PROMPTS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'prompts
  *      id after a refused establish of its type is refused. Parent refusals list the open entries.
  *  42 / 27 2026-12-18: the planning prompt's establish examples are one labelled chain (they taught "for": "objective1"
  *      for a new entry), and its policy example is valid. "source" is "sources" when every item is a source id, and a
- *      knowledge id must start k<digit> or k_. */
+ *      knowledge id must start k<digit> or k_.
+ *  43 / 27 2026-12-18: the planning prompt has no example ops, ids or labels at all, only field descriptions and the
+ *      allowed values; the models copied example content (GPT "Control two creatures" 63 times) and form. */
 export const TABLE_ENV_VERSION = 27;
 // ENV_VERSION is every format game's environment (Modern and Commander share it; Brad moved to Modern on 2026-12-17
 // for 2-player balance). It was COMMANDER_TABLE_ENV_VERSION, and the history above says "Commander only" for the
 // versions from before the move. TABLE_ENV_VERSION is the legacy Table's.
-export const ENV_VERSION = 42;
+export const ENV_VERSION = 43;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who

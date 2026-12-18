@@ -1931,7 +1931,7 @@ export function renderPlanning({ ledger, boardText, feasibilityText = '', recent
   if (open.length) out.push(ledger.commander ? 'Answer each flagged entry with an operation.'
     : 'Answer each flagged plan with any op (keep, revise, achieve, abandon or invalidate).');
   // Environment 41: no "Next free ids". New entries are numbered by the ledger; within a reply he points at them by label.
-  out.push('', ledger.commander ? 'To point at an entry you add in this reply, give it a label ("id": "new_plan") and use that label; the ledger numbers it.'
+  out.push('', ledger.commander ? 'To point at an entry you add in this reply, give it a label of your own in "id" and use that label; the ledger numbers it.'
     : `New ids, in order: goal${ledger.next.goal}, goal${ledger.next.goal + 1}...; plan${ledger.next.plan}, plan${ledger.next.plan + 1}...`);
   out.push('Reply with one JSON object: {"ops": [...]}. An empty list keeps everything as it is.');
   return out.join('\n');
