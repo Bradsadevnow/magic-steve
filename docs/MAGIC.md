@@ -287,6 +287,29 @@ Environment 38 (2026-12-18) came from two Gemma 4 12B Burn games (16-46-03 and 1
 - **Broken ops don't sink the reply** (`salvageOps` in [play.mjs](../server/magic/play.mjs)). Gemma wrote `{"kind":"control","player":"opponent","life_total","max":0}`, a key without a value, so the whole reply failed. It sent the same reply 8 times, because the retry only quoted the parser's position. Now the ops list is split op by op: the ops that parse are applied, each broken one is quoted with what's wrong and the shape he probably meant ('"life_total" has no value…; a life total is its own criterion: {"kind": "life", …}'), and a reply identical to one that already failed is named as a repeat. Attempts record `salvaged`, `broken` and `repeat`; the scorecard counts salvaged replies and identical resubmissions.
 - **Other ways to cast.** A cast option names the card's alternatives from its rules: "Rift Bolt (cast, {2}{R}, or suspend 1 for {R}: cast free at your next upkeep, not now)", plus evoke, spectacle, dash, overload, blitz and emerge. Gemma passed on turn 1 with "cannot cast Rift Bolt", and later expected a suspended Bolt to "win the game immediately".
 
+### Op normalization
+
+Environment 39 (2026-12-18) came from the first Gemma 4 12B game that drove the planner (16-59-14: 14 of 21 planning calls succeeded, lost to Merfolk). Its top refusal, 12 times, was closing an entry with `"reason"` where the contract says `"why"`.
+
+- **Normalized before validation** (`normalizeOp` in [plans.mjs](../server/magic/plans.mjs)), then every existing check runs on the result:
+  - `"reason"` → `"why"`;
+  - `"note"` → `"why"` only on a closing op where it is the only text;
+  - `"update"` → `revise`, `"remove"` → `abandon`;
+  - `{"op": "task", ...}` (or another entry type) → establishing one, only when it has no other `"type"` and names no existing id.
+- **Conflicts and ambiguity are refused, not guessed:**
+  - a `"why"` and a `"reason"` with different text;
+  - `"op": "task"` with `"type": "cast"`;
+  - `"op": "task"` naming an existing task4.
+
+  Each refusal names the field and the op to send instead. `{"report": "task4", ...}` is pointed to `complete`, and "Explain why" names the entry and the op.
+- **Provenance.** Each applied or refused item a normalization touched carries `normalization: {original, normalized, transforms, outcome}`. The scorecard counts normalized ops that applied and that were still refused.
+- **Also from the replay:**
+  - Closing an entry that the same answer already closed by cascade (abandon plan1, then abandon its task4) is a recorded no-op. Before, it was refused and failed the reply.
+  - A bare id such as `"p53"` names the visible card it is.
+- **Duplicate active tasks.** Tasks under one parent with the same criteria (card instance included) and `uses` are flagged in the ledger: "[duplicate of task2: same criteria; keep one, abandon the rest]". The planning row records `duplicate_tasks`. Nothing is merged.
+
+Replayed against the game's recorded ledgers and boards, refusals fell from 45 to 27. All of the "reason", "update", "remove" and cascade refusals resolved. The rest are real contract violations: references to closed or missing parents, ambiguous ops, completion claimed without evidence, and cards not where he says.
+
 ## Commander state between decisions
 
 Commander environment 9 polls XMage's seat-visible snapshots independently of decision requests (environment 10, 2026-12-15, keeps that and fixes what the prompt shows: nonbasic lands that XMage leaves unflagged on the battlefield count as mana by the card catalog's type, a spell on the stack shows its rules text, and recent turns keep one event a line; the legacy table moved to 11). Environment 12 (both tables, 2026-12-15) puts each recalled memory's id in front of it (`[m96]`) and lets a reply list the ones he relied on (`"lessons": ["m96"]`), recorded as `lessons_cited` on the decision or planning row, with ids that weren't in the prompt kept apart as `lessons_cited_unknown`. Commander environment 13 lets a task wait on other tasks (`"after": ["task1"]`, shown as `| after task1`) and adds the shadow task scheduler (`server/magic/scheduler.mjs`): at each decision with more than a pass on offer it sorts his active tasks into ready (a legal choice advances it, named by id), blocked (waiting on a task, not in hand, short of mana by untapped lands, or not castable now) and pursuing (a board outcome not reached yet), records that as `schedule` on the decision row with what his move did (`took_ready`, `passed`, `other_move`, `none_ready`), and records `scheduler: "shadow"` in the game's meta. It establishes feasibility only: nothing reaches his prompt, and deferring a ready task is his call, not an error. A new observation can invalidate an active plan with an explicit battlefield requirement, record the loss against a seat revision, and mark earlier recall stale. Existing objective and task criteria can still be checked against observed board state. The deterministic update requires no model call. Steve reasons about his next action when XMage offers a decision.

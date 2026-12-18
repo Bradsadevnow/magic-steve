@@ -121,6 +121,7 @@ import {
   createLedger, applyOps, raiseFlags, raisePolicyReviewFlags, raiseContradictionFlag, raiseMissedWindowFlag, expireTurnPolicies,
   renderLedger, renderFilteredLedger, renderPlanning, openFlags, checkAdherence, checkServes,
   observeCommander, reconcileCommander, finishCommanderGoal, estimateTokens as ledgerTokens,
+  duplicateTasks,
 } from './plans.mjs';
 import { assessLedgerPremises, assessExecutionOutcome } from './premise.mjs';
 
@@ -747,6 +748,9 @@ async function playGameLoop({
     row.applied = result?.applied ?? [];
     row.rejected = last.rejected ?? [];
     row.ledger_after = ledger;
+    // Environment 39: duplicate active tasks are flagged, not merged.
+    const twins = ledger.commander ? duplicateTasks(ledger) : [];
+    if (twins.length) row.duplicate_tasks = twins;
     row.think_ms = Math.round(clock() - t0);
     totals.planning.calls += 1;
     totals.planning.think_ms_total += row.think_ms;

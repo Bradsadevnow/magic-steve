@@ -44,6 +44,69 @@ export const STATUSES = ['active', 'proposed', 'achieved', 'completed', 'failed'
 const CLOSERS = { achieve: 'achieved', complete: 'completed', fail: 'failed', abandon: 'abandoned', invalidate: 'invalidated' };
 const OPS = ['establish', 'keep', 'revise', ...Object.keys(CLOSERS)];
 const ENTRY_ID = /^(goal|strategy|objective|plan|task|policy)[1-9][0-9]*$/u;
+const ENTRY_TYPES = ['strategy', 'objective', 'plan', 'task', 'policy'];
+const OP_ALIASES = { update: 'revise', remove: 'abandon' };
+
+/**
+ * Deterministic alias normalization (environment 39, 2026-12-18), before any validation. Gemma 12B's game
+ * 2026-12-18_16-59-14 lost 12 ops to "reason" for "why" ("Explain why this entry ended", repeated across three
+ * planning calls) and more to op names it invented: "update", "remove", "task". Only structurally unambiguous aliases
+ * are read; each reading is recorded, and the result goes through every existing check.
+ * Returns { op, transforms } or { error, fields } for a conflict or an ambiguous alias.
+ */
+/** "report" and other invented ops: name the op he used and the one that does what he meant. */
+function unknownOpText(op) {
+  const name = String(op.op ?? '');
+  const id = op.id ?? op.report ?? null;
+  const hint = op.report != null || /^(report|done|finish|success)$/iu.test(name)
+    ? ` To record that ${id ?? 'an entry'} is done, use {"op": "complete", "id": "${id ?? 'task1'}", "why": "..."}; the game's evidence confirms it.`
+    : '';
+  return `${name ? `"${name}"` : 'A missing "op"'} is not an op (one of ${OPS.join(', ')}).${hint}`;
+}
+
+export function normalizeOp(raw, ledger = null) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { op: raw, transforms: [] };
+  const op = { ...raw };
+  const transforms = [];
+  const name = String(op.op ?? '').trim().toLowerCase();
+  // Op names.
+  if (OP_ALIASES[name]) {
+    transforms.push(`op "${op.op}" read as "${OP_ALIASES[name]}"`);
+    op.op = OP_ALIASES[name];
+  } else if (ENTRY_TYPES.includes(name)) {
+    // {"op": "task", ...} means establishing a task only when nothing points elsewhere: no other type, no existing id.
+    if (op.type != null && String(op.type).toLowerCase() !== name) {
+      return { error: `"op": "${op.op}" with "type": "${op.type}" is ambiguous. To add a ${name}, use {"op": "establish", "type": "${name}", ...}${op.type === 'cast' ? '; "cast" belongs in "criteria": [{"kind": "cast", "name": ...}]' : ''}.`, fields: ['op', 'type'] };
+    }
+    if (op.id != null && ledger && find(ledger, String(op.id))) {
+      return { error: `"op": "${op.op}" names ${op.id}, which already exists. To change it use {"op": "revise", "id": "${op.id}", ...}; to add a new ${name}, use {"op": "establish", "type": "${name}"} with no "id".`, fields: ['op', 'id'] };
+    }
+    transforms.push(`op "${op.op}" read as establish type ${name}`);
+    if (op.id != null) { transforms.push(`"id": "${op.id}" dropped (new entries are numbered by the ledger)`); delete op.id; }
+    op.op = 'establish';
+    op.type = name;
+  }
+  // "why" aliases.
+  const why = op.why != null ? words(String(op.why)) : '';
+  const reason = op.reason != null ? words(String(op.reason)) : '';
+  if (reason) {
+    if (why && why !== reason) {
+      return { error: `Both "why" and "reason" are given with different text on ${op.id ?? 'this op'}. Send one "why".`, fields: ['why', 'reason'] };
+    }
+    transforms.push('"reason" read as "why"');
+    op.why = reason;
+    delete op.reason;
+  }
+  const kind = String(op.op ?? '').trim().toLowerCase();
+  const note = op.note != null ? words(String(op.note)) : '';
+  // "note" only where "why" is the op's sole text: closing an entry, with no "why" or "reason" given.
+  if (note && !op.why && Object.hasOwn(CLOSERS, kind)) {
+    transforms.push('"note" read as "why" (the only text on a closing op)');
+    op.why = note;
+    delete op.note;
+  }
+  return { op, transforms };
+}
 const BIND_ID = /^(?:game|turn|(?:strategy|objective|plan)[1-9][0-9]*)$/u;
 const SOURCE_ID = /^(?:k[a-z0-9_-]+(?:@r\d+)?|knowledge:[a-z0-9_-]+(?:@r\d+)?|m\d+(?:@r\d+)?|rule:[0-9.a-z]+)$/iu;
 const CARD_ID = /^p[0-9]+$/u;
@@ -123,6 +186,12 @@ function checkText(text, what) {
  */
 export function cardReference(raw, board) {
   const text = words(raw);
+  // A bare id ("p53") names the visible card it is (environment 39).
+  if (/^p\d+$/u.test(text)) {
+    const card = (board ?? []).flatMap(seat => ['hand', 'battlefield', 'graveyard', 'exile', 'command_zone']
+      .flatMap(zone => (Array.isArray(seat?.[zone]) ? seat[zone] : []))).find(c => String(c.id) === text);
+    return card ? { name: words(card.name), instance: text, ref_from: text } : { error: `"${text}" is an id that isn't visible now. Use the card's name.` };
+  }
   const lead = /^(p\d+)\s*[:\-–]?\s+(.+)$/u.exec(text);
   const trail = /^(.+?)\s*\((p\d+)\)$/u.exec(text);
   const m = lead ? [null, lead[1], lead[2]] : trail ? [null, trail[2], trail[1]] : null;
@@ -894,11 +963,17 @@ export function applyOps(ledger, ops, { turn = null, board = null, planning = nu
     ...(extra?.conflicts_with && { conflicts_with: extra.conflicts_with }),
     ...(extra?.conflicting_scopes && { conflicting_scopes: extra.conflicting_scopes }),
   });
-  for (const op of ops) {
+  for (const original of ops) {
+    const a0 = applied.length;
+    const r0 = rejected.length;
+    const norm = normalizeOp(original, next);
+    const op = norm.op;
+    try {
+    if (norm.error) { refuse(original, norm.error, { fields: norm.fields }); continue; }
     if (!op || typeof op !== 'object') { refuse(op, 'each op is an object like {"op": "keep", "id": "plan1", "why": "..."}'); continue; }
     const kind = String(op.op || '').trim().toLowerCase();
     const why = words(op.why);
-    if (!OPS.includes(kind)) { refuse(op, `"${op.op}" is not an op (one of ${OPS.join(', ')})`, { fields: ['op'] }); continue; }
+    if (!OPS.includes(kind)) { refuse(op, unknownOpText(op), { fields: ['op'] }); continue; }
 
     if (kind === 'establish') {
       if (next.commander) {
@@ -951,6 +1026,12 @@ export function applyOps(ledger, ops, { turn = null, board = null, planning = nu
     if (!entry) { refuse(op, `"${op.id ?? ''}" is not one of your goals or plans`, { fields: ['id'] }); continue; }
     if (next.commander && entry.type === 'goal') { refuse(op, 'XMage determines the result of the fixed game goal. Update its strategy instead.', { fields: ['id'] }); continue; }
     const isWorking = entry.status === 'active' || (next.commander && entry.status === 'proposed');
+    // Environment 39: closing what this same answer already closed by cascade (abandon plan1, then abandon its task4)
+    // is redundant, not wrong. Game 2026-12-18_16-59-14 lost three planning calls to "task4 is already abandoned".
+    if (!isWorking && touched.has(id) && CLOSERS[kind] === entry.status) {
+      applied.push({ op: kind, id, why, noop: `already ${entry.status} by an earlier op in this answer` });
+      continue;
+    }
     if (!isWorking) { refuse(op, `${id} is already ${entry.status}`, { fields: ['id'] }); continue; }
     if (touched.has(id)) { refuse(op, `${id} already has an op in this answer`, { fields: ['id'] }); continue; }
     const entryAuthority = entry.authority ?? current(entry)?.authority ?? null;
@@ -1073,7 +1154,7 @@ export function applyOps(ledger, ops, { turn = null, board = null, planning = nu
     const status = CLOSERS[kind];
     if (next.commander) {
       const outcome = kind === 'achieve' ? 'completed' : status;
-      if (!why) { refuse(op, 'Explain why this entry ended.'); continue; }
+      if (!why) { refuse(op, `Explain why ${op.id ?? 'this entry'} ended: add "why" to the ${kind} op${op.note ? ' ("note" is read as "why" only when it is the op\'s only text)' : ''}.`, { fields: ['why'] }); continue; }
       if (outcome === 'completed' && ['objective', 'task'].includes(entry.type)) {
         refuse(op, 'An objective or task completes when XMage evidence meets its criteria.');
         continue;
@@ -1105,6 +1186,14 @@ export function applyOps(ledger, ops, { turn = null, board = null, planning = nu
         plan.history.push({ op: kind, turn, why: `its goal ${entry.id} was ${status}`, by: 'cascade', planning });
         touched.add(plan.id);
         applied.push({ op: kind, id: plan.id, why: `its goal ${entry.id} was ${status}`, cascade: true });
+      }
+    }
+    } finally {
+      // Provenance (environment 39): what he sent, what was read, and how it came out.
+      if (norm.transforms?.length || norm.error) {
+        const normalization = { original, normalized: norm.error ? null : op, transforms: norm.transforms ?? [], outcome: rejected.length > r0 ? 'rejected' : 'applied' };
+        for (const item of applied.slice(a0)) if (!item.cascade) item.normalization = normalization;
+        for (const item of rejected.slice(r0)) item.normalization = normalization;
       }
     }
   }
@@ -1424,8 +1513,25 @@ function policyBracket(v, traceOutcome = null) {
 
 /** The active ledger only: latest version of each active goal and plan, and unanswered flags.
  * The full history stays in plans.jsonl, so the prompt stays the same size all game. */
+/**
+ * Active tasks under one parent that would be confirmed by the same evidence (environment 39): the same criteria,
+ * card instance included, and the same "uses". Game 2026-12-18_16-59-14 carried task2, task3 and task4, all "Cast
+ * Mishra's Bauble", because each close of the old one was refused. Flagged, never merged. Returns [[ids], ...].
+ */
+export function duplicateTasks(ledger) {
+  const groups = new Map();
+  for (const t of (ledger?.entries ?? []).filter(e => e.type === 'task' && (e.status === 'active' || e.status === 'proposed'))) {
+    const v = current(t);
+    if (!v.criteria?.length && !v.uses) continue;
+    const key = JSON.stringify([t.parent ?? null, canonicalCriteria(v.criteria), v.uses ? [normText(v.uses.card), v.uses.id ?? null, normText(v.uses.ability)] : null]);
+    groups.set(key, [...(groups.get(key) ?? []), t.id]);
+  }
+  return [...groups.values()].filter(ids => ids.length > 1);
+}
+
 export function renderLedger(ledger) {
   if (ledger.commander) {
+    const twins = new Map(duplicateTasks(ledger).flatMap(ids => ids.map(id => [id, ids.filter(x => x !== id)])));
     const lines = ['Goal, strategy, objectives, plans, tasks and policies:'];
     const open = working(ledger);
     const parents = new Set(open.map(entry => entry.parent));
@@ -1438,7 +1544,8 @@ export function renderLedger(ledger) {
       const criteria = v.criteria?.length ? ` | confirm ${JSON.stringify(v.criteria)}` : '';
       const after = (v.after?.length && entry.status === 'active' ? ` | after ${v.after.join(', ')}` : '') + usesText(v, entry);
       const statusSuffix = entry.status === 'active' ? criteria : (entry.status === 'proposed' ? `${criteria} [proposed · needs plan]` : ` [${entry.status}]`);
-      lines.push(`  ${entry.id}${scope}${bracket}: ${v.text}${statusSuffix}${after}`);
+      const twin = twins.has(entry.id) ? ` [duplicate of ${twins.get(entry.id).join(', ')}: same criteria; keep one, abandon the rest]` : '';
+      lines.push(`  ${entry.id}${scope}${bracket}: ${v.text}${statusSuffix}${after}${twin}`);
     }
     for (const f of openFlags(ledger)) {
       if (f.kind === 'premise_contradiction') {

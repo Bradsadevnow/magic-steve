@@ -114,12 +114,16 @@ const PROMPTS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'prompts
  *      make now from fetch activations, which are actions whose mana is not promised.
  *  38 / 27 2026-12-18: a "life" criterion (player, max or min); "count": 0 reads as "max": 0. A planning reply with a
  *      broken op keeps the ops that parse, and the retry quotes the broken op with the shape he likely meant and names an
- *      identical resubmission. Cast options name the card's other ways to be cast (suspend, evoke, spectacle, …). */
+ *      identical resubmission. Cast options name the card's other ways to be cast (suspend, evoke, spectacle, …).
+ *  39 / 27 2026-12-18: planner ops are normalized before validation ("reason" or a closing op's sole "note" as "why",
+ *      "update" as revise, "remove" as abandon, an unambiguous "op": "task" as establishing a task), with the original,
+ *      reading and outcome recorded; conflicts and ambiguity are refused with what to send. A bare id names its card,
+ *      a close the same answer already made by cascade is a no-op, and duplicate active tasks are flagged. */
 export const TABLE_ENV_VERSION = 27;
 // ENV_VERSION is every format game's environment (Modern and Commander share it; Brad moved to Modern on 2026-12-17
 // for 2-player balance). It was COMMANDER_TABLE_ENV_VERSION, and the history above says "Commander only" for the
 // versions from before the move. TABLE_ENV_VERSION is the legacy Table's.
-export const ENV_VERSION = 38;
+export const ENV_VERSION = 39;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
