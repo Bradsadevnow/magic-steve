@@ -121,12 +121,16 @@ const PROMPTS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'prompts
  *      a close the same answer already made by cascade is a no-op, and duplicate active tasks are flagged.
  *  40 / 27 2026-12-18: an "id" on an establish is a label for that reply; later "for", "id", "after" and "bind" in the
  *      reply resolve to what it became, a refused establish never falls through to an older entry, and "after" a card
- *      id names the one task in the same plan that uses that card. Every resolution is recorded. */
+ *      id names the one task in the same plan that uses that card. Every resolution is recorded.
+ *  41 / 27 2026-12-18: no op field is silently dropped: reads are tracked and an op that applied with an unread field is
+ *      rolled back and refused, naming it; criteria have a schema per kind. "requirements", "<type>_id" and a type-less
+ *      establish with a typed id are read where unambiguous. The prompt no longer advertises "Next free ids"; a guessed
+ *      id after a refused establish of its type is refused. Parent refusals list the open entries. */
 export const TABLE_ENV_VERSION = 27;
 // ENV_VERSION is every format game's environment (Modern and Commander share it; Brad moved to Modern on 2026-12-17
 // for 2-player balance). It was COMMANDER_TABLE_ENV_VERSION, and the history above says "Commander only" for the
 // versions from before the move. TABLE_ENV_VERSION is the legacy Table's.
-export const ENV_VERSION = 40;
+export const ENV_VERSION = 41;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who

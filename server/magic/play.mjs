@@ -744,7 +744,10 @@ async function playGameLoop({
     if (!result) lastFailedPlanReply = String(last?.raw ?? '').trim() || lastFailedPlanReply;
     row.outcome = !result ? 'plan_failed' : last.result === 'partial' ? 'partial' : row.attempts.length === 1 ? 'planned' : 'planned_after_retry';
     if (result) ledger = result.ledger;
-    Object.assign(row, citedLessons(row.attempts.find(x => x.parsed)?.parsed?.lessons, row.recall?.shown));
+    // Environment 41: citations he put on single ops count with the reply's own.
+    const parsedPlan = row.attempts.find(x => x.parsed)?.parsed;
+    const opLessons = (result?.applied ?? []).flatMap(x => x.lessons ?? []);
+    Object.assign(row, citedLessons([...(Array.isArray(parsedPlan?.lessons) ? parsedPlan.lessons : []), ...opLessons], row.recall?.shown));
     row.applied = result?.applied ?? [];
     row.rejected = last.rejected ?? [];
     row.ledger_after = ledger;

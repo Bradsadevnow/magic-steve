@@ -67,13 +67,22 @@ test('authority tiers are stamped by runtime, resist planner self-escalation, an
       sources: ['k_aggro@r2', 'm42'],
     },
     {
+      op: 'establish', type: 'policy', text: 'All-out swing',
+      strength: 'require', kind: 'use', cards: ['p10'], priority: 1,
+      scope: { decisions: ['declare_attackers'] }, when: ['ahead_on_board'],
+      sources: ['k_aggro@r2', 'm42'],
+    },
+    {
       op: 'establish', type: 'policy', text: 'Evaluate target before land drops',
       strength: 'prefer', kind: 'open', scope: { phases: ['precombat_main'], decisions: ['target'] }, when: ['early_game'],
     },
   ], { turn: 1, board: baseBoard(), issuer: 'steve' });
 
-  assert.equal(planRes.rejected.length, 1);
+  // Environment 41: the claimed "authority" is no longer silently ignored; the op is refused, naming the field.
+  assert.equal(planRes.rejected.length, 2);
   assert.match(planRes.rejected[0].error, /Tier-1 operator policy/);
+  assert.match(planRes.rejected[1].error, /"authority" was not read .*authority is stamped by the runtime/);
+  assert.deepEqual(planRes.rejected[1].unread_fields, ['authority']);
   ledger = planRes.ledger;
   assert.equal(ledger.revision, 3);
 

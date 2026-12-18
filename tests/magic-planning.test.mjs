@@ -458,8 +458,9 @@ test('Commander admission contract acceptance suite: policy grounding, uniquenes
   const badGrounding = applyOps(ledger, [
     { op: 'establish', type: 'policy', text: 'Protect Lathril', kind: 'protect', cards: ['p50'], scope: { decisions: ['declare_attackers'] }, when: ['early_game'] },
     { op: 'establish', type: 'objective', for: 'strategy1', text: 'Enable Lathril', criteria: [{ kind: 'control', name: 'Lathril, Blade of the Elves', count: 1 }] },
-    { op: 'establish', type: 'objective', for: 'strategy1', text: 'Steal Lathril with Control Magic', criteria: [{ kind: 'control', name: 'Lathril, Blade of the Elves', count: 1 }] },
-    { op: 'establish', type: 'plan', for: 'objective1', text: 'Ramp while watching Lathril, Blade of the Elves' },
+    { op: 'establish', type: 'objective', id: 'steal', for: 'strategy1', text: 'Steal Lathril with Control Magic', criteria: [{ kind: 'control', name: 'Lathril, Blade of the Elves', count: 1 }] },
+    // Environment 41: after the refused objective above, "objective1" would be a guess at the numbering; a label isn't.
+    { op: 'establish', type: 'plan', for: 'steal', text: 'Ramp while watching Lathril, Blade of the Elves' },
   ], { turn: 1, board: cmdBoard, planning: 2 });
   assert.equal(badGrounding.rejected.length, 2);
   assert.deepEqual(badGrounding.rejected[1].fields, ['criteria']);
@@ -689,7 +690,7 @@ test('control counts by name over type, says "at most" with max, and can count t
   const both = check([{ kind: 'control', name: 'Emberheart Challenger', type: 'creature', count: 1 }]);
   assert.deepEqual(both.rejected, []);
   assert.deepEqual(both.ledger.entries.find(e => e.id === 'objective1').versions.at(-1).criteria,
-    [{ kind: 'control', name: 'Emberheart Challenger', count: 1, untapped: false, exclude: '' }], 'the name counts; the type is dropped');
+    [{ kind: 'control', name: 'Emberheart Challenger', count: 1, untapped: false, exclude: '', normalized: 'type "creature" not counted: name is narrower' }], 'the name counts; the type is dropped');
   // Environment 38: "count": 0 is read as "max": 0 and says so; the opposing-card guard still applies.
   const none = check([{ kind: 'control', player: 'opponent', name: 'Voice of Victory', count: 0 }]);
   assert.deepEqual(none.rejected, []);
@@ -720,7 +721,7 @@ test('a type with a subtype counts by the subtype', () => {
   ], { turn: 1, board: board(), planning: 1 });
   assert.deepEqual(r.rejected, []);
   assert.deepEqual(r.ledger.entries.find(e => e.id === 'objective1').versions.at(-1).criteria,
-    [{ kind: 'control', subtype: 'Insect', count: 1, untapped: false, exclude: '' }]);
+    [{ kind: 'control', subtype: 'Insect', count: 1, untapped: false, exclude: '', normalized: 'type "creature" not counted: subtype is narrower' }]);
 });
 
 test('env 34 end to end: a uses task is ready, his attempt diverges at the ability question, and the stack never proves it resolved', async (t) => {

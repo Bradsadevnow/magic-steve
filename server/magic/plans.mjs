@@ -59,7 +59,7 @@ const OP_ALIASES = { update: 'revise', remove: 'abandon' };
  * "after". Returns { op } with references rewritten, or { error, fields }. Every resolution is pushed to resolutions as
  * { field, original, resolved, outcome }.
  */
-function resolveReplyRefs(ledger, op, { labels, labelCount, isEstablish, resolutions }) {
+function resolveReplyRefs(ledger, op, { labels, labelCount, isEstablish, resolutions, before, refusedTypes = new Set(), replyTypes = new Set() }) {
   const out = { ...op };
   const one = (field, value) => {
     const v = String(value);
@@ -75,6 +75,20 @@ function resolveReplyRefs(ledger, op, { labels, labelCount, isEstablish, resolut
     if (labelCount.has(v)) {
       resolutions.push({ field, original: v, resolved: null, outcome: 'label_later' });
       return { error: `"${field}": "${v}" is established later in this reply. List an entry before the ops that point to it.`, fields: [field] };
+    }
+    // Environment 41: an id that wasn't in the ledger and isn't a label is a guess at how the ledger numbers a new
+    // entry. The numbering only holds while every establish of that type in this reply was admitted: after a refusal
+    // it shifts, and the guess would bind to the wrong entry. Then it is refused, never guessed. Otherwise the match is
+    // recorded as an unlabelled reference.
+    // With no establish of that type in the reply it's just a wrong id, and the usual check names the open entries.
+    if (before && ENTRY_ID.test(v) && !before.has(v) && replyTypes.has(/^[a-z]+/u.exec(v)[0])) {
+      const type = /^[a-z]+/u.exec(v)[0];
+      if (find(ledger, v) && !refusedTypes.has(type)) {
+        resolutions.push({ field, original: v, resolved: v, outcome: 'unlabelled_new_entry' });
+        return { value };
+      }
+      resolutions.push({ field, original: v, resolved: null, outcome: 'speculative_id' });
+      return { error: `"${field}": "${v}" isn't in your ledger${refusedTypes.has(type) ? ` (${/^[aeiou]/u.test(type) ? 'an' : 'a'} ${type} establish earlier in this reply was refused, so new ${type} numbers can't be predicted)` : ''}. To point at an entry you add in this reply, give that establish a label, like "id": "new_${type}", and use the label here.`, fields: [field] };
     }
     return { value };
   };
@@ -121,6 +135,59 @@ function resolveReplyRefs(ledger, op, { labels, labelCount, isEstablish, resolut
   return { op: out };
 }
 
+/**
+ * Read tracking (environment 41). Game 2026-12-18_17-47-36 sent "requirements" 7 times; nothing read it, the ops were
+ * accepted, and the constraint was lost without a trace. Every field of an op is now tracked as it is read; nested
+ * objects (scope, lifetime, condition, exception, provenance, constraint, uses) by path. Arrays are read whole, and
+ * criteria are checked against their own schema in criteriaFor.
+ */
+function trackReads(target, reads, prefix = '') {
+  return new Proxy(target, {
+    get(t, key, receiver) {
+      if (typeof key !== 'string') return Reflect.get(t, key, receiver);
+      reads.add(prefix + key);
+      const value = Reflect.get(t, key, receiver);
+      return value && typeof value === 'object' && !Array.isArray(value) ? trackReads(value, reads, `${prefix}${key}.`) : value;
+    },
+    has(t, key) { if (typeof key === 'string') reads.add(prefix + key); return Reflect.has(t, key); },
+    getOwnPropertyDescriptor(t, key) { if (typeof key === 'string') reads.add(prefix + key); return Reflect.getOwnPropertyDescriptor(t, key); },
+  });
+}
+
+const meaningful = (v) => v !== undefined && v !== null && v !== '' && !(Array.isArray(v) && !v.length)
+  && !(typeof v === 'object' && !Array.isArray(v) && !Object.keys(v).length);
+
+function unreadFields(op, reads, prefix = '') {
+  const out = [];
+  for (const [key, value] of Object.entries(op ?? {})) {
+    if (!meaningful(value)) continue;
+    const path = prefix + key;
+    if (!reads.has(path)) { out.push(path); continue; }
+    if (value && typeof value === 'object' && !Array.isArray(value)) out.push(...unreadFields(value, reads, `${path}.`));
+  }
+  return out;
+}
+
+const FIELD_HINTS = {
+  source: '"sources" takes knowledge, memory or rule ids (k3@r1, m98, rule:702.1); put your reasoning in "why"',
+  reason: 'use "why"',
+  note: 'use "why"',
+  requirement: 'use "requires"',
+  parent: 'use "for"',
+  card: 'use "cards"',
+  priority: 'only policies take "priority"',
+  steps: 'a plan is one line of "text"; give each step its own task (with "after" for the order)',
+  tasks: 'establish each task as its own op',
+  authority: 'authority is stamped by the runtime from who issued the op and its strength; it can\'t be claimed',
+};
+
+function unreadText(op, unread, reads) {
+  const what = `${op.op ?? 'op'}${op.type ? ` ${op.type}` : ''}${op.id ? ` ${op.id}` : ''}`;
+  const hints = unread.map(f => FIELD_HINTS[f] ? ` ${f}: ${FIELD_HINTS[f]}.` : '').join('');
+  const used = [...reads].filter(r => !r.includes('.') && op[r] !== undefined && !unread.includes(r));
+  return `${unread.map(f => `"${f}"`).join(', ')} ${unread.length > 1 ? 'were' : 'was'} not read on this ${what}, so ${unread.length > 1 ? 'they' : 'it'} would be lost and the op is refused.${hints} Fields read here: ${used.map(f => `"${f}"`).join(', ') || 'none'}.`;
+}
+
 /** "report" and other invented ops: name the op he used and the one that does what he meant. */
 function unknownOpText(op) {
   const name = String(op.op ?? '');
@@ -152,6 +219,42 @@ export function normalizeOp(raw, ledger = null) {
     transforms.push(`op "${op.op}" read as establish type ${name}`);
     op.op = 'establish';
     op.type = name;
+  }
+  // Environment 41: an establish with no "type" whose id names one ("id": "objective5") is that type.
+  if (String(op.op ?? '').trim().toLowerCase() === 'establish' && op.type == null && op.id != null) {
+    const prefix = /^(strategy|objective|plan|task|policy)[1-9][0-9]*$/u.exec(String(op.id))?.[1];
+    if (prefix) { op.type = prefix; transforms.push(`"type" read as "${prefix}" from "id": "${op.id}"`); }
+  }
+  // Environment 41: Gemma wrote its labels as "plan_id": "plan2" on a plan establish (6 times across its games), and
+  // repeated the parent as "objective_id" beside "for". Read only where the meaning is fixed by the op's own type.
+  if (String(op.op ?? '').trim().toLowerCase() === 'establish' && op.type) {
+    const own = `${String(op.type).toLowerCase()}_id`;
+    if (op[own] != null) {
+      if (op.id != null && String(op.id) !== String(op[own])) {
+        return { error: `"id": "${op.id}" and "${own}": "${op[own]}" differ. Send one "id" as this entry's label.`, fields: ['id', own] };
+      }
+      transforms.push(`"${own}" read as "id" (a label for this reply)`);
+      op.id = op[own];
+      delete op[own];
+    }
+    const parentKey = COMMANDER_PARENTS[String(op.type).toLowerCase()] ? `${COMMANDER_PARENTS[String(op.type).toLowerCase()]}_id` : null;
+    if (parentKey && op[parentKey] != null) {
+      if (op.for != null && String(op.for) !== String(op[parentKey])) {
+        return { error: `"for": "${op.for}" and "${parentKey}": "${op[parentKey]}" differ. Send one "for".`, fields: ['for', parentKey] };
+      }
+      transforms.push(`"${parentKey}" read as "for"`);
+      op.for = op[parentKey];
+      delete op[parentKey];
+    }
+  }
+  // Environment 41: "requirements" was dropped unread 7 times in game 2026-12-18_17-47-36; it means "requires".
+  if (op.requirements !== undefined) {
+    if (op.requires !== undefined && JSON.stringify(op.requires) !== JSON.stringify(op.requirements)) {
+      return { error: `Both "requires" and "requirements" are given with different values on ${op.id ?? 'this op'}. Send one "requires".`, fields: ['requires', 'requirements'] };
+    }
+    transforms.push('"requirements" read as "requires"');
+    op.requires = op.requirements;
+    delete op.requirements;
   }
   // "why" aliases.
   const why = op.why != null ? words(String(op.why)) : '';
@@ -279,11 +382,26 @@ export function cardReference(raw, board) {
   return { error: `No card is named "${text}". Use a card's exact name, without its id.` };
 }
 
+const CRITERION_FIELDS = {
+  life: ['kind', 'player', 'max', 'min'],
+  cast: ['kind', 'name', 'instance', 'ref_from'],
+  control: ['kind', 'player', 'name', 'subtype', 'type', 'count', 'max', 'untapped', 'exclude', 'instance', 'ref_from', 'normalized'],
+};
+
 function criteriaFor(type, criteria, board = null) {
   if (!['objective', 'task'].includes(type)) return { criteria: [] };
   if (!Array.isArray(criteria) || !criteria.length || criteria.length > 3) return { error: 'Supply one to three observable criteria.' };
   const clean = [];
   for (const raw of criteria) {
+    // Environment 41: a criterion field nothing reads is refused, never dropped (silently dropping one could change
+    // what counts as done).
+    const allowed = CRITERION_FIELDS[raw?.kind];
+    if (raw && typeof raw === 'object' && allowed) {
+      const extra = Object.keys(raw).filter(k => !allowed.includes(k) && raw[k] !== undefined && raw[k] !== null && raw[k] !== '');
+      if (extra.length) {
+        return { error: `${extra.map(k => `"${k}"`).join(', ')} ${extra.length > 1 ? 'are' : 'is'} not read on a ${raw.kind} criterion, so it would be lost. A ${raw.kind} criterion reads ${allowed.filter(k => !['kind', 'ref_from', 'normalized'].includes(k)).map(k => `"${k}"`).join(', ')}.${raw.kind === 'cast' && extra.includes('player') ? ' cast counts your own casts; for the opponent\'s board use control with "player": "opponent".' : ''}`, fields: extra.map(k => `criteria.${k}`) };
+      }
+    }
     let rule = raw;
     // Environment 37: card references are normalized with their identity kept (cardReference).
     if (words(rule?.name) && !rule.instance) {
@@ -317,6 +435,9 @@ function criteriaFor(type, criteria, board = null) {
     // type with a subtype (creature, Insect) by the subtype. Steve wrote both in 9 of 13 refused criteria (2026-12-17).
     const narrowest = ['name', 'subtype', 'type'].find(key => words(rule?.[key]));
     const selectors = narrowest ? [narrowest] : [];
+    // Environment 41: the selectors not counted are recorded, not dropped silently.
+    const uncounted = ['name', 'subtype', 'type'].filter(key => key !== narrowest && words(rule?.[key]));
+    if (uncounted.length) rule = { ...rule, normalized: [rule.normalized, `${uncounted.map(k => `${k} "${words(rule[k])}"`).join(', ')} not counted: ${narrowest} is narrower`].filter(Boolean).join('; ') };
     const hasCount = rule?.count !== undefined && rule?.count !== null;
     const hasMax = rule?.max !== undefined && rule?.max !== null;
     const player = rule?.player == null ? 'you' : words(String(rule.player)).toLowerCase();
@@ -734,10 +855,15 @@ function commanderEntry(ledger, op, { turn, board, planning, issuer = 'steve', r
   const parent = parentType ? find(ledger, op.for) : null;
   const parentOk = !parentType || (parent?.type === parentType && (parent.status === 'active' || (type === 'plan' && parent.status === 'proposed')));
   if (!parentOk) {
+    // Environment 41: say what the named parent is and what he can point at instead (game 2026-12-18_17-47-36
+    // pointed at objective1, completed and so no longer shown, three times).
+    const open = (ledger.entries ?? []).filter(e => e.type === parentType && (e.status === 'active' || (type === 'plan' && e.status === 'proposed')));
+    const named = op.for == null ? 'No "for" was given.'
+      : parent ? `${parent.id} is ${parent.type === parentType ? parent.status : `a ${parent.type}`}${parent.closed_turn ? ` (T${parent.closed_turn})` : ''}.`
+        : `"${op.for}" is not an entry.`;
+    const options = open.length ? `Open ${parentType}s: ${open.map(e => `${e.id} "${current(e).text}"`).join('; ')}.` : `There is no open ${parentType}; establish one first.`;
     return {
-      error: type === 'plan'
-        ? `A plan needs "for": an active or proposed objective id.`
-        : `A ${type} needs "for": an active ${parentType} id.`,
+      error: `${type === 'plan' ? 'A plan needs "for": an active or proposed objective id.' : `A ${type} needs "for": an active ${parentType} id.`} ${named} ${options}`,
       fields: ['for'],
     };
   }
@@ -1046,6 +1172,9 @@ export function applyOps(ledger, ops, { turn = null, board = null, planning = nu
   const labels = new Map(); // label -> { status: 'created' | 'failed', assigned }
   // Labels shadow only entries that existed before this reply: he can't know what the ledger numbered his new ones.
   const before = new Set((next.entries ?? []).map(e => e.id));
+  const refusedTypes = new Set(); // environment 41: establish types refused in this reply
+  const replyTypes = new Set(normalizedOps.filter(n => !n.error && String(n.op?.op ?? '').toLowerCase() === 'establish' && n.op?.type).map(n => String(n.op.type).toLowerCase()));
+
   for (const [index, original] of ops.entries()) {
     const a0 = applied.length;
     const r0 = rejected.length;
@@ -1053,6 +1182,11 @@ export function applyOps(ledger, ops, { turn = null, board = null, planning = nu
     let op = norm.op;
     const resolutions = [];
     let label = null;
+    let plain = null;
+    let tracked = null;
+    let reads = null;
+    let snapshot = null;
+    let lessonsCited = null;
     try {
     if (norm.error) { refuse(original, norm.error, { fields: norm.fields }); continue; }
     if (!op || typeof op !== 'object') { refuse(op, 'each op is an object like {"op": "keep", "id": "plan1", "why": "..."}'); continue; }
@@ -1070,12 +1204,20 @@ export function applyOps(ledger, ops, { turn = null, board = null, planning = nu
           continue;
         }
       }
-      const resolved = resolveReplyRefs(next, op, { labels, labelCount, isEstablish, resolutions });
+      const resolved = resolveReplyRefs(next, op, { labels, labelCount, isEstablish, resolutions, before, refusedTypes, replyTypes });
       if (resolved.error) { refuse(op, resolved.error, { fields: resolved.fields }); continue; }
       op = resolved.op;
+      // Environment 41: every field he sent must be read. Track reads, and roll the op back if one was not.
+      plain = op;
+      reads = new Set(['op', ...(label ? ['id'] : [])]);
+      snapshot = { ledger: clone(next), touched: new Set(touched) };
+      op = trackReads(op, reads);
+      tracked = op;
     }
     const kind = String(op.op || '').trim().toLowerCase();
     const why = words(op.why);
+    // Environment 41: a lessons citation on an op is the reply's citation (play.mjs citedLessons); kept, not dropped.
+    if (Array.isArray(op.lessons) && op.lessons.length) lessonsCited = op.lessons.map(String);
     if (!OPS.includes(kind)) { refuse(op, unknownOpText(op), { fields: ['op'] }); continue; }
 
     if (kind === 'establish') {
@@ -1292,6 +1434,28 @@ export function applyOps(ledger, ops, { turn = null, board = null, planning = nu
       }
     }
     } finally {
+      if (tracked) {
+        for (const item of rejected.slice(r0)) if (item.op === tracked) item.op = plain;
+        // A field that only repeats what the target entry already says (abandon task7 with its own "text") is an echo:
+        // nothing is lost.
+        const target = String(plain.op ?? '').toLowerCase() !== 'establish' && plain.id != null ? find(snapshot.ledger, String(plain.id)) : null;
+        const echo = (f) => target && ((f === 'text' && words(plain.text) === current(target).text) || (f === 'type' && String(plain.type) === target.type) || (f === 'for' && String(plain.for) === target.parent));
+        const unread = unreadFields(plain, reads).filter(f => !echo(f));
+        if (unread.length) {
+          if (rejected.length === r0) {
+            // It applied, but would have lost what those fields said: undo it and refuse it, naming them.
+            for (const key of Object.keys(next)) delete next[key];
+            Object.assign(next, snapshot.ledger);
+            touched.clear();
+            for (const id of snapshot.touched) touched.add(id);
+            applied.length = a0;
+            refuse(plain, unreadText(plain, unread, reads), { fields: unread });
+            rejected.at(-1).unread_fields = unread;
+          }
+        }
+      }
+      if (rejected.length > r0 && String(op?.op ?? '').toLowerCase() === 'establish' && op?.type) refusedTypes.add(String(op.type));
+      if (lessonsCited) for (const item of applied.slice(a0)) if (!item.cascade) item.lessons = lessonsCited;
       // Environment 40: what a label became, so later ops in this reply resolve to it (or refuse when it failed).
       if (label && !labels.has(label)) {
         const made = applied.slice(a0).find(x => !x.cascade && (x.op === 'establish' || x.reused));
@@ -1752,7 +1916,8 @@ export function renderPlanning({ ledger, boardText, feasibilityText = '', recent
   const open = openFlags(ledger);
   if (open.length) out.push(ledger.commander ? 'Answer each flagged entry with an operation.'
     : 'Answer each flagged plan with any op (keep, revise, achieve, abandon or invalidate).');
-  out.push('', ledger.commander ? `Next free ids: ${Object.entries(ledger.next).map(([type, n]) => type + n).join(', ')}.`
+  // Environment 41: no "Next free ids". New entries are numbered by the ledger; within a reply he points at them by label.
+  out.push('', ledger.commander ? 'To point at an entry you add in this reply, give it a label ("id": "new_plan") and use that label; the ledger numbers it.'
     : `New ids, in order: goal${ledger.next.goal}, goal${ledger.next.goal + 1}...; plan${ledger.next.plan}, plan${ledger.next.plan + 1}...`);
   out.push('Reply with one JSON object: {"ops": [...]}. An empty list keeps everything as it is.');
   return out.join('\n');

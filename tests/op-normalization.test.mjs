@@ -203,3 +203,85 @@ test('env 40: "after" a card id is refused outside the plan, when unmatched, or 
   const cross = applyOps(other, [{ op: 'establish', type: 'task', for: 'plan1', text: 'Then', criteria: [bauble], after: ['p53'] }], { planning: 3, board });
   assert.match(cross.rejected[0].error, /no task in plan1 names that card/, 'a task in another plan is not eligible');
 });
+
+// Environment 41: no field is silently dropped; no speculative ids are advertised or trusted (game 2026-12-18_17-47-36).
+import { renderPlanning } from '../server/magic/plans.mjs';
+
+test('env 41: a field nothing reads refuses the op and rolls it back, naming the field and what is read', () => {
+  const ledger = base();
+  const r = applyOps(ledger, [
+    { op: 'establish', type: 'policy', text: 'Hold Bolt', kind: 'hold', cards: ['p53'], scope: { decisions: ['priority'] }, when: ['early_game'], source: 'standard_burn_play' },
+  ], { planning: 2, board });
+  assert.equal(r.applied.length, 0);
+  assert.match(r.rejected[0].error, /^"source" was not read on this establish policy, so it would be lost and the op is refused\. source: "sources" takes knowledge, memory or rule ids/);
+  assert.match(r.rejected[0].error, /Fields read here: .*"kind".*"cards"/);
+  assert.deepEqual(r.rejected[0].unread_fields, ['source']);
+  assert.equal(r.ledger.entries.some(e => e.type === 'policy'), false, 'rolled back');
+  assert.equal(JSON.stringify(r.ledger), JSON.stringify(applyOps(ledger, [], { planning: 2, board }).ledger), 'the ledger is as if the op never ran');
+});
+
+test('env 41: nested fields are tracked too, and an echo of the entry\'s own text is not a loss', () => {
+  const nested = applyOps(base(), [
+    { op: 'establish', type: 'policy', text: 'Hold Bolt', kind: 'hold', cards: ['p53'], scope: { decisions: ['priority'], zone: 'hand' }, when: ['early_game'] },
+  ], { planning: 2, board });
+  assert.deepEqual(nested.rejected[0].unread_fields, ['scope.zone']);
+  const echo = applyOps(base(), [{ op: 'abandon', id: 'task1', text: "Cast Mishra's Bauble", why: 'drawn out' }], { planning: 2, board });
+  assert.deepEqual(echo.rejected, []);
+  const other = applyOps(base(), [{ op: 'abandon', id: 'task1', text: 'Something else', why: 'drawn out' }], { planning: 2, board });
+  assert.deepEqual(other.rejected[0].unread_fields, ['text']);
+});
+
+test('env 41: criteria fields outside their schema are refused, and an uncounted selector is recorded', () => {
+  const cast = applyOps(base(), [{ op: 'establish', type: 'task', for: 'plan1', text: 'Opponent casts', criteria: [{ kind: 'cast', name: 'Lightning Bolt', player: 'opponent' }] }], { planning: 2, board });
+  assert.match(cast.rejected[0].error, /"player" is not read on a cast criterion, so it would be lost\. .*cast counts your own casts/);
+  const narrow = applyOps(base(), [{ op: 'establish', type: 'objective', for: 'strategy1', text: 'A Bolt-proof body', criteria: [{ kind: 'control', name: 'Tarmogoyf', type: 'creature', count: 1 }] }], { planning: 2, board });
+  assert.equal(narrow.ledger.entries.at(-1).versions[0].criteria[0].normalized, 'type "creature" not counted: name is narrower');
+});
+
+test('env 41: "requirements", "plan_id", "objective_id" and a type-less establish are read only where unambiguous', () => {
+  assert.deepEqual(normalizeOp({ op: 'establish', type: 'plan', for: 'objective1', text: 't', requirements: ['p1'] }).op.requires, ['p1']);
+  assert.match(normalizeOp({ op: 'establish', type: 'plan', requires: ['p1'], requirements: ['p2'] }).error, /Both "requires" and "requirements"/);
+  const ids = normalizeOp({ op: 'establish', type: 'plan', objective_id: 'objective1', text: 't', plan_id: 'plan3' });
+  assert.deepEqual([ids.op.id, ids.op.for], ['plan3', 'objective1']);
+  assert.match(normalizeOp({ op: 'establish', type: 'plan', for: 'objective2', objective_id: 'objective1' }).error, /"for": "objective2" and "objective_id": "objective1" differ/);
+  const typed = normalizeOp({ op: 'establish', id: 'objective5', for: 'strategy1', text: 't' });
+  assert.equal(typed.op.type, 'objective');
+  assert.deepEqual(typed.transforms, ['"type" read as "objective" from "id": "objective5"']);
+  assert.equal(normalizeOp({ op: 'establish', id: 'new_plan', text: 't' }).op.type, undefined, 'a label that names no type gives none');
+});
+
+test('env 41: the prompt advertises no future ids; a guessed id after a refused establish of its type is refused', () => {
+  const text = renderPlanning({ ledger: base(), boardText: 'Board: test.', turn: 1 });
+  assert.doesNotMatch(text, /Next free ids/);
+  assert.match(text, /give it a label \("id": "new_plan"\) and use that label; the ledger numbers it/);
+  // The first plan is refused, so the second becomes plan2. "for": "plan2" is a guess and must not bind to it.
+  const r = applyOps(base(), [
+    { op: 'establish', type: 'plan', for: 'objective9', text: 'Refused plan' },
+    { op: 'establish', type: 'plan', for: 'objective1', text: 'Admitted plan' },
+    { op: 'establish', type: 'task', for: 'plan2', text: 'Bolt', criteria: [{ kind: 'cast', name: 'Lightning Bolt' }] },
+  ], { planning: 2, board });
+  assert.equal(r.ledger.entries.find(e => e.id === 'plan2').versions[0].text, 'Admitted plan');
+  assert.match(r.rejected[1].error, /"for": "plan2" isn't in your ledger \(a plan establish earlier in this reply was refused, so new plan numbers can't be predicted\)/);
+  assert.equal(r.rejected[1].resolution[0].outcome, 'speculative_id');
+  // With nothing refused the numbering holds; the match is recorded as unlabelled.
+  const ok = applyOps(base(), [
+    { op: 'establish', type: 'plan', for: 'objective1', text: 'Admitted plan' },
+    { op: 'establish', type: 'task', for: 'plan2', text: 'Bolt', criteria: [{ kind: 'cast', name: 'Lightning Bolt' }] },
+  ], { planning: 2, board });
+  assert.deepEqual(ok.rejected, []);
+  assert.equal(ok.applied[1].resolution[0].outcome, 'unlabelled_new_entry');
+});
+
+test('env 41: a parent refusal says what the named parent is and lists the open ones', () => {
+  const closed = applyOps(base(), [{ op: 'abandon', id: 'plan1', why: 'gone' }], { planning: 2, board }).ledger;
+  const r = applyOps(closed, [{ op: 'establish', type: 'task', for: 'plan1', text: 'Bolt', criteria: [{ kind: 'cast', name: 'Lightning Bolt' }] }], { planning: 3, board });
+  assert.match(r.rejected[0].error, /A task needs "for": an active plan id\. plan1 is abandoned\. There is no open plan; establish one first\./);
+  const p = applyOps(base(), [{ op: 'establish', type: 'plan', for: 'objective7', text: 'x' }], { planning: 2, board });
+  assert.match(p.rejected[0].error, /"objective7" is not an entry\. Open objectives: objective1 "Chip damage"\./);
+});
+
+test('env 41: lessons cited on an op are kept with what it did', () => {
+  const r = applyOps(base(), [{ op: 'keep', id: 'plan1', why: 'still the line', lessons: ['m96'] }], { planning: 2, board });
+  assert.deepEqual(r.rejected, []);
+  assert.deepEqual(r.applied[0].lessons, ['m96']);
+});

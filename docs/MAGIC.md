@@ -333,6 +333,37 @@ Replayed from the recorded ledgers and boards, refusals fell from 21 to 11 in 17
 - completion claimed without evidence;
 - cards not where he says.
 
+### No silently dropped fields
+
+Environment 41 (2026-12-18) came from Gemma 12B's 2-to-1 win, 17-47-36. Seven of its ops carried `"requirements"`, which nothing read: they were accepted and the constraint vanished. Brad's point: a refused op is observable, but an accepted op that silently loses a constraint misrepresents what Steve meant.
+
+- **Read tracking.** Each op of a commander ledger is wrapped in a Proxy (`trackReads` in [plans.mjs](../server/magic/plans.mjs)) that records every field read, nested objects by path (`scope.decisions`).
+  - If the op applied but a non-empty field was never read, the ledger is rolled back to before the op and the op is refused. The refusal names the field, gives a hint where one exists (`source`, `steps`, `authority`, …), lists the fields that were read, and sets `unread_fields`.
+  - A field that repeats the target entry (`"text"` on `abandon task7` equal to task7's text) is an echo, not a loss.
+- **Criteria** are copied before they are read, so they have an explicit schema per kind: life, cast, and control. A cast criterion with `"player"` is refused, because a cast counts only his own casts. When a criterion names more than one selector, the ones not counted are recorded in `normalized`.
+- **Aliases read where unambiguous:**
+  - `"requirements"` → `"requires"`;
+  - `"plan_id"` on a plan establish → its label;
+  - `"objective_id"` on a plan → `"for"`;
+  - an establish with no `"type"` and an id such as `objective5` → that type.
+
+  Conflicting pairs are refused. `"lessons"` on an op is kept on the applied item and counts with the reply's citations.
+- **Changed guard.** A planner op claiming `"authority": "operator"` used to be accepted with the claim ignored. It is now refused, naming `"authority"`. Authority is still stamped only by the runtime.
+- **Audit over every recorded game.**
+  - GPT never sent an unread field (71 games).
+  - Gemma's unread fields, once the aliases are read: `source` 37 (free text such as "standard_burn_play"), `note` beside a `why` 5, `steps` 2, a nested `tasks` list 1.
+
+### No speculative ids
+
+The planning prompt ended with "Next free ids: objective5, plan7, …", and the system prompt said to "establish entries in parent order using the next free IDs". That encouraged him to guess how the ledger would number new entries, and the runtime can't guarantee that guess.
+
+- **The prompt** now says the ledger numbers new entries, and to point at one added in the same reply by its label.
+- **A guessed id** is an id that wasn't in the ledger before the reply and isn't a label.
+  - It is refused, with outcome `speculative_id`, once an establish of its type has been refused earlier in the same reply, because the numbering has shifted.
+  - Otherwise it is accepted and recorded as `unlabelled_new_entry`.
+  - With no establish of that type in the reply, it's just a wrong id. The parent refusal says what the named entry is ("objective1 is completed (T1)") and lists the open ones.
+- **Cost, from replaying every recorded game.** 1 of 1,605 speculative references would have bound to an existing entry: 17-21-32 P14, which is plausibly what GPT meant. The other 1,604 were refused before as well; they now get a message pointing to labels.
+
 ## Commander state between decisions
 
 Commander environment 9 polls XMage's seat-visible snapshots independently of decision requests (environment 10, 2026-12-15, keeps that and fixes what the prompt shows: nonbasic lands that XMage leaves unflagged on the battlefield count as mana by the card catalog's type, a spell on the stack shows its rules text, and recent turns keep one event a line; the legacy table moved to 11). Environment 12 (both tables, 2026-12-15) puts each recalled memory's id in front of it (`[m96]`) and lets a reply list the ones he relied on (`"lessons": ["m96"]`), recorded as `lessons_cited` on the decision or planning row, with ids that weren't in the prompt kept apart as `lessons_cited_unknown`. Commander environment 13 lets a task wait on other tasks (`"after": ["task1"]`, shown as `| after task1`) and adds the shadow task scheduler (`server/magic/scheduler.mjs`): at each decision with more than a pass on offer it sorts his active tasks into ready (a legal choice advances it, named by id), blocked (waiting on a task, not in hand, short of mana by untapped lands, or not castable now) and pursuing (a board outcome not reached yet), records that as `schedule` on the decision row with what his move did (`took_ready`, `passed`, `other_move`, `none_ready`), and records `scheduler: "shadow"` in the game's meta. It establishes feasibility only: nothing reaches his prompt, and deferring a ready task is his call, not an error. A new observation can invalidate an active plan with an explicit battlefield requirement, record the loss against a seat revision, and mark earlier recall stale. Existing objective and task criteria can still be checked against observed board state. The deterministic update requires no model call. Steve reasons about his next action when XMage offers a decision.
