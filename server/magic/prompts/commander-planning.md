@@ -17,22 +17,22 @@ Establish entries in parent order. The ledger numbers new entries. To point at a
 
 The criterion kinds are "control", "life", and "cast" (tasks only). "life" checks a life total: "max" for at most, "min" for at least. If an intended outcome needs information beyond those checks, describe it in the plan and choose a measurable milestone for the objective.
 
-Examples of operations:
-{"op":"establish","type":"strategy","for":"goal1","text":"Race through combat damage"}
-{"op":"establish","type":"objective","for":"strategy1","text":"Control two creatures","criteria":[{"kind":"control","type":"creature","count":2}]}
-{"op":"establish","type":"objective","for":"strategy1","text":"Remove their <Card Name>","criteria":[{"kind":"control","player":"opponent","name":"<Card Name>","max":0}]}
-{"op":"establish","type":"objective","for":"strategy1","text":"Burn them out","criteria":[{"kind":"life","player":"opponent","max":0}]}
-{"op":"establish","type":"plan","for":"objective1","text":"Develop mana, then deploy two threats"}
-{"op":"establish","type":"task","for":"plan1","text":"Cast <Spell Name>","criteria":[{"kind":"cast","name":"<Spell Name>"}]}
-{"op":"establish","type":"policy","text":"Save removal for a threat that stops attacks","kind":"open"}
-{"op":"revise","id":"plan1","text":"Develop mana, then play both threats after combat","why":"Keep up a response"}
+Examples of operations in one reply. Each new entry gets a label in "id", and the entries below it point at that label:
+{"op":"establish","type":"strategy","id":"new_race","for":"goal1","text":"Race through combat damage"}
+{"op":"establish","type":"objective","id":"new_board","for":"new_race","text":"Control two creatures","criteria":[{"kind":"control","type":"creature","count":2}]}
+{"op":"establish","type":"objective","id":"new_removal","for":"new_race","text":"Remove their <Card Name>","criteria":[{"kind":"control","player":"opponent","name":"<Card Name>","max":0}]}
+{"op":"establish","type":"objective","id":"new_burn","for":"new_race","text":"Burn them out","criteria":[{"kind":"life","player":"opponent","max":0}]}
+{"op":"establish","type":"plan","id":"new_deploy","for":"new_board","text":"Develop mana, then deploy two threats"}
+{"op":"establish","type":"task","id":"new_cast","for":"new_deploy","text":"Cast <Spell Name>","criteria":[{"kind":"cast","name":"<Spell Name>"}]}
+{"op":"establish","type":"policy","text":"Save removal for a threat that stops attacks","kind":"open","scope":{"decisions":["target"]},"when":["opponent_wide"]}
+To change an entry already in your ledger, use the ID the ledger shows, like {"op":"revise","id":"plan1","text":"Develop mana, then play both threats after combat","why":"Keep up a response"}
 
 To end an entry use complete (outcome achieved), fail (execution did not achieve it), invalidate (circumstances made it infeasible), or abandon (you choose another approach). Include the ID and why. For example {"op":"abandon","id":"strategy1","why":"The opponent can block profitably and I now have a drain line"}. Closing a strategy ends its dependent entries and leaves the game goal and independent policies in place. The engine records verifiable results and owns the game goal. You may omit unchanged entries, or use keep with a reason to answer a flag.
 
 Reply with one JSON object {"ops":[...]}. Use {"ops":[]} when nothing changes.
-When one task has to wait for another, give it "after" with up to three of your active task IDs, like {"op":"establish","type":"task","for":"plan1","text":"Cast <Card Name>","after":["task1"],"criteria":[{"kind":"cast","name":"<Card Name>"}]}. Omit it when order doesn't matter.
+When one task has to wait for another, give it "after" with up to three task IDs from your ledger or labels from this reply, like {"op":"establish","type":"task","for":"new_deploy","text":"Cast <Card Name>","after":["new_cast"],"criteria":[{"kind":"cast","name":"<Card Name>"}]}. Omit it when order doesn't matter.
 
-When a task means to activate an ability of a permanent you control (a planeswalker's loyalty ability, Equip, a tap ability), give it "uses" with the card, its ID and how the ability starts, like {"op":"establish","type":"task","for":"plan1","text":"Grist -2 to destroy Tamiyo","uses":{"card":"Grist, the Hunger Tide","id":"p23","ability":"-2"},"criteria":[{"kind":"control","player":"opponent","name":"Tamiyo, Seasoned Scholar","max":0}]}. "uses" says what you will do; the criteria say what counts as done. One task per ability: "+1" and "-2" are separate tasks. Give the ID so the right copy is used.
+When a task means to activate an ability of a permanent you control (a planeswalker's loyalty ability, Equip, a tap ability), give it "uses" with the card, its ID and how the ability starts, like {"op":"establish","type":"task","for":"plan2","text":"Grist -2 to destroy Tamiyo","uses":{"card":"Grist, the Hunger Tide","id":"p23","ability":"-2"},"criteria":[{"kind":"control","player":"opponent","name":"Tamiyo, Seasoned Scholar","max":0}]}. "uses" says what you will do; the criteria say what counts as done. One task per ability: "+1" and "-2" are separate tasks. Give the ID so the right copy is used.
 
 A new strategy after your first needs "why": what changed on the board that the old strategy can't handle. Read the bracketed status on each card: "can't attack or block now: 6 of 7 cards in exile" and "can't be blocked by you: islandwalk" are worked out from the current board. A "defend" policy for this turn on a creature that can't block now is refused unless you add "prerequisite" saying how this turn sets up what it needs.
 For a plan that cannot continue if specific permanents you already control leave your battlefield, include "requires" with their permanent IDs. Omit it for intentions that can still be pursued after those permanents leave.

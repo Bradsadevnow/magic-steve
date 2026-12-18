@@ -285,3 +285,27 @@ test('env 41: lessons cited on an op are kept with what it did', () => {
   assert.deepEqual(r.rejected, []);
   assert.deepEqual(r.applied[0].lessons, ['m96']);
 });
+
+// Environment 42: the prompt teaches labels by example, and "source" is "sources" only for a list of source ids.
+import { readFileSync } from 'node:fs';
+
+test('env 42: the prompt\'s establish examples, sent as written in one reply, all apply through their labels', () => {
+  const prompt = readFileSync(new URL('../server/magic/prompts/commander-planning.md', import.meta.url), 'utf8');
+  const lines = prompt.split('\n').filter(l => l.startsWith('{"op":"establish"'));
+  assert.equal(lines.length, 7);
+  assert.doesNotMatch(lines.join('\n'), /"for":"(strategy|objective|plan)\d/u, 'no example points at a predicted id');
+  const ops = lines.map(l => JSON.parse(l.replaceAll('<Card Name>', 'Tarmogoyf').replaceAll('<Spell Name>', 'Lightning Bolt')));
+  const r = applyOps(createLedger({ commander: true }), ops, { planning: 1, board });
+  assert.deepEqual(r.rejected.map(x => x.error), []);
+  assert.equal(r.ledger.entries.find(e => e.type === 'task').parent, r.ledger.entries.find(e => e.type === 'plan').id);
+  assert.equal(r.applied.filter(x => x.resolution?.some(z => z.outcome === 'label_resolved')).length, 5);
+});
+
+test('env 42: "source" is read as "sources" only when every item is a source id', () => {
+  const ids = normalizeOp({ op: 'establish', type: 'policy', source: ['m98', 'k3@r1'] });
+  assert.deepEqual(ids.op.sources, ['m98', 'k3@r1']);
+  assert.deepEqual(ids.transforms, ['"source" read as "sources" (every item is a source id)']);
+  assert.equal(normalizeOp({ op: 'establish', type: 'policy', source: ['knowledge'] }).op.source[0], 'knowledge', 'free text is left to be refused');
+  assert.equal(normalizeOp({ op: 'establish', type: 'policy', source: 'standard_burn_play' }).op.sources, undefined);
+  assert.match(normalizeOp({ op: 'establish', type: 'policy', source: ['m98'], sources: ['m97'] }).error, /Both "sources" and "source"/);
+});

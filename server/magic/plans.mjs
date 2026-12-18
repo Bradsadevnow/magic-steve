@@ -256,6 +256,19 @@ export function normalizeOp(raw, ledger = null) {
     op.requires = op.requirements;
     delete op.requirements;
   }
+  // Environment 42: "source": ["m98"] (game 2026-12-18_18-51-27) is "sources" when every item is a source id; free
+  // text ("standard_burn_play", "knowledge") stays unread and is refused.
+  if (op.source !== undefined) {
+    const list = Array.isArray(op.source) ? op.source.map(String) : [String(op.source)];
+    if (list.length && list.every(s => SOURCE_ID.test(s.trim()))) {
+      if (op.sources !== undefined && JSON.stringify(op.sources) !== JSON.stringify(op.source)) {
+        return { error: `Both "sources" and "source" are given with different values on ${op.id ?? 'this op'}. Send one "sources".`, fields: ['sources', 'source'] };
+      }
+      transforms.push('"source" read as "sources" (every item is a source id)');
+      op.sources = list.map(s => s.trim());
+      delete op.source;
+    }
+  }
   // "why" aliases.
   const why = op.why != null ? words(String(op.why)) : '';
   const reason = op.reason != null ? words(String(op.reason)) : '';
@@ -278,7 +291,8 @@ export function normalizeOp(raw, ledger = null) {
   return { op, transforms };
 }
 const BIND_ID = /^(?:game|turn|(?:strategy|objective|plan)[1-9][0-9]*)$/u;
-const SOURCE_ID = /^(?:k[a-z0-9_-]+(?:@r\d+)?|knowledge:[a-z0-9_-]+(?:@r\d+)?|m\d+(?:@r\d+)?|rule:[0-9.a-z]+)$/iu;
+// Environment 42: a knowledge id starts k<digit> or k_ (k3@r1, k_7ab7f9f0-818@r5); "knowledge" alone is not a citation.
+const SOURCE_ID = /^(?:k[0-9_][a-z0-9_-]*(?:@r\d+)?|knowledge:[a-z0-9_-]+(?:@r\d+)?|m\d+(?:@r\d+)?|rule:[0-9.a-z]+)$/iu;
 const CARD_ID = /^p[0-9]+$/u;
 const COMMANDER_PARENTS = { strategy: 'goal', objective: 'strategy', plan: 'objective', task: 'plan', policy: null };
 const COMMANDER_LIMITS = { strategy: 1, objective: 3, plan: 4, task: 5, policy: 5 };
