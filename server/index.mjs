@@ -62,7 +62,7 @@ import { groundingStatus, listLessons, startGrounding } from './magic/lesson-che
 import { closeReview, decisionUnderReview, reviewTalk, reviewTranscript } from './magic/review.mjs';
 import { cardArt, cardInfo } from './magic/card-art.mjs';
 import { listDecks, readDeckDetail } from './magic/decks.mjs';
-import { callChat, callOpenAiChat, callUnslothChat, extractJsonProposal, getJobsConfig, getOpenAiConfig, pinCommanderPilot, resolveActiveModel } from './llm.mjs';
+import { callChat, callOpenAiChat, callUnslothChat, defaultLocalModel, extractJsonProposal, getJobsConfig, getOpenAiConfig, pinCommanderPilot, resolveActiveModel } from './llm.mjs';
 import { getConversationPrompt, getLastPrompt, runGovernedTurn } from './turn.mjs';
 import { getConversationActivity, getCurrentActivity, changeActivity, listActivities } from './activities.mjs';
 import { getBehaviorDetail, getToolReceipt, latestCommittedBehaviorTurn, listBehaviorTurns, listToolReceipts, recordBehaviorEvent, recoverBehaviorTurns, saveBehaviorFeedback } from './behavior.mjs';
@@ -783,6 +783,7 @@ const server = http.createServer(async (req, res) => {
     const readiness = {
       ok: true, xmage, unsloth: local.ok, ...magicBrainInfo(), local_model: getPublicLlmConfig().model,
       local_models: local.models ?? [],
+      local_default: defaultLocalModel(local.models ?? [], getPublicLlmConfig().model),
       openai_model: getOpenAiConfig()?.chatModel ?? null,
     };
     if (reqUrl.searchParams.get('ready') === '1') return sendJson(res, 200, readiness);

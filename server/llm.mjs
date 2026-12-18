@@ -63,6 +63,16 @@ function buildHeaders(apiKey) {
   return headers;
 }
 
+/**
+ * The local model a Magic game uses when Setup names none (2026-12-18, Brad: just a Local/OpenAI toggle, Gemma only):
+ * the configured model if it is loaded, else the only model loaded, else the only Gemma. Null when it can't tell.
+ */
+export function defaultLocalModel(models = [], configured = '') {
+  return models.find(id => id === configured) ?? models.find(id => configured && id.endsWith('/' + configured))
+    ?? (models.length === 1 ? models[0] : null)
+    ?? (models.filter(id => /gemma/iu.test(id)).length === 1 ? models.find(id => /gemma/iu.test(id)) : null);
+}
+
 export async function pinCommanderPilot(provider, requestedModel) {
   const options = { maxTokens: 4096, timeoutMs: 120000, enableThinking: false };
   if (provider === 'openai') {
@@ -77,10 +87,10 @@ export async function pinCommanderPilot(provider, requestedModel) {
   const configured = config.model;
   if (!check.ok) throw new Error(check.error || 'Unsloth is unavailable.');
   const models = check.models ?? [];
-  const model = requestedModel != null
-    ? models.find(id => id === requestedModel)
-    : models.find(id => id === configured) ?? models.find(id => id.endsWith('/' + configured)) ?? (!configured ? models[0] : null);
-  if (!model) throw new Error('Select an available Unsloth model in Table Setup.');
+  const model = requestedModel != null ? models.find(id => id === requestedModel) : defaultLocalModel(models, configured);
+  if (!model) throw new Error(models.length
+    ? `More than one local model is available and none is the configured one (${configured || 'none'}): keep one Gemma in Unsloth. Available: ${models.join(', ')}.`
+    : 'Unsloth lists no models.');
   const pinned = { ...config, model };
   const endpoint = new URL(config.baseUrl + '/chat/completions');
   endpoint.username = endpoint.password = endpoint.search = endpoint.hash = '';
