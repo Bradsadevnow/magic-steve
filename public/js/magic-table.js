@@ -16,6 +16,7 @@ import { blockAttackers, blockerChoices, blockError } from '../../server/magic/b
 import { cardColors, faceWords, frameTint, isBasicLand, manaPips, textSize } from './card-face.js';
 
 const CARD_MODE_KEY = 'magic-table-card-mode';
+const CARD_SIZE_KEY = 'magic-table-card-size';
 
 const art = name => `/api/magic/art?name=${encodeURIComponent(name)}`;
 
@@ -337,6 +338,19 @@ export class MagicTable {
     this.cardMode = globalThis.localStorage?.getItem(CARD_MODE_KEY) === 'compact' ? 'compact' : 'full';
     this.cardModeBtn = get('table-card-mode');
     this.cardModeBtn?.addEventListener('click', () => this.setCardMode(this.cardMode === 'full' ? 'compact' : 'full'));
+    // Card size (35-100% of a full face), remembered; it only sets a CSS variable, so dragging needs no redraw.
+    this.cardSize = get('table-card-size');
+    this.cardSizeWrap = get('table-card-size-wrap');
+    const savedSize = Number(globalThis.localStorage?.getItem(CARD_SIZE_KEY));
+    if (this.cardSize && savedSize >= 35 && savedSize <= 100) this.cardSize.value = String(savedSize);
+    const applySize = () => {
+      const pct = Number(this.cardSize?.value) || 50;
+      this.root.style.setProperty('--card-scale', String(pct / 100));
+      if (this.cardSize) this.cardSize.title = `Card size: ${pct}%`;
+    };
+    this.cardSize?.addEventListener('input', () => { applySize(); this.queueCombatArrows?.(); });
+    this.cardSize?.addEventListener('change', () => globalThis.localStorage?.setItem(CARD_SIZE_KEY, this.cardSize.value));
+    applySize();
     this.paintCardModeButton();
     this.table = null;
     this.picked = new Set();   // your pick, for "play my pick instead"
@@ -909,6 +923,7 @@ export class MagicTable {
     const full = this.cardMode === 'full';
     b.textContent = full ? '🖼 Cards' : '▫ Compact';
     b.setAttribute('aria-pressed', String(full));
+    if (this.cardSizeWrap) this.cardSizeWrap.hidden = !full;
     b.title = full ? 'Showing full-art cards with their text. Click for compact tiles.' : 'Showing compact tiles. Click for full-art cards with their text.';
   }
 
