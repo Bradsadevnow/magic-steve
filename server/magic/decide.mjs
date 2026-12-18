@@ -9,7 +9,7 @@
 import fs from 'node:fs';
 import { blockAttackers, blockerChoices, blockError } from './block-assignment.mjs';
 import { cardByName, loadCatalog } from './catalog.mjs';
-import { combatRestriction, creatureFacts, landLabel } from './static-facts.mjs';
+import { combatRestriction, creatureFacts, landLabel, landTypes } from './static-facts.mjs';
 
 /** A creature in hand that would enter restricted (Ketramose with 3 of 7 in exile): said before it is cast. */
 const handFacts = (c, board) => {
@@ -105,12 +105,15 @@ const PROMPTS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'prompts
  *  35 / 27 2026-12-18: static facts worked out from the board (static-facts.mjs): "can't attack or block now: 6 of 7
  *      cards in exile", land types ("Hallowed Fountain (Plains Island)") and landwalk against his lands. A this-turn
  *      defend policy on a creature that can't block is refused unless it says its prerequisite; longer ones are rechecked
- *      at each combat window. No planning mid-cast. A new strategy needs a why; churn is counted, not punished. */
+ *      at each combat window. No planning mid-cast. A new strategy needs a why; churn is counted, not punished.
+ *  36 / 27 2026-12-18: a "pay life or enter tapped" question shows the land's mana, his other untapped lands, and which
+ *      known spells only it makes castable (landEntryLines); payments are followed to his next untap (land-entries.mjs).
+ *      Land payment is checked exactly, so a dual land is not spent on the wrong color. */
 export const TABLE_ENV_VERSION = 27;
 // ENV_VERSION is every format game's environment (Modern and Commander share it; Brad moved to Modern on 2026-12-17
 // for 2-player balance). It was COMMANDER_TABLE_ENV_VERSION, and the history above says "Commander only" for the
 // versions from before the move. TABLE_ENV_VERSION is the legacy Table's.
-export const ENV_VERSION = 35;
+export const ENV_VERSION = 36;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -534,8 +537,41 @@ export function landPaymentGap(cost, sources) {
     spare += src.amount - used;
   }
   const missing = Object.entries(need).filter(([, n]) => n > 0).map(([col]) => col);
+  if (!missing.length && spare >= generic) return [];
+  // The greedy pass can spend a dual land on the wrong color: Hallowed Fountain (W/U) went to {W} and Godless Shrine
+  // (W/B) could not make {U}, so No More Lies read as unpayable (2026-12-18, environment 36). Search exactly before
+  // saying no; the greedy result still names what is missing.
+  if (exactLandPayment(pips, sources)) return [];
   if (missing.length) return missing;
-  return spare >= generic ? [] : ['generic'];
+  return ['generic'];
+}
+
+function exactLandPayment(pips, sources) {
+  const colored = {};
+  let generic = 0;
+  for (const pip of pips) {
+    if (/^\d+$/u.test(pip)) generic += Number(pip);
+    else colored[pip] = (colored[pip] ?? 0) + 1;
+  }
+  const keys = Object.keys(colored);
+  const seen = new Set();
+  const visit = (i, need, spare) => {
+    if (keys.every(k => need[k] <= 0)) {
+      const rest = sources.slice(i).reduce((n, s) => n + s.amount, 0);
+      return spare + rest >= generic;
+    }
+    if (i >= sources.length) return false;
+    const key = `${i}|${keys.map(k => need[k]).join(',')}|${spare}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    const src = sources[i];
+    for (const col of src.colors.filter(c => need[c] > 0)) {
+      const used = Math.min(need[col], src.amount);
+      if (visit(i + 1, { ...need, [col]: need[col] - used }, spare + src.amount - used)) return true;
+    }
+    return visit(i + 1, need, spare + src.amount);
+  };
+  return visit(0, colored, 0);
 }
 
 // Words a search filter may use that every catalog type line spells out (supertypes, card types, basic land types).
@@ -1143,6 +1179,61 @@ export function protectedManaGuidance(p, policyTrace) {
   return lines.join('\n');
 }
 
+/** "pay 2 life? (otherwise Hallowed Fountain becomes tapped)": the land and the life, or null for any other question. */
+export function landEntryChoice(p) {
+  const m = /^pay (\d+) life\? \(otherwise (.+?) becomes tapped\)/iu.exec(String(p?.message ?? ''));
+  return m ? { life: Number(m[1]), land: m[2] } : null;
+}
+
+const TYPE_COLOR = { Plains: 'W', Island: 'U', Swamp: 'B', Mountain: 'R', Forest: 'G' };
+
+/**
+ * Environment 36 (2026-12-18): the facts a "pay life or enter tapped" question depends on. XMage asks it outside
+ * priority, so the prompt had no hand and no lands: he paid 34 of 38 times on 2026-12-18 and 16 of those lands were
+ * never tapped before his next untap ("enables casting Tarmogoyf this turn" with one land). These are verified facts
+ * from known costs and land mana, never a verdict: abilities, draws, land drops and bluffs are named as uncounted.
+ */
+export function landEntryLines(p) {
+  const entry = landEntryChoice(p);
+  const you = p?.board?.find(pl => pl.is_you);
+  if (!entry || !you) return [];
+  const catalog = catalogCard(entry.land);
+  const colors = [...new Set(landTypes({ name: entry.land }, p.board).map(t => TYPE_COLOR[t]))];
+  const rules = colors.length ? [`{T}: Add ${colors.map(c => `{${c}}`).join(' or ')}.`] : String(catalog?.text ?? '').split('\n').map(l => l.replace(/^\(|\)$/gu, ''));
+  const entering = { id: 'entering', name: entry.land, is_land: true, tapped: false, rules };
+  const bf = (you.battlefield ?? []).filter(c => !(c.name === entry.land && c.id === 'entering'));
+  const without = landManaPool(bf).sources;
+  const withIt = landManaPool([...bf, entering]).sources;
+  const made = landMana(entering, bf);
+  const lines = [`=== ${entry.land.toUpperCase()}: PAY ${entry.life} LIFE OR ENTER TAPPED ===`,
+    `Untapped, ${entry.land}${colors.length ? ` (${landTypes({ name: entry.land }, p.board).join(' ')})` : ''} adds ${made ? made.colors.join(' or ') : 'mana its text names'}. Your other untapped lands now: ${without.length ? without.map(s => `${s.name} (${s.colors.join('/')})`).join(', ') : 'none'}.`];
+  const ownTurn = Boolean(you.is_active);
+  const opponent = p.board.find(pl => !pl.is_you)?.name ?? 'the opponent';
+  const onlyWith = [], either = [], neither = [], uncounted = [];
+  for (const c of you.hand ?? []) {
+    if (isLandCard(c)) continue;
+    const cost = String(c.mana_cost ?? catalogCard(c.name)?.cost ?? '').toUpperCase();
+    const label = `${c.name}${cost ? ` ${cost}` : ''}`;
+    if (!cost || !/^(?:\{(?:\d+|[WUBRGC])\})+$/u.test(cost)) { uncounted.push(label); continue; }
+    const type = String(catalogCard(c.name)?.type ?? '');
+    const instant = /\bInstant\b/u.test(type) || (c.rules ?? []).some(r => /^Flash\b/u.test(String(r)));
+    const castable = !landPaymentGap(cost, withIt).length;
+    const already = !landPaymentGap(cost, without).length;
+    const card = { label, instant };
+    if (castable && !already) onlyWith.push(card); else if (already) either.push(card); else neither.push(card);
+  }
+  const speed = c => (c.instant ? ' (instant speed)' : ownTurn ? '' : ' (sorcery speed: not before your next turn)');
+  lines.push(`Your hand's spells castable only if it enters untapped, from lands you have now: ${onlyWith.length ? onlyWith.map(c => c.label + speed(c)).join(', ') : 'none'}.`);
+  if (either.length) lines.push(`Castable either way: ${either.map(c => c.label).join(', ')}.`);
+  if (neither.length) lines.push(`Not castable from these lands either way: ${neither.map(c => c.label).join(', ')}.`);
+  if (uncounted.length) lines.push(`Variable or alternative costs, not counted: ${uncounted.join(', ')}.`);
+  const holdUp = onlyWith.filter(c => c.instant);
+  if (holdUp.length) lines.push(`Instants you could hold up on ${opponent}'s turn only with it untapped: ${holdUp.map(c => c.label).join(', ')}.`);
+  if (!onlyWith.length) lines.push('No additional currently known spells become castable by entering untapped.');
+  lines.push('Counted: known spell costs and land mana. Not counted: activated abilities, cards you draw, another land drop, and bluffing.');
+  return lines;
+}
+
 export function renderDecision(p, { recent = '', feasibility = false, paymentGuidance = null } = {}) {
   const msg = String(p.message || p.action_type || '').toLowerCase();
   const isMulligan = msg.includes('mulligan');
@@ -1189,6 +1280,8 @@ export function renderDecision(p, { recent = '', feasibility = false, paymentGui
       }
     }
   }
+  const landEntry = landEntryLines(p);
+  if (landEntry.length) out.push('', ...landEntry);
   const hasStackOrCombat = p.stack?.length || p.combat?.length || p.incoming_attackers?.length;
   if (hasStackOrCombat) out.push('', '=== STACK & COMBAT ===');
   if (p.stack?.length) out.push(`Stack: ${p.stack.map((s) => stackLine(s, p.board)).join(' | ')}`);

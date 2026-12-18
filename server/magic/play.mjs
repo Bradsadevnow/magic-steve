@@ -31,6 +31,7 @@
 import { castChoice, hasPayment, paymentFields } from './mana-payment.mjs';
 import { auditPolicyCompliance, resolvePolicies, scheduleOutcome, scheduleTasks, taskMetrics, trackerLines, verifyExceptionRequest, windowStatus } from './scheduler.mjs';
 import { defendRecheck } from './static-facts.mjs';
+import { createLandEntries, finishLandEntries, landEntryMetrics, observeLandEntries, recordLandEntry } from './land-entries.mjs';
 import { attemptBrief, attemptLines, attemptMetrics, createAttempts, followUp, inProgress, observeAttempts, startAttempt, usedThisTurn } from './attempts.mjs';
 import { performance } from 'node:perf_hooks';
 import path from 'node:path';
@@ -41,7 +42,7 @@ import { matchupLine } from './archetypes.mjs';
 import { boardFacts, inferDecisionType, renderKnowledgeBlock, situationTags } from '../knowledge-context.mjs';
 import { lessonLine } from './lessons.mjs';
 import {
-  MODES, PLANNING_MODES, MEMORY_MODES, KNOWLEDGE_MODES, RECALL_SHOWN, renderRecall, systemPrompt, planningSystemPrompt, assembleDecisionSystemPrompt, renderBoard, renderDecision, renderTurnFeasibility, protectedManaGuidance, parseReply, validateReply,
+  MODES, PLANNING_MODES, MEMORY_MODES, KNOWLEDGE_MODES, RECALL_SHOWN, renderRecall, systemPrompt, planningSystemPrompt, assembleDecisionSystemPrompt, renderBoard, renderDecision, landEntryChoice, renderTurnFeasibility, protectedManaGuidance, parseReply, validateReply,
   fallbackMove, onlyPass, passIsLegal, isPriority, isNumericDecision, exileCast, paymentLines, noteManaChoice,
 } from './decide.mjs';
 import { createInvestigationService, MAX_INVESTIGATION_HOPS, parseInvestigationRequest } from './investigate.mjs';
@@ -514,6 +515,7 @@ async function playGameLoop({
   let pendingPlanningChanges = [];
 
   const attempts = createAttempts(); // environment 34: execution attempts, kept apart from the ledger
+  const landEntries = createLandEntries(); // environment 36: pay-life-or-enter-tapped payments
   const taskRows = []; // environment 33: what each scheduled decision did with his tasks, for the game's task numbers
   const totals = {
     decisions: 0, asked: 0, first_attempt_valid: 0, model_calls: 0, prompt_tokens: 0, completion_tokens: 0,
@@ -869,6 +871,9 @@ async function playGameLoop({
     // The shadow scheduler & WireSteve policy trace: resolved against live decision + pinned versions.
     // Environment 34: move open execution attempts along with what the game shows now, before scheduling.
     const tracking = scheduler === 'shadow' && planningOn;
+    // Environment 36: "pay life or enter tapped" payments followed to his next untap (land-entries.mjs).
+    const landClosed = observeLandEntries(landEntries, { ...p, n: row.n });
+    if (landClosed.length) row.land_entries_closed = landClosed.map(x => ({ id: x.id, land: x.land, status: x.status }));
     const closedNow = tracking ? observeAttempts(attempts, { p, logText: evidence.logText, ledger, n: row.n, priority: isPriority(p) }) : [];
     if (closedNow.length) {
       row.execution_closed = closedNow.map(attemptBrief);
@@ -1354,6 +1359,13 @@ async function playGameLoop({
     row.think_ms = Math.round((fulfillStartedAt ?? clock()) - t0);
     if (row.decided_by !== 'auto') totals.think_ms.push(row.think_ms);
     totals.decisions += 1;
+    const landEntry = landEntryChoice(p);
+    if (landEntry && (row.decided_by === 'steve' || row.decided_by === 'brad')) {
+      const args = row.decided_by === 'brad' ? row.brad_move?.args : row.attempts.find(x => x.result === 'ok')?.move?.args;
+      const said = /No additional currently known spells become castable/u.test(row.prompt ?? '');
+      const item = recordLandEntry(landEntries, { entry: landEntry, paid: String(args?.choice ?? '').toLowerCase() === 'yes', n: row.n, p, prompt_said_none: said });
+      row.land_entry = { id: item.id, land: item.land, paid: item.paid, prompt_said_none: said };
+    }
     if (tracking) {
       // Environment 34: a move that takes a task starts an attempt; a follow-up while one is being built joins it.
       const args = row.decided_by === 'brad' ? row.brad_move?.args : row.decided_by === 'steve' ? row.attempts.find(x => x.result === 'ok')?.move?.args : null;
@@ -1394,6 +1406,8 @@ async function playGameLoop({
 
   const winner = decideWinner({ endReason, last: p, lastBoard, logText: evidence.logText });
   if (['game_over', 'player_dead'].includes(endReason)) finishCommanderGoal(ledger, { winner, turn: totals.turns, decision: totals.decisions, endReason });
+  finishLandEntries(landEntries);
+  if (landEntries.list.length) totals.land_entries = landEntryMetrics(landEntries);
   if (taskRows.length || attempts.list.length) totals.tasks = { ...taskMetrics(taskRows, ledger), ...attemptMetrics(attempts) };
   if (totals.memory) {
     totals.memory.distinct = recalledIds.size;
