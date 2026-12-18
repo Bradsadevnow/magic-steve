@@ -49,6 +49,7 @@ export function plannerAudit(history, selectedN = null) {
     if (ATTENTION.test(row.outcome ?? '') || row.attempts?.some(attempt => attempt.error) || row.brad_move?.error) flags.push('Execution issue');
     if (conflict(row) || row.claim_mismatch) flags.push('Plan or policy conflict');
     if (row.schedule?.outcome?.dependency_violation) flags.push('Ahead of plan');
+    if (row.execution?.divergence && row.execution.divergence.at === row.n) flags.push('Task divergence');
     if (planning.some(plan => plan.rejected?.length || plan.outcome === 'plan_failed' ||
       plan.attempts?.some(attempt => attempt.error || attempt.rejected?.length))) flags.push('Planner rejection');
     if (planning.some(plan => plan.applied?.some(change => change.type === 'strategy' && ['establish', 'revise', 'abandon'].includes(change.op))) ||
@@ -57,6 +58,9 @@ export function plannerAudit(history, selectedN = null) {
       n: row.n, turn: row.turn, message: row.message, move: describeMove(row), flags,
       task: row.schedule?.outcome && row.schedule.outcome.kind !== 'none_ready'
         ? { kind: row.schedule.outcome.kind, task: row.schedule.outcome.task ?? null, defer: row.schedule.outcome.defer ?? null } : null,
+      // Environment 34: which execution attempt this decision belongs to, and attempts that closed here.
+      execution: row.execution ? { id: row.execution.id, task: row.execution.task, step: row.execution.step, credited: row.execution.credited } : null,
+      closed: (row.execution_closed ?? []).map(a => ({ id: a.id, task: a.task, result: a.result })),
       routine: !flags.length && ['auto_passed', 'passed'].includes(row.outcome),
     };
   });
@@ -99,6 +103,7 @@ export function plannerAudit(history, selectedN = null) {
     schedule: row.schedule ?? null, planCheck: row.plan_check ?? null,
     // Environment 33: the exact TASK TRACKER lines in his prompt; null before it existed, [] when there was nothing to show.
     tracker: Array.isArray(row.schedule?.tracker) ? row.schedule.tracker : null,
+    attempt: row.execution ?? null, attemptsClosed: row.execution_closed ?? [],
     recall: row.recall?.state_revision != null && row.recall.state_revision !== revision
       ? matchingRecall ?? null : row.recall ?? matchingRecall ?? null,
     knowledge: row.knowledge_recall ?? null,

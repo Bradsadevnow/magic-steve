@@ -91,12 +91,15 @@ const PROMPTS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'prompts
  *      · {1}: …)"), instead of "(activate)"; XMage's cut-off ability text is completed from the card's rules.
  *  33 / 27 2026-12-17 (the legacy Table runs no scheduler and is unchanged): a TASK TRACKER block shows where each task stands (ready with its choices, blocked, pursuing, and
  *      done only when the game confirmed it); ready is an option, not an order, policies still govern, and he may say
- *      why he deferred ("defer"). The exact lines are recorded for the Planner replay; totals.tasks keeps the numbers. */
+ *      why he deferred ("defer"). The exact lines are recorded for the Planner replay; totals.tasks keeps the numbers.
+ *  34 / 27 2026-12-18: tasks can name the exact ability they use ("uses": card, id, ability) and are ready only when
+ *      that ability on that copy is offered; taking one starts an execution attempt (attempts.mjs) whose follow-ups,
+ *      divergence and result (never inferred from the stack emptying) are recorded and shown as in progress. */
 export const TABLE_ENV_VERSION = 27;
 // ENV_VERSION is every format game's environment (Modern and Commander share it; Brad moved to Modern on 2026-12-17
 // for 2-player balance). It was COMMANDER_TABLE_ENV_VERSION, and the history above says "Commander only" for the
 // versions from before the move. TABLE_ENV_VERSION is the legacy Table's.
-export const ENV_VERSION = 33;
+export const ENV_VERSION = 34;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who

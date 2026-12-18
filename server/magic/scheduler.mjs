@@ -33,6 +33,39 @@ function castChoices(choices, name) {
     (c.playable_abilities ?? []).some(a => norm(a) === `cast ${want}`)).map(c => c.id);
 }
 
+/**
+ * Does an offered ability (XMage's playable_abilities text, sometimes cut with "...") start with the task's ability?
+ * "-1" must not match "-10:", so the prefix has to end at a non-alphanumeric character (environment 34).
+ */
+export function abilityMatches(offered, wanted) {
+  const a = norm(offered).replace(/\.\.\.$/u, '');
+  const w = norm(wanted);
+  if (!a || !w) return false;
+  if (a.startsWith(w)) return !/[a-z0-9]/u.test(a.charAt(w.length));
+  return String(offered).trim().endsWith('...') && w.startsWith(a);
+}
+
+/**
+ * Readiness of a task that uses an ability (environment 34): ready only when that exact ability, on that exact
+ * permanent, is among the options now. Reasons say only what the record shows.
+ */
+function usesStatus(uses, choices, battlefield, usedAt) {
+  const name = norm(uses.card);
+  const copies = battlefield.filter(c => norm(c.name) === name && (!uses.id || String(c.id) === String(uses.id)));
+  const offered = choices.filter(c => c.action === 'activate' && norm(c.name) === name && (!uses.id || String(c.id) === String(uses.id)));
+  const matching = offered.filter(c => (c.playable_abilities ?? []).some(a => abilityMatches(a, uses.ability)));
+  const label = `${uses.card}${uses.id ? ` (${uses.id})` : ''}`;
+  if (matching.length) {
+    return { status: 'ready', choices: matching.map(c => String(c.id)), ...(matching.length > 1 && !uses.id && { unbound: true }) };
+  }
+  if (!copies.length) return { status: 'blocked', reason: uses.id ? `${label} is not on your battlefield now` : `${uses.card} isn't on your battlefield` };
+  if (offered.length && offered.every(c => !(c.playable_abilities ?? []).length)) {
+    return { status: 'blocked', reason: `${label} is offered, but XMage didn't say which abilities, so ${uses.ability} can't be confirmed` };
+  }
+  const used = usedAt?.(uses);
+  return { status: 'blocked', reason: `${label}'s ${uses.ability} isn't offered now${used != null ? ` (you used it at #${used} this turn)` : ''}` };
+}
+
 function controlMet(rule, battlefield, board = []) {
   const cards = rule.player === 'opponent' ? board.filter(seat => seat && !seat.is_you).flatMap(seat => seat.battlefield ?? []) : battlefield;
   const count = cards.filter(card => {
@@ -64,7 +97,7 @@ function castBlocker(name, me, untapped) {
  * Sort the active tasks at one decision. `p` is XMage's pending decision (choices, board). Returns null when there is
  * no Commander ledger or nothing is on offer to act with (a pass-only stop).
  */
-export function scheduleTasks(ledger, p) {
+export function scheduleTasks(ledger, p, { inProgress = null, usedAt = null } = {}) {
   if (!ledger?.commander) return null;
   const tasks = ledger.entries.filter(e => e.type === 'task' && e.status === 'active');
   if (!tasks.length) return { tasks: [], ready: 0, blocked: 0, pursuing: 0 };
@@ -84,6 +117,10 @@ export function scheduleTasks(ledger, p) {
         .flatMap(r => castChoices(choices, r.name)))];
       return { ...base, status: 'blocked', reason: `waiting on ${waiting.join(', ')}`, after: waiting, ...(early.length && { early }) };
     }
+    // An open execution attempt (environment 34): the task is in progress until the attempt has a result.
+    const open = inProgress?.get(task.id);
+    if (open) return { ...base, status: 'in_progress', attempt: open.id, reason: open.phase };
+    if (v.uses) return { ...base, uses: v.uses, ...usesStatus(v.uses, choices, battlefield, usedAt) };
     const ids = new Set();
     const reasons = [];
     let pursuing = false;
@@ -107,7 +144,7 @@ export function scheduleTasks(ledger, p) {
     return { ...base, status: 'pursuing', reason: pursuing ? 'the board has not reached it yet' : 'criteria look met; awaiting the engine' };
   });
   const count = s => out.filter(t => t.status === s).length;
-  return { tasks: out, ready: count('ready'), blocked: count('blocked'), pursuing: count('pursuing') };
+  return { tasks: out, ready: count('ready'), blocked: count('blocked'), pursuing: count('pursuing'), in_progress: count('in_progress') };
 }
 
 export const DEFER_REASONS = ['threat', 'better', 'save', 'changed'];
@@ -144,7 +181,7 @@ const DEFER_WORDS = { threat: 'an immediate threat', better: 'a better opportuni
  * A ready task whose card a matching policy covers says so: readiness never overrides a policy or the Warden. Done
  * tasks are the ones the game's own evidence completed, never the ones he chose an action for.
  */
-export function trackerLines(schedule, ledger, policyTrace = null) {
+export function trackerLines(schedule, ledger, policyTrace = null, attemptNotes = []) {
   if (!schedule?.tasks) return [];
   const byId = new Map((ledger?.entries ?? []).map(e => [e.id, e]));
   const policies = (policyTrace?.entries ?? []).filter(e => e.outcome === 'MATCH');
@@ -153,13 +190,16 @@ export function trackerLines(schedule, ledger, policyTrace = null) {
   for (const t of ready) {
     const deps = (byId.get(t.id)?.versions?.at(-1)?.after ?? []);
     const depText = deps.map(d => `${d} ${byId.get(d)?.status === 'completed' ? '✓' : `(${byId.get(d)?.status ?? 'closed'})`}`);
-    lines.push(`▶ ready: ${t.id} ${t.text} → ${t.choices.map(id => `"${id}"`).join(' or ')}${deps.length ? ` (after ${depText.join(', ')})` : ''}`);
+    const how = t.uses ? ` [${t.uses.card}${t.uses.id ? ` ${t.uses.id}` : ''}: ${t.uses.ability}]` : '';
+    lines.push(`▶ ready: ${t.id} ${t.text}${how} → ${t.choices.map(id => `"${id}"`).join(' or ')}${t.unbound ? ' (no ID given, so either copy)' : ''}${deps.length ? ` (after ${depText.join(', ')})` : ''}`);
     for (const pol of policies) {
       const ids = new Set([...(pol.cards ?? []).map(c => String(c.id)), ...(pol.scope?.cards ?? []).map(String)]);
       if (!t.choices.some(id => ids.has(String(id)))) continue;
       lines.push(`   ⚠ ${pol.id} (${pol.strength ?? pol.authority} ${pol.kind}) covers this card: "${pol.text}". The policy still governs; a ready task doesn't override it.`);
     }
   }
+  for (const t of schedule.tasks.filter(t => t.status === 'in_progress')) lines.push(`⏳ in progress: ${t.id} ${t.text} — ${t.reason}`);
+  lines.push(...attemptNotes);
   for (const t of schedule.tasks.filter(t => t.status === 'blocked')) lines.push(`⏸ blocked: ${t.id} ${t.text} — ${t.reason}`);
   for (const t of schedule.tasks.filter(t => t.status === 'pursuing')) lines.push(`… pursuing: ${t.id} ${t.text} — ${t.reason}`);
   const done = (ledger?.entries ?? []).filter(e => e.type === 'task' && e.status === 'completed' && e.ending?.verification === 'confirmed').slice(-3);

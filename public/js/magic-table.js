@@ -1653,6 +1653,10 @@ export class MagicTable {
       const chips = el('p', 'table-history-chips');
       if (d.serves && d.serves !== 'none') chips.append(el('span', 'table-chip', `serves ${d.serves}`));
       if (d.schedule?.outcome && d.schedule.outcome.kind !== 'none_ready') chips.append(el('span', `table-chip sched-${d.schedule.outcome.kind}`, `🗓️ ${outcomeText(d.schedule.outcome)}`));
+      // Environment 34: a follow-up that left the task's intended ability or permanent, flagged live for review.
+      const div = d.execution?.divergence;
+      if (div && div.at === d.n) chips.append(el('span', 'table-chip exec-diverged', `⚠ diverged from ${d.execution.task}: intended ${div.intended}, chose ${div.chose}`));
+      for (const a of d.execution_closed ?? []) chips.append(el('span', `table-chip exec-closed result-${a.result}`, `◆ ${a.id} ${String(a.result).replace('_', ' ')}`));
       for (const v of d.plan_check || []) if (v.verdict !== 'unrelated') chips.append(el('span', `table-chip verdict-${v.verdict}`, `${v.plan} ${v.verdict}`));
       for (const c of d.coaching || []) if (c.kind !== 'approve') chips.append(el('span', 'table-chip coach', c.kind === 'reconsider' ? '↺ reconsidered' : '🫵 your pick'));
       const saved = this.scores[d.n] || null;

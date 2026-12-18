@@ -83,3 +83,16 @@ test('env 33: the Planner carries the exact tracker, task badges, and the game t
     [2, 1, 1, 1, 1]);
   assert.equal(plannerAudit({ decisions: [{ n: 1, turn: 1 }] }).tasks, null, 'no schedule, no numbers');
 });
+
+test('env 34: the attempt a decision belongs to sits beside, never over, the Warden execution steps', () => {
+  const row = { n: 5, turn: 3, message: 'Choose spell or ability to play', outcome: 'chose', decided_by: 'steve',
+    attempts: [{ n: 1, parsed: { choice: '0' }, result: 'ok', warden: 'ACCEPT', move: { verb: 'mtg_choose', args: { choice: '0' } } }],
+    execution: { id: 'x1', task: 'task2', step: 'ability', credited: false, divergence: { at: 5, kind: 'ability', intended: '-2', chose: '+1: Create' } },
+    execution_closed: [{ id: 'x0', task: 'task1', result: 'canceled' }] };
+  const { frame, timeline } = plannerAudit({ decisions: [row] }, 5);
+  assert.ok(Array.isArray(frame.execution), 'Warden execution steps intact');
+  assert.equal(frame.attempt.id, 'x1');
+  assert.deepEqual(frame.attemptsClosed, [{ id: 'x0', task: 'task1', result: 'canceled' }]);
+  assert.deepEqual(timeline[0].execution, { id: 'x1', task: 'task2', step: 'ability', credited: false });
+  assert.ok(timeline[0].flags.includes('Task divergence'));
+});

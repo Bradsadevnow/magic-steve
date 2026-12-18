@@ -30,6 +30,7 @@
  */
 import { castChoice, hasPayment, paymentFields } from './mana-payment.mjs';
 import { auditPolicyCompliance, resolvePolicies, scheduleOutcome, scheduleTasks, taskMetrics, trackerLines, verifyExceptionRequest } from './scheduler.mjs';
+import { attemptBrief, attemptLines, attemptMetrics, createAttempts, followUp, inProgress, observeAttempts, startAttempt, usedThisTurn } from './attempts.mjs';
 import { performance } from 'node:perf_hooks';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -510,6 +511,7 @@ async function playGameLoop({
   let lastBoard = null;
   let pendingPlanningChanges = [];
 
+  const attempts = createAttempts(); // environment 34: execution attempts, kept apart from the ledger
   const taskRows = []; // environment 33: what each scheduled decision did with his tasks, for the game's task numbers
   const totals = {
     decisions: 0, asked: 0, first_attempt_valid: 0, model_calls: 0, prompt_tokens: 0, completion_tokens: 0,
@@ -829,7 +831,12 @@ async function playGameLoop({
     if (commander) captureAuditBefore();
     let next = null;
     // The shadow scheduler & WireSteve policy trace: resolved against live decision + pinned versions.
-    const schedule = scheduler === 'shadow' && planningOn && !onlyPass(p) ? scheduleTasks(ledger, p) : null;
+    // Environment 34: move open execution attempts along with what the game shows now, before scheduling.
+    const tracking = scheduler === 'shadow' && planningOn;
+    const closedNow = tracking ? observeAttempts(attempts, { p, logText: evidence.logText, ledger, n: row.n, priority: isPriority(p) }) : [];
+    if (closedNow.length) row.execution_closed = closedNow.map(attemptBrief);
+    const schedule = tracking && !onlyPass(p)
+      ? scheduleTasks(ledger, p, { inProgress: inProgress(attempts), usedAt: usedThisTurn(attempts, turn) }) : null;
     if (schedule) row.schedule = schedule;
     const resolveTrace = () => (commander && planningOn && !onlyPass(p)
       ? resolvePolicies(ledger, p, {
@@ -918,7 +925,7 @@ async function playGameLoop({
         if (matchupText) prompt = `=== MATCHUP ===\n${matchupText}\n\n${prompt}`;
         // Environment 33: where each task stands, from the schedule that ran in shadow. The exact lines are kept on the row
         // so the Planner replay shows what he saw.
-        const tracker = schedule ? trackerLines(schedule, ledger, activeTrace) : [];
+        const tracker = schedule ? trackerLines(schedule, ledger, activeTrace, attemptLines(attempts, closedNow)) : [];
         if (schedule) row.schedule.tracker = tracker;
         if (tracker.length) prompt = `=== TASK TRACKER ===\n${tracker.join('\n')}\n\n${prompt}`;
         if (planningOn) {
@@ -1274,6 +1281,26 @@ async function playGameLoop({
     row.think_ms = Math.round((fulfillStartedAt ?? clock()) - t0);
     if (row.decided_by !== 'auto') totals.think_ms.push(row.think_ms);
     totals.decisions += 1;
+    if (tracking) {
+      // Environment 34: a move that takes a task starts an attempt; a follow-up while one is being built joins it.
+      const args = row.decided_by === 'brad' ? row.brad_move?.args : row.decided_by === 'steve' ? row.attempts.find(x => x.result === 'ok')?.move?.args : null;
+      const choice = args?.choice ?? null;
+      const passed = /passed/u.test(row.outcome ?? '');
+      if (isPriority(p) && choice != null && !passed && schedule?.tasks) {
+        const took = scheduleOutcome(schedule, { verb: 'mtg_choose', args: { choice } });
+        const serves = row.decided_by === 'steve' ? row.attempts.find(x => x.result === 'ok')?.parsed?.serves ?? null : null;
+        const claimed = took?.kind !== 'took_ready' && serves ? ledger.entries.find(e => e.id === String(serves) && e.type === 'task' && e.versions.at(-1).uses) : null;
+        const picked = (p.choices ?? []).find(c => String(c.id) === String(choice));
+        const task = took?.kind === 'took_ready' ? ledger.entries.find(e => e.id === took.task) : claimed && picked?.action === 'activate' ? claimed : null;
+        if (task) {
+          const a = startAttempt(attempts, { task, choice, p, n: row.n, turn, by: row.decided_by, logOffset: evidence.logText.length, serves });
+          row.execution = { ...attemptBrief(a), step: 'start' };
+        }
+      } else if (!isPriority(p) && attempts.building && (row.decided_by === 'steve' || row.decided_by === 'brad')) {
+        const a = followUp(attempts, { n: row.n, p, choice, outcome: row.outcome });
+        if (a) row.execution = { ...attemptBrief(a), step: a.steps.at(-1).kind };
+      }
+    }
     if (row.schedule) taskRows.push({ schedule: { outcome: row.schedule.outcome ?? null }, decided_by: row.decided_by, serves: row.serves ?? null });
     totals.outcomes[row.outcome] = (totals.outcomes[row.outcome] || 0) + 1;
     if (commander) {
@@ -1294,12 +1321,12 @@ async function playGameLoop({
 
   const winner = decideWinner({ endReason, last: p, lastBoard, logText: evidence.logText });
   if (['game_over', 'player_dead'].includes(endReason)) finishCommanderGoal(ledger, { winner, turn: totals.turns, decision: totals.decisions, endReason });
-  if (taskRows.length) totals.tasks = taskMetrics(taskRows, ledger);
+  if (taskRows.length || attempts.list.length) totals.tasks = { ...taskMetrics(taskRows, ledger), ...attemptMetrics(attempts) };
   if (totals.memory) {
     totals.memory.distinct = recalledIds.size;
     totals.memory.recalled = Object.fromEntries(recalledIds);
   }
-  return { endReason, last: p, totals, winner, events: evidence.events, ledger, ...(terminal && { terminal }) };
+  return { endReason, last: p, totals, winner, events: evidence.events, ledger, ...(attempts.list.length && { attempts: attempts.list }), ...(terminal && { terminal }) };
 }
 
 function median(xs) {

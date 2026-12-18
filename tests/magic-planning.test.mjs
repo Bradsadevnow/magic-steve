@@ -717,3 +717,54 @@ test('a type with a subtype counts by the subtype', () => {
   assert.deepEqual(r.ledger.entries.find(e => e.id === 'objective1').versions.at(-1).criteria,
     [{ kind: 'control', subtype: 'Insect', count: 1, untapped: false, exclude: '' }]);
 });
+
+test('env 34 end to end: a uses task is ready, his attempt diverges at the ability question, and the stack never proves it resolved', async (t) => {
+  const dir = tempDir(t);
+  const record = createGameRecord({ mode: 'planning', temperature: 0.2, opponent: 'cpu', model: 'fake' }, { dir });
+  const GRIST = 'Grist, the Hunger Tide';
+  const withGrist = board({ battlefield: [{ id: 'p23', name: GRIST, loyalty: 4 }, { id: 'p20', name: 'Sacred Foundry', is_land: true }] });
+  const PLUS = '+1: Create a 1/1 black and green Insect creature token, then mill a card.';
+  const MINUS = '-2: You may sacrifice a creature. When you do, destroy target creature or planeswalker.';
+  const main = (over = {}) => decision('T5 Precombat Main (Steve)', [{ id: 'p23', name: GRIST, action: 'activate', playable_abilities: [PLUS, MINUS] }], { board: withGrist, ...over });
+  const script = [
+    main(),
+    { action_pending: true, action_type: 'GAME_CHOOSE_ABILITY', response_type: 'select', message: `Choose spell or ability to play: ${GRIST}`, context: 'T5 Precombat Main (Steve)',
+      board: withGrist, choices: [{ index: 0, description: PLUS }, { index: 1, description: MINUS }] },
+    main({ stack: [{ owner: 'Steve', name: GRIST }], choices: [] }),
+    main({ stack: [], choices: [] }),
+    { game_over: true },
+  ];
+  let i = 0;
+  const logs = { 2: `Steve activated ${GRIST}'s ability`, 3: 'A spell was countered' };
+  const sent = new Set();
+  const bridge = { async call(name) {
+    if (name === 'pass_priority') return script[i];
+    if (name === 'choose_action') { i++; return script[i]; }
+    if (name === 'get_game_history') return { history: '', cursor: 1, event_count: 0 };
+    if (name === 'get_game_log') { const log = !sent.has(i) && logs[i] ? logs[i] : ''; sent.add(i); return { log, cursor: i }; }
+    return {};
+  } };
+  const replies = [
+    { ops: [
+      { op: 'establish', type: 'strategy', for: 'goal1', text: 'Grind with Grist' },
+      { op: 'establish', type: 'objective', for: 'strategy1', text: 'Board of Insects', criteria: [{ kind: 'control', subtype: 'Insect', count: 3 }] },
+      { op: 'establish', type: 'plan', for: 'objective1', text: 'Grist answers threats' },
+      { op: 'establish', type: 'task', for: 'plan1', text: 'Grist -2 on their best creature', uses: { card: GRIST, id: 'p23', ability: '-2' },
+        criteria: [{ kind: 'control', subtype: 'Insect', count: 3 }] },
+    ] },
+    { choice: 'p23', serves: 'task1', why: 'Use Grist' },
+    { choice: '0', serves: 'task1', why: 'Make an Insect instead' },
+  ];
+  const result = await playGame({ bridge, record, commander: true, captureVisibleState: true, callModel: async () => ({ content: JSON.stringify(replies.shift() ?? { choice: 'no' }) }) });
+  record.finish({ winner: result.winner, totals: result.totals, ledger: result.ledger, attempts: result.attempts });
+  const [game] = readGames(dir);
+  const [first, second, third, fourth] = game.decisions;
+  assert.match(first.schedule.tracker.join('\n'), /▶ ready: task1 Grist -2 on their best creature \[Grist, the Hunger Tide p23: -2\] → "p23"/u);
+  assert.deepEqual([first.execution.id, first.execution.step, first.execution.credited], ['x1', 'start', true]);
+  assert.deepEqual([second.execution.step, second.execution.credited, second.execution.divergence.intended], ['ability', false, '-2']);
+  assert.match(second.execution.divergence.chose, /^\+1:/u);
+  assert.equal(third.execution_closed, undefined, 'on the stack is not closed');
+  assert.deepEqual(fourth.execution_closed.map(a => [a.id, a.result]), [['x1', 'unknown']]);
+  assert.deepEqual([result.totals.tasks.attempts, result.totals.tasks.divergences, result.totals.tasks.attempt_results], [1, 1, { unknown: 1 }]);
+  assert.match(result.attempts[0].notes.at(-1), /A spell was countered/u);
+});

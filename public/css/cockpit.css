@@ -5357,3 +5357,27 @@ body.planner-popout { margin: 0; min-height: 100dvh; background: radial-gradient
 @keyframes pp-track-ready { 0%, 100% { box-shadow: 0 0 0 0 #6dffb000; } 50% { box-shadow: 0 0 14px -3px #6dffb077; } }
 @keyframes pp-track-twinkle { 0%, 100% { opacity: .35; } 50% { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .pp-track-line.kind-ready, .pp-tracker > h2::after { animation: none; } }
+
+/* Execution attempts (environment 34): in progress shimmers amber, a divergence glows red, closed attempts are gems. */
+.pp-track-line.kind-progress { border-color: #ffb86b99; background: linear-gradient(100deg, #ffb86b26, #ffb86b08 45%, #ffb86b26 70%, transparent); background-size: 220% 100%; animation: pp-track-shimmer 2.8s linear infinite; }
+.pp-track-line.kind-progress .pp-track-label { color: #ffb86b; }
+.pp-track-line.kind-diverged { border-color: #ff7a7acc; background: linear-gradient(90deg, #ff7a7a2a, transparent 75%); box-shadow: 0 0 14px -5px #ff7a7aaa; }
+.pp-track-line.kind-diverged .pp-track-label { color: #ff9a9a; }
+.pp-track-line.kind-attempt { border-style: dotted; font-size: .8rem; }
+.pp-track-line.kind-attempt .pp-track-label { color: #c79bff; }
+.pp-attempt { position: relative; display: grid; gap: 2px; padding: 7px 10px; border-radius: 12px; border: 1px solid #ffb86b88; background: linear-gradient(120deg, #ffb86b1c, transparent 70%); }
+.pp-attempt strong { font: 700 .8rem/1.4 var(--label); color: #ffd3a3; }
+.pp-attempt.is-diverged { border-color: #ff7a7acc; box-shadow: 0 0 16px -6px #ff7a7acc; }
+.pp-attempt-div { margin: 2px 0 0; color: #ffb0b0; font-weight: 650; font-size: .82rem; }
+.pp-attempt-closed { position: relative; margin: 0; font: 650 .76rem/1.4 var(--label); color: #e2ccff; }
+.pp-attempt-closed.result-effect_observed { color: #ffd86b; text-shadow: 0 0 8px #ffd86b88; }
+.pp-attempt-closed.result-canceled { color: var(--muted); }
+.pp-timeline-task.is-attempt { color: #ffb86b; }
+.pp-timeline-task.is-attempt.is-off { color: #ff9a9a; }
+.pp-timeline-task.is-closed { color: #c79bff; }
+.table-chip.exec-diverged { border-color: #ff7a7acc; color: #ffc4c4; background: #ff7a7a22; box-shadow: 0 0 12px -4px #ff7a7acc; animation: pp-diverge-pulse 1.8s ease-in-out 3; }
+.table-chip.exec-closed { color: #e2ccff; }
+.table-chip.exec-closed.result-effect_observed { color: #ffd86b; border-color: #ffd86b88; }
+@keyframes pp-track-shimmer { from { background-position: 100% 0; } to { background-position: -120% 0; } }
+@keyframes pp-diverge-pulse { 50% { box-shadow: 0 0 20px -2px #ff7a7aee; } }
+@media (prefers-reduced-motion: reduce) { .pp-track-line.kind-progress, .table-chip.exec-diverged { animation: none; } }

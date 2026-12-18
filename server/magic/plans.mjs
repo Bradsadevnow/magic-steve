@@ -493,7 +493,10 @@ function findDuplicateCommanderEntry(ledger, { type, parentId, op, criteria, req
       const afterA = [...(v.after ?? [])].sort().join(',');
       const afterB = [...(order ?? [])].sort().join(',');
       const sameCriteria = criteria.length && canonicalCriteria(v.criteria) === canonicalCriteria(criteria);
-      if ((sameCriteria || normText(v.text) === normText(op.text)) && afterA === afterB) return existing;
+      // Two abilities of one permanent toward one outcome ("Grist +1", "Grist -2") are different tasks (environment 34).
+      const usesA = v.uses ? `${normText(v.uses.card)}|${v.uses.id ?? ''}|${normText(v.uses.ability)}` : '';
+      const usesB = op.uses?.ability ? `${normText(op.uses.card ?? v.uses?.card ?? '')}|${op.uses.id ?? ''}|${normText(op.uses.ability)}` : '';
+      if ((sameCriteria || normText(v.text) === normText(op.text)) && afterA === afterB && usesA === usesB) return existing;
     }
     if (type === 'policy' && policyEquivalenceKey(existing.parent ?? null, v) === policyEquivalenceKey(parentId ?? null, policySpec)) {
       return existing;
@@ -535,6 +538,8 @@ function commanderEntry(ledger, op, { turn, board, planning, issuer = 'steve' })
   if (requirements.error) return { error: requirements.error, fields: ['requires'] };
   const order = taskOrder(ledger, type, op.after);
   if (order.error) return { error: order.error, fields: ['after'] };
+  const usesSpec = taskUses(type, op.uses, board);
+  if (usesSpec.error) return { error: usesSpec.error, fields: ['uses'] };
 
   // Deduplicate before capacity checks.
   const duplicate = findDuplicateCommanderEntry(ledger, {
@@ -580,6 +585,7 @@ function commanderEntry(ledger, op, { turn, board, planning, issuer = 'steve' })
   const version = { v: 1, text: words(op.text), why, turn, criteria: criteria.criteria,
     ...(requirements.cards.length && { requires: requirements.cards }),
     ...(order.after.length && { after: order.after }),
+    ...(usesSpec.uses && { uses: usesSpec.uses }),
     ...(policySpec && policySpec) };
   const entry = { id, type, parent: parent?.id ?? null, status: initialStatus, established_turn: turn, closed_turn: null,
     ...(policySpec && { authority: policySpec.authority, authority_tier: policySpec.authority_tier }),
@@ -620,6 +626,30 @@ function taskOrder(ledger, type, after, self = null) {
   return { after: [...new Set(list)] };
 }
 
+/**
+ * A task's "uses" (environment 34): the exact ability it means to activate, kept apart from its completion criteria.
+ * {card, id?, ability}: "ability" is how the ability starts ("-2", "+1", "Equip", "{1}:"). An id pins one copy, and it
+ * must be a permanent he controls with that name. Without an id, two copies offering the ability are shown as unbound.
+ */
+export function taskUses(type, uses, board) {
+  if (uses == null) return { uses: null };
+  const fail = { error: 'Task "uses" is {"card": "<permanent name>", "id": "<its ID, optional>", "ability": "how the ability starts, like -2, +1 or Equip"}.' };
+  if (type !== 'task' || typeof uses !== 'object' || Array.isArray(uses)) return fail;
+  const ability = typeof uses.ability === 'string' ? uses.ability.trim().slice(0, 60) : '';
+  if (!ability) return fail;
+  const own = myCards(board).cards;
+  let card = typeof uses.card === 'string' ? uses.card.trim() : '';
+  let id = uses.id == null || uses.id === '' ? null : String(uses.id).trim();
+  if (id) {
+    const held = own[id];
+    if (!held || held.zone !== 'battlefield') return { error: `Task "uses" id ${id} is not a permanent you control.` };
+    if (card && card.toLowerCase() !== String(held.name).toLowerCase()) return { error: `Task "uses" id ${id} is ${held.name}, not ${card}.` };
+    card = held.name;
+  }
+  if (!card) return fail;
+  return { uses: { card, ...(id && { id }), ability } };
+}
+
 function battlefieldRequirements(type, required, board) {
   if (required == null) return { cards: [] };
   const own = myCards(board).cards;
@@ -629,6 +659,9 @@ function battlefieldRequirements(type, required, board) {
   }
   return { cards: [...new Set(required)].map(id => ({ id, name: own[id].name })) };
 }
+
+const usesText = (v, entry) => (v.uses && entry.status === 'active'
+  ? ` | uses ${v.uses.card}${v.uses.id ? ` (${v.uses.id})` : ''}: ${v.uses.ability}` : '');
 
 function closeCommander(entry, status, { turn, why, by, planning = null, decision = null, evidence = null }) {
   entry.status = status;
@@ -818,6 +851,12 @@ export function applyOps(ledger, ops, { turn = null, board = null, planning = nu
           if (order.error) { refuse(op, order.error); continue; }
           if (order.after.length) version.after = order.after;
         }
+        if (op.uses === undefined && before.uses) version.uses = before.uses;
+        if (op.uses !== undefined) {
+          const usesSpec = taskUses(entry.type, op.uses, board);
+          if (usesSpec.error) { refuse(op, usesSpec.error, { fields: ['uses'] }); continue; }
+          if (usesSpec.uses) version.uses = usesSpec.uses;
+        }
       }
       if (!next.commander && entry.type === 'plan') {
         const planKind = op.kind != null ? String(op.kind).trim().toLowerCase() : before.kind;
@@ -846,6 +885,7 @@ export function applyOps(ledger, ops, { turn = null, board = null, planning = nu
       const same = version.text === before.text && JSON.stringify(version.cards ?? null) === JSON.stringify(before.cards ?? null) &&
         JSON.stringify(version.requires ?? null) === JSON.stringify(before.requires ?? null) &&
         JSON.stringify(version.after ?? null) === JSON.stringify(before.after ?? null) &&
+        JSON.stringify(version.uses ?? null) === JSON.stringify(before.uses ?? null) &&
         JSON.stringify(version.criteria ?? null) === JSON.stringify(before.criteria ?? null) &&
         version.kind === before.kind &&
         JSON.stringify(version.scope ?? null) === JSON.stringify(before.scope ?? null) &&
@@ -1161,7 +1201,7 @@ export function renderLedger(ledger) {
         ? policyBracket(v)
         : (v.cards?.length ? ` [${v.kind}: ${cardList(v.cards)}]` : '');
       const criteria = v.criteria?.length ? ` | confirm ${JSON.stringify(v.criteria)}` : '';
-      const after = v.after?.length && entry.status === 'active' ? ` | after ${v.after.join(', ')}` : '';
+      const after = (v.after?.length && entry.status === 'active' ? ` | after ${v.after.join(', ')}` : '') + usesText(v, entry);
       const statusSuffix = entry.status === 'active' ? criteria : (entry.status === 'proposed' ? `${criteria} [proposed · needs plan]` : ` [${entry.status}]`);
       lines.push(`  ${entry.id}${scope}${bracket}: ${v.text}${statusSuffix}${after}`);
     }
@@ -1203,7 +1243,7 @@ export function renderFilteredLedger(ledger, policyTrace = null) {
     const scope = entry.parent ? ` for ${entry.parent}` : '';
     const cards = v.cards?.length ? ` [${v.kind}: ${cardList(v.cards)}]` : '';
     const criteria = v.criteria?.length ? ` | confirm ${JSON.stringify(v.criteria)}` : '';
-    const after = v.after?.length && entry.status === 'active' ? ` | after ${v.after.join(', ')}` : '';
+    const after = (v.after?.length && entry.status === 'active' ? ` | after ${v.after.join(', ')}` : '') + usesText(v, entry);
     lines.push(`  ${entry.id}${scope}${cards}: ${v.text}${entry.status === 'active' ? criteria : ` [${entry.status}]`}${after}`);
   }
   const shownPolicies = active(ledger, 'policy')

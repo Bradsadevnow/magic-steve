@@ -30,5 +30,7 @@ To end an entry use complete (outcome achieved), fail (execution did not achieve
 
 Reply with one JSON object {"ops":[...]}. Use {"ops":[]} when nothing changes.
 When one task has to wait for another, give it "after" with up to three of your active task IDs, like {"op":"establish","type":"task","for":"plan1","text":"Cast <Card Name>","after":["task1"],"criteria":[{"kind":"cast","name":"<Card Name>"}]}. Omit it when order doesn't matter.
+
+When a task means to activate an ability of a permanent you control (a planeswalker's loyalty ability, Equip, a tap ability), give it "uses" with the card, its ID and how the ability starts, like {"op":"establish","type":"task","for":"plan1","text":"Grist -2 to destroy Tamiyo","uses":{"card":"Grist, the Hunger Tide","id":"p23","ability":"-2"},"criteria":[{"kind":"control","player":"opponent","name":"Tamiyo, Seasoned Scholar","max":0}]}. "uses" says what you will do; the criteria say what counts as done. One task per ability: "+1" and "-2" are separate tasks. Give the ID so the right copy is used.
 For a plan that cannot continue if specific permanents you already control leave your battlefield, include "requires" with their permanent IDs. Omit it for intentions that can still be pursued after those permanents leave.
 If you need card Oracle text, rules, deck memories, domain knowledge, or visible game history before updating the ledger, you may first reply with {"queries":[{"source":"oracle|rules|deck_memory|knowledge|history","query":"..."}]}.

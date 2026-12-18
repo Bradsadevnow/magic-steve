@@ -345,7 +345,7 @@ export function createMagicRuntime({
         }
         g.result = { end_reason: res.endReason, winner: res.winner, events: res.events, ...(res.terminal && { terminal: res.terminal }) };
         g.ledger = res.ledger;
-        record.finish({ ...g.result, totals: finishTotals(res.totals), ...(res.ledger ? { ledger: res.ledger } : {}) });
+        record.finish({ ...g.result, totals: finishTotals(res.totals), ...(res.ledger ? { ledger: res.ledger } : {}), ...(res.attempts && { attempts: res.attempts }) });
         g.totals = res.totals;
         // No post-game "did he follow it?" check (retired 2026-12-15, Brad: "that's theater"; lessons.mjs).
         g.status = 'finished';

@@ -452,9 +452,10 @@ function changesView(frame) {
 }
 
 // Environment 33: the TASK TRACKER exactly as his prompt showed it, one styled row per line, then what his move did.
-const TRACK_KINDS = [['▶', 'ready', 'Ready'], ['⚠', 'warn', 'Policy'], ['⏸', 'blocked', 'Blocked'], ['…', 'pursuing', 'Pursuing'], ['✓', 'done', 'Done']];
+const TRACK_KINDS = [['▶', 'ready', 'Ready'], ['⏳', 'progress', 'In progress'], ['⚠', 'warn', 'Policy'], ['⏸', 'blocked', 'Blocked'],
+  ['…', 'pursuing', 'Pursuing'], ['✓', 'done', 'Done'], ['·', 'attempt', 'Attempt']];
 function trackerView(frame) {
-  if (!frame.schedule && !frame.tracker) return null;
+  if (!frame.schedule && !frame.tracker && !frame.attempt && !frame.attemptsClosed?.length) return null;
   const box = panel('Task tracker', 'pp-tracker');
   if (!frame.tracker) {
     box.append(sub('Not shown to Steve: this decision was recorded before environment 33.'));
@@ -464,10 +465,11 @@ function trackerView(frame) {
     const list = el('div', 'pp-track-list');
     for (const line of frame.tracker) {
       const text = line.trim();
-      const [glyph, kind, label] = TRACK_KINDS.find(([g]) => text.startsWith(g)) ?? ['', 'note', ''];
+      let [glyph, kind, label] = TRACK_KINDS.find(([g]) => text.startsWith(g)) ?? ['', 'note', ''];
+      if (kind === 'warn' && /diverged/u.test(text)) [kind, label] = ['diverged', 'Diverged'];
       const row = el('div', `pp-track-line kind-${kind}`);
       if (glyph) row.append(el('span', 'pp-track-glyph', glyph), el('span', 'pp-track-label', label));
-      row.append(el('span', 'pp-track-text', glyph ? text.slice(glyph.length).replace(/^\s*(ready|blocked|pursuing|done):\s*/u, '') : text));
+      row.append(el('span', 'pp-track-text', glyph ? text.slice(glyph.length).replace(/^\s*(ready|blocked|pursuing|done|in progress):\s*/u, '') : text));
       list.append(row);
     }
     box.append(list);
@@ -475,6 +477,16 @@ function trackerView(frame) {
     exact.append(el('pre', 'pp-record-text', frame.tracker.join('\n')));
     box.append(exact);
   }
+  const x = frame.attempt;
+  if (x) {
+    const card = el('div', `pp-attempt${x.divergence ? ' is-diverged' : ''}`);
+    card.append(el('strong', null, `⏳ Attempt ${x.id} · ${x.task} · ${x.step}`),
+      sub(`Intended: ${[x.intended?.card, x.intended?.id, x.intended?.ability ?? x.intended?.action].filter(Boolean).join(' · ')}`
+        + ` · ${x.credited ? 'credited to ' + x.task : 'not credited'}${x.ambiguous ? ' · ambiguous on the stack' : ''}${x.parent_closed ? ` · task ${x.parent_closed.status} at #${x.parent_closed.at}` : ''}`));
+    if (x.divergence) card.append(el('p', 'pp-attempt-div', `⚠ Diverged at #${x.divergence.at}: intended ${x.divergence.intended}, chose ${x.divergence.chose}`));
+    box.append(card);
+  }
+  for (const a of frame.attemptsClosed ?? []) box.append(el('p', `pp-attempt-closed result-${a.result}`, `Attempt ${a.id} (${a.task}) closed here: ${String(a.result).replace('_', ' ')}`));
   const outcome = frame.schedule?.outcome;
   if (outcome) box.append(el('p', `pp-track-outcome sched-${outcome.kind}${outcome.dependency_violation ? ' is-early' : ''}`, '🗓️ ' + outcomeText(outcome)));
   return box;
@@ -546,6 +558,8 @@ function timelineView() {
       const took = row.task.kind === 'took_ready';
       button.append(el('span', `pp-timeline-task ${took ? 'is-took' : 'is-defer'}`, took ? `▶ ${row.task.task}` : `⏭ deferred${row.task.defer ? ': ' + row.task.defer : ''}`));
     }
+    if (row.execution) button.append(el('span', `pp-timeline-task is-attempt${row.execution.credited ? '' : ' is-off'}`, `⏳ ${row.execution.id} · ${row.execution.step}${row.execution.credited ? '' : ' · not credited'}`));
+    for (const a of row.closed ?? []) button.append(el('span', `pp-timeline-task is-closed`, `◆ ${a.id} ${String(a.result).replace('_', ' ')}`));
     if (row.flags.length) button.append(el('span', 'pp-timeline-flags', row.flags.join(' · ')));
     return button;
   };
