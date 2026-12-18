@@ -19,6 +19,7 @@ const handFacts = (c, board) => {
 import { lessonLine } from './lessons.mjs';
 import { hasPayment, paymentError, paymentFields } from './mana-payment.mjs';
 import { magicIdentity } from './identity.mjs';
+import { graveyardCast, spellText } from './action-kinds.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -139,12 +140,16 @@ const PROMPTS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'prompts
  *      marks it as coming off at his next upkeep (inferred); the ending the bridge's exit hid is read from its log.
  *  46 / 29 2026-12-18: a zone_count criterion counts a player's graveyard or exile (optionally one card name); XMage's
  *      alternative-cost question says which cost his lands pay, and what XMage did with the pick is recorded; removal
- *      written without "player" is told to add it; objectives naming a zone with no zone criterion get an advisory. */
-export const TABLE_ENV_VERSION = 29;
+ *      written without "player" is told to add it; objectives naming a zone with no zone criterion get an advisory.
+ *  47 / 30 2026-12-18: a flashback (jump-start, escape, retrace) option is a cast from the graveyard with the spell's
+ *      own text, not "activate: Flashback sacrifice a Mountain" (Steven held four Lava Darts through 103 offers, "no
+ *      targets"); an offered land play says the drop is unused this turn and which hold policies cover it; a dredge
+ *      question says the card goes to hand; hold policies take "actions" (play_land, cast, activate, spend_mana). */
+export const TABLE_ENV_VERSION = 30;
 // ENV_VERSION is every format game's environment (Modern and Commander share it; Brad moved to Modern on 2026-12-17
 // for 2-player balance). It was COMMANDER_TABLE_ENV_VERSION, and the history above says "Commander only" for the
 // versions from before the move. TABLE_ENV_VERSION is the legacy Table's.
-export const ENV_VERSION = 46;
+export const ENV_VERSION = 47;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -1191,6 +1196,18 @@ function choiceLine(c, owners, exiled, rulesById, pay = null) {
     const details = [cost ? `mana cost ${cost}` : '', ...cleanRules(exiled.rules)];
     return `  Cast ${exiled.name || c.name} from exile${details.filter(Boolean).map(detail => ` · ${detail}`).join('')} -> "${key}"`;
   }
+  // Environment 47: XMage offers a flashback cast as an ability with only its cost. It is a cast from the graveyard,
+  // and the spell's own text is what it does.
+  const fromGraveyard = !c.description ? graveyardCast(c) : null;
+  if (fromGraveyard) {
+    const name = c.name ?? key;
+    const card = catalogCard(name);
+    const text = spellText(rulesById?.get(String(c.id)) ?? [], name);
+    const effect = text.length ? text : String(card?.text || '').split('\n').filter(l => !/^(flashback|jump-start|escape|retrace|harmonize)\b/iu.test(l)).filter(Boolean);
+    const needsManaCost = ['jump-start', 'retrace'].includes(fromGraveyard.keyword);
+    const cost = [fromGraveyard.cost, needsManaCost && (c.mana_cost || card?.cost)].filter(Boolean).join(' + ');
+    return `  Cast ${name} from your graveyard by ${fromGraveyard.keyword}${cost ? ` (${cost})` : ''}${effect.length ? ` · ${effect.join(' / ')}` : ''} -> "${key}"`;
+  }
   const reportedAbility = [c.source_card, c.ability_text].filter(Boolean).join(' - ');
   const what0 = c.description ?? (reportedAbility || (c.name === 'Ability' ? 'Ability (source and effect unavailable)' : c.name)) ?? key;
   // Environment 46: each alternative cost says whether his lands pay it, as the cast option did.
@@ -1259,6 +1276,9 @@ function yesNoMeaning(p) {
   if (!q) return null;
   const m = q.match(/^(.*?)\s*\?\s*\(otherwise,?\s*(.*?)\)\s*$/i);
   if (m) return `"yes" = ${m[1]}. "no" = don't, and ${m[2]}.`;
+  // Environment 47: Steven's task was "Cast Life from the Loam from the graveyard"; dredge only returns it to hand.
+  const dredge = q.match(/^Dredge (.+?)\?\s*\((\d+) cards? (?:are|is) milled\)/iu);
+  if (dredge) return `"yes" = mill ${dredge[2]} and return ${dredge[1]} from your graveyard to your hand instead of drawing; casting it is a separate play. "no" = draw normally.`;
   return `"yes" = ${q.replace(/\?\s*$/, '')}. "no" = don't.`;
 }
 
@@ -1377,7 +1397,20 @@ export function landEntryLines(p) {
   return lines;
 }
 
-export function renderDecision(p, { recent = '', feasibility = false, paymentGuidance = null } = {}) {
+/**
+ * Environment 47: an offered land play is a free action that a pass may give up. Steven passed six land drops in a
+ * row with Mountain in hand (2026-12-18_20-36-40-1, turns 3 to 8), and no decision prompt said the drop was unused.
+ * Facts only: the drop, its cost, whether this is the last main phase, and which of his own holds name the land.
+ */
+export function landDropLine(p, holds = []) {
+  const lands = (p.choices ?? []).filter(c => c.action === 'land');
+  if (!lands.length) return null;
+  const last = /postcombat main|second main|main 2/iu.test(String(p.context ?? '')) ? ' This is your last main phase this turn.' : '';
+  const held = holds.map(h => `${h.id} holds ${h.cards.map(c => `${c.id} ${c.name}`).join(', ')} from play_land`).join('; ');
+  return `Land drop: unused this turn. Playing ${lands.map(c => `${c.id} ${c.name}`).join(' or ')} costs no mana.${last}${held ? ` (${held}.)` : ''}`;
+}
+
+export function renderDecision(p, { recent = '', feasibility = false, paymentGuidance = null, landHolds = [] } = {}) {
   const msg = String(p.message || p.action_type || '').toLowerCase();
   const isMulligan = msg.includes('mulligan');
   const isMana = p.action_type === 'GAME_PLAY_MANA' || /\bmana\b/u.test(msg) && !isPriority(p);
@@ -1442,6 +1475,8 @@ export function renderDecision(p, { recent = '', feasibility = false, paymentGui
     const myField = (p.board ?? []).find(pl => pl.is_you)?.battlefield ?? [];
     const pay = Object.assign(paymentNote(myField), { battlefield: myField });
     for (const c of p.choices) out.push(choiceLine(c, owners, exileCast(p, c), rulesById, pay));
+    const landDrop = landDropLine(p, landHolds);
+    if (landDrop) out.push(landDrop);
     const search = searchFit(p);
     if (search) {
       out.push(search.fits.length

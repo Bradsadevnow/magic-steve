@@ -827,6 +827,7 @@ export class MagicTable {
   drawBoard(table) {
     const workshop = table.game?.workshop;
     this.drawMatchup(workshop?.matchup ?? null);
+    this.drawSteven(table);
     const players = table.seat_board || table.pending?.board || [];
     const observed = table.seat_state || table.pending;
     const combatMap = buildCombatMap(observed);
@@ -1288,6 +1289,42 @@ export class MagicTable {
     banner.title = matchup.opponent?.disclosure === 'given'
       ? 'Steve is told the opponent\'s archetype. Knowledge and deck memory are gated on this matchup.'
       : `Steve was not told the opponent's deck (the record has ${matchup.opponent?.actual?.archetype ?? 'no label'}).`;
+  }
+
+  /**
+   * Steve vs. Steven (2026-12-18): a glowing "vs Steven" chip and Steven's live strip (turn, last move, planner revision,
+   * status). Brad's view only: this comes from the cockpit snapshot, which never reaches either seat's prompt.
+   */
+  drawSteven(table) {
+    const home = this.topline ?? this.gameEl;
+    if (!home) return;
+    let strip = home.querySelector(':scope > .mtg-steven');
+    const s = table.steven;
+    if (!s) { strip?.remove(); return; }
+    if (!strip) { strip = el('div', 'mtg-steven'); home.append(strip); }
+    const last = [...(s.decisions || [])].reverse().find(d => d.move && d.move !== 'passed') ?? s.decisions?.at(-1);
+    const match = table.game?.match;
+    const status = match ? (match.status === 'complete' ? (s.result?.winner === 'steve' ? 'Steven won 👑' : 'Steven lost') : `incomplete · ${match.failure_kind}`)
+      : s.status === 'running' ? (s.pending ? 'thinking…' : 'waiting') : s.status;
+    const key = JSON.stringify([s.status, s.turn, last?.n, s.ledger?.revision, status, s.error]);
+    if (strip.dataset.key === key) return;
+    strip.dataset.key = key;
+    strip.classList.toggle('is-thinking', s.status === 'running' && Boolean(s.pending));
+    strip.classList.toggle('is-incomplete', match?.status === 'incomplete' || s.status === 'failed');
+    const chip = el('a', 'mtg-steven-chip', '✦ vs Steven');
+    chip.href = '/planner.html?split=1';
+    chip.target = 'steve-planner-split';
+    chip.rel = 'noopener';
+    chip.title = 'Open both planners side by side';
+    strip.replaceChildren(
+      chip,
+      el('span', 'mtg-steven-fact', s.turn != null ? `turn ${s.turn}` : 'seating…'),
+      el('span', 'mtg-steven-move', last ? `#${last.n} ${last.move}` : 'no move yet'),
+      el('span', 'mtg-steven-fact', s.ledger ? `plan r${s.ledger.revision}` : 'no plan yet'),
+      el('span', 'mtg-steven-status', status),
+    );
+    strip.title = [s.error, last?.why && `Steven: ${last.why}`, s.ledger?.text].filter(Boolean).join('\n\n').slice(0, 1200)
+      || 'Steven: a second instance of Steve, playing the opponent deck.';
   }
 
   drawTurn(table) {

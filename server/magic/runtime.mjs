@@ -26,6 +26,8 @@ import { renderLedger, openFlags } from './plans.mjs';
 import { describeMove } from './file-game.mjs';
 import { openTable as defaultOpenTable } from './launch.mjs';
 import { bridgeLogFile, readBridgeEnding } from './bridge-ending.mjs';
+import { openPair as defaultOpenPair, STEVEN_PORT } from './launch.mjs';
+import { classifyFailure, createPairWatch, matchOutcome } from './pair.mjs';
 import { loadRules, rulesBlock } from './rules.mjs';
 import { FORMAT_SPECS, workshopDeckFile } from './workshop.mjs';
 
@@ -88,7 +90,7 @@ export function brief(row) {
  */
 export function createMagicRuntime({
   onUpdate = () => {}, fileGame = null, callModel, resolveModel = async () => 'unknown', bridgeFactory = (url) => createBridge({ url }),
-  dir = null, log = () => {}, openTable = defaultOpenTable, talk = null, recall = null, recallKnowledge = null, snapshotKnowledge = null, lessonsFile = null, prepareWorkshopDeck = workshopDeckFile,
+  dir = null, log = () => {}, openTable = defaultOpenTable, openPair = defaultOpenPair, pairStallMs = 15 * 60 * 1000, talk = null, recall = null, recallKnowledge = null, snapshotKnowledge = null, lessonsFile = null, prepareWorkshopDeck = workshopDeckFile,
 } = {}) {
 
   let game = null;          // the live game, or the last one to finish
@@ -111,7 +113,15 @@ export function createMagicRuntime({
           commanders: game.workshop.commanders, deck_memory: game.workshop.deck_memory,
           ...(game.workshop.matchup && { matchup: game.workshop.matchup }) } }),
         model: game.model, started_at: game.started_at, result: game.result,
+        ...(game.match && { match: game.match }),
       },
+      // Steve vs. Steven: Steven's side, for Brad's cockpit only. It is never put into either agent's prompt.
+      ...(game.steven && { steven: {
+        id: game.steven.id, status: game.steven.status, error: game.steven.error, result: game.steven.result,
+        turn: game.steven.seatState?.turn ?? null, phase: game.steven.seatState?.phase ?? null, pending: game.steven.pending,
+        decisions: game.steven.decisions.map(brief), totals: game.steven.totals,
+        ledger: game.steven.ledger ? { revision: game.steven.ledger.revision ?? 1, text: renderLedger(game.steven.ledger), entries: game.steven.ledger.entries, flags: openFlags(game.steven.ledger) } : null,
+      } }),
       controls: { paused: game.paused, review: game.review_mode, coaching: game.opts.run_mode === 'coaching', talking: Boolean(game.talking) },
       pending: p ? {
         context: p.context, message: p.message, action_type: p.action_type, response_type: p.response_type,
@@ -236,6 +246,9 @@ export function createMagicRuntime({
     opts.temperature = Number(opts.temperature);
     if (!Number.isFinite(opts.temperature)) throw new Error('temperature must be a number');
     opts.rules = Boolean(opts.rules);
+    // Steve vs. Steven (2026-12-18): the opponent seat is a second instance of the same loop.
+    const versusSteven = opts.opponent === 'steven';
+    if (versusSteven && !(workshop && opts.launch)) throw new Error('Steve vs. Steven needs a Workshop deal opened from the cockpit.');
     const rulesData = opts.rules ? (workshop?.rulesData ?? loadRules()) : null;
     if (opts.rules && !rulesData) throw new Error('The rules aren\'t built yet: run node scripts/build-rules.mjs, or deal without them.');
     const system = workshop?.pinnedPrompts?.system ?? systemPrompt(opts.mode, { commander: Boolean(workshop) });
@@ -288,12 +301,32 @@ export function createMagicRuntime({
           ...(workshop.files && { list_sha256: workshop.files.opponent.sha256 }) } } } : {}),
       system_prompt: system, system_prompt_sha: createHash('sha256').update(system).digest('hex').slice(0, 12),
     }, dir ? { dir } : {});
+    // Steven's own record: the same meta from his side of the table, linked to Steve's by the match id (Steve's id).
+    // No "workshop" block, so his games never join the Workshop deck's history, filing or deck memory.
+    let stevenRecord = null;
+    if (versusSteven) {
+      const metaFile = path.join(record.folder, 'meta.json');
+      const steveMeta = JSON.parse(fs.readFileSync(metaFile, 'utf8'));
+      const match = { id: record.id, seat: 'steve', opponent_seat: 'steven' };
+      fs.writeFileSync(metaFile, `${JSON.stringify({ ...steveMeta, opponent: 'steven', match }, null, 2)}\n`);
+      const { id: _id, started_at: _at, workshop: steveWorkshop, matchup: _m, ...shared } = steveMeta;
+      stevenRecord = createGameRecord({
+        ...shared, seat: 'steven', opponent: 'steve', deck: oppLabel, opponent_deck: deckLabel,
+        match: { id: record.id, seat: 'steven', opponent_seat: 'steve' },
+        steven: { deck: { id: workshop.opponent.id, version: workshop.opponent.version }, opponent: { id: workshop.deck.id, version: workshop.deck.version } },
+        ...(steveWorkshop?.deck_memory && { deck_memory: { mode: 'empty', revision: 0 } }),
+        matchup: buildMatchup({ format: workshop.format === 'modern' ? 'modern' : 'commander', deck: workshop.opponent, opponent: workshop.deck }),
+      }, dir ? { dir } : {});
+    }
     game = {
       id: record.id, folder: record.folder, opts, model, record, status: opts.launch ? 'starting' : 'running', busy: true, error: null, started_at: new Date().toISOString(),
       pending: null, proposal: null, ledger: null, decisions: [], plans: [], chat: [], coach_notes: [], totals: null, result: null,
       paused: opts.run_mode === 'coaching' && Boolean(input.paused), review_mode: opts.run_mode === 'coaching' && Boolean(input.review),
       step_once: false, stop_requested: false,
       recalls: [], knowledge_recalls: [],
+      ...(stevenRecord && { steven: { id: stevenRecord.id, folder: stevenRecord.folder, status: 'starting', decisions: [], plans: [],
+        totals: null, ledger: null, pending: null, seatBoard: null, seatState: null, result: null, error: null } }),
+      match: null,
     };
     const g = game;
     const format = workshop?.format === 'modern' ? 'modern' : (opts.format === 'modern' ? 'modern' : 'commander');
@@ -301,10 +334,115 @@ export function createMagicRuntime({
     if (workshop) g.workshop = { id: workshop.deck.id, deck_id: workshop.deck.deckId ?? null, format, version: workshop.deck.version, name: workshop.deck.name,
       commanders, deck_memory: deckMemoryMeta, ...(matchup && { matchup }) };
     changed();
+
+    /**
+     * Both seats' loops, side by side (Steve vs. Steven). Each has its own bridge, record, ledger, Warden and control;
+     * the pair watch is the only thing they share. The first failure or a stall aborts both: loops stop at their next
+     * decision, and after a grace period the bridges are closed so a loop waiting on the other seat is released.
+     */
+    async function playPair({ shared, table }) {
+      const watch = createPairWatch({ stallMs: pairStallMs });
+      let closer = null;
+      const closeSoon = (ms) => { if (!closer) closer = setTimeout(() => { table?.close?.().catch(() => {}); }, ms); };
+      const steveControl = shared.control;
+      const wrap = (seat, control) => ({
+        ...control,
+        onEvent(type, data) { if (type === 'decision' || type === 'pending') watch.active(seat); control.onEvent?.(type, data); },
+        shouldStop: () => Boolean(control.shouldStop?.()) || Boolean(watch.aborted),
+      });
+      const s = g.steven;
+      const stevenControl = {
+        onEvent(type, data) {
+          if (type === 'observation') { s.seatBoard = data.observation.board; s.seatState = { turn: data.observation.turn, phase: data.observation.phase, step: data.observation.step }; s.ledger = data.ledger; }
+          if (type === 'pending') { s.pending = { context: data.p.context, message: data.p.message }; s.ledger = data.ledger; }
+          if (type === 'decision') { s.decisions.push(data.row); if (s.decisions.length > 8) s.decisions.shift(); s.totals = data.totals; s.ledger = data.ledger; }
+          if (type === 'plan') { s.plans.push(data.row); if (s.plans.length > 4) s.plans.shift(); s.ledger = data.ledger; }
+          changed();
+        },
+        shouldStop: () => g.stop_requested,
+      };
+      const stall = setInterval(() => {
+        // A pause or a pending review is Brad's, not a stall.
+        if (g.paused || g.proposal) { watch.active('steve'); watch.active('steven'); return; }
+        if (watch.checkStall()) { log(`Steve vs. Steven stalled: ${watch.aborted.reason}`); changed(); closeSoon(0); }
+      }, 30000);
+      const run = (seat, promise) => promise.then((res) => ({ res }), (error) => ({ error })).then((out) => {
+        const kind = classifyFailure({ error: out.error, endReason: out.res?.endReason });
+        if (kind && kind !== 'stopped') { watch.abort(seat, kind, out.error?.message ?? `ended with ${out.res.endReason}`); closeSoon(20000); }
+        return out;
+      });
+      const stevenArgs = {
+        ...shared, seatName: 'Steven', bridge: bridgeFactory(table.stevenUrl), record: stevenRecord, control: wrap('steven', stevenControl),
+        // Steven brings no deck memory (memory is empty, and his games are never filed); knowledge recall is read-only.
+        recall: async () => ({ memories: [], branch: 'steven', revision: 0 }),
+        matchup: JSON.parse(fs.readFileSync(path.join(stevenRecord.folder, 'meta.json'), 'utf8')).matchup ?? null,
+        sideboard: workshop?.opponent?.draft?.sideboard ?? [], calibration: false,
+        readTerminal: table.stevenTerminalFile ? () => readTerminalEvidence(table.stevenTerminalFile) : null,
+        readEnding: (since) => readBridgeEnding(bridgeLogFile(STEVEN_PORT), { since }),
+        recallKnowledge: shared.recallKnowledge ? (args) => recallKnowledge({ ...args, gameId: stevenRecord.id, library, weights: recallConfig?.knowledgeWeights ?? null }) : null,
+      };
+      const [steve, steven] = await Promise.all([
+        run('steve', playGame({ ...shared, seatName: 'Steve', control: wrap('steve', steveControl) })),
+        run('steven', playGame(stevenArgs)),
+      ]);
+      clearInterval(stall);
+      if (closer) clearTimeout(closer);
+      // A seat whose game "ended" with no events never really ran (an old bridge answering): a bridge failure.
+      for (const [seat, out] of [['steve', steve], ['steven', steven]]) {
+        if (out.res && !out.res.events && out.res.endReason === 'game_over') {
+          out.error = new Error(`${seat === 'steve' ? 'Steve' : 'Steven'}'s bridge answered for a game that was already over.`);
+          watch.abort(seat, 'bridge', out.error.message);
+        }
+      }
+      const outcome = matchOutcome({ matchId: record.id,
+        seats: { steve: { endReason: steve.res?.endReason, error: steve.error }, steven: { endReason: steven.res?.endReason, error: steven.error } },
+        aborted: watch.aborted });
+      g.match = outcome.steve;
+      // Both records are kept either way. An incomplete match has no winner, so nothing scores it as a loss.
+      const finish = (rec, out, block) => {
+        if (!out.res) {
+          fs.writeFileSync(path.join(rec.folder, 'failed.json'), `${JSON.stringify({ failed_at: new Date().toISOString(), error: out.error?.message ?? 'unknown', match: block }, null, 2)}\n`);
+          return null;
+        }
+        const result = { end_reason: out.res.endReason, winner: outcome.complete ? out.res.winner : null, events: out.res.events,
+          ...(out.res.terminal && { terminal: out.res.terminal }), match: block };
+        rec.finish({ ...result, totals: finishTotals(out.res.totals), ...(out.res.ledger ? { ledger: out.res.ledger } : {}), ...(out.res.attempts && { attempts: out.res.attempts }) });
+        return result;
+      };
+      g.result = finish(record, steve, outcome.steve);
+      s.result = finish(stevenRecord, steven, outcome.steven);
+      if (steve.res) { g.ledger = steve.res.ledger; g.totals = steve.res.totals; }
+      s.status = steven.res ? 'finished' : 'failed';
+      s.error = steven.error?.message ?? null;
+      g.status = steve.res ? 'finished' : 'failed';
+      g.error = outcome.complete ? null : `Match incomplete: ${outcome.steve.reason} (${outcome.steve.failed_seat ?? '?'} seat, ${outcome.steve.failure_kind}).`;
+      changed();
+      // Only Steve's game is filed, and only a complete match.
+      if (outcome.complete && opts.file && fileGame && steve.res.events > 0) {
+        try { g.filed = await fileGame(g.id, { recap: !workshop?.batchId, automatic: true }); } catch (e) { g.filed = { ok: false, error: e.message }; }
+        changed();
+      }
+    }
+
     g.done = (async () => {
       let table = null;
       try {
-        if (opts.launch) {
+        if (opts.launch && versusSteven) {
+          // Steve vs. Steven: Steve's bridge hosts, Steven's joins by table id, and the match starts once both sit.
+          const lists = path.join(path.dirname(record.folder), 'workshop-lists');
+          table = await openPair({
+            deckType: formatSpec.deckType, gameType: formatSpec.gameType,
+            terminalFile: path.resolve(record.folder, 'terminal-evidence.json'),
+            stevenTerminalFile: path.resolve(stevenRecord.folder, 'terminal-evidence.json'),
+            deckFile: workshop.files?.deck.file ?? prepareWorkshopDeck(workshop.deck, lists),
+            opponentFile: workshop.files?.opponent.file ?? prepareWorkshopDeck(workshop.opponent, lists),
+            log: (m) => { g.starting = m; changed(); },
+          });
+          opts.bridge = table.url;
+          g.status = 'running';
+          g.steven.status = 'running';
+          changed();
+        } else if (opts.launch) {
           // Opened from the cockpit: open the XMage table and seat Steve first.
           table = await openTable({
             deck: opts.deck,
@@ -327,7 +465,7 @@ export function createMagicRuntime({
             ? async () => ({ memories: [], branch: memoryBranch, revision: 0 })
             : (recall ? (text, extra = {}) => recall(text, { ...extra, deckId: workshop.deck.deckId, memoryBranch, pinnedRevision, currentDeckCards: workshop.deck.currentDeckCards, recallConfig }) : null))
           : (recall ? (text, extra = {}) => recall(text, { ...extra, recallConfig }) : null);
-        const res = await playGame({
+        const shared = {
           bridge, callModel: workshop?.pilot?.call ?? callModel, record, mode: opts.mode, temperature: opts.temperature, maxTokens: opts.max_tokens, log, control, recall: gameRecall,
           captureVisibleState: Boolean(workshop), commander: Boolean(workshop), format,
           stackDelayMs: opts.run_mode === 'benchmark' ? 0 : 500,
@@ -341,7 +479,9 @@ export function createMagicRuntime({
           pinnedPrompts: workshop?.pinnedPrompts, calibration: opts.calibration === true, matchup,
           recallKnowledge: recallKnowledge ? (args) => recallKnowledge({ ...args, gameId: g.id, library, weights: recallConfig?.knowledgeWeights ?? null }) : null,
           rules: rulesData ? (p) => rulesBlock(rulesData, p) : null,
-        });
+        };
+        if (versusSteven) { await playPair({ shared, table }); return; }
+        const res = await playGame(shared);
         // XMage records events from the first draw on; a game that "ended" with none never ran here. It may be an old
         // bridge answering for a finished game. Never record a winner for it, and never file it.
         if (!res.events && res.endReason === 'game_over') {
@@ -366,6 +506,13 @@ export function createMagicRuntime({
         g.error = e.message;
         // A game that failed has no result.json, so the summary never counts it.
         if (!g.result) fs.writeFileSync(path.join(g.folder, 'failed.json'), `${JSON.stringify({ failed_at: new Date().toISOString(), error: e.message }, null, 2)}\n`);
+        // Steve vs. Steven: Steven's record is kept too, marked with the same failure.
+        if (g.steven && !g.steven.result && !fs.existsSync(path.join(g.steven.folder, 'failed.json'))) {
+          g.steven.status = 'failed';
+          g.steven.error = e.message;
+          fs.writeFileSync(path.join(g.steven.folder, 'failed.json'), `${JSON.stringify({ failed_at: new Date().toISOString(), error: e.message,
+            match: { id: g.id, seat: 'steven', status: 'incomplete', reason: e.message, failed_seat: null, failure_kind: classifyFailure({ error: e }), attribution: 'match_setup' } }, null, 2)}\n`);
+        }
         changed();
       } finally {
         try { await table?.close(); }

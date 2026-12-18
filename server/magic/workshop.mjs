@@ -214,7 +214,7 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
         if (result.end_reason === 'stopped') continue;
         const file = path.join(base, 'workshop-recap.json');
         const recap = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')).recap : '';
-        games.push({ id: folder.name, version: meta.workshop.version, opponent: meta.opponent_deck, winner: result.winner,
+        games.push({ id: folder.name, version: meta.workshop.version, opponent: meta.opponent === 'steven' ? `${meta.opponent_deck} (Steven)` : meta.opponent_deck, winner: result.winner,
           end: result.end_reason, finishedAt: result.finished_at, recap });
       } catch { /* Incomplete game folders can still be written by the table. */ }
     }

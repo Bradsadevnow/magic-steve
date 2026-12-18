@@ -4,6 +4,13 @@ import { TABLE_CHANNEL, findOpenGameTable, plannerBoardPacket } from './table-re
 
 const root = document.getElementById('planner-app');
 const params = new URLSearchParams(location.search);
+// Steve vs. Steven (2026-12-18): ?seat=steven follows Steven's game; ?split=1 shows both seats side by side.
+const seat = params.get('seat') === 'steven' ? 'steven' : 'steve';
+const split = params.get('split') === '1';
+const embedded = params.get('embed') === '1';
+const seatName = seat === 'steven' ? 'Steven' : 'Steve';
+document.body?.classList.add('pp-seat-' + seat);
+if (embedded) document.body?.classList.add('pp-embedded');
 const unavailable = 'Unavailable in this recording.';
 const labels = { goal: 'Goal', strategy: 'Strategy', objective: 'Objective', plan: 'Plan', task: 'Task', policy: 'Policy' };
 const state = {
@@ -19,6 +26,7 @@ let boardChannel;
 let boardTarget;
 
 function followOnTable() {
+  if (seat === 'steven') return;   // the Game Table shows Steve's seat
   const packet = plannerBoardPacket(state.loadedGame, state.frame);
   if (boardTarget && packet) boardChannel.postMessage({ type: 'planner-board', target: boardTarget, ...packet });
 }
@@ -92,6 +100,8 @@ async function getJson(url) {
 function deepLink(game, n = null) {
   const query = new URLSearchParams({ game });
   if (n != null) query.set('decision', n);
+  if (seat === 'steven') query.set('seat', 'steven');
+  if (embedded) query.set('embed', '1');
   return '/planner.html?' + query;
 }
 
@@ -100,13 +110,13 @@ function select(game, n = null) {
   state.game = game;
   state.pinned = n;
   state.frame = null;
-  state.announceBoard = Boolean(game);
+  state.announceBoard = Boolean(game) && seat === 'steve';
   if (!game && boardTarget) {
     boardChannel.postMessage({ type: 'planner-board-live', target: boardTarget });
     boardTarget = null;
     state.boardNotice = '';
   }
-  history.replaceState(null, '', game ? deepLink(game, n) : '/planner.html');
+  history.replaceState(null, '', game ? deepLink(game, n) : '/planner.html' + seatQuery());
   load();
 }
 
@@ -142,7 +152,23 @@ async function load() {
   }
 }
 
-function take(table) {
+const seatQuery = () => { const q = new URLSearchParams(); if (seat === 'steven') q.set('seat', 'steven'); if (embedded) q.set('embed', '1'); return q.size ? '?' + q : ''; };
+
+/** Steven's half reads the same live packet through his own seat: his game id, ledger and decisions. */
+function seatView(table) {
+  state.hasSteven = Boolean(table?.steven);
+  if (seat === 'steve' || !table) return table;
+  const s = table.steven;
+  if (!s) return { ...table, game: null, ledger: null, decisions: [] };
+  return {
+    active: s.status === 'running' || s.status === 'starting', ledger: s.ledger, decisions: s.decisions,
+    game: { id: s.id, status: s.status, deck: table.game?.opponent_deck, opponent_deck: table.game?.deck,
+      winner: s.result?.winner ?? null },
+  };
+}
+
+function take(packet) {
+  const table = seatView(packet);
   if (!table) return;
   state.reconnecting = false;
   state.live = table.game ? { ...table.game, active: table.active } : null;
@@ -177,7 +203,7 @@ function fold(title, open = false) {
 function header() {
   const top = el('header', 'pp-head');
   const title = el('div', 'pp-title');
-  title.append(el('h1', null, "Steve’s Planner"), sub('Game timeline'));
+  title.append(el('h1', null, `${seatName}’s Planner`), sub(seat === 'steven' ? 'Game timeline · the opponent seat' : 'Game timeline'));
   const nav = el('div', 'pp-nav');
   const selected = state.game ?? state.live?.id ?? state.games[0]?.id;
   const live = !state.game && state.live?.active;
@@ -197,6 +223,12 @@ function header() {
   selectGame.addEventListener('change', () => select(selectGame.value));
   nav.append(el('span', 'pp-badge ' + (live ? 'live' : 'last'), state.reconnecting && live ? 'Reconnecting' : live ? 'Live' : 'Replay'),
     liveButton, selectGame);
+  if (!embedded && state.hasSteven) {
+    const both = el('a', 'btn sm quiet glitter-btn pp-split-link', '⇆ Steve | Steven');
+    both.href = '/planner.html?split=1';
+    both.title = 'Both seats side by side. Each agent only ever sees its own.';
+    nav.append(both);
+  }
   top.append(title, nav);
   return top;
 }
@@ -702,6 +734,23 @@ function connect() {
   });
 }
 
+function renderSplit() {
+  document.title = 'Steve | Steven · Planner';
+  document.body?.classList.add('pp-split-page');
+  const halves = el('div', 'pp-split');
+  for (const who of ['steve', 'steven']) {
+    const frame = el('iframe', 'pp-split-half is-' + who);
+    frame.src = '/planner.html?' + new URLSearchParams({ seat: who, embed: '1' });
+    frame.title = who === 'steven' ? 'Steven’s Planner' : 'Steve’s Planner';
+    halves.append(frame);
+  }
+  root.replaceChildren(halves);
+}
+
+if (split) renderSplit();
+else startPlanner();
+
+function startPlanner() {
 render();
 Promise.allSettled([getJson('/api/magic/recent'), getJson('/api/magic/state')]).then(([recent, table]) => {
   if (recent.status === 'fulfilled') state.games = recent.value.games ?? [];
@@ -709,3 +758,4 @@ Promise.allSettled([getJson('/api/magic/recent'), getJson('/api/magic/state')]).
   load();
 });
 connect();
+}

@@ -158,6 +158,7 @@ import {
   renderLedger, renderFilteredLedger, renderPlanning, openFlags, checkAdherence, checkServes,
   observeCommander, reconcileCommander, finishCommanderGoal, estimateTokens as ledgerTokens,
   duplicateTasks,
+  landDropHolds,
 } from './plans.mjs';
 import { assessLedgerPremises, assessExecutionOutcome } from './premise.mjs';
 
@@ -262,12 +263,21 @@ export function createEvidence(bridge, record, { keepChars = 1400 } = {}) {
  * Steve, unless XMage's log says outright that he lost or conceded. (The log runs entries
  * together with no line breaks, "Steve gained 3 lifeMage lost 1 life", so only whole
  * "... the game" phrases count; a loose "Steve ... lost" match once called a win a loss.) */
-export function decideWinner({ endReason, last, lastBoard, logText }) {
-  if (last?.player_dead || endReason === 'player_dead') return 'opponent';
+export function decideWinner({ endReason, last, lastBoard, logText, seatName = 'Steve', finalLife = null }) {
+  // Steve vs. Steven (2026-12-18): both bridges report player_dead when either player dies, so player_dead alone can't
+  // say who. Steve's first win over Steven (2026-12-18_20-36-40) was scored a loss on both seats that way, though the
+  // bridge log said "Steven has lost the game. Steve has won the game". XMage's own words and life totals go first.
+  const log = logText || '';
+  // The seat's own name: "Steven has lost" never matches "Steve" (a space must follow the name).
+  const name = String(seatName).replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+  if (new RegExp(`${name} has won the game`, 'iu').test(log)) return 'steve';
+  if (new RegExp(`${name} (has )?(lost|conceded|left) the game`, 'iu').test(log)) return 'opponent';
+  const mine = (finalLife || []).find((l) => l.seat === seatName);
+  if (mine && Number(mine.life) <= 0) return 'opponent';
+  if (mine && (finalLife || []).some((l) => l.seat !== seatName && Number(l.life) <= 0)) return 'steve';
   const me = (lastBoard || []).find((pl) => pl.is_you);
   if (me && me.life <= 0) return 'opponent';
-  const log = logText || '';
-  if (/Steve (has )?(lost|conceded|left) the game/i.test(log)) return 'opponent';
+  if (last?.player_dead || endReason === 'player_dead') return 'opponent';
   if (endReason === 'game_over') return 'steve';
   return 'unknown';
 }
@@ -432,7 +442,7 @@ async function playGameLoop({
   log = () => {}, clock = () => performance.now(), startRetries = 150, startRetryMs = 2000, planMaxTokens = 600,
   control = null, recall = null, recallKnowledge = null, rules = null, deckMemory = '', captureVisibleState = false, commander = false, format = null, sideboard = [], promptMode = 'modular',
   retrievalMode = 'hybrid', policyMode = 'shadow', knowledgeRouting = 'both', deckMemoryRevision = null, knowledgeRevisions = null,
-  context = null, scheduler = 'shadow', investigateHandlers = null, pinnedPrompts = null, calibration = false, readTerminal = null, readEnding = null,
+  context = null, scheduler = 'shadow', investigateHandlers = null, pinnedPrompts = null, calibration = false, readTerminal = null, readEnding = null, seatName = 'Steve',
   matchup = null, stackDelayMs = 0,
 }, keepObserver) {
   // matchup (environment 24, archetypes.mjs): both seats' archetypes and themes, the opponent's as disclosed to Steve.
@@ -1108,7 +1118,8 @@ async function playGameLoop({
           ? (policyMode === 'filtered' && activeTrace ? renderFilteredLedger(ledger, activeTrace) : renderLedger(ledger))
           : '';
         const paymentGuidance = commander ? protectedManaGuidance(p, activeTrace) : null;
-        let prompt = renderDecision(withSuspends(p, suspended), { recent: evidence.peekRecent(caps.decisionRecentChars), feasibility: commander, paymentGuidance });
+        const landHolds = planningOn ? landDropHolds(ledger, (p.choices ?? []).filter(c => c.action === 'land').map(c => c.id)) : [];
+        let prompt = renderDecision(withSuspends(p, suspended), { recent: evidence.peekRecent(caps.decisionRecentChars), feasibility: commander, paymentGuidance, landHolds });
         const rulesFound = rules ? (() => { try { return rules(p); } catch { return null; } })() : null;
         if (rulesFound?.text) {
           row.rules = rulesFound.ids;
@@ -1518,6 +1529,16 @@ async function playGameLoop({
     row.think_ms = Math.round((fulfillStartedAt ?? clock()) - t0);
     if (row.decided_by !== 'auto') totals.think_ms.push(row.think_ms);
     totals.decisions += 1;
+    // Environment 47 (Brad): evidence, not doctrine. Each decision that offered a land play records what was offered,
+    // what was played, and which of his own holds named an offered land; the scorecard counts unused drops per turn.
+    const offeredLands = (p.choices ?? []).filter(c => c.action === 'land');
+    if (offeredLands.length) {
+      const moveArgs = row.decided_by === 'brad' ? row.brad_move?.args : [...(row.attempts ?? [])].reverse().find(x => x.move)?.move?.args;
+      const playedLand = offeredLands.find(c => String(c.id) === String(moveArgs?.choice ?? ''));
+      const holds = planningOn ? landDropHolds(ledger, offeredLands.map(c => c.id)) : [];
+      row.land_drop = { offered: offeredLands.map(c => String(c.id)), played: playedLand ? String(playedLand.id) : null,
+        held_by: holds.map(h => ({ policy: h.id, cards: h.cards.map(c => String(c.id)), actions_source: h.actions_source })) };
+    }
     const landEntry = landEntryChoice(p);
     if (landEntry && (row.decided_by === 'steve' || row.decided_by === 'brad')) {
       const args = row.decided_by === 'brad' ? row.brad_move?.args : row.attempts.find(x => x.result === 'ok')?.move?.args;
@@ -1563,7 +1584,7 @@ async function playGameLoop({
     p = next ?? await bridge.call('pass_priority', {});
   }
 
-  const winner = decideWinner({ endReason, last: p, lastBoard,
+  const winner = decideWinner({ endReason, last: p, lastBoard, seatName, finalLife: terminal?.final_life?.life ?? null,
     logText: `${evidence.logText}${terminal?.ending?.events?.length ? `\n${terminal.ending.events.join('\n')}` : ''}` });
   if (['game_over', 'player_dead'].includes(endReason)) finishCommanderGoal(ledger, { winner, turn: totals.turns, decision: totals.decisions, endReason });
   finishLandEntries(landEntries);

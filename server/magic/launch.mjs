@@ -138,3 +138,91 @@ async function seatSteve({ deck = 'boros-aggro', opponentDeck = 'selesnya-landfa
   }
   return { url: `http://localhost:${port}/mcp`, close, ...(gameType && terminalFile && { terminalFile }) };
 }
+
+export const STEVEN_PORT = 19001;
+export const STEVEN_NAME = 'Steven';
+
+/** The arguments and environment for one seat's workshop bridge (Steve vs. Steven). Pure, for tests. */
+export function pairSeatLaunch({ seat, deckFile, opponentFile = '', port, deckType, gameType, terminalFile, tableId = '', script }) {
+  const host = seat === 'host';
+  return {
+    args: [script, deckFile, String(port), host ? opponentFile : '', String(deckType || '').trim() || 'Constructed - Freeform', gameType, terminalFile.replaceAll('\\', '/')],
+    env: {
+      MAGIC_BRIDGE_USERNAME: host ? 'Steve' : STEVEN_NAME,
+      MAGIC_BRIDGE_OPPONENT_TYPE: host ? 'bridge' : 'cpu',
+      MAGIC_BRIDGE_TABLE_ID: host ? '' : String(tableId),
+    },
+  };
+}
+
+/** Waits until a log file holds one of the patterns. */
+async function waitForLog(file, patterns, { timeoutMs }) {
+  const until = Date.now() + timeoutMs;
+  while (Date.now() < until) {
+    const text = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+    const hit = patterns.find((re) => re.test(text));
+    if (hit) return { hit, text };
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  throw new Error(`timed out after ${Math.round(timeoutMs / 1000)} s waiting for ${patterns.map(String).join(' or ')} in ${path.basename(file)}`);
+}
+
+/**
+ * Steve vs. Steven (2026-12-18): Steve's bridge hosts a table with two human seats (docs/patches/mage-bench-bridge-host
+ * .patch), Steven's bridge joins it by table id on port 19001, and the host starts the match once both are seated
+ * (mage-bench's observer does the same for its pilots). Resolves after the match has started. Workshop games only.
+ */
+export async function seatPair({ deckFile, opponentFile, deckType = '', gameType, terminalFile, stevenTerminalFile, port = 19000, log = () => {} } = {}) {
+  const dir = LAUNCHERS();
+  const script = fileURLToPath(new URL('../../scripts/run-workshop-bridge.sh', import.meta.url)).replaceAll('\\', '/');
+  await closeMatchClients();
+  await stopBridge(port);
+  await stopBridge(STEVEN_PORT);
+  const hostLog = path.join(dir, 'steve-bridge.log');
+  const stevenLog = path.join(dir, 'steven-bridge.log');
+  fs.writeFileSync(hostLog, '');
+  fs.writeFileSync(stevenLog, '');
+  const children = [];
+  const close = async () => {
+    for (const [p, child] of [[port, children[0]], [STEVEN_PORT, children[1]]]) await stopBridge(p, child?.pid);
+    await closeMatchClients();
+  };
+  const start = (launch, file) => {
+    const child = spawn(BASH(), launch.args, { cwd: dir, windowsHide: true, env: { ...process.env, ...launch.env } });
+    children.push(child);
+    child.stdout.on('data', (c) => fs.appendFileSync(file, c));
+    child.stderr.on('data', (c) => fs.appendFileSync(file, c));
+    return child;
+  };
+  try {
+    log('hosting the Steve vs. Steven table');
+    start(pairSeatLaunch({ seat: 'host', deckFile, opponentFile, port, deckType, gameType, terminalFile, script }), hostLog);
+    const hosted = await waitForLog(hostLog, [/STEVE_BRIDGE_TABLE [0-9a-f-]{36}/u, /Failed to host|already owns|Failed to start MCP HTTP server/u], { timeoutMs: 240000 });
+    if (/already owns/u.test(hosted.text)) throw Object.assign(new Error('Steve still owns an older game on the server.'), { staleGame: true });
+    const tableId = /STEVE_BRIDGE_TABLE ([0-9a-f-]{36})/u.exec(hosted.text)?.[1];
+    if (!tableId) throw new Error(`Steve's bridge couldn't host the table (see ${path.basename(hostLog)}).`);
+    log('seating Steven');
+    start(pairSeatLaunch({ seat: 'join', deckFile: opponentFile, port: STEVEN_PORT, deckType, gameType, terminalFile: stevenTerminalFile, tableId, script }), stevenLog);
+    const joined = await waitForLog(stevenLog, [/MCP HTTP server started on port/u, /Failed to join|already owns|Failed to start MCP HTTP server/u], { timeoutMs: 240000 });
+    if (/already owns/u.test(joined.text)) throw Object.assign(new Error('Steven still owns an older game on the server.'), { staleGame: true });
+    if (!/MCP HTTP server started/u.test(joined.text)) throw new Error(`Steven's bridge couldn't join table ${tableId} (see ${path.basename(stevenLog)}).`);
+    const started = await waitForLog(hostLog, [/STEVE_BRIDGE_MATCH_(STARTED|FAILED|TIMEOUT)/u], { timeoutMs: 660000 });
+    if (!/STEVE_BRIDGE_MATCH_STARTED/u.test(started.text)) throw new Error(`The match on table ${tableId} didn't start (see ${path.basename(hostLog)}).`);
+    log('both seats are in; the match has started');
+    return { url: `http://localhost:${port}/mcp`, stevenUrl: `http://localhost:${STEVEN_PORT}/mcp`, tableId, close, terminalFile, stevenTerminalFile };
+  } catch (error) {
+    await close();
+    throw error;
+  }
+}
+
+/** Steve vs. Steven, retried once after an XMage restart when the server still holds an old game. */
+export async function openPair(opts = {}) {
+  try {
+    return await seatPair(opts);
+  } catch (e) {
+    if (!e.staleGame) throw e;
+    await restartXmageServer({ log: opts.log });
+    return seatPair(opts);
+  }
+}

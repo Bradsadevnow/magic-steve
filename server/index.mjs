@@ -919,7 +919,8 @@ const server = http.createServer(async (req, res) => {
         const deck = workshop.resolve(workshopRef(id, body.version));
         const opponent = body.opponent ? workshop.resolve(body.opponent) : deck;
         const run = ['coaching', 'autonomous', 'benchmark'].includes(body.run) ? body.run : 'coaching';
-        return answer({ table: await magic.start({ mode: 'knowledge', run_mode: run, launch: true, file: run !== 'benchmark', rules: body.rules === true }, { deck, opponent }) });
+        return answer({ table: await magic.start({ mode: 'knowledge', run_mode: run, launch: true, file: run !== 'benchmark', rules: body.rules === true,
+          ...(body.opponent_pilot === 'steven' && { opponent: 'steven' }) }, { deck, opponent }) });
       }
       if (action === 'recap') {
         if (!workshop.history(id).some(game => game.id === body.game)) throw new Error('That game does not belong to this deck.');

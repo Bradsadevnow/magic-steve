@@ -25,6 +25,7 @@
 import { assessPremise } from './premise.mjs';
 import { combatRestriction } from './static-facts.mjs';
 import { cardByName, loadCatalog } from './catalog.mjs';
+import { HOLD_ACTIONS, choiceActionKind } from './action-kinds.mjs';
 
 export const LIMITS = { goals: 3, plans: 4, text: 140, cards: 3 };
 // defend (environment 29): keep creatures home to block. Steve reached for "Keep Ragavan untapped to block Constructs"
@@ -347,7 +348,14 @@ export function myCards(board) {
   return { cards, me };
 }
 
-function checkCards(op, kind, board) {
+// Environment 47 (Brad): a hold policy says which actions it holds. play_land and cast keep a card in hand (activate
+// there is channel or cycling); activate and spend_mana keep a permanent's ability or mana. A hold without "actions"
+// keeps its old meaning: a card in hand, not played, cast or activated.
+const HAND_ACTIONS = new Set(['play_land', 'cast', 'activate']);
+const FIELD_ACTIONS = new Set(['activate', 'spend_mana']);
+export const DEFAULT_HOLD_ACTIONS = ['play_land', 'cast', 'activate'];
+
+function checkCards(op, kind, board, { actions = null } = {}) {
   const list = op.cards == null ? [] : Array.isArray(op.cards) ? op.cards.map((c) => String(c).trim()) : String(op.cards).split(',').map((c) => c.trim()).filter(Boolean);
   if (kind === 'open') {
     if (list.length) return { error: 'an open plan names no cards; give it kind hold, use, protect or defend to tie it to cards' };
@@ -360,7 +368,13 @@ function checkCards(op, kind, board) {
     if (!CARD_ID.test(id)) return { error: `"${id}" is not a card id (they look like p13)` };
     const card = cards[id];
     if (!card) return { error: `${id} is not in your hand or on your battlefield` };
-    if (kind === 'hold' && card.zone !== 'hand') return { error: `a hold plan keeps cards in hand; ${id} ${card.name} is on the battlefield (protect keeps a creature out of combat; defend keeps it home to block)` };
+    if (kind === 'hold' && !actions && card.zone !== 'hand') return { error: `a hold plan keeps cards in hand; ${id} ${card.name} is on the battlefield (protect keeps a creature out of combat; defend keeps it home to block)` };
+    if (kind === 'hold' && actions) {
+      const fits = card.zone === 'hand' ? actions.some(a => HAND_ACTIONS.has(a)) : actions.some(a => FIELD_ACTIONS.has(a));
+      if (!fits) return { error: card.zone === 'hand'
+        ? `${id} ${card.name} is in your hand; a hold on it takes "actions" "play_land", "cast" or "activate" (spend_mana is for permanents you control)`
+        : `${id} ${card.name} is on the battlefield; a hold on it takes "actions" "activate" or "spend_mana" (play_land and cast are for cards in hand; protect keeps a creature out of combat, defend keeps it home to block)` };
+    }
     if (kind === 'protect' && !(card.zone === 'battlefield' && card.creature)) return { error: `a protect plan keeps creatures out of combat; ${id} ${card.name} is not a creature you control` };
     if (kind === 'defend' && !(card.zone === 'battlefield' && card.creature)) return { error: `a defend plan keeps creatures home to block; ${id} ${card.name} is not a creature you control` };
     out.push({ id, name: card.name });
@@ -798,8 +812,27 @@ export function normalizePolicySpec(ledger, op, board, { issuer = 'steve', previ
   const cardsSource = rawConstraint.cards !== undefined ? { cards: rawConstraint.cards }
     : op.cards !== undefined ? op
       : prevConstraint?.cards?.length && kind !== 'open' ? { cards: prevConstraint.cards.map(c => c.id) } : { cards: [] };
-  const checkedCards = checkCards(cardsSource, kind, board);
+  // Environment 47: which actions a hold policy holds (HOLD_ACTIONS). Left out, the card's zone decides it, as before,
+  // and the ledger marks it "defaulted" so we can see how often he doesn't say.
+  const actionsInput = rawConstraint.actions !== undefined ? rawConstraint.actions : op.actions !== undefined ? op.actions : undefined;
+  let actions = null;
+  let actionsSource = null;
+  if (actionsInput !== undefined && actionsInput !== null && !(Array.isArray(actionsInput) && !actionsInput.length)) {
+    if (kind !== 'hold') return { error: `"actions" belongs to a hold policy (which actions it holds); a ${kind} policy doesn't take it.`, fields: ['actions'] };
+    actions = [...new Set(asStringList(actionsInput).map(a => a.toLowerCase().replace(/[\s-]+/gu, '_')))];
+    const bad = actions.filter(a => !HOLD_ACTIONS.includes(a));
+    if (bad.length || !actions.length) return { error: `"actions" lists what the hold holds, from: ${HOLD_ACTIONS.join(', ')}${bad.length ? ` ("${bad.join('", "')}" isn't one)` : ''}.`, fields: ['actions'] };
+    actionsSource = 'stated';
+  } else if (kind === 'hold' && prevConstraint?.kind === 'hold' && prevConstraint?.actions?.length && prevConstraint.actions_source === 'stated') {
+    actions = [...prevConstraint.actions];
+    actionsSource = 'stated';
+  }
+  const checkedCards = checkCards(cardsSource, kind, board, { actions });
   if (checkedCards.error) return checkedCards;
+  if (kind === 'hold' && !actions) {
+    actions = [...DEFAULT_HOLD_ACTIONS];
+    actionsSource = 'defaulted';
+  }
   // Environment 35: a defend commitment on a creature that can't block now (Ketramose at 6 of 7 cards in exile, game
   // 2026-12-18_03-47 policy11: "Keep Ketramose home; it cannot block yet"). Brad's three cases:
   // - immediate (bound to this turn): refused, unless "prerequisite" says how the missing condition will be met;
@@ -955,7 +988,7 @@ export function normalizePolicySpec(ledger, op, board, { issuer = 'steve', previ
       priority,
       scope: { decisions, phases, players, cards: scopeCards },
       condition: { when },
-      constraint: { strength, kind, cards: checkedCards.cards },
+      constraint: { strength, kind, cards: checkedCards.cards, ...(actions && { actions, actions_source: actionsSource }) },
       exception: { overridable, unless_tags, ...(unless_text && { unless_text }) },
       lifetime: { bind, review_on },
       ...(defendCondition && { defend_condition: defendCondition }),
@@ -1937,7 +1970,10 @@ function policyBracket(v, traceOutcome = null) {
     const tierTag = v.authority === 'operator' ? 'T1-OP' : (v.authority_tier === 2 ? 'T2' : 'T3');
     parts.push(`${tierTag} P${v.priority ?? 3} ${v.strength ?? defaultStrengthForKind(v.kind ?? 'open')}`);
   }
-  if (v.cards?.length) parts.push(`${v.kind}: ${cardList(v.cards)}`);
+  // Environment 47: a hold says which actions it holds; "(default)" when he didn't say.
+  const held = v.kind === 'hold' && v.constraint?.actions?.length
+    ? ` ${v.constraint.actions.join('/')}${v.constraint.actions_source === 'defaulted' ? ' (default)' : ''}` : '';
+  if (v.cards?.length) parts.push(`${v.kind}${held}: ${cardList(v.cards)}`);
   else if (hasEnriched && v.kind && v.kind !== 'open') parts.push(v.kind);
   if (v.scope?.decisions?.length) parts.push(`on ${v.scope.decisions.join('/')}`);
   if (v.scope?.phases?.length) parts.push(`in ${v.scope.phases.join('/')}`);
@@ -2065,6 +2101,24 @@ export function renderFilteredLedger(ledger, policyTrace = null) {
   return lines.join('\n');
 }
 
+/**
+ * Active holds (policies and hold plans) that hold playing a land, and the land cards they name (environment 47).
+ * For the land-drop line and the land_drop evidence: a fact about his own ledger, never advice.
+ */
+export function landDropHolds(ledger, landIds = []) {
+  const ids = new Set(landIds.map(String));
+  const out = [];
+  for (const e of ledger?.entries ?? []) {
+    if (e.status !== 'active') continue;
+    const v = e.versions?.at(-1) ?? e;
+    if ((v.constraint?.kind ?? v.kind) !== 'hold') continue;
+    if (!(v.constraint?.actions ?? DEFAULT_HOLD_ACTIONS).includes('play_land')) continue;
+    const cards = (v.constraint?.cards ?? v.cards ?? []).filter(c => ids.has(String(c.id)));
+    if (cards.length) out.push({ id: e.id, cards, actions_source: v.constraint?.actions_source ?? 'defaulted' });
+  }
+  return out;
+}
+
 export function openFlags(ledger) {
   return ledger.flags.filter((f) => !f.resolved_at && find(ledger, f.plan)?.status === 'active');
 }
@@ -2121,7 +2175,13 @@ export function evaluateMechanicalConstraint(v, p, move) {
   let offered;
   if (kind === 'protect') offered = ids.filter((id) => choices.some((c) => String(c.id) === id && (c.choice_type === 'attacker' || c.choice_type === 'blocker')));
   else if (kind === 'defend') offered = ids.filter((id) => choices.some((c) => String(c.id) === id && (c.choice_type === 'attacker' || c.choice_type === 'blocker')));
-  else if (kind === 'hold') offered = ids.filter((id) => choices.some((c) => String(c.id) === id && PLAY.has(c.action)));
+  else if (kind === 'hold') {
+    // Environment 47: only the actions the hold names (a flashback cast counts as cast). Older holds held all three.
+    const held = new Set(v?.constraint?.actions ?? v?.actions ?? DEFAULT_HOLD_ACTIONS);
+    const heldChoice = (id) => choices.some((c) => String(c.id) === id && held.has(choiceActionKind(c)));
+    offered = ids.filter(heldChoice);
+    hit.splice(0, hit.length, ...hit.filter(heldChoice));
+  }
   else offered = ids.filter((id) => choices.some((c) => String(c.id) === id && (PLAY.has(c.action) || c.choice_type === 'attacker')));
   let verdict = 'unrelated';
   if (kind === 'hold') verdict = hit.length ? 'contradicts' : offered.length ? 'consistent' : 'unrelated';

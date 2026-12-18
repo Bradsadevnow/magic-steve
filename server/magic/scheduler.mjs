@@ -737,8 +737,10 @@ export function auditPolicyCompliance({ ledger, policyTrace, p, reply = {}, move
     const mandatory = (tr.authority_tier ?? 2) <= 2 && (tr.strength === 'forbid' || tr.strength === 'require');
     const verifiedExc = exceptionAudit?.target_policy === tr.id && exceptionAudit.status === 'verified';
 
-    // 1. Cast-payment preservation check for protected untapped mana permanents.
-    if (tr.kind === 'protect' && cast) {
+    // 1. Cast-payment preservation check for protected untapped mana permanents. Environment 47: a hold scoped to
+    // spend_mana is the same check.
+    const holdsMana = tr.kind === 'hold' && (v.constraint?.actions ?? []).includes('spend_mana');
+    if ((tr.kind === 'protect' || holdsMana) && cast) {
       const protectedMana = (tr.cards || [])
         .map(ref => bf.find(c => c.id === ref.id))
         .filter(c => c && c.tapped !== true && hasManaAbility(c));

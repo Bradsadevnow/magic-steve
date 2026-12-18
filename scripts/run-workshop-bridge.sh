@@ -26,6 +26,11 @@ CP="$OVERLAY;$BRIDGE_CLASSES;$(cat "$CP_FILE")"
 LOG_DIR="${MAGIC_BRIDGE_LOG_DIR:-$(pwd -W)}"
 LOG="$LOG_DIR/steve-bridge-game-$PORT.log"
 USERNAME="${MAGIC_BRIDGE_USERNAME:-Steve}"
+# Steve vs. Steven: "bridge" hosts a table with two human seats; a table id joins one (both empty for a CPU match).
+OPPONENT_TYPE="${MAGIC_BRIDGE_OPPONENT_TYPE:-cpu}"
+TABLE_ID="${MAGIC_BRIDGE_TABLE_ID:-}"
+TABLE_ARGS=()
+if [ -n "$TABLE_ID" ]; then TABLE_ARGS=("-Dxmage.bridge.tableId=$TABLE_ID"); fi
 cd "${MAGIC_BRIDGE_LOG_DIR:-$MB/Mage.Client.Bridge}"
 printf 'Commander bridge overlay: %s\n' "$OVERLAY"
 exec java $JVM_OPENS -Xmx1024m \
@@ -34,4 +39,5 @@ exec java $JVM_OPENS -Xmx1024m \
   "-Dxmage.bridge.opponentDeck=$OPPONENT" -Dxmage.bridge.opponentName=Mage \
   "-Dxmage.bridge.gameType=$GAME_TYPE" "-Dxmage.bridge.deckType=$DECK_TYPE" \
   "-Dxmage.bridge.terminalFile=$TERMINAL_FILE" \
+  "-Dxmage.bridge.opponentType=$OPPONENT_TYPE" "${TABLE_ARGS[@]}" \
   "-Dxmage.bridge.bridgelog=$LOG" -cp "$CP" mage.client.bridge.BridgeClient

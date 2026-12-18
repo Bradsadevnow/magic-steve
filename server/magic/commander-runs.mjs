@@ -85,14 +85,16 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
     const seat = (deck, file, ref) => ({
       ref, id: deck.id, name: deck.name, commander: deck.draft.commander, version: deck.version, sha256: file.sha256,
     });
-    const setup = { format, steve: input.steve, opponent: input.opponent, provider: pilot.provider, count, run, temperature, rules, shared,
+    // Steve vs. Steven (2026-12-18): the opponent seat is a second instance of Steve's loop instead of XMage's AI.
+    const opponentPilot = input.opponent_pilot === 'steven' ? 'steven' : 'xmage';
+    const setup = { format, steve: input.steve, opponent: input.opponent, opponent_pilot: opponentPilot, provider: pilot.provider, count, run, temperature, rules, shared,
       deck_memory: emptyChosen ? 'empty' : 'latest', review: input.review !== false,
       ...(input.model != null && { model: pilot.model }) };
     return {
       setup,
       settings: {
         seats: { steve: seat(steve, files.deck, setup.steve), opponent: seat(opponent, files.opponent, setup.opponent) },
-        format: formatSpec.gameType, game_format: format, starting_life: formatSpec.startingLife, opponent_pilot: 'XMage',
+        format: formatSpec.gameType, game_format: format, starting_life: formatSpec.startingLife, opponent_pilot: opponentPilot === 'steven' ? 'Steven' : 'XMage',
         env_version: ENV_VERSION,
         prompt_sha256: promptSha, prompt_library_version: pinnedPrompts.library.version,
         inference_endpoint: pilot.endpoint ?? null,
@@ -107,7 +109,7 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
         knowledge_revisions: library.map(({ id, revision }) => ({ id, revision })),
         rules: rules ? { effective: rulesData.effective } : null,
       },
-      input: { mode: 'knowledge', run_mode: run, launch: true, file, rules, temperature,
+      input: { mode: 'knowledge', run_mode: run, launch: true, file, rules, temperature, ...(opponentPilot === 'steven' && { opponent: 'steven' }),
         calibration, paused: calibration || input.paused === true, review: calibration || input.review !== false },
       table: { format, deck: steve, opponent, files, pilot, rulesData, library, emptyMemory: memoryMode === 'empty', memoryBranch, pinnedRevision, recallConfig, promptMode, retrievalMode, policyMode, knowledgeRouting, pinnedPrompts, promptSha },
     };

@@ -14,6 +14,8 @@ CHANGES = {
     "mage-bench-mana-auto-tap.patch": Path("mage/client/bridge/processor/BridgeDecisionFlowService.java"),
     "mage-bench-trigger-choices.patch": Path("mage/client/bridge/BridgeCardFormatter.java"),
     "mage-bench-terminal-evidence.patch": Path("mage/client/bridge/processor/BridgeCallbackDispatcher.java"),
+    # Steve vs. Steven: host a table with two human seats for two bridges (inert without -Dxmage.bridge.opponentType=bridge).
+    "mage-bench-bridge-host.patch": Path("mage/client/bridge/BridgeClient.java"),
 }
 
 

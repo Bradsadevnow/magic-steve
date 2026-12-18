@@ -5401,3 +5401,37 @@ body.planner-popout { margin: 0; min-height: 100dvh; background: radial-gradient
   padding-left: .45rem;
   margin-top: .15rem;
 }
+
+/* Steve vs. Steven (2026-12-18): Steven's live strip, a lilac twin of Steve's glow. */
+.mtg-steven { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 3px 10px 3px 4px; border-radius: 999px;
+  font-size: 12px; color: #efe6ff; background: linear-gradient(90deg, rgba(150, 110, 255, .22), rgba(255, 140, 220, .12));
+  border: 1px solid rgba(190, 160, 255, .45); box-shadow: 0 0 12px rgba(170, 130, 255, .28); }
+.mtg-steven-chip { font-weight: 700; letter-spacing: .02em; padding: 2px 9px; border-radius: 999px; color: #fff;
+  background: linear-gradient(120deg, #9b6bff, #ff7ad9, #9b6bff); background-size: 200% 100%;
+  box-shadow: 0 0 10px rgba(255, 122, 217, .55); text-shadow: 0 0 6px rgba(255, 255, 255, .6); animation: steven-shimmer 4s linear infinite; }
+.mtg-steven-chip { text-decoration: none; cursor: pointer; }
+.mtg-steven-chip:hover { filter: brightness(1.15); box-shadow: 0 0 16px rgba(255, 122, 217, .8); }
+.mtg-steven-fact { opacity: .8; }
+.mtg-steven-move { max-width: 26ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mtg-steven-status { font-style: italic; opacity: .9; }
+.mtg-steven.is-thinking .mtg-steven-status::after { content: ' ✧'; animation: steven-twinkle 1.2s ease-in-out infinite; }
+.mtg-steven.is-incomplete { border-color: rgba(255, 190, 90, .6); box-shadow: 0 0 12px rgba(255, 170, 60, .3); }
+.mtg-steven.is-incomplete .mtg-steven-status { color: #ffcf8a; }
+@keyframes steven-shimmer { to { background-position: -200% 0; } }
+@keyframes steven-twinkle { 50% { opacity: .2; } }
+@media (prefers-reduced-motion: reduce) { .mtg-steven-chip, .mtg-steven.is-thinking .mtg-steven-status::after { animation: none; } }
+
+/* Planner split (Steve vs. Steven, 2026-12-18): two seats side by side, Steve pink-gold, Steven lilac. */
+body.pp-split-page { overflow: hidden; }
+body.pp-split-page .pp-app { max-width: none; padding: 0; height: 100dvh; }
+.pp-split { display: grid; grid-template-columns: 1fr 1fr; gap: 0; height: 100dvh; }
+.pp-split-half { width: 100%; height: 100%; border: 0; background: transparent; }
+.pp-split-half.is-steve { box-shadow: inset -1px 0 0 rgba(255, 140, 210, .35); }
+.pp-split-half.is-steven { box-shadow: inset 1px 0 0 rgba(180, 150, 255, .45), inset 18px 0 30px -24px rgba(170, 130, 255, .5); }
+body.pp-embedded .pp-app { padding: 12px 14px 22px; }
+body.pp-seat-steven { background: radial-gradient(circle at 80% 0%, #2c2152 0%, var(--bg) 55%); }
+body.pp-seat-steven .pp-app h1 { background: linear-gradient(120deg, #c9b0ff, #ff9ae0, #c9b0ff); background-size: 200% 100%;
+  -webkit-background-clip: text; background-clip: text; color: transparent; animation: steven-shimmer 5s linear infinite;
+  filter: drop-shadow(0 0 8px rgba(170, 130, 255, .45)); }
+body.pp-seat-steven .pp-app h2 { color: #cdb8ff; }
+@media (prefers-reduced-motion: reduce) { body.pp-seat-steven .pp-app h1 { animation: none; } }

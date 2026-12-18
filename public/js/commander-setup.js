@@ -565,6 +565,7 @@ export class CommanderSetup {
     return {
       format: this.format,
       steve: this.get('steve').value, opponent: this.get('opponent').value, provider: this.get('provider').value,
+      opponent_pilot: this.get('opponent-pilot')?.value === 'steven' ? 'steven' : 'xmage',
       ...(this.get('provider').value === 'local' && { model: this.get('local-model').value }),
       run: this.get('mode').value, temperature: Number(this.get('temperature').value), count: Number(this.get('count').value),
       rules: this.get('rules').checked, shared: this.get('shared').checked, review: this.get('review').checked,
