@@ -29,7 +29,8 @@
  * Warden).
  */
 import { castChoice, hasPayment, paymentFields } from './mana-payment.mjs';
-import { auditPolicyCompliance, resolvePolicies, scheduleOutcome, scheduleTasks, taskMetrics, trackerLines, verifyExceptionRequest } from './scheduler.mjs';
+import { auditPolicyCompliance, resolvePolicies, scheduleOutcome, scheduleTasks, taskMetrics, trackerLines, verifyExceptionRequest, windowStatus } from './scheduler.mjs';
+import { defendRecheck } from './static-facts.mjs';
 import { attemptBrief, attemptLines, attemptMetrics, createAttempts, followUp, inProgress, observeAttempts, startAttempt, usedThisTurn } from './attempts.mjs';
 import { performance } from 'node:perf_hooks';
 import path from 'node:path';
@@ -116,10 +117,11 @@ function startedCasting(p, move, why, by) {
     ...(c.mana_cost && { cost: c.mana_cost, untapped }) };
 }
 import {
-  createLedger, applyOps, raiseFlags, raisePolicyReviewFlags, expireTurnPolicies,
+  createLedger, applyOps, raiseFlags, raisePolicyReviewFlags, raiseContradictionFlag, raiseMissedWindowFlag, expireTurnPolicies,
   renderLedger, renderFilteredLedger, renderPlanning, openFlags, checkAdherence, checkServes,
   observeCommander, reconcileCommander, finishCommanderGoal, estimateTokens as ledgerTokens,
 } from './plans.mjs';
+import { assessLedgerPremises, assessExecutionOutcome } from './premise.mjs';
 
 const MAX_DECISIONS = 3000;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -331,7 +333,7 @@ async function playGameLoop({
   control = null, recall = null, recallKnowledge = null, rules = null, deckMemory = '', captureVisibleState = false, commander = false, format = null, sideboard = [], promptMode = 'modular',
   retrievalMode = 'hybrid', policyMode = 'shadow', knowledgeRouting = 'both', deckMemoryRevision = null, knowledgeRevisions = null,
   context = null, scheduler = 'shadow', investigateHandlers = null, pinnedPrompts = null, calibration = false, readTerminal = null,
-  matchup = null,
+  matchup = null, stackDelayMs = 0,
 }, keepObserver) {
   // matchup (environment 24, archetypes.mjs): both seats' archetypes and themes, the opponent's as disclosed to Steve.
   // It opens every prompt and gates which knowledge applies. Null for games without labelled decks.
@@ -653,7 +655,7 @@ async function playGameLoop({
           a.applied = r.applied;
           a.rejected = r.rejected;
           if (!r.rejected.length) { a.result = 'ok'; result = r; }
-          else if (attempt === 2 && r.applied.length) { a.result = 'partial'; result = r; }
+          else if (attempt === 2 && r.applied.length && !r.rolled_back) { a.result = 'partial'; result = r; }
           else a.result = 'rejected_ops';
         }
       }
@@ -735,13 +737,40 @@ async function playGameLoop({
     const observed = observeCommander(ledger, before);
     let planningChanges = [];
     let planningTrigger;
-    if (planningOn) {
+    // Environment 35: while a spell or ability is being put together, the board is between zones (Solitude off the
+    // hand, Ketramose half-exiled as its evoke cost). Game 2026-12-18_03-09 #84 planned there and read "Solitude is no
+    // longer available". Flags and planning wait for the next priority stop.
+    const midCast = Boolean(casting) && !isPriority(p);
+    if (planningOn && midCast) {
+      if (commander) pendingPlanningChanges.push(...observed);
+      planningTrigger = commander ? { status: 'deferred', reason: 'spell_in_progress' } : undefined;
+    } else if (planningOn) {
       if (commander) pendingPlanningChanges.push(...observed);
       const turnNow = turnOf(p.context);
       if (turnNow) observed.push(...expireTurnPolicies(ledger, turnNow));
       if (p.board) {
         raiseFlags(ledger, p.board, { turn: turnNow, decision: totals.decisions + 1 });
         raisePolicyReviewFlags(ledger, { tags: situationTags(boardFacts(p)), turn: turnNow, decision: totals.decisions + 1 });
+        if (commander) {
+          for (const c of assessLedgerPremises(ledger, p.board, { context: p.context })) {
+            raiseContradictionFlag(ledger, {
+              planId: c.entry.parent || c.entry.id, entryId: c.entry.id,
+              premise: c.assessment.premise, reason: c.assessment.reason,
+              evidenceKey: c.assessment.evidence_key, ruleRef: c.assessment.rule_ref,
+              turn: turnNow, decision: totals.decisions + 1,
+            });
+          }
+          for (const task of (ledger.entries ?? []).filter(e => e.type === 'task' && e.status === 'active')) {
+            const win = windowStatus(task.versions?.at(-1)?.window, p.context);
+            if (win.closed) {
+              raiseMissedWindowFlag(ledger, {
+                planId: task.parent || task.id, entryId: task.id,
+                window: task.versions.at(-1).window, phaseLabel: win.phase,
+                turn: turnNow, decision: totals.decisions + 1,
+              });
+            }
+          }
+        }
       }
       const flags = commander ? openFlags(ledger).filter(flag => !reviewedFlags.has(flag.id)) : [];
       planningTrigger = commander ? commanderPlanningTrigger(p, {
@@ -761,6 +790,13 @@ async function playGameLoop({
         if (!commander) lastPlannedTurn = turnNow;
         const pendingCount = pendingPlanningChanges.length;
         const { applied, completed } = await plan(p, turnNow, planningTrigger);
+        // Environment 35: strategy changes per turn, with his reasons, for review (observational).
+        for (const c of (applied ?? []).filter(c => c.type === 'strategy' && c.op === 'establish')) {
+          totals.strategy_changes ??= { count: 0, by_turn: {}, why: [] };
+          totals.strategy_changes.count += 1;
+          totals.strategy_changes.by_turn[turnNow] = (totals.strategy_changes.by_turn[turnNow] ?? 0) + 1;
+          if (c.why) totals.strategy_changes.why.push({ turn: turnNow, id: c.id, why: c.why });
+        }
         if (commander) {
           planningTrigger.status = completed ? 'completed' : 'incomplete';
           failedPlanning = completed ? null : { turn: turnNow, reason: planningTrigger.reason, pending: pendingPlanningChanges.length };
@@ -834,7 +870,27 @@ async function playGameLoop({
     // Environment 34: move open execution attempts along with what the game shows now, before scheduling.
     const tracking = scheduler === 'shadow' && planningOn;
     const closedNow = tracking ? observeAttempts(attempts, { p, logText: evidence.logText, ledger, n: row.n, priority: isPriority(p) }) : [];
-    if (closedNow.length) row.execution_closed = closedNow.map(attemptBrief);
+    if (closedNow.length) {
+      row.execution_closed = closedNow.map(attemptBrief);
+      if (commander && p.board) {
+        const assessments = [];
+        for (const closedAttempt of closedNow) {
+          const oa = assessExecutionOutcome({ attempt: closedAttempt, ledger, board: p.board });
+          if (!oa) continue;
+          closedAttempt.outcome_assessment = oa;
+          assessments.push(oa);
+          if (oa.planner_review === 'requested') {
+            raiseContradictionFlag(ledger, {
+              planId: oa.plan_id ?? oa.task_id, entryId: oa.task_id,
+              premise: oa.premise || oa.expected_effect, reason: oa.reason || oa.observed_state,
+              evidenceKey: oa.evidence_key, ruleRef: oa.rule_ref,
+              turn, decision: row.n,
+            });
+          }
+        }
+        if (assessments.length) row.outcome_assessments = assessments;
+      }
+    }
     const schedule = tracking && !onlyPass(p)
       ? scheduleTasks(ledger, p, { inProgress: inProgress(attempts), usedAt: usedThisTurn(attempts, turn) }) : null;
     if (schedule) row.schedule = schedule;
@@ -867,6 +923,8 @@ async function playGameLoop({
         row.decided_by = null;
         next = current;
       } else {
+        // Give live/streamed viewers a moment to see opponent spells or triggers on the stack before auto-passing.
+        if (stackDelayMs > 0 && p.stack?.length && !control?.shouldStop?.()) await sleep(stackDelayMs);
         const r = await warden.act('table_runtime', 'mtg_pass', {}, 'Passing is the only legal option.');
         captureExecution('runtime', r);
         record.receipt(r.receipt);
@@ -928,10 +986,25 @@ async function playGameLoop({
         const tracker = schedule ? trackerLines(schedule, ledger, activeTrace, attemptLines(attempts, closedNow)) : [];
         if (schedule) row.schedule.tracker = tracker;
         if (tracker.length) prompt = `=== TASK TRACKER ===\n${tracker.join('\n')}\n\n${prompt}`;
+        // Environment 35: a defend commitment rechecked when the combat window arrives.
+        const recheck = planningOn ? defendRecheck(ledger, p) : [];
+        if (recheck.length) {
+          row.defend_recheck = recheck;
+          prompt = `=== COMMITMENTS RECHECKED ===\n${recheck.join('\n')}\n\n${prompt}`;
+        }
         if (planningOn) {
           // Only the active ledger goes in; its full history stays in plans.jsonl.
           row.ledger_tokens = ledgerTokens(ledgerText);
           prompt = `=== GOALS & PLANS ===\n${ledgerText}\n\n${prompt}`;
+          if (commander && p.board) {
+            const contradictions = assessLedgerPremises(ledger, p.board, { context: p.context });
+            if (contradictions.length) {
+              row.premise_contradictions = contradictions.map((c) => ({ entry: c.entry.id, ...c.assessment }));
+              const warnLines = contradictions.map((c) =>
+                `- ${c.entry.id}: ${c.assessment.reason} (${c.assessment.board_evidence}; ${c.assessment.rule_ref})`);
+              prompt = `=== PREMISE CONTRADICTION (TRUTH OVER STRATEGY) ===\nAn active plan/task relies on a premise contradicted by the board and rules. Strategic authority does NOT override game rules — do not follow the contradicted premise; play truthfully and request reconsideration:\n${warnLines.join('\n')}\n\n${prompt}`;
+            }
+          }
         }
         // Coaching only: Brad's recent coaching this game, recorded on the row.
         const coachNotes = control?.coachNotes?.() || '';

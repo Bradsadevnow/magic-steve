@@ -96,3 +96,50 @@ test('env 34: the attempt a decision belongs to sits beside, never over, the War
   assert.deepEqual(timeline[0].execution, { id: 'x1', task: 'task2', step: 'ability', credited: false });
   assert.ok(timeline[0].flags.includes('Task divergence'));
 });
+
+test('cognitive debugger surfaces recorded rationale, provenance, automatic passes, and contradiction/outcome flags', () => {
+  const history = {
+    plans: [
+      {
+        n: 2, at_decision: 1, turn: 1, trigger: { reason: 'scheduled_review' },
+        ledger_after: { revision: 4, entries: [] },
+        applied: [{ op: 'establish', id: 'strategy1', type: 'strategy', text: 'Control board', why: 'Hold interaction' }],
+        rejected: [{ op: { op: 'establish', type: 'plan' }, admission: 'contradicted', error: 'Indestructible', premise_assessment: { status: 'contradicted', rule_ref: '702.12b' } }],
+        rolled_back: true,
+      },
+    ],
+    decisions: [
+      {
+        n: 1, turn: 1, message: 'Play instants and activated abilities', outcome: 'passed', decided_by: 'steve',
+        choices: [{ id: 'p9', name: 'Solitude', action: 'cast' }],
+        attempts: [{ n: 1, result: 'ok', parsed: { choice: 'no', why: 'Hold Solitude for Mage next threat.', serves: 'none' } }],
+        premise_contradictions: [{ entry: 'task1', reason: 'Ketramose is indestructible' }],
+      },
+      {
+        n: 2, turn: 1, message: 'Play instants and activated abilities', outcome: 'auto_passed', decided_by: 'auto',
+        choices: [],
+        schedule: { tasks: [{ id: 'task1', status: 'missed_window', reason: 'window "before_blockers" closed' }] },
+        outcome_assessments: [{ execution_result: 'unknown', expected_effect: 'Ketramose removed', observed_state: 'Remains', premise_assessment: 'contradicted', planner_review: 'requested' }],
+      },
+    ],
+  };
+
+  const d1 = plannerAudit(history, 1);
+  assert.equal(d1.frame.move, 'passed');
+  assert.deepEqual(d1.frame.choices, [{ id: 'p9', name: 'Solitude', action: 'cast' }]);
+  assert.equal(d1.frame.reasoning.is_automatic, false);
+  assert.equal(d1.frame.reasoning.rationale, 'Hold Solitude for Mage next threat.');
+  assert.equal(d1.frame.planner_provenance.n, 2);
+  assert.equal(d1.frame.planner_provenance.ran_here, true);
+  assert.equal(d1.frame.planner_provenance.ledger_revision, 4);
+  assert.equal(d1.frame.planner_provenance.rolled_back, true);
+  assert.ok(d1.timeline[0].flags.includes('Premise contradiction'));
+
+  const d2 = plannerAudit(history, 2);
+  assert.equal(d2.frame.reasoning.is_automatic, true);
+  assert.equal(d2.frame.reasoning.rationale, null);
+  assert.equal(d2.frame.planner_provenance.ran_here, false);
+  assert.equal(d2.frame.planner_provenance.at_decision, 1);
+  assert.ok(d2.timeline[1].flags.includes('Outcome mismatch'));
+  assert.ok(d2.timeline[1].flags.includes('Missed window'));
+});

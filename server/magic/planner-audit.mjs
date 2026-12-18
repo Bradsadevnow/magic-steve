@@ -42,18 +42,36 @@ export function plannerAudit(history, selectedN = null) {
     if (!plansAt.has(plan.at_decision)) plansAt.set(plan.at_decision, []);
     plansAt.get(plan.at_decision).push(plan);
   }
+  // Environment 35: strategy changes per turn, an observation only (Brad: two changes in a turn can be right).
+  const strategyByTurn = new Map();
+  for (const plan of plans) {
+    const n = (plan.applied ?? []).filter(c => c.type === 'strategy' && c.op === 'establish').length;
+    if (n) strategyByTurn.set(plan.turn, (strategyByTurn.get(plan.turn) ?? 0) + n);
+  }
   const timeline = decisions.map(row => {
     const planning = plansAt.get(row.n) ?? [];
     const flags = [];
     if ((row.attempts?.length ?? 0) > 1 || planning.some(plan => (plan.attempts?.length ?? 0) > 1)) flags.push('Retry');
     if (ATTENTION.test(row.outcome ?? '') || row.attempts?.some(attempt => attempt.error) || row.brad_move?.error) flags.push('Execution issue');
     if (conflict(row) || row.claim_mismatch) flags.push('Plan or policy conflict');
+    if (row.premise_contradictions?.length || planning.some(plan =>
+      plan.rejected?.some(r => r.admission === 'contradicted') ||
+      plan.attempts?.some(attempt => attempt.rejected?.some(r => r.admission === 'contradicted')))) {
+      flags.push('Premise contradiction');
+    }
+    if (row.outcome_assessments?.length) flags.push('Outcome mismatch');
+    if (row.schedule?.tasks?.some(t => t.status === 'missed_window') ||
+      row.audit?.before?.ledger?.flags?.some(f => !f.resolved_at && f.kind === 'missed_window')) {
+      flags.push('Missed window');
+    }
     if (row.schedule?.outcome?.dependency_violation) flags.push('Ahead of plan');
     if (row.execution?.divergence && row.execution.divergence.at === row.n) flags.push('Task divergence');
     if (planning.some(plan => plan.rejected?.length || plan.outcome === 'plan_failed' ||
       plan.attempts?.some(attempt => attempt.error || attempt.rejected?.length))) flags.push('Planner rejection');
     if (planning.some(plan => plan.applied?.some(change => change.type === 'strategy' && ['establish', 'revise', 'abandon'].includes(change.op))) ||
       row.planning_evidence?.some(change => change.type === 'strategy')) flags.push('Strategy change');
+    const turnChanges = planning.some(plan => plan.applied?.some(c => c.type === 'strategy' && c.op === 'establish')) ? strategyByTurn.get(planning[0].turn) ?? 0 : 0;
+    if (turnChanges > 1) flags.push(`Strategy churn (${turnChanges} this turn)`);
     return {
       n: row.n, turn: row.turn, message: row.message, move: describeMove(row), flags,
       task: row.schedule?.outcome && row.schedule.outcome.kind !== 'none_ready'
@@ -84,8 +102,42 @@ export function plannerAudit(history, selectedN = null) {
   const following = decisions[decisions.indexOf(row) + 1];
   const eventsAt = n => (history.events ?? []).filter(event => event.at_decision === n && (event.event_count > 0 ||
     (event.event_count == null && event.history && !/^No game events recorded yet\.?$/iu.test(event.history.trim()))));
+  const okAttempt = [...(row.attempts ?? [])].reverse().find(a => ['ok', 'reconsider', 'overridden'].includes(a.result));
+  const lastAttempt = row.attempts?.at(-1) ?? null;
+  const originPlan = plans.findLast(plan => Number.isSafeInteger(plan.at_decision) && plan.at_decision <= row.n) ?? null;
+  const plannerOps = (originPlan?.applied ?? originPlan?.attempts?.at(-1)?.applied ?? [])
+    .filter(a => a && (a.why || a.text || a.premise_assessment))
+    .map(({ op, id, type, text, why, premise_assessment }) => ({ op, id, type, text: text ?? null, why: why ?? null, premise_assessment: premise_assessment ?? null }));
+  const plannerRejected = (originPlan?.rejected ?? originPlan?.attempts?.at(-1)?.rejected ?? [])
+    .map(({ op, error, admission, premise_assessment }) => ({ op, error, admission: admission ?? null, premise_assessment: premise_assessment ?? null }));
   const frame = {
-    n: row.n, turn: row.turn, message: row.message, outcome: row.outcome, actor: row.decided_by, table: history.table ?? null,
+    n: row.n, turn: row.turn, message: row.message, move: describeMove(row), outcome: row.outcome, actor: row.decided_by, table: history.table ?? null,
+    choices: (row.choices ?? []).map(ch => ({
+      id: ch?.id ?? ch?.index ?? null,
+      name: ch?.name || ch?.description || String(ch),
+      action: ch?.action || ch?.choice_type || null,
+    })),
+    reasoning: {
+      is_automatic: ['auto', 'runtime'].includes(row.decided_by),
+      rationale: okAttempt?.parsed?.why ?? lastAttempt?.parsed?.why ?? null,
+      serves: okAttempt?.parsed?.serves ?? row.serves ?? null,
+      defer: okAttempt?.parsed?.defer ?? null,
+      depends_on: okAttempt?.parsed?.depends_on ?? null,
+      lessons_cited: row.lessons_cited ?? okAttempt?.parsed?.lessons ?? [],
+    },
+    planner_provenance: originPlan ? {
+      n: originPlan.n,
+      at_decision: originPlan.at_decision,
+      turn: originPlan.turn ?? null,
+      ran_here: originPlan.at_decision === row.n,
+      ledger_revision: originPlan.ledger_after?.revision ?? version ?? null,
+      trigger: originPlan.trigger?.reason ?? null,
+      ops: plannerOps,
+      rejected: plannerRejected,
+      rolled_back: Boolean(originPlan.rolled_back || originPlan.attempts?.at(-1)?.rolled_back),
+    } : null,
+    premise_contradictions: row.premise_contradictions ?? [],
+    outcome_assessments: row.outcome_assessments ?? [],
     context: auditBefore?.context ?? row.context,
     before: { revision, observation: observationId ?? observation?.observation ?? null,
       turn: auditBefore?.turn ?? observation?.turn ?? row.turn ?? null,

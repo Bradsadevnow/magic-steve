@@ -264,16 +264,7 @@ export class MagicTable {
     }
     this.turnBanner = get('table-turn-banner');
     this.topline = get('table-topline');
-    const feedbackRoot = get('table-decision-feedback');
-    this.feedback = feedbackRoot ? new DecisionFeedback(document, feedbackRoot, {
-      load: async (game, n) => {
-        const data = await this.api(`/api/magic/scores?game=${encodeURIComponent(game)}`);
-        if (!data?.ok) throw new Error(data?.error || 'Could not load feedback.');
-        return data.scores?.[n];
-      },
-      save: (payload, button) => this.saveScore(payload, button),
-      onOpen: () => onFeedback?.(),
-    }) : null;
+    this.feedback = null;
     this.decisionBody = get('table-decision-body');
     this.proposal = get('table-proposal');
     this.proposalBody = get('table-proposal-body');
@@ -1625,12 +1616,9 @@ export class MagicTable {
     this.historyList.replaceChildren();
     const scoredList = Object.values(this.scores);
     if (this.scoreSummary) {
-      if (scoredList.length) {
-        const avg = (scoredList.reduce((a, s) => a + s.score, 0) / scoredList.length).toFixed(2);
-        this.scoreSummary.textContent = `${scoredList.length} scored · avg ${avg}/4`;
-      } else {
-        this.scoreSummary.textContent = decisions.length ? 'Open Feedback to rate a move in Steve’s dock' : '';
-      }
+      this.scoreSummary.textContent = scoredList.length
+        ? `${scoredList.length} historical rating${scoredList.length === 1 ? '' : 's'} recorded`
+        : '';
     }
     for (const d of [...decisions].reverse()) {
       if (d.decided_by === 'auto' && !d.planning_evidence?.length) continue;
@@ -1668,16 +1656,13 @@ export class MagicTable {
       const gameId = this.table?.game?.id;
       if (gameId && !['runtime', 'auto'].includes(d.decided_by)) {
         const actions = el('div', 'table-history-actions');
-        const detailBtn = el('button', 'table-talk-open', saved ? `★ ${saved.score}/4 · Edit feedback` : '☆ Feedback');
-        detailBtn.type = 'button';
-        detailBtn.addEventListener('click', () => this.feedback?.open(gameId, d));
         const inspectBtn = el('button', 'table-talk-open', this.inspectOpenN === d.n ? 'Hide prompt' : '🔍 Prompt & Raw');
         inspectBtn.type = 'button';
         inspectBtn.addEventListener('click', () => void this.toggleInspect(gameId, d.n));
         const talk = el('button', 'table-talk-open', '💬 Talk it through');
         talk.type = 'button';
         talk.addEventListener('click', () => void this.openTalk(gameId, d.n));
-        actions.append(detailBtn, inspectBtn, talk);
+        actions.append(inspectBtn, talk);
         item.append(actions);
 
         if (this.inspectOpenN === d.n) {

@@ -329,6 +329,7 @@ export function createMagicRuntime({
         const res = await playGame({
           bridge, callModel: workshop?.pilot?.call ?? callModel, record, mode: opts.mode, temperature: opts.temperature, maxTokens: opts.max_tokens, log, control, recall: gameRecall,
           captureVisibleState: Boolean(workshop), commander: Boolean(workshop), format,
+          stackDelayMs: opts.run_mode === 'benchmark' ? 0 : 500,
           sideboard: workshop?.deck?.draft?.sideboard ?? [],
           promptMode, retrievalMode, policyMode, knowledgeRouting,
           readTerminal: table?.terminalFile ? () => readTerminalEvidence(table.terminalFile) : null,

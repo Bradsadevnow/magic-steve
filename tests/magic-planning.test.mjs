@@ -267,7 +267,7 @@ test('Commander keeps its game goal across a pivot and records observed accompli
     { op: 'fail', id: 'goal1', why: 'The drain line stalled' },
     { op: 'abandon', id: 'plan1', why: 'My pressure is better spent attacking' },
     { op: 'abandon', id: 'strategy1', why: 'Pivot to combat' },
-    { op: 'establish', type: 'strategy', for: 'goal1', text: 'Win through combat' },
+    { op: 'establish', type: 'strategy', for: 'goal1', text: 'Win through combat', why: 'Lathril was removed; the Elves can still attack' },
   ], { planning: 2, decision: 5 });
   assert.equal(second.rejected.length, 2, 'goal1 cannot fail mid-game, and plan1 already completed with its objective');
   assert.equal(second.ledger.entries.find(entry => entry.id === 'goal1').status, 'active');
@@ -303,7 +303,7 @@ test('Commander loop records the pivot with the next decision and a cast as evid
     ] },
     { choice: 'p3', serves: 'task1' },
     { ops: [{ op: 'abandon', id: 'strategy1', why: 'Combat gives us a better line' },
-      { op: 'establish', type: 'strategy', for: 'goal1', text: 'Win through combat' }] },
+      { op: 'establish', type: 'strategy', for: 'goal1', text: 'Win through combat', why: 'Lathril is gone; the Elves can attack' }] },
     { choice: 'p8', serves: 'none' },
   ];
   const result = await playGame({ bridge, record, commander: true, captureVisibleState: true, callModel: async () => ({ content: JSON.stringify(replies.shift()) }) });
@@ -767,4 +767,15 @@ test('env 34 end to end: a uses task is ready, his attempt diverges at the abili
   assert.deepEqual(fourth.execution_closed.map(a => [a.id, a.result]), [['x1', 'unknown']]);
   assert.deepEqual([result.totals.tasks.attempts, result.totals.tasks.divergences, result.totals.tasks.attempt_results], [1, 1, { unknown: 1 }]);
   assert.match(result.attempts[0].notes.at(-1), /A spell was countered/u);
+});
+
+test('env 35: a new strategy after the first needs a why saying what changed', () => {
+  const first = applyOps(createLedger({ commander: true }), [{ op: 'establish', type: 'strategy', for: 'goal1', text: 'Race them' }], { planning: 1, decision: 1 });
+  assert.deepEqual(first.rejected, []);
+  const close = { op: 'abandon', id: 'strategy1', why: 'Racing loses to two Lords' };
+  const bare = applyOps(first.ledger, [close, { op: 'establish', type: 'strategy', for: 'goal1', text: 'Stabilize instead' }], { planning: 2, decision: 5 });
+  assert.equal(bare.rejected.length, 1);
+  assert.match(JSON.stringify(bare.rejected), /give \\"why\\" saying what changed/);
+  const reasoned = applyOps(first.ledger, [close, { op: 'establish', type: 'strategy', for: 'goal1', text: 'Stabilize instead', why: 'They cast two Lords and I am at 5' }], { planning: 2, decision: 5 });
+  assert.deepEqual(reasoned.rejected, []);
 });

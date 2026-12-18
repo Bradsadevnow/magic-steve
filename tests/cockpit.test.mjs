@@ -456,16 +456,20 @@ test('Planner sends its existing frame only to a targeted idle Game Table', asyn
   assert.equal(await findOpenGameTable(channel, 'probe', 1), 'current');
 });
 
-test('history opens dock feedback and a late save cannot contaminate the next game scores', async () => {
+test('history exposes Prompt & Raw and Talk it through without 0-4 rating buttons, and a late save cannot contaminate the next game scores', async () => {
   const table = new MagicTable({ getElementById: () => null, createElement: () => new Element() });
   table.historyList = new Element(); table.scores = {}; table.scoreGameId = 'new-game';
   const d = { n: 1, move: 'Cast an Elf', why: 'Develop mana', decided_by: 'steve' };
   table.table = { game: { id: 'new-game' }, decisions: [d] };
-  const opened = [];
-  table.feedback = { open: (...args) => opened.push(args) };
+  const talked = [];
+  table.openTalk = async (...args) => talked.push(args);
   table.drawHistory([d]);
-  table.historyList.children[0].children.find(n => n.className === 'table-history-actions').children[0].listeners.click();
-  assert.deepEqual(opened, [['new-game', d]]);
+  const btns = table.historyList.children[0].children.find(n => n.className === 'table-history-actions').children;
+  assert.equal(btns.length, 2);
+  assert.match(btns[0].textContent, /Prompt & Raw/);
+  assert.match(btns[1].textContent, /Talk it through/);
+  await btns[1].listeners.click();
+  assert.deepEqual(talked, [['new-game', 1]]);
   table.api = async () => ({ ok: true, entry: { n: 1, score: 0 }, scores: { 1: { n: 1, score: 0 } } });
   await table.saveScore({ game: 'old-game', n: 1, score: 0 });
   assert.deepEqual(table.scores, {}, 'old game feedback stays out of the current game cache');

@@ -9,6 +9,13 @@
 import fs from 'node:fs';
 import { blockAttackers, blockerChoices, blockError } from './block-assignment.mjs';
 import { cardByName, loadCatalog } from './catalog.mjs';
+import { combatRestriction, creatureFacts, landLabel } from './static-facts.mjs';
+
+/** A creature in hand that would enter restricted (Ketramose with 3 of 7 in exile): said before it is cast. */
+const handFacts = (c, board) => {
+  const r = board && c?.power != null ? combatRestriction(c, board) : null;
+  return r && (!r.canAttack || !r.canBlock) ? [`if cast now: ${r.text}`] : [];
+};
 import { lessonLine } from './lessons.mjs';
 import { hasPayment, paymentError, paymentFields } from './mana-payment.mjs';
 import { magicIdentity } from './identity.mjs';
@@ -94,12 +101,16 @@ const PROMPTS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'prompts
  *      why he deferred ("defer"). The exact lines are recorded for the Planner replay; totals.tasks keeps the numbers.
  *  34 / 27 2026-12-18: tasks can name the exact ability they use ("uses": card, id, ability) and are ready only when
  *      that ability on that copy is offered; taking one starts an execution attempt (attempts.mjs) whose follow-ups,
- *      divergence and result (never inferred from the stack emptying) are recorded and shown as in progress. */
+ *      divergence and result (never inferred from the stack emptying) are recorded and shown as in progress.
+ *  35 / 27 2026-12-18: static facts worked out from the board (static-facts.mjs): "can't attack or block now: 6 of 7
+ *      cards in exile", land types ("Hallowed Fountain (Plains Island)") and landwalk against his lands. A this-turn
+ *      defend policy on a creature that can't block is refused unless it says its prerequisite; longer ones are rechecked
+ *      at each combat window. No planning mid-cast. A new strategy needs a why; churn is counted, not punished. */
 export const TABLE_ENV_VERSION = 27;
 // ENV_VERSION is every format game's environment (Modern and Commander share it; Brad moved to Modern on 2026-12-17
 // for 2-player balance). It was COMMANDER_TABLE_ENV_VERSION, and the history above says "Commander only" for the
 // versions from before the move. TABLE_ENV_VERSION is the legacy Table's.
-export const ENV_VERSION = 34;
+export const ENV_VERSION = 35;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -350,8 +361,9 @@ function cardStatusFlags(c, { showTapState = false } = {}) {
   return flags;
 }
 
-function cardLine(c, { showRules = true, showTapState = false } = {}) {
-  const flags = cardStatusFlags(c, { showTapState });
+function cardLine(c, { showRules = true, showTapState = false, facts = [] } = {}) {
+  // facts (environment 35): what the board makes true of this card now, worked out for him (static-facts.mjs).
+  const flags = [...cardStatusFlags(c, { showTapState }), ...facts];
   const prefix = flags.length ? `[${flags.join(', ')}] ` : '';
   const bits = [`${c.id} ${c.name}`];
   if (c.mana_cost) bits.push(c.mana_cost);
@@ -903,12 +915,12 @@ export function renderTurnFeasibility(p, opts = {}) {
   return lines.join('\n');
 }
 
-function manaBlock(you) {
+function manaBlock(you, board = null) {
   if (!you) return '';
   const lands = (you.battlefield || []).filter(isLandCard);
   const untapped = lands.filter((c) => !c.tapped);
   const tapped = lands.filter((c) => c.tapped);
-  const fmt = (c) => `${c.id} ${c.name}`;
+  const fmt = (c) => landLabel(c, board);
   const lines = [`Untapped lands (${untapped.length}): ${untapped.length ? untapped.map(fmt).join(', ') : 'none'}`];
   if (tapped.length) lines.push(`Tapped lands (${tapped.length}): ${tapped.map(fmt).join(', ')}`);
   const manaPerms = (you.battlefield || []).filter(isManaPermanent)
@@ -920,7 +932,7 @@ function manaBlock(you) {
   return lines.join('\n');
 }
 
-function playerBlock(p, { includeHand = true } = {}) {
+function playerBlock(p, { includeHand = true, board = null } = {}) {
   const who = p.is_you ? `${p.name} (you)` : p.name;
   const lines = [`${who}: life ${p.life}, library ${p.library_size}, hand ${p.hand_size ?? (p.hand || []).length}${p.is_active ? ', active player' : ''}`];
   if (p.command_zone?.length) {
@@ -928,7 +940,7 @@ function playerBlock(p, { includeHand = true } = {}) {
   }
   if (includeHand && p.is_you && p.hand?.length) {
     lines.push(' Hand:');
-    for (const c of p.hand) lines.push(cardLine(c));
+    for (const c of p.hand) lines.push(cardLine(c, { facts: handFacts(c, board) }));
   }
   if (p.battlefield?.length) {
     const creatures = p.battlefield.filter(isCreatureCard)
@@ -938,15 +950,16 @@ function playerBlock(p, { includeHand = true } = {}) {
     const lands = p.battlefield.filter(isLandCard);
     if (creatures.length) {
       lines.push(` Creatures (${creatures.length}):`);
-      for (const c of creatures) lines.push(cardLine(c, { showTapState: true }));
+      for (const c of creatures) lines.push(cardLine(c, { showTapState: true, facts: board ? creatureFacts(c, board, p) : [] }));
     }
     if (otherNonlands.length) {
       lines.push(` Other permanents (${otherNonlands.length}):`);
       for (const c of otherNonlands) lines.push(cardLine(c, { showTapState: true }));
     }
     if (lands.length) {
-      const untapped = lands.filter((c) => !c.tapped).map((c) => `${c.id} ${c.name}`);
-      const tapped = lands.filter((c) => c.tapped).map((c) => `${c.id} ${c.name}`);
+      // Land types (environment 35): "Hallowed Fountain (Plains Island)" is an Island for islandwalk.
+      const untapped = lands.filter((c) => !c.tapped).map((c) => landLabel(c, board));
+      const tapped = lands.filter((c) => c.tapped).map((c) => landLabel(c, board));
       const parts = [];
       if (untapped.length) parts.push(`untapped (${untapped.length}): ${untapped.join(', ')}`);
       if (tapped.length) parts.push(`tapped (${tapped.length}): ${tapped.join(', ')}`);
@@ -1079,7 +1092,7 @@ function orderedBoard(board) {
 /** The board on its own, as the decision shows it: for the planning call. */
 export function renderBoard(board) {
   if (!board) return '';
-  return ['Board:', ...orderedBoard(board).map(playerBlock)].join('\n');
+  return ['Board:', ...orderedBoard(board).map(player => playerBlock(player, { board }))].join('\n');
 }
 
 /** The user message for one decision: what's being asked, the board, the legal choices. */
@@ -1151,10 +1164,10 @@ export function renderDecision(p, { recent = '', feasibility = false, paymentGui
     const you = p.board.find((pl) => pl.is_you);
     if (!isMulligan && !isMana) {
       out.push('', '=== BOARD ===');
-      for (const player of orderedBoard(p.board)) out.push(playerBlock(player, { includeHand: false }));
+      for (const player of orderedBoard(p.board)) out.push(playerBlock(player, { includeHand: false, board: p.board }));
     }
     if (you && !isMulligan && (fullContext || isMana)) {
-      out.push('', '=== MANA AVAILABLE ===', manaBlock(you));
+      out.push('', '=== MANA AVAILABLE ===', manaBlock(you, p.board));
     }
     if (you && (isMulligan || isPriority(p))) {
       const opening = feasibility && isMulligan ? openingHandFeasibility(you.hand, you.commanders ?? you.command_zone) : null;
@@ -1170,7 +1183,7 @@ export function renderDecision(p, { recent = '', feasibility = false, paymentGui
       }
       out.push('', `=== YOUR HAND (${you.hand?.length ?? you.hand_size ?? 0}) ===`);
       if (you.hand?.length) {
-        for (const c of you.hand) out.push(cardLine(c));
+        for (const c of you.hand) out.push(cardLine(c, { facts: handFacts(c, p.board) }));
       } else {
         out.push('  (empty)');
       }

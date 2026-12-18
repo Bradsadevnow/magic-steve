@@ -261,6 +261,8 @@ function ledgerView(frame) {
       if (item.schedule?.status) meta.append(tag(item.schedule.status));
       if (item.schedule?.reason) meta.append(sub(item.schedule.reason));
       if (item.after.length) meta.append(tag('After ' + item.after.join(', ')));
+      const rawWindow = frame.ledger?.entries?.find(e => e.id === item.id)?.versions?.at(-1)?.window;
+      if (rawWindow) meta.append(tag('Window: ' + rawWindow));
       row.append(line, meta);
       box.append(row);
     }
@@ -452,7 +454,7 @@ function changesView(frame) {
 }
 
 // Environment 33: the TASK TRACKER exactly as his prompt showed it, one styled row per line, then what his move did.
-const TRACK_KINDS = [['▶', 'ready', 'Ready'], ['⏳', 'progress', 'In progress'], ['⚠', 'warn', 'Policy'], ['⏸', 'blocked', 'Blocked'],
+const TRACK_KINDS = [['▶', 'ready', 'Ready'], ['⏳', 'progress', 'In progress'], ['⚠', 'warn', 'Policy'], ['⏰', 'missed', 'Missed window'], ['⏸', 'blocked', 'Blocked'],
   ['…', 'pursuing', 'Pursuing'], ['✓', 'done', 'Done'], ['·', 'attempt', 'Attempt']];
 function trackerView(frame) {
   if (!frame.schedule && !frame.tracker && !frame.attempt && !frame.attemptsClosed?.length) return null;
@@ -469,7 +471,7 @@ function trackerView(frame) {
       if (kind === 'warn' && /diverged/u.test(text)) [kind, label] = ['diverged', 'Diverged'];
       const row = el('div', `pp-track-line kind-${kind}`);
       if (glyph) row.append(el('span', 'pp-track-glyph', glyph), el('span', 'pp-track-label', label));
-      row.append(el('span', 'pp-track-text', glyph ? text.slice(glyph.length).replace(/^\s*(ready|blocked|pursuing|done|in progress):\s*/u, '') : text));
+      row.append(el('span', 'pp-track-text', glyph ? text.slice(glyph.length).replace(/^\s*(ready|blocked|pursuing|done|in progress|missed window):\s*/u, '') : text));
       list.append(row);
     }
     box.append(list);
@@ -511,6 +513,90 @@ function taskStrip(t) {
   return strip;
 }
 
+function reasoningView(frame) {
+  const box = panel('Decision & Recorded rationale', 'pp-reasoning');
+  const moveRow = el('div', 'pp-reason-move');
+  moveRow.append(el('strong', null, frame.move || 'Not recorded'));
+  if (frame.reasoning?.is_automatic) {
+    moveRow.append(el('span', 'pp-pill pp-pill-auto', 'Automatic runtime pass'));
+  }
+  box.append(moveRow);
+
+  const choices = Array.isArray(frame.choices) ? frame.choices : [];
+  if (choices.length) {
+    const avail = el('div', 'pp-reason-choices');
+    avail.append(el('span', 'pp-reason-label', 'Available: '));
+    for (const ch of choices.slice(0, 10)) {
+      const label = [ch.name || ch.id || 'choice', ch.action].filter(Boolean).join(' · ');
+      avail.append(el('span', 'pp-pill pp-pill-choice', label));
+    }
+    if (choices.length > 10) avail.append(el('span', 'pp-reason-more', `+${choices.length - 10} more`));
+    box.append(avail);
+  }
+
+  const execBlock = el('div', 'pp-reason-section');
+  execBlock.append(el('h3', null, 'Executor · Recorded rationale'));
+  if (frame.reasoning?.is_automatic) {
+    execBlock.append(sub('Automatic runtime pass — Steve was not consulted at this decision.'));
+  } else if (frame.reasoning?.rationale) {
+    execBlock.append(el('p', 'pp-rationale-text', frame.reasoning.rationale));
+    const meta = [
+      frame.reasoning.serves && frame.reasoning.serves !== 'none' ? `serves ${frame.reasoning.serves}` : null,
+      frame.reasoning.defer ? `deferred (${frame.reasoning.defer})` : null,
+      frame.reasoning.lessons_cited?.length ? `lessons ${frame.reasoning.lessons_cited.join(', ')}` : null,
+      frame.reasoning.depends_on?.length ? `depends on ${frame.reasoning.depends_on.join(', ')}` : null,
+    ].filter(Boolean);
+    if (meta.length) execBlock.append(sub(meta.join(' · ')));
+  } else {
+    execBlock.append(sub('Not recorded'));
+  }
+  box.append(execBlock);
+
+  const planBlock = el('div', 'pp-reason-section');
+  planBlock.append(el('h3', null, 'Planner reasoning & provenance'));
+  const prov = frame.planner_provenance;
+  if (!prov) {
+    planBlock.append(sub('Not recorded'));
+  } else {
+    const where = prov.ran_here
+      ? `Planner ran at this decision (P${prov.n}${prov.ledger_revision != null ? ` · ledger r${prov.ledger_revision}` : ''}${prov.trigger ? ` · ${prov.trigger}` : ''})`
+      : `Active intent from P${prov.n} at #${prov.at_decision}${prov.turn != null ? ` (Turn ${prov.turn})` : ''}${prov.ledger_revision != null ? ` · ledger r${prov.ledger_revision}` : ''}`;
+    planBlock.append(sub(where));
+    for (const op of (prov.ops || []).slice(0, 6)) {
+      const line = [
+        `${op.op} ${op.id || op.type || ''}`.trim(),
+        op.text || null,
+        op.why ? `— "${op.why}"` : null,
+        op.premise_assessment?.status ? `[premise: ${op.premise_assessment.status}]` : null,
+      ].filter(Boolean).join(' ');
+      planBlock.append(el('p', 'pp-planner-op-line', line));
+    }
+    if (prov.rolled_back) {
+      planBlock.append(el('p', 'pp-alert', 'Planner transaction rolled back (no partial entries admitted).'));
+    }
+    for (const rej of prov.rejected || []) {
+      const msg = rej.premise_assessment?.status === 'contradicted'
+        ? `Contradicted premise: ${rej.error} (${rej.premise_assessment.rule_ref || 'rules'})`
+        : `Rejected ${rej.op?.op || 'op'}: ${rej.error}`;
+      planBlock.append(el('p', 'pp-alert', msg));
+    }
+  }
+  box.append(planBlock);
+
+  if (frame.premise_contradictions?.length || frame.outcome_assessments?.length) {
+    const checksBlock = el('div', 'pp-reason-section');
+    checksBlock.append(el('h3', null, 'Premise & outcome checks'));
+    for (const pc of frame.premise_contradictions || []) {
+      checksBlock.append(el('p', 'pp-alert', `⚠ ${pc.entry || ''}: ${pc.reason} (${pc.board_evidence || ''}${pc.rule_ref ? ` · ${pc.rule_ref}` : ''})`));
+    }
+    for (const oa of frame.outcome_assessments || []) {
+      checksBlock.append(el('p', 'pp-alert', `Outcome mismatch (${oa.execution_result}): expected "${oa.expected_effect}", observed "${oa.observed_state}" · premise ${oa.premise_assessment} · review ${oa.planner_review}`));
+    }
+    box.append(checksBlock);
+  }
+  return box;
+}
+
 function frameView(frame) {
   const body = el('div', 'pp-col pp-audit-frame');
   if (!frame) {
@@ -524,7 +610,7 @@ function frameView(frame) {
   const permalink = el('a', 'pp-decision-link', 'Link to #' + frame.n);
   permalink.href = deepLink(state.loadedGame, frame.n);
   intro.append(permalink);
-  body.append(intro, ...[trackerView(frame)].filter(Boolean), ledgerView(frame), observations(frame), executionView(frame), changesView(frame));
+  body.append(intro, reasoningView(frame), ...[trackerView(frame)].filter(Boolean), ledgerView(frame), observations(frame), executionView(frame), changesView(frame));
   if (frame.trace || frame.payments.length) {
     const policies = renderWireSteve(document, { ...frame.trace, delegated_payments: frame.payments },
       { decisionN: frame.n, turn: frame.turn });

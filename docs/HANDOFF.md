@@ -7,12 +7,25 @@ Updated December 17, 2026. Resume in the **Magic Steve** checkout on branch `mag
 1. Use Jund exchange 60 as a fixed extraction input. It completed with zero proposals before the diagnostic report existed. Run extraction again with a reachable provider, then open **Workshop → Deck Memory → Extraction details** to review the latest attempt. The [Elven Empire Phase II calibration](COMMANDER-ROADMAP.md#phase-ii-calibration-game) is a separate recorded input.
 2. Check citations with **Inspect decision #N** in Planner. Judge whether the recorded position supports the wording, and whether the lesson would change a future choice under stated conditions. Tune extraction on the same input before collecting fresh training games. [Calibration decision](DECISIONS.md#d-030-calibrate-extraction-before-measuring-learning-2026-12-16-status-accepted)
 3. On a new match, verify a linked execution receipt in Planner and confirm an offered cast from exile through resolution. The existing Ragavan replay covers the offered choice and the scripted boundary covers submission.
+4. Watch how the planner pairs a task's `uses` with its criteria. In the first environment 34 game (2026-12-18_01-33-59, a win over Mardu Energy), "Use Wrenn and Six -1 targeting Mage" had the criterion "the opponent controls no creatures". That was met at #102, before he used the -1 at #110–112, so the task completed before its ability was used. If this repeats, have the planning prompt pair each `uses` ability with criteria that only its effect can satisfy.
+5. Upgrading attempt results beyond `unknown` needs the XMage bridge (`mtg-core`) to send stack ids, the chosen ability and targets, and to log resolutions, counters and fizzles.
 
 ## Current state
 
-Last updated: 2026-12-17
+Last updated: 2026-12-18
 
-The working tree has Modern and Commander environment 34 and legacy Table environment 27 (December 18: 34 adds ability tasks with exact-ability readiness and execution attempts; December 17: 33 shows Steve the task tracker, with optional deferral reasons and per-game task numbers; 32 lists what activate options can do, so Equip is visible; 31 shows exiled cards' costs and what X costs; 30 makes library searches name the cards that fit and refuse the rest; 29 is the planner contract, with strength separated from kind, control `max` and `player`, and a defend kind; 28 shows the cost and what's owed at payment steps; 27 brought exile with ids and rules). The checked-in base is `3431d93`. The Windows launcher uses port 3740 and defaults to GPT when configured. Set `STEVE_BRAIN=local` to use Unsloth. XMage uses port 17171 and the bridge normally uses 19000.
+The working tree has Modern and Commander environment 35 and legacy Table environment 27 (December 18: 35 works out restrictions, land types and landwalk from the board, checks defend commitments, holds planning until a cast finishes, and asks a why for each new strategy; 34 adds ability tasks with exact-ability readiness and execution attempts; December 17: 33 shows Steve the task tracker, with optional deferral reasons and per-game task numbers; 32 lists what activate options can do, so Equip is visible; 31 shows exiled cards' costs and what X costs; 30 makes library searches name the cards that fit and refuse the rest; 29 is the planner contract, with strength separated from kind, control `max` and `player`, and a defend kind; 28 shows the cost and what's owed at payment steps; 27 brought exile with ids and rules). The checked-in base is `3431d93`. The Windows launcher uses port 3740 and defaults to GPT when configured. Set `STEVE_BRAIN=local` to use Unsloth. XMage uses port 17171 and the bridge normally uses 19000.
+
+Recent games, all Jund on GPT:
+- **Environment 31** (2026-12-17_23-15-39): a 5-turn win, 54 of 54 decisions valid first try. It found the X-cost gap: a Walking Ballista cast "for free" from exile with X = 1.
+- **Environment 33** (23-43 and 00-04): two wins over Izzet Tempo.
+  - Steve equipped Shadowspear for the first time in 78 games, at decisions 249–251 of the 23-43 game.
+  - The tracker said "pursuing" for 199 decisions while Grist's and Wrenn's abilities were on offer, which led to environment 34.
+  - The 23-51 game stopped after the mulligan.
+- **Environment 34** (2026-12-18_01-33-59): a 6-turn win over Mardu Energy.
+  - 54 of 54 decisions valid first try, 0 interventions.
+  - The planner wrote `uses` on its own, for Wrenn and Six's +1 and -1, pinned to p16.
+  - 3 attempts (Tarmogoyf, Ragavan, Wrenn casts) all closed `effect_observed`, with 0 divergences.
 
 | Area | Where to look |
 | --- | --- |

@@ -22,6 +22,9 @@
  * battlefield; the flag stays until he answers that plan with any operation.
  */
 
+import { assessPremise } from './premise.mjs';
+import { combatRestriction } from './static-facts.mjs';
+
 export const LIMITS = { goals: 3, plans: 4, text: 140, cards: 3 };
 // defend (environment 29): keep creatures home to block. Steve reached for "Keep Ragavan untapped to block Constructs"
 // nine times in four games (2026-12-17) and was refused as hold (a hand card) and protect (which also forbids blocking).
@@ -332,6 +335,27 @@ export function normalizePolicySpec(ledger, op, board, { issuer = 'steve', previ
       : prevConstraint?.cards?.length && kind !== 'open' ? { cards: prevConstraint.cards.map(c => c.id) } : { cards: [] };
   const checkedCards = checkCards(cardsSource, kind, board);
   if (checkedCards.error) return checkedCards;
+  // Environment 35: a defend commitment on a creature that can't block now (Ketramose at 6 of 7 cards in exile, game
+  // 2026-12-18_03-47 policy11: "Keep Ketramose home; it cannot block yet"). Brad's three cases:
+  // - immediate (bound to this turn): refused, unless "prerequisite" says how the missing condition will be met;
+  // - conditional (with a prerequisite): kept, and the prerequisite is recorded;
+  // - future (a longer bind): kept, and rechecked when a combat window arrives (defendRecheck in static-facts.mjs).
+  let defendCondition = previous?.defend_condition ?? null;
+  if (kind === 'defend' && checkedCards.cards.length) {
+    const me = (board || []).find(pl => pl.is_you);
+    const peekBind = words(String((op.lifetime && typeof op.lifetime === 'object' ? op.lifetime.bind : null) ?? op.bind ?? previous?.lifetime?.bind ?? 'game'));
+    const prerequisite = words(String(op.prerequisite ?? rawConstraint.prerequisite ?? previous?.defend_condition?.prerequisite ?? '')).slice(0, LIMITS.text);
+    const restricted = checkedCards.cards.map(c => {
+      const card = (me?.battlefield ?? []).find(x => String(x.id) === String(c.id));
+      const r = card ? combatRestriction(card, board) : null;
+      return r && !r.canBlock ? { id: c.id, name: c.name, status: r.text } : null;
+    }).filter(Boolean);
+    if (restricted.length && peekBind === 'turn' && !prerequisite) {
+      const r = restricted[0];
+      return { error: `${r.id} ${r.name} ${r.status}, so it can't be kept home to block this turn. If this turn's plan sets up what it needs first, say how in "prerequisite"; otherwise defend with a creature that can block now.`, fields: ['cards', 'prerequisite'] };
+    }
+    defendCondition = restricted.length ? { cards: restricted, ...(prerequisite && { prerequisite }), recheck: 'at each combat window' } : null;
+  }
 
   // Authority is stamped exclusively by runtime issuer + constraint strength, never self-assigned by the model.
   const by = issuer === 'operator' ? 'operator' : 'steve';
@@ -469,6 +493,7 @@ export function normalizePolicySpec(ledger, op, board, { issuer = 'steve', previ
       constraint: { strength, kind, cards: checkedCards.cards },
       exception: { overridable, unless_tags, ...(unless_text && { unless_text }) },
       lifetime: { bind, review_on },
+      ...(defendCondition && { defend_condition: defendCondition }),
       provenance: { by, sources },
     },
     grounding,
@@ -505,11 +530,13 @@ function findDuplicateCommanderEntry(ledger, { type, parentId, op, criteria, req
   return null;
 }
 
-function commanderEntry(ledger, op, { turn, board, planning, issuer = 'steve' }) {
+function commanderEntry(ledger, op, { turn, board, planning, issuer = 'steve', rulesData = null }) {
   const type = op.type;
   if (!Object.hasOwn(COMMANDER_PARENTS, type)) return { error: 'Establish a strategy, objective, plan, task, or policy.', fields: ['type'] };
   const error = checkText(op.text, type);
   if (error) return { error, fields: ['text'] };
+  const atomicErr = checkAtomicTaskText(type, op.text);
+  if (atomicErr) return { error: atomicErr, fields: ['text'] };
   const parentType = COMMANDER_PARENTS[type];
   const parent = parentType ? find(ledger, op.for) : null;
   const parentOk = !parentType || (parent?.type === parentType && (parent.status === 'active' || (type === 'plan' && parent.status === 'proposed')));
@@ -540,6 +567,14 @@ function commanderEntry(ledger, op, { turn, board, planning, issuer = 'steve' })
   if (order.error) return { error: order.error, fields: ['after'] };
   const usesSpec = taskUses(type, op.uses, board);
   if (usesSpec.error) return { error: usesSpec.error, fields: ['uses'] };
+  const winSpec = taskWindow(type, op.window);
+  if (winSpec.error) return { error: winSpec.error, fields: ['window'] };
+
+  // Environment 35: every new strategy after the first says what changed. Game 2026-12-18_03-09 set eight strategies,
+  // four on consecutive planning calls, each with an empty "why"; only what it closed had reasons.
+  if (type === 'strategy' && (ledger.next?.strategy ?? 1) > 1 && !words(op.why)) {
+    return { error: 'A new strategy replaces your earlier one: give "why" saying what changed on the board (a new threat, a card lost, a life total) that the old strategy cannot handle.', fields: ['why'] };
+  }
 
   // Deduplicate before capacity checks.
   const duplicate = findDuplicateCommanderEntry(ledger, {
@@ -570,6 +605,23 @@ function commanderEntry(ledger, op, { turn, board, planning, issuer = 'steve' })
     }
   }
 
+  let premiseAssessment = null;
+  if (['objective', 'plan', 'task'].includes(type) && board) {
+    const parentCriteria = parent?.versions?.at(-1)?.criteria || (parent?.parent ? find(ledger, parent.parent)?.versions?.at(-1)?.criteria : null) || [];
+    premiseAssessment = assessPremise({
+      text: words(op.text), why: words(op.why), criteria: criteria.criteria, parentCriteria,
+      after: order.after, uses: usesSpec.uses, cards: op.cards, board, ledger, rulesData,
+    });
+    if (premiseAssessment.status === 'contradicted') {
+      return {
+        error: premiseAssessment.reason,
+        admission: 'contradicted',
+        premise_assessment: premiseAssessment,
+        fields: ['text', 'uses', 'criteria'],
+      };
+    }
+  }
+
   if (type === 'objective') {
     if (proposed(ledger, 'objective').length >= COMMANDER_PROPOSED_LIMITS.objective) {
       return { error: `Too many proposed objectives (${COMMANDER_PROPOSED_LIMITS.objective}); attach a plan or abandon one first.`, fields: ['type'] };
@@ -586,6 +638,7 @@ function commanderEntry(ledger, op, { turn, board, planning, issuer = 'steve' })
     ...(requirements.cards.length && { requires: requirements.cards }),
     ...(order.after.length && { after: order.after }),
     ...(usesSpec.uses && { uses: usesSpec.uses }),
+    ...(winSpec.window && { window: winSpec.window }),
     ...(policySpec && policySpec) };
   const entry = { id, type, parent: parent?.id ?? null, status: initialStatus, established_turn: turn, closed_turn: null,
     ...(policySpec && { authority: policySpec.authority, authority_tier: policySpec.authority_tier }),
@@ -610,10 +663,38 @@ function commanderEntry(ledger, op, { turn, board, planning, issuer = 'steve' })
       admission: initialStatus === 'proposed' ? 'proposed' : 'accepted',
       ...(initialStatus === 'proposed' && { missing_requirements: ['active_plan'] }),
       grounding,
+      ...(premiseAssessment && { premise_assessment: { status: premiseAssessment.status, premise: premiseAssessment.premise, ...(premiseAssessment.reason && { reason: premiseAssessment.reason }) } }),
       ...(warnings.length && { grounding_warnings: warnings }),
       ...(policySpec && { authority: policySpec.authority, priority: policySpec.priority, sources: policySpec.provenance.sources }),
     },
   };
+}
+
+const TASK_WINDOWS = ['precombat', 'before_blockers', 'combat', 'postcombat', 'end_step', 'same_turn'];
+const ATOMIC_VERBS = /\b(?:cast|play|activate|crack|sacrifice|sac|attack|swing|block|equip|fetch|tap|untap|discard|exile|destroy|counter|draw|tutor)\b/iu;
+
+function checkAtomicTaskText(type, text) {
+  if (type !== 'task') return null;
+  const s = String(text || '').trim();
+  const parts = s.split(/(?:,\s*then\b|\band then\b|;\s*then\b|;\s*)/iu).map(x => x.trim()).filter(Boolean);
+  if (parts.length >= 2 && parts.filter(p => ATOMIC_VERBS.test(p)).length >= 2) {
+    return 'Each task must be one atomic action. Split sequenced steps into separate tasks linked with "after".';
+  }
+  const andSplit = s.split(/\s+and\s+/iu).map(x => x.trim()).filter(Boolean);
+  if (andSplit.length >= 2 && andSplit.every(p => ATOMIC_VERBS.test(p))) {
+    return 'Each task must be one atomic action. Split sequenced steps into separate tasks linked with "after".';
+  }
+  return null;
+}
+
+function taskWindow(type, window) {
+  if (window == null || window === '') return { window: null };
+  if (type !== 'task') return { error: 'Only tasks can specify an execution "window".' };
+  const w = String(window).trim().toLowerCase();
+  if (!TASK_WINDOWS.includes(w)) {
+    return { error: `Task "window" must be one of ${TASK_WINDOWS.join(', ')}.` };
+  }
+  return { window: w };
 }
 
 /** A task's "after": the active tasks it waits on (shadow scheduler, 2026-12-15). Only tasks take it. */
@@ -724,7 +805,7 @@ function validateCommanderHierarchy(ledger) {
  * was applied and refused; the caller decides whether to keep it. Each op stands alone: a
  * refused op doesn't stop the rest.
  */
-export function applyOps(ledger, ops, { turn = null, board = null, planning = null, decision = null, issuer = 'steve' } = {}) {
+export function applyOps(ledger, ops, { turn = null, board = null, planning = null, decision = null, issuer = 'steve', rulesData = null } = {}) {
   const next = clone(ledger);
   const by = issuer === 'operator' ? 'operator' : 'steve';
   const applied = [];
@@ -752,6 +833,7 @@ export function applyOps(ledger, ops, { turn = null, board = null, planning = nu
     error,
     ...(extra?.fields && { fields: extra.fields }),
     ...(extra?.admission && { admission: extra.admission }),
+    ...(extra?.premise_assessment && { premise_assessment: extra.premise_assessment }),
     ...(extra?.conflicts_with && { conflicts_with: extra.conflicts_with }),
     ...(extra?.conflicting_scopes && { conflicting_scopes: extra.conflicting_scopes }),
   });
@@ -763,7 +845,7 @@ export function applyOps(ledger, ops, { turn = null, board = null, planning = nu
 
     if (kind === 'establish') {
       if (next.commander) {
-        const result = commanderEntry(next, op, { turn, board, planning, issuer });
+        const result = commanderEntry(next, op, { turn, board, planning, issuer, rulesData });
         if (result.error) { refuse(op, result.error, result); continue; }
         if (result.reused) {
           touched.add(result.reused.id);
@@ -856,6 +938,27 @@ export function applyOps(ledger, ops, { turn = null, board = null, planning = nu
           const usesSpec = taskUses(entry.type, op.uses, board);
           if (usesSpec.error) { refuse(op, usesSpec.error, { fields: ['uses'] }); continue; }
           if (usesSpec.uses) version.uses = usesSpec.uses;
+        }
+        if (op.window === undefined && before.window) version.window = before.window;
+        if (op.window !== undefined) {
+          const winSpec = taskWindow(entry.type, op.window);
+          if (winSpec.error) { refuse(op, winSpec.error, { fields: ['window'] }); continue; }
+          if (winSpec.window) version.window = winSpec.window;
+        }
+        const atomicErr = checkAtomicTaskText(entry.type, text);
+        if (atomicErr) { refuse(op, atomicErr, { fields: ['text'] }); continue; }
+        if (['objective', 'plan', 'task'].includes(entry.type) && board) {
+          const parent = entry.parent ? find(next, entry.parent) : null;
+          const grandParent = parent?.parent ? find(next, parent.parent) : null;
+          const parentCriteria = parent?.versions?.at(-1)?.criteria || grandParent?.versions?.at(-1)?.criteria || [];
+          const premiseCheck = assessPremise({
+            text, why, criteria: version.criteria, parentCriteria,
+            after: version.after, uses: version.uses, cards: op.cards ?? before.cards, board, ledger: next, rulesData,
+          });
+          if (premiseCheck.status === 'contradicted') {
+            refuse(op, premiseCheck.reason, { admission: 'contradicted', premise_assessment: premiseCheck, fields: ['text', 'uses', 'criteria'] });
+            continue;
+          }
         }
       }
       if (!next.commander && entry.type === 'plan') {
@@ -960,6 +1063,14 @@ export function applyOps(ledger, ops, { turn = null, board = null, planning = nu
     }
   }
   if (next.commander) {
+    if (rejected.some((r) => r.admission === 'contradicted')) {
+      return {
+        ledger: clone(ledger),
+        applied: [],
+        rejected,
+        rolled_back: true,
+      };
+    }
     const lifecycleChanges = reconcileObjectives(next, { turn, planning, decision });
     applied.push(...lifecycleChanges);
     const hierarchyError = validateCommanderHierarchy(next);
@@ -1048,6 +1159,64 @@ export function raisePolicyReviewFlags(ledger, { tags = [], turn = null, decisio
   }
   if (raised.length) ledger.revision = (ledger.revision ?? 1) + 1;
   return raised;
+}
+
+/**
+ * Raise a deduplicated contradiction flag on an active/proposed entry when live board or
+ * outcome evidence contradicts its premise. Deduplicated by (plan, premise, evidence_key, version)
+ * so an unchanged contradiction never causes a replanning storm. Mutates.
+ */
+export function raiseContradictionFlag(ledger, { planId, entryId = null, premise, reason, evidenceKey = null, ruleRef = null, turn = null, decision = null } = {}) {
+  if (!ledger || !planId || !reason) return null;
+  const target = find(ledger, planId);
+  if (!target) return null;
+  const version = current(target)?.v ?? 1;
+  const dup = ledger.flags.some((f) => f.kind === 'premise_contradiction' && f.plan === planId &&
+    f.premise === premise && f.evidence_key === evidenceKey && f.version === version);
+  if (dup) return null;
+  const flag = {
+    id: `flag${ledger.nextFlag++}`,
+    kind: 'premise_contradiction',
+    plan: planId,
+    ...(entryId && { entry: entryId }),
+    version,
+    premise,
+    reason,
+    ...(evidenceKey && { evidence_key: evidenceKey }),
+    ...(ruleRef && { rule_ref: ruleRef }),
+    raised_turn: turn,
+    raised_at_decision: decision,
+    resolved_at: null,
+  };
+  ledger.flags.push(flag);
+  ledger.revision = (ledger.revision ?? 1) + 1;
+  return flag;
+}
+
+/** Raise a deduplicated missed-window flag when a task's execution window has closed. Mutates. */
+export function raiseMissedWindowFlag(ledger, { planId, entryId, window, phaseLabel = '', turn = null, decision = null } = {}) {
+  if (!ledger || !planId || !entryId || !window) return null;
+  const target = find(ledger, entryId);
+  if (!target) return null;
+  const version = current(target)?.v ?? 1;
+  const dup = ledger.flags.some((f) => f.kind === 'missed_window' && f.plan === planId &&
+    f.entry === entryId && f.window === window && f.version === version && f.raised_turn === turn);
+  if (dup) return null;
+  const flag = {
+    id: `flag${ledger.nextFlag++}`,
+    kind: 'missed_window',
+    plan: planId,
+    entry: entryId,
+    window,
+    phase_label: phaseLabel,
+    version,
+    raised_turn: turn,
+    raised_at_decision: decision,
+    resolved_at: null,
+  };
+  ledger.flags.push(flag);
+  ledger.revision = (ledger.revision ?? 1) + 1;
+  return flag;
 }
 
 /** Close a line when an observed permanent it explicitly requires leaves your battlefield. */
@@ -1205,7 +1374,15 @@ export function renderLedger(ledger) {
       const statusSuffix = entry.status === 'active' ? criteria : (entry.status === 'proposed' ? `${criteria} [proposed · needs plan]` : ` [${entry.status}]`);
       lines.push(`  ${entry.id}${scope}${bracket}: ${v.text}${statusSuffix}${after}`);
     }
-    for (const f of openFlags(ledger)) lines.push(`  Flag ${f.plan}: ${f.card} ${f.name} ${f.where}.`);
+    for (const f of openFlags(ledger)) {
+      if (f.kind === 'premise_contradiction') {
+        lines.push(`  Flag ${f.plan}: Premise contradicted — ${f.reason}${f.rule_ref ? ` (${f.rule_ref})` : ''}`);
+      } else if (f.kind === 'missed_window') {
+        lines.push(`  Flag ${f.plan}: Missed window (${f.window}) for ${f.entry}${f.phase_label ? ` at ${f.phase_label}` : ''} — reconsider or revise.`);
+      } else {
+        lines.push(`  Flag ${f.plan}: ${f.card} ${f.name} ${f.where}.`);
+      }
+    }
     return lines.join('\n');
   }
   const goals = active(ledger, 'goal');

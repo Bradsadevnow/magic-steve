@@ -94,6 +94,26 @@ function castBlocker(name, me, untapped) {
 }
 
 /**
+ * Determine whether a task's temporal window has closed given the current decision `context` string.
+ * Returns { closed: boolean, phase: string }.
+ */
+export function windowStatus(window, context = '') {
+  if (!window) return { closed: false, phase: '' };
+  const ctx = String(context || '').toLowerCase();
+  if (!ctx) return { closed: false, phase: '' };
+  const afterPrecombat = /\b(?:begin combat|declare attackers|declare blockers|combat damage|end combat|postcombat|end step|cleanup)\b/u.test(ctx);
+  const afterBlockers = /\b(?:declare blockers|combat damage|end combat|postcombat|end step|cleanup)\b/u.test(ctx);
+  const afterCombat = /\b(?:postcombat|end step|cleanup)\b/u.test(ctx);
+  const afterPostcombat = /\b(?:end step|cleanup)\b/u.test(ctx);
+  const phase = String(context || '').replace(/^T\d+\s+/u, '').replace(/\s*\([^)]*\).*$/u, '').trim();
+  const closed = (window === 'precombat' && afterPrecombat)
+    || (window === 'before_blockers' && afterBlockers)
+    || (window === 'combat' && afterCombat)
+    || (window === 'postcombat' && afterPostcombat);
+  return { closed, phase };
+}
+
+/**
  * Sort the active tasks at one decision. `p` is XMage's pending decision (choices, board). Returns null when there is
  * no Commander ledger or nothing is on offer to act with (a pass-only stop).
  */
@@ -106,16 +126,24 @@ export function scheduleTasks(ledger, p, { inProgress = null, usedAt = null } = 
   const battlefield = me?.battlefield ?? [];
   // XMage leaves is_land and tapped:false off battlefield lands, so this counts them the way MANA AVAILABLE does.
   const untapped = battlefield.filter(c => isLandCard(c) && !c.tapped).length;
-  const activeIds = new Set(tasks.map(t => t.id));
+  const byId = new Map((ledger.entries ?? []).map(e => [e.id, e]));
   const out = tasks.map(task => {
     const v = task.versions.at(-1);
     const base = { id: task.id, text: v.text, plan: task.parent };
-    const waiting = (v.after ?? []).filter(id => activeIds.has(id));
-    if (waiting.length) {
+    const win = windowStatus(v.window, p?.context);
+    if (win.closed) {
+      return { ...base, status: 'missed_window', window: v.window, reason: `window "${v.window}" closed${win.phase ? ` (${win.phase})` : ''}` };
+    }
+    const unmet = (v.after ?? []).filter(id => byId.get(id)?.status !== 'completed');
+    if (unmet.length) {
       // What casting it now would be: a move the plan put after another task (a dependency violation, environment 33).
       const early = [...new Set((v.criteria ?? []).filter(r => r.kind === 'cast' || (r.name && r.player !== 'opponent' && r.max == null))
         .flatMap(r => castChoices(choices, r.name)))];
-      return { ...base, status: 'blocked', reason: `waiting on ${waiting.join(', ')}`, after: waiting, ...(early.length && { early }) };
+      const reasons = unmet.map(id => {
+        const dep = byId.get(id);
+        return dep?.status === 'active' ? `waiting on ${id}` : `prerequisite ${id} did not complete (${dep?.status ?? 'missing'})`;
+      });
+      return { ...base, status: 'blocked', reason: reasons.join('; '), after: unmet, ...(early.length && { early }) };
     }
     // An open execution attempt (environment 34): the task is in progress until the attempt has a result.
     const open = inProgress?.get(task.id);
@@ -200,6 +228,7 @@ export function trackerLines(schedule, ledger, policyTrace = null, attemptNotes 
   }
   for (const t of schedule.tasks.filter(t => t.status === 'in_progress')) lines.push(`⏳ in progress: ${t.id} ${t.text} — ${t.reason}`);
   lines.push(...attemptNotes);
+  for (const t of schedule.tasks.filter(t => t.status === 'missed_window')) lines.push(`⏰ missed window: ${t.id} ${t.text} — ${t.reason}`);
   for (const t of schedule.tasks.filter(t => t.status === 'blocked')) lines.push(`⏸ blocked: ${t.id} ${t.text} — ${t.reason}`);
   for (const t of schedule.tasks.filter(t => t.status === 'pursuing')) lines.push(`… pursuing: ${t.id} ${t.text} — ${t.reason}`);
   const done = (ledger?.entries ?? []).filter(e => e.type === 'task' && e.status === 'completed' && e.ending?.verification === 'confirmed').slice(-3);
