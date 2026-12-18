@@ -5517,6 +5517,10 @@ body.pp-seat-steven .pp-app h2 { color: #cdb8ff; }
 .mtg-card.is-full .mtg-card-combat { z-index: 2; }
 /* The table's own size rule (.table-page .mtg-card) is for tiles; faces size by width and keep a card's shape. */
 .table-page .mtg-card.is-full:not(.is-small) { width: clamp(112px, 8.2vw, 150px); height: auto; }
+/* Half size on the battlefield and in the hand (Brad, 2026-12-18: a crowded board was rough). zoom scales the bar,
+   pips, text and badges with the card; the stack rail keeps its size, and hovering shows the full-size copy. */
+.table-page .table-battlefield .mtg-card.is-full, .table-page .table-lands .mtg-card.is-full,
+.table-page .table-hand .mtg-card.is-full, .table-page .table-type-group--command .mtg-card.is-full { zoom: .5; }
 /* Tapped: tilted and dimmed, with a little ribbon, so the text stays readable. */
 .mtg-card.is-full.is-tapped { transform: rotate(9deg) translateY(4px); opacity: .7; filter: saturate(.55) brightness(.88); }
 .mtg-card.is-full.is-tapped .mtg-face-top::after { content: 'tapped'; margin-left: 2px; padding: 0 4px; border-radius: 999px;
