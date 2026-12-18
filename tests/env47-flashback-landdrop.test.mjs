@@ -47,13 +47,13 @@ const ledgerWith = (policy) => applyOps(createLedger({ commander: true }), [
   { op: 'establish', type: 'policy', text: 'Hold lands', when: ['mid_game'], scope: { decisions: ['priority'] }, ...policy },
 ], { turn: 3, board: board() });
 
-test('a hold without actions keeps its old meaning and is marked defaulted', () => {
+test('a hold without actions on a land defaults to play_land (env 48) and is marked defaulted', () => {
   const r = ledgerWith({ kind: 'hold', cards: ['p14'] });
   assert.equal(r.rejected.length, 0, JSON.stringify(r.rejected));
   const v = r.ledger.entries.find(e => e.type === 'policy').versions.at(-1);
-  assert.deepEqual(v.constraint.actions, ['play_land', 'cast', 'activate']);
+  assert.deepEqual(v.constraint.actions, ['play_land']);
   assert.equal(v.constraint.actions_source, 'defaulted');
-  assert.match(renderLedger(r.ledger), /hold play_land\/cast\/activate \(default\): p14 Mountain/u);
+  assert.match(renderLedger(r.ledger), /hold play_land \(default\): p14 Mountain/u);
   assert.equal(evaluateMechanicalConstraint(v, priority(), { verb: 'mtg_choose', args: { choice: 'p14' } }).verdict, 'contradicts');
   assert.deepEqual(landDropHolds(r.ledger, ['p14']).map(h => h.id), [v.id ?? r.ledger.entries.find(e => e.type === 'policy').id]);
 });

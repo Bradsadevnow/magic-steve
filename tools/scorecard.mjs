@@ -27,7 +27,8 @@ for (const g of fs.readdirSync(dir)) {
   const failed = json(path.join(dir, g, 'failed.json'));
   // Steve vs. Steven: each seat is its own group, so the two never pool.
   const seat = meta.match ? (meta.match.seat === 'steven' ? ' · Steven seat (vs Steve)' : ' · Steve seat (vs Steven)') : '';
-  const key = `${meta.model} (env ${meta.env_version})${seat}`;
+  const floor = meta.max_tokens && meta.max_tokens !== 4096 && meta.workshop ? ` · token floor ${meta.max_tokens}` : '';
+  const key = `${meta.model} (env ${meta.env_version}${floor})${seat}`;
   const a = groups.get(key) ?? groups.set(key, { games: 0, finished: 0, wins: 0, s: {} }).get(key);
   const s = a.s;
   const add = (k, n = 1) => { s[k] = (s[k] ?? 0) + n; };
@@ -51,6 +52,18 @@ for (const g of fs.readdirSync(dir)) {
     landTurns.set(r.turn, t);
   }
   for (const t of landTurns.values()) { add('land_turns'); if (!t.played) { add('land_unused'); if (t.held) add('land_unused_held'); } }
+
+  // Started a spell, then passed a choice inside it so it was cancelled (env 48 records cancelled_cast on the next
+  // priority row; older games are read from mid-cast rows he passed). A loop is the same card cancelled 3+ times a turn.
+  const cancels = new Map();
+  for (const r of R) {
+    const c = r.casting && /passed/u.test(String(r.outcome ?? '')) && r.decided_by !== 'auto' ? r.casting : null;
+    if (!c) continue;
+    add('cast_cancelled');
+    const k = `${r.turn}|${c.id ?? c.name}`;
+    cancels.set(k, (cancels.get(k) ?? 0) + 1);
+  }
+  for (const n of cancels.values()) if (n >= 3) { add('cancel_loops'); s.cancel_loop_max = Math.max(s.cancel_loop_max ?? 0, n); }
 
   // Interface + recovery (decisions)
   for (const r of R) {
@@ -152,7 +165,7 @@ for (const [key, a] of groups) {
     `OPERATIONAL  serves named: plan/task ${s.serves_valid ?? 0}, goal/strategy/objective ${s.serves_wrong_level ?? 0}, unknown id ${s.serves_unknown ?? 0}, none ${s.serves_none ?? 0} | claim mismatch ${s.claim_mismatch ?? 0} | ready uptake ${pct(s.took_ready ?? 0, s.ready_decisions)} of ${s.ready_decisions ?? 0} | deferrals with reason ${s.deferred_with_reason ?? 0}/${s.deferred ?? 0} | policy contradicted ${s.policy_contradicted ?? 0}/${s.policy_checks ?? 0} | divergences ${s.divergence ?? 0} | tasks verified ${s.tasks_verified ?? 0}/${s.tasks_created ?? 0}`,
     `FAILURES     model call errors ${s.model_errors ?? 0} | matches ${s.matches ?? 0}, incomplete ${s.matches_incomplete ?? 0}: own bridge ${s.fail_bridge ?? 0}, own model ${s.fail_model ?? 0}, own harness ${s.fail_harness ?? 0}, stall ${s.fail_stall ?? 0}, from the opposing seat ${s.fail_opposing_seat ?? 0}, stopped ${s.fail_stopped ?? 0}`,
     `GROUNDING    (proxy) cited ids not visible ${s.ids_unseen ?? 0} of ${s.ids_cited ?? 0}`,
-    `DOMAIN       won ${a.wins}/${a.finished} | shockland life unused ${s.shock_unused_life ?? 0} (env 36+ only) | alternative costs picked ${s.alt_picked ?? 0}, labelled not payable ${s.alt_not_payable ?? 0}, cancelled ${s.alt_cancelled ?? 0}, label vs outcome mismatches ${s.alt_discrepancy ?? 0} (env 46+) | land drop unused on ${s.land_unused ?? 0}/${s.land_turns ?? 0} turns it was offered, ${s.land_unused_held ?? 0} under his own hold (env 47+ knows the holds)`,
+    `DOMAIN       won ${a.wins}/${a.finished} | shockland life unused ${s.shock_unused_life ?? 0} (env 36+ only) | alternative costs picked ${s.alt_picked ?? 0}, labelled not payable ${s.alt_not_payable ?? 0}, cancelled ${s.alt_cancelled ?? 0}, label vs outcome mismatches ${s.alt_discrepancy ?? 0} (env 46+) | land drop unused on ${s.land_unused ?? 0}/${s.land_turns ?? 0} turns it was offered, ${s.land_unused_held ?? 0} under his own hold (env 47+ knows the holds) | casts cancelled by passing inside them ${s.cast_cancelled ?? 0}, loops (same card 3+ times a turn) ${s.cancel_loops ?? 0}${s.cancel_loop_max ? `, longest ${s.cancel_loop_max}` : ''}`,
     `CRITERIA     zone_count established ${s.zone_established ?? 0}, verified ${s.zone_verified ?? 0}, unverified ${s.zone_unverified ?? 0} | criteria advisories ${s.criteria_advisories ?? 0} (env 46+)`,
     `PERFORMANCE  decision ms median ${median(s.dec_ms ?? [])}, prompt tokens median ${median(s.dec_prompt ?? [])} max ${Math.max(0, ...(s.dec_prompt ?? []).filter(Number.isFinite))} | planning ms median ${median(s.plan_ms ?? [])}, prompt median ${median(s.plan_prompt ?? [])} max ${Math.max(0, ...(s.plan_prompt ?? []).filter(Number.isFinite))} | completion tokens ${(s.dec_completion ?? 0) + (s.plan_completion ?? 0)}`,
   ];

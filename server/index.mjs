@@ -62,7 +62,7 @@ import { groundingStatus, listLessons, startGrounding } from './magic/lesson-che
 import { closeReview, decisionUnderReview, reviewTalk, reviewTranscript } from './magic/review.mjs';
 import { cardArt, cardInfo } from './magic/card-art.mjs';
 import { listDecks, readDeckDetail } from './magic/decks.mjs';
-import { callChat, callOpenAiChat, callUnslothChat, defaultLocalModel, extractJsonProposal, getJobsConfig, getOpenAiConfig, pinCommanderPilot, resolveActiveModel } from './llm.mjs';
+import { callChat, callOpenAiChat, callUnslothChat, defaultLocalModel, extractJsonProposal, magicMinTokens, magicTimeoutMs, getJobsConfig, getOpenAiConfig, pinCommanderPilot, resolveActiveModel } from './llm.mjs';
 import { getConversationPrompt, getLastPrompt, runGovernedTurn } from './turn.mjs';
 import { getConversationActivity, getCurrentActivity, changeActivity, listActivities } from './activities.mjs';
 import { getBehaviorDetail, getToolReceipt, latestCommittedBehaviorTurn, listBehaviorTurns, listToolReceipts, recordBehaviorEvent, recoverBehaviorTurns, saveBehaviorFeedback } from './behavior.mjs';
@@ -313,18 +313,18 @@ const magic = createMagicRuntime({
   fileGame: fileMagicGame,
   resolveModel: () => (magicBrain === 'openai' ? (getOpenAiConfig()?.chatModel || 'gpt-5.6-terra') : resolveActiveModel()),
   callModel: ({ messages, temperature, maxTokens }) => {
-    const budget = Math.max(Number(maxTokens) || 0, 4096);
+    const budget = Math.max(Number(maxTokens) || 0, magicMinTokens());
     if (magicBrain === 'openai') {
       const cfg = getOpenAiConfig();
       if (!cfg) throw new Error('Set STEVE_OPENAI_API_KEY in .env.local to use OpenAI.');
-      return callOpenAiChat({ messages, maxTokens: budget, timeoutMs: 120000, enableThinking: false, json: true }, cfg);
+      return callOpenAiChat({ messages, maxTokens: budget, timeoutMs: magicTimeoutMs(), enableThinking: false, json: true }, cfg);
     }
     return callUnslothChat({
       messages,
       temperature,
       maxTokens: budget,
       enableThinking: false,
-      timeoutMs: 120000,
+      timeoutMs: magicTimeoutMs(),
     });
   },
   log: m => console.log(`[magic] ${m}`),
@@ -698,7 +698,7 @@ const server = http.createServer(async (req, res) => {
           callModel: ({ messages, temperature, maxTokens }) => callUnslothChat({
     messages,
     temperature,
-    maxTokens: Math.max(Number(maxTokens) || 0, 4096),
+    maxTokens: Math.max(Number(maxTokens) || 0, magicMinTokens()),
     enableThinking: true,
     timeoutMs: 120000,
   }),

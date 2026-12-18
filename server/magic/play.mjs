@@ -141,6 +141,30 @@ export function altCostResult(pick, p, logText = '') {
     } }) };
 }
 
+/**
+ * Environment 48: he started a spell or ability and passed a choice inside it (a target, usually), so XMage cancelled it
+ * and gave priority back with nothing on the record saying so. In 2026-12-18_21-12-41 (#80-#101) Steve cast Fatal Push
+ * at Arclight Phoenix's trigger 11 times; each time the only target offered was his own Nethergoyf. Returns the facts
+ * for the next priority prompt, or null. Facts only: it never blocks the cast.
+ */
+export function targetCancel(casting, p, { n, turn } = {}) {
+  if (!casting || isPriority(p) || !(p.choices ?? []).length) return null;
+  const mine = new Set(((p.board ?? []).find(pl => pl.is_you)?.battlefield ?? []).map(c => String(c.id)));
+  const offered = p.choices.map(c => ({ id: String(c.id ?? c.index), name: c.name || c.description || String(c.id),
+    ...(mine.has(String(c.id)) && { yours: true }) }));
+  return { id: casting.id ?? null, name: casting.name, action: casting.action, message: p.message ?? '', offered, n, turn };
+}
+
+export function cancelledCastLine(c) {
+  if (!c) return '';
+  const verb = c.action === 'activate' ? 'activating' : 'casting';
+  const what = c.id ? `${c.id} ${c.name}` : c.name;
+  const shown = c.offered.map(o => `${o.id} ${o.name}${o.yours ? ' (your permanent)' : ''}`).join(', ');
+  const times = c.times > 1 ? ` That is ${c.times} times this turn.` : '';
+  return `You started ${verb} ${what} and passed at "${c.message}", so it was cancelled. `
+    + `${c.offered.length === 1 ? 'The only choice offered was' : 'The choices offered were'} ${shown}.${times}`;
+}
+
 function startedCasting(p, move, why, by) {
   if (!isPriority(p) || move?.args?.choice == null) return null;
   const c = (p.choices || []).find((x) => String(x.id ?? x.index) === String(move.args.choice));
@@ -149,7 +173,7 @@ function startedCasting(p, move, why, by) {
   // The cost and the lands untapped when it started let each payment step say what is paid and what is owed (environment 28).
   const you = (p.board ?? []).find((pl) => pl.is_you);
   const untapped = (you?.battlefield ?? []).filter((x) => !x.tapped && x.id != null).map((x) => String(x.id));
-  return { name: c.name || c.description || 'spell', action: fromExile ? 'cast' : c.action,
+  return { id: c.id != null ? String(c.id) : null, name: c.name || c.description || 'spell', action: fromExile ? 'cast' : c.action,
     ...(fromExile && { fromExile }), why: String(why || '').slice(0, 200), by,
     ...(c.mana_cost && { cost: c.mana_cost, untapped }) };
 }
@@ -831,6 +855,15 @@ async function playGameLoop({
   let casting = null;   // his spell or ability being put together, and why he started it
   let suspendWatch = null;          // a suspend card he chose, until we see where it went (environment 45)
   let altCostWatch = null;          // an alternative cost he picked, until XMage accepts or cancels it (environment 46)
+  let cancelled = null;             // a spell he started and passed inside, for the next priority prompt (environment 48)
+  let cancelledNote = null;
+  const cancelCounts = new Map();
+  const countCancel = c => {
+    if (!c) return null;
+    const key = `${c.turn}|${c.id ?? c.name}`;
+    cancelCounts.set(key, (cancelCounts.get(key) ?? 0) + 1);
+    return { ...c, times: cancelCounts.get(key) };
+  };
   const suspended = new Map();      // his cards in exile that he suspended
   await evidence.pull(0);
   while (true) {
@@ -1083,7 +1116,12 @@ async function playGameLoop({
       row.alt_cost_result = altCostResult(altCostWatch, p, evidence.logText);
       altCostWatch = null;
     }
-    if (isPriority(p)) casting = null;
+    if (isPriority(p)) {
+      casting = null;
+      cancelledNote = cancelled;
+      cancelled = null;
+      if (cancelledNote) row.cancelled_cast = cancelledNote;
+    } else cancelledNote = null;
     if (onlyPass(p)) {
       const current = situation?.current?.game_seq > p.game_seq && bridge.readChoice ? await bridge.readChoice() : p;
         if (opportunityKey(current) !== opportunityKey(p) || !current?.action_pending) {
@@ -1134,6 +1172,7 @@ async function playGameLoop({
           row.paying = paying;
           prompt = `=== PAYING ===\n${paying.join('\n')}\n\n${prompt}`;
         }
+        if (cancelledNote) prompt = `=== LAST ATTEMPT ===\n${cancelledCastLine(cancelledNote)}\n\n${prompt}`;
         if (casting) {
           row.casting = { ...casting };
           prompt = `=== IN PROGRESS ===\n${castingLine(casting)}\n\n${prompt}`;
@@ -1445,6 +1484,7 @@ async function playGameLoop({
         altCostWatch = altCostPick(p, row.brad_move.args?.choice, { n: row.n, spell: casting?.name, logOffset: evidence.logText.length }) ?? altCostWatch;
         if (altCostWatch?.chosen_at === row.n) row.alt_cost = { cost: altCostWatch.cost, label: altCostWatch.label };
         noteManaChoice(casting, p, row.brad_move.args?.choice);
+        if (bradMoved.passed) cancelled = countCancel(targetCancel(casting, p, { n: row.n, turn })) ?? cancelled;
       } else if (moved) {
         strictPaymentStop = null;
         const first = failures === 0;
@@ -1457,6 +1497,7 @@ async function playGameLoop({
         altCostWatch = altCostPick(p, ok?.move?.args?.choice, { n: row.n, spell: casting?.name, logOffset: evidence.logText.length }) ?? altCostWatch;
         if (altCostWatch?.chosen_at === row.n) row.alt_cost = { cost: altCostWatch.cost, label: altCostWatch.label };
         noteManaChoice(casting, p, ok?.move?.args?.choice);
+        if (moved.passed) cancelled = countCancel(targetCancel(casting, p, { n: row.n, turn })) ?? cancelled;
         Object.assign(row, citedLessons(ok?.parsed?.lessons, row.recall?.shown));
         if (planningOn) {
           const rawExc = ok?.parsed?.exception_request ?? ok?.parsed?.override ?? null;

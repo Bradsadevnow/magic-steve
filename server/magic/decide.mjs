@@ -144,12 +144,16 @@ const PROMPTS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'prompts
  *  47 / 30 2026-12-18: a flashback (jump-start, escape, retrace) option is a cast from the graveyard with the spell's
  *      own text, not "activate: Flashback sacrifice a Mountain" (Steven held four Lava Darts through 103 offers, "no
  *      targets"); an offered land play says the drop is unused this turn and which hold policies cover it; a dredge
- *      question says the card goes to hand; hold policies take "actions" (play_land, cast, activate, spend_mana). */
-export const TABLE_ENV_VERSION = 30;
+ *      question says the card goes to hand; hold policies take "actions" (play_land, cast, activate, spend_mana).
+ *  48 / 31 2026-12-18: a triggered or activated ability on the stack is drawn as the card's ability with its own text
+ *      (Arclight Phoenix's return trigger read as the Phoenix, and Steve cast Fatal Push at it 11 times); a spell he
+ *      started and passed inside is told back at the next priority stop with what was offered; a hold without
+ *      "actions" defaults by card type (lands play_land, spells cast/activate). */
+export const TABLE_ENV_VERSION = 31;
 // ENV_VERSION is every format game's environment (Modern and Commander share it; Brad moved to Modern on 2026-12-17
 // for 2-player balance). It was COMMANDER_TABLE_ENV_VERSION, and the history above says "Commander only" for the
 // versions from before the move. TABLE_ENV_VERSION is the legacy Table's.
-export const ENV_VERSION = 47;
+export const ENV_VERSION = 48;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -1239,6 +1243,17 @@ function stackLine(s, board) {
   const name = s.name || s.description || JSON.stringify(s);
   const me = yourName(board);
   const whose = s.owner ? (me && s.owner === me ? 'yours' : `${s.owner}'s`) : null;
+  // Environment 48: a triggered or activated ability is not its card. Drawn with the card's whole rules, Arclight
+  // Phoenix's return trigger read as the Phoenix itself on the stack, and Steve cast Fatal Push at it 11 times when the
+  // only legal target was his own Nethergoyf (2026-12-18_21-12-41, #80-#101). XMage also lists the controller as the
+  // target of an ability whose text targets nothing; that "target" is left out.
+  if (s.ability_text) {
+    const source = s.source_card || name;
+    const targeted = /\btarget/iu.test(s.ability_text);
+    const aimed = (s.targets ?? []).filter(t => targeted || t.name !== s.owner);
+    const aimsAt = aimed.length ? ` → ${aimed.map((t) => t.name || t.id).join(', ')}` : '';
+    return `${source}'s ability${whose ? ` (${whose})` : ''}${aimsAt} — ${String(s.ability_text).trim()}`;
+  }
   const aims = s.targets?.length ? ` → ${s.targets.map((t) => t.name || t.id).join(', ')}` : '';
   // XMage sends a stack item's name only; its rules text says what choosing a target will do.
   const rules = cleanRules(s.rules);

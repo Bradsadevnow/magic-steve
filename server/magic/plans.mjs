@@ -343,7 +343,8 @@ export function myCards(board) {
   const me = (board || []).find((pl) => pl.is_you);
   const cards = {};
   if (!me) return { cards, me: null };
-  for (const c of me.hand || []) cards[c.id] = { name: c.name, zone: 'hand' };
+  for (const c of me.hand || []) cards[c.id] = { name: c.name, zone: 'hand',
+    ...(c.is_land ? { land: true } : c.mana_cost ? { spell: true } : {}) };
   for (const c of me.battlefield || []) cards[c.id] = { name: c.name, zone: 'battlefield', creature: c.power != null };
   return { cards, me };
 }
@@ -354,6 +355,22 @@ export function myCards(board) {
 const HAND_ACTIONS = new Set(['play_land', 'cast', 'activate']);
 const FIELD_ACTIONS = new Set(['activate', 'spend_mana']);
 export const DEFAULT_HOLD_ACTIONS = ['play_land', 'cast', 'activate'];
+
+/**
+ * Environment 48: the default follows the held cards' type. A hold on Fatal Push read "hold play_land/cast/activate
+ * (default)" (2026-12-18_21-12-41): play_land on a spell is noise that can make a land look held. Lands default to
+ * play_land, spells to cast/activate (activate covers channel and cycling), a mix of both to all three; still marked
+ * "defaulted". A card is a land when the bridge says is_land and a spell when it has a mana cost; a card with
+ * neither is unknown, and any unknown card keeps all three, so a land is never left unheld by a guess.
+ */
+export function defaultHoldActions(cards, board) {
+  const known = myCards(board).cards;
+  const types = cards.map(c => known[c.id]);
+  if (!types.length || types.some(t => !t || (!t.land && !t.spell))) return [...DEFAULT_HOLD_ACTIONS];
+  if (types.every(t => t.land)) return ['play_land'];
+  if (types.every(t => t.spell)) return ['cast', 'activate'];
+  return [...DEFAULT_HOLD_ACTIONS];
+}
 
 function checkCards(op, kind, board, { actions = null } = {}) {
   const list = op.cards == null ? [] : Array.isArray(op.cards) ? op.cards.map((c) => String(c).trim()) : String(op.cards).split(',').map((c) => c.trim()).filter(Boolean);
@@ -830,7 +847,7 @@ export function normalizePolicySpec(ledger, op, board, { issuer = 'steve', previ
   const checkedCards = checkCards(cardsSource, kind, board, { actions });
   if (checkedCards.error) return checkedCards;
   if (kind === 'hold' && !actions) {
-    actions = [...DEFAULT_HOLD_ACTIONS];
+    actions = defaultHoldActions(checkedCards.cards, board);
     actionsSource = 'defaulted';
   }
   // Environment 35: a defend commitment on a creature that can't block now (Ketramose at 6 of 7 cards in exile, game

@@ -73,8 +73,23 @@ export function defaultLocalModel(models = [], configured = '') {
     ?? (models.filter(id => /gemma/iu.test(id)).length === 1 ? models.find(id => /gemma/iu.test(id)) : null);
 }
 
+/**
+ * The least a Magic model call may spend (2026-12-18, Brad: a trial at double the floor). Every Magic call asks for at
+ * least this many tokens, whatever its own budget. MAGIC_MIN_TOKENS in .env.local (or the shell) sets it, 1024 to
+ * 32768; unset or unreadable, 4096. Call timeouts grow with it (magicTimeoutMs): Gemma 12B ran 93 s to spend 4096.
+ */
+export function magicMinTokens(env = process.env) {
+  const n = Number(env.MAGIC_MIN_TOKENS);
+  return Number.isFinite(n) && n >= 1024 ? Math.min(Math.round(n), 32768) : 4096;
+}
+
+/** 120 s at the 4096 floor, in proportion above it, so a bigger floor isn't cut off by the clock instead. */
+export function magicTimeoutMs(env = process.env) {
+  return Math.round(120000 * Math.max(1, magicMinTokens(env) / 4096));
+}
+
 export async function pinCommanderPilot(provider, requestedModel) {
-  const options = { maxTokens: 4096, timeoutMs: 120000, enableThinking: false };
+  const options = { maxTokens: magicMinTokens(), timeoutMs: magicTimeoutMs(), enableThinking: false };
   if (provider === 'openai') {
     const config = getOpenAiConfig();
     if (!config) throw new Error('OpenAI is not configured for Magic Steve.');
