@@ -108,12 +108,18 @@ const PROMPTS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'prompts
  *      at each combat window. No planning mid-cast. A new strategy needs a why; churn is counted, not punished.
  *  36 / 27 2026-12-18: a "pay life or enter tapped" question shows the land's mana, his other untapped lands, and which
  *      known spells only it makes castable (landEntryLines); payments are followed to his next untap (land-entries.mjs).
- *      Land payment is checked exactly, so a dual land is not spent on the wrong color. */
+ *      Land payment is checked exactly, so a dual land is not spent on the wrong color.
+ *  37 / 27 2026-12-18: card references in criteria keep their identity ("p10 Arid Mesa" becomes the instance p10 named
+ *      Arid Mesa; a wrong or missing id or an unknown name is refused), and MANA AVAILABLE separates mana untapped lands
+ *      make now from fetch activations, which are actions whose mana is not promised.
+ *  38 / 27 2026-12-18: a "life" criterion (player, max or min); "count": 0 reads as "max": 0. A planning reply with a
+ *      broken op keeps the ops that parse, and the retry quotes the broken op with the shape he likely meant and names an
+ *      identical resubmission. Cast options name the card's other ways to be cast (suspend, evoke, spectacle, …). */
 export const TABLE_ENV_VERSION = 27;
 // ENV_VERSION is every format game's environment (Modern and Commander share it; Brad moved to Modern on 2026-12-17
 // for 2-player balance). It was COMMANDER_TABLE_ENV_VERSION, and the history above says "Commander only" for the
 // versions from before the move. TABLE_ENV_VERSION is the legacy Table's.
-export const ENV_VERSION = 36;
+export const ENV_VERSION = 38;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -951,6 +957,44 @@ export function renderTurnFeasibility(p, opts = {}) {
   return lines.join('\n');
 }
 
+/** "{T}, Pay 1 life, Sacrifice {this}: Search your library for a Mountain or Plains card…": a fetch, or null. */
+function fetchAbility(card) {
+  const lines = (Array.isArray(card?.rules) && card.rules.length ? card.rules : String(catalogCard(card?.name)?.text ?? '').split('\n'))
+    .map(l => String(l).replace(/\{this\}/gu, card.name).replace(/^\(|\)$/gu, ''));
+  if (lines.some(l => /^\{T\}: Add\b/u.test(l.trim()))) return null;
+  for (const l of lines) {
+    const m = /^(.*?Sacrifice [^:]+):\s*Search your library for (an? )?(.+? card)/u.exec(l.trim());
+    if (m) return { cost: m[1].replace(/\{T\}/u, 'tap').replace(/Sacrifice .+$/u, 'sacrifice').replace(/, /gu, ', ').toLowerCase(), finds: `${m[2] ?? ''}${m[3]}` };
+  }
+  return null;
+}
+
+/**
+ * Direct mana vs accessible mana (environment 37, 2026-12-18). Gemma 12B read "Untapped lands (2): p10 Arid Mesa,
+ * p25 Bloodstained Mire" as two mana and never cracked them, so Dragon's Rage Channeler waited until turn 3. A fetch
+ * makes no mana; it is an action. What it fetches, and whether that enters untapped, is not promised.
+ */
+function directManaLines(untapped, battlefield) {
+  let direct = 0;
+  let unread = 0;
+  const fetches = [];
+  for (const c of untapped) {
+    const made = landMana(c, battlefield);
+    if (made) { direct += made.amount; continue; }
+    const f = fetchAbility(c);
+    if (f) fetches.push({ c, f }); else unread += 1;
+  }
+  if (!fetches.length && !unread) return [];
+  const out = [`Immediately producible mana from untapped lands: ${direct}${unread ? ` (plus ${unread} land${unread === 1 ? '' : 's'} whose mana isn't read)` : ''}`];
+  if (fetches.length) {
+    out.push(`Available fetch activations (${fetches.length}):`);
+    for (const { c, f } of fetches) {
+      out.push(`  ${c.id} ${c.name}: direct mana none. Available action: ${f.cost} to search for ${f.finds}. Potential mana: depends on the land fetched and how it enters.`);
+    }
+  }
+  return out;
+}
+
 function manaBlock(you, board = null) {
   if (!you) return '';
   const lands = (you.battlefield || []).filter(isLandCard);
@@ -959,6 +1003,7 @@ function manaBlock(you, board = null) {
   const fmt = (c) => landLabel(c, board);
   const lines = [`Untapped lands (${untapped.length}): ${untapped.length ? untapped.map(fmt).join(', ') : 'none'}`];
   if (tapped.length) lines.push(`Tapped lands (${tapped.length}): ${tapped.map(fmt).join(', ')}`);
+  lines.push(...directManaLines(untapped, you.battlefield || []));
   const manaPerms = (you.battlefield || []).filter(isManaPermanent)
     .sort((a, b) => Number(Boolean(a.tapped)) - Number(Boolean(b.tapped)));
   if (manaPerms.length) {
@@ -1045,6 +1090,30 @@ function activeAbilities(c, rulesById) {
   });
 }
 
+const COST = '((?:\\{[^}]+\\})+)';
+/**
+ * Other ways a card in hand can be cast, from its own rules (environment 38, 2026-12-18). The option read "Rift Bolt
+ * (cast, {2}{R})" though XMage offered it for suspend's {R}: Gemma passed twice on turn 1 with "cannot cast Rift Bolt",
+ * and later said casting it "will win the game immediately" when it was suspended to the next upkeep.
+ */
+export function castModes(rules = []) {
+  const out = [];
+  for (const raw of rules) {
+    const r = String(raw).replace(/&mdash;|—|–/gu, '-');
+    let m;
+    if ((m = new RegExp(`^Suspend (\\d+)\\s*-\\s*${COST}`, 'u').exec(r))) {
+      const n = Number(m[1]);
+      out.push(`or suspend ${n} for ${m[2]}: cast free ${n === 1 ? 'at your next upkeep' : `after ${n} of your upkeeps`}, not now`);
+    } else if ((m = new RegExp(`^Evoke ${COST}`, 'u').exec(r))) out.push(`or evoke for ${m[1]}: sacrificed as it enters`);
+    else if ((m = new RegExp(`^Spectacle ${COST}`, 'u').exec(r))) out.push(`or spectacle for ${m[1]} if an opponent lost life this turn`);
+    else if ((m = new RegExp(`^Dash ${COST}`, 'u').exec(r))) out.push(`or dash for ${m[1]}: haste, back to hand at the end step`);
+    else if ((m = new RegExp(`^Overload ${COST}`, 'u').exec(r))) out.push(`or overload for ${m[1]}: "each" instead of "target"`);
+    else if ((m = new RegExp(`^Blitz ${COST}`, 'u').exec(r))) out.push(`or blitz for ${m[1]}: haste, sacrificed at the end step, draws a card when it dies`);
+    else if ((m = new RegExp(`^Emerge ${COST}`, 'u').exec(r))) out.push(`or emerge for ${m[1]} by sacrificing a creature, less its mana value`);
+  }
+  return out;
+}
+
 function choiceLine(c, owners, exiled, rulesById) {
   const key = c.id ?? String(c.index);
   if (exiled) {
@@ -1061,6 +1130,7 @@ function choiceLine(c, owners, exiled, rulesById) {
   if (abilities.length) detail.push(`activate: ${abilities.join(' · ')}`);
   else if (c.action && !c.description) detail.push(ACTION_WORDS[c.action] || c.action);
   if (c.mana_cost) detail.push(c.mana_cost);
+  if (c.action === 'cast') detail.push(...castModes(rulesById?.get(String(c.id)) ?? []));
   if (c.power != null && c.toughness != null) detail.push(`${c.power}/${c.toughness}`);
   if (c.is_you) detail.push('you');
   // A permanent you might target says whose it is: he gave double strike to the Mage's creature in 28 of 47 tries.

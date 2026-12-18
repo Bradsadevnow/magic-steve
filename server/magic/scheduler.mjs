@@ -160,6 +160,13 @@ export function scheduleTasks(ledger, p, { inProgress = null, usedAt = null } = 
         else reasons.push(`${rule.name}: ${castBlocker(rule.name, me, untapped)}`);
         continue;
       }
+      if (rule.kind === 'life') {
+        // A life total is an outcome he works toward (environment 38); no single choice is "the" task action.
+        const seat = rule.player === 'opponent' ? (p?.board ?? []).find(s => !s.is_you) : me;
+        const life = Number(seat?.life);
+        if (!(Number.isFinite(life) && (rule.max != null ? life <= rule.max : life >= rule.min))) pursuing = true;
+        continue;
+      }
       if (controlMet(rule, battlefield, p?.board ?? [])) continue;
       // "Control Huntmaster": casting Huntmaster advances it. A type or count is an outcome he works toward, and so is
       // "the opponent controls at most 0 of them" (removal, which no cast of that name serves).

@@ -236,8 +236,65 @@ function isMyTurn(p) {
   return Boolean(me?.is_active);
 }
 
-function planRetryText(error, rejected) {
-  const lines = error ? [`That didn't work: ${error}.`] : ['Some ops didn\'t work:', ...rejected.map((r) => `- ${JSON.stringify(r.op)}: ${r.error}`)];
+/**
+ * Environment 38 (2026-12-18): split a planning reply's "ops" list into ops that parse and fragments that don't, so one
+ * broken op no longer sinks the reply. Gemma 12B sent {"kind":"control","player":"opponent","life_total","max":0} in
+ * every planning call of two games; the whole reply failed and the retry only quoted the parser's position.
+ * Returns null when there is no "ops" list to read.
+ */
+export function salvageOps(content) {
+  const text = String(content ?? '');
+  const start = text.search(/"ops"\s*:\s*\[/u);
+  if (start < 0) return null;
+  let i = text.indexOf('[', start) + 1;
+  const ops = [];
+  const broken = [];
+  let depth = 0;
+  let from = -1;
+  let inString = false;
+  let escaped = false;
+  for (; i < text.length; i++) {
+    const ch = text[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') { inString = true; continue; }
+    if (ch === '{') { if (depth === 0) from = i; depth += 1; continue; }
+    if (ch === '}') {
+      depth -= 1;
+      if (depth === 0 && from >= 0) {
+        const fragment = text.slice(from, i + 1);
+        try { ops.push(JSON.parse(fragment)); } catch (e) { broken.push({ index: ops.length + broken.length, fragment, error: e.message }); }
+        from = -1;
+      }
+      continue;
+    }
+    if (ch === ']' && depth === 0) break;
+  }
+  if (depth > 0 && from >= 0) broken.push({ index: ops.length + broken.length, fragment: text.slice(from), error: 'the op never closed' });
+  return { ops, broken };
+}
+
+/** What is wrong with a fragment, in words he can act on, with the shape he probably meant. */
+export function brokenOpHint(fragment) {
+  const bare = /[{,]\s*"([A-Za-z_]+)"\s*[,}\]]/u.exec(fragment);
+  const hints = [];
+  if (bare) hints.push(`"${bare[1]}" has no value: every key needs one, like "${bare[1]}": 3`);
+  if (/life/iu.test(bare?.[1] ?? '') || /"life/iu.test(fragment)) hints.push('a life total is its own criterion: {"kind": "life", "player": "opponent", "max": 0}');
+  if (!hints.length) hints.push('it isn\'t valid JSON');
+  return hints.join('; ');
+}
+
+function planRetryText(error, rejected, { broken = [], repeat = false } = {}) {
+  const lines = [];
+  if (repeat) lines.push('This is the same reply that failed before. Change the part named below.');
+  for (const b of broken) lines.push(`Op ${b.index + 1} isn't valid JSON: ${b.fragment.length > 220 ? `${b.fragment.slice(0, 220)}…` : b.fragment}\n  ${brokenOpHint(b.fragment)}.`);
+  if (error && !broken.length) lines.push(`That didn't work: ${error}.`);
+  const rest = rejected.filter(r => !r.broken);
+  if (rest.length) lines.push('Some ops didn\'t work:', ...rest.map((r) => `- ${JSON.stringify(r.op)}: ${r.error}`));
   return `${lines.join('\n')}\nSend your whole answer again, fixed, as one JSON object: {"ops": [...]}.`;
 }
 
@@ -516,6 +573,7 @@ async function playGameLoop({
 
   const attempts = createAttempts(); // environment 34: execution attempts, kept apart from the ledger
   const landEntries = createLandEntries(); // environment 36: pay-life-or-enter-tapped payments
+  let lastFailedPlanReply = ''; // environment 38: a planning reply identical to one that failed is named as a repeat
   const taskRows = []; // environment 33: what each scheduled decision did with his tasks, for the game's task numbers
   const totals = {
     decisions: 0, asked: 0, first_attempt_valid: 0, model_calls: 0, prompt_tokens: 0, completion_tokens: 0,
@@ -647,7 +705,22 @@ async function playGameLoop({
         continue;
       }
       if (!a.result) {
-        const parsed = parseReply(content);
+        let parsed = parseReply(content);
+        // Environment 38: an identical reply to one that already failed is named as a repeat, and a reply whose ops
+        // list holds a broken op keeps the ops that do parse.
+        const same = content.trim() && (content.trim() === lastFailedPlanReply || row.attempts.some(x => x.raw?.trim() === content.trim()));
+        if (same) a.repeat = true;
+        let broken = [];
+        if (!parsed.ok) {
+          const salvage = salvageOps(content);
+          if (salvage && salvage.broken.length && (salvage.ops.length || salvage.broken.length)) {
+            broken = salvage.broken;
+            a.salvaged = { kept: salvage.ops.length, broken: broken.map(b => ({ index: b.index, fragment: b.fragment.slice(0, 400), error: b.error })) };
+            a.parse_error = parsed.error;
+            parsed = { ok: true, reply: { ops: salvage.ops } };
+          }
+        }
+        a.broken = broken;
         if (!parsed.ok) { a.result = 'unparseable'; a.error = parsed.error; }
         else if (!Array.isArray(parsed.reply.ops)) { a.result = 'unparseable'; a.error = 'the reply needs "ops": a list'; }
         else {
@@ -655,18 +728,19 @@ async function playGameLoop({
           const board = commander ? p.board : situation?.current?.board ?? p.board;
           const r = applyOps(ledger, parsed.reply.ops, { turn, board, planning, decision: row.at_decision });
           a.applied = r.applied;
-          a.rejected = r.rejected;
-          if (!r.rejected.length) { a.result = 'ok'; result = r; }
+          a.rejected = [...broken.map(b => ({ op: { fragment: b.fragment.slice(0, 220) }, error: `not valid JSON: ${brokenOpHint(b.fragment)}`, broken: true })), ...r.rejected];
+          if (!a.rejected.length) { a.result = 'ok'; result = r; }
           else if (attempt === 2 && r.applied.length && !r.rolled_back) { a.result = 'partial'; result = r; }
           else a.result = 'rejected_ops';
         }
       }
       row.attempts.push(a);
       if (!result && attempt === 1) {
-        messages.push({ role: 'assistant', content: content || '(no reply)' }, { role: 'user', content: planRetryText(a.error, a.rejected || []) });
+        messages.push({ role: 'assistant', content: content || '(no reply)' }, { role: 'user', content: planRetryText(a.error, a.rejected || [], { broken: a.broken ?? [], repeat: a.repeat }) });
       }
     }
     const last = row.attempts.at(-1);
+    if (!result) lastFailedPlanReply = String(last?.raw ?? '').trim() || lastFailedPlanReply;
     row.outcome = !result ? 'plan_failed' : last.result === 'partial' ? 'partial' : row.attempts.length === 1 ? 'planned' : 'planned_after_retry';
     if (result) ledger = result.ledger;
     Object.assign(row, citedLessons(row.attempts.find(x => x.parsed)?.parsed?.lessons, row.recall?.shown));

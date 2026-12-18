@@ -15,12 +15,13 @@ Update your ledger. The goal is always goal1, winning the current game. Choose t
 
 Establish entries in parent order using the next free IDs. Limits are one strategy, three objectives, four plans, five tasks, and five policies. Keep entries at most 140 characters. Add only entries you need. Objectives and tasks take 1–3 observable criteria. Control counts permanents by one of name, subtype, or type (the narrowest one given counts): "count": N means at least N, "max": N means at most N, so "max": 0 means none. It counts yours, or the opponent's with "player": "opponent". For control, optional untapped requires visible untapped status and exclude omits one card name. A task may also use cast with a card name. A cast event verifies a cast, while a board snapshot verifies control. Missing evidence stays unverified.
 
-The only criterion kinds are "control" and "cast" (tasks only). If an intended outcome needs information beyond those checks, describe it in the plan and choose a measurable milestone for the objective.
+The criterion kinds are "control", "life", and "cast" (tasks only). "life" checks a life total: "max" for at most, "min" for at least. If an intended outcome needs information beyond those checks, describe it in the plan and choose a measurable milestone for the objective.
 
 Examples of operations:
 {"op":"establish","type":"strategy","for":"goal1","text":"Race through combat damage"}
 {"op":"establish","type":"objective","for":"strategy1","text":"Control two creatures","criteria":[{"kind":"control","type":"creature","count":2}]}
 {"op":"establish","type":"objective","for":"strategy1","text":"Remove their <Card Name>","criteria":[{"kind":"control","player":"opponent","name":"<Card Name>","max":0}]}
+{"op":"establish","type":"objective","for":"strategy1","text":"Burn them out","criteria":[{"kind":"life","player":"opponent","max":0}]}
 {"op":"establish","type":"plan","for":"objective1","text":"Develop mana, then deploy two threats"}
 {"op":"establish","type":"task","for":"plan1","text":"Cast <Spell Name>","criteria":[{"kind":"cast","name":"<Spell Name>"}]}
 {"op":"establish","type":"policy","text":"Save removal for a threat that stops attacks","kind":"open"}

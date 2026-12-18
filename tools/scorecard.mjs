@@ -73,6 +73,7 @@ for (const g of fs.readdirSync(dir).filter((d) => !prefixes.length || prefixes.s
     if (p.outcome === 'planned_after_retry') add('plan_retry');
     const rejByAttempt = (p.attempts ?? []).map((x) => (x.rejected ?? []).map((r) => String(r.error).slice(0, 70)));
     for (const list of rejByAttempt) add('ops_rejected', list.length);
+    for (const x of p.attempts ?? []) { if (x.salvaged) add('replies_salvaged'); if (x.repeat) add('identical_resubmissions'); }
     for (let i = 1; i < rejByAttempt.length; i++) add('ops_rejected_again', rejByAttempt[i].filter((e) => rejByAttempt[i - 1].includes(e)).length);
     for (const list of rejByAttempt) for (const e of list) (s.reject_reasons ??= {})[e] = (s.reject_reasons[e] ?? 0) + 1;
     const applied = p.applied ?? [];
@@ -105,7 +106,7 @@ for (const [key, a] of groups) {
     `### ${key}: ${a.games} games, ${a.finished} finished, ${a.wins} won`,
     `INTERFACE    first-try valid ${pct(s.first_valid ?? 0, s.asked)} of ${s.asked ?? 0} | retried ${s.retried ?? 0} | never valid ${s.no_valid ?? 0} | Brad decided ${s.brad_decided ?? 0} | interventions ${s.interventions ?? 0}`,
     `             planning ok ${pct(s.plan_ok ?? 0, s.plan_calls)} of ${s.plan_calls ?? 0} (after retry ${s.plan_retry ?? 0}, failed ${s.plan_failed ?? 0}) | ops applied ${s.ops_applied ?? 0}, rejected ${s.ops_rejected ?? 0}`,
-    `RECOVERY     same decision error repeated ${s.repeat_invalid ?? 0} (of ${s.had_invalid ?? 0} decisions with an error) | same planner rejection resubmitted ${s.ops_rejected_again ?? 0}`,
+    `RECOVERY     same decision error repeated ${s.repeat_invalid ?? 0} (of ${s.had_invalid ?? 0} decisions with an error) | same planner rejection resubmitted ${s.ops_rejected_again ?? 0} | broken replies salvaged ${s.replies_salvaged ?? 0} | identical resubmissions ${s.identical_resubmissions ?? 0} (env 38+)`,
     `EXECUTIVE    established: strategy ${s.est_strategy ?? 0}, objective ${s.est_objective ?? 0}, plan ${s.est_plan ?? 0}, task ${s.est_task ?? 0}, policy ${s.est_policy ?? 0} | strategies without why ${s.strategy_no_why ?? 0} | turns with >1 strategy ${churnTurns}`,
     `CONTINUITY   active plans/strategies surviving a planning call ${pct(s.carried_through ?? 0, s.carried_in)} of ${s.carried_in ?? 0} | closed: abandon ${s.closed_abandon ?? 0}, invalidate ${s.closed_invalidate ?? 0}; within a turn of creation ${s.closed_within_a_turn ?? 0}`,
     `OPERATIONAL  serves valid ${pct(s.serves_valid ?? 0, s.serves_named)} of ${s.serves_named ?? 0} (named a goal/strategy/objective ${s.serves_wrong_level ?? 0}) | claim mismatch ${s.claim_mismatch ?? 0} | ready uptake ${pct(s.took_ready ?? 0, s.ready_decisions)} of ${s.ready_decisions ?? 0} | deferrals with reason ${s.deferred_with_reason ?? 0}/${s.deferred ?? 0} | policy contradicted ${s.policy_contradicted ?? 0}/${s.policy_checks ?? 0} | divergences ${s.divergence ?? 0} | tasks verified ${s.tasks_verified ?? 0}/${s.tasks_created ?? 0}`,

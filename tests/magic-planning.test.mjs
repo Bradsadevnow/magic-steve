@@ -690,7 +690,12 @@ test('control counts by name over type, says "at most" with max, and can count t
   assert.deepEqual(both.rejected, []);
   assert.deepEqual(both.ledger.entries.find(e => e.id === 'objective1').versions.at(-1).criteria,
     [{ kind: 'control', name: 'Emberheart Challenger', count: 1, untapped: false, exclude: '' }], 'the name counts; the type is dropped');
-  assert.match(check([{ kind: 'control', name: 'Voice of Victory', count: 0 }]).rejected[0].error, /for "none", use "max": 0 \(and "player": "opponent"/u);
+  // Environment 38: "count": 0 is read as "max": 0 and says so; the opposing-card guard still applies.
+  const none = check([{ kind: 'control', player: 'opponent', name: 'Voice of Victory', count: 0 }]);
+  assert.deepEqual(none.rejected, []);
+  assert.deepEqual(none.ledger.entries.find(e => e.id === 'objective1').versions.at(-1).criteria,
+    [{ kind: 'control', player: 'opponent', name: 'Voice of Victory', max: 0, untapped: false, exclude: '', normalized: 'count 0 read as max 0' }]);
+  assert.match(check([{ kind: 'control', name: 'Voice of Victory', count: 0 }]).rejected[0].error, /without an explicit gain-control intent/u);
   assert.match(check([{ kind: 'control', type: 'creature', count: 1, max: 2 }]).rejected[0].error, /"count" \(at least, 1 to 100\) or "max" \(at most, 0 to 100\)/u);
   assert.match(check([{ kind: 'control', type: 'creature', count: 1, player: 'Mage' }]).rejected[0].error, /optional "player": "opponent"/u);
 
@@ -778,4 +783,31 @@ test('env 35: a new strategy after the first needs a why saying what changed', (
   assert.match(JSON.stringify(bare.rejected), /give \\"why\\" saying what changed/);
   const reasoned = applyOps(first.ledger, [close, { op: 'establish', type: 'strategy', for: 'goal1', text: 'Stabilize instead', why: 'They cast two Lords and I am at 5' }], { planning: 2, decision: 5 });
   assert.deepEqual(reasoned.rejected, []);
+});
+
+test('env 38 end to end: a broken op is quoted in the retry, good ops are kept, and an identical resubmission is named', async (t) => {
+  const dir = tempDir(t);
+  const record = createGameRecord({ mode: 'planning', temperature: 0.2, opponent: 'cpu', model: 'fake' }, { dir });
+  const script = [
+    decision('T2 Precombat Main (Steve)', [{ id: 'p8', name: 'Mountain', action: 'land' }]),
+    { game_over: true },
+  ];
+  const { bridge } = scriptedBridge(script);
+  const broken = '{"ops": [{"op": "establish", "goal": "Race them", "why": "fast deck"}, {"op": "establish", "plan": "Burn", "for": "goal1", "criteria": [{"kind": "control", "life_total", "max": 0}]}]}';
+  const replies = [broken, broken, '{"choice": "p8", "why": "land", "serves": "none"}'];
+  const seen = [];
+  const res = await playGame({ bridge, record, mode: 'planning', startRetryMs: 1,
+    callModel: async ({ messages }) => { seen.push(messages); return { content: replies.shift(), usage: { prompt_tokens: 100, completion_tokens: 20 } }; } });
+  record.finish({ end_reason: res.endReason, winner: res.winner, totals: res.totals, ledger: res.ledger });
+  assert.equal(replies.length, 0);
+  const retry = seen[1].at(-1).content;
+  assert.match(retry, /^Op 2 isn't valid JSON: \{"op": "establish", "plan": "Burn"/);
+  assert.match(retry, /"life_total" has no value: every key needs one/);
+  assert.match(retry, /a life total is its own criterion: \{"kind": "life", "player": "opponent", "max": 0\}/);
+  const [game] = readGames(dir);
+  const [first, second] = game.plans[0].attempts;
+  assert.deepEqual([first.salvaged?.kept, first.salvaged?.broken.length, first.repeat ?? false], [1, 1, false]);
+  assert.equal(second.repeat, true, 'the same reply twice is named');
+  assert.equal(game.plans[0].outcome, 'partial', 'the goal that parsed is kept');
+  assert.deepEqual(game.plans[0].applied.map(x => x.text), ['Race them']);
 });

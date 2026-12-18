@@ -24,6 +24,7 @@
 
 import { assessPremise } from './premise.mjs';
 import { combatRestriction } from './static-facts.mjs';
+import { cardByName, loadCatalog } from './catalog.mjs';
 
 export const LIMITS = { goals: 3, plans: 4, text: 140, cards: 3 };
 // defend (environment 29): keep creatures home to block. Steve reached for "Keep Ragavan untapped to block Constructs"
@@ -113,13 +114,67 @@ function checkText(text, what) {
   return null;
 }
 
-function criteriaFor(type, criteria) {
+/**
+ * A card reference in a criterion (environment 37, 2026-12-18). Gemma 12B wrote {"name": "p10 Arid Mesa"}: no card has
+ * that name, so the task never completed and the task waiting on it stayed blocked all game (2026-12-18_16-30-00).
+ * - "p10 Arid Mesa" (or "Arid Mesa (p10)") where p10 is a visible Arid Mesa: the instance, {name, instance, ref_from}.
+ * - an id that is not visible, or names another card: refused (ambiguous), with what p10 is.
+ * - a bare name: kept when a visible card or the catalog knows it; refused when neither does (tokens are exempt).
+ */
+export function cardReference(raw, board) {
+  const text = words(raw);
+  const lead = /^(p\d+)\s*[:\-–]?\s+(.+)$/u.exec(text);
+  const trail = /^(.+?)\s*\((p\d+)\)$/u.exec(text);
+  const m = lead ? [null, lead[1], lead[2]] : trail ? [null, trail[2], trail[1]] : null;
+  const visible = (board ?? []).flatMap(seat => ['hand', 'battlefield', 'graveyard', 'exile', 'command_zone']
+    .flatMap(zone => (Array.isArray(seat?.[zone]) ? seat[zone] : [])));
+  if (m) {
+    const [, id, name] = m;
+    const card = visible.find(c => String(c.id) === id);
+    if (card && words(card.name).toLowerCase() === words(name).toLowerCase()) return { name: words(card.name), instance: id, ref_from: text };
+    return { error: card
+      ? `"${text}": ${id} is ${card.name}, not ${name}. Give the card name alone ("${words(name)}") for any copy, or its own id.`
+      : `"${text}": ${id} isn't visible now. Give the card name alone ("${words(name)}") for any copy.` };
+  }
+  if (!text || visible.some(c => words(c.name).toLowerCase() === text.toLowerCase()) || /\btoken\b/iu.test(text)) return { name: text };
+  let catalog = null;
+  try { catalog = loadCatalog(); } catch { return { name: text }; }
+  if (cardByName(catalog, text)) return { name: text };
+  return { error: `No card is named "${text}". Use a card's exact name, without its id.` };
+}
+
+function criteriaFor(type, criteria, board = null) {
   if (!['objective', 'task'].includes(type)) return { criteria: [] };
   if (!Array.isArray(criteria) || !criteria.length || criteria.length > 3) return { error: 'Supply one to three observable criteria.' };
   const clean = [];
-  for (const rule of criteria) {
+  for (const raw of criteria) {
+    let rule = raw;
+    // Environment 37: card references are normalized with their identity kept (cardReference).
+    if (words(rule?.name) && !rule.instance) {
+      const ref = cardReference(rule.name, board);
+      if (ref.error) return { error: ref.error };
+      rule = { ...rule, name: ref.name, ...(ref.instance && { instance: ref.instance, ref_from: ref.ref_from }) };
+    }
+    const identity = rule?.instance ? { instance: rule.instance, ...(rule.ref_from && { ref_from: rule.ref_from }) } : {};
+    // Environment 38: a life total. Gemma 12B's Burn objective was "Reduce Mage's life to 0" in every planning call of
+    // two games (2026-12-18_16-46-03, 16-52-40) and nothing could express it, so the planner never got past turn 1.
+    if (rule?.kind === 'life') {
+      const player = rule.player == null ? 'you' : words(String(rule.player)).toLowerCase();
+      const hasMax = Number.isInteger(rule.max) && rule.max >= 0 && rule.max <= 100;
+      const hasMin = Number.isInteger(rule.min) && rule.min >= 1 && rule.min <= 100;
+      if (!['you', 'opponent'].includes(player) || hasMax === hasMin) {
+        return { error: 'A life criterion is {"kind": "life", "player": "opponent" or "you", and "max" (at most, 0 to 100) or "min" (at least, 1 to 100)}, e.g. {"kind": "life", "player": "opponent", "max": 0}.' };
+      }
+      clean.push({ kind: 'life', player, ...(hasMax ? { max: rule.max } : { min: rule.min }) });
+      continue;
+    }
+    // "count": 0 means none, which is "max": 0 (environment 38: refused before, and Gemma meant exactly that).
+    if (rule?.kind === 'control' && rule.count === 0 && (rule.max === undefined || rule.max === null)) {
+      const { count, ...rest } = rule;
+      rule = { ...rest, max: 0, normalized: 'count 0 read as max 0' };
+    }
     if (rule?.kind === 'cast' && type === 'task' && words(rule.name).length && words(rule.name).length <= LIMITS.text) {
-      clean.push({ kind: 'cast', name: words(rule.name) });
+      clean.push({ kind: 'cast', name: words(rule.name), ...identity });
       continue;
     }
     // The narrowest selector counts (environment 29): a name with a type (Tarmogoyf, creature) counts by the name, and a
@@ -134,12 +189,13 @@ function criteriaFor(type, criteria) {
     if (rule?.kind !== 'control' || selectors.length !== 1 || !(countOk || maxOk) || !['you', 'opponent'].includes(player)) {
       return { error: rule?.kind === 'control' && rule.count === 0
         ? 'A control count is at least 1; for "none", use "max": 0 (and "player": "opponent" for their permanents).'
-        : 'Use control with one name, type or subtype and "count" (at least, 1 to 100) or "max" (at most, 0 to 100), optional "player": "opponent"; or cast with a card name for a task.' };
+        : 'Use control with one name, type or subtype and "count" (at least, 1 to 100) or "max" (at most, 0 to 100), optional "player": "opponent"; life with "player" and "max" or "min"; or cast with a card name for a task.' };
     }
     const field = selectors[0];
     if (rule[field].trim().length > LIMITS.text || words(rule.exclude).length > LIMITS.text) return { error: 'Use a short card name or type.' };
     clean.push({ kind: 'control', ...(player === 'opponent' && { player }), [field]: words(rule[field]),
-      ...(countOk ? { count: rule.count } : { max: rule.max }), untapped: rule.untapped === true, exclude: words(rule.exclude) });
+      ...(countOk ? { count: rule.count } : { max: rule.max }), untapped: rule.untapped === true, exclude: words(rule.exclude),
+      ...(field === 'name' ? identity : {}), ...(rule.normalized && { normalized: rule.normalized }) });
   }
   return { criteria: clean };
 }
@@ -227,10 +283,11 @@ function textGroundingWarnings(text, board, structuredNames = []) {
 
 function canonicalCriteria(criteria) {
   return JSON.stringify((criteria ?? []).map((r) => (
-    r.kind === 'cast'
-      ? { kind: 'cast', name: normText(r.name) }
+    r.kind === 'life' ? { kind: 'life', player: r.player, max: r.max, min: r.min }
+    : r.kind === 'cast'
+      ? { kind: 'cast', name: normText(r.name), instance: r.instance }
       : { kind: 'control', player: r.player ?? 'you', name: r.name ? normText(r.name) : undefined, type: r.type ? normText(r.type) : undefined,
-        subtype: r.subtype ? normText(r.subtype) : undefined, count: r.count, max: r.max, untapped: Boolean(r.untapped), exclude: r.exclude ? normText(r.exclude) : '' }
+        subtype: r.subtype ? normText(r.subtype) : undefined, count: r.count, max: r.max, untapped: Boolean(r.untapped), exclude: r.exclude ? normText(r.exclude) : '', instance: r.instance }
   )));
 }
 
@@ -548,7 +605,7 @@ function commanderEntry(ledger, op, { turn, board, planning, issuer = 'steve', r
       fields: ['for'],
     };
   }
-  const criteria = criteriaFor(type, op.criteria);
+  const criteria = criteriaFor(type, op.criteria, board);
   if (criteria.error) return { error: criteria.error, fields: ['criteria'] };
   const criteriaGrounding = groundCommanderCriteria(type, criteria.criteria, op, board);
   if (criteriaGrounding) return criteriaGrounding;
@@ -916,7 +973,7 @@ export function applyOps(ledger, ops, { turn = null, board = null, planning = nu
       if (err) { refuse(op, err); continue; }
       let version = { v: before.v + 1, text, turn, why };
       if (next.commander) {
-        const criteria = criteriaFor(entry.type, op.criteria ?? before.criteria);
+        const criteria = criteriaFor(entry.type, op.criteria ?? before.criteria, board);
         if (criteria.error) { refuse(op, criteria.error, { fields: ['criteria'] }); continue; }
         const criteriaGrounding = groundCommanderCriteria(entry.type, criteria.criteria, { text, why }, board);
         if (criteriaGrounding) { refuse(op, criteriaGrounding.error, criteriaGrounding); continue; }
@@ -1258,6 +1315,13 @@ export function observeCommander(ledger, { board, history = '', turn, decision, 
     const criteria = version.criteria ?? [];
     if (!criteria.length) continue;
     const evidence = criteria.map(rule => {
+      if (rule.kind === 'life') {
+        const seat = rule.player === 'opponent' ? board.find(s => s && !s.is_you) : player;
+        const life = Number(seat?.life);
+        if (!Number.isFinite(life)) return null;
+        const met = rule.max != null ? life <= rule.max : life >= rule.min;
+        return met ? { source: 'visible_board', decision, ...(observation && { observation, revision }), criterion: rule, life } : null;
+      }
       if (rule.kind === 'cast') {
         const expected = `${player.name} cast ${rule.name}`;
         const line = history.split('\n').map(text => text.trim().replace(/^-\s*/u, ''))
@@ -1268,6 +1332,8 @@ export function observeCommander(ledger, { board, history = '', turn, decision, 
       const matching = seats.flatMap(seat => seat.battlefield ?? []).filter(card => {
         if (rule.exclude && words(card.name).toLowerCase() === rule.exclude.toLowerCase()) return false;
         if (rule.untapped && card.tapped !== false) return false;
+        // An instance criterion counts that card only (environment 37); its name must still match.
+        if (rule.instance && String(card.id) !== rule.instance) return false;
         if (rule.name) return words(card.name).toLowerCase() === rule.name.toLowerCase();
         // A printed type is insufficient to verify what the object is on the battlefield.
         if (rule.type && Array.isArray(card.card_types)) return card.card_types.some(type => type.toLowerCase() === rule.type.toLowerCase());

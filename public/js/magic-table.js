@@ -1539,7 +1539,9 @@ export class MagicTable {
             ` ${version.text}${version.v > 1 ? ` · v${version.v}` : ''}`);
           row.append(head);
           if (version.criteria?.length && !entry.ending) {
-            const criteria = version.criteria.map(rule => rule.kind === 'cast' ? `Cast ${rule.name}`
+            const criteria = version.criteria.map(rule => rule.kind === 'life'
+              ? `${rule.player === 'opponent' ? 'They are' : 'You are'} at ${rule.max != null ? `most ${rule.max}` : `least ${rule.min}`} life`
+              : rule.kind === 'cast' ? `Cast ${rule.name}`
               : `${rule.player === 'opponent' ? 'They control' : 'Control'} ${rule.max != null ? (rule.max === 0 ? 'no' : `at most ${rule.max}`) : rule.count} ${rule.untapped ? 'untapped ' : ''}${rule.name ?? rule.type ?? rule.subtype}${rule.exclude ? ` other than ${rule.exclude}` : ''}`);
             row.append(el('p', 'subtext', criteria.join(' · ')));
           }
