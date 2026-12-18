@@ -13,6 +13,9 @@ import { MindView } from './mind-view.js';
 import { matchupChips, themeChips } from './archetype-chips.js';
 import { TABLE_CHANNEL, boardReplayRef, readBoardReplay, tableReplayHref } from './table-replay.js';
 import { blockAttackers, blockerChoices, blockError } from '../../server/magic/block-assignment.mjs';
+import { cardColors, faceWords, frameTint, isBasicLand, manaPips, textSize } from './card-face.js';
+
+const CARD_MODE_KEY = 'magic-table-card-mode';
 
 const art = name => `/api/magic/art?name=${encodeURIComponent(name)}`;
 
@@ -328,6 +331,13 @@ export class MagicTable {
     this.cardTypes = new Map();
     this.cardText = new Map();
     this.cardTypePending = new Set();
+    // Full-art faces or compact tiles (Brad, 2026-12-18), remembered between visits.
+    this.cardInfo = new Map();
+    this.cardInfoPending = new Set();
+    this.cardMode = globalThis.localStorage?.getItem(CARD_MODE_KEY) === 'compact' ? 'compact' : 'full';
+    this.cardModeBtn = get('table-card-mode');
+    this.cardModeBtn?.addEventListener('click', () => this.setCardMode(this.cardMode === 'full' ? 'compact' : 'full'));
+    this.paintCardModeButton();
     this.table = null;
     this.picked = new Set();   // your pick, for "play my pick instead"
     this.lastDecision = 0;
@@ -884,7 +894,97 @@ export class MagicTable {
     return `${where} · ${how}${paused}${waiting}`;
   }
 
-  card(c, { choosable = false, small = false, stackCount = 1, commanderZone = false, isCommander = false, combat = null } = {}) {
+  setCardMode(mode) {
+    this.cardMode = mode;
+    globalThis.localStorage?.setItem(CARD_MODE_KEY, mode);
+    this.paintCardModeButton();
+    this.hideZoom();
+    if (this.boardReplay) this.renderBoardReplay();
+    else if (this.table) this.render(this.table, { fromSample: this.samplePinned });
+  }
+
+  paintCardModeButton() {
+    const b = this.cardModeBtn;
+    if (!b) return;
+    const full = this.cardMode === 'full';
+    b.textContent = full ? '🖼 Cards' : '▫ Compact';
+    b.setAttribute('aria-pressed', String(full));
+    b.title = full ? 'Showing full-art cards with their text. Click for compact tiles.' : 'Showing compact tiles. Click for full-art cards with their text.';
+  }
+
+  /** A card's catalog entry (type line, Oracle text, cost), fetched once; the board redraws when it lands. */
+  lookupInfo(name) {
+    if (!name) return null;
+    if (this.cardInfo.has(name)) return this.cardInfo.get(name);
+    if (!this.api || this.cardInfoPending.has(name)) return null;
+    this.cardInfoPending.add(name);
+    void this.api(`/api/magic/card?name=${encodeURIComponent(name)}`).then(res => {
+      const info = res?.ok ? res.card : null;
+      this.cardInfo.set(name, info);
+      if (!info) return;
+      if (info.type_line && !this.cardTypes.has(name)) this.cardTypes.set(name, info.type_line);
+      if (info.oracle_text && !this.cardText.get(name)) this.cardText.set(name, info.oracle_text);
+      if (this.cardInfoRenderQueued) return;
+      this.cardInfoRenderQueued = true;
+      setTimeout(() => {
+        this.cardInfoRenderQueued = false;
+        if (this.boardReplay) this.renderBoardReplay();
+        else if (this.table) this.render(this.table, { fromSample: this.samplePinned });
+      }, 60);
+    }).catch(() => {}).finally(() => this.cardInfoPending.delete(name));
+    return null;
+  }
+
+  /** The full-art overlay: name bar with mana pips on top, type line and rules text on a frosted panel below. */
+  dressFace(node, c, { ability = null } = {}) {
+    const info = ability ? null : this.lookupInfo(c.name);
+    const words = faceWords(c, info, { ability });
+    const colors = ability ? cardColors(this.lookupInfo(c.name)?.mana_cost || c.mana_cost || '') : cardColors(words.cost, words.text);
+    node.classList.add('is-full', `tint-${frameTint(colors)}`, `text-${textSize(words.text)}`);
+    if (ability) node.classList.add('is-ability');
+    const top = el('div', 'mtg-face-top');
+    top.append(el('span', 'mtg-face-name', words.title));
+    const pips = manaPips(words.cost);
+    if (pips.length) {
+      const cost = el('span', 'mtg-face-cost');
+      for (const p of pips) {
+        const kind = /^[WUBRGC]$/u.test(p) ? p : /\//u.test(p) ? 'H' : 'N';
+        const pip = el('span', `mtg-pip pip-${kind}`, p.replace('/P', 'ᵖ').replace(/^([WUBRG])\/([WUBRG])$/u, '$1$2'));
+        if (kind === 'H') {
+          const [a, b] = p.split('/');
+          pip.style.setProperty('--pip-a', `var(--pip-${a}, #b9a6c9)`);
+          pip.style.setProperty('--pip-b', `var(--pip-${/^[WUBRG]$/u.test(b) ? b : a}, #b9a6c9)`);
+        }
+        cost.append(pip);
+      }
+      top.append(cost);
+    }
+    const panel = el('div', 'mtg-face-panel');
+    if (words.typeLine) panel.append(el('div', 'mtg-face-type', words.typeLine));
+    if (words.text) panel.append(el('div', 'mtg-face-text', words.text));
+    node.append(top, panel);
+  }
+
+  /** Hovering a full card shows it big beside itself, so long text boxes are easy to read. */
+  showZoom(source, c, opts) {
+    if (!doc?.body) return;
+    this.zoomEl ??= Object.assign(doc.body.appendChild(el('div', 'mtg-card-zoom')), { ariaHidden: 'true' });
+    const big = this.card(c, { ...opts, choosable: false, zoom: true });
+    this.zoomEl.replaceChildren(big);
+    const r = source.getBoundingClientRect();
+    const w = 270, h = 378, pad = 12;
+    const vw = globalThis.innerWidth || 1200, vh = globalThis.innerHeight || 800;
+    const left = r.right + pad + w <= vw ? r.right + pad : Math.max(pad, r.left - pad - w);
+    const top = Math.min(Math.max(pad, r.top + r.height / 2 - h / 2), vh - h - pad);
+    Object.assign(this.zoomEl.style, { left: `${left}px`, top: `${top}px` });
+    this.zoomEl.classList.add('is-on');
+  }
+
+  hideZoom() {
+    this.zoomEl?.classList.remove('is-on');
+  }
+
+  card(c, { choosable = false, small = false, stackCount = 1, commanderZone = false, isCommander = false, combat = null, ability = null, zoom = false } = {}) {
     const showCmdr = commanderZone || isCommander;
     const roleClass = combat?.role === 'attacker' ? ' is-attacker' : combat?.role === 'blocker' ? ' is-blocker' : '';
     const node = el('button', `mtg-card${c.tapped ? ' is-tapped' : ''}${isLand(c) ? ' is-land' : ''}${small ? ' is-small' : ''}${choosable ? ' is-choice' : ''}${!this.boardReplay && this.picked.has(String(c.id)) ? ' is-picked' : ''}${stackCount > 1 ? ' is-stacked' : ''}${showCmdr ? ' is-commander-zone' : ''}${roleClass}`);
@@ -948,6 +1048,15 @@ export class MagicTable {
       node.dataset.targetOf = targetOf(aimed);
       node.append(el('span', 'mtg-card-target', '🎯'));
       node.title = `🎯 Targeted by ${targetedBy(aimed)}\n${node.title}`;
+    }
+    if (zoom || (this.cardMode === 'full' && !small && !isBasicLand(c.name))) {
+      this.dressFace(node, c, { ability });
+      if (zoom) node.classList.add('is-zoom');
+      else {
+        const opts = { small, stackCount, commanderZone, isCommander, combat, ability };
+        node.addEventListener('mouseenter', () => this.showZoom(node, c, opts));
+        node.addEventListener('mouseleave', () => this.hideZoom());
+      }
     }
     node.dataset.id = c.id;
     if (choosable) node.addEventListener('click', () => this.togglePick(String(c.id)));
@@ -1107,7 +1216,11 @@ export class MagicTable {
       field.append(exile);
     }
     const landRow = el('div', 'table-row table-lands');
-    landRow.append(...this.stackCards(lands, choices, canPick, { small: true, forceStack: true, commander, combatMap }));
+    const full = this.cardMode === 'full';
+    const faceLands = full ? lands.filter(c => !isBasicLand(c.name)) : [];
+    const tileLands = full ? lands.filter(c => isBasicLand(c.name)) : lands;
+    landRow.append(...this.stackCards(faceLands, choices, canPick, { forceStack: true, commander, combatMap }),
+      ...this.stackCards(tileLands, choices, canPick, { small: true, forceStack: true, commander, combatMap }));
     if (mine) {
       root.append(field, landRow);
       const handBand = el('div', 'table-anchor-band table-hand-band');
@@ -1135,7 +1248,9 @@ export class MagicTable {
   targetChips(s) {
     const box = el('div', 'table-stack-target');
     const seen = new Set();
-    for (const t of s.targets || []) {
+    // Environment 48: XMage lists the controller as the "target" of an ability whose text targets nothing.
+    const untargeted = s.ability_text && !/\btarget/iu.test(s.ability_text);
+    for (const t of (s.targets || []).filter(t => !(untargeted && (t?.name ?? t) === s.owner))) {
       const id = t?.id != null ? String(t.id) : null;
       const key = id ?? String(t?.name ?? t);
       if (seen.has(key)) continue;
@@ -1201,7 +1316,9 @@ export class MagicTable {
         mana_cost: s.mana_cost,
         rules: ability ? [`Ability: ${ability}`, ...rules.filter(line => line.trim() !== ability)] : rules,
       };
-      const cardEl = this.card(cardData, { choosable: Boolean(canPick && s.id && choices.has(String(s.id))) });
+      const abilityName = ability ? (s.source_card || s.name || cardData.name) : null;
+      const cardEl = this.card(ability ? { ...cardData, name: abilityName } : cardData,
+        { choosable: Boolean(canPick && s.id && choices.has(String(s.id))), ability });
       if (s.owner || s.targets?.length) {
         const targets = (s.targets || []).map(t => t.name || t).join(', ');
         cardEl.title = [cardEl.title, s.owner ? `Owner: ${s.owner}` : '', targets ? `Targets: ${targets}` : ''].filter(Boolean).join('\n');
@@ -1210,9 +1327,10 @@ export class MagicTable {
       item.style.setProperty('--stack-i', String(index));
       const detail = el('div', 'table-stack-detail');
       detail.append(el('strong', 'table-stack-order', index === 0 ? '✦ Next to resolve' : `${index + 1} · Then`),
-        el('strong', 'table-stack-name', cardData.name),
+        el('strong', 'table-stack-name', abilityName ? `${abilityName}'s ability` : cardData.name),
         el('span', 'table-stack-owner', s.owner ? `Owner: ${s.owner}` : 'Owner not reported'));
-      if (ability) detail.append(el('p', 'table-stack-ability', ability));
+      // A full card already shows the ability's text; tiles still need it beside them.
+      if (ability && this.cardMode !== 'full') detail.append(el('p', 'table-stack-ability', ability));
       detail.append(this.targetChips(s));
       item.append(cardEl, detail);
       item.addEventListener('mouseenter', () => this.lightTargets(index, true));
