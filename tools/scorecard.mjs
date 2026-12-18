@@ -1,0 +1,119 @@
+// Harness feasibility scorecard, read-only over the game records. Usage (from the repo root):
+//   node tools/scorecard.mjs data/magic/games [date-or-game-prefix ...]
+// Groups games by model and environment. Layers (Brad, 2026-12-18): interface, executive, operational, domain; plus
+// recovery, continuity, grounding (a proxy: cited ids that were not visible) and performance.
+import fs from 'node:fs';
+import path from 'node:path';
+
+const dir = process.argv[2];
+const prefixes = process.argv.slice(3);
+const read = (f) => { try { return fs.readFileSync(f, 'utf8').trim().split('\n').filter(Boolean).map(JSON.parse); } catch { return []; } };
+const json = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
+const median = (xs) => { const s = xs.filter(Number.isFinite).sort((a, b) => a - b); return s.length ? s[Math.floor(s.length / 2)] : null; };
+const pct = (a, b) => (b ? `${Math.round((100 * a) / b)}%` : '—');
+
+const groups = new Map();
+for (const g of fs.readdirSync(dir).filter((d) => !prefixes.length || prefixes.some((p) => d.startsWith(p)))) {
+  const meta = json(path.join(dir, g, 'meta.json'));
+  if (!meta) continue;
+  const R = read(path.join(dir, g, 'decisions.jsonl'));
+  if (!R.length) continue;
+  const P = read(path.join(dir, g, 'plans.jsonl'));
+  const result = json(path.join(dir, g, 'result.json'));
+  const key = `${meta.model} (env ${meta.env_version})`;
+  const a = groups.get(key) ?? groups.set(key, { games: 0, finished: 0, wins: 0, s: {} }).get(key);
+  const s = a.s;
+  const add = (k, n = 1) => { s[k] = (s[k] ?? 0) + n; };
+  const push = (k, v) => { (s[k] ??= []).push(v); };
+  a.games += 1;
+  if (result?.winner) { a.finished += 1; if (/steve/iu.test(result.winner)) a.wins += 1; }
+
+  // Interface + recovery (decisions)
+  for (const r of R) {
+    if (r.decided_by !== 'steve' && r.decided_by !== 'brad' && !r.attempts?.length) continue;
+    add('asked');
+    if (r.decided_by === 'brad') add('brad_decided');
+    if (r.first_attempt_valid) add('first_valid');
+    const atts = r.attempts ?? [];
+    if (atts.length > 1) add('retried');
+    if (!atts.some((x) => x.result === 'ok')) add('no_valid');
+    const errs = atts.filter((x) => x.result !== 'ok').map((x) => String(x.error ?? x.result).slice(0, 60));
+    for (let i = 1; i < errs.length; i++) if (errs[i] === errs[i - 1]) add('repeat_invalid');
+    if (errs.length) add('had_invalid');
+    // Operational
+    if (r.serves != null && String(r.serves) !== 'none') {
+      add('serves_named'); if (r.serves_valid) add('serves_valid');
+      else if (/^(goal|strategy|objective)\d+$/u.test(String(r.serves))) add('serves_wrong_level');
+    }
+    if (r.claim_mismatch) add('claim_mismatch');
+    for (const e of r.policy_compliance?.entries ?? []) { add('policy_checks'); if (e.status && e.status !== 'compliant' && e.applicability === 'MATCH') add('policy_contradicted'); }
+    if (r.execution?.diverged || r.execution?.credited === false) add('divergence');
+    // Grounding (proxy): ids he cites in why / depends_on that are nowhere visible.
+    const ok = atts.find((x) => x.result === 'ok')?.parsed;
+    if (ok) {
+      const vis = new Set();
+      for (const pl of r.visible_state?.board ?? []) for (const z of ['hand', 'battlefield', 'graveyard', 'exile', 'command_zone']) for (const c of pl[z] ?? []) vis.add(String(c.id));
+      for (const c of r.choices ?? []) vis.add(String(c.id));
+      for (const c of r.visible_state?.stack ?? []) if (c.id) vis.add(String(c.id));
+      const cited = [...new Set([...(String(ok.why ?? '').match(/\bp\d+\b/gu) ?? []), ...(ok.depends_on ?? []).filter((x) => /^p\d+$/u.test(x))])];
+      add('ids_cited', cited.length);
+      add('ids_unseen', cited.filter((id) => !vis.has(id)).length);
+    }
+    // Performance
+    for (const c of r.calls ?? []) { push('dec_ms', c.latency_ms); push('dec_prompt', c.prompt_tokens); add('dec_completion', c.completion_tokens ?? 0); }
+  }
+
+  // Interface + recovery + executive + continuity (planning)
+  const establishedAt = new Map();
+  let activeBefore = null;
+  for (const p of P) {
+    if (!p.attempts?.length && !p.calls?.length) continue;
+    add('plan_calls');
+    if (/^planned/u.test(p.outcome ?? '')) add('plan_ok'); else add('plan_failed');
+    if (p.outcome === 'planned_after_retry') add('plan_retry');
+    const rejByAttempt = (p.attempts ?? []).map((x) => (x.rejected ?? []).map((r) => String(r.error).slice(0, 70)));
+    for (const list of rejByAttempt) add('ops_rejected', list.length);
+    for (let i = 1; i < rejByAttempt.length; i++) add('ops_rejected_again', rejByAttempt[i].filter((e) => rejByAttempt[i - 1].includes(e)).length);
+    for (const list of rejByAttempt) for (const e of list) (s.reject_reasons ??= {})[e] = (s.reject_reasons[e] ?? 0) + 1;
+    const applied = p.applied ?? [];
+    add('ops_applied', applied.length);
+    const kept = applied.filter((o) => o.op === 'keep').length;
+    if (kept) add('calls_keeping');
+    for (const o of applied) {
+      if (o.op === 'establish') { add(`est_${o.type}`); establishedAt.set(o.id, p.turn); if (o.type === 'strategy' && !String(o.why ?? '').trim()) add('strategy_no_why'); }
+      if ((o.op === 'abandon' || o.op === 'invalidate') && establishedAt.has(o.id)) { add(`closed_${o.op}`); if (p.turn - establishedAt.get(o.id) <= 1) add('closed_within_a_turn'); }
+    }
+    const strategies = applied.filter((o) => o.op === 'establish' && o.type === 'strategy').length;
+    if (strategies) (s.strat_turns ??= {})[`${g}:${p.turn}`] = (s.strat_turns?.[`${g}:${p.turn}`] ?? 0) + strategies;
+    const activeAfter = new Set((p.ledger_after?.entries ?? []).filter((e) => e.status === 'active' && (e.type === 'plan' || e.type === 'strategy')).map((e) => e.id));
+    if (activeBefore) for (const id of activeBefore) { add('carried_in'); if (activeAfter.has(id)) add('carried_through'); }
+    if (p.ledger_after) activeBefore = activeAfter;
+    for (const c of p.calls ?? []) { push('plan_ms', c.latency_ms); push('plan_prompt', c.prompt_tokens); add('plan_completion', c.completion_tokens ?? 0); }
+  }
+  const t = result?.totals ?? {};
+  add('ready_decisions', t.tasks?.ready_decisions ?? 0); add('took_ready', t.tasks?.took_ready ?? 0);
+  add('deferred', t.tasks?.deferred ?? 0); add('deferred_with_reason', t.tasks?.deferred_with_reason ?? 0);
+  add('tasks_created', t.tasks?.created ?? 0); add('tasks_verified', t.tasks?.completed_verified ?? 0);
+  add('interventions', t.runtime_interventions?.length ?? t.runtime_interventions ?? 0);
+  add('shock_unused_life', t.land_entries?.unused_life ?? 0);
+}
+
+for (const [key, a] of groups) {
+  const s = a.s;
+  const churnTurns = Object.values(s.strat_turns ?? {}).filter((n) => n > 1).length;
+  const lines = [
+    `### ${key}: ${a.games} games, ${a.finished} finished, ${a.wins} won`,
+    `INTERFACE    first-try valid ${pct(s.first_valid ?? 0, s.asked)} of ${s.asked ?? 0} | retried ${s.retried ?? 0} | never valid ${s.no_valid ?? 0} | Brad decided ${s.brad_decided ?? 0} | interventions ${s.interventions ?? 0}`,
+    `             planning ok ${pct(s.plan_ok ?? 0, s.plan_calls)} of ${s.plan_calls ?? 0} (after retry ${s.plan_retry ?? 0}, failed ${s.plan_failed ?? 0}) | ops applied ${s.ops_applied ?? 0}, rejected ${s.ops_rejected ?? 0}`,
+    `RECOVERY     same decision error repeated ${s.repeat_invalid ?? 0} (of ${s.had_invalid ?? 0} decisions with an error) | same planner rejection resubmitted ${s.ops_rejected_again ?? 0}`,
+    `EXECUTIVE    established: strategy ${s.est_strategy ?? 0}, objective ${s.est_objective ?? 0}, plan ${s.est_plan ?? 0}, task ${s.est_task ?? 0}, policy ${s.est_policy ?? 0} | strategies without why ${s.strategy_no_why ?? 0} | turns with >1 strategy ${churnTurns}`,
+    `CONTINUITY   active plans/strategies surviving a planning call ${pct(s.carried_through ?? 0, s.carried_in)} of ${s.carried_in ?? 0} | closed: abandon ${s.closed_abandon ?? 0}, invalidate ${s.closed_invalidate ?? 0}; within a turn of creation ${s.closed_within_a_turn ?? 0}`,
+    `OPERATIONAL  serves valid ${pct(s.serves_valid ?? 0, s.serves_named)} of ${s.serves_named ?? 0} (named a goal/strategy/objective ${s.serves_wrong_level ?? 0}) | claim mismatch ${s.claim_mismatch ?? 0} | ready uptake ${pct(s.took_ready ?? 0, s.ready_decisions)} of ${s.ready_decisions ?? 0} | deferrals with reason ${s.deferred_with_reason ?? 0}/${s.deferred ?? 0} | policy contradicted ${s.policy_contradicted ?? 0}/${s.policy_checks ?? 0} | divergences ${s.divergence ?? 0} | tasks verified ${s.tasks_verified ?? 0}/${s.tasks_created ?? 0}`,
+    `GROUNDING    (proxy) cited ids not visible ${s.ids_unseen ?? 0} of ${s.ids_cited ?? 0}`,
+    `DOMAIN       won ${a.wins}/${a.finished} | shockland life unused ${s.shock_unused_life ?? 0} (env 36+ only)`,
+    `PERFORMANCE  decision ms median ${median(s.dec_ms ?? [])}, prompt tokens median ${median(s.dec_prompt ?? [])} max ${Math.max(0, ...(s.dec_prompt ?? []).filter(Number.isFinite))} | planning ms median ${median(s.plan_ms ?? [])}, prompt median ${median(s.plan_prompt ?? [])} max ${Math.max(0, ...(s.plan_prompt ?? []).filter(Number.isFinite))} | completion tokens ${(s.dec_completion ?? 0) + (s.plan_completion ?? 0)}`,
+  ];
+  const top = Object.entries(s.reject_reasons ?? {}).sort((x, y) => y[1] - x[1]).slice(0, 4);
+  if (top.length) lines.push(`             top planner rejections: ${top.map(([e, n]) => `${n}× ${e}`).join(' | ')}`);
+  console.log(lines.join('\n') + '\n');
+}
