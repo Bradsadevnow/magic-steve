@@ -68,6 +68,27 @@ export function faceWords(c, info = null, { ability = null } = {}) {
   if (ability) {
     return { title: `${c.name}'s ability`, cost: '', typeLine: /^(when|whenever|at)\b/iu.test(ability) ? 'Triggered ability' : 'Ability', text: ability };
   }
+  if (info?.name?.includes(' // ') && info?.type_line?.includes(' // ')) {
+    const [frontName, backName] = info.name.split(' // ').map(s => s.trim());
+    const [frontType, backType] = info.type_line.split(' // ').map(s => s.trim());
+    const [frontText = '', backText = ''] = String(info.oracle_text || '').split(/\n—\n/u);
+    const asBackLand = Boolean(c.is_land && /\bLand\b/iu.test(backType) && !/\bLand\b/iu.test(frontType));
+    const asBackName = String(c.name || '').trim().toLowerCase() === backName.toLowerCase();
+    if (asBackLand || asBackName) {
+      return {
+        title: backName,
+        cost: '',
+        typeLine: `${backType} · ⇄ ${frontName}`,
+        text: backText.trim() || cleanRules(c.rules),
+      };
+    }
+    return {
+      title: frontName,
+      cost: c.mana_cost || info.mana_cost || '',
+      typeLine: `${frontType} · ⇄ ${backName} (${backType})`,
+      text: [frontText.trim(), backText.trim() ? `⇄ ${backName} (${backType}): ${backText.trim()}` : ''].filter(Boolean).join('\n'),
+    };
+  }
   const text = info?.oracle_text || cleanRules(c.rules);
   return { title: c.name || 'Card', cost: c.mana_cost || info?.mana_cost || '', typeLine: info?.type_line || c.type || '', text };
 }

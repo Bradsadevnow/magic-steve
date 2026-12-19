@@ -106,6 +106,89 @@ export function landwalkLine(card, board, ownerSeat) {
   return parts.join('; ');
 }
 
+/** Mana value of a card from the catalog (preferring front face) or its mana cost string; null if unknown. */
+export function cardManaValue(card) {
+  const info = catalogCard(card?.name);
+  if (info && Number.isFinite(Number(info.mv))) return Number(info.mv);
+  const cost = String(card?.mana_cost || info?.cost || '').split(' // ')[0].trim();
+  if (!cost) return null;
+  let total = 0;
+  for (const m of cost.matchAll(/\{([^}]+)\}/gu)) {
+    const tok = m[1].toUpperCase();
+    if (/^\d+$/u.test(tok)) total += Number(tok);
+    else if (tok === 'X' || tok === 'Y' || tok === 'Z') continue;
+    else if (tok.includes('/')) {
+      const halves = tok.split('/');
+      const num = halves.find(h => /^\d+$/u.test(h));
+      total += num ? Number(num) : 1;
+    } else total += 1;
+  }
+  return total;
+}
+
+/** Whether a card in hand is a creature card, using catalog type (front face) or bridge fields. */
+export function isCreatureCard(card) {
+  const type = String(catalogCard(card?.name)?.type || card?.type_line || '').split(' // ')[0];
+  if (type) return /\bCreature\b/iu.test(type);
+  if (Array.isArray(card?.card_types) && card.card_types.length) {
+    return card.card_types.some(t => String(t).toLowerCase() === 'creature');
+  }
+  return card?.power != null && card?.power !== '';
+}
+
+/**
+ * Aether Vial (and equivalents putting a creature with MV == charge counters from hand onto the battlefield).
+ * Uses the controlling seat (not owner), distinguishes missing counter data from a verified 0, separates
+ * activation availability (untapped vs tapped) from creature eligibility, and never peeks into hidden hands.
+ */
+export function aetherVialStatus(card, controllerSeat) {
+  const rules = rulesOf(card);
+  const isVial = rules.some(r => /put a creature card with mana value equal to the number of charge counters/iu.test(r))
+    || /^Aether Vial$/iu.test(String(card?.name ?? ''));
+  if (!isVial) return null;
+  const hasCounters = Boolean(card?.counters && typeof card.counters === 'object'
+    && Object.prototype.hasOwnProperty.call(card.counters, 'charge'));
+  const rawCharge = hasCounters ? card.counters.charge : undefined;
+  const charge = rawCharge !== null && rawCharge !== undefined && rawCharge !== '' && Number.isFinite(Number(rawCharge))
+    ? Number(rawCharge) : null;
+  const available = card?.tapped === true ? false : card?.tapped === false ? true : null;
+  const availText = available === true ? 'untapped (available)' : available === false ? 'tapped (unavailable now)' : 'tap state unknown';
+  const known = charge !== null;
+  const canInspectHand = Boolean(controllerSeat?.is_you && Array.isArray(controllerSeat?.hand));
+  if (!known) {
+    return {
+      known: false, charge: null, available, matches: null, unknownMv: 0,
+      text: `charge counters unknown, ${availText}`,
+    };
+  }
+  if (!canInspectHand) {
+    return {
+      known: true, charge, available, matches: null, unknownMv: 0,
+      text: `charge ${charge}, ${availText}`,
+    };
+  }
+  const handCreatures = controllerSeat.hand.filter(isCreatureCard);
+  const matches = [];
+  let unknownMv = 0;
+  for (const hc of handCreatures) {
+    const mv = cardManaValue(hc);
+    if (mv === null) unknownMv++;
+    else if (mv === charge) matches.push({ id: String(hc.id ?? ''), name: String(hc.name ?? ''), mv });
+  }
+  let eligText;
+  if (matches.length) {
+    eligText = `matching creatures in hand (MV ${charge}): ${matches.map(c => `${c.id ? `${c.id} ` : ''}${c.name}`).join(', ')}`;
+  } else if (unknownMv > 0) {
+    eligText = `no known MV ${charge} creature in hand (${unknownMv} unknown MV)`;
+  } else {
+    eligText = `no MV ${charge} creature in hand`;
+  }
+  return {
+    known: true, charge, available, matches, unknownMv,
+    text: `charge ${charge}, ${availText}; ${eligText}`,
+  };
+}
+
 /** The computed facts to show beside a battlefield creature. */
 export function creatureFacts(card, board, ownerSeat) {
   const out = [];
@@ -113,6 +196,14 @@ export function creatureFacts(card, board, ownerSeat) {
   if (r) out.push(r.text);
   const walk = landwalkLine(card, board, ownerSeat);
   if (walk) out.push(walk);
+  return out;
+}
+
+/** The computed facts to show beside any battlefield permanent (creatures + Aether Vial-style permanents). */
+export function permanentFacts(card, board, controllerSeat) {
+  const out = creatureFacts(card, board, controllerSeat);
+  const vial = aetherVialStatus(card, controllerSeat);
+  if (vial) out.push(vial.text);
   return out;
 }
 

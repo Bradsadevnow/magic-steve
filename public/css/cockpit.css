@@ -5425,6 +5425,24 @@ body.planner-popout { margin: 0; min-height: 100dvh; background: radial-gradient
 body.pp-split-page { overflow: hidden; }
 body.pp-split-page .pp-app { max-width: none; padding: 0; height: 100dvh; }
 .pp-split { display: grid; grid-template-columns: 1fr 1fr; gap: 0; height: 100dvh; }
+.pp-split.is-single { grid-template-columns: 1fr; }
+.pp-split.is-single .pp-split-half.is-steven { display: none; }
+.pp-split.is-single .pp-split-half.is-steve { box-shadow: none; }
+.pp-split-toggle { position: fixed; top: 10px; right: 14px; z-index: 20; backdrop-filter: blur(8px); }
+.pp-health-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 6px 0 8px; padding: 8px 10px; border-radius: 10px; background: rgba(255, 108, 138, .12); border: 1px solid rgba(255, 126, 158, .38); box-shadow: 0 0 18px -10px rgba(255, 108, 138, .65); }
+.pp-health-reason { font-size: 12px; color: #ffd4df; }
+.pp-health-chip { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; letter-spacing: .02em; border: 1px solid rgba(255,255,255,.16); background: rgba(255,255,255,.06); color: var(--ink-soft); }
+.pp-health-chip.is-viable { color: #b7ffcf; border-color: rgba(110, 255, 168, .42); background: rgba(74, 214, 128, .14); }
+.pp-health-chip.is-blocked { color: #ffe4a3; border-color: rgba(255, 208, 106, .42); background: rgba(255, 196, 82, .14); }
+.pp-health-chip.is-invalidated { color: #ffc2d0; border-color: rgba(255, 110, 146, .5); background: rgba(255, 86, 126, .18); }
+.pp-health-chip.is-achieved { color: #fff2b2; border-color: rgba(255, 224, 102, .48); background: rgba(255, 214, 70, .15); }
+.pp-reactive-strip { display: grid; gap: 6px; margin: 6px 0 10px; padding: 8px 10px; border-radius: 10px; background: rgba(164, 130, 255, .12); border: 1px solid rgba(190, 158, 255, .42); box-shadow: 0 0 20px -12px rgba(176, 136, 255, .75); }
+.pp-reactive-title { font-size: 12px; font-weight: 700; color: #e6d6ff; }
+.pp-reactive-item { display: grid; gap: 2px; padding-top: 4px; border-top: 1px solid rgba(255,255,255,.08); }
+.pp-reactive-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; }
+.pp-compat { font-size: 11px; padding: 1px 7px; border-radius: 999px; border: 1px solid rgba(255,255,255,.16); }
+.pp-compat.is-compatible { color: #b7ffcf; border-color: rgba(110, 255, 168, .42); background: rgba(74, 214, 128, .12); }
+.pp-compat.is-unknown { color: #ffe4a3; border-color: rgba(255, 208, 106, .36); background: rgba(255, 196, 82, .12); }
 .pp-split-half { width: 100%; height: 100%; border: 0; background: transparent; }
 .pp-split-half.is-steve { box-shadow: inset -1px 0 0 rgba(255, 140, 210, .35); }
 .pp-split-half.is-steven { box-shadow: inset 1px 0 0 rgba(180, 150, 255, .45), inset 18px 0 30px -24px rgba(170, 130, 255, .5); }

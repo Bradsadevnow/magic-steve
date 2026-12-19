@@ -483,6 +483,13 @@ test('numeric decisions use the advertised range and stop after one unproductive
   assert.equal(validateReply({ amount: 0 }, number).ok, false);
   assert.equal(validateReply({ amount: null }, number).ok, false);
   assert.equal(validateReply({ choice: 'no' }, number).ok, false);
+  assert.deepEqual(validateReply({ choice: 2 }, number), {
+    ok: true, verb: 'mtg_choose', args: { amount: 2 }, passed: false, why: '', normalized: 'choice read as amount',
+  });
+  assert.deepEqual(validateReply({ choice: '2' }, number), {
+    ok: true, verb: 'mtg_choose', args: { amount: 2 }, passed: false, why: '', normalized: 'choice read as amount',
+  });
+  assert.equal(validateReply({ choice: 0 }, number).ok, false);
 
   const scenarios = [
     { name: 'valid', choice: number, replies: ['{"amount":2}'], next: { game_over: true }, amount: 2, outcome: 'chose' },
@@ -632,4 +639,45 @@ test('env 32: an activate option lists what it can do now, in full, so Equip is 
   assert.match(text, /  Shadowspear \(activate: Equip \{2\} · \{1\}: Permanents your opponents control lose hexproof and indestructible until end of turn\.\) -> "p49"/u);
   assert.match(text, /  Wrenn and Six \(activate: -1: Wrenn and Six deals 1 damage to any target\.\) -> "p16"/u, 'completed from {this} rules, with the name');
   assert.match(text, /  Mystery Relic \(activate\) -> "p77"/u, 'no list, no change');
+});
+
+test('MDFC land backs stay nonlands globally while mulligan feasibility and hand facts show both faces', async () => {
+  const { isLandCard, mdfcLandBack, openingHandFeasibility } = await import('../server/magic/decide.mjs');
+  const seaGate = { id: 'p14', name: 'Sea Gate Restoration', mana_cost: '{4}{U}{U}{U}', rules: ['Draw cards equal to the number of cards in your hand plus one.'] };
+  const jwari = { id: 'p15', name: 'Jwari Disruption', mana_cost: '{1}{U}', rules: ['Counter target spell unless its controller pays {1}.'] };
+  const trainer = { id: 'p16', name: 'Thundertrap Trainer', mana_cost: '{U}', rules: [] };
+
+  // Globally NOT land cards (preserves Goblin Charbelcher reasoning!).
+  assert.equal(isLandCard(seaGate), false);
+  assert.equal(isLandCard(jwari), false);
+
+  const sgBack = mdfcLandBack(seaGate);
+  assert.equal(sgBack?.backName, 'Sea Gate, Reborn');
+  assert.equal(sgBack?.boltLife, 3);
+  assert.equal(sgBack?.entersTapped, false);
+  assert.deepEqual(sgBack?.colors, ['U']);
+
+  const jwBack = mdfcLandBack(jwari);
+  assert.equal(jwBack?.backName, 'Jwari Ruins');
+  assert.equal(jwBack?.entersTapped, true);
+  assert.equal(jwBack?.boltLife, null);
+
+  const opening = openingHandFeasibility([seaGate, jwari, trainer]);
+  assert.deepEqual(opening.lands, []);
+  assert.equal(opening.mdfcLands.length, 2);
+  assert.deepEqual(opening.knownMana, []);
+  assert.deepEqual(opening.mdfcUntappedMana, ['U']);
+  const trainerRow = opening.cards.find(c => c.name === 'Thundertrap Trainer');
+  assert.equal(trainerRow.status, 'unknown');
+  assert.match(trainerRow.reason, /conditional via MDFC land Sea Gate, Reborn \(pay 3 life\)/u);
+
+  const rendered = renderDecision({
+    action_pending: true, action_type: 'GAME_ASK', response_type: 'boolean',
+    message: 'Mulligan down to 6 cards?', context: 'Round 1 ()',
+    board: [{ is_you: true, name: 'Steve', life: 20, hand: [seaGate, jwari, trainer], battlefield: [] }],
+    choices: [],
+  }, { feasibility: true });
+  assert.match(rendered, /Lands in hand: 0/u);
+  assert.match(rendered, /MDFC land plays in hand \(nonland cards outside the battlefield\): 2/u);
+  assert.match(rendered, /MDFC back face: Sea Gate, Reborn \(Land; enters tapped unless you pay 3 life; adds \{U\}\)/u);
 });

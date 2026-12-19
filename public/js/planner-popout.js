@@ -280,6 +280,37 @@ function renderOverview() {
 function ledgerView(frame) {
   const box = panel('Intent at this decision');
   const model = plannerModel(frame.ledger, [{ n: frame.n, schedule: frame.schedule, policy_trace: frame.trace, plan_check: frame.planCheck }], frame.n);
+  const health = frame.trace?.plan_health ?? null;
+  const healthById = new Map((health?.evaluations ?? []).map(h => [h.plan_id, h]));
+  if (health?.pending_review) {
+    const pr = health.pending_review;
+    const banner = el('div', 'pp-health-banner');
+    banner.append(
+      el('span', 'pp-health-chip is-invalidated', '⏳ Review latched'),
+      el('span', 'pp-health-reason', `${pr.plan_id}: ${pr.reason}`),
+    );
+    box.append(banner);
+  }
+  const opps = frame.trace?.reactive_opportunities ?? [];
+  if (opps.length) {
+    const strip = el('div', 'pp-reactive-strip');
+    strip.append(el('span', 'pp-reactive-title', '⚡ Reactive opportunities'));
+    for (const o of opps) {
+      const card = el('div', 'pp-reactive-item');
+      const meta = [o.stack_object?.type, o.stack_object?.mv != null ? `MV ${o.stack_object.mv}` : null].filter(Boolean).join(', ');
+      const top = el('div', 'pp-reactive-top');
+      top.append(
+        el('strong', null, `${o.stack_object?.name ?? 'Spell'}${meta ? ` (${meta})` : ''}`),
+        tag(`Hold ${o.policy_id}`),
+        tag(`${o.card?.name ?? o.card?.id} · ${o.offered_action}`),
+        el('span', `pp-compat is-${o.compatibility ?? 'unknown'}`, o.compatibility === 'compatible' ? 'compat: verified' : `compat: ${o.compatibility ?? 'unknown'}`),
+        ...(o.executor_response ? [tag(`executor: ${o.executor_response}`)] : []),
+      );
+      card.append(top, sub(`${o.compatibility_reason ?? ''} · Informational only (hold not overridden).`));
+      strip.append(card);
+    }
+    box.append(strip);
+  }
   if (frame.ledger) {
     box.append(sub('Recorded ledger' + (frame.ledger.revision != null ? ' · r' + frame.ledger.revision : '')));
     if (!model.tree.length) box.append(sub('No active or proposed entries were recorded.'));
@@ -290,6 +321,13 @@ function ledgerView(frame) {
       line.append(el('span', 'pp-id', item.id), el('span', 'pp-text', item.text));
       const meta = el('div', 'pp-meta');
       meta.append(tag(labels[item.type] ?? item.type), tag(item.status));
+      const ph = item.type === 'plan' ? healthById.get(item.id) : null;
+      if (ph) {
+        const chip = el('span', `pp-health-chip is-${ph.health}`, `health: ${ph.health}`);
+        chip.title = ph.reason || '';
+        meta.append(chip);
+        if (ph.health === 'invalidated' || ph.health === 'blocked') meta.append(sub(ph.reason));
+      }
       if (item.schedule?.status) meta.append(tag(item.schedule.status));
       if (item.schedule?.reason) meta.append(sub(item.schedule.reason));
       if (item.after.length) meta.append(tag('After ' + item.after.join(', ')));
@@ -297,6 +335,13 @@ function ledgerView(frame) {
       if (rawWindow) meta.append(tag('Window: ' + rawWindow));
       row.append(line, meta);
       box.append(row);
+    }
+    if (health?.transitions?.length) {
+      const tr = fold(`Plan-health transitions · ${health.transitions.length}`);
+      for (const t of health.transitions) {
+        tr.append(sub(`${t.plan_id}: ${t.from ?? 'new'} → ${t.to} · ${t.reason}`));
+      }
+      box.append(tr);
     }
     for (const [label, entries] of [['Completed', model.done], ['Dropped', model.dropped]]) {
       if (!entries.length) continue;
@@ -737,6 +782,9 @@ function connect() {
 function renderSplit() {
   document.title = 'Steve | Steven · Planner';
   document.body?.classList.add('pp-split-page');
+  const SPLIT_KEY = 'steve.planner.hideSplit';
+  let single = false;
+  try { single = localStorage.getItem(SPLIT_KEY) === '1'; } catch {}
   const halves = el('div', 'pp-split');
   for (const who of ['steve', 'steven']) {
     const frame = el('iframe', 'pp-split-half is-' + who);
@@ -744,7 +792,21 @@ function renderSplit() {
     frame.title = who === 'steven' ? 'Steven’s Planner' : 'Steve’s Planner';
     halves.append(frame);
   }
-  root.replaceChildren(halves);
+  const toggle = el('button', 'btn sm quiet glitter-btn pp-split-toggle');
+  toggle.type = 'button';
+  const apply = () => {
+    halves.classList.toggle('is-single', single);
+    toggle.textContent = single ? '⇆ Show Steven' : '◧ Hide Steven';
+    toggle.title = single ? 'Show Steven’s Planner beside Steve’s.' : 'Hide Steven’s Planner for a full-width 1P view.';
+    toggle.setAttribute('aria-pressed', String(single));
+  };
+  toggle.addEventListener('click', () => {
+    single = !single;
+    try { localStorage.setItem(SPLIT_KEY, single ? '1' : '0'); } catch {}
+    apply();
+  });
+  apply();
+  root.replaceChildren(halves, toggle);
 }
 
 if (split) renderSplit();

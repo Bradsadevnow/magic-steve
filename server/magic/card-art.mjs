@@ -16,6 +16,33 @@ let queue = Promise.resolve();
 
 const fileFor = (name) => path.join(ART_DIR(), `${createHash('sha256').update(name.toLowerCase()).digest('hex').slice(0, 20)}.jpg`);
 
+const tokenBaseName = (name) => {
+  const m = /^(.+?)\s+token$/iu.exec(String(name || '').trim());
+  return m ? m[1].trim() : null;
+};
+
+async function fetchWithRetry(url, { fetchImpl, accept }) {
+  // Scryfall says "slow down" with 429: wait as it asks (a second at most) and try again, twice at most.
+  for (let tries = 0; ; tries++) {
+    const res = await fetchImpl(url, { headers: { 'User-Agent': 'MagicSteve/1.0', Accept: accept }, signal: AbortSignal.timeout(15000) });
+    if (res.status !== 429 || tries === 2) return res;
+    const wait = Math.min(1000, Math.max(250, Number(res.headers.get('retry-after')) * 1000 || 500));
+    await new Promise((r) => setTimeout(r, wait));
+  }
+}
+
+async function searchTokenCard(baseName, fetchImpl) {
+  const query = `!"${baseName}" is:token`;
+  const url = `https://api.scryfall.com/cards/search?q=${encodeURIComponent(query)}&unique=art`;
+  const res = await fetchWithRetry(url, { fetchImpl, accept: 'application/json' });
+  if (res.status === 404) return { missing: true, card: null };
+  if (!res.ok) return { missing: false, card: null };
+  const body = await res.json();
+  const list = Array.isArray(body?.data) ? body.data : [];
+  const card = list.find((c) => c?.image_uris?.art_crop || c?.card_faces?.[0]?.image_uris?.art_crop) ?? list[0] ?? null;
+  return { missing: !card, card };
+}
+
 /** Returns the art's file path, fetching it once if needed, or null when there is none. */
 export async function cardArt(name, { fetchImpl = fetch } = {}) {
   const clean = String(name || '').trim().slice(0, 141);
@@ -25,14 +52,17 @@ export async function cardArt(name, { fetchImpl = fetch } = {}) {
   const job = queue.then(async () => {
     if (fs.existsSync(file)) return file;
     try {
-      const url = `https://api.scryfall.com/cards/named?exact=${encodeURIComponent(clean)}&format=image&version=art_crop`;
+      const token = tokenBaseName(clean);
       let res;
-      // Scryfall says "slow down" with 429: wait as it asks (a second at most) and try again, twice at most.
-      for (let tries = 0; ; tries++) {
-        res = await fetchImpl(url, { headers: { 'User-Agent': 'MagicSteve/1.0', Accept: 'image/*' }, signal: AbortSignal.timeout(15000) });
-        if (res.status !== 429 || tries === 2) break;
-        const wait = Math.min(1000, Math.max(250, Number(res.headers.get('retry-after')) * 1000 || 500));
-        await new Promise((r) => setTimeout(r, wait));
+      if (token) {
+        const found = await searchTokenCard(token, fetchImpl);
+        if (found.missing) { misses.add(clean.toLowerCase()); return null; }
+        const artUrl = found.card?.image_uris?.art_crop || found.card?.card_faces?.[0]?.image_uris?.art_crop;
+        if (!artUrl) { misses.add(clean.toLowerCase()); return null; }
+        res = await fetchWithRetry(artUrl, { fetchImpl, accept: 'image/*' });
+      } else {
+        const url = `https://api.scryfall.com/cards/named?exact=${encodeURIComponent(clean)}&format=image&version=art_crop`;
+        res = await fetchWithRetry(url, { fetchImpl, accept: 'image/*' });
       }
       // Only "no such card" is remembered: a busy or failing Scryfall is asked again next time (the deck grid asks for
       // dozens of covers at once, and a remembered failure left them blank until a restart).
@@ -100,10 +130,18 @@ export async function cardInfo(name, { fetchImpl = fetch, catalog = loadCatalog 
       try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { /* re-fetch */ }
     }
     try {
-      const url = `https://api.scryfall.com/cards/named?exact=${encodeURIComponent(clean)}`;
-      const res = await fetchImpl(url, { headers: { 'User-Agent': 'MagicSteve/1.0', Accept: 'application/json' }, signal: AbortSignal.timeout(15000) });
-      if (!res.ok) { infoMisses.add(clean.toLowerCase()); return null; }
-      const raw = await res.json();
+      const token = tokenBaseName(clean);
+      let raw;
+      if (token) {
+        const found = await searchTokenCard(token, fetchImpl);
+        if (found.missing) { infoMisses.add(clean.toLowerCase()); return null; }
+        raw = found.card;
+      } else {
+        const url = `https://api.scryfall.com/cards/named?exact=${encodeURIComponent(clean)}`;
+        const res = await fetchWithRetry(url, { fetchImpl, accept: 'application/json' });
+        if (!res.ok) { infoMisses.add(clean.toLowerCase()); return null; }
+        raw = await res.json();
+      }
       const card = summarizeCard(raw);
       if (!card) { infoMisses.add(clean.toLowerCase()); return null; }
       fs.mkdirSync(ART_DIR(), { recursive: true });

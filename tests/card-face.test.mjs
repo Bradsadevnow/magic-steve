@@ -36,3 +36,23 @@ test('long text gets a smaller size class', () => {
   assert.equal(textSize('Flash'), 'short');
   assert.equal(textSize('x'.repeat(400)), 'epic');
 });
+
+test('MDFC cards show both faces in hand and show the land back face when on the battlefield as a land', () => {
+  const info = {
+    name: 'Sea Gate Restoration // Sea Gate, Reborn',
+    mana_cost: '{4}{U}{U}{U}',
+    type_line: 'Sorcery // Land',
+    oracle_text: 'Draw cards equal to the number of cards in your hand plus one.\n—\nAs this land enters, you may pay 3 life. If you don\'t, it enters tapped.\n{T}: Add {U}.',
+  };
+  const inHand = faceWords({ name: 'Sea Gate Restoration', mana_cost: '{4}{U}{U}{U}' }, info);
+  assert.equal(inHand.title, 'Sea Gate Restoration');
+  assert.equal(inHand.cost, '{4}{U}{U}{U}');
+  assert.match(inHand.typeLine, /Sorcery · ⇄ Sea Gate, Reborn \(Land\)/u);
+  assert.match(inHand.text, /⇄ Sea Gate, Reborn \(Land\):/u);
+
+  const asLand = faceWords({ name: 'Sea Gate Restoration', is_land: true }, info);
+  assert.equal(asLand.title, 'Sea Gate, Reborn');
+  assert.equal(asLand.cost, '');
+  assert.match(asLand.typeLine, /Land · ⇄ Sea Gate Restoration/u);
+  assert.match(asLand.text, /Add \{U\}/u);
+});

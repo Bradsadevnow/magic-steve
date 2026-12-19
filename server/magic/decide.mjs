@@ -9,12 +9,44 @@
 import fs from 'node:fs';
 import { blockAttackers, blockerChoices, blockError } from './block-assignment.mjs';
 import { cardByName, loadCatalog } from './catalog.mjs';
-import { combatRestriction, creatureFacts, landLabel, landTypes } from './static-facts.mjs';
+import { combatRestriction, landLabel, landTypes, permanentFacts } from './static-facts.mjs';
 
-/** A creature in hand that would enter restricted (Ketramose with 3 of 7 in exile): said before it is cast. */
+/**
+ * Contextual MDFC land-back info from the local catalog. Never changes isLandCard(): a card like
+ * Sea Gate Restoration is simultaneously a Sorcery (nonland in library, for Charbelcher) and playable
+ * as a Land back face from hand.
+ */
+export function mdfcLandBack(card) {
+  const info = catalogCard(card?.name);
+  if (!info || !info.type?.includes(' // ') || !info.name?.includes(' // ')) return null;
+  const [frontType, backType] = info.type.split(' // ').map(s => s.trim());
+  if (!/\bLand\b/iu.test(backType || '')) return null;
+  const [frontName, backName] = info.name.split(' // ').map(s => s.trim());
+  const backText = String(info.text || '').split(' // ')[1]?.trim() || '';
+  const colors = [...new Set([...backText.matchAll(/Add ((?:\{[^}]+\}(?:,? (?:or )?)?)+)/giu)]
+    .flatMap(m => [...m[1].matchAll(/\{([WUBRGC])\}/gu)].map(s => s[1])))];
+  const boltMatch = /pay (\d+) life\b[\s\S]*?enters tapped/iu.exec(backText);
+  const boltLife = boltMatch ? Number(boltMatch[1]) : null;
+  const entersTapped = boltLife === null && /enters tapped/iu.test(backText);
+  const entryNote = boltLife !== null
+    ? `enters tapped unless you pay ${boltLife} life`
+    : entersTapped ? 'enters tapped' : 'enters untapped';
+  return { frontName, frontType, backName, backType, backText, colors, boltLife, entersTapped, entryNote };
+}
+
+function mdfcBackNote(mdfc) {
+  const mana = mdfc.colors.length ? `; adds ${mdfc.colors.map(c => `{${c}}`).join(' or ')}` : '';
+  return `MDFC back face: ${mdfc.backName} (${mdfc.backType}; ${mdfc.entryNote}${mana}) — nonland card outside the battlefield`;
+}
+
+/** A creature in hand that would enter restricted (Ketramose with 3 of 7 in exile), or an MDFC with a land back face. */
 const handFacts = (c, board) => {
+  const out = [];
   const r = board && c?.power != null ? combatRestriction(c, board) : null;
-  return r && (!r.canAttack || !r.canBlock) ? [`if cast now: ${r.text}`] : [];
+  if (r && (!r.canAttack || !r.canBlock)) out.push(`if cast now: ${r.text}`);
+  const mdfc = mdfcLandBack(c);
+  if (mdfc) out.push(mdfcBackNote(mdfc));
+  return out;
 };
 import { lessonLine } from './lessons.mjs';
 import { hasPayment, paymentError, paymentFields } from './mana-payment.mjs';
@@ -436,6 +468,10 @@ export function openingHandFeasibility(hand, commanders = []) {
   if (!Array.isArray(hand)) return null;
   const lands = hand.filter(isLandCard);
   const spells = hand.filter(card => !isLandCard(card));
+  const mdfcLands = spells.map(card => ({ card, back: mdfcLandBack(card) })).filter(x => x.back);
+  const mdfcUntapped = mdfcLands.filter(x => !x.back.entersTapped);
+  const mdfcMana = [...new Set(mdfcLands.flatMap(x => x.back.colors))];
+  const mdfcUntappedMana = [...new Set(mdfcUntapped.flatMap(x => x.back.colors))];
   const identities = (commanders ?? []).map(commander => catalogCard(typeof commander === 'string' ? commander : commander?.name)?.identity);
   const tower = identities.length && identities.every(identity => typeof identity === 'string') ? identities.join('') : null;
   const sources = lands.map(card => {
@@ -456,14 +492,30 @@ export function openingHandFeasibility(hand, commanders = []) {
     if (total === 0 || (total === 1 && (colors.length ? known.has(colors[0]) : known.size))) {
       return { name, status: 'payable', reason: 'printed mana cost covered' };
     }
+    if (total === 1 && mdfcUntapped.length && (!colors.length || mdfcUntappedMana.includes(colors[0]))) {
+      const via = mdfcUntapped.find(x => !colors.length || x.back.colors.includes(colors[0]));
+      const life = via.back.boltLife != null ? `pay ${via.back.boltLife} life` : 'enters untapped';
+      return { name, status: 'unknown', reason: `conditional via MDFC land ${via.back.backName} (${life})` };
+    }
     if (sources.includes(null)) return { name, status: 'unknown', reason: 'nonbasic land mana or entry conditions need evaluation' };
     const missing = [...new Set(colors.filter(color => !known.has(color)))];
     const reasons = [];
-    if (total > Number(Boolean(known.size))) reasons.push('insufficient total mana');
+    if (total > Number(Boolean(known.size) || Boolean(mdfcUntapped.length))) reasons.push('insufficient total mana');
     if (missing.length) reasons.push(`missing mana ${missing.join(', ')}`);
     return { name, status: 'unpayable', reason: reasons.join('; ') };
   });
-  return { lands: lands.map(card => card.name), knownMana: [...known], cards, landSourcesComplete: sources.every(source => source != null) };
+  return {
+    lands: lands.map(card => card.name),
+    mdfcLands: mdfcLands.map(({ back }) => ({
+      name: back.frontName, backName: back.backName, colors: back.colors,
+      entersTapped: back.entersTapped, boltLife: back.boltLife, entryNote: back.entryNote,
+    })),
+    knownMana: [...known],
+    mdfcMana,
+    mdfcUntappedMana,
+    cards,
+    landSourcesComplete: sources.every(source => source != null),
+  };
 }
 
 const isCreatureCard = (c) => c?.power != null && c?.toughness != null && !isLandCard(c);
@@ -1065,11 +1117,11 @@ function playerBlock(p, { includeHand = true, board = null } = {}) {
     const lands = p.battlefield.filter(isLandCard);
     if (creatures.length) {
       lines.push(` Creatures (${creatures.length}):`);
-      for (const c of creatures) lines.push(cardLine(c, { showTapState: true, facts: board ? creatureFacts(c, board, p) : [] }));
+      for (const c of creatures) lines.push(cardLine(c, { showTapState: true, facts: board ? permanentFacts(c, board, p) : [] }));
     }
     if (otherNonlands.length) {
       lines.push(` Other permanents (${otherNonlands.length}):`);
-      for (const c of otherNonlands) lines.push(cardLine(c, { showTapState: true }));
+      for (const c of otherNonlands) lines.push(cardLine(c, { showTapState: true, facts: board ? permanentFacts(c, board, p) : [] }));
     }
     if (lands.length) {
       // Land types (environment 35): "Hallowed Fountain (Plains Island)" is an Island for islandwalk.
@@ -1458,7 +1510,12 @@ export function renderDecision(p, { recent = '', feasibility = false, paymentGui
         const unknown = opening.cards.filter(card => card.status === 'unknown').length;
         out.push('', '=== OPENING HAND MANA ===',
           `Lands in hand: ${opening.lands.length}${opening.lands.length ? ` (${opening.lands.join(', ')})` : ''}`,
-          `Known first land-drop mana: ${opening.knownMana.join(' or ') || 'none established'}`,
+          ...(opening.mdfcLands?.length
+            ? [
+              `MDFC land plays in hand (nonland cards outside the battlefield): ${opening.mdfcLands.length} (${opening.mdfcLands.map(m => `${m.name} // ${m.backName}: ${m.entryNote}${m.colors.length ? `, adds ${m.colors.map(c => `{${c}}`).join(' or ')}` : ''}`).join('; ')})`,
+            ]
+            : []),
+          `Known first land-drop mana: ${opening.knownMana.join(' or ') || 'none established'}${opening.mdfcUntappedMana?.length ? ` (MDFC untapped option: ${opening.mdfcUntappedMana.join(' or ')})` : ''}`,
           `Printed spell costs covered: ${payable} of ${opening.cards.length}; ${unknown} uncertain.`,
           'This checks printed mana costs from the opening hand’s first land drop. Casting restrictions, alternate sources and future draws require separate evaluation.',
           ...opening.cards.map(card => `  ${card.name}: ${card.status} — ${card.reason}`));
@@ -1663,10 +1720,22 @@ export function validateReply(reply, p) {
   }
 
   if (isSingleAmount(p)) {
-    const n = reply.amount;
+    let n = reply.amount;
+    let normalized = null;
+    if (n == null && reply.choice != null) {
+      if (typeof reply.choice === 'number' && Number.isSafeInteger(reply.choice)) {
+        n = reply.choice;
+        normalized = 'choice read as amount';
+      } else if (typeof reply.choice === 'string' && /^\d+$/.test(reply.choice.trim())) {
+        n = Number(reply.choice.trim());
+        normalized = 'choice read as amount';
+      }
+    }
     if (!Number.isSafeInteger(n) || n < 0 || n > 2 ** 31 - 1) return { ok: false, error: 'this needs "amount" as a nonnegative whole number' };
     if ((p.min != null && n < p.min) || (p.max != null && n > p.max)) return { ok: false, error: `amount ${n} is outside ${p.min ?? '?'}..${p.max ?? '?'}` };
-    return { ok: true, verb: 'mtg_choose', args: { amount: n }, passed: false, why };
+    return normalized
+      ? { ok: true, verb: 'mtg_choose', args: { amount: n }, passed: false, why, normalized }
+      : { ok: true, verb: 'mtg_choose', args: { amount: n }, passed: false, why };
   }
 
   if (reply.amount != null || reply.amounts != null) return { ok: false, error: 'This decision does not take a numeric amount.' };

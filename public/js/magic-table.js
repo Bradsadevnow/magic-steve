@@ -13,7 +13,7 @@ import { MindView } from './mind-view.js';
 import { matchupChips, themeChips } from './archetype-chips.js';
 import { TABLE_CHANNEL, boardReplayRef, readBoardReplay, tableReplayHref } from './table-replay.js';
 import { blockAttackers, blockerChoices, blockError } from '../../server/magic/block-assignment.mjs';
-import { cardColors, faceWords, frameTint, isBasicLand, manaPips, textSize } from './card-face.js';
+import { cardColors, faceWords, frameTint, manaPips, textSize } from './card-face.js';
 
 const CARD_MODE_KEY = 'magic-table-card-mode';
 const CARD_SIZE_KEY = 'magic-table-card-size';
@@ -1064,7 +1064,7 @@ export class MagicTable {
       node.append(el('span', 'mtg-card-target', '🎯'));
       node.title = `🎯 Targeted by ${targetedBy(aimed)}\n${node.title}`;
     }
-    if (zoom || (this.cardMode === 'full' && !small && !isBasicLand(c.name))) {
+    if (zoom || (this.cardMode === 'full' && !small)) {
       this.dressFace(node, c, { ability });
       if (zoom) node.classList.add('is-zoom');
       else {
@@ -1232,10 +1232,7 @@ export class MagicTable {
     }
     const landRow = el('div', 'table-row table-lands');
     const full = this.cardMode === 'full';
-    const faceLands = full ? lands.filter(c => !isBasicLand(c.name)) : [];
-    const tileLands = full ? lands.filter(c => isBasicLand(c.name)) : lands;
-    landRow.append(...this.stackCards(faceLands, choices, canPick, { forceStack: true, commander, combatMap }),
-      ...this.stackCards(tileLands, choices, canPick, { small: true, forceStack: true, commander, combatMap }));
+    landRow.append(...this.stackCards(lands, choices, canPick, { small: !full, forceStack: true, commander, combatMap }));
     if (mine) {
       root.append(field, landRow);
       const handBand = el('div', 'table-anchor-band table-hand-band');

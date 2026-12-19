@@ -5,9 +5,11 @@
 // Steve exercises judgment." In shadow mode the result is recorded on the decision row and shown in Mind & Scoring;
 // nothing reaches his prompt. Readiness comes from XMage's own legal list, so it can't call legal a move XMage refused.
 
+import { cardByName, loadCatalog } from './catalog.mjs';
 import { isLandCard, matchBasicLandPayment } from './decide.mjs';
 import { castChoice, hasPayment, paymentError } from './mana-payment.mjs';
 import { evaluateMechanicalConstraint, zoneCount, zoneMet } from './plans.mjs';
+import { aetherVialStatus, cardManaValue, isCreatureCard } from './static-facts.mjs';
 
 export const SCHEDULER_MODES = ['off', 'shadow'];
 export const POLICY_MODES = ['shadow', 'filtered']; // 'enforced' reserved for Warden integration
@@ -49,13 +51,43 @@ export function abilityMatches(offered, wanted) {
  * Readiness of a task that uses an ability (environment 34): ready only when that exact ability, on that exact
  * permanent, is among the options now. Reasons say only what the record shows.
  */
-function usesStatus(uses, choices, battlefield, usedAt) {
+function usesStatus(uses, choices, battlefield, usedAt, { controllerSeat = null, criteria = [] } = {}) {
   const name = norm(uses.card);
   const copies = battlefield.filter(c => norm(c.name) === name && (!uses.id || String(c.id) === String(uses.id)));
   const offered = choices.filter(c => c.action === 'activate' && norm(c.name) === name && (!uses.id || String(c.id) === String(uses.id)));
   const matching = offered.filter(c => (c.playable_abilities ?? []).some(a => abilityMatches(a, uses.ability)));
   const label = `${uses.card}${uses.id ? ` (${uses.id})` : ''}`;
   if (matching.length) {
+    // Aether Vial feasibility check (structured references only; never parses task text or blocks legal XMage actions).
+    const vialCard = copies.length === 1 ? copies[0] : copies.find(c => matching.some(m => String(m.id) === String(c.id)));
+    const vial = vialCard ? aetherVialStatus(vialCard, controllerSeat) : null;
+    if (vial && vial.known) {
+      const refs = (Array.isArray(criteria) ? criteria : []).filter(r => r?.kind === 'control' && r.player !== 'opponent' && r.name && !r.max);
+      const hand = Array.isArray(controllerSeat?.hand) ? controllerSeat.hand : [];
+      for (const ref of refs) {
+        if (!isCreatureCard(ref)) continue;
+        const found = hand.filter(c => (ref.instance ? String(c.id) === String(ref.instance) : norm(c.name) === norm(ref.name)));
+        if (!found.length) {
+          return {
+            status: 'blocked',
+            reason: `${label} has ${vial.charge} charge counter${vial.charge === 1 ? '' : 's'}, and ${ref.name}${ref.instance ? ` (${ref.instance})` : ''} is not in your hand`,
+          };
+        }
+        const mvs = found.map(cardManaValue).filter(v => v !== null);
+        if (mvs.length && mvs.every(mv => mv !== vial.charge)) {
+          return {
+            status: 'blocked',
+            reason: `${label} has ${vial.charge} charge counter${vial.charge === 1 ? '' : 's'}, so it can't put ${ref.name} (MV ${mvs[0]}) into play`,
+          };
+        }
+      }
+      if (!refs.length && vial.matches !== null && vial.matches.length === 0 && !vial.unknownMv) {
+        return {
+          status: 'blocked',
+          reason: `${label} has ${vial.charge} charge counter${vial.charge === 1 ? '' : 's'}, and you have no MV ${vial.charge} creature in hand`,
+        };
+      }
+    }
     return { status: 'ready', choices: matching.map(c => String(c.id)), ...(matching.length > 1 && !uses.id && { unbound: true }) };
   }
   if (!copies.length) return { status: 'blocked', reason: uses.id ? `${label} is not on your battlefield now` : `${uses.card} isn't on your battlefield` };
@@ -148,7 +180,7 @@ export function scheduleTasks(ledger, p, { inProgress = null, usedAt = null } = 
     // An open execution attempt (environment 34): the task is in progress until the attempt has a result.
     const open = inProgress?.get(task.id);
     if (open) return { ...base, status: 'in_progress', attempt: open.id, reason: open.phase };
-    if (v.uses) return { ...base, uses: v.uses, ...usesStatus(v.uses, choices, battlefield, usedAt) };
+    if (v.uses) return { ...base, uses: v.uses, ...usesStatus(v.uses, choices, battlefield, usedAt, { controllerSeat: me, criteria: v.criteria }) };
     const ids = new Set();
     const reasons = [];
     let pursuing = false;
@@ -974,4 +1006,315 @@ export function verifyExceptionRequest(rawRequest, { ledger, policyTrace, p, mov
     target_policy: targetId, citing_policy: null, why, status: 'denied', checks,
     reason: `Denied: ${targetId} has no declared exception condition and no higher-precedence policy was cited.`,
   };
+}
+
+// ---- reactive opportunity detection -----------------------------------------
+
+function lookupCatalog(name) {
+  try { return cardByName(loadCatalog(), name); } catch { return null; }
+}
+
+/**
+ * Determine whether a held spell/ability is target-compatible with a stack object.
+ * Distinguishes 'compatible', 'incompatible', and 'unknown' (never guesses compatible).
+ */
+export function stackTargetCompatibility(choiceCard, stackItem) {
+  const cardInfo = lookupCatalog(choiceCard?.name);
+  const stackInfo = lookupCatalog(stackItem?.name);
+  const rulesText = String(cardInfo?.text || '').split(' // ')[0];
+  if (!rulesText) return { status: 'unknown', reason: 'no catalog rules text for held card' };
+  const stackType = String(stackInfo?.type || stackItem?.type_line || '').split(' // ')[0];
+  const stackMv = cardManaValue({ name: stackItem?.name, mana_cost: stackItem?.mana_cost });
+
+  // Noncreature spell counters (Spell Pierce, Negate, Force of Negation, Dovin's Veto, etc.)
+  if (/(?:counter|exile) target noncreature spell\b/iu.test(rulesText)) {
+    if (!stackType) return { status: 'unknown', reason: 'stack spell type unavailable' };
+    return /\bCreature\b/iu.test(stackType)
+      ? { status: 'incompatible', reason: `${stackItem.name} is a creature spell` }
+      : { status: 'compatible', reason: `${stackItem.name} is a noncreature spell` };
+  }
+  // Mana-value-capped spell answers (e.g. Spell Queller: "exile target spell with mana value 4 or less")
+  const mvCap = /(?:counter|exile) target spell with mana value (\d+) or less\b/iu.exec(rulesText);
+  if (mvCap) {
+    const cap = Number(mvCap[1]);
+    if (stackMv === null) return { status: 'unknown', reason: 'stack spell mana value unavailable' };
+    return stackMv <= cap
+      ? { status: 'compatible', reason: `${stackItem.name} has MV ${stackMv} (<= ${cap})` }
+      : { status: 'incompatible', reason: `${stackItem.name} has MV ${stackMv} (> ${cap})` };
+  }
+  // Unconditional spell counters (Archmage's Charm, Counterspell, etc.)
+  if (/(?:counter|exile) target spell\b/iu.test(rulesText)) {
+    return { status: 'compatible', reason: `${stackItem.name} is a spell on the stack` };
+  }
+  return { status: 'unknown', reason: 'target pattern not mechanically verified' };
+}
+
+/**
+ * Reactive opportunity detection: connects persistent hold policies to live response windows
+ * (e.g. an opponent-controlled spell on the stack while a held card is offered). Informational only:
+ * never overrides a hold, never forces a cast, and records compatibility explicitly.
+ */
+export function detectReactiveOpportunities({ ledger, p, choices = [] } = {}) {
+  const stack = Array.isArray(p?.stack) ? p.stack : [];
+  if (!ledger?.entries?.length || !stack.length || !Array.isArray(choices) || !choices.length) return [];
+  const me = (p?.board ?? []).find(s => s?.is_you);
+  const myName = norm(me?.name);
+  const oppSpells = stack.filter(s => s && !s.ability_text && s.owner && norm(s.owner) !== myName && norm(s.owner) !== 'you');
+  if (!oppSpells.length) return [];
+
+  const holds = ledger.entries.filter(e => e.type === 'policy' && e.status === 'active')
+    .filter(e => (e.versions?.at(-1)?.kind ?? e.versions?.at(-1)?.constraint?.kind) === 'hold');
+  if (!holds.length) return [];
+
+  const out = [];
+  for (const policy of holds) {
+    const v = policy.versions.at(-1);
+    const heldCards = v.cards ?? v.constraint?.cards ?? [];
+    for (const hc of heldCards) {
+      const offered = choices.find(c => (c.action === 'cast' || c.action === 'activate')
+        && ((hc.id != null && c.id != null && String(c.id) === String(hc.id)) || (hc.name && norm(c.name) === norm(hc.name))));
+      if (!offered) continue;
+      for (const s of oppSpells) {
+        const compat = stackTargetCompatibility(offered, s);
+        if (compat.status === 'incompatible') continue;
+        const sInfo = lookupCatalog(s.name);
+        out.push({
+          policy_id: policy.id,
+          policy_text: v.text || '',
+          stack_object: {
+            name: s.name,
+            owner: s.owner,
+            type: sInfo?.type ? String(sInfo.type).split(' // ')[0] : null,
+            mv: cardManaValue({ name: s.name, mana_cost: s.mana_cost }),
+            is_ability: false,
+          },
+          card: { id: String(offered.id ?? offered.index ?? ''), name: offered.name },
+          offered_action: offered.action,
+          compatibility: compat.status,
+          compatibility_reason: compat.reason,
+          status: 'opportunity_detected',
+          authority: 'informational_only',
+          executor_response: null,
+        });
+      }
+    }
+  }
+  return out;
+}
+
+/** Factual, non-directive lines shown to the executor when reactive opportunities are live. */
+export function reactiveOpportunityLines(opportunities = []) {
+  if (!Array.isArray(opportunities) || !opportunities.length) return [];
+  const lines = [];
+  for (const o of opportunities) {
+    const meta = [o.stack_object.type, o.stack_object.mv != null ? `MV ${o.stack_object.mv}` : null].filter(Boolean).join(', ');
+    const compatNote = o.compatibility === 'compatible'
+      ? `target compatibility: verified (${o.compatibility_reason})`
+      : `target compatibility: unknown (${o.compatibility_reason})`;
+    lines.push(
+      `Opponent spell on the stack: ${o.stack_object.name}${meta ? ` (${meta})` : ''}. `
+      + `Active hold ${o.policy_id} ("${o.policy_text}") names ${o.card.id} ${o.card.name} (${o.offered_action} offered; ${compatNote}). `
+      + `This does not override your hold; evaluate whether to ${o.offered_action} or pass.`,
+    );
+  }
+  return lines;
+}
+
+/** Record the executor's response against detected reactive opportunities for WireSteve observability. */
+export function recordReactiveResponse(opportunities = [], move = null) {
+  if (!Array.isArray(opportunities) || !opportunities.length || !move) return opportunities;
+  for (const o of opportunities) {
+    if (move.verb === 'mtg_pass') o.executor_response = 'passed';
+    else if (move.verb === 'mtg_choose' && String(move.args?.choice ?? '') === o.card.id) o.executor_response = o.offered_action;
+    else o.executor_response = 'other';
+  }
+  return opportunities;
+}
+
+// ---- plan health & persistent deduplicated viability review -----------------
+
+const ALT_CAST_GRAVEYARD_RE = /\b(flashback|escape|jump-start|retrace|harmonize|disturb|unearth)\b/iu;
+
+/**
+ * Inspect whether a card named by a `cast` task has a verified execution path right now.
+ * Checks offered choices, hand, command zone, graveyard (alt-cast mechanics), and exile (playable),
+ * never assuming zone absence from hand alone means permanent infeasibility.
+ */
+function castResourcePath(rule, me, choices) {
+  const wantName = norm(rule.name);
+  const wantSpell = rule.spell ? norm(rule.spell) : null;
+  const matchesCard = c => (rule.instance ? String(c?.id) === String(rule.instance) : (norm(c?.name) === wantName || (wantSpell && norm(c?.name) === wantSpell)));
+  const offered = choices.filter(c => (c.action === 'cast' || c.action === 'activate') && matchesCard(c));
+  if (offered.length) return { path: 'offered_choice', available: true, usable: true };
+  if (!me || !Array.isArray(me.hand)) return { path: null, available: null, usable: null, reason: 'hand not visible' };
+  if (me.hand.some(matchesCard)) return { path: 'hand', available: true, usable: false, reason: 'in hand, not castable right now' };
+  const commanders = Array.isArray(me.commanders) ? me.commanders.map(c => (typeof c === 'string' ? { name: c } : c)) : [];
+  if (commanders.some(matchesCard)) return { path: 'command_zone', available: true, usable: false, reason: 'in command zone, not castable right now' };
+  const gyHit = (Array.isArray(me.graveyard) ? me.graveyard : []).find(matchesCard);
+  if (gyHit) {
+    const text = String(lookupCatalog(gyHit.name)?.text || (Array.isArray(gyHit.rules) ? gyHit.rules.join(' ') : '') || '');
+    if (ALT_CAST_GRAVEYARD_RE.test(text)) {
+      return { path: 'graveyard_alt_cast', available: true, usable: false, reason: `${gyHit.name} is in graveyard with an alternative cast path` };
+    }
+  }
+  const exHit = (Array.isArray(me.exile) ? me.exile : []).find(matchesCard);
+  if (exHit && exHit.playable) {
+    return { path: 'exile_playable', available: true, usable: false, reason: `${exHit.name} is playable from exile` };
+  }
+  // Demonstrably unavailable only when no execution path exists anywhere AND we see the card elsewhere
+  // (e.g. already on the battlefield / in graveyard without alt-cast) or hand is empty with no backup copy.
+  const bfHit = (Array.isArray(me.battlefield) ? me.battlefield : []).find(matchesCard);
+  if (bfHit) {
+    return {
+      path: null, available: false, usable: false,
+      reasonKey: `on_battlefield:${rule.instance ?? wantName}`,
+      reason: `${rule.name}${rule.instance ? ` (${rule.instance})` : ''} is already on the battlefield with no remaining cast path`,
+    };
+  }
+  if (gyHit) {
+    return {
+      path: null, available: false, usable: false,
+      reasonKey: `in_graveyard_no_cast:${rule.instance ?? wantName}`,
+      reason: `${rule.name}${rule.instance ? ` (${rule.instance})` : ''} is in the graveyard with no alternative cast path`,
+    };
+  }
+  if (me.hand.length === 0 && !exHit) {
+    return {
+      path: null, available: false, usable: false,
+      reasonKey: `hand_empty_no_path:${rule.instance ?? wantName}`,
+      reason: `${rule.name}${rule.instance ? ` (${rule.instance})` : ''} has no available execution path (hand empty)`,
+    };
+  }
+  return { path: null, available: null, usable: null, reason: `${rule.name} not found in visible zones` };
+}
+
+/**
+ * Evaluate contemporary health of every active plan in the ledger:
+ * 'viable' | 'blocked' | 'unverified' | 'invalidated' | 'achieved'.
+ * Distinct from historical task completion and objective satisfaction.
+ */
+export function evaluatePlanHealth(ledger, p, { schedule = null } = {}) {
+  if (!ledger?.entries?.length) return [];
+  const me = (p?.board ?? []).find(s => s?.is_you) ?? null;
+  const choices = Array.isArray(p?.choices) ? p.choices : [];
+  const schedById = new Map((schedule?.tasks ?? []).map(t => [t.id, t]));
+  const plans = ledger.entries.filter(e => e.type === 'plan' && e.status === 'active');
+
+  return plans.map(plan => {
+    const v = plan.versions?.at(-1) ?? {};
+    const children = ledger.entries.filter(e => e.type === 'task' && e.parent === plan.id);
+    const activeTasks = children.filter(t => t.status === 'active');
+    const completedTasks = children.filter(t => t.status === 'completed');
+
+    if (children.length > 0 && activeTasks.length === 0 && completedTasks.length === children.length) {
+      return { plan_id: plan.id, health: 'achieved', reason_key: 'all_tasks_completed', reason: 'All tasks for this plan are completed.', evidence: completedTasks.map(t => t.id) };
+    }
+
+    // Check active tasks' execution paths.
+    let sawViable = false;
+    let sawBlocked = false;
+    let sawUnverified = false;
+    const issues = [];
+    const paths = [];
+    for (const task of activeTasks) {
+      const tv = task.versions?.at(-1) ?? {};
+      const st = schedById.get(task.id);
+      if (st?.status === 'ready') { sawViable = true; paths.push(`${task.id}:ready`); continue; }
+      const castRules = (tv.criteria ?? []).filter(r => r.kind === 'cast');
+      if (castRules.length) {
+        for (const r of castRules) {
+          const res = castResourcePath(r, me, choices);
+          if (res.available === true) {
+            if (res.usable) { sawViable = true; paths.push(`${task.id}:${res.path}`); }
+            else { sawBlocked = true; issues.push(res.reason || `${task.id} temporarily unusable`); }
+          } else if (res.available === false) {
+            return {
+              plan_id: plan.id,
+              health: 'invalidated',
+              reason_key: res.reasonKey || `no_path:${task.id}`,
+              reason: res.reason,
+              evidence: [{ task: task.id, criterion: r }],
+            };
+          } else {
+            sawUnverified = true;
+            if (res.reason) issues.push(res.reason);
+          }
+        }
+      } else if (st?.status === 'blocked') {
+        sawBlocked = true;
+        issues.push(st.reason || `${task.id} blocked`);
+      } else if (st?.status === 'in_progress') {
+        sawViable = true;
+        paths.push(`${task.id}:in_progress`);
+      } else {
+        sawUnverified = true;
+      }
+    }
+
+    const health = sawViable ? 'viable' : sawBlocked ? 'blocked' : sawUnverified ? 'unverified' : (activeTasks.length ? 'unverified' : 'viable');
+    return {
+      plan_id: plan.id,
+      health,
+      reason_key: health,
+      reason: paths.length ? `Execution path available (${paths.join(', ')}).` : (issues.join('; ') || 'No active task path issues detected.'),
+      evidence: paths.length ? paths : issues,
+    };
+  });
+}
+
+/**
+ * Persistent, deduplicated viability review latch:
+ * - Latches when a plan transitions to 'invalidated'
+ * - Preserves through stack activity and planning deferrals
+ * - Deduplicates repeated observations of the same (plan_id, reason_key)
+ * - Clears when the review is processed
+ * - Allows genuinely new invalidations to latch a fresh review
+ */
+export function createViabilityLatch() {
+  return {
+    lastByPlan: new Map(),
+    latchedKeys: new Set(),
+    pending: null,
+  };
+}
+
+export function updatePlanHealth(latch, evaluations, { decision = null } = {}) {
+  const transitions = [];
+  for (const ev of evaluations) {
+    const prev = latch.lastByPlan.get(ev.plan_id) ?? null;
+    if (prev !== ev.health) {
+      transitions.push({
+        plan_id: ev.plan_id,
+        from: prev,
+        to: ev.health,
+        reason_key: ev.reason_key,
+        reason: ev.reason,
+        evidence: ev.evidence,
+        decision,
+      });
+    }
+    latch.lastByPlan.set(ev.plan_id, ev.health);
+    if (ev.health === 'invalidated') {
+      const dedupeKey = `${ev.plan_id}:${ev.reason_key}`;
+      if (!latch.latchedKeys.has(dedupeKey)) {
+        latch.latchedKeys.add(dedupeKey);
+        if (!latch.pending) {
+          latch.pending = {
+            key: dedupeKey,
+            plan_id: ev.plan_id,
+            reason_key: ev.reason_key,
+            reason: ev.reason,
+            evidence: ev.evidence,
+            latched_at_decision: decision,
+          };
+        }
+      }
+    }
+  }
+  return { evaluations, transitions, pending_review: latch.pending };
+}
+
+export function clearViabilityReview(latch) {
+  if (!latch) return;
+  latch.pending = null;
 }

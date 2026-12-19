@@ -510,7 +510,7 @@ function readCriteriaShape(criteria) {
 
 const CRITERION_FIELDS = {
   life: ['kind', 'player', 'max', 'min'],
-  cast: ['kind', 'name', 'instance', 'ref_from'],
+  cast: ['kind', 'name', 'spell', 'instance', 'target', 'ref_from'],
   control: ['kind', 'player', 'name', 'subtype', 'type', 'count', 'max', 'untapped', 'exclude', 'instance', 'ref_from', 'normalized'],
   zone_count: ['kind', 'player', 'zone', 'name', 'max', 'min', 'normalized'],
 };
@@ -594,13 +594,27 @@ function criteriaFor(type, criteria, board = null) {
       clean.push({ kind: 'life', player, ...(hasMax ? { max: rule.max } : { min: rule.min }) });
       continue;
     }
-    // "count": 0 means none, which is "max": 0 (environment 38: refused before, and Gemma meant exactly that).
-    if (rule?.kind === 'control' && rule.count === 0 && (rule.max === undefined || rule.max === null)) {
+    // "count": 0 (or "0") means none, which is "max": 0 (environment 38: refused before, and Gemma meant exactly that).
+    const countIsZero = rule?.count === 0 || (typeof rule?.count === 'string' && rule.count.trim() === '0');
+    if (rule?.kind === 'control' && countIsZero && (rule.max === undefined || rule.max === null)) {
       const { count, ...rest } = rule;
       rule = { ...rest, max: 0, normalized: 'count 0 read as max 0' };
     }
     if (rule?.kind === 'cast' && type === 'task' && words(rule.name).length && words(rule.name).length <= LIMITS.text) {
-      clean.push({ kind: 'cast', name: words(rule.name), ...identity });
+      const spell = rule.spell != null && words(rule.spell).length ? words(rule.spell) : undefined;
+      let target;
+      if (typeof rule.target === 'string' && words(rule.target).length) {
+        const rawT = words(rule.target);
+        target = /^p\d+$/iu.test(rawT) ? { id: rawT } : { name: rawT };
+      } else if (isPlainObject(rule.target)) {
+        const tid = rule.target.id != null && words(String(rule.target.id)).length ? words(String(rule.target.id)) : undefined;
+        const tname = rule.target.name != null && words(String(rule.target.name)).length ? words(String(rule.target.name)) : undefined;
+        if (!tid && !tname) return { error: 'A cast criterion "target" needs "id" and/or "name".', fields: ['criteria.target'] };
+        target = { ...(tid && { id: tid }), ...(tname && { name: tname }) };
+      } else if (rule.target !== undefined && rule.target !== null && rule.target !== '') {
+        return { error: 'A cast criterion "target" must be a card/player id, name, or {"id", "name"} object.', fields: ['criteria.target'] };
+      }
+      clean.push({ kind: 'cast', name: words(rule.name), ...(spell && { spell }), ...(target && { target }), ...identity });
       continue;
     }
     // The narrowest selector counts (environment 29): a name with a type (Tarmogoyf, creature) counts by the name, and a
@@ -724,7 +738,7 @@ function canonicalCriteria(criteria) {
     r.kind === 'life' ? { kind: 'life', player: r.player, max: r.max, min: r.min }
     : r.kind === 'zone_count' ? { kind: 'zone_count', player: r.player, zone: r.zone, name: r.name ? normText(r.name) : undefined, max: r.max, min: r.min }
     : r.kind === 'cast'
-      ? { kind: 'cast', name: normText(r.name), instance: r.instance }
+      ? { kind: 'cast', name: normText(r.name), spell: r.spell ? normText(r.spell) : undefined, instance: r.instance, target: r.target ? { id: r.target.id, name: r.target.name ? normText(r.target.name) : undefined } : undefined }
       : { kind: 'control', player: r.player ?? 'you', name: r.name ? normText(r.name) : undefined, type: r.type ? normText(r.type) : undefined,
         subtype: r.subtype ? normText(r.subtype) : undefined, count: r.count, max: r.max, untapped: Boolean(r.untapped), exclude: r.exclude ? normText(r.exclude) : '', instance: r.instance }
   )));
@@ -1877,8 +1891,39 @@ export function reconcileCommander(ledger, observation) {
   return invalidated;
 }
 
-/** Record only facts visible in the supplied snapshot or new XMage history. */
-export function observeCommander(ledger, { board, history = '', turn, decision, observation, revision }) {
+/** Match one correlated cast event against a cast criterion (all required fields must hold on the same event). */
+function castEventMatches(event, rule) {
+  if (!event) return false;
+  // Instance identity: must match the exact card id if required (never guessed).
+  if (rule.instance) {
+    if (event.card_id == null || String(event.card_id) !== String(rule.instance)) return false;
+  }
+  // Card identity (when spell isn't the sole identifier, card_name or spell_name must match).
+  const wantSpell = rule.spell ? words(rule.spell).toLowerCase() : null;
+  const wantCard = rule.name ? words(rule.name).toLowerCase() : null;
+  const evSpell = event.spell_name ? words(event.spell_name).toLowerCase() : null;
+  const evCard = event.card_name ? words(event.card_name).toLowerCase() : null;
+  if (wantSpell) {
+    if (!evSpell || evSpell !== wantSpell) return false;
+  } else if (wantCard) {
+    if (evCard !== wantCard && evSpell !== wantCard) return false;
+  }
+  // Target identity: all specified target fields must match at least one target of THIS same cast event.
+  if (rule.target) {
+    const targets = Array.isArray(event.targets) ? event.targets : [];
+    if (!targets.length) return false;
+    const matchedTarget = targets.some(t => {
+      if (rule.target.id && String(t?.id ?? '') !== String(rule.target.id)) return false;
+      if (rule.target.name && words(t?.name ?? '').toLowerCase() !== words(rule.target.name).toLowerCase()) return false;
+      return true;
+    });
+    if (!matchedTarget) return false;
+  }
+  return true;
+}
+
+/** Record only facts visible in the supplied snapshot, new XMage history, or correlated castEvents. */
+export function observeCommander(ledger, { board, history = '', turn, decision, observation, revision, castEvents = [] }) {
   if (!ledger?.commander) return [];
   const player = board?.find(seat => seat.is_you);
   if (!player) return [];
@@ -1903,10 +1948,28 @@ export function observeCommander(ledger, { board, history = '', turn, decision, 
           player: rule.player, zone: rule.zone, ...(rule.name && { name: rule.name }), count: seen.count, cards: seen.cards };
       }
       if (rule.kind === 'cast') {
-        const expected = `${player.name} cast ${rule.name}`;
+        // Prefer correlated cast events so spell identity, instance identity and target all bind to the same action.
+        const events = Array.isArray(castEvents) ? castEvents : [];
+        const matched = events.find(ev => castEventMatches(ev, rule));
+        if (matched) {
+          return {
+            source: 'correlated_cast',
+            decision: matched.decision ?? decision,
+            ...(matched.action_id && { action_id: matched.action_id }),
+            card_name: matched.card_name ?? null,
+            ...(matched.card_id != null && { card_id: String(matched.card_id) }),
+            spell_name: matched.spell_name ?? null,
+            ...(matched.targets?.length && { targets: matched.targets }),
+            ...(matched.line && { line: matched.line }),
+          };
+        }
+        // Fallback to engine_history ONLY when no target or instance correlation is required.
+        // If `spell` is specified, match the exact spell face logged by XMage (so Brazen Borrower != Petty Theft).
+        if (rule.target || rule.instance) return null;
+        const expected = `${player.name} cast ${rule.spell ?? rule.name}`;
         const line = history.split('\n').map(text => text.trim().replace(/^-\s*/u, ''))
           .find(text => text === expected);
-        return line ? { source: 'engine_history', decision, line } : null;
+        return line ? { source: 'engine_history', decision, line, spell_name: rule.spell ?? rule.name } : null;
       }
       const seats = rule.player === 'opponent' ? board.filter(seat => seat && !seat.is_you) : [player];
       const matching = seats.flatMap(seat => seat.battlefield ?? []).filter(card => {

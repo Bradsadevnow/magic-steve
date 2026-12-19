@@ -29,7 +29,7 @@
  * Warden).
  */
 import { castChoice, hasPayment, paymentFields } from './mana-payment.mjs';
-import { auditPolicyCompliance, resolvePolicies, scheduleOutcome, scheduleTasks, taskMetrics, trackerLines, verifyExceptionRequest, windowStatus } from './scheduler.mjs';
+import { auditPolicyCompliance, clearViabilityReview, createViabilityLatch, detectReactiveOpportunities, evaluatePlanHealth, reactiveOpportunityLines, recordReactiveResponse, resolvePolicies, scheduleOutcome, scheduleTasks, taskMetrics, trackerLines, updatePlanHealth, verifyExceptionRequest, windowStatus } from './scheduler.mjs';
 import { defendRecheck } from './static-facts.mjs';
 import { settleSuspend, suspendRecord, watchSuspend, withSuspends } from './suspends.mjs';
 import { createLandEntries, finishLandEntries, landEntryMetrics, observeLandEntries, recordLandEntry } from './land-entries.mjs';
@@ -446,7 +446,7 @@ export function buildSituatedContext(p, { ledger, recent = '', kind = 'decision'
 }
 
 /** Play cannot start substantive planning until setup has reached the normal game. */
-export function commanderPlanningTrigger(p, { ready = false, lastReview = 0, flags = [], changed = [] } = {}) {
+export function commanderPlanningTrigger(p, { ready = false, lastReview = 0, flags = [], changed = [], viabilityReview = null } = {}) {
   const player = p.board?.find(seat => seat.is_you);
   const turn = turnOf(p.context);
   const operational = Array.isArray(player?.hand) && turn > 0 &&
@@ -455,6 +455,7 @@ export function commanderPlanningTrigger(p, { ready = false, lastReview = 0, fla
   if (!operational) return { status: 'deferred', reason: 'requires_operational_state' };
   if (!ready) return { status: 'triggered', reason: 'required_context_available' };
   if (changed.some(item => item.status === 'invalidated')) return { status: 'triggered', reason: 'material_state_change' };
+  if (viabilityReview) return { status: 'triggered', reason: 'plan_invalidated', viability_review: viabilityReview };
   if (changed.some(item => item.type === 'objective' || item.type === 'task')) return { status: 'triggered', reason: 'objective_changed' };
   if (flags.length) return { status: 'triggered', reason: 'policy_or_plan_review' };
   if (turn > lastReview) return { status: 'triggered', reason: 'scheduled_review' };
@@ -648,6 +649,9 @@ async function playGameLoop({
   let pendingPlanningChanges = [];
 
   const attempts = createAttempts(); // environment 34: execution attempts, kept apart from the ledger
+  const viabilityLatch = createViabilityLatch(); // persistent, deduplicated plan-health review latch
+  const castEvents = []; // correlated cast evidence: spell identity + instance id + targets per cast action
+  let activeCastEvent = null;
   const landEntries = createLandEntries(); // environment 36: pay-life-or-enter-tapped payments
   let lastFailedPlanReply = ''; // environment 38: a planning reply identical to one that failed is named as a repeat
   const taskRows = []; // environment 33: what each scheduled decision did with his tasks, for the game's task numbers
@@ -959,6 +963,7 @@ async function playGameLoop({
       const flags = commander ? openFlags(ledger).filter(flag => !reviewedFlags.has(flag.id)) : [];
       planningTrigger = commander ? commanderPlanningTrigger(p, {
         ready: planningReady, lastReview: lastPlannedTurn, flags, changed: pendingPlanningChanges,
+        viabilityReview: viabilityLatch.pending,
       }) : undefined;
       const revision = situation?.current?.game_seq === p.game_seq ? situation?.current?.revision ?? null : null;
       const attemptKey = JSON.stringify([revision ?? p.context, turnNow, planningTrigger?.reason, flags.map(flag => flag.id)]);
@@ -986,6 +991,7 @@ async function playGameLoop({
           failedPlanning = completed ? null : { turn: turnNow, reason: planningTrigger.reason, pending: pendingPlanningChanges.length };
           if (completed) {
             planningReady = true;
+            clearViabilityReview(viabilityLatch);
             lastPlannedTurn = turnNow;
             for (const flag of flags) reviewedFlags.add(flag.id);
             pendingPlanningChanges.splice(0, pendingCount);
@@ -1194,6 +1200,19 @@ async function playGameLoop({
         const tracker = schedule ? trackerLines(schedule, ledger, activeTrace, attemptLines(attempts, closedNow)) : [];
         if (schedule) row.schedule.tracker = tracker;
         if (tracker.length) prompt = `=== TASK TRACKER ===\n${tracker.join('\n')}\n\n${prompt}`;
+        // Plan health evaluation + persistent deduplicated viability review latch (independent of task completion).
+        if (planningOn && commander) {
+          const healthReport = updatePlanHealth(viabilityLatch, evaluatePlanHealth(ledger, p, { schedule }), { decision: row.n });
+          if (row.policy_trace) row.policy_trace.plan_health = healthReport;
+        }
+        // Reactive opportunity detection: link active hold policies to live opponent spells on the stack.
+        const reactiveOpps = planningOn ? detectReactiveOpportunities({ ledger, p, choices: p.choices }) : [];
+        if (reactiveOpps.length) {
+          if (row.policy_trace) row.policy_trace.reactive_opportunities = reactiveOpps;
+          if (schedule) row.schedule.reactive_opportunities = reactiveOpps;
+          const oppLines = reactiveOpportunityLines(reactiveOpps);
+          if (oppLines.length) prompt = `=== REACTIVE OPPORTUNITIES ===\n${oppLines.join('\n')}\n\n${prompt}`;
+        }
         // Environment 35: a defend commitment rechecked when the combat window arrives.
         const recheck = planningOn ? defendRecheck(ledger, p) : [];
         if (recheck.length) {
@@ -1514,6 +1533,9 @@ async function playGameLoop({
             });
             row.policy_trace.compliance = compliance;
             row.policy_compliance = compliance;
+            if (row.policy_trace.reactive_opportunities?.length) {
+              recordReactiveResponse(row.policy_trace.reactive_opportunities, ok.move);
+            }
           }
           row.plan_check = row.policy_trace
             ? checkAdherence(ledger, p, ok.move, { policyTrace: row.policy_trace, exceptionAudit })
@@ -1611,7 +1633,36 @@ async function playGameLoop({
     totals.outcomes[row.outcome] = (totals.outcomes[row.outcome] || 0) + 1;
     if (commander) {
       const history = await evidence.pull(row.n);
-      const completed = observeCommander(ledger, { board: p.board, history, turn, decision: row.n });
+      // Correlate cast events from the chosen move, stack, target prompts, and engine history.
+      const finalMove = row.attempts?.findLast(a => a.result === 'ok')?.move ?? row.runtime_move ?? null;
+      const chosenId = finalMove?.verb === 'mtg_choose' ? String(finalMove.args?.choice ?? '') : null;
+      const chosenObj = chosenId ? (p.choices ?? []).find(c => String(c.id ?? c.index) === chosenId) : null;
+      if (isPriority(p) && chosenObj?.action === 'cast') {
+        activeCastEvent = {
+          action_id: `cast_${row.n}`,
+          decision: row.n,
+          card_id: chosenObj.id != null ? String(chosenObj.id) : null,
+          card_name: chosenObj.name ?? null,
+          spell_name: null,
+          targets: [],
+          source: 'decision_loop',
+        };
+        castEvents.push(activeCastEvent);
+      } else if (activeCastEvent && p.action_type === 'GAME_TARGET' && chosenObj) {
+        activeCastEvent.targets.push({
+          id: chosenObj.id != null ? String(chosenObj.id) : null,
+          name: chosenObj.name ?? null,
+        });
+      }
+      if (activeCastEvent && history) {
+        const prefix = `${seatName} cast `;
+        const castLine = history.split('\n').map(t => t.trim().replace(/^-\s*/u, '')).find(t => t.startsWith(prefix));
+        if (castLine && !activeCastEvent.spell_name) {
+          activeCastEvent.spell_name = castLine.slice(prefix.length).trim();
+          activeCastEvent.line = castLine;
+        }
+      }
+      const completed = observeCommander(ledger, { board: p.board, history, turn, decision: row.n, castEvents });
       pendingPlanningChanges.push(...completed);
       const changes = [...observed, ...planningChanges, ...completed];
       if (changes.length) row.planning_evidence = changes;

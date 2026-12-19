@@ -72,6 +72,19 @@ test('card art waits out Scryfall\'s "slow down", and only a card that doesn\'t 
   assert.equal(await cardArt('Not A Card', { fetchImpl }), null);
   assert.equal(await cardArt('Not A Card', { fetchImpl }), null);
   assert.equal(calls['Not A Card'], 1, 'a card that does not exist is asked about once');
+  const seenUrls = [];
+  const tokenFetch = async (url) => {
+    seenUrls.push(String(url));
+    if (String(url).includes('/cards/search?')) {
+      return new Response(JSON.stringify({
+        data: [{ name: 'Orc Army', image_uris: { art_crop: 'https://cards.scryfall.io/art_crop/orc-army.jpg' } }],
+      }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    return image();
+  };
+  assert.ok(await cardArt('Orc Army Token', { fetchImpl: tokenFetch }), 'tokens fetch art via Scryfall token search');
+  assert.ok(seenUrls[0].includes('/cards/search?') && seenUrls[0].includes('is%3Atoken'));
+  assert.equal(seenUrls[1], 'https://cards.scryfall.io/art_crop/orc-army.jpg');
   assert.ok(fs.existsSync(path.join(root, 'data', 'magic', 'art')), 'art is kept in the copy\'s own data folder');
 });
 
