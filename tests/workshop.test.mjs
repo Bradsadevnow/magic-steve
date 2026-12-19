@@ -82,7 +82,7 @@ test('Deck explorer preserves bucket mass and counts shared role tags by copies'
 test('Workshop chat edits the live draft, then save pins the list while brewing continues after a reopen', async t => {
   const outputs = [
     { reply: 'Swap a Mountain for Red Spell.', lookup: { kind: 'cards', query: 'artifact' } },
-    { reply: 'I made the swap for artifact removal.', edits: [{ action: 'remove', name: 'Mountain' }, { action: 'add', name: 'Red Spell' }] },
+    { reply: 'I made the swap for artifact removal.', edits: [{ action: 'remove', name: 'Mountain' }, { action: 'add', name: 'Red Spell', from: 'r1' }] },
     'A prose-only draft response.',
   ];
   const messages = [];
@@ -93,7 +93,8 @@ test('Workshop chat edits the live draft, then save pins the list while brewing 
   let deck = brew(home, 'Red tokens');
   const id = deck.id;
   deck = await home.chat(id, { generation: deck.generation, message: 'Find artifact removal and make the swap.' });
-  assert.deepEqual(deck.turns[0].changes, ['−1 Mountain', '+1 Red Spell']);
+  assert.deepEqual(deck.turns[0].changes, ['−1 Mountain', '+1 Red Spell (from r1)']);
+  assert.match(messages[1].at(-1).content, /^Research r1\. /u);
   assert.equal(deck.turns[0].lookup.cards[0].name, 'Red Spell');
   assert.match(messages[1].at(-1).content, /Red Spell/);
   deck = await home.save(id, { generation: deck.generation });

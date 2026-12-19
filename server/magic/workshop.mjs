@@ -7,6 +7,7 @@ import { extractJsonProposal } from '../llm.mjs';
 import { cardByName, loadCatalog } from './catalog.mjs';
 import { cardSearch, cardResultText, rulesLookup } from './card-tools.mjs';
 import { catalogRevision, copyLimit, deckFormat, formatName, poolStatus } from './card-pool.mjs';
+import { checkAdmittedInPool, checkProvenance, recordResearch, researchLines } from './brew-admission.mjs';
 import { gamesDir } from './record.mjs';
 import { cleanDeckDisplayName, colorSortRank, commanderPrecons, deckSignatureCards, LAUNCHERS_DIR, listDecks, modernDecks, parseDeck, readDeckDetail } from './decks.mjs';
 import { fileWorkshopBrewExchange } from '../deck-memory.mjs';
@@ -28,7 +29,9 @@ export const BREW_REPLY_MAX = 30000;
 // The Workshop's own revision, stamped on Brew turns and saved versions so an experiment can be traced to the builder
 // that produced it (kept apart from the catalog's revision, the deck's versions and the play environment).
 //   1 2026-12-19: decks are checked and searched through the shared card pool (card-pool.mjs).
-export const WORKSHOP_VERSION = 1;
+//   2 2026-12-19: Brew card searches are kept as a research log (r1, r2…); a card Steve adds must cite one, or a memory
+//     shown to him that names it, and pass the pool against the edited deck (brew-admission.mjs).
+export const WORKSHOP_VERSION = 2;
 
 // A card's pool refusal, said once: "Blue Spell: it is outside Token Boss's color identity."
 const refusal = status => `${status.name}: ${status.reason}.`;
@@ -473,6 +476,7 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
       // recallMagicMemory already knows whether a belief came from play (lessons.mjs, source "play").
       const lesson = m.lesson?.source === 'play' ? lessonFor({ ...m, from_play: true }, ledger) : lessonFor(m, ledger);
       return {
+        ...(m.id != null && { id: `m${m.id}` }),
         fact: m.fact,
         category: m.category,
         source: lesson.source,
@@ -490,6 +494,7 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
         deckStats,
         commanderRules,
         ...(deckMemories.length && { deckMemories }),
+        ...(deck.research?.length && { yourResearch: researchLines(deck.research) }),
         playbook: (saved ?? deck.versions.at(-1))?.playbook,
         games: history(id).slice(0, 5).map(gameLine),
       }),
@@ -503,36 +508,59 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
       ...(enabled ? [
         'Card lookup example: {"reply":"I will check the catalog.","lookup":{"kind":"cards","query":"sacrifice","colors":"R","type":"creature"}}',
         'Rules lookup example: {"reply":"I will check the rule.","lookup":{"kind":"rules","query":"equip"}}',
-        'Draft change example: {"reply":"Swap a Forest for an Elf.","edits":[{"action":"remove","name":"Forest","count":1},{"action":"add","name":"Llanowar Elves","count":1}]}',
+        'Draft change example: {"reply":"Swap a Forest for an Elf.","edits":[{"action":"remove","name":"Forest","count":1},{"action":"add","name":"Llanowar Elves","count":1,"from":"r12"}]}',
         'Put edits inside the JSON only if Brad asks you to change the deck. The app applies add, remove, or commander actions after you return the JSON.',
+        'Every add or commander edit needs "from": where you found the card. Use a research id (yourResearch, or the one a lookup result gives, like r12) whose results listed it, or a memory id from deckMemories (like m96) whose text names it. The card must also be legal in this deck after the edit. If you have not found a card by research yet, look it up first.',
       ] : []),
     ].join('\n');
     // His past replies go back in the shape he is asked to answer in. As plain text, six turns of prose history
     // outweighed the JSON instruction and he answered in prose every time (2026-12-14).
+    // A refused edit goes back with the reply that carried it, so he sees why next time (2026-12-19).
     const recent = deck.turns.slice(-12).flatMap(turn => [
-      { role: 'user', content: turn.message }, { role: 'assistant', content: JSON.stringify({ reply: turn.reply }) },
+      { role: 'user', content: turn.message },
+      { role: 'assistant', content: JSON.stringify({ reply: turn.reply, ...(turn.editError && { edit_refused_by_app: turn.editError }) }) },
     ]);
     const messages = [{ role: 'system', content: system }, ...recent, { role: 'user', content: text }];
     let answer = await modelAnswer(messages, 'reply');
     let lookup = null;
+    const turnId = randomUUID();
+    const at = new Date().toISOString();
     if (enabled && ['cards', 'rules'].includes(answer.lookup?.kind)) {
       lookup = answer.lookup.kind === 'cards' ? search(answer.lookup, draft) : rulesLookup({ query: label(answer.lookup.query, 180) });
+      const filed = lookup.source === 'cards' && !lookup.missing
+        ? recordResearch(deck, lookup, { turn: turnId, at, catalog_revision: catalogRevision(catalog), workshop: WORKSHOP_VERSION }) : null;
+      if (filed) lookup.research_id = filed.id;
       answer = await modelAnswer([...messages, { role: 'assistant', content: JSON.stringify(answer.lookup) },
-        { role: 'user', content: cardResultText(lookup) + '\nAnswer the original request with one JSON object containing a reply string. Use the lookup result and include edits only if I asked for a change.' }], 'reply');
+        { role: 'user', content: (filed ? `Research ${filed.id}. ` : '') + cardResultText(lookup) + '\nAnswer the original request with one JSON object containing a reply string. Use the lookup result and include edits only if I asked for a change.' }], 'reply');
     }
     // A pilot's guide runs past 5,000 characters (cut at exactly 5,000 on 2026-12-14); 30,000 holds the most
     // Gemma can write in one Brew answer (8,192 tokens, set in index.mjs).
     const reply = label(answer.reply, BREW_REPLY_MAX);
-    const turn = { id: randomUUID(), message: text, reply, at: new Date().toISOString(), ...(lookup && { lookup }), ...(saved && { version }),
+    const turn = { id: turnId, message: text, reply, at, ...(lookup && { lookup }), ...(saved && { version }),
       workshop: WORKSHOP_VERSION, catalog_revision: catalogRevision(catalog) };
     // Interview questions ask about the deck, never for changes, so an edit he slips in is dropped.
     if (enabled && !interview && Array.isArray(answer.edits) && answer.edits.length) {
       try {
         if (saved) throw new Error('Switch to Draft to make changes.');
+        // Grounding (Stage 2): where each added card came from, then the whole batch, then the pool on the result.
+        const sources = checkProvenance(answer.edits, { catalog, research: deck.research ?? [], memories: deckMemories });
+        if (!sources.ok) throw new Error(sources.refusals.join(' '));
         const edit = editDraft(deck.draft, answer.edits, catalog);
+        const pool = checkAdmittedInPool(edit.next, sources.admitted, catalog);
+        if (pool.length) throw new Error(pool.join(' '));
         deck.undo = deck.draft;
         deck.draft = edit.next;
-        turn.changes = edit.changes;
+        const fromOf = new Map(sources.admitted.map(item => [item.name, item.from]));
+        turn.changes = edit.changes.map(change => {
+          const name = /^\+\d+ (.+)$/u.exec(change)?.[1] ?? /^Commander → (.+)$/u.exec(change)?.[1];
+          return fromOf.has(name) ? `${change} (from ${fromOf.get(name)})` : change;
+        });
+        turn.admitted = sources.admitted;
+        deck.cardProvenance ??= {};
+        for (const item of sources.admitted) {
+          deck.cardProvenance[item.oracle_id ?? item.name] = { name: item.name, from: item.from, turn: turnId, at,
+            catalog_revision: item.catalog_revision ?? null, research_catalog_revision: item.research_catalog_revision ?? null, workshop: WORKSHOP_VERSION };
+        }
       } catch (error) { turn.editError = error.message; }
     }
     deck.turns.push(turn);

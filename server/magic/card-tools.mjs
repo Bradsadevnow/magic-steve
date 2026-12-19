@@ -10,7 +10,7 @@ const clip = (s, n) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
 
 /** A card as the chat card draws it and Steve reads it. */
 const brief = c => ({
-  name: c.name, cost: c.cost, mv: c.mv, identity: c.identity, type: c.type, text: c.text, ...(c.pt ? { pt: c.pt } : {}),
+  name: c.name, oracle_id: c.oracle_id ?? null, cost: c.cost, mv: c.mv, identity: c.identity, type: c.type, text: c.text, ...(c.pt ? { pt: c.pt } : {}),
   ...(c.loyalty ? { loyalty: c.loyalty } : {}), legal: c.legal, commander: c.commander, xmage: c.xmage, art: c.art ?? null,
   ...(c.edhrec_rank ? { edhrec_rank: c.edhrec_rank } : {}),
 });
