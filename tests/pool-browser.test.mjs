@@ -128,7 +128,7 @@ test('research keeps what Steve found; a card that no longer fits is marked, not
   assert.deepEqual(home.detail(deck.id).research, stored, 'the stored evidence is exactly what he found');
 });
 
-test('a Brew edit that comes back after Brad changed the deck is refused; his reply and research are kept', async t => {
+test('a swap filed after Brad changed the deck joins the board; accepting it checks the deck as it is then', async t => {
   let finish;
   let calls = 0;
   const { home } = setup(t, async () => {
@@ -140,14 +140,18 @@ test('a Brew edit that comes back after Brad changed the deck is refused; his re
   const chat = home.chat(deck.id, { generation: deck.generation, message: 'Swap a Mountain for Burn.' });
   while (!finish) await new Promise(resolve => setImmediate(resolve));
   deck = home.change(deck.id, { generation: deck.generation, edits: [{ action: 'remove', name: 'Mountain', count: 2 }] });
-  finish({ content: JSON.stringify({ reply: "I'd swap one.", edits: [{ action: 'remove', name: 'Mountain' }, { action: 'add', name: 'Burn Example', from: 'r1' }] }) });
-  const after = await chat;
+  finish({ content: JSON.stringify({ reply: "I'd swap one.", swaps: [{ out: [{ name: 'Mountain', count: 98 }], in: [{ name: 'Burn Example', from: 'r1' }],
+    rationale: 'r', improvement: 'i', tradeoffs: 't' }] }) });
+  let after = await chat;
   assert.equal(after.draft.cards.find(c => c.name === 'Mountain').count, 97, "Brad's edit stands");
-  assert.equal(after.draft.cards.some(c => c.name === 'Burn Example'), false);
   assert.equal(after.turns.at(-1).reply, "I'd swap one.");
-  assert.equal(after.turns.at(-1).outcome.status, 'refused');
-  assert.match(after.turns.at(-1).outcome.reasons[0], /changed the deck while you were answering/u);
+  assert.equal(after.turns.at(-1).outcome.status, 'filed');
   assert.equal(after.research[0].id, 'r1');
+  // It was checked against 99 Mountains; there are 97 now, so accepting it can't apply it.
+  after = home.decide(after.id, { generation: after.generation, swap: 'c1', decision: 'accept' });
+  assert.equal(after.considering[0].status, 'void');
+  assert.match(after.considering[0].reasons[0], /Missing copies to remove: Mountain/u);
+  assert.equal(after.draft.cards.find(c => c.name === 'Mountain').count, 97);
   assert.equal(after.cardProvenance?.['o-burn'], undefined);
 });
 

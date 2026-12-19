@@ -114,6 +114,9 @@ const escape = s => s.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
 // matches a card carrying any of its tags. Longer phrases come first ("spot removal" before "removal"). A query that is
 // itself a tag ("removal-artifact") works too. Text is only a fallback when no tag fits.
 export const FUNCTION_TAGS = [
+  // "Sac fodder" is a creature worth sacrificing: one that leaves value when it dies or comes back (Gemma searched
+  // "sac_fodder" on 2026-12-19 and found only Catapult Fodder, by its name).
+  [/\bsac(?:rifice)?[\s_-]*fodder\b|\bfodder\b/u, ['death trigger-self', 'leaves body behind', 'recursion-self', 'multiple bodies']],
   [/\bburn\b|\bdirect damage\b/u, ['burn']],
   [/\bmana acceleration\b|\bmana ramp\b|\bramp\b/u, ['ramp', 'mana dork', 'mana rock', 'land ramp']],
   [/\bmana dorks?\b/u, ['mana dork']],

@@ -108,6 +108,7 @@ test('search finds cards by what they do, and an exact name comes first', async 
   assert.deepEqual(searchCards(sd, { query: 'sacrifice', type: 'creature' }).cards.map(c => c.name), ['Burnished Example', 'Seer Example']);
   assert.deepEqual(names('cheap burn'), ['Lightning Example', 'Shock Example'], 'filler words are ignored');
   assert.deepEqual(names('hate-graveyard'), ['Bog Example'], 'a tag name works as a query');
+  assert.deepEqual(readQuery(d, 'sac_fodder').concepts[0].tags, ['death trigger-self', 'leaves body behind', 'recursion-self', 'multiple bodies'], 'sac fodder is a function');
   assert.deepEqual(searchCards(d, { query: '1-drop burn' }).cards.map(c => c.name), ['Lightning Example', 'Shock Example'], '"1-drop" means mana value 1');
   assert.deepEqual(searchCards(d, { query: '2 drop burn' }).cards.map(c => c.name), [], 'no burn costs 2 here');
   assert.deepEqual(readQuery(d, 'cheap board wipe for white').concepts.map(c => c.phrase), ['board wipe']);

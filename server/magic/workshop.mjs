@@ -7,7 +7,8 @@ import { extractJsonProposal, stripModelWrapper } from '../llm.mjs';
 import { cardByName, loadCatalog, searchCards } from './catalog.mjs';
 import { cardSearch, cardResultText, rulesLookup } from './card-tools.mjs';
 import { catalogRevision, copyLimit, deckFormat, formatName, poolCard, poolSearch, poolStatus } from './card-pool.mjs';
-import { checkAdmittedInPool, checkProvenance, checkRecommendations, recommendationNote, recordResearch, researchLines } from './brew-admission.mjs';
+import { checkRecommendations, recommendationNote, recordResearch, researchLines } from './brew-admission.mjs';
+import { boardLines, checkSwap, fileSwap, normalizeSwap, swapEdits, swapNote, swapsFrom } from './considering.mjs';
 import { gamesDir } from './record.mjs';
 import { cleanDeckDisplayName, colorSortRank, commanderPrecons, deckSignatureCards, LAUNCHERS_DIR, listDecks, modernDecks, parseDeck, readDeckDetail } from './decks.mjs';
 import { fileWorkshopBrewExchange } from '../deck-memory.mjs';
@@ -39,7 +40,9 @@ export const BREW_REPLY_MAX = 30000;
 //   5 2026-12-19: Brad's pool browser and Steve's research tab; Modern sideboard edits ("zone", "move") with the copy
 //     limit counted across both zones and a 15-card sideboard; a reply that comes back after Brad changed the deck keeps
 //     the reply and refuses the edit.
-export const WORKSHOP_VERSION = 5;
+//   6 2026-12-19: the Considering board. Steve proposes swaps (out, in with provenance, rationale, improvement,
+//     tradeoffs) and Brad accepts or rejects them; Steve no longer edits the deck. Versions record accepted swaps.
+export const WORKSHOP_VERSION = 6;
 export const BREW_LOOKUPS = 3;
 
 // The Workshop's word on a Brew turn's edit (the authoritative result, never Steve's description of it).
@@ -49,8 +52,10 @@ export function editOutcome(turn) {
   if (turn.editError) return { status: 'refused', reasons: [turn.editError] };
   return null;
 }
-const outcomeNote = turn => [editNote(turn), recommendationNote(turn.recommendations)].filter(Boolean).join('\n');
+const outcomeNote = turn => [editNote(turn), swapNote(turn), recommendationNote(turn.recommendations)].filter(Boolean).join('\n');
 const editNote = turn => {
+  // A turn with swaps (Workshop version 6) is reported by swapNote: nothing was applied, by design.
+  if (turn.swaps) return '';
   const outcome = editOutcome(turn);
   if (!outcome) return '';
   return outcome.status === 'applied'
@@ -60,6 +65,16 @@ const editNote = turn => {
 
 // A card's pool refusal, said once: "Blue Spell: it is outside Token Boss's color identity."
 const refusal = status => `${status.name}: ${status.reason}.`;
+
+// The faces of the cards on the Considering board, so its chips show art and text on hover.
+function boardFaces(considering = [], catalog = null) {
+  const faces = {};
+  for (const entry of considering ?? []) for (const item of [...entry.out, ...entry.in]) {
+    const card = catalog ? cardByName(catalog, item.name) : null;
+    if (card) faces[item.name] = { oracle_id: card.oracle_id ?? null, cost: card.cost ?? '', type: card.type ?? '', text: card.text ?? '', art: card.art ?? null };
+  }
+  return faces;
+}
 
 export function checkDraft(draft, catalog) {
   const format = deckFormat(draft?.format);
@@ -285,6 +300,7 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
     const catalog = load();
     return { ...deck, canUndo: Boolean(undo), checks: checkDraft(deck.draft, catalog), games: history(id), analysis: analyzeDeck(deck.draft, catalog),
       art: cardByName(catalog, deck.draft.commander)?.art ?? null,
+      boardCards: boardFaces(deck.considering, catalog),
       colors: cardByName(catalog, deck.draft.commander)?.identity ?? '' };
   }
 
@@ -409,6 +425,9 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
     if (undo) {
       if (!deck.undo) throw new Error('There is no draft edit to undo.');
       deck.draft = deck.undo;
+      // Undoing an accepted swap puts it back on the board as pending.
+      const reopened = deck.considering?.find(entry => entry.id === deck.undoSwap && entry.status === 'accepted');
+      if (reopened) Object.assign(reopened, { status: 'pending', changes: undefined, decidedAt: undefined, note: undefined });
     } else if (version != null) {
       const saved = deck.versions.find(entry => entry.version === version);
       if (!saved) throw new Error('Saved version not found.');
@@ -419,6 +438,46 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
       deck.draft = editDraft(before, edits, load()).next;
     }
     deck.undo = undo ? null : before;
+    deck.undoSwap = null;
+    write(deck);
+    return detail(id);
+  }
+
+  // Brad's decision on a swap (Stage 4). Accepting checks it against the draft as it is now and applies it as one change
+  // (one Undo reopens it); a swap the deck has moved past is marked void with the reason instead.
+  function decide(id, { generation, swap, decision, note = '' } = {}) {
+    const deck = current(id, generation);
+    const entry = deck.considering?.find(item => item.id === swap);
+    if (!entry) throw new Error('That swap is not on this deck\'s Considering board.');
+    if (entry.status !== 'pending') throw new Error(`${entry.id} is already ${entry.status}.`);
+    if (!['accept', 'reject'].includes(decision)) throw new Error('Accept or reject the swap.');
+    const decidedAt = new Date().toISOString();
+    const said = label(note, 300);
+    if (decision === 'reject') {
+      Object.assign(entry, { status: 'rejected', decidedAt, ...(said && { note: said }) });
+    } else {
+      const catalog = load();
+      const check = checkSwap(entry, { catalog, draft: deck.draft, apply: editDraft, sources: false });
+      if (!check.ok) {
+        Object.assign(entry, { status: 'void', decidedAt, reasons: check.reasons });
+      } else {
+        deck.undo = deck.draft;
+        deck.undoSwap = entry.id;
+        deck.draft = check.next;
+        const fromOf = new Map(entry.in.map(item => [item.name.toLowerCase(), item.from]));
+        const changes = check.changes.map(change => {
+          const name = /^\+\d+ (.+?)(?: \(sideboard\))?$/u.exec(change)?.[1] ?? /^Commander → (.+)$/u.exec(change)?.[1];
+          return name && fromOf.get(name.toLowerCase()) ? `${change} (from ${fromOf.get(name.toLowerCase())})` : change;
+        });
+        Object.assign(entry, { status: 'accepted', decidedAt, changes, ...(said && { note: said }), catalog_revision_accepted: catalogRevision(catalog) });
+        deck.cardProvenance ??= {};
+        for (const item of entry.in) {
+          const card = cardByName(catalog, item.name);
+          deck.cardProvenance[card?.oracle_id ?? item.name] = { name: card?.name ?? item.name, from: item.from, swap: entry.id, turn: entry.turn, at: decidedAt,
+            catalog_revision: catalogRevision(catalog), research_catalog_revision: item.research_catalog_revision ?? null, workshop: WORKSHOP_VERSION };
+        }
+      }
+    }
     write(deck);
     return detail(id);
   }
@@ -522,7 +581,33 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
 
   async function modelAnswer(messages, field) {
     let content = (await callModel({ messages }))?.content;
+    // Gemma 4 sometimes answers with its own tool-call syntax instead of JSON (2026-12-19):
+    // <|tool_call>call:lookup{"kind":"cards",…}<tool_call|>. A lookup said that way is still a lookup.
+    // He names the call as he likes ("lookup", "research", "search") and may put the kind in "type"; prose before it
+    // is his reply.
+    const native = /<\|tool_call>\s*call:(\w+)\s*(\{[\s\S]*?\})\s*<tool_call\|>/u.exec(String(content ?? ''));
+    if (native && /^(lookup|research|search|cards?|card_search|rules?)$/u.test(native[1])) {
+      try {
+        const args = JSON.parse(native[2]);
+        const kind = ['cards', 'rules'].includes(args.kind) ? args.kind : ['cards', 'rules'].includes(args.type) ? args.type : /^rules?$/u.test(native[1]) ? 'rules' : 'cards';
+        const lookup = { ...args, kind, ...(['cards', 'rules'].includes(args.type) && { type: undefined }) };
+        const said = String(content).slice(0, native.index).trim();
+        return { [field]: said || 'Looking it up.', lookup };
+      } catch { /* fall through to the usual reading */ }
+    }
     let result = readAnswer(content, field);
+    // A swap inside JSON that doesn't parse would be lost without a word (Gemma wrote "]]" inside "swaps",
+    // 2026-12-19). Try the slip first, then ask him once to send the same answer as valid JSON.
+    // The extractor may "salvage" such an answer down to its reply alone, so look for what went missing.
+    const lost = /"(swaps|edits)"\s*:/u.test(String(content ?? '')) && !(result.ok && (Array.isArray(result.parsed.swaps) || Array.isArray(result.parsed.edits)));
+    if (lost) {
+      const mended = readAnswer(String(content).replace(/\]\s*\]\s*,\s*"in"/gu, '],"in"'), field);
+      if (mended.ok && Array.isArray(mended.parsed.swaps ?? mended.parsed.edits)) return mended.parsed;
+      const repair = [...messages, { role: 'assistant', content: String(content).slice(0, 6000) },
+        { role: 'user', content: 'Your last answer was not valid JSON, so the swap in it was lost. Send the same answer again as one valid JSON object. Each swap needs "out", "in" (each incoming card with "from"), "rationale", "improvement" and "tradeoffs".' }];
+      const again = readAnswer((await callModel({ messages: repair }))?.content, field);
+      if (again.ok && typeof again.parsed[field] === 'string' && again.parsed[field].trim()) return again.parsed;
+    }
     if (!result.ok) {
       const prose = proseAnswer(content, field);
       if (prose) return prose;
@@ -595,24 +680,26 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
         commanderRules,
         ...(deckMemories.length && { deckMemories }),
         ...(deck.research?.length && { yourResearch: researchLines(deck.research) }),
+        ...(deck.considering?.length && { consideringBoard: boardLines(deck.considering) }),
         playbook: (saved ?? deck.versions.at(-1))?.playbook,
         games: history(id).slice(0, 5).map(gameLine),
       }),
       'Deck stats are from the list, excluding the commander and sideboard. Color counts are cost symbols, not mana sources. Role counts cover catalog tags only.',
       draft.sideboard?.length ? 'draft.sideboard lists the deck\'s sideboard / wishboard (outside the maindeck). Distinguish maindeck from sideboard/wishboard when reasoning about wish targets or postboard plans.' : '',
       deckMemories.length ? 'deckMemories contains what Steve has learned from past games, coaching, and earlier brewing on this deck. A memory with source "brew" is his own earlier analysis: treat one marked "untested in play" as a hypothesis, not a proven fact.' : '',
-      saved ? 'You are inspecting a saved version. Ask Brad to return to the draft before proposing edits.' : '',
+      saved ? 'You are inspecting a saved version. Ask Brad to return to the draft before proposing swaps.' : '',
       shared(),
       'Return exactly one JSON object with a reply string. Explain synergies using card text and respect trigger limits.',
       enabled ? 'You can call the local catalog or rules yourself by returning a lookup in your JSON. The app runs it and gives you the result. When asked to look something up, use lookup before answering.' : 'Workshop tools are disabled.',
       ...(enabled ? [
         'Card lookup example: {"reply":"I will check the catalog.","lookup":{"kind":"cards","query":"sacrifice","colors":"R","type":"creature"}}',
         'Rules lookup example: {"reply":"I will check the rule.","lookup":{"kind":"rules","query":"equip"}}',
-        'Draft change example: {"reply":"Swap a Forest for an Elf.","edits":[{"action":"remove","name":"Forest","count":1},{"action":"add","name":"Llanowar Elves","count":1,"from":"r12"}]}',
-        'Put edits inside the JSON only if Brad asks you to change the deck. The app applies add, remove, or commander actions after you return the JSON.',
-        'Every add or commander edit needs "from": where you found the card. Use a research id (yourResearch, or the one a lookup result gives, like r12) whose results listed it, a memory id from deckMemories (like m96) whose text names it, or "deck" for a card already in the draft. The card must also be legal in this deck after the edit. If you have not found a card by research yet, look it up first.',
-        ...(deckFormat(draft.format) === 'modern' ? ['A Modern deck has a sideboard of up to 15 cards. Add or remove there with "zone": "side", and carry copies across with {"action":"move","name":"…","count":1,"to":"side"} (or "to":"main"). The copy limit counts both zones together.'] : []),
-        'Your edits are proposals: the Workshop applies or refuses them after you answer, and tells you which. Write a change as a proposal ("I\'d swap a Mountain for Rift Bolt"), never as done.',
+        'You never change the deck yourself. Every change you want goes on the Considering board as a swap, and Brad accepts or rejects it there. A swap is a hypothesis to test in play: {"reply":"…","swaps":[{"out":[{"name":"Shambling Ghast","count":2}],"in":[{"name":"Viscera Seer","count":2,"from":"r4"}],"rationale":"why this card for that one","improvement":"what should get better, specific enough that a playtest could check it","tradeoffs":"what the deck gives up"}]}',
+        'Propose a swap when Brad asks for a change or when you would recommend one. Every swap needs rationale, improvement and tradeoffs, or the Workshop refuses it. A swap can be only cards in or only cards out.',
+        'Every incoming card needs "from": where you found it. Use a research id (yourResearch, or the one a lookup result gives, like r12) whose results listed it, a memory id from deckMemories (like m96) whose text names it, or "deck" for a card already in the draft. The deck must be legal after the swap. If you have not found a card by research yet, look it up first.',
+        'consideringBoard lists swaps already on the board: pending ones Brad has not decided, and recent decisions with his notes. Don\'t propose a pending swap again, and learn from the ones he rejected.',
+        ...(deckFormat(draft.format) === 'modern' ? ['A Modern deck has a sideboard of up to 15 cards: put "zone": "side" on an out or in card for the sideboard. Moving a card from the maindeck to the sideboard is out (main) and in (side, "from": "deck"). The copy limit counts both zones together.'] : ['To change the commander, put the new one in with "zone": "commander".']),
+        'Write a swap as a proposal ("I\'d put two Viscera Seer on the board for the Ghasts"), never as done: the deck only changes when Brad accepts it.',
         `Every card you recommend or suggest (not only edits) goes in a "cards" list with the same "from" sources, plus a short why: {"reply":"…","cards":[{"name":"Nested Shambler","from":"r4","why":"sac fodder that leaves Squirrels"}]}. Search before you recommend: you may look up to ${BREW_LOOKUPS} times in one turn, one lookup per answer. The Workshop checks each card you name against this deck's pool and shows Brad which are grounded, unverified or not allowed; bold a card name only when you mean that card.`,
       ] : []),
     ].join('\n');
@@ -643,8 +730,8 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
       const left = BREW_LOOKUPS - lookups.length;
       conversation = [...conversation, { role: 'assistant', content: JSON.stringify(answer.lookup) },
         { role: 'user', content: (filed ? `Research ${filed.id}. ` : '') + cardResultText(found) + '\n' + (left
-          ? `Answer the original request with one JSON object containing a reply string, or return another lookup (${left} left this turn). List every card you recommend in "cards" with its source. Include edits only if I asked for a change.`
-          : 'That was your last lookup this turn. Answer the original request with one JSON object containing a reply string. List every card you recommend in "cards" with its source. Include edits only if I asked for a change.') }];
+          ? `Answer the original request with one JSON object containing a reply string, or return another lookup (${left} left this turn). List every card you recommend in "cards" with its source. Put any change you want in "swaps".`
+          : 'That was your last lookup this turn. Answer the original request with one JSON object containing a reply string. List every card you recommend in "cards" with its source. Put any change you want in "swaps".') }];
       answer = await modelAnswer(conversation, 'reply');
     }
     const lookup = lookups[0] ?? null;
@@ -656,46 +743,37 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
     // Every card he recommends, checked against the deck's pool with its source (advice, so nothing is refused).
     if (enabled && catalog) {
       // A card his edit adds is put forward with the edit's source, so it isn't flagged as named without one.
-      const added = (Array.isArray(answer.edits) ? answer.edits : []).filter(edit => ['add', 'commander'].includes(edit?.action))
-        .map(edit => ({ name: edit.name, from: edit.from }));
+      const added = [...(Array.isArray(answer.edits) ? answer.edits : []).filter(edit => ['add', 'commander'].includes(edit?.action)),
+        ...swapsFrom(answer).flatMap(swap => Array.isArray(swap?.in) ? swap.in : [])].map(edit => ({ name: edit?.name, from: edit?.from }));
       const listed = [...(Array.isArray(answer.cards) ? answer.cards : []), ...added];
       const recommendations = checkRecommendations(listed, reply, { catalog, research: deck.research ?? [], memories: deckMemories, draft: deck.draft });
       if (recommendations.length) turn.recommendations = recommendations;
     }
-    // What he proposed, kept apart from what the Workshop did with it.
-    if (enabled && Array.isArray(answer.edits) && answer.edits.length) {
-      turn.proposal = { edits: answer.edits.slice(0, 20).map(edit => ({ action: label(edit?.action, 20), name: label(edit?.name, 180),
-        ...(edit?.count != null && { count: edit.count }), ...(edit?.from != null && { from: label(edit.from, 20) }) })) };
+    // What he proposed, kept apart from what the Workshop did with it. Since Workshop version 6 his changes are swaps
+    // for the Considering board; an old-style "edits" list becomes one swap, which is refused for its missing fields.
+    const proposed = swapsFrom(answer);
+    if (Array.isArray(answer.edits) && answer.edits.length) {
+      const edits = answer.edits.slice(0, 20);
+      proposed.push({ out: edits.filter(e => e?.action === 'remove').map(e => ({ name: e.name, count: e.count, zone: e.zone })),
+        in: edits.filter(e => ['add', 'commander'].includes(e?.action)).map(e => ({ name: e.name, count: e.count, from: e.from, zone: e.action === 'commander' ? 'commander' : e.zone })) });
     }
-    // Interview questions ask about the deck, never for changes, so an edit he slips in is refused.
-    if (enabled && interview && turn.proposal) turn.outcome = { status: 'refused', reasons: ['Interview answers don\'t change the deck.'] };
-    if (enabled && !interview && Array.isArray(answer.edits) && answer.edits.length) {
-      try {
-        if (saved) throw new Error('Switch to Draft to make changes.');
-        // Grounding (Stage 2): where each added card came from, then the whole batch, then the pool on the result.
-        const sources = checkProvenance(answer.edits, { catalog, research: deck.research ?? [], memories: deckMemories, draft: deck.draft });
-        if (!sources.ok) throw new Error(sources.refusals.join(' '));
-        const edit = editDraft(deck.draft, answer.edits, catalog);
-        const pool = checkAdmittedInPool(edit.next, sources.admitted, catalog);
-        if (pool.length) throw new Error(pool.join(' '));
-        deck.undo = deck.draft;
-        deck.draft = edit.next;
-        const fromOf = new Map(sources.admitted.map(item => [item.name, item.from]));
-        turn.changes = edit.changes.map(change => {
-          const name = /^\+\d+ (.+?)(?: \(sideboard\))?$/u.exec(change)?.[1] ?? /^Commander → (.+)$/u.exec(change)?.[1];
-          return fromOf.has(name) ? `${change} (from ${fromOf.get(name)})` : change;
-        });
-        turn.admitted = sources.admitted;
-        deck.cardProvenance ??= {};
-        for (const item of sources.admitted) {
-          deck.cardProvenance[item.oracle_id ?? item.name] = { name: item.name, from: item.from, turn: turnId, at,
-            catalog_revision: item.catalog_revision ?? null, research_catalog_revision: item.research_catalog_revision ?? null, workshop: WORKSHOP_VERSION };
-        }
-        turn.outcome = { status: 'applied', changes: turn.changes };
-      } catch (error) {
-        turn.editError = error.message;
-        turn.outcome = { status: 'refused', reasons: [error.message] };
+    if (enabled && proposed.length) {
+      turn.proposal = { swaps: proposed.map(raw => normalizeSwap(raw).swap) };
+      turn.swaps = [];
+      for (const swap of turn.proposal.swaps) {
+        const check = interview ? { ok: false, reasons: ['Interview answers don\'t change the deck.'] }
+          : saved ? { ok: false, reasons: ['Switch to Draft to propose swaps.'] }
+          : checkSwap(swap, { catalog, research: deck.research ?? [], memories: deckMemories, draft: deck.draft, apply: editDraft });
+        if (!check.ok) { turn.swaps.push({ status: 'refused', reasons: check.reasons }); continue; }
+        const fromOf = new Map(check.admitted.map(item => [item.name.toLowerCase(), item]));
+        const entry = fileSwap(deck, { ...swap, in: swap.in.map(item => ({ ...item, ...(fromOf.get(item.name.toLowerCase())?.research_catalog_revision && {
+          research_catalog_revision: fromOf.get(item.name.toLowerCase()).research_catalog_revision }) })) },
+          { by: 'steve', turn: turnId, at, generation: deck.generation, catalog_revision: catalogRevision(catalog), workshop: WORKSHOP_VERSION, preview: check.changes });
+        turn.swaps.push({ status: 'filed', id: entry.id });
       }
+      const filed = turn.swaps.filter(item => item.status === 'filed').map(item => item.id);
+      turn.outcome = filed.length ? { status: 'filed', swaps: filed, reasons: turn.swaps.flatMap(item => item.reasons ?? []) }
+        : { status: 'refused', reasons: turn.swaps.flatMap(item => item.reasons) };
     }
     deck.turns.push(turn);
     try {
@@ -707,6 +785,13 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
       const fresh = read(id);
       fresh.research = deck.research;
       fresh.researchNext = deck.researchNext;
+      // Swaps he filed this turn join the board as it is now (Brad may have decided others meanwhile); accepting
+      // one checks it against the deck at that moment anyway.
+      const mine = (deck.considering ?? []).filter(entry => entry.turn === turnId);
+      if (mine.length) {
+        fresh.considering = [...(fresh.considering ?? []), ...mine];
+        fresh.consideringNext = Math.max(fresh.consideringNext ?? 0, deck.consideringNext ?? 0);
+      }
       if (turn.outcome?.status === 'applied') {
         const reason = 'Brad changed the deck while you were answering, and his newer draft stands. Propose it again against the current list if you still want it.';
         turn.outcome = { status: 'refused', reasons: [reason] };
@@ -727,8 +812,12 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
     const previous = deck.versions.at(-1);
     const fresh = deck.turns.slice(previous?.turnCount ?? 0);
     if (!fresh.length && JSON.stringify(previous?.draft) === JSON.stringify(deck.draft)) return detail(id);
-    deck.versions.push({ version: (previous?.version ?? 0) + 1, draft: deck.draft, playbook: '',
-      turnCount: deck.turns.length, sourceTurns: fresh.map(turn => turn.id), savedAt: new Date().toISOString() });
+    const next = (previous?.version ?? 0) + 1;
+    // The swaps accepted since the last version are this version's hypotheses, for playtests to check (Stage 6).
+    const swaps = (deck.considering ?? []).filter(entry => entry.status === 'accepted' && entry.version == null);
+    for (const entry of swaps) entry.version = next;
+    deck.versions.push({ version: next, draft: deck.draft, playbook: '',
+      turnCount: deck.turns.length, sourceTurns: fresh.map(turn => turn.id), savedAt: new Date().toISOString(), ...(swaps.length && { swaps: swaps.map(entry => entry.id) }) });
     write(deck);
     return detail(id);
   }
@@ -916,7 +1005,7 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
     return imported ? detail(imported.id) : importDeck(source.path, undefined, { format: cleanFormat });
   }
 
-  return { create, list, detail, change, search, pool, research, chat, save, resolve, history, importSources, importOptions, importDeck, analysis,
+  return { create, list, detail, change, decide, search, pool, research, chat, save, resolve, history, importSources, importOptions, importDeck, analysis,
     deckChoices, resolveDeck, commanderChoices, resolveCommander, openStock, archiveBrew, interview, clearBrew };
 }
 

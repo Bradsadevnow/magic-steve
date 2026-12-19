@@ -5668,3 +5668,47 @@ body.pp-seat-steven .pp-app h2 { color: #cdb8ff; }
 .workshop-stat-pill.is-draft { color: #ffe08a; border-color: #ffd54f66; }
 @media (prefers-reduced-motion: reduce) { .workshop-pool-face { transition: none; } .workshop-pool-face:hover { transform: none; } }
 .workshop-pool-grid.is-compact .workshop-pool-act { padding: 2px 2px; font-size: .64rem; letter-spacing: -.02em; }
+
+/* ── Considering board (Workshop Stage 4, 2026-12-19): each swap is a little hypothesis card. Out in pink, in in green,
+   the why / improvement / tradeoffs underneath, and a soft glow while it waits for Brad. */
+.workshop-considering > summary { display: flex; justify-content: space-between; gap: 12px; cursor: pointer; font-weight: 700; }
+.workshop-considering[open] > summary { margin-bottom: 10px; }
+.workshop-considering-count { display: inline-grid; place-items: center; min-width: 22px; height: 22px; margin-left: 6px; padding: 0 6px; border-radius: 999px;
+  font-size: .78rem; background: linear-gradient(135deg, #ff8fcf, #b07cff); color: #1a0f26; box-shadow: 0 0 12px #ff8fcf99; animation: workshop-count-pulse 2.4s ease-in-out infinite; }
+@keyframes workshop-count-pulse { 50% { box-shadow: 0 0 20px #ff8fcfcc; } }
+.workshop-considering-list { display: grid; gap: 12px; }
+.workshop-swap { padding: 12px 14px; border-radius: 14px; background: linear-gradient(135deg, #22173acc, #17213dcc); border: 1px solid #b98cff55; display: grid; gap: 8px; }
+.workshop-swap.is-pending { border-color: #e7b6ff88; box-shadow: 0 0 18px #b07cff44; }
+.workshop-swap.is-accepted { border-color: #5cf0a888; box-shadow: 0 0 12px #42e69a33; }
+.workshop-swap.is-rejected { opacity: .78; border-color: #ff7ac366; }
+.workshop-swap.is-void { opacity: .8; border-style: dashed; border-color: #ffc85c88; }
+.workshop-swap-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; }
+.workshop-swap-status { font-weight: 700; color: #f3e9ff; }
+.workshop-swap.is-accepted .workshop-swap-status { color: #9ff0c8; }
+.workshop-swap.is-rejected .workshop-swap-status { color: #ffb3dc; }
+.workshop-swap.is-void .workshop-swap-status { color: #ffe08a; }
+.workshop-swap-flow { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 10px; }
+.workshop-swap-side { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px; border-radius: 10px; min-height: 40px; align-content: center; }
+.workshop-swap-side.is-out { background: #ff5fb414; border: 1px solid #ff7ac344; }
+.workshop-swap-side.is-out .card-chip { text-decoration: line-through; text-decoration-color: #ff9fd4aa; box-shadow: 0 0 8px #ff5fb455; }
+.workshop-swap-side.is-in { background: #42e69a14; border: 1px solid #5cf0a844; }
+.workshop-swap-side.is-in .card-chip { box-shadow: 0 0 8px #42e69a66; }
+.workshop-swap-arrow { font-size: 1.4rem; color: #e7b6ff; text-shadow: 0 0 10px #b07cff; }
+.workshop-swap-card { display: inline-flex; align-items: center; gap: 4px; }
+.workshop-swap-from { padding: 0 6px; border-radius: 999px; border: 1px solid #b98cff66; background: #b07cff26; color: #f0dcff; font-size: .7rem; font-weight: 700; cursor: pointer; }
+.workshop-swap-from:hover { box-shadow: 0 0 8px #b07cff; }
+.workshop-swap-facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 0; font-size: .86rem; }
+.workshop-swap-facts dt { color: #d9b8ff; font-weight: 700; }
+.workshop-swap-facts dd { margin: 0; color: #f3e9ff; }
+.workshop-swap-note { margin: 0; color: #ffd6ec; font-style: italic; }
+.workshop-swap-reason { margin: 0; color: #ffe08a; }
+.workshop-swap-changes { margin: 0; color: #9ff0c8; font-size: .82rem; }
+.workshop-swap-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.workshop-swap-input { flex: 1 1 200px; }
+.workshop-swap-accept { box-shadow: 0 0 12px #42e69a66; }
+.workshop-outcome--filed { border-color: #c9a4ff88; box-shadow: 0 0 14px #b07cff55; background: linear-gradient(135deg, #2a1d48e6, #1e1533e6); }
+.workshop-outcome--filed strong { color: #e7c8ff; }
+.workshop-outcome-link { background: none; border: 0; padding: 0; text-align: left; color: inherit; cursor: pointer; text-decoration: underline dotted #d9b8ff88; }
+.workshop-research-entry.is-flash { box-shadow: 0 0 0 2px #ff8fcf, 0 0 24px #ff8fcfaa; transition: box-shadow .3s; }
+@media (max-width: 720px) { .workshop-swap-flow { grid-template-columns: 1fr; } .workshop-swap-arrow { transform: rotate(90deg); justify-self: center; } }
+@media (prefers-reduced-motion: reduce) { .workshop-considering-count { animation: none; } }

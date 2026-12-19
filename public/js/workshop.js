@@ -157,6 +157,117 @@ export class Workshop {
       btn.addEventListener('click', () => this.setSubview(btn.dataset.workshopSubview));
     }
     this.setupPool();
+    this.considering = { tab: 'pending', seen: new Set(), deckId: null };
+    for (const tab of this.document.querySelectorAll('[data-considering-tab]')) {
+      tab.addEventListener('click', () => {
+        this.considering.tab = tab.dataset.consideringTab === 'decided' ? 'decided' : 'pending';
+        for (const btn of this.document.querySelectorAll('[data-considering-tab]')) {
+          const active = btn.dataset.consideringTab === this.considering.tab;
+          btn.classList.toggle('active', active);
+          btn.setAttribute('aria-pressed', String(active));
+        }
+        this.renderConsidering();
+      });
+    }
+  }
+
+  // ── Considering board (Workshop Stage 4, 2026-12-19) ──────────────────────────────────────────────────────────
+  // Steve's swaps wait here for Brad. The panel opens by itself when a swap arrives that Brad hasn't seen.
+  renderConsidering() {
+    const panel = this.get('considering');
+    if (!panel) return;
+    const deck = this.deck;
+    const board = deck?.considering ?? [];
+    const pending = board.filter(entry => entry.status === 'pending');
+    const count = this.get('considering-count');
+    count.hidden = !pending.length;
+    count.textContent = String(pending.length);
+    if (this.considering.deckId !== deck?.id) { this.considering.deckId = deck?.id; this.considering.seen = new Set(pending.map(entry => entry.id)); if (pending.length) panel.open = true; }
+    else if (pending.some(entry => !this.considering.seen.has(entry.id))) { panel.open = true; this.considering.tab = 'pending'; for (const entry of pending) this.considering.seen.add(entry.id); }
+    for (const btn of this.document.querySelectorAll('[data-considering-tab]')) {
+      const active = btn.dataset.consideringTab === this.considering.tab;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    }
+    const shown = this.considering.tab === 'pending' ? pending : board.filter(entry => entry.status !== 'pending').reverse();
+    const list = this.get('considering-list');
+    if (!shown.length) {
+      list.replaceChildren(this.node('p', this.considering.tab === 'pending'
+        ? 'Nothing waiting. Ask Steve in Brew what he’d change, and his swaps land here for you to accept or reject.'
+        : 'No decisions yet.', 'table-status'));
+      return;
+    }
+    list.replaceChildren(...shown.map(entry => this.swapCard(entry)));
+  }
+
+  swapCard(entry) {
+    const STATUS = { pending: '⏳ Pending', accepted: '✓ Accepted', rejected: '✗ Rejected', void: '⚠ No longer applies' };
+    const faces = this.deck?.boardCards ?? {};
+    const card = this.node('article', '', `workshop-swap is-${entry.status}`);
+    card.id = 'workshop-swap-' + entry.id;
+    const head = this.node('header', '', 'workshop-swap-head');
+    head.append(this.node('strong', entry.id, 'workshop-research-id'), this.node('span', STATUS[entry.status] ?? entry.status, 'workshop-swap-status'));
+    const when = [entry.by === 'steve' ? 'Steve' : entry.by, String(entry.at ?? '').slice(0, 10), entry.version != null && `saved in v${entry.version}`].filter(Boolean).join(' · ');
+    head.append(this.node('small', when, 'workshop-research-when'));
+    card.append(head);
+    const where = item => item.zone === 'side' ? ' (SB)' : item.zone === 'commander' ? ' 👑' : '';
+    const flow = this.node('div', '', 'workshop-swap-flow');
+    const side = (items, className, empty) => {
+      const box = this.node('div', '', 'workshop-swap-side ' + className);
+      if (!items.length) box.append(this.node('small', empty, 'table-status'));
+      for (const item of items) {
+        const row = this.node('span', '', 'workshop-swap-card');
+        row.append(this.cardChip(item.name, `${item.count > 1 ? item.count + '× ' : ''}${item.name}${where(item)}`, faces[item.name] ?? {}));
+        if (item.from) {
+          const from = this.button(item.from, () => this.openSource(item.from), 'workshop-swap-from');
+          from.title = /^r\d+$/u.test(item.from) ? `Open ${item.from} in Steve’s research` : item.from === 'deck' ? 'Already in the deck' : `Memory ${item.from}`;
+          row.append(from);
+        }
+        box.append(row);
+      }
+      return box;
+    };
+    flow.append(side(entry.out, 'is-out', 'nothing out'), this.node('span', '⇢', 'workshop-swap-arrow'), side(entry.in, 'is-in', 'nothing in'));
+    card.append(flow);
+    const facts = this.node('dl', '', 'workshop-swap-facts');
+    for (const [label, value] of [['Why', entry.rationale], ['Expected improvement', entry.improvement], ['Tradeoffs', entry.tradeoffs]]) {
+      facts.append(this.node('dt', label), this.node('dd', value || '—'));
+    }
+    card.append(facts);
+    if (entry.note) card.append(this.node('p', `Your note: ${entry.note}`, 'workshop-swap-note'));
+    if (entry.status === 'void') card.append(this.node('p', '⚠ ' + (entry.reasons ?? []).join(' '), 'workshop-swap-reason'));
+    if (entry.status === 'accepted' && entry.changes?.length) card.append(this.node('p', entry.changes.join(' · '), 'workshop-swap-changes'));
+    if (entry.status === 'pending' && !this.version) {
+      const actions = this.node('div', '', 'workshop-swap-actions');
+      const note = this.node('input', '', 'workshop-filter-input workshop-swap-input');
+      note.placeholder = 'Note for Steve (optional)';
+      note.maxLength = 300;
+      note.setAttribute('aria-label', `Note on ${entry.id} for Steve`);
+      const decide = decision => void this.run(async () => {
+        await this.apply('consider', { swap: entry.id, decision, note: note.value });
+        const after = this.deck.considering.find(item => item.id === entry.id);
+        this.say(after?.status === 'void' ? `${entry.id} no longer applies: ${after.reasons.join(' ')}` : `${entry.id} ${after?.status}.`);
+      });
+      actions.append(note, this.button('✓ Accept', () => decide('accept'), 'btn sm workshop-swap-accept'), this.button('✗ Reject', () => decide('reject'), 'btn sm quiet workshop-swap-reject'));
+      card.append(actions);
+    }
+    return card;
+  }
+
+  /** A source chip opens what it points at: a research id in Steve's research tab. */
+  openSource(from) {
+    if (!/^r\d+$/u.test(from) || !this.pool) return;
+    this.get('pool').open = true;
+    this.setPoolTab('research');
+    const find = async () => {
+      for (let tries = 0; tries < 20; tries++) {
+        const target = this.get('pool-research').querySelector(`[data-research="${from}"]`);
+        if (target) { target.scrollIntoView({ behavior: 'smooth', block: 'center' }); target.classList.add('is-flash'); setTimeout(() => target.classList.remove('is-flash'), 1600); return; }
+        if (this.pool.research && this.pool.research.entries.length > this.pool.researchShown) { this.pool.researchShown = this.pool.research.entries.length; this.renderResearch(); }
+        await new Promise(resolve => setTimeout(resolve, 150));
+      }
+    };
+    void find();
   }
 
   // ── Card pool browser (Workshop Stage 3, 2026-12-19) ──────────────────────────────────────────────────────────
@@ -409,6 +520,7 @@ export class Workshop {
     const list = this.node('div', '', 'workshop-research-list');
     for (const entry of entries.slice(0, p.researchShown)) {
       const article = this.node('article', '', 'workshop-research-entry');
+      article.dataset.research = entry.id;
       const head = this.node('header', '', 'workshop-research-head');
       head.append(this.node('strong', entry.id, 'workshop-research-id'));
       head.append(this.node('span', entry.query?.query ? `“${entry.query.query}”` : 'anything', 'workshop-research-query'));
@@ -1156,6 +1268,7 @@ export class Workshop {
     this.get('check-title').textContent = deck.checks.issues.length ? deck.checks.issues.length + ' Commander checks to resolve' : 'Ready to save';
     this.get('issues').replaceChildren(...deck.checks.issues.map(issue => this.node('li', issue)));
     this.renderDecklist();
+    this.renderConsidering();
     // Cards Steve names become chips (2026-12-14): the deck's cards, plus whatever he looked up in that turn.
     const known = new Map(Object.entries(analysis?.cards ?? {}));
     if (list.commander && analysis?.commanderCard) known.set(list.commander, analysis.commanderCard);
@@ -1176,11 +1289,26 @@ export class Workshop {
       }
       entry.append(this.node('p', turn.message, 'workshop-line--brad'), said);
       if (turn.version != null) entry.append(this.node('small', 'Saved v' + turn.version, 'table-status'));
-      if (outcome) {
+      if (outcome?.status === 'filed') {
+        const card = this.node('div', '', 'workshop-outcome workshop-outcome--filed');
+        card.setAttribute('role', 'status');
+        card.append(this.node('strong', '📋 On the Considering board — the deck is unchanged until you accept'));
+        for (const id of outcome.swaps) {
+          const swap = this.deck?.considering?.find(item => item.id === id);
+          const line = this.button(`${id}${swap ? ': ' + [swap.out.map(i => '−' + i.count + ' ' + i.name + (i.zone === 'side' ? ' (SB)' : '')).join(', '),
+            swap.in.map(i => '+' + i.count + ' ' + i.name + (i.zone === 'side' ? ' (SB)' : i.zone === 'commander' ? ' 👑' : '')).join(', ')].filter(Boolean).join(' · ') + (swap.status !== 'pending' ? ` (${swap.status})` : '') : ''}`, () => {
+            this.get('considering').open = true;
+            this.get('swap-' + id)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          }, 'workshop-outcome-line workshop-outcome-link');
+          card.append(line);
+        }
+        for (const reason of outcome.reasons ?? []) card.append(this.node('span', '✗ Not filed: ' + reason, 'workshop-outcome-line'));
+        entry.append(card);
+      } else if (outcome) {
         const applied = outcome.status === 'applied';
         const card = this.node('div', '', 'workshop-outcome workshop-outcome--' + (applied ? 'applied' : 'refused'));
         card.setAttribute('role', 'status');
-        card.append(this.node('strong', applied ? '✓ Applied to the draft' : '✗ Not applied — the draft is unchanged'));
+        card.append(this.node('strong', applied ? '✓ Applied to the draft' : turn.swaps ? '✗ Not filed — the board and the draft are unchanged' : '✗ Not applied — the draft is unchanged'));
         const lines = applied ? outcome.changes : outcome.reasons;
         card.append(...lines.map(line => this.node('span', line, 'workshop-outcome-line')));
         entry.append(card);

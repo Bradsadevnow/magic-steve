@@ -35,36 +35,43 @@ function setup(t, outputs, memories = []) {
   return { home, chat, prompts, get deck() { return deck; }, set deck(d) { deck = d; } };
 }
 const search = query => ({ reply: 'Looking.', lookup: { kind: 'cards', query } });
-const swap = (name, from) => ({ reply: 'Swapped.', edits: [{ action: 'remove', name: 'Mountain' }, { action: 'add', name, ...(from && { from }) }] });
+// Since Workshop version 6 a change is a swap for the Considering board; grounding is checked when he proposes it.
+const swap = (name, from) => ({ reply: "I'd swap one.", swaps: [{ out: [{ name: 'Mountain' }], in: [{ name, ...(from && { from }) }],
+  rationale: 'reach', improvement: 'wins races a turn sooner', tradeoffs: 'one fewer land' }] });
+const reasons = turn => turn.outcome.reasons.join(' ');
+const accept = (s, id) => (s.deck = s.home.decide(s.deck.id, { generation: s.deck.generation, swap: id, decision: 'accept' }));
 
 test('a cited add is admitted, recorded with its provenance and shown with its source', async t => {
   const s = setup(t, [search('damage'), swap('Burn Example', 'r1')]);
-  const deck = await s.chat('Find burn and swap one in.');
-  assert.equal(deck.turns[0].editError, undefined);
-  assert.deepEqual(deck.turns[0].changes, ['−1 Mountain', '+1 Burn Example (from r1)']);
+  let deck = await s.chat('Find burn and swap one in.');
+  assert.deepEqual(deck.turns[0].outcome, { status: 'filed', swaps: ['c1'], reasons: [] });
+  assert.equal(deck.draft.cards.find(c => c.name === 'Burn Example'), undefined, 'a swap waits for Brad');
+  deck = accept(s, 'c1');
+  assert.deepEqual(deck.considering[0].changes, ['−1 Mountain', '+1 Burn Example (from r1)']);
   assert.equal(deck.research[0].id, 'r1');
   assert.deepEqual(deck.research[0].cards.map(c => c.oracle_id).sort(), ['o-burn', 'o-shock']);
   assert.equal(deck.cardProvenance['o-burn'].from, 'r1');
   assert.equal(deck.cardProvenance['o-burn'].workshop, WORKSHOP_VERSION);
-  assert.deepEqual(deck.turns[0].outcome, { status: 'applied', changes: ['−1 Mountain', '+1 Burn Example (from r1)'] });
-  assert.deepEqual(deck.turns[0].proposal.edits[1], { action: 'add', name: 'Burn Example', from: 'r1' });
+  assert.equal(deck.cardProvenance['o-burn'].swap, 'c1');
+  assert.deepEqual(deck.turns[0].proposal.swaps[0].in[0], { name: 'Burn Example', count: 1, zone: 'main', from: 'r1' });
   assert.match(s.prompts[1].at(-1).content, /^Research r1\. /u);
 });
 
 test('an add without "from", or citing research that did not list it, is refused with the ids that did', async t => {
   const s = setup(t, [search('damage'), swap('Burn Example'), swap('Burn Example', 'r9'), { reply: 'ok', lookup: { kind: 'cards', query: 'mountain' } }, swap('Burn Example', 'r2')]);
   let deck = await s.chat('Find burn and add it.');
-  assert.match(deck.turns[0].editError, /^Burn Example needs "from": the research or memory id where you found it\. Research that listed it: r1\./u);
+  assert.match(reasons(deck.turns[0]), /^Burn Example needs "from": the research or memory id where you found it\. Research that listed it: r1\./u);
+  assert.equal(deck.considering, undefined, 'a refused swap is never filed');
   assert.equal(deck.draft.cards.find(c => c.name === 'Burn Example'), undefined, 'nothing was applied');
   deck = await s.chat('Try again.');
-  assert.match(deck.turns[1].editError, /^r9 is not in this deck's research\./u);
+  assert.match(reasons(deck.turns[1]), /^r9 is not in this deck's research\./u);
   deck = await s.chat('Look for lands, then add Burn.');
-  assert.match(deck.turns[2].editError, /^r2 didn't list Burn Example\. Research that listed it: r1\./u);
+  assert.match(reasons(deck.turns[2]), /^r2 didn't list Burn Example\. Research that listed it: r1\./u);
   // The outcome reaches him as the Workshop's note on the next message, never inside his own words.
   const last = s.prompts.at(-1);
-  assert.ok(last.every(m => m.role !== 'assistant' || !/NOT applied/u.test(m.content)), 'his replies stay his');
-  assert.match(last.find(m => m.role === 'user' && m.content.startsWith('(Workshop: your last proposed edit was NOT applied')).content,
-    /the draft did not change: Burn Example needs "from"/u);
+  assert.ok(last.every(m => m.role !== 'assistant' || !/NOT filed/u.test(m.content)), 'his replies stay his');
+  assert.match(last.find(m => m.role === 'user' && m.content.startsWith('(Workshop: a swap you proposed was NOT filed')).content,
+    /NOT filed: Burn Example needs "from"/u);
   assert.deepEqual(deck.turns[2].outcome.status, 'refused');
 });
 
@@ -76,7 +83,9 @@ test('research survives Clear Brew and stays citable in a later session', async 
   assert.equal(deck.research.length, 1);
   s.deck = deck;
   deck = await s.chat('Add the Shock you found last time.');
-  assert.deepEqual(deck.turns[0].changes, ['−1 Mountain', '+1 Shock Example (from r1)']);
+  assert.equal(deck.turns[0].outcome.status, 'filed');
+  deck = accept(s, 'c1');
+  assert.deepEqual(deck.considering[0].changes, ['−1 Mountain', '+1 Shock Example (from r1)']);
   assert.ok(/"yourResearch":\["r1 \(\d{4}-\d{2}-\d{2}, \\"damage\\"\): Burn Example, Shock Example"\]/u.test(s.prompts.at(-1)[0].content), 'his research is in the prompt');
 });
 
@@ -84,12 +93,13 @@ test('a memory can nominate a card it names; one that does not name it, or was n
   const memories = [{ id: 40, fact: 'Shock Example killed their mana dork every game.', category: 'card' }, { id: 41, fact: 'Burn wins races.', category: 'plan' }];
   const s = setup(t, [swap('Shock Example', 'm40'), swap('Burn Example', 'm41'), swap('Burn Example', 'm99')], memories);
   let deck = await s.chat('Add the Shock you remember.');
-  assert.deepEqual(deck.turns[0].changes, ['−1 Mountain', '+1 Shock Example (from m40)']);
+  assert.equal(deck.turns[0].outcome.status, 'filed');
+  assert.equal(accept(s, 'c1').considering[0].changes[1], '+1 Shock Example (from m40)');
   assert.match(s.prompts[0][0].content, /"id":"m40"/u);
   deck = await s.chat('Add Burn.');
-  assert.match(deck.turns[1].editError, /^m41 doesn't name Burn Example\./u);
+  assert.match(reasons(deck.turns[1]), /^m41 doesn't name Burn Example\./u);
   deck = await s.chat('Add Burn.');
-  assert.match(deck.turns[2].editError, /^m99 isn't one of the memories shown to you here\./u);
+  assert.match(reasons(deck.turns[2]), /^m99 isn't one of the memories shown to you here\./u);
 });
 
 test('eligibility is checked again against the deck as edited, not as researched', async () => {
@@ -105,9 +115,10 @@ test('eligibility is checked again against the deck as edited, not as researched
 
 test('a card the engine lacks is refused even when cited; a mixed batch applies nothing', async t => {
   const s = setup(t, [search('damage'),
-    { reply: 'Two adds.', edits: [{ action: 'remove', name: 'Mountain', count: 2 }, { action: 'add', name: 'Burn Example', from: 'r1' }, { action: 'add', name: 'Unbuilt Burn', from: 'r1' }] }]);
+    { reply: 'Two adds.', swaps: [{ out: [{ name: 'Mountain', count: 2 }], in: [{ name: 'Burn Example', from: 'r1' }, { name: 'Unbuilt Burn', from: 'r1' }],
+      rationale: 'r', improvement: 'i', tradeoffs: 't' }] }]);
   const deck = await s.chat('Add burn.');
-  assert.match(deck.turns[0].editError, /^r1 didn't list Unbuilt Burn\. None of your research listed it/u, 'the pool never offered it');
+  assert.match(reasons(deck.turns[0]), /^r1 didn't list Unbuilt Burn\. None of your research listed it/u, 'the pool never offered it');
   assert.equal(deck.draft.cards.find(c => c.name === 'Mountain').count, 99);
 });
 
@@ -121,10 +132,9 @@ test('Brad\'s own edits need no provenance, and the log keeps its newest entries
 });
 
 test('a card already in the deck is grounded by the draft, and the pool still decides', async t => {
-  const s = setup(t, [{ reply: 'Same Mountains.', edits: [{ action: 'remove', name: 'Mountain' }, { action: 'add', name: 'Mountain', from: 'deck' }] },
-    { reply: 'Burn.', edits: [{ action: 'add', name: 'Burn Example', from: 'deck' }] }]);
+  const s = setup(t, [swap('Mountain', 'deck'), { ...swap('Burn Example', 'deck'), reply: 'Burn.' }]);
   let deck = await s.chat('Add a Mountain.');
-  assert.deepEqual(deck.turns[0].outcome, { status: 'applied', changes: ['−1 Mountain', '+1 Mountain (from deck)'] });
+  assert.deepEqual(accept(s, 'c1').considering[0].changes, ['−1 Mountain', '+1 Mountain (from deck)']);
   deck = await s.chat('Add Burn Example.');
   assert.match(deck.turns[1].outcome.reasons[0], /^Burn Example is not in the deck yet, so "from": "deck" doesn't fit\./u);
   // Grounded by the deck but over the copy limit: the pool's reason shows, not a citation complaint.
@@ -137,9 +147,9 @@ test('a card already in the deck is grounded by the draft, and the pool still de
 });
 
 test('his prompt asks for proposals, and an interview answer that slips in an edit is refused on the record', async t => {
-  const s = setup(t, [{ reply: 'Here is my read.', edits: [{ action: 'remove', name: 'Mountain' }] }]);
+  const s = setup(t, [{ ...swap('Burn Example', 'deck'), reply: 'Here is my read.' }]);
   const deck = await s.home.chat(s.deck.id, { generation: s.deck.generation, message: 'What is this deck about?', interview: true });
-  assert.match(s.prompts[0][0].content, /Your edits are proposals: the Workshop applies or refuses them/u);
+  assert.match(s.prompts[0][0].content, /You never change the deck yourself\. Every change you want goes on the Considering board as a swap/u);
   assert.deepEqual(deck.turns[0].outcome, { status: 'refused', reasons: ["Interview answers don't change the deck."] });
   assert.equal(deck.draft.cards[0].count, 99);
 });
@@ -204,10 +214,10 @@ test('a fourth search in one turn is not run; his answer that asked for it stand
   assert.equal(s.prompts.length, 4);
 });
 
-test('a card his edit adds counts as put forward with the edit\'s source', async t => {
-  const s = setup(t, [search('damage'), { reply: 'Found burn.' }, { reply: "I'd swap in **Burn Example**.", edits: [{ action: 'remove', name: 'Mountain' }, { action: 'add', name: 'Burn Example', from: 'r1' }] }]);
+test('a card his swap brings in counts as put forward with the edit\'s source', async t => {
+  const s = setup(t, [search('damage'), { reply: 'Found burn.' }, { ...swap('Burn Example', 'r1'), reply: "I'd swap in **Burn Example**." }]);
   await s.chat('Find burn.');
   const deck = await s.chat('Swap one in.');
-  assert.equal(deck.turns[1].outcome.status, 'applied');
+  assert.equal(deck.turns[1].outcome.status, 'filed');
   assert.deepEqual(deck.turns[1].recommendations.map(r => [r.name, r.verdict, r.from]), [['Burn Example', 'grounded', 'r1']]);
 });
