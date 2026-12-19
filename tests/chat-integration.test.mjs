@@ -52,7 +52,7 @@ test('cockpit API streams drafts, commits once, persists thinking, and aborts cl
     { name: 'Token Boss', commander: true, type: 'Legendary Creature' },
     { name: 'Second Boss', commander: true, type: 'Legendary Creature' },
     { name: 'Mountain', type: 'Basic Land' },
-  ].map(card => ({ ...card, legal: ['commander'], identity: 'R' })) }));
+  ].map(card => ({ ...card, legal: ['commander'], identity: 'R', xmage: true })) }));
   const dbPath = path.join(root, 'data/steve.db');
   const legacyDb = new DatabaseSync(dbPath);
   legacyDb.exec(`

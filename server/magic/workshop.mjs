@@ -6,6 +6,7 @@ import { magicIdentity } from './identity.mjs';
 import { extractJsonProposal } from '../llm.mjs';
 import { cardByName, loadCatalog } from './catalog.mjs';
 import { cardSearch, cardResultText, rulesLookup } from './card-tools.mjs';
+import { catalogRevision, copyLimit, deckFormat, formatName, poolStatus } from './card-pool.mjs';
 import { gamesDir } from './record.mjs';
 import { cleanDeckDisplayName, colorSortRank, commanderPrecons, deckSignatureCards, LAUNCHERS_DIR, listDecks, modernDecks, parseDeck, readDeckDetail } from './decks.mjs';
 import { fileWorkshopBrewExchange } from '../deck-memory.mjs';
@@ -24,38 +25,31 @@ const refPattern = /^workshop:([0-9a-f-]{36}):([1-9][0-9]*|draft)$/u;
 export const workshopRef = (id, version) => ['workshop', id, version].join(':');
 const label = (value, size) => String(value ?? '').trim().slice(0, size);
 export const BREW_REPLY_MAX = 30000;
-const copies = { two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9 };
+// The Workshop's own revision, stamped on Brew turns and saved versions so an experiment can be traced to the builder
+// that produced it (kept apart from the catalog's revision, the deck's versions and the play environment).
+//   1 2026-12-19: decks are checked and searched through the shared card pool (card-pool.mjs).
+export const WORKSHOP_VERSION = 1;
 
-function copyLimit(card, format = 'commander') {
-  if (/^Basic\s/u.test(card.type) || /a deck can have any number of cards named/iu.test(card.text)) return 99;
-  const word = /a deck can have up to (\w+) cards named/iu.exec(card.text)?.[1]?.toLowerCase();
-  return copies[word] || Number(word) || (format === 'modern' ? 4 : 1);
-}
-
-function legality(card, format = 'commander') {
-  return Boolean(card?.legal?.includes(format) && card.xmage !== false);
-}
+// A card's pool refusal, said once: "Blue Spell: it is outside Token Boss's color identity."
+const refusal = status => `${status.name}: ${status.reason}.`;
 
 export function checkDraft(draft, catalog) {
-  const format = draft?.format === 'modern' ? 'modern' : 'commander';
+  const format = deckFormat(draft?.format);
   const commander = format === 'commander' ? cardByName(catalog, draft.commander) : null;
   const count = draft.cards.reduce((sum, card) => sum + card.count, format === 'commander' ? Number(Boolean(draft.commander)) : 0);
   const issues = [];
   if (!catalog) issues.push('Build the local card catalog to search and save decks.');
   if (format === 'commander') {
-    if (!legality(commander, 'commander') || !commander.commander) issues.push('Choose one legal Commander.');
+    if (!poolStatus(catalog, draft.commander, { format, asCommander: true }).eligible) issues.push('Choose one legal Commander.');
     if (count !== 100) issues.push('A Commander deck needs 100 cards including its commander.');
   } else {
     if (count < 60) issues.push('A Modern deck needs at least 60 cards in the maindeck.');
   }
   if (catalog) for (const entry of draft.cards) {
-    const card = cardByName(catalog, entry.name);
-    if (!legality(card, format)) issues.push(`${entry.name} is unavailable for ${format === 'modern' ? 'Modern' : 'Commander'}.`);
-    else if (format === 'commander' && card.name === commander?.name) issues.push(card.name + ' is already in the command zone.');
-    else if (format === 'commander' && commander && [...card.identity].some(color => !commander.identity.includes(color))) issues.push(card.name + ' is outside the commander’s color identity.');
-    else if (entry.count > copyLimit(card, format)) issues.push(card.name + ' exceeds its copy limit.');
+    const status = poolStatus(catalog, entry.name, { format, commander, count: entry.count });
+    if (!status.eligible) issues.push(refusal({ ...status, name: status.card?.name ?? entry.name }));
   }
-  return { count, issues };
+  return { count, issues, catalog_revision: catalogRevision(catalog) };
 }
 
 export function analyzeDeck(draft, catalog) {
@@ -134,7 +128,7 @@ export function analyzeDeck(draft, catalog) {
 
 export function editDraft(draft, edits, catalog) {
   if (!Array.isArray(edits) || !edits.length || edits.length > 20) throw new Error('Use 1–20 edits at a time.');
-  const format = draft?.format === 'modern' ? 'modern' : 'commander';
+  const format = deckFormat(draft?.format);
   const next = structuredClone(draft);
   const changes = [];
   for (const edit of edits) {
@@ -152,7 +146,10 @@ export function editDraft(draft, edits, catalog) {
       if (!next.cards[index].count) next.cards.splice(index, 1);
       changes.push('−' + count + ' ' + name);
     } else {
-      if (!legality(card, format)) throw new Error(`No playable ${format === 'modern' ? 'Modern' : 'Commander'} card matched ${name}.`);
+      // Brad's own edits may break identity or the copy limit for a moment (checkDraft reports it and saving refuses);
+      // a card the engine or the format can't have is refused here.
+      const status = poolStatus(catalog, name, { format, asCommander: action === 'commander' });
+      if (['catalog', 'xmage', 'format'].includes(status.refusedBy)) throw new Error(`No playable ${formatName(format)} card matched ${name}: ${status.reason}.`);
       if (action === 'commander') {
         if (!card.commander) throw new Error(card.name + ' cannot be the commander.');
         next.commander = card.name;
@@ -296,8 +293,7 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
     if (!catalog) throw new Error('Build the local card catalog to choose a commander from the main list.');
     if (source.sideCount > 0) {
       const sbCommanders = source.sideboard.filter(({ name }) => {
-        const card = cardByName(catalog, name);
-        return legality(card) && card.commander;
+        return poolStatus(catalog, name, { format: 'commander', asCommander: true }).eligible;
       }).map(({ name }) => cardByName(catalog, name)?.name ?? name);
       if (sbCommanders.length) return { source, commanders: sbCommanders, marked: true };
     }
@@ -307,8 +303,7 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
       for (const ch of card?.identity ?? '') deckColors.add(ch);
     }
     const allCommanders = source.main.filter(({ name, count }) => {
-      const card = cardByName(catalog, name);
-      return count === 1 && legality(card) && card.commander;
+      return count === 1 && poolStatus(catalog, name, { format: 'commander', asCommander: true }).eligible;
     }).map(({ name }) => cardByName(catalog, name));
     const fullIdentity = allCommanders.filter(card => [...deckColors].every(color => card.identity.includes(color)));
     const commanders = (fullIdentity.length ? fullIdentity : allCommanders).map(card => card.name);
@@ -366,9 +361,10 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
     return detail(id);
   }
 
-  function search(args = {}) {
+  // Brew's card lookup searches the open deck's pool: its format, and inside its commander's identity.
+  function search(args = {}, draft = {}) {
     return cardSearch({ query: label(args.query, 180), colors: args.colors, type: args.type, mv: args.mv,
-      commander: args.commander, format: 'commander' }, { load });
+      commander: args.commander }, { load, deck: { format: deckFormat(draft.format), commander: draft.commander || null } });
   }
 
   // An answer that isn't JSON at all is plain prose: it can't carry a lookup or edits, so it is simply the reply.
@@ -520,14 +516,15 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
     let answer = await modelAnswer(messages, 'reply');
     let lookup = null;
     if (enabled && ['cards', 'rules'].includes(answer.lookup?.kind)) {
-      lookup = answer.lookup.kind === 'cards' ? search(answer.lookup) : rulesLookup({ query: label(answer.lookup.query, 180) });
+      lookup = answer.lookup.kind === 'cards' ? search(answer.lookup, draft) : rulesLookup({ query: label(answer.lookup.query, 180) });
       answer = await modelAnswer([...messages, { role: 'assistant', content: JSON.stringify(answer.lookup) },
         { role: 'user', content: cardResultText(lookup) + '\nAnswer the original request with one JSON object containing a reply string. Use the lookup result and include edits only if I asked for a change.' }], 'reply');
     }
     // A pilot's guide runs past 5,000 characters (cut at exactly 5,000 on 2026-12-14); 30,000 holds the most
     // Gemma can write in one Brew answer (8,192 tokens, set in index.mjs).
     const reply = label(answer.reply, BREW_REPLY_MAX);
-    const turn = { id: randomUUID(), message: text, reply, at: new Date().toISOString(), ...(lookup && { lookup }), ...(saved && { version }) };
+    const turn = { id: randomUUID(), message: text, reply, at: new Date().toISOString(), ...(lookup && { lookup }), ...(saved && { version }),
+      workshop: WORKSHOP_VERSION, catalog_revision: catalogRevision(catalog) };
     // Interview questions ask about the deck, never for changes, so an edit he slips in is dropped.
     if (enabled && !interview && Array.isArray(answer.edits) && answer.edits.length) {
       try {

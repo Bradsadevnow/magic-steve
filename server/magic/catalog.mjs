@@ -121,7 +121,8 @@ export function searchCards(data, { query = '', colors = null, type = null, form
   const deck = colorSet(colors).filter(c => c !== 'C');
   const out = [];
   for (const c of data.cards) {
-    if (xmageOnly && c.xmage === false) continue;
+    // Unknown support (a catalog built without XMage's list) is not support (2026-12-19, card-pool.mjs).
+    if (xmageOnly && c.xmage !== true) continue;
     if (format && !c.legal.includes(format)) continue;
     if (commander === true && !c.commander) continue;
     if (maxMv != null && c.mv > maxMv) continue;

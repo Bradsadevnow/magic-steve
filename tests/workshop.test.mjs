@@ -452,7 +452,7 @@ test('Modern Workshop validates 60-card 4-of limits, card-specific exceptions, a
   assert.ok(badCount.issues.some(i => /copy limit/i.test(i)), 'nonbasic > 4 copies rejected in Modern');
 
   const badLegal = checkDraft({ format: 'modern', commander: '', cards: [{ name: 'Sol Ring', count: 1 }, { name: 'Mountain', count: 59 }] }, modCat);
-  assert.ok(badLegal.issues.some(i => /unavailable for Modern/i.test(i)), 'non-Modern-legal card rejected');
+  assert.ok(badLegal.issues.includes('Sol Ring: it is not legal in Modern.'), 'non-Modern-legal card rejected, naming the format layer');
 
   const valid = checkDraft({ format: 'modern', commander: '', cards: [{ name: 'Lightning Bolt', count: 4 }, { name: 'Relentless Rats', count: 36 }, { name: 'Mountain', count: 20 }] }, modCat);
   assert.deepEqual(valid.issues, [], 'Relentless Rats exception + 4-of Bolt + 20 Mountain passes Modern validation');
