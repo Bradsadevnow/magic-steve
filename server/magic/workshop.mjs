@@ -12,6 +12,7 @@ import { boardLines, checkSwap, fileSwap, normalizeSwap, swapEdits, swapNote, sw
 import { gamesDir } from './record.mjs';
 import { manaAnalysis, manaBrief } from './mana.mjs';
 import { pilotDiagnostics } from './mana-pilot.mjs';
+import { assessmentsFrom, experimentLines, experiments, VERDICTS } from './experiments.mjs';
 import { cleanDeckDisplayName, colorSortRank, commanderPrecons, deckSignatureCards, LAUNCHERS_DIR, listDecks, modernDecks, parseDeck, readDeckDetail } from './decks.mjs';
 import { fileWorkshopBrewExchange } from '../deck-memory.mjs';
 import { interviewMessages } from './starter-interview.mjs';
@@ -46,7 +47,9 @@ export const BREW_REPLY_MAX = 30000;
 //     tradeoffs) and Brad accepts or rejects them; Steve no longer edits the deck. Versions record accepted swaps.
 //   7 2026-12-19: mana analysis. deckStats.mana gives him requirements, potential sources and source availability
 //     estimates (mana.mjs, mana_model 1); Pilot diagnostics (mana-pilot.mjs) are Brad's only.
-export const WORKSHOP_VERSION = 7;
+//   8 2026-12-19: experiments. Accepted swaps carry their game evidence (exposure, record), Steve's reads
+//     ("assessments") and Brad's verdict; a revert is a linked swap ("revises", "from": "cN").
+export const WORKSHOP_VERSION = 8;
 export const BREW_LOOKUPS = 3;
 
 // The Workshop's word on a Brew turn's edit (the authoritative result, never Steve's description of it).
@@ -297,12 +300,27 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
         if (result.end_reason === 'stopped') continue;
         const file = path.join(base, 'workshop-recap.json');
         const recap = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')).recap : '';
-        games.push({ id: folder.name, version: meta.workshop.version, opponent: meta.opponent === 'steven' ? `${meta.opponent_deck} (Steven)` : meta.opponent_deck, winner: result.winner,
+        games.push({ id: folder.name, folder: base, list_sha256: meta.workshop.list_sha256 ?? null, version: meta.workshop.version, opponent: meta.opponent === 'steven' ? `${meta.opponent_deck} (Steven)` : meta.opponent_deck, winner: result.winner,
           end: result.end_reason, finishedAt: result.finished_at, recap });
       } catch { /* Incomplete game folders can still be written by the table. */ }
     }
     return games.sort((a, b) => b.id.localeCompare(a.id));
   }
+
+  // Stage 6: a saved version's list hash, the way a game records it (the .dck text the table was given), so a game
+  // dealt from the draft is credited to the saved version with the same list. Null when XMage's printings aren't here.
+  const hashes = new Map();
+  function listHash(deck) {
+    return version => {
+      const key = `${deck.id}:${version.version}`;
+      if (!hashes.has(key)) {
+        try { hashes.set(key, createHash('sha256').update(deckFileText({ name: version.draft.name, draft: version.draft })).digest('hex')); }
+        catch { hashes.set(key, null); }
+      }
+      return hashes.get(key);
+    };
+  }
+  const experimentsOf = deck => experiments(deck, history(deck.id), { listHash: listHash(deck) });
 
   function detail(id) {
     const { undo, ...deck } = read(id);
@@ -310,6 +328,7 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
     return { ...deck, canUndo: Boolean(undo), checks: checkDraft(deck.draft, catalog), games: history(id), analysis: withPilot(analyzeDeck(deck.draft, catalog), deck.draft, catalog),
       art: cardByName(catalog, deck.draft.commander)?.art ?? null,
       boardCards: boardFaces(deck.considering, catalog),
+      experiments: experimentsOf(deck),
       colors: cardByName(catalog, deck.draft.commander)?.identity ?? '' };
   }
 
@@ -466,7 +485,7 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
       Object.assign(entry, { status: 'rejected', decidedAt, ...(said && { note: said }) });
     } else {
       const catalog = load();
-      const check = checkSwap(entry, { catalog, draft: deck.draft, apply: editDraft, sources: false });
+      const check = checkSwap(entry, { catalog, draft: deck.draft, apply: editDraft, sources: false, board: deck.considering });
       if (!check.ok) {
         Object.assign(entry, { status: 'void', decidedAt, reasons: check.reasons });
       } else {
@@ -487,6 +506,41 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
         }
       }
     }
+    write(deck);
+    return detail(id);
+  }
+
+  // Brad's verdict on an experiment (Stage 6): keep, revert or keep testing, with a note and the evidence as it stood.
+  // Revert files a reverse swap linked to this one (revises), which Brad then accepts like any other: the verdict
+  // itself never changes the deck.
+  function evaluate(id, { generation, swap, verdict, note = '' } = {}) {
+    const deck = current(id, generation);
+    const entry = deck.considering?.find(item => item.id === swap);
+    if (!entry) throw new Error('That swap is not on this deck\'s Considering board.');
+    if (entry.status !== 'accepted') throw new Error(`Only an accepted swap is an experiment; ${entry.id} is ${entry.status}.`);
+    if (!Object.hasOwn(VERDICTS, verdict)) throw new Error('Keep, revert or keep testing.');
+    const at = new Date().toISOString();
+    const evidence = experimentsOf(deck).list.find(item => item.id === entry.id);
+    let revert = null;
+    if (verdict === 'revert') {
+      if ((deck.considering ?? []).some(item => item.revises === entry.id && item.status === 'pending')) throw new Error(`A revert of ${entry.id} is already waiting on the board.`);
+      const reverse = {
+        out: entry.in.filter(item => item.zone !== 'commander').map(({ name, count, zone }) => ({ name, count, zone })),
+        in: entry.out.map(({ name, count, zone }) => ({ name, count, zone, from: entry.id })),
+        rationale: `Revert ${entry.id}${label(note, 300) ? `: ${label(note, 300)}` : ''}.`,
+        improvement: `Restore what ${entry.id} took out; expected to undo: ${entry.improvement}`,
+        tradeoffs: `Gives up what ${entry.id} added (${entry.tradeoffs ? `it cost: ${entry.tradeoffs}` : 'see ' + entry.id}).`,
+        revises: entry.id,
+      };
+      const catalog = load();
+      const check = checkSwap(reverse, { catalog, draft: deck.draft, apply: editDraft, board: deck.considering });
+      if (!check.ok) throw new Error(`The revert can't be filed: ${check.reasons.join(' ')}`);
+      revert = fileSwap(deck, reverse, { by: 'brad', at, generation: deck.generation, catalog_revision: catalogRevision(catalog), workshop: WORKSHOP_VERSION, preview: check.changes });
+    }
+    entry.evaluation = { verdict: VERDICTS[verdict], key: verdict, at, by: 'brad', ...(label(note, 300) && { note: label(note, 300) }),
+      ...(revert && { revert: revert.id }),
+      evidence: evidence ? { status: evidence.status, versions: evidence.versions, games: evidence.games.map(g => g.id), record: evidence.record,
+        incoming: evidence.incoming.map(({ name, included, seen, used }) => ({ name, included, seen, used })) } : null };
     write(deck);
     return detail(id);
   }
@@ -681,6 +735,7 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
         ...(m.cardRelevance != null && { cardRelevance: m.cardRelevance }),
       };
     });
+    const experimentRows = experimentLines(experimentsOf(deck));
     const system = [
       magicIdentity('brew'),
       'A draft may be incomplete.',
@@ -693,6 +748,7 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
         ...(deckMemories.length && { deckMemories }),
         ...(deck.research?.length && { yourResearch: researchLines(deck.research) }),
         ...(deck.considering?.length && { consideringBoard: boardLines(deck.considering) }),
+        ...(experimentRows.length && { experiments: experimentRows }),
         playbook: (saved ?? deck.versions.at(-1))?.playbook,
         games: history(id).slice(0, 5).map(gameLine),
       }),
@@ -702,7 +758,9 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
       deckMemories.length ? 'deckMemories contains what Steve has learned from past games, coaching, and earlier brewing on this deck. A memory with source "brew" is his own earlier analysis: treat one marked "untested in play" as a hypothesis, not a proven fact.' : '',
       saved ? 'You are inspecting a saved version. Ask Brad to return to the draft before proposing swaps.' : '',
       shared(),
-      'Return exactly one JSON object with a reply string. Explain synergies using card text and respect trigger limits.',
+      experimentRows.length
+        ? 'Return exactly one JSON object with a reply string, plus "assessments" whenever your reply judges how an accepted swap is doing. Explain synergies using card text and respect trigger limits.'
+        : 'Return exactly one JSON object with a reply string. Explain synergies using card text and respect trigger limits.',
       enabled ? 'You can call the local catalog or rules yourself by returning a lookup in your JSON. The app runs it and gives you the result. When asked to look something up, use lookup before answering.' : 'Workshop tools are disabled.',
       ...(enabled ? [
         'Card lookup example: {"reply":"I will check the catalog.","lookup":{"kind":"cards","query":"sacrifice","colors":"R","type":"creature"}}',
@@ -710,6 +768,8 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
         'You never change the deck yourself. Every change you want goes on the Considering board as a swap, and Brad accepts or rejects it there. A swap is a hypothesis to test in play: {"reply":"…","swaps":[{"out":[{"name":"Shambling Ghast","count":2}],"in":[{"name":"Viscera Seer","count":2,"from":"r4"}],"rationale":"why this card for that one","improvement":"what should get better, specific enough that a playtest could check it","tradeoffs":"what the deck gives up"}]}',
         'Propose a swap when Brad asks for a change or when you would recommend one. Every swap needs rationale, improvement and tradeoffs, or the Workshop refuses it. A swap can be only cards in or only cards out.',
         'Every incoming card needs "from": where you found it. Use a research id (yourResearch, or the one a lookup result gives, like r12) whose results listed it, a memory id from deckMemories (like m96) whose text names it, or "deck" for a card already in the draft. The deck must be legal after the swap. If you have not found a card by research yet, look it up first.',
+        'experiments lists the swaps Brad accepted, each with what it was expected to improve and what the game records show: games played with it, its record (and the version before it), and for each incoming card how many games it was seen in and used in. Seen but not used is not a failure: it may have been held, unaffordable, or had no target. A record of a few games is too few to tell. Quote the counts as they are (2 of 4 games is not "consistently"), and treat postgame reads as his impressions, not evidence. When Brad asks how the swaps are doing, or you have read new evidence, add "assessments":[{"swap":"c1","read":"supported|not supported|inconclusive","why":"what in the evidence says so"}]. Your read is your belief; Brad gives the verdict.',
+        'To revise an accepted swap, propose a new swap with "revises": "c1". To bring back a card that swap took out, use "from": "c1".',
         'consideringBoard lists swaps already on the board: pending ones Brad has not decided, and recent decisions with his notes. Don\'t propose a pending swap again, and learn from the ones he rejected.',
         ...(deckFormat(draft.format) === 'modern' ? ['A Modern deck has a sideboard of up to 15 cards: put "zone": "side" on an out or in card for the sideboard. Moving a card from the maindeck to the sideboard is out (main) and in (side, "from": "deck"). The copy limit counts both zones together.'] : ['To change the commander, put the new one in with "zone": "commander".']),
         'Write a swap as a proposal ("I\'d put two Viscera Seer on the board for the Ghasts"), never as done: the deck only changes when Brad accepts it.',
@@ -776,7 +836,7 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
       for (const swap of turn.proposal.swaps) {
         const check = interview ? { ok: false, reasons: ['Interview answers don\'t change the deck.'] }
           : saved ? { ok: false, reasons: ['Switch to Draft to propose swaps.'] }
-          : checkSwap(swap, { catalog, research: deck.research ?? [], memories: deckMemories, draft: deck.draft, apply: editDraft });
+          : checkSwap(swap, { catalog, research: deck.research ?? [], memories: deckMemories, draft: deck.draft, apply: editDraft, board: deck.considering ?? [] });
         if (!check.ok) { turn.swaps.push({ status: 'refused', reasons: check.reasons }); continue; }
         const fromOf = new Map(check.admitted.map(item => [item.name.toLowerCase(), item]));
         const entry = fileSwap(deck, { ...swap, in: swap.in.map(item => ({ ...item, ...(fromOf.get(item.name.toLowerCase())?.research_catalog_revision && {
@@ -788,6 +848,20 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
       turn.outcome = filed.length ? { status: 'filed', swaps: filed, reasons: turn.swaps.flatMap(item => item.reasons ?? []) }
         : { status: 'refused', reasons: turn.swaps.flatMap(item => item.reasons) };
     }
+    // His reads of the experiments (Stage 6): beliefs stored on the swap they are about, never a verdict.
+    const reads = enabled && !interview ? assessmentsFrom(answer) : [];
+    const keepReads = target => {
+      const noted = [];
+      for (const item of reads) {
+        const entry = target.considering?.find(swap => swap.id === item.swap && swap.status === 'accepted');
+        if (!entry || !item.read) continue;
+        entry.assessments = [...(entry.assessments ?? []), { read: item.read, why: item.why, turn: turnId, at, by: 'steve' }].slice(-5);
+        noted.push(entry.id);
+      }
+      return noted;
+    };
+    const assessed = keepReads(deck);
+    if (assessed.length) turn.assessed = assessed;
     deck.turns.push(turn);
     try {
       write(deck);
@@ -812,6 +886,7 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
         delete turn.changes;
         delete turn.admitted;
       }
+      keepReads(fresh);
       fresh.turns.push(turn);
       write(fresh);
     }
@@ -1018,7 +1093,7 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
     return imported ? detail(imported.id) : importDeck(source.path, undefined, { format: cleanFormat });
   }
 
-  return { create, list, detail, change, decide, search, pool, research, chat, save, resolve, history, importSources, importOptions, importDeck, analysis,
+  return { create, list, detail, change, decide, evaluate, search, pool, research, chat, save, resolve, history, importSources, importOptions, importDeck, analysis,
     deckChoices, resolveDeck, commanderChoices, resolveCommander, openStock, archiveBrew, interview, clearBrew };
 }
 
@@ -1041,9 +1116,8 @@ function xmagePrintings() {
   return cards;
 }
 
-export function workshopDeckFile(saved, dir, printings = null) {
-  const file = path.resolve(dir, saved.id + '-v' + saved.version + '.dck');
-  fs.mkdirSync(path.dirname(file), { recursive: true });
+/** The .dck text the table is given for a list; a game's list_sha256 is this text's hash. */
+export function deckFileText(saved, printings = null) {
   const line = ({ name, count }) => {
     printings ??= xmagePrintings();
     const printing = printings.get(name.toLowerCase()) || printings.get(name.split(' // ')[0].toLowerCase());
@@ -1054,7 +1128,13 @@ export function workshopDeckFile(saved, dir, printings = null) {
   if (saved.draft?.commander) lines.push('SB: ' + line({ name: saved.draft.commander, count: 1 }));
   for (const sb of saved.draft?.sideboard ?? []) lines.push('SB: ' + line(sb));
   lines.push('');
-  const text = saved.stockText ?? lines.join('\n');
+  return saved.stockText ?? lines.join('\n');
+}
+
+export function workshopDeckFile(saved, dir, printings = null) {
+  const file = path.resolve(dir, saved.id + '-v' + saved.version + '.dck');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const text = deckFileText(saved, printings);
   try { fs.writeFileSync(file, text, { flag: 'wx' }); }
   catch (error) {
     if (error.code !== 'EEXIST' || fs.readFileSync(file, 'utf8') !== text) throw error;

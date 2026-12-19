@@ -45,7 +45,7 @@ const namesCard = (text, card) => {
  * Check where each added card came from. Returns { ok, refusals, admitted }: `admitted` is one record per add or
  * commander edit (name, oracle_id, from), refusals say what to fix. Removes need nothing.
  */
-export function checkProvenance(edits, { catalog, research = [], memories = [], draft = null }) {
+export function checkProvenance(edits, { catalog, research = [], memories = [], draft = null, swaps = [] }) {
   const inDraft = card => [draft?.commander, ...(draft?.cards ?? []).map(entry => entry.name), ...(draft?.sideboard ?? []).map(entry => entry.name)]
     .some(name => name && cardByName(catalog, name) === card);
   const refusals = [];
@@ -73,8 +73,15 @@ export function checkProvenance(edits, { catalog, research = [], memories = [], 
       if (!memory) refusals.push(`${from} isn't one of the memories shown to you here.${hint}`);
       else if (!namesCard(memory.fact, card)) refusals.push(`${from} doesn't name ${card.name}.${hint}`);
       else admitted.push({ action: edit.action, name: card.name, oracle_id: card.oracle_id ?? null, from });
+    } else if (/^c\d+$/u.test(from)) {
+      // Stage 6: a revision brings back what an earlier swap took out, citing that swap.
+      const swap = swaps.find(item => item.id === from);
+      if (!swap) refusals.push(`${from} is not on this deck's Considering board.${hint}`);
+      else if (swap.status !== 'accepted') refusals.push(`${from} was never accepted, so it took nothing out.${hint}`);
+      else if (!(swap.out ?? []).some(item => cardByName(catalog, item.name) === card)) refusals.push(`${from} didn't take ${card.name} out.${hint}`);
+      else admitted.push({ action: edit.action, name: card.name, oracle_id: card.oracle_id ?? null, from });
     } else {
-      refusals.push(`${card.name}'s "from" must be a research id like r12, a memory id like m96, or "deck".${hint}`);
+      refusals.push(`${card.name}'s "from" must be a research id like r12, a memory id like m96, a swap id like c3 (to bring back what it took out), or "deck".${hint}`);
     }
   }
   return { ok: !refusals.length, refusals, admitted };

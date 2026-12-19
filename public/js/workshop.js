@@ -160,7 +160,7 @@ export class Workshop {
     this.considering = { tab: 'pending', seen: new Set(), deckId: null };
     for (const tab of this.document.querySelectorAll('[data-considering-tab]')) {
       tab.addEventListener('click', () => {
-        this.considering.tab = tab.dataset.consideringTab === 'decided' ? 'decided' : 'pending';
+        this.considering.tab = ['decided', 'experiments'].includes(tab.dataset.consideringTab) ? tab.dataset.consideringTab : 'pending';
         for (const btn of this.document.querySelectorAll('[data-considering-tab]')) {
           const active = btn.dataset.consideringTab === this.considering.tab;
           btn.classList.toggle('active', active);
@@ -189,8 +189,16 @@ export class Workshop {
       btn.classList.toggle('active', active);
       btn.setAttribute('aria-pressed', String(active));
     }
-    const shown = this.considering.tab === 'pending' ? pending : board.filter(entry => entry.status !== 'pending').reverse();
     const list = this.get('considering-list');
+    if (this.considering.tab === 'experiments') {
+      const found = deck?.experiments?.list ?? [];
+      const cards = [...found].reverse().map(x => this.experimentCard(x, board.find(entry => entry.id === x.id)));
+      const loose = deck?.experiments?.unversioned ?? 0;
+      if (loose) cards.push(this.node('p', `${loose} game${loose === 1 ? '' : 's'} played the stock list or a draft no saved version matches, so ${loose === 1 ? 'it isn’t' : 'they aren’t'} credited to any swap.`, 'table-status'));
+      list.replaceChildren(...(cards.length ? cards : [this.node('p', 'No experiments yet. Every swap you accept becomes one: save a version, play games with it, and the evidence collects here.', 'table-status')]));
+      return;
+    }
+    const shown = this.considering.tab === 'pending' ? pending : board.filter(entry => entry.status !== 'pending').reverse();
     if (!shown.length) {
       list.replaceChildren(this.node('p', this.considering.tab === 'pending'
         ? 'Nothing waiting. Ask Steve in Brew what he’d change, and his swaps land here for you to accept or reject.'
@@ -207,9 +215,10 @@ export class Workshop {
     card.id = 'workshop-swap-' + entry.id;
     const head = this.node('header', '', 'workshop-swap-head');
     head.append(this.node('strong', entry.id, 'workshop-research-id'), this.node('span', STATUS[entry.status] ?? entry.status, 'workshop-swap-status'));
-    const when = [entry.by === 'steve' ? 'Steve' : entry.by, String(entry.at ?? '').slice(0, 10), entry.version != null && `saved in v${entry.version}`].filter(Boolean).join(' · ');
+    const when = [entry.by === 'steve' ? 'Steve' : entry.by === 'brad' ? 'You' : entry.by, String(entry.at ?? '').slice(0, 10), entry.version != null && `saved in v${entry.version}`].filter(Boolean).join(' · ');
     head.append(this.node('small', when, 'workshop-research-when'));
     card.append(head);
+    if (entry.revises) card.append(this.button(`↺ revises ${entry.revises}`, () => this.openSource(entry.revises), 'workshop-swap-from workshop-swap-revises'));
     const where = item => item.zone === 'side' ? ' (SB)' : item.zone === 'commander' ? ' 👑' : '';
     const flow = this.node('div', '', 'workshop-swap-flow');
     const side = (items, className, empty) => {
@@ -220,7 +229,8 @@ export class Workshop {
         row.append(this.cardChip(item.name, `${item.count > 1 ? item.count + '× ' : ''}${item.name}${where(item)}`, faces[item.name] ?? {}));
         if (item.from) {
           const from = this.button(item.from, () => this.openSource(item.from), 'workshop-swap-from');
-          from.title = /^r\d+$/u.test(item.from) ? `Open ${item.from} in Steve’s research` : item.from === 'deck' ? 'Already in the deck' : `Memory ${item.from}`;
+          from.title = /^r\d+$/u.test(item.from) ? `Open ${item.from} in Steve’s research` : item.from === 'deck' ? 'Already in the deck'
+            : /^c\d+$/u.test(item.from) ? `Brings back what ${item.from} took out` : `Memory ${item.from}`;
           row.append(from);
         }
         box.append(row);
@@ -254,8 +264,122 @@ export class Workshop {
     return card;
   }
 
-  /** A source chip opens what it points at: a research id in Steve's research tab. */
+  /** One accepted swap as an experiment (Stage 6): evidence from the records, Steve's reads, then your verdict. */
+  experimentCard(x, entry) {
+    const STATUS = { unsaved: '💾 Not saved yet', waiting: '⏳ Waiting for games', unexposed: '🌫️ Not tested yet', testing: '🧪 Testing' };
+    const pct = p => Math.round(p * 100) + '%';
+    const card = this.node('article', '', `workshop-experiment is-${x.status}`);
+    card.id = 'workshop-experiment-' + x.id;
+    const head = this.node('header', '', 'workshop-swap-head');
+    head.append(this.node('strong', x.id, 'workshop-research-id'), this.node('span', STATUS[x.status] ?? x.status, 'workshop-experiment-status'),
+      this.node('small', x.versions.length ? 'tested on v' + x.versions.join(', v') : '', 'workshop-research-when'));
+    card.append(head);
+    const swapLine = [entry?.out?.map(i => '−' + i.count + ' ' + i.name).join(', '), entry?.in?.map(i => '+' + i.count + ' ' + i.name).join(', ')].filter(Boolean).join(' · ');
+    card.append(this.node('p', swapLine, 'workshop-swap-changes'));
+    const claim = this.node('p', '', 'workshop-experiment-claim');
+    claim.append(this.node('b', 'Expected: '), this.node('span', x.improvement || '—'));
+    card.append(claim);
+    if (x.said) card.append(this.node('p', x.said, 'workshop-experiment-said'));
+    // Evidence: the record, beside the version before it.
+    if (x.record.games || x.baseline?.games) {
+      const rec = this.node('div', '', 'workshop-experiment-record');
+      const row = (label, r) => {
+        const box = this.node('div', '', 'workshop-experiment-rec');
+        box.append(this.node('small', label), this.node('strong', r.games ? r.wins + '–' + r.losses : '—'));
+        if (r.range) {
+          const bar = this.node('span', '', 'workshop-experiment-range');
+          bar.style.setProperty('--lo', String(r.range[0]));
+          bar.style.setProperty('--hi', String(r.range[1]));
+          bar.title = 'Plausible win rate: ' + pct(r.range[0]) + '–' + pct(r.range[1]);
+          box.append(bar, this.node('small', pct(r.range[0]) + '–' + pct(r.range[1]) + (r.note ? ' · ' + r.note : '')));
+        }
+        return box;
+      };
+      rec.append(row('With this swap', x.record));
+      if (x.baseline) rec.append(row('v' + x.baselineVersion + ' before it', x.baseline));
+      card.append(rec);
+    }
+    // Evidence: the exposure ladder for each incoming card.
+    const LADDER = [['included', 'Included'], ['seen', 'Seen'], ['opportunity', 'Opportunity'], ['used', 'Used'], ['resolved', 'Resolved'], ['effect', 'Observed effect']];
+    for (const c of x.incoming) {
+      if (!c.included) continue;
+      const ladder = this.node('div', '', 'workshop-ladder');
+      ladder.append(this.node('span', c.name, 'workshop-ladder-name'));
+      for (const [key, name] of LADDER) {
+        const measured = Object.hasOwn(c, key);
+        const step = this.node('span', '', 'workshop-ladder-step' + (measured ? '' : ' is-unmeasured'));
+        step.style.setProperty('--p', measured ? String(c[key] / Math.max(1, c.included)) : '0');
+        step.append(this.node('b', measured ? c[key] + '/' + c.included : '—'), this.node('small', name));
+        step.title = measured ? `${name}: ${c[key]} of ${c.included} games` : `${name}: not measured yet`;
+        ladder.append(step);
+      }
+      card.append(ladder);
+      if (c.heldNote) card.append(this.node('p', 'ℹ️ ' + c.heldNote, 'workshop-experiment-said'));
+      if (c.read < c.included) card.append(this.node('p', `${c.included - c.read} game${c.included - c.read === 1 ? ' has' : 's have'} no observations to read.`, 'table-status'));
+    }
+    for (const c of x.outgoing.filter(item => item.included)) {
+      card.append(this.node('p', `Before: ${c.name} seen in ${c.seen}/${c.included}, used in ${c.used}/${c.included} games on v${x.baselineVersion}.`, 'workshop-experiment-said'));
+    }
+    if (x.games.length) {
+      const games = this.node('details', '', 'workshop-experiment-games');
+      games.append(this.node('summary', '🎮 Games (' + x.games.length + ')'));
+      const ul = this.node('ul');
+      for (const g of x.games) {
+        const li = this.node('li');
+        li.append(this.node('span', (g.winner === 'steve' ? '🏆 ' : g.winner ? '💥 ' : '· ') + 'v' + g.version + ' vs ' + g.opponent, ''),
+          this.node('small', ' ' + g.how, 'table-status'));
+        if (g.recap) li.append(this.node('p', 'Steve’s postgame read: ' + g.recap, 'workshop-experiment-belief'));
+        ul.append(li);
+      }
+      games.append(ul);
+      card.append(games);
+    }
+    // Interpretation: Steve's reads, labeled as his beliefs.
+    for (const a of x.assessments.slice(-2)) {
+      const read = this.node('p', '', 'workshop-experiment-belief is-' + a.read.replace(/\s+/gu, '-'));
+      read.append(this.node('b', '🐾 Steve reads it as ' + a.read + ': '), this.node('span', a.why || ''), this.node('small', ' · his belief, ' + String(a.at).slice(0, 10)));
+      card.append(read);
+    }
+    // Verdict: yours.
+    if (x.evaluation) {
+      const v = this.node('p', '', 'workshop-experiment-verdict is-' + x.evaluation.key);
+      v.append(this.node('b', 'Your verdict: ' + x.evaluation.verdict), this.node('span', (x.evaluation.note ? ' · “' + x.evaluation.note + '”' : '') + ' · ' + String(x.evaluation.at).slice(0, 10)));
+      card.append(v);
+    }
+    for (const r of x.revisedBy) card.append(this.button(`↺ ${r.id} revises this (${r.status})`, () => this.openSource(r.id), 'workshop-swap-from workshop-swap-revises'));
+    if (!this.version) {
+      const actions = this.node('div', '', 'workshop-swap-actions');
+      const note = this.node('input', '', 'workshop-filter-input workshop-swap-input');
+      note.placeholder = 'Note (optional)';
+      note.maxLength = 300;
+      note.setAttribute('aria-label', `Verdict note on ${x.id}`);
+      const judge = verdict => void this.run(async () => {
+        await this.apply('evaluate', { swap: x.id, verdict, note: note.value });
+        const filed = verdict === 'revert' ? this.deck.considering.filter(item => item.revises === x.id).at(-1) : null;
+        this.say(filed ? `${x.id}: revert filed as ${filed.id} on the board. Accept it to change the deck.` : `${x.id}: verdict saved.`);
+      });
+      const pendingRevert = x.revisedBy.some(r => r.status === 'pending');
+      const revert = this.button('✗ Revert', () => judge('revert'), 'btn sm quiet workshop-swap-reject');
+      revert.disabled = pendingRevert;
+      if (pendingRevert) revert.title = 'A revert is already waiting on the board';
+      actions.append(note, this.button('✓ Keep', () => judge('keep'), 'btn sm workshop-swap-accept'), this.button('⏳ Keep testing', () => judge('testing'), 'btn sm quiet'), revert);
+      card.append(actions);
+    }
+    return card;
+  }
+
+  /** A source chip opens what it points at: a research id in Steve's research tab, or a swap on the board. */
   openSource(from) {
+    if (/^c\d+$/u.test(from)) {
+      const entry = this.deck?.considering?.find(item => item.id === from);
+      if (!entry) return;
+      this.considering.tab = entry.status === 'pending' ? 'pending' : entry.status === 'accepted' ? 'experiments' : 'decided';
+      this.get('considering').open = true;
+      this.renderConsidering();
+      const target = this.document.getElementById((this.considering.tab === 'experiments' ? 'workshop-experiment-' : 'workshop-swap-') + from);
+      if (target) { target.scrollIntoView({ behavior: 'smooth', block: 'center' }); target.classList.add('is-flash'); setTimeout(() => target.classList.remove('is-flash'), 1600); }
+      return;
+    }
     if (!/^r\d+$/u.test(from) || !this.pool) return;
     this.get('pool').open = true;
     this.setPoolTab('research');

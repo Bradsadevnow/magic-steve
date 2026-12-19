@@ -5815,3 +5815,50 @@ body.pp-seat-steven .pp-app h2 { color: #cdb8ff; }
 @media (max-width: 760px) { .mana-drops { grid-template-columns: repeat(3, 1fr); } .mana-odds-list li, .mana-source-list li, .mana-source-list.is-pilot li { grid-template-columns: 1fr auto; } }
 .mana-symbols.is-hybrid { gap: 1px; padding: 1px 4px; border-radius: 999px; border: 1px dashed #e7c6f580; background: #ffffff0d; }
 .mana-symbols.is-hybrid i { color: #d9c5ea; font-style: normal; font-size: .7rem; }
+
+/* Workshop Stage 6: experiments (evidence · Steve's belief · your verdict) */
+.workshop-experiment {
+  --tone: #9fd8ff; position: relative; display: grid; gap: 8px; padding: 12px 14px; border-radius: 14px; overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--tone) 40%, transparent);
+  background: radial-gradient(110% 80% at 100% 0%, color-mix(in srgb, var(--tone) 16%, transparent), transparent 60%), linear-gradient(135deg, #1b1633e6, #141e35e6);
+  box-shadow: 0 0 16px color-mix(in srgb, var(--tone) 16%, transparent); animation: mana-rise 380ms ease both;
+}
+.workshop-experiment.is-unsaved { --tone: #c9b6e4; }
+.workshop-experiment.is-waiting { --tone: #f0c27a; }
+.workshop-experiment.is-unexposed { --tone: #a7a3c4; }
+.workshop-experiment.is-testing { --tone: #8be0d0; }
+.workshop-experiment.is-flash, .workshop-swap.is-flash { box-shadow: 0 0 0 2px #ff8fcf, 0 0 24px #ff8fcfaa; transition: box-shadow .3s; }
+.workshop-experiment-status { font-size: .74rem; font-weight: 700; color: var(--tone); padding: 2px 9px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--tone) 50%, transparent); background: #ffffff0a; }
+.workshop-experiment-claim { margin: 0; color: #efe7f8; font-size: .84rem; }
+.workshop-experiment-claim b { color: var(--tone); }
+.workshop-experiment-said { margin: 0; color: #cfc2de; font-size: .78rem; }
+.workshop-experiment-record { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px; }
+.workshop-experiment-rec { display: grid; gap: 3px; padding: 8px 10px; border-radius: 11px; background: #ffffff0a; }
+.workshop-experiment-rec small { color: #bfb0d3; font-size: .72rem; }
+.workshop-experiment-rec strong { color: #fff; font-size: 1.2rem; text-shadow: 0 0 10px var(--tone); }
+.workshop-experiment-range { --lo: 0; --hi: 1; position: relative; height: 7px; border-radius: 99px; background: #ffffff14; }
+.workshop-experiment-range::after {
+  content: ''; position: absolute; top: 0; bottom: 0; left: calc(var(--lo) * 100%); width: calc((var(--hi) - var(--lo)) * 100%);
+  border-radius: 99px; background: linear-gradient(90deg, color-mix(in srgb, var(--tone) 55%, transparent), var(--tone)); box-shadow: 0 0 8px var(--tone);
+}
+.workshop-ladder { display: grid; grid-template-columns: minmax(110px, 1.2fr) repeat(6, minmax(58px, 1fr)); gap: 5px; align-items: stretch; }
+.workshop-ladder-name { align-self: center; color: #f1e9f8; font-weight: 650; font-size: .8rem; }
+.workshop-ladder-step {
+  --p: 0; display: grid; place-items: center; gap: 1px; padding: 5px 3px; border-radius: 10px; text-align: center;
+  background: linear-gradient(0deg, color-mix(in srgb, var(--tone) 34%, transparent) calc(var(--p) * 100%), #ffffff09 0);
+  border: 1px solid color-mix(in srgb, var(--tone) 30%, transparent);
+}
+.workshop-ladder-step b { color: #fff; font-size: .82rem; }
+.workshop-ladder-step small { color: #c8bad9; font-size: .64rem; }
+.workshop-ladder-step.is-unmeasured { border-style: dashed; border-color: #ffffff22; background: #ffffff05; opacity: .6; }
+.workshop-experiment-games summary { cursor: pointer; color: #e3d6f1; font-size: .8rem; font-weight: 650; }
+.workshop-experiment-games ul { margin: 6px 0 0; padding-left: 16px; display: grid; gap: 4px; font-size: .78rem; color: #e3d8ef; }
+.workshop-experiment-belief { margin: 0; padding: 6px 10px; border-radius: 10px; font-size: .78rem; color: #eadff5; background: #ffffff09; border-left: 3px solid #d99be8; }
+.workshop-experiment-belief small { color: #b3a3c6; }
+.workshop-experiment-belief.is-supported { border-left-color: #8be0a8; }
+.workshop-experiment-belief.is-not-supported { border-left-color: #f48c76; }
+.workshop-experiment-verdict { margin: 0; padding: 7px 11px; border-radius: 10px; font-size: .82rem; color: #fff; background: linear-gradient(135deg, #3b2a5ccc, #2a2142cc); box-shadow: 0 0 12px #c98cf044; }
+.workshop-experiment-verdict.is-keep { background: linear-gradient(135deg, #1f4a3399, #1d3046cc); box-shadow: 0 0 12px #8be0a855; }
+.workshop-experiment-verdict.is-revert { background: linear-gradient(135deg, #4a252099, #2c1d3ccc); box-shadow: 0 0 12px #f48c7655; }
+.workshop-swap-revises { justify-self: start; }
+@media (max-width: 760px) { .workshop-ladder { grid-template-columns: repeat(3, 1fr); } .workshop-ladder-name { grid-column: 1 / -1; } }

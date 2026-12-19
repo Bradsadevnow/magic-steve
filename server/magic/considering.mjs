@@ -22,7 +22,8 @@ const items = list => (Array.isArray(list) ? list : []).slice(0, 10).map(item =>
 
 /** His swap in its stored shape, with the fields it is missing. */
 export function normalizeSwap(raw) {
-  const swap = { out: items(raw?.out), in: items(raw?.in), rationale: text(raw?.rationale), improvement: text(raw?.improvement), tradeoffs: text(raw?.tradeoffs) };
+  const swap = { out: items(raw?.out), in: items(raw?.in), rationale: text(raw?.rationale), improvement: text(raw?.improvement), tradeoffs: text(raw?.tradeoffs),
+    ...(/^c\d+$/u.test(String(raw?.revises ?? '').trim()) && { revises: String(raw.revises).trim() }) };
   swap.out = swap.out.filter(item => item.zone !== 'commander');
   const missing = Object.keys(FIELDS).filter(field => !swap[field]);
   if (!swap.out.length && !swap.in.length) missing.unshift('cards');
@@ -43,14 +44,17 @@ export function swapEdits(swap) {
  * Whether a swap could go in now: its fields, each incoming card's source (checked when he proposes it, while the
  * memories shown to him are known), then the edits on the draft and the pool on the result. `apply` is editDraft.
  */
-export function checkSwap(swap, { catalog, research = [], memories = [], draft, apply, sources = true }) {
+export function checkSwap(swap, { catalog, research = [], memories = [], draft, apply, sources = true, board = [] }) {
   const { missing } = normalizeSwap(swap);
+  if (swap.revises && !board.some(item => item.id === swap.revises && item.status === 'accepted')) {
+    return { ok: false, reasons: [`"revises": "${swap.revises}" must name an accepted swap on the board.`] };
+  }
   if (missing.includes('cards')) return { ok: false, reasons: ['A swap needs at least one card out or in.'] };
   if (missing.length) return { ok: false, reasons: [`A swap needs ${missing.map(field => FIELDS[field]).join(', ')}.`] };
   const edits = swapEdits(swap);
   let admitted = [];
   if (sources) {
-    const checked = checkProvenance(edits, { catalog, research, memories, draft });
+    const checked = checkProvenance(edits, { catalog, research, memories, draft, swaps: board });
     if (!checked.ok) return { ok: false, reasons: checked.refusals };
     admitted = checked.admitted;
   } else {
@@ -84,7 +88,7 @@ export const swapsFrom = answer => (Array.isArray(answer?.swaps) ? answer.swaps 
 /** One line per swap, as Steve reads the board: what is waiting, and what Brad decided recently and why. */
 export function boardLines(considering = [], shown = 10) {
   const side = item => `${item.count > 1 ? item.count + ' ' : ''}${item.name}${item.zone === 'side' ? ' (SB)' : item.zone === 'commander' ? ' (commander)' : ''}`;
-  const line = entry => `${entry.id} [${entry.status}${entry.note ? `: "${entry.note}"` : ''}${entry.status === 'void' && entry.reasons?.length ? `: ${entry.reasons[0]}` : ''}] `
+  const line = entry => `${entry.id}${entry.revises ? ` (revises ${entry.revises})` : ''} [${entry.status}${entry.note ? `: "${entry.note}"` : ''}${entry.status === 'void' && entry.reasons?.length ? `: ${entry.reasons[0]}` : ''}] `
     + `out ${entry.out.map(side).join(', ') || 'nothing'}; in ${entry.in.map(side).join(', ') || 'nothing'}; expected: ${entry.improvement}`;
   const pending = considering.filter(entry => entry.status === 'pending');
   const decided = considering.filter(entry => entry.status !== 'pending').slice(-shown);
