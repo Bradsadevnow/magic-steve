@@ -20,6 +20,7 @@ const cards = [
   card({ name: 'Rats Example', oracle_id: 'o-rats', type: 'Creature', mv: 3, text: 'A deck can have any number of cards named Rats Example.' }),
   card({ name: 'Seven Example', oracle_id: 'o-seven', type: 'Creature', mv: 2, text: 'A deck can have up to seven cards named Seven Example.' }),
   card({ name: 'Blue Spell', oracle_id: 'o-bluespell', identity: 'U', cost: '{U}', text: 'Counter target spell.', rarity: 'uncommon' }),
+  card({ name: 'Gold Example', oracle_id: 'o-gold', identity: 'UR', cost: '{U}{R}', mv: 2, text: 'Draw a card. Deal 1 damage to any target.', rarity: 'uncommon' }),
   card({ name: 'Rock Example', oracle_id: 'o-rock', identity: '', cost: '{2}', mv: 2, type: 'Artifact', text: '{T}: Add {C}.', rarity: 'rare' }),
   card({ name: 'Unbuilt Burn', oracle_id: 'o-unbuilt', xmage: false, text: 'Deal 4 damage to any target.' }),
   // Thirty cards that tie on everything but their name, so paging order rests on the tie-breaks.
@@ -178,8 +179,12 @@ test('the pool browses with no search, pages in a fixed order without repeats, a
   const names = args => home.pool(deck.id, { limit: 60, ...args }).cards.map(c => c.name);
   assert.deepEqual(names({ pick: 'C' }), ['Rock Example'], 'colorless on its own');
   assert.equal(names({ pick: 'R' }).includes('Rock Example'), false);
-  assert.deepEqual(names({ pick: 'UC' }).sort(), ['Blue Spell', 'Rock Example']);
+  assert.deepEqual(names({ pick: 'UC' }).sort(), ['Blue Spell', 'Gold Example', 'Rock Example']);
+  assert.deepEqual(names({ multi: '1' }), ['Gold Example'], 'multicolored on its own');
+  assert.deepEqual(names({ multi: '1', pick: 'U' }), ['Gold Example']);
+  assert.deepEqual(names({ multi: '1', pick: 'G' }), [], 'multicolored and sharing a picked color');
   assert.deepEqual(names({ rarity: 'rare' }), ['Rock Example']);
+  assert.equal(names({ pick: 'R' }).includes('Gold Example'), true);
   assert.deepEqual(names({ mvMin: '2', mvMax: '3', type: 'creature' }).sort(), ['Rats Example', 'Seven Example']);
   const all = home.pool(deck.id, { q: 'Unbuilt Burn', all: '1' });
   assert.deepEqual([find(all, 'Unbuilt Burn').state, find(all, 'Unbuilt Burn').refusedBy], ['ineligible', 'xmage']);

@@ -163,7 +163,7 @@ export class Workshop {
   // Its search and filters live here, not in the page, so Brew, the decklist and other decks never reset them.
   setupPool() {
     if (!this.get('pool')) return;
-    this.pool = { q: '', pick: '', type: '', mvMin: '', mvMax: '', rarity: '', commanders: false, all: false, tab: 'pool',
+    this.pool = { q: '', pick: '', multi: false, type: '', mvMin: '', mvMax: '', rarity: '', commanders: false, all: false, tab: 'pool',
       cards: [], total: 0, seq: 0, deckId: null, generation: null, research: null, researchShown: 12 };
     const pips = this.get('pool-colors');
     for (const [value, label, title] of [['W', 'W', 'White'], ['U', 'U', 'Blue'], ['B', 'B', 'Black'], ['R', 'R', 'Red'], ['G', 'G', 'Green'], ['C', '◇', 'Colorless']]) {
@@ -179,6 +179,16 @@ export class Workshop {
       pip.setAttribute('aria-pressed', 'false');
       pips.append(pip);
     }
+    // ✦ keeps cards of two or more colors; with color chips on, multicolored cards that share one of them.
+    const multi = this.button('✦', () => {
+      this.pool.multi = !this.pool.multi;
+      multi.classList.toggle('active', this.pool.multi);
+      multi.setAttribute('aria-pressed', String(this.pool.multi));
+      void this.loadPool(true);
+    }, 'deck-pip-btn pip-multi');
+    multi.title = 'Multicolored';
+    multi.setAttribute('aria-pressed', 'false');
+    pips.append(multi);
     const rarity = this.get('pool-rarity');
     for (const [value, label] of [['common', 'C'], ['uncommon', 'U'], ['rare', 'R'], ['mythic', 'M']]) {
       const chip = this.button(label, () => {
@@ -254,7 +264,7 @@ export class Workshop {
   poolParams(offset, limit) {
     const p = this.pool;
     return new URLSearchParams({ q: p.q, pick: p.pick, type: p.type, mvMin: p.mvMin, mvMax: p.mvMax, rarity: p.rarity, offset: String(offset), limit: String(limit),
-      ...(p.commanders && this.deck?.draft?.format !== 'modern' && { commanders: '1' }), ...(p.all && { all: '1' }) });
+      ...(p.multi && { multi: '1' }), ...(p.commanders && this.deck?.draft?.format !== 'modern' && { commanders: '1' }), ...(p.all && { all: '1' }) });
   }
 
   async loadPool(reset = true) {

@@ -69,13 +69,13 @@ export function poolStatus(data, name, { format = 'commander', commander = null,
  * Looking for a commander (canCommand) skips the identity, since that is a search for a new leader.
  */
 export function poolSearch(data, { format = null, commander = null, query = '', colors = null, type = null, maxMv = null, canCommand = false, limit = 12,
-  offset = 0, rarity = null, mvMin = null, mvMax = null, pick = null } = {}) {
+  offset = 0, rarity = null, mvMin = null, mvMax = null, pick = null, multi = false } = {}) {
   const leader = typeof commander === 'string' ? cardByName(data, commander) : commander;
   const identity = format === 'commander' && leader && !canCommand ? (leader.identity || 'C') : null;
   const asked = colors ? String(colors).toUpperCase() : null;
   const narrowed = identity && asked ? ([...asked].filter(color => identity.includes(color)).join('') || 'C') : (asked ?? identity);
   const found = searchCards(data, { query, colors: narrowed, type, format, maxMv, commander: canCommand ? true : null, xmageOnly: true, limit, offset,
-    rarity, mvMin, mvMax, pick, exclude: canCommand ? null : leader?.name ?? null });
+    rarity, mvMin, mvMax, pick, multi, exclude: canCommand ? null : leader?.name ?? null });
   return { cards: found.cards, total: found.total, pool: { format, commander: leader?.name ?? null, identity, catalog_revision: catalogRevision(data) } };
 }
 

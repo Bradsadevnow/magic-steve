@@ -441,7 +441,7 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
     const rarity = String(args.rarity ?? '').split(',').map(item => item.trim().toLowerCase()).filter(item => RARITIES.includes(item));
     const filters = { query: label(args.q, 180), type: label(args.type, 40) || null, limit, offset,
       pick: String(args.pick ?? '').toUpperCase().replace(/[^WUBRGC]/gu, '') || null, rarity: rarity.length ? rarity : null,
-      mvMin: num(args.mvMin, 0, 20), mvMax: num(args.mvMax, 0, 20) };
+      mvMin: num(args.mvMin, 0, 20), mvMax: num(args.mvMax, 0, 20), multi: args.multi === '1' || args.multi === true };
     if (!catalog) return { total: 0, offset, limit, all, format, commander, catalog_revision: null, cards: [] };
     // "Show all cards" skips the pool's layers; every card then says what refuses it.
     const found = all ? searchCards(catalog, { ...filters, xmageOnly: false, commander: asCommander ? true : null })

@@ -171,10 +171,10 @@ const SCORE = { exact: 1000, tag: 6, nameWord: 5, type: 3, tagPart: 2, namePart:
  * Sorted by match, then Commander popularity (EDHREC rank), then name.
  */
 // The pool browser (Workshop version 5) adds paging and filters. `pick` is the browser's color chips: a card shows when
-// its color identity has any picked color, or it is colorless and C is picked. Ties break by rank, then name, then
+// its color identity has any picked color, or it is colorless and C is picked; `multi` keeps cards of two or more colors. Ties break by rank, then name, then
 // oracle id, so pages never repeat or skip a card.
 export function searchCards(data, { query = '', colors = null, type = null, format = null, maxMv = null, commander = null, xmageOnly = true, limit = 12,
-  offset = 0, rarity = null, mvMin = null, mvMax = null, pick = null, exclude = null } = {}) {
+  offset = 0, rarity = null, mvMin = null, mvMax = null, pick = null, multi = false, exclude = null } = {}) {
   if (!data) return { cards: [], total: 0 };
   // An exact name ranks that card first but never hides the rest: "sacrifice" names a card called Sacrifice, and on
   // 2026-12-19 a Golgari creature search for it came back empty because only that card was kept.
@@ -196,6 +196,7 @@ export function searchCards(data, { query = '', colors = null, type = null, form
     if (mvMax != null && !(c.mv <= mvMax)) continue;
     if (rarities && !rarities.has(c.rarity)) continue;
     if (picked && !([...c.identity].some(x => picked.has(x)) || (!c.identity && picked.has('C')))) continue;
+    if (multi && c.identity.length < 2) continue;
     if (exclude && c.name === exclude) continue;
     if (colors && ![...c.identity].every(x => deck.includes(x))) continue;
     const typeLine = c.type.toLowerCase();
