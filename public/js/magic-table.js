@@ -15,7 +15,6 @@ import { TABLE_CHANNEL, boardReplayRef, readBoardReplay, tableReplayHref } from 
 import { blockAttackers, blockerChoices, blockError } from '../../server/magic/block-assignment.mjs';
 import { cardColors, faceWords, frameTint, manaPips, textSize } from './card-face.js';
 
-const CARD_MODE_KEY = 'magic-table-card-mode';
 const CARD_SIZE_KEY = 'magic-table-card-size';
 
 const art = name => `/api/magic/art?name=${encodeURIComponent(name)}`;
@@ -335,12 +334,10 @@ export class MagicTable {
     // Full-art faces or compact tiles (Brad, 2026-12-18), remembered between visits.
     this.cardInfo = new Map();
     this.cardInfoPending = new Set();
-    this.cardMode = globalThis.localStorage?.getItem(CARD_MODE_KEY) === 'compact' ? 'compact' : 'full';
-    this.cardModeBtn = get('table-card-mode');
-    this.cardModeBtn?.addEventListener('click', () => this.setCardMode(this.cardMode === 'full' ? 'compact' : 'full'));
+    // Cards are always the full-art faces Brad tuned (2026-12-19: the compact tiles toggle is gone).
+    globalThis.localStorage?.removeItem('magic-table-card-mode');
     // Card size (35-100% of a full face), remembered; it only sets a CSS variable, so dragging needs no redraw.
     this.cardSize = get('table-card-size');
-    this.cardSizeWrap = get('table-card-size-wrap');
     const savedSize = Number(globalThis.localStorage?.getItem(CARD_SIZE_KEY));
     if (this.cardSize && savedSize >= 35 && savedSize <= 100) this.cardSize.value = String(savedSize);
     const applySize = () => {
@@ -351,7 +348,6 @@ export class MagicTable {
     this.cardSize?.addEventListener('input', () => { applySize(); this.queueCombatArrows?.(); });
     this.cardSize?.addEventListener('change', () => globalThis.localStorage?.setItem(CARD_SIZE_KEY, this.cardSize.value));
     applySize();
-    this.paintCardModeButton();
     this.table = null;
     this.picked = new Set();   // your pick, for "play my pick instead"
     this.lastDecision = 0;
@@ -908,28 +904,11 @@ export class MagicTable {
     return `${where} · ${how}${paused}${waiting}`;
   }
 
-  setCardMode(mode) {
-    this.cardMode = mode;
-    globalThis.localStorage?.setItem(CARD_MODE_KEY, mode);
-    this.paintCardModeButton();
-    this.hideZoom();
-    if (this.boardReplay) this.renderBoardReplay();
-    else if (this.table) this.render(this.table, { fromSample: this.samplePinned });
-  }
-
-  paintCardModeButton() {
-    const b = this.cardModeBtn;
-    if (!b) return;
-    const full = this.cardMode === 'full';
-    b.textContent = full ? '🖼 Cards' : '▫ Compact';
-    b.setAttribute('aria-pressed', String(full));
-    if (this.cardSizeWrap) this.cardSizeWrap.hidden = !full;
-    b.title = full ? 'Showing full-art cards with their text. Click for compact tiles.' : 'Showing compact tiles. Click for full-art cards with their text.';
-  }
-
   /** A card's catalog entry (type line, Oracle text, cost), fetched once; the board redraws when it lands. */
   lookupInfo(name) {
     if (!name) return null;
+    this.cardInfo ??= new Map();
+    this.cardInfoPending ??= new Set();
     if (this.cardInfo.has(name)) return this.cardInfo.get(name);
     if (!this.api || this.cardInfoPending.has(name)) return null;
     this.cardInfoPending.add(name);
@@ -1064,7 +1043,7 @@ export class MagicTable {
       node.append(el('span', 'mtg-card-target', '🎯'));
       node.title = `🎯 Targeted by ${targetedBy(aimed)}\n${node.title}`;
     }
-    if (zoom || (this.cardMode === 'full' && !small)) {
+    if (zoom || !small) {
       this.dressFace(node, c, { ability });
       if (zoom) node.classList.add('is-zoom');
       else {
@@ -1231,8 +1210,7 @@ export class MagicTable {
       field.append(exile);
     }
     const landRow = el('div', 'table-row table-lands');
-    const full = this.cardMode === 'full';
-    landRow.append(...this.stackCards(lands, choices, canPick, { small: !full, forceStack: true, commander, combatMap }));
+    landRow.append(...this.stackCards(lands, choices, canPick, { small: false, forceStack: true, commander, combatMap }));
     if (mine) {
       root.append(field, landRow);
       const handBand = el('div', 'table-anchor-band table-hand-band');
@@ -1341,8 +1319,6 @@ export class MagicTable {
       detail.append(el('strong', 'table-stack-order', index === 0 ? '✦ Next to resolve' : `${index + 1} · Then`),
         el('strong', 'table-stack-name', abilityName ? `${abilityName}'s ability` : cardData.name),
         el('span', 'table-stack-owner', s.owner ? `Owner: ${s.owner}` : 'Owner not reported'));
-      // A full card already shows the ability's text; tiles still need it beside them.
-      if (ability && this.cardMode !== 'full') detail.append(el('p', 'table-stack-ability', ability));
       detail.append(this.targetChips(s));
       item.append(cardEl, detail);
       item.addEventListener('mouseenter', () => this.lightTargets(index, true));
