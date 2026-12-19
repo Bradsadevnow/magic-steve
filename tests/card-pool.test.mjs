@@ -80,3 +80,27 @@ test('the Workshop checks and edits refuse by layer', () => {
   assert.throws(() => editDraft(draft, [{ action: 'add', name: 'Unknown Example' }], data), /XMage support is unknown/u);
   assert.equal(editDraft(draft, [{ action: 'add', name: 'Bolt Example', count: 4 }], data).changes[0], '+4 Bolt Example');
 });
+
+test('search finds cards by what they do, and an exact name comes first', async () => {
+  const { searchCards, readQuery } = await import('../server/magic/catalog.mjs');
+  const fn = fields => card({ ...fields });
+  const many = [
+    fn({ name: 'Burnished Example', identity: '', type: 'Artifact Creature', text: 'Sacrifice it: search for basics.', tags: ['ramp'], edhrec_rank: 1 }),
+    fn({ name: 'Shock Example', identity: 'R', text: 'Deal 2 damage to any target.', tags: ['burn', 'removal'], edhrec_rank: 5 }),
+    fn({ name: 'Wrath Example', identity: 'W', type: 'Sorcery', text: 'Destroy all creatures.', tags: ['sweeper', 'removal'], edhrec_rank: 9 }),
+    fn({ name: 'Bog Example', identity: '', type: 'Land', text: 'Exile target player\'s graveyard.', tags: ['hate-graveyard'], edhrec_rank: 3 }),
+    fn({ name: 'Boots Example', identity: '', type: 'Artifact — Equipment', text: 'Equipped creature has hexproof.', tags: ['protection'], edhrec_rank: 2 }),
+    fn({ name: 'Lightning Example', identity: 'R', text: 'Deal 3 damage to any target.', tags: ['burn'], edhrec_rank: 4 }),
+  ];
+  const d = { cards: many, byName: new Map(many.map(c => [c.name.toLowerCase(), c])) };
+  const names = query => searchCards(d, { query }).cards.map(c => c.name);
+  assert.deepEqual(names('burn'), ['Lightning Example', 'Shock Example'], 'by the burn tag; "Burnished" is only a name fragment');
+  assert.deepEqual(names('board wipe'), ['Wrath Example']);
+  assert.deepEqual(names('graveyard hate'), ['Bog Example']);
+  assert.deepEqual(names('protection'), ['Boots Example']);
+  assert.deepEqual(names('ramp'), ['Burnished Example']);
+  assert.deepEqual(names('Shock Example'), ['Shock Example'], 'an exact name is that card');
+  assert.deepEqual(names('cheap burn'), ['Lightning Example', 'Shock Example'], 'filler words are ignored');
+  assert.deepEqual(names('hate-graveyard'), ['Bog Example'], 'a tag name works as a query');
+  assert.deepEqual(readQuery(d, 'cheap board wipe for white').concepts.map(c => c.phrase), ['board wipe']);
+});

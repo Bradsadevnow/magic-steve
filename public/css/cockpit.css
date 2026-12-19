@@ -4004,6 +4004,22 @@ body.dock-folded .dock-unread { top: 12px; right: 12px; }
 .workshop-line--brad { background: #4d2861; }
 .workshop-line--steve { background: #251835; border-left: 2px solid #d876b5; }
 .workshop-change { color: #ffc0e9; overflow-wrap: anywhere; }
+/* Steve's proposal and the Workshop's outcome (2026-12-19): his words are tagged as a proposal, and the outcome card is
+   the authoritative result, glowing green when applied and pink when refused. */
+.workshop-line--proposal { position: relative; }
+.workshop-proposal-tag { display: block; margin-bottom: 4px; font-size: .7rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #d9a6ff; opacity: .85; }
+.workshop-outcome { display: grid; gap: 3px; margin: 6px 0 2px; padding: 8px 12px; border-radius: 10px; font-size: .88rem; overflow-wrap: anywhere;
+  animation: workshop-outcome-in .45s ease-out both; }
+.workshop-outcome strong { font-size: .92rem; letter-spacing: .02em; }
+.workshop-outcome-line { padding-left: 4px; }
+.workshop-outcome--applied { color: #d9ffe9; background: linear-gradient(135deg, #133a2bcc, #1d2b3acc); border: 1px solid #5cf0a8aa;
+  box-shadow: 0 0 14px #42e69a55, inset 0 0 10px #42e69a22; }
+.workshop-outcome--applied strong { color: #7dffc0; text-shadow: 0 0 8px #42e69a99; }
+.workshop-outcome--refused { color: #ffe0ef; background: linear-gradient(135deg, #3a1330cc, #2b1d3acc); border: 1px solid #ff7ac3aa;
+  box-shadow: 0 0 14px #ff5fb455, inset 0 0 10px #ff5fb422; }
+.workshop-outcome--refused strong { color: #ff9fd4; text-shadow: 0 0 8px #ff5fb499; }
+@keyframes workshop-outcome-in { from { opacity: 0; transform: translateY(-4px) scale(.98); filter: brightness(1.6); } to { opacity: 1; transform: none; filter: none; } }
+@media (prefers-reduced-motion: reduce) { .workshop-outcome { animation: none; } }
 .workshop-conversation { display: grid; align-content: start; gap: 8px; }
 
 /* Workshop editor and deck breakdown */

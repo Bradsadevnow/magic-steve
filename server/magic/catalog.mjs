@@ -107,16 +107,69 @@ export function cardByName(data, name) {
 
 const words = s => String(s || '').toLowerCase().replace(/[^a-z0-9+/]+/gu, ' ').trim().split(' ').filter(Boolean);
 const colorSet = s => [...new Set(String(s || '').toUpperCase().replace(/[^WUBRGC]/gu, ''))];
+const escape = s => s.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+
+// What a card does, by Scryfall Tagger's function tags (2026-12-19, Brad: "research cards by what they accomplish, not
+// merely what they're called"). Each phrase is taken out of the query whole, so "board wipe" is one concept, and it
+// matches a card carrying any of its tags. Longer phrases come first ("spot removal" before "removal"). A query that is
+// itself a tag ("removal-artifact") works too. Text is only a fallback when no tag fits.
+export const FUNCTION_TAGS = [
+  [/\bburn\b|\bdirect damage\b/u, ['burn']],
+  [/\bmana acceleration\b|\bmana ramp\b|\bramp\b/u, ['ramp', 'mana dork', 'mana rock', 'land ramp']],
+  [/\bmana dorks?\b/u, ['mana dork']],
+  [/\bmana rocks?\b/u, ['mana rock']],
+  [/\bboard ?wipes?\b|\bwraths?\b|\bsweepers?\b|\bmass removal\b/u, ['sweeper']],
+  [/\bgraveyard hate\b|\bgraveyard removal\b|\bgy hate\b/u, ['hate-graveyard']],
+  [/\bprotection\b/u, ['protection', 'protects-self', 'protects-creature', 'protects-all', 'gives hexproof', 'gives indestructible', 'counterspell']],
+  [/\bspot removal\b/u, ['spot removal']],
+  [/\bcreature removal\b/u, ['removal-creature']],
+  [/\bartifact removal\b/u, ['removal-artifact']],
+  [/\benchantment removal\b/u, ['removal-enchantment']],
+  [/\bremoval\b/u, ['removal']],
+  [/\bcard draw\b|\bcard advantage\b|\bdraw\b/u, ['draw', 'card advantage']],
+  [/\bcounterspells?\b/u, ['counterspell']],
+  [/\btutors?\b/u, ['tutor']],
+  [/\breanimat(?:e|ion|or)\b/u, ['reanimate']],
+  [/\bblink\b|\bflicker\b/u, ['flicker']],
+  [/\bself[- ]mill\b/u, ['mill-self']],
+  [/\blife ?gain\b/u, ['lifegain']],
+  [/\bsacrifice outlets?\b|\bsac outlets?\b/u, ['sacrifice outlet']],
+  [/\bcantrips?\b/u, ['cantrip']],
+  [/\brecursion\b/u, ['recursion']],
+];
+
+// Words that say how Steve feels about a card, not what it is. "cheap" belongs in mv, not the text.
+const FILLER = new Set(['a', 'an', 'the', 'some', 'any', 'for', 'with', 'that', 'cheap', 'good', 'great', 'best', 'efficient', 'card', 'cards', 'spell', 'spells']);
+
+/** A query split into function concepts (matched by tags) and the words left over. */
+export function readQuery(data, query) {
+  let rest = String(query || '').toLowerCase().trim();
+  const concepts = [];
+  data.tagSet ??= new Set((data.cards ?? []).flatMap(c => c.tags ?? []));
+  if (rest && data.tagSet.has(rest)) return { concepts: [{ phrase: rest, tags: [rest] }], terms: [] };
+  for (const [pattern, tags] of FUNCTION_TAGS) {
+    const hit = pattern.exec(rest);
+    if (!hit) continue;
+    concepts.push({ phrase: hit[0], tags });
+    rest = `${rest.slice(0, hit.index)} ${rest.slice(hit.index + hit[0].length)}`;
+  }
+  return { concepts, terms: words(rest).filter(word => !FILLER.has(word)) };
+}
+
+// Scores, highest first: the exact card name, a function tag, a whole word of the name, the type line, part of a tag,
+// part of a name ("burn" inside "Burnished"), rules text.
+const SCORE = { exact: 1000, tag: 6, nameWord: 5, type: 3, tagPart: 2, namePart: 1.5, text: 1 };
 
 /**
- * Search the catalog. Every query word must hit the card's name, type, text, keywords or tags (the name counts most).
- * colors: the deck's colours. A card fits when its colour identity is inside them (colourless always fits), the way a
- * Commander deck's colours work; it reads right for 60-card decks too.
+ * Search the catalog. Every concept and query word must hit the card somewhere (see SCORE for how much each place
+ * counts). colors: the deck's colours. A card fits when its colour identity is inside them (colourless always fits),
+ * the way a Commander deck's colours work; it reads right for 60-card decks too.
  * Sorted by match, then Commander popularity (EDHREC rank), then name.
  */
 export function searchCards(data, { query = '', colors = null, type = null, format = null, maxMv = null, commander = null, xmageOnly = true, limit = 12 } = {}) {
   if (!data) return { cards: [], total: 0 };
-  const terms = words(query);
+  const exact = query ? cardByName(data, query) : null;
+  const { concepts, terms } = exact ? { concepts: [], terms: [] } : readQuery(data, query);
   const typeTerms = words(type);
   const deck = colorSet(colors).filter(c => c !== 'C');
   const out = [];
@@ -129,17 +182,29 @@ export function searchCards(data, { query = '', colors = null, type = null, form
     if (colors && ![...c.identity].every(x => deck.includes(x))) continue;
     const typeLine = c.type.toLowerCase();
     if (typeTerms.length && !typeTerms.every(t => typeLine.includes(t))) continue;
+    if (exact) {
+      if (c === exact) out.push({ c, score: SCORE.exact });
+      continue;
+    }
     let score = 0;
+    let ok = true;
+    const name = c.name.toLowerCase();
+    const text = `${c.text} ${c.keywords.join(' ')}`.toLowerCase();
+    const cardTags = c.tags ?? [];
+    for (const concept of concepts) {
+      if (concept.tags.some(tag => cardTags.includes(tag))) score += SCORE.tag;
+      else if (text.includes(concept.phrase)) score += SCORE.text;
+      else { ok = false; break; }
+    }
+    if (!ok) continue;
     if (terms.length) {
-      const name = c.name.toLowerCase();
-      const text = `${c.text} ${c.keywords.join(' ')}`.toLowerCase();
-      const tags = c.tags.join(' | ').toLowerCase().replaceAll('-', ' ');
-      let ok = true;
+      const tags = cardTags.join(' | ').toLowerCase().replaceAll('-', ' ');
       for (const t of terms) {
-        if (name.includes(t)) score += 4;
-        else if (typeLine.includes(t)) score += 3;
-        else if (tags.includes(t)) score += 2;
-        else if (text.includes(t)) score += 1;
+        if (new RegExp(`\\b${escape(t)}\\b`, 'u').test(name)) score += SCORE.nameWord;
+        else if (typeLine.includes(t)) score += SCORE.type;
+        else if (tags.includes(t)) score += SCORE.tagPart;
+        else if (name.includes(t)) score += SCORE.namePart;
+        else if (text.includes(t)) score += SCORE.text;
         else { ok = false; break; }
       }
       if (!ok) continue;

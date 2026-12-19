@@ -883,11 +883,26 @@ export class Workshop {
       const looked = new Map((turn.lookup?.cards ?? []).filter(card => card?.name).map(card => [card.name, card]));
       const cards = new Map([...looked, ...known]);
       const matcher = looked.size ? cardMatcher([...cards.keys()]) : deckMatcher;
-      entry.append(this.node('p', turn.message, 'workshop-line--brad'), renderChatMarkdown(this.document, turn.reply, 'workshop-line--steve chat-md',
-        { cards: { matcher, chip: (name, text) => this.cardChip(name, text, cards.get(name) ?? {}) } }));
+      // Steve's words are his proposal; the outcome card under them is the Workshop's word on what happened (2026-12-19).
+      const outcome = turn.outcome ?? (turn.changes?.length ? { status: 'applied', changes: turn.changes }
+        : turn.editError ? { status: 'refused', reasons: [turn.editError] } : null);
+      const said = renderChatMarkdown(this.document, turn.reply, 'workshop-line--steve chat-md',
+        { cards: { matcher, chip: (name, text) => this.cardChip(name, text, cards.get(name) ?? {}) } });
+      if (turn.proposal || outcome) {
+        said.classList.add('workshop-line--proposal');
+        said.prepend(this.node('span', 'Steve’s proposal', 'workshop-proposal-tag'));
+      }
+      entry.append(this.node('p', turn.message, 'workshop-line--brad'), said);
       if (turn.version != null) entry.append(this.node('small', 'Saved v' + turn.version, 'table-status'));
-      if (turn.changes?.length) entry.append(this.node('small', turn.changes.join(' · '), 'workshop-change'));
-      if (turn.editError) entry.append(this.node('small', 'Draft edit refused: ' + turn.editError, 'workshop-change'));
+      if (outcome) {
+        const applied = outcome.status === 'applied';
+        const card = this.node('div', '', 'workshop-outcome workshop-outcome--' + (applied ? 'applied' : 'refused'));
+        card.setAttribute('role', 'status');
+        card.append(this.node('strong', applied ? '✓ Applied to the draft' : '✗ Not applied — the draft is unchanged'));
+        const lines = applied ? outcome.changes : outcome.reasons;
+        card.append(...lines.map(line => this.node('span', line, 'workshop-outcome-line')));
+        entry.append(card);
+      }
       if (turn.lookup?.cards?.length) {
         const results = this.node('details', '', 'workshop-chat-results');
         results.append(this.node('summary', 'Cards Steve looked up'));

@@ -45,7 +45,9 @@ test('a cited add is admitted, recorded with its provenance and shown with its s
   assert.equal(deck.research[0].id, 'r1');
   assert.deepEqual(deck.research[0].cards.map(c => c.oracle_id).sort(), ['o-burn', 'o-shock']);
   assert.equal(deck.cardProvenance['o-burn'].from, 'r1');
-  assert.equal(deck.cardProvenance['o-burn'].workshop, 2);
+  assert.equal(deck.cardProvenance['o-burn'].workshop, 3);
+  assert.deepEqual(deck.turns[0].outcome, { status: 'applied', changes: ['−1 Mountain', '+1 Burn Example (from r1)'] });
+  assert.deepEqual(deck.turns[0].proposal.edits[1], { action: 'add', name: 'Burn Example', from: 'r1' });
   assert.match(s.prompts[1].at(-1).content, /^Research r1\. /u);
 });
 
@@ -58,9 +60,12 @@ test('an add without "from", or citing research that did not list it, is refused
   assert.match(deck.turns[1].editError, /^r9 is not in this deck's research\./u);
   deck = await s.chat('Look for lands, then add Burn.');
   assert.match(deck.turns[2].editError, /^r2 didn't list Burn Example\. Research that listed it: r1\./u);
-  // The refusal goes back into his history with the reply that carried it.
-  const history = s.prompts.at(-1).find(m => m.role === 'assistant' && m.content.includes('edit_refused_by_app'));
-  assert.ok(history, 'refusal fed back');
+  // The outcome reaches him as the Workshop's note on the next message, never inside his own words.
+  const last = s.prompts.at(-1);
+  assert.ok(last.every(m => m.role !== 'assistant' || !/NOT applied/u.test(m.content)), 'his replies stay his');
+  assert.match(last.find(m => m.role === 'user' && m.content.startsWith('(Workshop: your last proposed edit was NOT applied')).content,
+    /the draft did not change: Burn Example needs "from"/u);
+  assert.deepEqual(deck.turns[2].outcome.status, 'refused');
 });
 
 test('research survives Clear Brew and stays citable in a later session', async t => {
@@ -113,4 +118,43 @@ test('Brad\'s own edits need no provenance, and the log keeps its newest entries
   assert.equal(deck.research.length, RESEARCH_KEPT);
   assert.equal(deck.research.at(-1).id, `r${RESEARCH_KEPT + 3}`);
   assert.equal(researchLines(deck.research, 1)[0], `r${RESEARCH_KEPT + 3} (2026-12-19, "q${RESEARCH_KEPT + 2}"): nothing`);
+});
+
+test('a card already in the deck is grounded by the draft, and the pool still decides', async t => {
+  const s = setup(t, [{ reply: 'Same Mountains.', edits: [{ action: 'remove', name: 'Mountain' }, { action: 'add', name: 'Mountain', from: 'deck' }] },
+    { reply: 'Burn.', edits: [{ action: 'add', name: 'Burn Example', from: 'deck' }] }]);
+  let deck = await s.chat('Add a Mountain.');
+  assert.deepEqual(deck.turns[0].outcome, { status: 'applied', changes: ['−1 Mountain', '+1 Mountain (from deck)'] });
+  deck = await s.chat('Add Burn Example.');
+  assert.match(deck.turns[1].outcome.reasons[0], /^Burn Example is not in the deck yet, so "from": "deck" doesn't fit\./u);
+  // Grounded by the deck but over the copy limit: the pool's reason shows, not a citation complaint.
+  const extra = checkProvenance([{ action: 'add', name: 'Shock Example', from: 'deck' }], { catalog, draft: { commander: 'Red Boss', cards: [{ name: 'Shock Example', count: 1 }] } });
+  assert.equal(extra.ok, true);
+  assert.deepEqual(checkAdmittedInPool({ format: 'commander', commander: 'Red Boss', cards: [{ name: 'Shock Example', count: 2 }] }, extra.admitted, catalog),
+    ['Shock Example: 2 copies is over its copy limit of 1.']);
+  assert.match(checkProvenance([{ action: 'add', name: 'Shock Example', from: 'r4' }], { catalog, draft: { cards: [{ name: 'Shock Example', count: 1 }] } }).refusals[0],
+    /It is already in the deck: use "from": "deck"\./u);
+});
+
+test('his prompt asks for proposals, and an interview answer that slips in an edit is refused on the record', async t => {
+  const s = setup(t, [{ reply: 'Here is my read.', edits: [{ action: 'remove', name: 'Mountain' }] }]);
+  const deck = await s.home.chat(s.deck.id, { generation: s.deck.generation, message: 'What is this deck about?', interview: true });
+  assert.match(s.prompts[0][0].content, /Your edits are proposals: the Workshop applies or refuses them/u);
+  assert.deepEqual(deck.turns[0].outcome, { status: 'refused', reasons: ["Interview answers don't change the deck."] });
+  assert.equal(deck.draft.cards[0].count, 99);
+});
+
+test('a reply that is only a thinking loop is not prose: it is retried, never shown as his answer', async t => {
+  const loop = '<think><|channel>thought\n'.padEnd(2000, '<|channel>thought\n') + '<|channel></think>';
+  const outputs = [loop, { reply: 'A real answer.' }];
+  const raws = [];
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'steve-brew-loop-'));
+  const db = new DatabaseSync(path.join(dir, 'deck.sqlite'));
+  t.after(() => { db.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const home = createWorkshop({ db: () => db, load: () => catalog, directory: () => dir, recall: async () => ({ memories: [] }),
+    callModel: async () => { const next = outputs.shift(); raws.push(next); return { content: typeof next === 'string' ? next : JSON.stringify(next) }; } });
+  const deck = home.create('Loop');
+  const after = await home.chat(deck.id, { generation: deck.generation, message: 'Find a board wipe.' });
+  assert.equal(after.turns[0].reply, 'A real answer.');
+  assert.equal(raws.length, 2);
 });

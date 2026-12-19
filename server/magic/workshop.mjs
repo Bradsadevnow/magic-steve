@@ -3,7 +3,7 @@ import { archetypeChips } from './archetypes.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { magicIdentity } from './identity.mjs';
-import { extractJsonProposal } from '../llm.mjs';
+import { extractJsonProposal, stripModelWrapper } from '../llm.mjs';
 import { cardByName, loadCatalog } from './catalog.mjs';
 import { cardSearch, cardResultText, rulesLookup } from './card-tools.mjs';
 import { catalogRevision, copyLimit, deckFormat, formatName, poolStatus } from './card-pool.mjs';
@@ -31,7 +31,25 @@ export const BREW_REPLY_MAX = 30000;
 //   1 2026-12-19: decks are checked and searched through the shared card pool (card-pool.mjs).
 //   2 2026-12-19: Brew card searches are kept as a research log (r1, r2…); a card Steve adds must cite one, or a memory
 //     shown to him that names it, and pass the pool against the edited deck (brew-admission.mjs).
-export const WORKSHOP_VERSION = 2;
+//   3 2026-12-19: card search ranks by function tags ("burn", "board wipe"); "from": "deck" grounds a card already in the
+//     draft; each Brew turn keeps Steve's proposal apart from the Workshop's outcome, and his next prompt hears the
+//     outcome from the Workshop instead of from his own words.
+export const WORKSHOP_VERSION = 3;
+
+// The Workshop's word on a Brew turn's edit (the authoritative result, never Steve's description of it).
+export function editOutcome(turn) {
+  if (turn.outcome) return turn.outcome;
+  if (turn.changes?.length) return { status: 'applied', changes: turn.changes };
+  if (turn.editError) return { status: 'refused', reasons: [turn.editError] };
+  return null;
+}
+const outcomeNote = turn => {
+  const outcome = editOutcome(turn);
+  if (!outcome) return '';
+  return outcome.status === 'applied'
+    ? `(Workshop: your last proposed edit was applied: ${outcome.changes.join(' · ')}.)`
+    : `(Workshop: your last proposed edit was NOT applied, and the draft did not change: ${outcome.reasons.join(' ')})`;
+};
 
 // A card's pool refusal, said once: "Blue Spell: it is outside Token Boss's color identity."
 const refusal = status => `${status.name}: ${status.reason}.`;
@@ -373,8 +391,11 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
   // An answer that isn't JSON at all is plain prose: it can't carry a lookup or edits, so it is simply the reply.
   // Gemma answered Brew questions in prose 3 times out of 3 in a replay (2026-12-14); retrying cost a second call,
   // flattened the answer, and errored when the retry slipped too. Broken JSON (an attempt) still gets the retry.
+  // A thinking wrapper with no answer after it is not prose: on 2026-12-19, after an Unsloth runtime update, Gemma 12B
+  // once returned 44,665 characters of "<|channel>thought" inside <think>…</think> and nothing else, and it was shown
+  // as his reply. Cleaned of the wrapper and channel markers, an empty answer goes to the retry like broken JSON.
   const proseAnswer = (content, field) => {
-    const text = String(content ?? '').trim();
+    const text = stripModelWrapper(content).replace(/<\|?channel\|?>\s*\w*/gu, '').trim();
     return text && !/^(?:\{|```)/u.test(text) ? { [field]: text } : null;
   };
 
@@ -510,17 +531,21 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
         'Rules lookup example: {"reply":"I will check the rule.","lookup":{"kind":"rules","query":"equip"}}',
         'Draft change example: {"reply":"Swap a Forest for an Elf.","edits":[{"action":"remove","name":"Forest","count":1},{"action":"add","name":"Llanowar Elves","count":1,"from":"r12"}]}',
         'Put edits inside the JSON only if Brad asks you to change the deck. The app applies add, remove, or commander actions after you return the JSON.',
-        'Every add or commander edit needs "from": where you found the card. Use a research id (yourResearch, or the one a lookup result gives, like r12) whose results listed it, or a memory id from deckMemories (like m96) whose text names it. The card must also be legal in this deck after the edit. If you have not found a card by research yet, look it up first.',
+        'Every add or commander edit needs "from": where you found the card. Use a research id (yourResearch, or the one a lookup result gives, like r12) whose results listed it, a memory id from deckMemories (like m96) whose text names it, or "deck" for a card already in the draft. The card must also be legal in this deck after the edit. If you have not found a card by research yet, look it up first.',
+        'Your edits are proposals: the Workshop applies or refuses them after you answer, and tells you which. Write a change as a proposal ("I\'d swap a Mountain for Rift Bolt"), never as done.',
       ] : []),
     ].join('\n');
     // His past replies go back in the shape he is asked to answer in. As plain text, six turns of prose history
     // outweighed the JSON instruction and he answered in prose every time (2026-12-14).
-    // A refused edit goes back with the reply that carried it, so he sees why next time (2026-12-19).
-    const recent = deck.turns.slice(-12).flatMap(turn => [
-      { role: 'user', content: turn.message },
-      { role: 'assistant', content: JSON.stringify({ reply: turn.reply, ...(turn.editError && { edit_refused_by_app: turn.editError }) }) },
+    // The Workshop's outcome of each proposed edit reaches him as the Workshop's note at the start of the next message,
+    // never folded into his own words (2026-12-19).
+    const shown = deck.turns.slice(-12);
+    const recent = shown.flatMap((turn, index) => [
+      { role: 'user', content: [index ? outcomeNote(shown[index - 1]) : '', turn.message].filter(Boolean).join('\n') },
+      { role: 'assistant', content: JSON.stringify({ reply: turn.reply }) },
     ]);
-    const messages = [{ role: 'system', content: system }, ...recent, { role: 'user', content: text }];
+    const messages = [{ role: 'system', content: system }, ...recent,
+      { role: 'user', content: [shown.length ? outcomeNote(shown.at(-1)) : '', text].filter(Boolean).join('\n') }];
     let answer = await modelAnswer(messages, 'reply');
     let lookup = null;
     const turnId = randomUUID();
@@ -538,12 +563,18 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
     const reply = label(answer.reply, BREW_REPLY_MAX);
     const turn = { id: turnId, message: text, reply, at, ...(lookup && { lookup }), ...(saved && { version }),
       workshop: WORKSHOP_VERSION, catalog_revision: catalogRevision(catalog) };
-    // Interview questions ask about the deck, never for changes, so an edit he slips in is dropped.
+    // What he proposed, kept apart from what the Workshop did with it.
+    if (enabled && Array.isArray(answer.edits) && answer.edits.length) {
+      turn.proposal = { edits: answer.edits.slice(0, 20).map(edit => ({ action: label(edit?.action, 20), name: label(edit?.name, 180),
+        ...(edit?.count != null && { count: edit.count }), ...(edit?.from != null && { from: label(edit.from, 20) }) })) };
+    }
+    // Interview questions ask about the deck, never for changes, so an edit he slips in is refused.
+    if (enabled && interview && turn.proposal) turn.outcome = { status: 'refused', reasons: ['Interview answers don\'t change the deck.'] };
     if (enabled && !interview && Array.isArray(answer.edits) && answer.edits.length) {
       try {
         if (saved) throw new Error('Switch to Draft to make changes.');
         // Grounding (Stage 2): where each added card came from, then the whole batch, then the pool on the result.
-        const sources = checkProvenance(answer.edits, { catalog, research: deck.research ?? [], memories: deckMemories });
+        const sources = checkProvenance(answer.edits, { catalog, research: deck.research ?? [], memories: deckMemories, draft: deck.draft });
         if (!sources.ok) throw new Error(sources.refusals.join(' '));
         const edit = editDraft(deck.draft, answer.edits, catalog);
         const pool = checkAdmittedInPool(edit.next, sources.admitted, catalog);
@@ -561,7 +592,11 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
           deck.cardProvenance[item.oracle_id ?? item.name] = { name: item.name, from: item.from, turn: turnId, at,
             catalog_revision: item.catalog_revision ?? null, research_catalog_revision: item.research_catalog_revision ?? null, workshop: WORKSHOP_VERSION };
         }
-      } catch (error) { turn.editError = error.message; }
+        turn.outcome = { status: 'applied', changes: turn.changes };
+      } catch (error) {
+        turn.editError = error.message;
+        turn.outcome = { status: 'refused', reasons: [error.message] };
+      }
     }
     deck.turns.push(turn);
     write(deck);
