@@ -4018,6 +4018,21 @@ body.dock-folded .dock-unread { top: 12px; right: 12px; }
 .workshop-outcome--refused { color: #ffe0ef; background: linear-gradient(135deg, #3a1330cc, #2b1d3acc); border: 1px solid #ff7ac3aa;
   box-shadow: 0 0 14px #ff5fb455, inset 0 0 10px #ff5fb422; }
 .workshop-outcome--refused strong { color: #ff9fd4; text-shadow: 0 0 8px #ff5fb499; }
+/* Cards Steve recommended, checked against the deck's pool: green grounded, amber unverified, pink not allowed. */
+.workshop-checked { display: grid; gap: 6px; margin: 6px 0 2px; padding: 9px 12px; border-radius: 10px; background: linear-gradient(135deg, #1e1533e6, #16203ae6);
+  border: 1px solid #b98cff66; box-shadow: 0 0 14px #9d6bff33; animation: workshop-outcome-in .45s ease-out both; }
+.workshop-checked > strong { font-size: .78rem; letter-spacing: .08em; text-transform: uppercase; color: #d9b8ff; text-shadow: 0 0 8px #b07cff88; }
+.workshop-checked-list { display: grid; gap: 5px; }
+.workshop-checked-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; padding: 3px 6px; border-radius: 8px; border-left: 3px solid transparent; }
+.workshop-checked-row .card-chip { font-weight: 600; }
+.workshop-checked-note { color: #e9dcff; opacity: .85; overflow-wrap: anywhere; }
+.workshop-checked-row--grounded { border-left-color: #5cf0a8; background: #42e69a14; }
+.workshop-checked-row--grounded .card-chip { box-shadow: 0 0 8px #42e69a66; }
+.workshop-checked-row--unverified { border-left-color: #ffc85c; background: #ffc85c14; }
+.workshop-checked-row--unverified .card-chip { box-shadow: 0 0 8px #ffc85c55; }
+.workshop-checked-row--ineligible { border-left-color: #ff7ac3; background: #ff5fb414; }
+.workshop-checked-row--ineligible .card-chip { box-shadow: 0 0 8px #ff5fb466; text-decoration: line-through; text-decoration-color: #ff9fd4aa; }
+@media (prefers-reduced-motion: reduce) { .workshop-checked { animation: none; } }
 @keyframes workshop-outcome-in { from { opacity: 0; transform: translateY(-4px) scale(.98); filter: brightness(1.6); } to { opacity: 1; transform: none; filter: none; } }
 @media (prefers-reduced-motion: reduce) { .workshop-outcome { animation: none; } }
 .workshop-conversation { display: grid; align-content: start; gap: 8px; }

@@ -147,13 +147,17 @@ export function readQuery(data, query) {
   const concepts = [];
   data.tagSet ??= new Set((data.cards ?? []).flatMap(c => c.tags ?? []));
   if (rest && data.tagSet.has(rest)) return { concepts: [{ phrase: rest, tags: [rest] }], terms: [] };
+  // "1-drop", "2 drops": players mean mana value, not cards named Dead Drop (Gemma searched "1-drop creature", 2026-12-19).
+  let mv = null;
+  const drop = /\b(\d{1,2})[- ]?drops?\b/u.exec(rest);
+  if (drop) { mv = Number(drop[1]); rest = `${rest.slice(0, drop.index)} ${rest.slice(drop.index + drop[0].length)}`; }
   for (const [pattern, tags] of FUNCTION_TAGS) {
     const hit = pattern.exec(rest);
     if (!hit) continue;
     concepts.push({ phrase: hit[0], tags });
     rest = `${rest.slice(0, hit.index)} ${rest.slice(hit.index + hit[0].length)}`;
   }
-  return { concepts, terms: words(rest).filter(word => !FILLER.has(word)) };
+  return { concepts, terms: words(rest).filter(word => !FILLER.has(word)), mv };
 }
 
 // Scores, highest first: the exact card name, a function tag, a whole word of the name, the type line, part of a tag,
@@ -168,8 +172,10 @@ const SCORE = { exact: 1000, tag: 6, nameWord: 5, type: 3, tagPart: 2, namePart:
  */
 export function searchCards(data, { query = '', colors = null, type = null, format = null, maxMv = null, commander = null, xmageOnly = true, limit = 12 } = {}) {
   if (!data) return { cards: [], total: 0 };
+  // An exact name ranks that card first but never hides the rest: "sacrifice" names a card called Sacrifice, and on
+  // 2026-12-19 a Golgari creature search for it came back empty because only that card was kept.
   const exact = query ? cardByName(data, query) : null;
-  const { concepts, terms } = exact ? { concepts: [], terms: [] } : readQuery(data, query);
+  const { concepts, terms, mv: dropMv } = readQuery(data, query);
   const typeTerms = words(type);
   const deck = colorSet(colors).filter(c => c !== 'C');
   const out = [];
@@ -179,13 +185,11 @@ export function searchCards(data, { query = '', colors = null, type = null, form
     if (format && !c.legal.includes(format)) continue;
     if (commander === true && !c.commander) continue;
     if (maxMv != null && c.mv > maxMv) continue;
+    if (dropMv != null && c !== exact && c.mv !== dropMv) continue;
     if (colors && ![...c.identity].every(x => deck.includes(x))) continue;
     const typeLine = c.type.toLowerCase();
     if (typeTerms.length && !typeTerms.every(t => typeLine.includes(t))) continue;
-    if (exact) {
-      if (c === exact) out.push({ c, score: SCORE.exact });
-      continue;
-    }
+    if (c === exact) { out.push({ c, score: SCORE.exact }); continue; }
     let score = 0;
     let ok = true;
     const name = c.name.toLowerCase();

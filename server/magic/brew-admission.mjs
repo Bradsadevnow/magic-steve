@@ -94,3 +94,77 @@ export function checkAdmittedInPool(next, admitted, catalog) {
   }
   return refusals;
 }
+
+// Recommendations (Workshop version 4, 2026-12-19, Brad: "require sources and cite the card in the database"). A card
+// Steve puts forward in Brew without editing the deck still has to be one catalog card with a source, and the Workshop
+// says whether this deck could hold it. Nothing is refused (it is advice, not an edit); each card gets a verdict:
+//   grounded   — its source names it and the deck's pool allows it
+//   unverified — no source, or one that doesn't name it
+//   ineligible — the pool refuses it for this deck (the pool's reason wins over the source's)
+const BOLD = /\*\*([^*\n]{2,80})\*\*/gu;
+const MAX_RECOMMENDED = 12;
+
+/** Where a card came from, as an error string or null when the source holds. */
+function sourceProblem(card, from, { research, memories, inDraft }) {
+  if (!from) return 'no source given; search for it first';
+  if (from === 'deck') return inDraft(card) ? null : 'it is not in the deck';
+  if (/^r\d+$/u.test(from)) {
+    const entry = research.find(item => item.id === from);
+    if (!entry) return `${from} is not in this deck's research`;
+    return entry.cards.some(found => sameCard(found, card)) ? null : `${from} didn't list it`;
+  }
+  if (/^m\d+$/u.test(from)) {
+    const memory = memories.find(item => item.id === from);
+    if (!memory) return `${from} isn't one of the memories shown to you`;
+    return namesCard(memory.fact, card) ? null : `${from} doesn't name it`;
+  }
+  return `"${from}" is not a research id, memory id or "deck"`;
+}
+
+const cardFace = card => ({ oracle_id: card.oracle_id ?? null, cost: card.cost ?? '', type: card.type ?? '', text: card.text ?? '', art: card.art ?? null });
+
+/**
+ * Check the cards he recommended (his "cards" list), plus any card he bolded in the reply without listing. Cards
+ * already in the deck that he only mentions are left alone. Returns the verdicts in his order, bolded extras last.
+ */
+export function checkRecommendations(listed, reply, { catalog, research = [], memories = [], draft = null }) {
+  const format = draft?.format === 'modern' ? 'modern' : 'commander';
+  const inDraftNames = [draft?.commander, ...(draft?.cards ?? []).map(e => e.name), ...(draft?.sideboard ?? []).map(e => e.name)].filter(Boolean);
+  const inDraft = card => inDraftNames.some(name => cardByName(catalog, name) === card);
+  const verdicts = [];
+  const seen = new Set();
+  const judge = (card, from, why, named) => {
+    const pool = poolStatus(catalog, card.name, { format, commander: format === 'commander' ? draft?.commander || null : null,
+      count: Math.max(1, draft?.cards?.find(e => e.name === card.name)?.count ?? 1) });
+    const problem = sourceProblem(card, from, { research, memories, inDraft });
+    const verdict = !pool.eligible ? 'ineligible' : problem ? 'unverified' : 'grounded';
+    verdicts.push({ name: card.name, ...(from && { from }), ...(why && { why }), verdict,
+      ...(verdict === 'ineligible' && { reason: pool.reason }), ...(verdict === 'unverified' && { reason: named ? 'named in your reply without a source' : problem }),
+      ...cardFace(card) });
+    seen.add(card.name);
+  };
+  for (const item of (Array.isArray(listed) ? listed : []).slice(0, MAX_RECOMMENDED)) {
+    const name = String(item?.name ?? '').trim();
+    const card = cardByName(catalog, name);
+    if (!card) {
+      if (name) verdicts.push({ name, verdict: 'unverified', reason: 'not one catalog card; use its exact name' });
+      continue;
+    }
+    if (seen.has(card.name)) continue;
+    judge(card, String(item.from ?? '').trim(), String(item.why ?? '').trim().slice(0, 240), false);
+  }
+  for (const [, bolded] of String(reply ?? '').matchAll(BOLD)) {
+    const card = cardByName(catalog, bolded.trim());
+    if (!card || seen.has(card.name) || inDraft(card) || verdicts.length >= MAX_RECOMMENDED * 2) continue;
+    judge(card, '', '', true);
+  }
+  return verdicts;
+}
+
+/** The Workshop's note on his recommendations, for the start of his next message. */
+export function recommendationNote(verdicts = []) {
+  if (!verdicts.length) return '';
+  const mark = v => v.verdict === 'grounded' ? `${v.name} ✓ ${v.from}`
+    : v.verdict === 'ineligible' ? `${v.name} ✗ ${v.reason}` : `${v.name} ⚠ unverified (${v.reason})`;
+  return `(Workshop checked the cards you recommended: ${verdicts.map(mark).join(' · ')}.)`;
+}

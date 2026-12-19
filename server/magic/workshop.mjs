@@ -7,7 +7,7 @@ import { extractJsonProposal, stripModelWrapper } from '../llm.mjs';
 import { cardByName, loadCatalog } from './catalog.mjs';
 import { cardSearch, cardResultText, rulesLookup } from './card-tools.mjs';
 import { catalogRevision, copyLimit, deckFormat, formatName, poolStatus } from './card-pool.mjs';
-import { checkAdmittedInPool, checkProvenance, recordResearch, researchLines } from './brew-admission.mjs';
+import { checkAdmittedInPool, checkProvenance, checkRecommendations, recommendationNote, recordResearch, researchLines } from './brew-admission.mjs';
 import { gamesDir } from './record.mjs';
 import { cleanDeckDisplayName, colorSortRank, commanderPrecons, deckSignatureCards, LAUNCHERS_DIR, listDecks, modernDecks, parseDeck, readDeckDetail } from './decks.mjs';
 import { fileWorkshopBrewExchange } from '../deck-memory.mjs';
@@ -34,7 +34,10 @@ export const BREW_REPLY_MAX = 30000;
 //   3 2026-12-19: card search ranks by function tags ("burn", "board wipe"); "from": "deck" grounds a card already in the
 //     draft; each Brew turn keeps Steve's proposal apart from the Workshop's outcome, and his next prompt hears the
 //     outcome from the Workshop instead of from his own words.
-export const WORKSHOP_VERSION = 3;
+//   4 2026-12-19: every card he recommends is listed with a source and checked against the deck's pool (grounded,
+//     unverified or ineligible); bolded cards he didn't list are caught; up to three searches a turn.
+export const WORKSHOP_VERSION = 4;
+export const BREW_LOOKUPS = 3;
 
 // The Workshop's word on a Brew turn's edit (the authoritative result, never Steve's description of it).
 export function editOutcome(turn) {
@@ -43,7 +46,8 @@ export function editOutcome(turn) {
   if (turn.editError) return { status: 'refused', reasons: [turn.editError] };
   return null;
 }
-const outcomeNote = turn => {
+const outcomeNote = turn => [editNote(turn), recommendationNote(turn.recommendations)].filter(Boolean).join('\n');
+const editNote = turn => {
   const outcome = editOutcome(turn);
   if (!outcome) return '';
   return outcome.status === 'applied'
@@ -405,7 +409,7 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
   // Asked for something structured ("a pilot's guide"), Gemma answers with structured JSON instead of a reply
   // string: {"pilot_guide":{"overview":...,"mulligans":[...]}} (2 of 2 in a replay, 2026-12-14). That is his
   // answer, so it becomes readable markdown: keys as headings, lists as bullets. Lookups and edits keep their keys.
-  const ACTION_KEYS = new Set(['lookup', 'edits', 'playbook']);
+  const ACTION_KEYS = new Set(['lookup', 'edits', 'playbook', 'cards']);
   const words = key => String(key).replace(/[_-]+/gu, ' ').replace(/^\w/u, c => c.toUpperCase());
   function asMarkdown(value, depth = 2) {
     if (value == null) return '';
@@ -533,6 +537,7 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
         'Put edits inside the JSON only if Brad asks you to change the deck. The app applies add, remove, or commander actions after you return the JSON.',
         'Every add or commander edit needs "from": where you found the card. Use a research id (yourResearch, or the one a lookup result gives, like r12) whose results listed it, a memory id from deckMemories (like m96) whose text names it, or "deck" for a card already in the draft. The card must also be legal in this deck after the edit. If you have not found a card by research yet, look it up first.',
         'Your edits are proposals: the Workshop applies or refuses them after you answer, and tells you which. Write a change as a proposal ("I\'d swap a Mountain for Rift Bolt"), never as done.',
+        `Every card you recommend or suggest (not only edits) goes in a "cards" list with the same "from" sources, plus a short why: {"reply":"…","cards":[{"name":"Nested Shambler","from":"r4","why":"sac fodder that leaves Squirrels"}]}. Search before you recommend: you may look up to ${BREW_LOOKUPS} times in one turn, one lookup per answer. The Workshop checks each card you name against this deck's pool and shows Brad which are grounded, unverified or not allowed; bold a card name only when you mean that card.`,
       ] : []),
     ].join('\n');
     // His past replies go back in the shape he is asked to answer in. As plain text, six turns of prose history
@@ -547,22 +552,40 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
     const messages = [{ role: 'system', content: system }, ...recent,
       { role: 'user', content: [shown.length ? outcomeNote(shown.at(-1)) : '', text].filter(Boolean).join('\n') }];
     let answer = await modelAnswer(messages, 'reply');
-    let lookup = null;
+    const lookups = [];
     const turnId = randomUUID();
     const at = new Date().toISOString();
-    if (enabled && ['cards', 'rules'].includes(answer.lookup?.kind)) {
-      lookup = answer.lookup.kind === 'cards' ? search(answer.lookup, draft) : rulesLookup({ query: label(answer.lookup.query, 180) });
-      const filed = lookup.source === 'cards' && !lookup.missing
-        ? recordResearch(deck, lookup, { turn: turnId, at, catalog_revision: catalogRevision(catalog), workshop: WORKSHOP_VERSION }) : null;
-      if (filed) lookup.research_id = filed.id;
-      answer = await modelAnswer([...messages, { role: 'assistant', content: JSON.stringify(answer.lookup) },
-        { role: 'user', content: (filed ? `Research ${filed.id}. ` : '') + cardResultText(lookup) + '\nAnswer the original request with one JSON object containing a reply string. Use the lookup result and include edits only if I asked for a change.' }], 'reply');
+    // Up to BREW_LOOKUPS searches a turn (2026-12-19): a "what fills this slot?" answer needs more than one. Each card
+    // search is filed as research before he answers, so he can cite it.
+    let conversation = messages;
+    while (enabled && ['cards', 'rules'].includes(answer.lookup?.kind) && lookups.length < BREW_LOOKUPS) {
+      const found = answer.lookup.kind === 'cards' ? search(answer.lookup, draft) : rulesLookup({ query: label(answer.lookup.query, 180) });
+      const filed = found.source === 'cards' && !found.missing
+        ? recordResearch(deck, found, { turn: turnId, at, catalog_revision: catalogRevision(catalog), workshop: WORKSHOP_VERSION }) : null;
+      if (filed) found.research_id = filed.id;
+      lookups.push(found);
+      const left = BREW_LOOKUPS - lookups.length;
+      conversation = [...conversation, { role: 'assistant', content: JSON.stringify(answer.lookup) },
+        { role: 'user', content: (filed ? `Research ${filed.id}. ` : '') + cardResultText(found) + '\n' + (left
+          ? `Answer the original request with one JSON object containing a reply string, or return another lookup (${left} left this turn). List every card you recommend in "cards" with its source. Include edits only if I asked for a change.`
+          : 'That was your last lookup this turn. Answer the original request with one JSON object containing a reply string. List every card you recommend in "cards" with its source. Include edits only if I asked for a change.') }];
+      answer = await modelAnswer(conversation, 'reply');
     }
+    const lookup = lookups[0] ?? null;
     // A pilot's guide runs past 5,000 characters (cut at exactly 5,000 on 2026-12-14); 30,000 holds the most
     // Gemma can write in one Brew answer (8,192 tokens, set in index.mjs).
     const reply = label(answer.reply, BREW_REPLY_MAX);
-    const turn = { id: turnId, message: text, reply, at, ...(lookup && { lookup }), ...(saved && { version }),
+    const turn = { id: turnId, message: text, reply, at, ...(lookup && { lookup }), ...(lookups.length > 1 && { lookups }), ...(saved && { version }),
       workshop: WORKSHOP_VERSION, catalog_revision: catalogRevision(catalog) };
+    // Every card he recommends, checked against the deck's pool with its source (advice, so nothing is refused).
+    if (enabled && catalog) {
+      // A card his edit adds is put forward with the edit's source, so it isn't flagged as named without one.
+      const added = (Array.isArray(answer.edits) ? answer.edits : []).filter(edit => ['add', 'commander'].includes(edit?.action))
+        .map(edit => ({ name: edit.name, from: edit.from }));
+      const listed = [...(Array.isArray(answer.cards) ? answer.cards : []), ...added];
+      const recommendations = checkRecommendations(listed, reply, { catalog, research: deck.research ?? [], memories: deckMemories, draft: deck.draft });
+      if (recommendations.length) turn.recommendations = recommendations;
+    }
     // What he proposed, kept apart from what the Workshop did with it.
     if (enabled && Array.isArray(answer.edits) && answer.edits.length) {
       turn.proposal = { edits: answer.edits.slice(0, 20).map(edit => ({ action: label(edit?.action, 20), name: label(edit?.name, 180),

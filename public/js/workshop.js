@@ -903,6 +903,23 @@ export class Workshop {
         card.append(...lines.map(line => this.node('span', line, 'workshop-outcome-line')));
         entry.append(card);
       }
+      // The cards he recommended, as the Workshop checked them against this deck's pool (2026-12-19).
+      if (turn.recommendations?.length) {
+        const box = this.node('div', '', 'workshop-checked');
+        box.setAttribute('role', 'status');
+        box.append(this.node('strong', 'Checked against the pool'));
+        const MARK = { grounded: '✓', unverified: '⚠', ineligible: '✗' };
+        const list = this.node('div', '', 'workshop-checked-list');
+        for (const rec of turn.recommendations) {
+          const row = this.node('div', '', 'workshop-checked-row workshop-checked-row--' + rec.verdict);
+          const chip = this.cardChip(rec.name, MARK[rec.verdict] + ' ' + rec.name, rec);
+          const note = rec.verdict === 'grounded' ? 'from ' + rec.from + (rec.why ? ' · ' + rec.why : '') : rec.reason;
+          row.append(chip, this.node('small', note, 'workshop-checked-note'));
+          list.append(row);
+        }
+        box.append(list);
+        entry.append(box);
+      }
       if (turn.lookup?.cards?.length) {
         const results = this.node('details', '', 'workshop-chat-results');
         results.append(this.node('summary', 'Cards Steve looked up'));

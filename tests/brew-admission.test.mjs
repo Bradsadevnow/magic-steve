@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { createWorkshop } from '../server/magic/workshop.mjs';
+import { createWorkshop, WORKSHOP_VERSION } from '../server/magic/workshop.mjs';
 import { checkAdmittedInPool, checkProvenance, recordResearch, researchLines, RESEARCH_KEPT } from '../server/magic/brew-admission.mjs';
 
 const card = fields => ({ cost: '', mv: 1, colors: '', keywords: [], tags: [], commander: false, xmage: true,
@@ -45,7 +45,7 @@ test('a cited add is admitted, recorded with its provenance and shown with its s
   assert.equal(deck.research[0].id, 'r1');
   assert.deepEqual(deck.research[0].cards.map(c => c.oracle_id).sort(), ['o-burn', 'o-shock']);
   assert.equal(deck.cardProvenance['o-burn'].from, 'r1');
-  assert.equal(deck.cardProvenance['o-burn'].workshop, 3);
+  assert.equal(deck.cardProvenance['o-burn'].workshop, WORKSHOP_VERSION);
   assert.deepEqual(deck.turns[0].outcome, { status: 'applied', changes: ['−1 Mountain', '+1 Burn Example (from r1)'] });
   assert.deepEqual(deck.turns[0].proposal.edits[1], { action: 'add', name: 'Burn Example', from: 'r1' });
   assert.match(s.prompts[1].at(-1).content, /^Research r1\. /u);
@@ -157,4 +157,57 @@ test('a reply that is only a thinking loop is not prose: it is retried, never sh
   const after = await home.chat(deck.id, { generation: deck.generation, message: 'Find a board wipe.' });
   assert.equal(after.turns[0].reply, 'A real answer.');
   assert.equal(raws.length, 2);
+});
+
+test('recommended cards are checked: grounded, unverified, or not allowed in this deck, plus bolded cards he did not list', async t => {
+  const { checkRecommendations, recommendationNote } = await import('../server/magic/brew-admission.mjs');
+  const research = [];
+  recordResearch({ research }, { cards: [{ name: 'Burn Example', oracle_id: 'o-burn' }] }, { turn: 't', at: '2026-12-19', workshop: 4 });
+  const draft = { format: 'commander', commander: 'Red Boss', cards: [{ name: 'Mountain', count: 99 }] };
+  const reply = 'Try **Burn Example** first, or **Shock Example**. **Mountain** stays, and **Blue Boss** is off-color. **Not A Card** is bold too.';
+  const verdicts = checkRecommendations([
+    { name: 'Burn Example', from: 'r1', why: 'three to the face' },
+    { name: 'Unbuilt Burn', from: 'r1' },
+    { name: 'Invented Thing', from: 'r1' },
+  ], reply, { catalog, research, draft });
+  assert.deepEqual(verdicts.map(v => [v.name, v.verdict, v.reason ?? v.from]), [
+    ['Burn Example', 'grounded', 'r1'],
+    ['Unbuilt Burn', 'ineligible', 'XMage does not implement it'],
+    ['Invented Thing', 'unverified', 'not one catalog card; use its exact name'],
+    ['Shock Example', 'unverified', 'named in your reply without a source'],
+    ['Blue Boss', 'ineligible', "it is outside Red Boss's color identity"],
+  ], 'Mountain is in the deck and Not A Card is no card, so neither is flagged');
+  assert.equal(verdicts[0].why, 'three to the face');
+  assert.equal(verdicts[0].oracle_id, 'o-burn', 'the chip carries the card');
+  assert.equal(recommendationNote(verdicts.slice(0, 2)),
+    '(Workshop checked the cards you recommended: Burn Example ✓ r1 · Unbuilt Burn ✗ XMage does not implement it.)');
+});
+
+test('a Brew turn may search up to three times, files each search, and records what it recommended', async t => {
+  const s = setup(t, [search('damage'), { reply: 'One more.', lookup: { kind: 'cards', query: 'mountain' } }, search('damage'),
+    { reply: 'Play **Burn Example**.', cards: [{ name: 'Burn Example', from: 'r3', why: 'reach' }] }, { reply: 'Thanks.' }]);
+  let deck = await s.chat('What burn should I play?');
+  assert.deepEqual(deck.research.map(r => r.id), ['r1', 'r2', 'r3'], 'three searches filed');
+  assert.equal(deck.turns[0].lookups.length, 3);
+  assert.match(s.prompts[3].at(-1).content, /That was your last lookup this turn/u);
+  assert.equal(deck.turns[0].recommendations[0].verdict, 'grounded');
+  deck = await s.chat('Cool.');
+  assert.match(s.prompts.at(-1).at(-1).content, /^\(Workshop checked the cards you recommended: Burn Example ✓ r3\.\)\nCool\./u);
+  assert.match(s.prompts[0][0].content, /Every card you recommend or suggest \(not only edits\) goes in a "cards" list/u);
+});
+
+test('a fourth search in one turn is not run; his answer that asked for it stands', async t => {
+  const s = setup(t, [search('damage'), search('damage'), search('damage'), { reply: 'Out of looks.', lookup: { kind: 'cards', query: 'more' } }]);
+  const deck = await s.chat('Search a lot.');
+  assert.equal(deck.research.length, 3);
+  assert.equal(deck.turns[0].reply, 'Out of looks.');
+  assert.equal(s.prompts.length, 4);
+});
+
+test('a card his edit adds counts as put forward with the edit\'s source', async t => {
+  const s = setup(t, [search('damage'), { reply: 'Found burn.' }, { reply: "I'd swap in **Burn Example**.", edits: [{ action: 'remove', name: 'Mountain' }, { action: 'add', name: 'Burn Example', from: 'r1' }] }]);
+  await s.chat('Find burn.');
+  const deck = await s.chat('Swap one in.');
+  assert.equal(deck.turns[1].outcome.status, 'applied');
+  assert.deepEqual(deck.turns[1].recommendations.map(r => [r.name, r.verdict, r.from]), [['Burn Example', 'grounded', 'r1']]);
 });

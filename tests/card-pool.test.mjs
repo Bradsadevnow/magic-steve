@@ -99,8 +99,16 @@ test('search finds cards by what they do, and an exact name comes first', async 
   assert.deepEqual(names('graveyard hate'), ['Bog Example']);
   assert.deepEqual(names('protection'), ['Boots Example']);
   assert.deepEqual(names('ramp'), ['Burnished Example']);
-  assert.deepEqual(names('Shock Example'), ['Shock Example'], 'an exact name is that card');
+  assert.equal(names('Shock Example')[0], 'Shock Example', 'an exact name comes first');
+  // A card named like a common word comes first without hiding the cards that do the thing.
+  const sac = [...many, fn({ name: 'Sacrifice', identity: 'B', type: 'Instant', text: 'As an additional cost, sacrifice a creature.', edhrec_rank: 99 }),
+    fn({ name: 'Seer Example', identity: 'B', type: 'Creature', text: 'Sacrifice a creature: Scry 1.', edhrec_rank: 7 })];
+  const sd = { cards: sac, byName: new Map(sac.map(c => [c.name.toLowerCase(), c])) };
+  assert.deepEqual(searchCards(sd, { query: 'sacrifice' }).cards.map(c => c.name), ['Sacrifice', 'Burnished Example', 'Seer Example']);
+  assert.deepEqual(searchCards(sd, { query: 'sacrifice', type: 'creature' }).cards.map(c => c.name), ['Burnished Example', 'Seer Example']);
   assert.deepEqual(names('cheap burn'), ['Lightning Example', 'Shock Example'], 'filler words are ignored');
   assert.deepEqual(names('hate-graveyard'), ['Bog Example'], 'a tag name works as a query');
+  assert.deepEqual(searchCards(d, { query: '1-drop burn' }).cards.map(c => c.name), ['Lightning Example', 'Shock Example'], '"1-drop" means mana value 1');
+  assert.deepEqual(searchCards(d, { query: '2 drop burn' }).cards.map(c => c.name), [], 'no burn costs 2 here');
   assert.deepEqual(readQuery(d, 'cheap board wipe for white').concepts.map(c => c.phrase), ['board wipe']);
 });
