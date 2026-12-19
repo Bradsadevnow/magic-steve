@@ -28,7 +28,7 @@
  * text (read-only observation; it makes no move, so it doesn't go through the
  * Warden).
  */
-import { castChoice, hasPayment, paymentFields } from './mana-payment.mjs';
+import { castChoice, describeSources, hasPayment, paymentFields, strictSources } from './mana-payment.mjs';
 import { auditPolicyCompliance, clearViabilityReview, createViabilityLatch, detectReactiveOpportunities, evaluatePlanHealth, reactiveOpportunityLines, recordReactiveResponse, resolvePolicies, scheduleOutcome, scheduleTasks, taskMetrics, trackerLines, updatePlanHealth, verifyExceptionRequest, windowStatus } from './scheduler.mjs';
 import { defendRecheck } from './static-facts.mjs';
 import { settleSuspend, suspendRecord, watchSuspend, withSuspends } from './suspends.mjs';
@@ -1277,7 +1277,9 @@ async function playGameLoop({
       function validateMove(reply) {
         if (hasPayment(reply)) strictPaymentStop = paymentStop;
         if (strictPaymentStop && castChoice(p, reply.choice) && reply.auto_tap !== false) {
-          return { ok: false, error: 'Keep strict mana payment on this decision, or pass.' };
+          // A strict payment that failed is never swapped for auto-tap (no silent substitution); say what he can name.
+          const usable = strictSources(p.board);
+          return { ok: false, error: `Keep strict mana payment on this decision, or pass.${usable.length ? ` Sources strict payment can use now: ${describeSources(usable)}.` : ' No untapped source strict payment can use is left, so pass.'}` };
         }
         return validateReply(reply, p);
       }

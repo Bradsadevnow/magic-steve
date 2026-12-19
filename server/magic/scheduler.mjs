@@ -6,8 +6,8 @@
 // nothing reaches his prompt. Readiness comes from XMage's own legal list, so it can't call legal a move XMage refused.
 
 import { cardByName, loadCatalog } from './catalog.mjs';
-import { isLandCard, matchBasicLandPayment } from './decide.mjs';
-import { castChoice, hasPayment, paymentError } from './mana-payment.mjs';
+import { isLandCard } from './decide.mjs';
+import { castChoice, checkPayment, hasPayment, planFromSources } from './mana-payment.mjs';
 import { evaluateMechanicalConstraint, zoneCount, zoneMet } from './plans.mjs';
 import { aetherVialStatus, cardManaValue, isCreatureCard } from './static-facts.mjs';
 
@@ -731,12 +731,6 @@ export function resolvePolicies(ledger, p, {
   };
 }
 
-const BASIC_COLOR = {
-  Plains: 'W', Island: 'U', Swamp: 'B', Mountain: 'R', Forest: 'G', Wastes: 'C',
-  'Snow-Covered Plains': 'W', 'Snow-Covered Island': 'U', 'Snow-Covered Swamp': 'B',
-  'Snow-Covered Mountain': 'R', 'Snow-Covered Forest': 'G',
-};
-
 function hasManaAbility(card) {
   return !isLandCard(card) && Array.isArray(card?.rules) && card.rules.some(r => /\bAdd\b|\bmana\b/iu.test(String(r)));
 }
@@ -752,9 +746,6 @@ export function auditPolicyCompliance({ ledger, policyTrace, p, reply = {}, move
   const board = Array.isArray(p?.board) ? p.board : [];
   const you = board.find(s => s?.is_you) ?? null;
   const bf = Array.isArray(you?.battlefield) ? you.battlefield : [];
-  const untappedBasics = bf
-    .filter(c => isLandCard(c) && c?.tapped === false && Object.hasOwn(BASIC_COLOR, c.name) && !c.card_types?.includes('Creature') && c.id)
-    .map(c => ({ id: c.id, name: c.name, color: BASIC_COLOR[c.name] }));
   const manaPoolNonEmpty = Object.values(you?.mana_pool ?? {}).some(v => Number(v) > 0);
   const cast = reply?.choice != null ? castChoice(p, reply.choice) : null;
 
@@ -778,13 +769,15 @@ export function auditPolicyCompliance({ ledger, policyTrace, p, reply = {}, move
         .filter(c => c && c.tapped !== true && hasManaAbility(c));
       if (protectedMana.length) {
         const names = protectedMana.map(c => `${c.id} ${c.name}`).join(', ');
-        const explicitValid = hasPayment(reply) && !paymentError(reply, p);
-        if (explicitValid) {
+        // Environment 49: an explicit plan may name any mana source, so it complies only when it leaves the protected ones out.
+        const explicit = hasPayment(reply) ? checkPayment(reply, p) : null;
+        const namesProtected = explicit?.ok ? protectedMana.filter(c => explicit.entries.some(e => e.split(':')[0] === c.id)) : [];
+        if (explicit?.ok && !namesProtected.length) {
           audits.push({
             policy: tr.id, ref: tr.ref, category: 'cast_payment_preservation', mandatory,
             applicability: tr.outcome, status: 'compliant', disposition: 'ALLOW',
             protected_cards: protectedMana.map(c => c.id),
-            reason: `Explicit basic-land mana_plan (${reply.mana_plan}) excludes protected mana permanent ${names}.`,
+            reason: `Explicit mana_plan (${reply.mana_plan}) excludes protected mana permanent ${names}.`,
           });
           continue;
         }
@@ -797,15 +790,25 @@ export function auditPolicyCompliance({ ledger, policyTrace, p, reply = {}, move
           });
           continue;
         }
-        const basicCover = !manaPoolNonEmpty ? matchBasicLandPayment(cast.mana_cost, untappedBasics) : null;
-        if (basicCover) {
+        const found = !manaPoolNonEmpty ? planFromSources(cast.mana_cost, p.board, { exclude: protectedMana.map(c => c.id) }) : null;
+        const basicCover = found?.plan ?? null;
+        if (namesProtected.length) {
+          audits.push({
+            policy: tr.id, ref: tr.ref, category: 'cast_payment_preservation', mandatory,
+            applicability: tr.outcome, status: 'noncompliant',
+            disposition: mandatory ? 'HOLD' : 'ADVISORY',
+            protected_cards: protectedMana.map(c => c.id),
+            ...(basicCover && { preservable_mana_plan: basicCover.join(',') }),
+            reason: `Explicit mana_plan (${reply.mana_plan}) taps protected mana permanent ${namesProtected.map(c => `${c.id} ${c.name}`).join(', ')}${basicCover ? `; ${basicCover.join(',')} would pay ${cast.name} ${cast.mana_cost} without it` : ''}.`,
+          });
+        } else if (basicCover) {
           audits.push({
             policy: tr.id, ref: tr.ref, category: 'cast_payment_preservation', mandatory,
             applicability: tr.outcome, status: 'noncompliant',
             disposition: mandatory ? 'HOLD' : 'ADVISORY',
             protected_cards: protectedMana.map(c => c.id),
             preservable_mana_plan: basicCover.join(','),
-            reason: `Auto-tap payment threatens protected mana permanent ${names} while untapped basic lands (${basicCover.join(',')}) cover ${cast.name} ${cast.mana_cost}.`,
+            reason: `Auto-tap payment threatens protected mana permanent ${names} while other untapped sources (${basicCover.join(',')}) cover ${cast.name} ${cast.mana_cost}.`,
           });
         } else {
           audits.push({
@@ -813,7 +816,7 @@ export function auditPolicyCompliance({ ledger, policyTrace, p, reply = {}, move
             applicability: tr.outcome, status: 'unknown',
             disposition: mandatory ? 'HOLD' : 'ADVISORY',
             protected_cards: protectedMana.map(c => c.id),
-            reason: `Auto-tap payment impact on protected mana permanent ${names} cannot be ruled out from basic lands alone.`,
+            reason: `Auto-tap payment impact on protected mana permanent ${names} cannot be ruled out: no strict plan pays ${cast.name} ${cast.mana_cost} without it.`,
           });
         }
         continue;

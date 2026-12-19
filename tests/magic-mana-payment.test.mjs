@@ -63,16 +63,23 @@ test('Decision 65 preserves the strict payment through validation, Warden and br
 });
 
 test('strict preflight refuses incomplete, duplicate, incapable, foreign, or newly tapped sources', async () => {
-  for (const mana_plan of ['p39,p40', 'p39,p40,p49,p49', 'p39,p40,p49,p41', 'p39,p40,p49,p99']) {
+  for (const mana_plan of ['p39,p40', 'p39,p40,p49,p49', 'p39,p40,p49,p99']) {
     assert.equal(validateReply({ ...payment, mana_plan }, pending()).ok, false);
   }
+  // Environment 49: sources are judged by their mana abilities. Marwyn can tap for {G}, so she pays; summoning-sick,
+  // she can't (she was refused before only for not being a basic land).
+  assert.equal(validateReply({ ...payment, mana_plan: 'p39,p40,p49,p41' }, pending()).ok, true);
+  const sick = seat().map(pl => ({ ...pl, battlefield: pl.battlefield.map(c => c.id === 'p41' ? { ...c, summoning_sick: true } : c) }));
+  const refused = validateReply({ ...payment, mana_plan: 'p39,p40,p49,p41' }, pending(sick));
+  assert.equal(refused.ok, false);
+  assert.match(refused.error, /^Not legal: p41 Marwyn is a creature .*summoning sick/u);
   assert.equal(validateReply({ ...payment, auto_tap: true }, pending()).ok, false);
   assert.equal(validateReply({ choice: 'p64' }, pending()).ok, true);
   const { bridge, sent } = makeBridge({ stale: true });
   const result = await createTableWarden({ bridge }).act('steve', 'mtg_choose', payment, 'Keep Marwyn untapped.');
   assert.equal(sent.length, 0);
   assert.equal(result.payment.transmitted, null);
-  assert.match(result.payment.live_validation, /untapped basic land/u);
+  assert.match(result.payment.live_validation, /Not legal: p31 Swamp is tapped/u);
 });
 
 test('a bridge cancellation after partial payment records the tap sequence and restored resources', async () => {
@@ -127,4 +134,13 @@ test('the play loop supplies Warden with live bridge reads for explicit payment'
   assert.deepEqual(sent, [{ name: 'choose_action', args: payment }]);
   assert.equal(rows[0].delegated_payments[0].observed.status, 'matched');
   assert.equal(receipts[0].delegated_payment.observed.status, 'matched');
+});
+
+test('after a strict payment the next ordinary selection tells the bridge to drop the leftover plan, once', async () => {
+  const { bridge, sent } = makeBridge();
+  const warden = createTableWarden({ bridge });
+  await warden.act('steve', 'mtg_choose', payment, 'Keep Marwyn untapped.');
+  await warden.act('steve', 'mtg_choose', { choice: 'p64' }, 'Cast it normally.');
+  await warden.act('steve', 'mtg_choose', { choice: 'p64' }, 'Again.');
+  assert.deepEqual(sent.map(s => s.args), [payment, { choice: 'p64', auto_tap: true }, { choice: 'p64' }]);
 });

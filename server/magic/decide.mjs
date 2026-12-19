@@ -49,7 +49,7 @@ const handFacts = (c, board) => {
   return out;
 };
 import { lessonLine } from './lessons.mjs';
-import { hasPayment, paymentError, paymentFields } from './mana-payment.mjs';
+import { hasPayment, paymentError, paymentFields, planFromSources } from './mana-payment.mjs';
 import { magicIdentity } from './identity.mjs';
 import { graveyardCast, spellText } from './action-kinds.mjs';
 import path from 'node:path';
@@ -180,12 +180,16 @@ const PROMPTS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'prompts
  *  48 / 31 2026-12-18: a triggered or activated ability on the stack is drawn as the card's ability with its own text
  *      (Arclight Phoenix's return trigger read as the Phoenix, and Steve cast Fatal Push at it 11 times); a spell he
  *      started and passed inside is told back at the next priority stop with what was offered; a hold without
- *      "actions" defaults by card type (lands play_land, spells cast/activate). */
-export const TABLE_ENV_VERSION = 31;
+ *      "actions" defaults by card type (lands play_land, spells cast/activate).
+ *  49 / 32 2026-12-19: strict payment (mana_plan + auto_tap:false) takes any untapped source by its mana abilities,
+ *      not only basic lands (decision #24 of 2026-12-19_17-14-13 tapped Sea Gate Wreckage + Wastes for Mind Stone and
+ *      was refused as non-basic); mana beyond the cost is accepted and stays in the pool; a refusal says whether the
+ *      plan is not legal or legal but not supported by strict payment yet, and lists the sources it can use. */
+export const TABLE_ENV_VERSION = 32;
 // ENV_VERSION is every format game's environment (Modern and Commander share it; Brad moved to Modern on 2026-12-17
 // for 2-player balance). It was COMMANDER_TABLE_ENV_VERSION, and the history above says "Commander only" for the
 // versions from before the move. TABLE_ENV_VERSION is the legacy Table's.
-export const ENV_VERSION = 48;
+export const ENV_VERSION = 49;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -954,27 +958,27 @@ export function turnFeasibility(p, { recent = '' } = {}) {
     const cost = String(card.mana_cost ?? '').toUpperCase();
     const fixed = Boolean(cost && /^(?:\{(?:\d+|[WUBRGC])\})+$/u.test(cost) && !/ \/\/ /u.test(card.name || ''));
     if (!fixed) {
-      return { id: card.id, name: card.name, cost, status: 'unknown', text: `${card.id} ${card.name}${cost ? ` ${cost}` : ''}: unknown from basic lands alone (variable or alternate cost).` };
+      return { id: card.id, name: card.name, cost, status: 'unknown', text: `${card.id} ${card.name}${cost ? ` ${cost}` : ''}: unknown here (variable or alternate cost).` };
     }
-    const direct = matchBasicLandPayment(cost, untappedBasics);
+    // Environment 49: a strict plan from any source strict payment can use (lands, rocks), not basic lands alone.
+    // Untapped mana creatures are left out so the plan keeps them as blockers.
+    const keepCreatures = untappedCreatureMana.map(c => c.id);
+    const preserveNote = untappedCreatureMana.length ? ` — preserves ${untappedCreatureMana.map(c => c.name).join(', ')} untapped` : '';
+    const excessNote = plan => plan.excess.length ? `; leaves {${plan.excess.join('}{')}} in your pool` : '';
+    const direct = planFromSources(cost, [{ ...you, is_you: true }], { exclude: keepCreatures });
     if (direct) {
-      const preserveNote = untappedCreatureMana.length
-        ? ` — preserves ${untappedCreatureMana.map(c => c.name).join(', ')} untapped`
-        : '';
       return {
-        id: card.id, name: card.name, cost, status: 'available_now', mana_plan: direct,
-        text: `${card.id} ${card.name} ${cost}: payable now from untapped basic lands alone (${direct.join(',')})${preserveNote}.`,
+        id: card.id, name: card.name, cost, status: 'available_now', mana_plan: direct.plan,
+        text: `${card.id} ${card.name} ${cost}: payable now with "mana_plan": "${direct.plan.join(',')}"${excessNote(direct)}${preserveNote}.`,
       };
     }
     for (const drop of legalBasicLandDrops) {
-      const afterDrop = matchBasicLandPayment(cost, [...untappedBasics, drop]);
+      const played = { id: drop.id, name: drop.name, tapped: false, rules: [`{T}: Add {${drop.color}}.`] };
+      const afterDrop = planFromSources(cost, [{ ...you, is_you: true, battlefield: [...bf, played] }], { exclude: keepCreatures });
       if (afterDrop) {
-        const preserveNote = untappedCreatureMana.length
-          ? ` — preserves ${untappedCreatureMana.map(c => c.name).join(', ')} untapped`
-          : '';
         return {
-          id: card.id, name: card.name, cost, status: 'conditional_on_land_play', land: drop, mana_plan: afterDrop,
-          text: `${card.id} ${card.name} ${cost}: conditional — payable from basic lands after playing ${drop.id} ${drop.name}${preserveNote}.`,
+          id: card.id, name: card.name, cost, status: 'conditional_on_land_play', land: drop, mana_plan: afterDrop.plan,
+          text: `${card.id} ${card.name} ${cost}: conditional — payable with "mana_plan": "${afterDrop.plan.join(',')}" after playing ${drop.id} ${drop.name}${excessNote(afterDrop)}${preserveNote}.`,
         };
       }
     }
@@ -998,12 +1002,12 @@ export function turnFeasibility(p, { recent = '' } = {}) {
     if (untappedNonbasics.length || untappedOtherMana.length || untappedCreatureMana.length) {
       return {
         id: card.id, name: card.name, cost, status: 'conditional_or_unknown',
-        text: `${card.id} ${card.name} ${cost}: not covered by untapped basic lands alone (${untappedBasics.length} basic available; requires nonbasic/nonland mana or unavailable).`,
+        text: `${card.id} ${card.name} ${cost}: no strict plan from your untapped sources (it may need a mana ability strict payment can't use yet; auto-tap may still pay it).`,
       };
     }
     return {
       id: card.id, name: card.name, cost, status: 'unpayable_now',
-      text: `${card.id} ${card.name} ${cost}: unpayable from untapped basic lands now (${untappedBasics.length} available).`,
+      text: `${card.id} ${card.name} ${cost}: unpayable from your untapped mana sources now.`,
     };
   });
 
@@ -1394,18 +1398,17 @@ export function protectedManaGuidance(p, policyTrace) {
   if (!protectedMap.size) return null;
 
   const protectedList = [...protectedMap.values()].map(({ card, policies }) => `${card.id} ${card.name} (${policies.join(', ')})`).join('; ');
-  const poolNonEmpty = Object.values(you.mana_pool ?? {}).some(v => Number(v) > 0);
-  const basics = ownUntappedBasics(you);
   const covered = [];
   const uncovered = [];
   for (const cast of casts) {
-    const plan = !poolNonEmpty ? matchBasicLandPayment(cast.mana_cost, basics) : null;
-    if (plan) covered.push(`${cast.name} (${cast.id}) -> "mana_plan": "${plan.join(',')}", "auto_tap": false`);
+    // Environment 49: any source strict payment can use, except the protected ones.
+    const found = planFromSources(cast.mana_cost, p.board, { exclude: [...protectedMap.keys()] });
+    if (found) covered.push(`${cast.name} (${cast.id}) -> "mana_plan": "${found.plan.join(',')}", "auto_tap": false`);
     else uncovered.push(`${cast.name} (${cast.id})`);
   }
-  const lines = [`Active policy protects untapped mana permanent ${protectedList}: XMage auto-tap may tap it unless you specify basic-land payment.`];
-  if (covered.length) lines.push(`Basic-land payment preserving protected permanent(s): ${covered.join(' | ')}.`);
-  if (uncovered.length) lines.push(`Not verifiable from basic lands alone: ${uncovered.join(', ')}.`);
+  const lines = [`Active policy protects untapped mana permanent ${protectedList}: XMage auto-tap may tap it unless you name the sources to pay with.`];
+  if (covered.length) lines.push(`Payment preserving protected permanent(s): ${covered.join(' | ')}.`);
+  if (uncovered.length) lines.push(`No strict plan without the protected permanent(s): ${uncovered.join(', ')}.`);
   return lines.join('\n');
 }
 
@@ -1582,7 +1585,7 @@ export function renderDecision(p, { recent = '', feasibility = false, paymentGui
     }
   } else if (p.respond_with) out.push(`Answer format: ${p.respond_with}`);
   if (p.action_type === 'GAME_SELECT' && p.choices?.some(card => card.action === 'cast')) {
-    out.push('Optional explicit payment for a fixed-cost spell: include "mana_plan" as an ordered comma-separated list of your untapped basic land IDs and "auto_tap": false.');
+    out.push('Optional explicit payment for a fixed-cost spell: include "mana_plan" as an ordered comma-separated list of the untapped mana sources to tap (lands, mana rocks, creatures that can tap) and "auto_tap": false. A source with several mana abilities takes its color, like "p12:R". Mana beyond the cost stays in your pool.');
     const guidance = typeof paymentGuidance === 'string' ? paymentGuidance : null;
     if (guidance) out.push(guidance);
   }

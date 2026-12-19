@@ -18,7 +18,7 @@
  * unless Brad flips it on.
  */
 import { Boundary, Gate } from '../tools/gate.mjs';
-import { castChoice, hasPayment, observePayment, paymentError, paymentFields } from './mana-payment.mjs';
+import { castChoice, checkPayment, hasPayment, observePayment, paymentError, paymentFields } from './mana-payment.mjs';
 import { Coordinator } from '../tools/coordinator.mjs';
 
 const ID = 'p[0-9]+';
@@ -95,9 +95,18 @@ export function nomination(verb, args, rationale) {
   return `${why}\nNOMINATE what=game/table verb=${verb} args=${argText}`;
 }
 
-async function executeChoice(bridge, args) {
+// The bridge keeps a strict plan (with auto-tap off) after it pays, until a later selection says auto_tap: true. Left
+// alone, Steve's next ordinary cast would be cancelled for an "exhausted" plan (seen live in the 2026-12-19 payment
+// fixture), so the first selection after a strict payment carries auto_tap: true, which makes the bridge drop the plan.
+async function executeChoice(bridge, args, mana = {}) {
   const payload = bridgeArgs(args);
-  if (!hasPayment(payload)) return bridge.call('choose_action', payload);
+  if (!hasPayment(payload)) {
+    if (!mana.planLeft || payload.choice === 'no') return bridge.call('choose_action', payload);
+    const live = await bridge.readChoice().catch(() => null);
+    if (live?.action_type !== 'GAME_SELECT') return bridge.call('choose_action', payload);
+    mana.planLeft = false;
+    return bridge.call('choose_action', { ...payload, auto_tap: true });
+  }
   const payment = { authorized: paymentFields(payload), transmitted: null, observed: null };
   try {
     const before = await bridge.readObservation();
@@ -108,12 +117,17 @@ async function executeChoice(bridge, args) {
     const source = castChoice(live, payload.choice);
     const sources = before.players.find(player => player.is_you === true)?.battlefield ?? [];
     payment.source_names = Object.fromEntries(sources.filter(card => card.id).map(card => [card.id, card.name]));
-    payment.transmitted = paymentFields(payload);
-    const response = await bridge.call('choose_action', payload);
+    // Environment 49: "p12:R" goes to the bridge as the ability's index ("p12:1"); mana beyond the cost is expected.
+    const check = checkPayment(payload, { ...live, board: before.players });
+    const wire = { ...payload, mana_plan: check.wire };
+    payment.transmitted = paymentFields(wire);
+    payment.expected = { produced: check.produced, excess: check.excess };
+    const response = await bridge.call('choose_action', wire);
+    if (response?.mana_plan_set === true) mana.planLeft = true;
     payment.bridge_accepted_plan = response.mana_plan_set ?? null;
     try {
       const after = await bridge.readObservation(before.snapshot_id);
-      payment.observed = observePayment(before, after, payload.choice, source, payload, response);
+      payment.observed = observePayment(before, after, payload.choice, source, wire, response);
       if (payment.observed.status === 'matched' && payment.bridge_accepted_plan !== true) {
         payment.observed.status = 'discrepancy';
         payment.observed.reason = 'The bridge did not acknowledge storing the payment plan.';
@@ -137,8 +151,9 @@ async function executeChoice(bridge, args) {
  */
 export function createTableWarden({ bridge, spec = TABLE_SPEC } = {}) {
   const boundary = new Boundary(spec);
+  const mana = { planLeft: false };
   const meta = {
-    mtg_choose: { kind: 'game', source: null, fulfill: (a) => executeChoice(bridge, a) },
+    mtg_choose: { kind: 'game', source: null, fulfill: (a) => executeChoice(bridge, a, mana) },
     mtg_pass: { kind: 'game', source: null, fulfill: () => bridge.call('choose_action', { choice: 'no' }) },
     mtg_chat: { kind: 'game', source: null, fulfill: (a) => bridge.call('send_chat_message', { message: a.message }) },
     mtg_concede: { kind: 'game', source: null },
