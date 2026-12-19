@@ -5712,3 +5712,106 @@ body.pp-seat-steven .pp-app h2 { color: #cdb8ff; }
 .workshop-research-entry.is-flash { box-shadow: 0 0 0 2px #ff8fcf, 0 0 24px #ff8fcfaa; transition: box-shadow .3s; }
 @media (max-width: 720px) { .workshop-swap-flow { grid-template-columns: 1fr; } .workshop-swap-arrow { transform: rotate(90deg); justify-self: center; } }
 @media (prefers-reduced-motion: reduce) { .workshop-considering-count { animation: none; } }
+
+/* Workshop Stage 5: the 💧 Mana view (Deck · Odds · Pilot) */
+.mana-panel { display: grid; gap: 12px; padding: 4px 2px 8px; }
+.mana-tabs, .mana-modes { display: flex; flex-wrap: wrap; gap: 6px; }
+.mana-tab, .mana-mode {
+  border: 1px solid #b691d64d; background: #1a1330b3; color: #e7dcf3; border-radius: 999px;
+  padding: 5px 13px; font: 650 .82rem system-ui, sans-serif; cursor: pointer; transition: box-shadow 160ms ease, background 160ms ease;
+}
+.mana-tab[aria-pressed="true"], .mana-mode[aria-pressed="true"] {
+  background: linear-gradient(135deg, #8f5bd2cc, #d766b0b8); border-color: #f2b5ef99; box-shadow: 0 0 14px #d77fe066;
+}
+.mana-tab.is-pilot { border-style: dashed; }
+.mana-tab.is-pilot[aria-pressed="true"] { background: linear-gradient(135deg, #3f5a7acc, #5b7fa7b8); border-color: #9fd2ff88; box-shadow: 0 0 14px #7fc4ff55; }
+.mana-body { display: grid; gap: 12px; }
+.mana-colors { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; }
+.mana-color {
+  --mana: #c2ccd8; position: relative; overflow: hidden; display: grid; gap: 7px; padding: 11px 12px;
+  border-radius: 14px; border: 1px solid color-mix(in srgb, var(--mana) 45%, transparent);
+  background: radial-gradient(120% 90% at 0% 0%, color-mix(in srgb, var(--mana) 22%, transparent), #140f25e6 62%);
+  box-shadow: 0 0 18px color-mix(in srgb, var(--mana) 18%, transparent), inset 0 0 0 1px #ffffff08;
+  animation: mana-rise 420ms ease both;
+}
+.mana-color::after {
+  content: ''; position: absolute; inset: -40% -10% auto auto; width: 90px; height: 90px; border-radius: 50%;
+  background: radial-gradient(circle, color-mix(in srgb, var(--mana) 40%, transparent), transparent 70%); opacity: .55; pointer-events: none;
+  animation: mana-glimmer 4.5s ease-in-out infinite;
+}
+.mana-color header { display: flex; align-items: center; gap: 7px; color: #f3ecfa; }
+.mana-big { margin: 0; color: #d9cbe7; font-size: .84rem; }
+.mana-big b { font-size: 1.7rem; color: #fff; text-shadow: 0 0 12px var(--mana); margin-right: 2px; }
+.mana-bar { display: flex; height: 9px; border-radius: 99px; overflow: hidden; background: #ffffff12; }
+.mana-seg { min-width: 4px; }
+.mana-seg.is-direct { background: var(--mana); box-shadow: 0 0 8px var(--mana); }
+.mana-seg.is-fetch { background: repeating-linear-gradient(135deg, var(--mana) 0 5px, color-mix(in srgb, var(--mana) 55%, #000) 5px 9px); }
+.mana-seg.is-any { background: linear-gradient(90deg, #f2dfa9, #72c9ef, #bba5d5, #f48c76, #87d6a4); }
+.mana-seg.is-conditional { background: color-mix(in srgb, var(--mana) 35%, #2a2140); }
+.mana-facts { margin: 0; padding: 0; list-style: none; display: grid; gap: 2px; color: #cdbfdc; font-size: .76rem; }
+.mana-needs { display: grid; gap: 4px; }
+.mana-need summary { cursor: pointer; color: #efe6f8; font-size: .8rem; padding: 3px 7px; border-radius: 8px; background: #ffffff0d; list-style: none; }
+.mana-need summary::before { content: '◆ '; color: var(--mana); }
+.mana-need.is-hybrid summary::before { content: '◈ '; }
+.mana-need.is-phyrexian summary, .mana-need.is-twobrid summary { opacity: .78; font-style: italic; }
+.mana-need[open] summary { background: color-mix(in srgb, var(--mana) 20%, transparent); }
+.mana-cards { display: flex; flex-wrap: wrap; gap: 4px; padding: 5px 2px 2px; }
+.mana-card-chip {
+  border: 1px solid #c9a6e94d; background: #ffffff0f; color: #f1e9f8; border-radius: 999px; padding: 2px 9px;
+  font: 600 .76rem system-ui, sans-serif; cursor: pointer; text-align: left;
+}
+.mana-card-chip:hover { box-shadow: 0 0 10px #d98fe066; border-color: #f1b8ef88; }
+.mana-symbols, .mana-makes { display: inline-flex; align-items: center; gap: 3px; flex-wrap: wrap; }
+.mana-makes em { color: #cbb8dc; font-size: .72rem; font-style: normal; padding: 0 4px; border-radius: 6px; background: #ffffff0f; }
+.mana-tags { color: #ad9fbf; font-size: .72rem; }
+.mana-unread { border: 1px dashed #f0c27a88; border-radius: 12px; padding: 8px 11px; background: #3a2a1440; color: #f4e2c4; font-size: .8rem; }
+.mana-unread ul { margin: 4px 0 0; padding-left: 18px; }
+.mana-sources > summary, .mana-assumptions > summary { cursor: pointer; color: #e7dbf3; font-weight: 650; font-size: .84rem; }
+.mana-source-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 4px; }
+.mana-source-list li { display: grid; grid-template-columns: minmax(150px, 1.2fr) minmax(90px, .8fr) minmax(120px, 1fr); align-items: center; gap: 8px; padding: 4px 6px; border-radius: 9px; background: #ffffff08; }
+.mana-source-list.is-pilot li { grid-template-columns: minmax(150px, 1fr) auto minmax(180px, 2fr) auto; }
+.mana-odds-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
+.mana-odds-head h3 { margin: 0; color: #f6eefc; font-size: 1rem; text-shadow: 0 0 12px #d885e366; }
+.mana-drops { display: grid; grid-template-columns: repeat(6, minmax(70px, 1fr)); gap: 8px; }
+.mana-drop {
+  --p: 0; display: grid; place-items: center; gap: 1px; aspect-ratio: 1; max-width: 104px; width: 100%; justify-self: center; border-radius: 50%;
+  background: radial-gradient(circle, #160f28 58%, transparent 59%), conic-gradient(#e889d8 calc(var(--p) * 360deg), #ffffff14 0);
+  box-shadow: 0 0 calc(var(--p) * 18px) #d77fe055; align-content: center; animation: mana-rise 420ms ease both;
+}
+.mana-drop b { color: #fff; font-size: 1.05rem; }
+.mana-drop span { color: #c9b9da; font-size: .68rem; }
+.mana-colors.is-odds { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
+.mana-worst { margin: 0; color: #d6c8e4; font-size: .78rem; }
+.mana-odds-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; max-height: 420px; overflow: auto; }
+.mana-odds-list li {
+  --p: 0; --u: 0; display: grid; grid-template-columns: minmax(150px, 1.3fr) auto auto minmax(90px, 1fr) 44px 52px auto; align-items: center; gap: 8px;
+  padding: 4px 7px; border-radius: 9px; background: #ffffff08;
+}
+.mana-odds-list li b { color: #fff; text-align: right; font-size: .84rem; }
+.mana-odds-bar { position: relative; height: 8px; border-radius: 99px; background: #ffffff12; overflow: hidden; }
+.mana-odds-bar::before, .mana-odds-bar::after { content: ''; position: absolute; inset: 0 auto 0 0; border-radius: 99px; }
+.mana-odds-bar::before { width: calc(var(--u) * 100%); background: #b892dd40; }
+.mana-odds-bar::after {
+  width: calc(var(--p) * 100%);
+  background: linear-gradient(90deg, #f07b8e, #f0c27a calc(70% / max(var(--p), .01)), #8be0a8 calc(100% / max(var(--p), .01)));
+  box-shadow: 0 0 9px #f3a8de66;
+}
+.mana-upper { color: #b6a4cb; font-size: .74rem; }
+.mana-sim { color: #f0c27a; font-size: .68rem; border: 1px solid #f0c27a66; border-radius: 6px; padding: 0 4px; }
+.mana-assumptions ul { margin: 6px 0 0; padding-left: 18px; color: #cdbfdc; font-size: .78rem; display: grid; gap: 3px; }
+.mana-pilot-banner { display: grid; gap: 3px; border: 1px solid #9fd2ff55; border-radius: 12px; padding: 9px 12px; background: linear-gradient(135deg, #1b2a4080, #1a1330cc); color: #dceaff; font-size: .8rem; }
+.mana-pilot-banner strong { color: #f0f7ff; font-size: .86rem; }
+.mana-pilot-totals { display: flex; flex-wrap: wrap; gap: 6px; }
+.mana-status { font-size: .72rem; font-weight: 700; border-radius: 999px; padding: 2px 9px; white-space: nowrap; border: 1px solid transparent; }
+.mana-status.is-supported { color: #b9f5cf; background: #1f4a3366; border-color: #8be0a866; }
+.mana-status.is-unsupported { color: #ffd1c4; background: #4a252066; border-color: #f48c7666; }
+.mana-status.is-conditional { color: #ffe9b8; background: #4a3a1a66; border-color: #f0c27a66; }
+.mana-status.is-none { color: #d5cbe2; background: #ffffff10; border-color: #ffffff22; }
+.mana-status.is-unknown { color: #e8d4ff; background: #3a2a5466; border-color: #b691d6aa; border-style: dashed; }
+.mana-reason { color: #d8cbe6; font-size: .76rem; }
+@keyframes mana-rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes mana-glimmer { 0%, 100% { opacity: .35; transform: scale(.9); } 50% { opacity: .7; transform: scale(1.08); } }
+@media (prefers-reduced-motion: reduce) { .mana-color, .mana-drop { animation: none; } .mana-color::after { animation: none; } }
+@media (max-width: 760px) { .mana-drops { grid-template-columns: repeat(3, 1fr); } .mana-odds-list li, .mana-source-list li, .mana-source-list.is-pilot li { grid-template-columns: 1fr auto; } }
+.mana-symbols.is-hybrid { gap: 1px; padding: 1px 4px; border-radius: 999px; border: 1px dashed #e7c6f580; background: #ffffff0d; }
+.mana-symbols.is-hybrid i { color: #d9c5ea; font-style: normal; font-size: .7rem; }

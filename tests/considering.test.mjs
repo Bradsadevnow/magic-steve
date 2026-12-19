@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { createWorkshop } from '../server/magic/workshop.mjs';
+import { createWorkshop, WORKSHOP_VERSION } from '../server/magic/workshop.mjs';
 import { boardLines, normalizeSwap } from '../server/magic/considering.mjs';
 
 const card = fields => ({ cost: '{R}', mv: 1, colors: '', keywords: [], tags: [], commander: false, xmage: true, rarity: 'common',
@@ -43,7 +43,7 @@ test('a swap with every field is filed and waits; the deck does not change until
   assert.deepEqual([entry.id, entry.status, entry.by, entry.rationale, entry.improvement, entry.tradeoffs],
     ['c1', 'pending', 'steve', full.rationale, full.improvement, full.tradeoffs]);
   assert.deepEqual(entry.in, [{ name: 'Burn Example', count: 2, zone: 'main', from: 'r1', research_catalog_revision: '2026-12-14' }]);
-  assert.equal(entry.workshop, 6);
+  assert.equal(entry.workshop, WORKSHOP_VERSION);
   assert.ok(entry.catalog_revision && Number.isInteger(entry.generation));
   assert.deepEqual(entry.preview, ['−2 Mountain', '+2 Burn Example']);
   assert.equal(s.deck.draft.cards.find(c => c.name === 'Mountain').count, 56);

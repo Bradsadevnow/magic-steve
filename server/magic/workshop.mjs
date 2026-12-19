@@ -10,6 +10,8 @@ import { catalogRevision, copyLimit, deckFormat, formatName, poolCard, poolSearc
 import { checkRecommendations, recommendationNote, recordResearch, researchLines } from './brew-admission.mjs';
 import { boardLines, checkSwap, fileSwap, normalizeSwap, swapEdits, swapNote, swapsFrom } from './considering.mjs';
 import { gamesDir } from './record.mjs';
+import { manaAnalysis, manaBrief } from './mana.mjs';
+import { pilotDiagnostics } from './mana-pilot.mjs';
 import { cleanDeckDisplayName, colorSortRank, commanderPrecons, deckSignatureCards, LAUNCHERS_DIR, listDecks, modernDecks, parseDeck, readDeckDetail } from './decks.mjs';
 import { fileWorkshopBrewExchange } from '../deck-memory.mjs';
 import { interviewMessages } from './starter-interview.mjs';
@@ -42,7 +44,9 @@ export const BREW_REPLY_MAX = 30000;
 //     the reply and refuses the edit.
 //   6 2026-12-19: the Considering board. Steve proposes swaps (out, in with provenance, rationale, improvement,
 //     tradeoffs) and Brad accepts or rejects them; Steve no longer edits the deck. Versions record accepted swaps.
-export const WORKSHOP_VERSION = 6;
+//   7 2026-12-19: mana analysis. deckStats.mana gives him requirements, potential sources and source availability
+//     estimates (mana.mjs, mana_model 1); Pilot diagnostics (mana-pilot.mjs) are Brad's only.
+export const WORKSHOP_VERSION = 7;
 export const BREW_LOOKUPS = 3;
 
 // The Workshop's word on a Brew turn's edit (the authoritative result, never Steve's description of it).
@@ -100,6 +104,9 @@ export function checkDraft(draft, catalog) {
   return { count, side, ready: issues.length === 0, issues, catalog_revision: catalogRevision(catalog) };
 }
 
+/** Brad's view of the analysis: Deck and Odds plus the harness's Pilot diagnostics. Not for prompts. */
+export const withPilot = (analysis, draft, catalog) => ({ ...analysis, pilot: catalog ? pilotDiagnostics(draft, catalog) : null });
+
 export function analyzeDeck(draft, catalog) {
   const mainCount = draft.cards.reduce((sum, entry) => sum + entry.count, 0);
   let covered = 0;
@@ -156,9 +163,11 @@ export function analyzeDeck(draft, catalog) {
   }
 
   const commander = cardByName(catalog, draft.commander);
+  // Deck and Odds only. Pilot diagnostics are added by withPilot() for Brad's view and never reach Steve.
+  const mana = catalog ? manaAnalysis(draft, catalog, { format: deckFormat(draft.format) }) : null;
   const sideboardCount = (draft.sideboard ?? []).reduce((sum, entry) => sum + (entry.count || 0), 0);
   return {
-    mainCount, covered, sideboardCount, catalogReady: Boolean(catalog), curve, composition: [land, spell], colors,
+    mainCount, covered, sideboardCount, catalogReady: Boolean(catalog), mana, curve, composition: [land, spell], colors,
     types: [...types.values()].sort((a, b) => b.count - a.count || a.label.localeCompare(b.label)),
     roles: [...roles.values()], cards,
     commanderArt: commander?.art ?? null, commanderIdentity: commander?.identity ?? '',
@@ -298,7 +307,7 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
   function detail(id) {
     const { undo, ...deck } = read(id);
     const catalog = load();
-    return { ...deck, canUndo: Boolean(undo), checks: checkDraft(deck.draft, catalog), games: history(id), analysis: analyzeDeck(deck.draft, catalog),
+    return { ...deck, canUndo: Boolean(undo), checks: checkDraft(deck.draft, catalog), games: history(id), analysis: withPilot(analyzeDeck(deck.draft, catalog), deck.draft, catalog),
       art: cardByName(catalog, deck.draft.commander)?.art ?? null,
       boardCards: boardFaces(deck.considering, catalog),
       colors: cardByName(catalog, deck.draft.commander)?.identity ?? '' };
@@ -629,7 +638,9 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
     const deck = read(id);
     const saved = version == null ? null : deck.versions.find(item => item.version === version);
     if (version != null && !saved) throw new Error('Saved version not found.');
-    return analyzeDeck(saved?.draft ?? deck.draft, load());
+    const draft = saved?.draft ?? deck.draft;
+    const catalog = load();
+    return withPilot(analyzeDeck(draft, catalog), draft, catalog);
   }
 
   async function chat(id, { generation, message, version = null, branch = 'main', interview = false } = {}) {
@@ -648,6 +659,7 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
       mainCount: stats.mainCount, catalogCoverage: stats.covered, printedNonlandManaCurve: counts(stats.curve),
       composition: counts(stats.composition), primaryTypes: counts(stats.types), coloredCostSymbols: counts(stats.colors),
       taggedRoles: counts(stats.roles),
+      ...(stats.mana && { mana: manaBrief(stats.mana) }),
     };
     const currentDeckCards = [draft.commander, ...draft.cards.map(c => c.name), ...(draft.sideboard ?? []).map(c => c.name)].filter(Boolean);
     const recalled = await recall(text, {
@@ -685,6 +697,7 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
         games: history(id).slice(0, 5).map(gameLine),
       }),
       'Deck stats are from the list, excluding the commander and sideboard. Color counts are cost symbols, not mana sources. Role counts cover catalog tags only.',
+      stats.mana ? 'deckStats.mana describes the list: what costs require at each mana value, what lands could produce, and source availability estimates (the chance the sources seen could pay a card\'s colored pips, under the listed assumptions). A mana value is not the turn a card must be cast, and these are estimates, not casting probabilities.' : '',
       draft.sideboard?.length ? 'draft.sideboard lists the deck\'s sideboard / wishboard (outside the maindeck). Distinguish maindeck from sideboard/wishboard when reasoning about wish targets or postboard plans.' : '',
       deckMemories.length ? 'deckMemories contains what Steve has learned from past games, coaching, and earlier brewing on this deck. A memory with source "brew" is his own earlier analysis: treat one marked "untested in play" as a hypothesis, not a proven fact.' : '',
       saved ? 'You are inspecting a saved version. Ask Brad to return to the draft before proposing swaps.' : '',

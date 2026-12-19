@@ -8,8 +8,12 @@ const VIEWS = [
   ['curve', 'Mana curve'],
   ['colors', 'Color costs'],
   ['roles', 'Role constellation'],
+  ['mana', '💧 Mana'],
   ['performance', 'Performance'],
 ];
+const MANA_TABS = [['deck', '💧 Deck', 'What the list requires and could produce'], ['odds', '🎲 Odds', 'Source availability estimates'],
+  ['pilot', '🛠️ Pilot', 'Harness diagnostics · for Brad, never shown to Steve']];
+const pct = p => Math.round(p * 100) + '%';
 const PALETTES = {
   W: '#ead194', U: '#73bae7', B: '#b695d5', R: '#f08b76', G: '#8bd2a2', C: '#c2ccd8',
 };
@@ -135,6 +139,8 @@ export class WorkshopAnalytics {
     this.onCard = onCard;
     this.details = root.closest('details');
     this.view = 'structure';
+    this.manaTab = 'deck';
+    this.drawMode = 'first';
     this.structure = 'sunburst';
     this.roleView = 'constellation';
     this.paintId = 0;
@@ -221,6 +227,10 @@ export class WorkshopAnalytics {
       navigation.append(button);
     }
     this.root.append(navigation);
+    if (this.view === 'mana') {
+      this.root.append(this.renderMana(analysis));
+      return;
+    }
     const main = this.node('div', '', 'insight-stage');
     const canvas = this.node('section', '', 'insight-canvas');
     const controls = this.node('div', '', 'insight-controls');
@@ -251,6 +261,216 @@ export class WorkshopAnalytics {
       if (this.paintId === paintId) plot.replaceChildren(this.node('p',
         'The visualization could not load. Use the inspector to explore the recorded counts.', 'insight-caption'));
     });
+  }
+
+  symbols(text) {
+    const parts = String(text).split('/');
+    const holder = this.node('span', '', 'mana-symbols' + (parts.length > 1 ? ' is-hybrid' : ''));
+    if (parts.length > 1) holder.title = 'Hybrid: ' + parts.join(' or ');
+    parts.forEach((part, i) => { if (i) holder.append(this.node('i', '/')); holder.append(manaSymbol(this.document, part)); });
+    return holder;
+  }
+
+  cardList(cards) {
+    const list = this.node('div', '', 'mana-cards');
+    for (const card of cards) {
+      const chip = this.button((card.count > 1 ? card.count + '× ' : '') + card.name, () => this.onCard?.(card.name), 'mana-card-chip');
+      list.append(chip);
+    }
+    return list;
+  }
+
+  renderMana(analysis) {
+    const panel = this.node('section', '', 'mana-panel');
+    const tabs = this.node('div', '', 'mana-tabs');
+    tabs.setAttribute('role', 'group');
+    tabs.setAttribute('aria-label', 'Mana analysis views');
+    for (const [key, name, hint] of MANA_TABS) {
+      const button = this.button(name, () => { this.manaTab = key; this.render(); this.root.querySelector('[data-mana-tab="' + key + '"]')?.focus(); },
+        'mana-tab' + (key === 'pilot' ? ' is-pilot' : ''));
+      button.dataset.manaTab = key;
+      button.title = hint;
+      button.setAttribute('aria-pressed', String(key === this.manaTab));
+      tabs.append(button);
+    }
+    panel.append(tabs);
+    if (!analysis.mana) {
+      panel.append(this.node('p', 'Build the card catalog to read this deck\'s mana.', 'insight-caption'));
+      return panel;
+    }
+    if (this.manaTab === 'deck') panel.append(this.manaDeck(analysis.mana.deck));
+    else if (this.manaTab === 'odds') panel.append(this.manaOdds(analysis.mana.odds));
+    else panel.append(this.manaPilot(analysis.pilot));
+    return panel;
+  }
+
+  manaDeck(deck) {
+    const box = this.node('div', '', 'mana-body');
+    box.append(this.node('p', 'Observable characteristics of the list: ' + deck.library + ' main-deck cards, ' + deck.landCount
+      + ' lands. A mana value is not the turn a card must be cast.', 'insight-caption'));
+    // A color only any-color lands could make (Cavern of Souls in an RG deck) is noise unless something needs it.
+    const used = ['W', 'U', 'B', 'R', 'G', 'C'].filter(c => deck.colors[c].potential > deck.colors[c].any
+      || deck.requirements.some(r => r.color.split('/').includes(c)));
+    const grid = this.node('div', '', 'mana-colors');
+    for (const c of used) {
+      const s = deck.colors[c];
+      const card = this.node('article', '', 'mana-color');
+      card.style.setProperty('--mana', MANA[c].color);
+      const head = this.node('header');
+      head.append(manaSymbol(this.document, c), this.node('strong', MANA[c].name));
+      const big = this.node('p', '', 'mana-big');
+      big.append(this.node('b', String(s.potential)), this.node('span', ' potential land sources'));
+      const bar = this.node('div', '', 'mana-bar');
+      bar.setAttribute('aria-hidden', 'true');
+      const total = Math.max(1, s.potential);
+      for (const [key, n] of [['direct', s.direct], ['fetch', s.fetch], ['any', s.any], ['conditional', s.conditionalOnly]]) {
+        if (!n) continue;
+        const seg = this.node('span', '', 'mana-seg is-' + key);
+        seg.style.flexGrow = String(n / total);
+        seg.title = n + ' ' + key;
+        bar.append(seg);
+      }
+      const facts = this.node('ul', '', 'mana-facts');
+      for (const line of [
+        s.direct + ' direct · ' + s.fetch + ' by fetch · ' + s.any + ' any-color' + (s.conditionalOnly ? ' · ' + s.conditionalOnly + ' conditional only' : ''),
+        s.unconditional + ' untapped & unconditional · ' + s.tappedOrConditional + ' enter tapped or conditionally',
+        (s.rocks || s.dorks || s.other) ? '+ ' + [s.rocks && s.rocks + ' rocks', s.dorks && s.dorks + ' dorks', s.other && s.other + ' other'].filter(Boolean).join(', ') : '',
+      ].filter(Boolean)) facts.append(this.node('li', line));
+      card.append(head, big, bar, facts);
+      const needs = deck.requirements.filter(r => r.color.split('/').includes(c));
+      if (needs.length) {
+        const list = this.node('div', '', 'mana-needs');
+        for (const r of needs) {
+          const row = this.node('details', '', 'mana-need is-' + r.kind);
+          const summary = this.node('summary');
+          summary.append(this.node('span', r.text));
+          row.append(summary, this.cardList(r.cards));
+          list.append(row);
+        }
+        card.append(list);
+      }
+      grid.append(card);
+    }
+    box.append(grid);
+    if (deck.unread.length || deck.unknown.length) {
+      const warn = this.node('aside', '', 'mana-unread');
+      warn.append(this.node('strong', '❔ Not read (left out of the counts, not guessed)'));
+      const list = this.node('ul');
+      for (const u of deck.unread) list.append(this.node('li', u.count + '× ' + u.name + ': ' + u.reason));
+      for (const u of deck.unknown) list.append(this.node('li', u.count + '× ' + u.name + ': not in the card catalog'));
+      warn.append(list);
+      box.append(warn);
+    }
+    const all = this.node('details', '', 'mana-sources');
+    all.append(this.node('summary', '🧾 Every source (' + deck.sources.length + ')'));
+    const table = this.node('ul', '', 'mana-source-list');
+    for (const src of deck.sources) {
+      const row = this.node('li');
+      const name = this.button((src.count > 1 ? src.count + '× ' : '') + src.name, () => this.onCard?.(src.name), 'mana-card-chip');
+      const makes = this.node('span', '', 'mana-makes');
+      for (const c of src.direct) makes.append(manaSymbol(this.document, c));
+      if (src.conditional.length) makes.append(this.node('em', 'if: ' + src.conditional.join('')));
+      if (src.fetched.length) makes.append(this.node('em', 'fetch: ' + src.fetched.join('')));
+      const tags = [src.kind, src.entry && src.entry !== 'untapped' ? (src.entry === 'tapped' ? 'enters tapped' : 'conditional entry') : '', src.any ? 'any color' : ''].filter(Boolean);
+      row.append(name, makes, this.node('span', tags.join(' · '), 'mana-tags'));
+      if (src.notes.length) row.title = src.notes.join('\n');
+      table.append(row);
+    }
+    all.append(table);
+    box.append(all);
+    return box;
+  }
+
+  manaOdds(odds) {
+    const box = this.node('div', '', 'mana-body');
+    const head = this.node('header', '', 'mana-odds-head');
+    head.append(this.node('h3', '🎲 ' + odds.label));
+    const modes = this.node('div', '', 'mana-modes');
+    modes.setAttribute('role', 'group');
+    modes.setAttribute('aria-label', 'Draw assumption');
+    for (const [key, label] of Object.entries(odds.modes)) {
+      const button = this.button(label, () => { this.drawMode = key; this.render(); }, 'mana-mode');
+      button.setAttribute('aria-pressed', String(key === this.drawMode));
+      modes.append(button);
+    }
+    head.append(modes);
+    box.append(head);
+    const mode = odds.modes[this.drawMode] ? this.drawMode : 'first';
+    const drops = this.node('div', '', 'mana-drops');
+    drops.setAttribute('aria-label', 'Chance of hitting each land drop');
+    for (const row of odds.landDrops[mode]) {
+      const drop = this.node('div', '', 'mana-drop');
+      drop.style.setProperty('--p', String(row.p));
+      drop.append(this.node('b', pct(row.p)), this.node('span', 'land ' + row.turn + ' by T' + row.turn));
+      drops.append(drop);
+    }
+    box.append(drops);
+    const colors = this.node('div', '', 'mana-colors is-odds');
+    for (const [c, m] of Object.entries(odds.colors)) {
+      const v = m[mode];
+      const card = this.node('article', '', 'mana-color');
+      card.style.setProperty('--mana', (MANA[c] ?? MANA.C).color);
+      const top = this.node('header');
+      top.append(manaSymbol(this.document, c), this.node('strong', 'average ' + pct(v.average)));
+      card.append(top, this.node('p', 'Lowest: ' + v.worst.name + ' (' + v.worst.needs + ' at mana value ' + v.worst.mv + ') ' + pct(v.worst.p), 'mana-worst'));
+      colors.append(card);
+    }
+    box.append(colors);
+    const list = this.node('ol', '', 'mana-odds-list');
+    const sorted = [...odds.cards].sort((a, b) => a[mode].lands - b[mode].lands || a.name.localeCompare(b.name));
+    for (const card of sorted) {
+      const row = this.node('li');
+      const v = card[mode];
+      row.style.setProperty('--p', String(v.lands));
+      row.style.setProperty('--u', String(v.upper));
+      const name = this.button((card.count > 1 ? card.count + '× ' : '') + card.name + (card.commander ? ' 👑' : ''), () => this.onCard?.(card.name), 'mana-card-chip');
+      const needs = this.node('span', '', 'mana-makes');
+      for (const n of card.needs) needs.append(this.symbols(n));
+      const bar = this.node('span', '', 'mana-odds-bar');
+      bar.title = 'Lands: ' + pct(v.lands) + ' · with rocks and dorks (upper-bound proxy): ' + pct(v.upper);
+      row.append(name, needs, this.node('span', 'MV ' + card.mv, 'mana-tags'), bar,
+        this.node('b', pct(v.lands)), this.node('span', '≤ ' + pct(v.upper), 'mana-upper'));
+      if (v.method) row.append(this.node('span', 'simulated', 'mana-sim'));
+      list.append(row);
+    }
+    box.append(this.node('p', 'Each row: the chance the lands seen by the turn equal to its mana value could pay its colored and {C} pips at once. "≤" adds rocks and dorks as an upper-bound proxy.', 'insight-caption'), list);
+    const notes = this.node('details', '', 'mana-assumptions');
+    notes.append(this.node('summary', '📐 Assumptions · mana_model ' + odds.model));
+    const ul = this.node('ul');
+    for (const a of odds.assumptions) ul.append(this.node('li', a));
+    notes.append(ul);
+    box.append(notes);
+    return box;
+  }
+
+  manaPilot(pilot) {
+    const box = this.node('div', '', 'mana-body is-pilot');
+    if (!pilot) {
+      box.append(this.node('p', 'No pilot diagnostics for this view.', 'insight-caption'));
+      return box;
+    }
+    const banner = this.node('aside', '', 'mana-pilot-banner');
+    banner.append(this.node('strong', '🛠️ ' + pilot.note),
+      this.node('span', 'Play environment ' + pilot.environment + ' · ability order verified: ' + (pilot.ability_order_verified ? 'yes' : 'no')
+        + ' · for you only: Steve never sees this.'));
+    box.append(banner);
+    const totals = this.node('div', '', 'mana-pilot-totals');
+    for (const [key, label] of Object.entries(pilot.labels)) {
+      if (!pilot.totals[key]) continue;
+      totals.append(this.node('span', label + ' · ' + pilot.totals[key], 'mana-status is-' + key));
+    }
+    box.append(totals);
+    const list = this.node('ul', '', 'mana-source-list is-pilot');
+    for (const row of pilot.sources) {
+      const item = this.node('li');
+      item.append(this.button((row.count > 1 ? row.count + '× ' : '') + row.name, () => this.onCard?.(row.name), 'mana-card-chip'),
+        this.node('span', pilot.labels[row.status], 'mana-status is-' + row.status),
+        this.node('span', row.reason, 'mana-reason'),
+        this.node('span', row.evidence, 'mana-tags'));
+      list.append(item);
+    }
+    box.append(list);
+    return box;
   }
 
   async renderPerformance({ plot, controls, inspector, paintId }) {
