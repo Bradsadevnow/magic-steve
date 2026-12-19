@@ -68,17 +68,34 @@ export function poolStatus(data, name, { format = 'commander', commander = null,
  * commander) inside its color identity, the commander itself left out. `colors` narrows further and never widens.
  * Looking for a commander (canCommand) skips the identity, since that is a search for a new leader.
  */
-export function poolSearch(data, { format = null, commander = null, query = '', colors = null, type = null, maxMv = null, canCommand = false, limit = 12 } = {}) {
+export function poolSearch(data, { format = null, commander = null, query = '', colors = null, type = null, maxMv = null, canCommand = false, limit = 12,
+  offset = 0, rarity = null, mvMin = null, mvMax = null, pick = null } = {}) {
   const leader = typeof commander === 'string' ? cardByName(data, commander) : commander;
   const identity = format === 'commander' && leader && !canCommand ? (leader.identity || 'C') : null;
   const asked = colors ? String(colors).toUpperCase() : null;
   const narrowed = identity && asked ? ([...asked].filter(color => identity.includes(color)).join('') || 'C') : (asked ?? identity);
-  const found = searchCards(data, { query, colors: narrowed, type, format, maxMv, commander: canCommand ? true : null, xmageOnly: true, limit: limit + 1 });
-  const skip = canCommand ? null : leader?.name;
-  const cards = found.cards.filter(card => card.name !== skip).slice(0, limit);
-  const leaderHit = skip && found.cards.some(card => card.name === skip) ? 1 : 0;
-  return {
-    cards, total: found.total - leaderHit,
-    pool: { format, commander: leader?.name ?? null, identity, catalog_revision: catalogRevision(data) },
-  };
+  const found = searchCards(data, { query, colors: narrowed, type, format, maxMv, commander: canCommand ? true : null, xmageOnly: true, limit, offset,
+    rarity, mvMin, mvMax, pick, exclude: canCommand ? null : leader?.name ?? null });
+  return { cards: found.cards, total: found.total, pool: { format, commander: leader?.name ?? null, identity, catalog_revision: catalogRevision(data) } };
+}
+
+/**
+ * One card as the pool browser shows it for this draft: its face, copies in each zone, its copy limit, and one state.
+ * Eligibility (can this deck hold it?) is kept apart from availability (is there room for another copy?):
+ *   addable — eligible, under its copy limit
+ *   full — eligible, at its copy limit: still shown, so a copy can be removed or moved
+ *   ineligible — the pool refuses it for this deck, with the reason
+ *   commander — it is this deck's commander
+ */
+export function poolCard(data, draft, card, { asCommander = false } = {}) {
+  const format = deckFormat(draft?.format);
+  const leader = format === 'commander' && draft?.commander ? cardByName(data, draft.commander) : null;
+  const count = entries => (entries ?? []).filter(entry => cardByName(data, entry.name) === card || entry.name === card.name).reduce((n, entry) => n + entry.count, 0);
+  const main = count(draft?.cards), side = count(draft?.sideboard);
+  const limit = copyLimit(card, format);
+  const status = poolStatus(data, card.name, { format, commander: asCommander ? null : leader, count: 1, asCommander });
+  const state = leader === card && !asCommander ? 'commander' : !status.eligible ? 'ineligible' : main + side >= limit ? 'full' : 'addable';
+  return { name: card.name, oracle_id: card.oracle_id ?? null, cost: card.cost ?? '', mv: card.mv ?? null, type: card.type ?? '', text: card.text ?? '',
+    pt: card.pt ?? null, rarity: card.rarity ?? null, identity: card.identity ?? '', art: card.art ?? null, canCommand: Boolean(card.commander),
+    main, side, limit, state, ...(state === 'ineligible' && { reason: status.reason, refusedBy: status.refusedBy }) };
 }

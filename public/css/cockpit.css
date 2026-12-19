@@ -5611,3 +5611,60 @@ body.pp-seat-steven .pp-app h2 { color: #cdb8ff; }
   .mtg-card.is-full::after { display: none; }
   .mtg-card-zoom { transition: none; }
 }
+
+/* ── Card pool browser (Workshop Stage 3, 2026-12-19). Quick to scroll through tens of thousands of cards: lazy art,
+   no per-tile animation, glow only on hover. Green-ish when addable, gold ring at the copy limit, dimmed when not allowed. */
+.workshop-pool > summary { display: flex; justify-content: space-between; gap: 12px; cursor: pointer; font-weight: 700; }
+.workshop-pool[open] > summary { margin-bottom: 10px; }
+.workshop-pool-tabs { display: flex; gap: 6px; margin-bottom: 10px; }
+.workshop-pool-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 8px; }
+.workshop-pool-filters .workshop-filter-input { flex: 1 1 260px; min-width: 200px; }
+.workshop-pool-filters label { display: inline-flex; align-items: center; gap: 5px; font-size: .82rem; color: #e9dcff; }
+.workshop-pool-pips { margin: 0; }
+.workshop-pool-rarity { display: inline-flex; gap: 4px; }
+.workshop-rarity-chip { min-width: 28px; height: 26px; border-radius: 999px; border: 1px solid #ffffff2e; background: #ffffff0d; color: #e9dcff; font-weight: 700; cursor: pointer; }
+.workshop-rarity-chip.active { box-shadow: 0 0 10px currentColor; border-color: currentColor; }
+.workshop-rarity-chip.rarity-common.active { color: #d7d7e0; }
+.workshop-rarity-chip.rarity-uncommon.active { color: #a9d8ff; }
+.workshop-rarity-chip.rarity-rare.active { color: #ffd479; }
+.workshop-rarity-chip.rarity-mythic.active { color: #ff8a4c; }
+.workshop-pool-toggle { cursor: pointer; }
+.workshop-pool-grid { list-style: none; margin: 0; padding: 2px; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.workshop-pool-grid.is-compact { grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); gap: 8px; }
+.workshop-pool-card { display: grid; gap: 4px; align-content: start; contain: layout paint; }
+.workshop-pool-face { position: relative; display: block; width: 100%; aspect-ratio: 4 / 3.6; padding: 0; overflow: hidden; border-radius: 10px; cursor: pointer;
+  border: 1px solid #c9a4ff44; background: linear-gradient(160deg, #2a1d48, #141a30); color: #fff; text-align: left;
+  transition: transform .12s ease, box-shadow .12s ease, border-color .12s ease; }
+.workshop-pool-face:hover, .workshop-pool-face:focus-visible { transform: translateY(-2px); border-color: #e3c6ffaa; box-shadow: 0 0 16px #b07cff88, 0 0 2px #fff inset; }
+.workshop-pool-face img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.workshop-pool-noart { position: absolute; inset: 0; display: grid; place-items: center; font-size: 2rem; color: #d9b8ff66; }
+.workshop-pool-face .mtg-pips { position: absolute; top: 5px; left: 5px; padding: 1px 4px; border-radius: 999px; background: #0b0816cc; }
+.workshop-pool-meta { position: absolute; left: 0; right: 0; bottom: 0; display: grid; padding: 18px 7px 6px; background: linear-gradient(transparent, #0b0816ee 45%); }
+.workshop-pool-name { font-size: .8rem; line-height: 1.15; text-shadow: 0 1px 3px #000; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.workshop-pool-type { font-size: .66rem; opacity: .78; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.workshop-pool-badges { position: absolute; top: 5px; right: 5px; display: flex; gap: 3px; }
+.workshop-pool-badge { padding: 1px 6px; border-radius: 999px; font-size: .7rem; font-weight: 800; background: #ffe58fe6; color: #2a1a00; box-shadow: 0 0 8px #ffd54f99; }
+.workshop-pool-badge.is-side { background: #9fe7ffe6; color: #001d2a; box-shadow: 0 0 8px #6fd6ff99; }
+.workshop-pool-actions { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; }
+.workshop-pool-act { min-width: 0; padding: 2px 6px; border-radius: 7px; border: 1px solid #c9a4ff55; background: #ffffff10; color: #f3e9ff; font-size: .74rem; font-weight: 700; cursor: pointer; }
+.workshop-pool-act:hover:not(:disabled) { background: #b07cff40; box-shadow: 0 0 8px #b07cff88; }
+.workshop-pool-act:disabled { opacity: .38; cursor: not-allowed; }
+.workshop-pool-note, .workshop-pool-reason, .workshop-pool-from { font-size: .7rem; line-height: 1.25; }
+.workshop-pool-note { color: #ffe08a; }
+.workshop-pool-reason { color: #ffb3dc; }
+.workshop-pool-from { color: #d9b8ff; }
+.workshop-pool-card.is-full .workshop-pool-face { border-color: #ffd54faa; box-shadow: 0 0 0 1px #ffd54f55 inset; }
+.workshop-pool-card.is-commander .workshop-pool-face { border-color: #ffd54f; box-shadow: 0 0 14px #ffd54f88; }
+.workshop-pool-card.is-ineligible .workshop-pool-face { filter: grayscale(.85) brightness(.6); border-style: dashed; border-color: #ff7ac366; }
+.workshop-pool-more { display: block; margin: 12px auto 2px; }
+.workshop-research-list { display: grid; gap: 14px; }
+.workshop-research-entry { padding: 10px 12px; border-radius: 12px; background: linear-gradient(135deg, #1e1533cc, #16203acc); border: 1px solid #b98cff44; }
+.workshop-research-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; margin-bottom: 8px; }
+.workshop-research-id { padding: 1px 8px; border-radius: 999px; background: #b07cff33; color: #f0dcff; text-shadow: 0 0 8px #b07cff; }
+.workshop-research-query { font-weight: 700; color: #fff; }
+.workshop-research-filter { padding: 0 7px; border-radius: 999px; font-size: .72rem; background: #ffffff12; color: #e9dcff; }
+.workshop-research-fit { color: #9ff0c8; }
+.workshop-research-when { color: #c7b8e6; opacity: .8; margin-left: auto; }
+.workshop-stat-pill.is-draft { color: #ffe08a; border-color: #ffd54f66; }
+@media (prefers-reduced-motion: reduce) { .workshop-pool-face { transition: none; } .workshop-pool-face:hover { transform: none; } }
+.workshop-pool-grid.is-compact .workshop-pool-act { padding: 2px 2px; font-size: .64rem; letter-spacing: -.02em; }

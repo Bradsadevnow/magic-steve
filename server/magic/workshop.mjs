@@ -4,9 +4,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { magicIdentity } from './identity.mjs';
 import { extractJsonProposal, stripModelWrapper } from '../llm.mjs';
-import { cardByName, loadCatalog } from './catalog.mjs';
+import { cardByName, loadCatalog, searchCards } from './catalog.mjs';
 import { cardSearch, cardResultText, rulesLookup } from './card-tools.mjs';
-import { catalogRevision, copyLimit, deckFormat, formatName, poolStatus } from './card-pool.mjs';
+import { catalogRevision, copyLimit, deckFormat, formatName, poolCard, poolSearch, poolStatus } from './card-pool.mjs';
 import { checkAdmittedInPool, checkProvenance, checkRecommendations, recommendationNote, recordResearch, researchLines } from './brew-admission.mjs';
 import { gamesDir } from './record.mjs';
 import { cleanDeckDisplayName, colorSortRank, commanderPrecons, deckSignatureCards, LAUNCHERS_DIR, listDecks, modernDecks, parseDeck, readDeckDetail } from './decks.mjs';
@@ -36,7 +36,10 @@ export const BREW_REPLY_MAX = 30000;
 //     outcome from the Workshop instead of from his own words.
 //   4 2026-12-19: every card he recommends is listed with a source and checked against the deck's pool (grounded,
 //     unverified or ineligible); bolded cards he didn't list are caught; up to three searches a turn.
-export const WORKSHOP_VERSION = 4;
+//   5 2026-12-19: Brad's pool browser and Steve's research tab; Modern sideboard edits ("zone", "move") with the copy
+//     limit counted across both zones and a 15-card sideboard; a reply that comes back after Brad changed the deck keeps
+//     the reply and refuses the edit.
+export const WORKSHOP_VERSION = 5;
 export const BREW_LOOKUPS = 3;
 
 // The Workshop's word on a Brew turn's edit (the authoritative result, never Steve's description of it).
@@ -62,6 +65,7 @@ export function checkDraft(draft, catalog) {
   const format = deckFormat(draft?.format);
   const commander = format === 'commander' ? cardByName(catalog, draft.commander) : null;
   const count = draft.cards.reduce((sum, card) => sum + card.count, format === 'commander' ? Number(Boolean(draft.commander)) : 0);
+  const side = zoneCount(draft, 'side');
   const issues = [];
   if (!catalog) issues.push('Build the local card catalog to search and save decks.');
   if (format === 'commander') {
@@ -69,12 +73,16 @@ export function checkDraft(draft, catalog) {
     if (count !== 100) issues.push('A Commander deck needs 100 cards including its commander.');
   } else {
     if (count < 60) issues.push('A Modern deck needs at least 60 cards in the maindeck.');
+    if (side > SIDEBOARD_MAX) issues.push(`A Modern sideboard holds up to ${SIDEBOARD_MAX} cards.`);
   }
-  if (catalog) for (const entry of draft.cards) {
-    const status = poolStatus(catalog, entry.name, { format, commander, count: entry.count });
-    if (!status.eligible) issues.push(refusal({ ...status, name: status.card?.name ?? entry.name }));
+  // Each card once, with its copies in both zones counted together.
+  const names = [...new Map([...draft.cards, ...(draft.sideboard ?? [])].map(entry => [entry.name.toLowerCase(), entry.name])).values()];
+  if (catalog) for (const name of names) {
+    const status = poolStatus(catalog, name, { format, commander, count: held(draft, name) });
+    if (!status.eligible) issues.push(refusal({ ...status, name: status.card?.name ?? name }));
   }
-  return { count, issues, catalog_revision: catalogRevision(catalog) };
+  // A draft may be anything while brewing (59 cards is fine); "ready" means it can be saved and played.
+  return { count, side, ready: issues.length === 0, issues, catalog_revision: catalogRevision(catalog) };
 }
 
 export function analyzeDeck(draft, catalog) {
@@ -151,28 +159,57 @@ export function analyzeDeck(draft, catalog) {
   };
 }
 
+// Zones (Workshop version 5, 2026-12-19): "main" (draft.cards) and, for Modern, "side" (draft.sideboard, at most
+// SIDEBOARD_MAX). The copy limit counts both zones together, as Magic does. A "move" carries copies between them in one
+// edit, so it is checked, applied and undone whole. The whole batch is one change: one failed edit refuses all of it.
+export const SIDEBOARD_MAX = 15;
+const ZONE_WORD = { main: 'main deck', side: 'sideboard' };
+const held = (draft, name) => [...draft.cards, ...(draft.sideboard ?? [])]
+  .filter(entry => entry.name.toLowerCase() === name.toLowerCase()).reduce((n, entry) => n + entry.count, 0);
+const zoneCount = (draft, zone) => (zone === 'side' ? draft.sideboard ?? [] : draft.cards).reduce((n, entry) => n + entry.count, 0);
+
 export function editDraft(draft, edits, catalog) {
   if (!Array.isArray(edits) || !edits.length || edits.length > 20) throw new Error('Use 1–20 edits at a time.');
   const format = deckFormat(draft?.format);
   const next = structuredClone(draft);
   const changes = [];
+  const list = zone => zone === 'side' ? (next.sideboard ??= []) : next.cards;
+  const take = (zone, name, count, verb) => {
+    const entries = list(zone);
+    const index = entries.findIndex(entry => entry.name.toLowerCase() === name.toLowerCase());
+    if (index < 0 || entries[index].count < count) throw new Error(`Missing copies to ${verb}: ${name}${zone === 'side' ? ' (sideboard)' : ''}`);
+    entries[index].count -= count;
+    if (!entries[index].count) entries.splice(index, 1);
+  };
+  const put = (zone, name, count) => {
+    const entries = list(zone);
+    const entry = entries.find(item => item.name.toLowerCase() === name.toLowerCase());
+    if (entry) entry.count += count;
+    else entries.push({ name, count });
+  };
   for (const edit of edits) {
     const { action, count = 1 } = edit ?? {};
     const name = label(edit?.name, 180);
-    if (!name || !['commander', 'add', 'remove'].includes(action) || !Number.isInteger(count) || count < 1 || count > 99) {
+    if (!name || !['commander', 'add', 'remove', 'move'].includes(action) || !Number.isInteger(count) || count < 1 || count > 99) {
       throw new Error('Each edit needs a valid action, card name, and copy count.');
     }
     if (action === 'commander' && format === 'modern') throw new Error('Modern decks do not have a commander.');
+    const zone = action === 'move' ? (edit.to === 'side' ? 'main' : 'side') : edit.zone === 'side' ? 'side' : 'main';
+    if ((zone === 'side' || action === 'move') && format !== 'modern') throw new Error('Only Modern decks have a sideboard.');
+    if (action === 'move' && !['main', 'side'].includes(edit.to)) throw new Error('A move needs "to": "main" or "side".');
     const card = cardByName(catalog, name);
-    const index = next.cards.findIndex(entry => entry.name.toLowerCase() === (card?.name ?? name).toLowerCase());
+    const cardName = card?.name ?? name;
+    const where = zone === 'side' ? ' (sideboard)' : '';
     if (action === 'remove') {
-      if (index < 0 || next.cards[index].count < count) throw new Error('Missing copies to remove: ' + name);
-      next.cards[index].count -= count;
-      if (!next.cards[index].count) next.cards.splice(index, 1);
-      changes.push('−' + count + ' ' + name);
+      take(zone, cardName, count, 'remove');
+      changes.push('−' + count + ' ' + cardName + where);
+    } else if (action === 'move') {
+      take(zone, cardName, count, 'move');
+      put(edit.to, cardName, count);
+      changes.push(`${count} ${cardName} → ${ZONE_WORD[edit.to]}`);
     } else {
-      // Brad's own edits may break identity or the copy limit for a moment (checkDraft reports it and saving refuses);
-      // a card the engine or the format can't have is refused here.
+      // Brad's own edits may break identity for a moment (checkDraft reports it and saving refuses); a card the engine
+      // or the format can't have, or a copy past its limit, is refused here.
       const status = poolStatus(catalog, name, { format, asCommander: action === 'commander' });
       if (['catalog', 'xmage', 'format'].includes(status.refusedBy)) throw new Error(`No playable ${formatName(format)} card matched ${name}: ${status.reason}.`);
       if (action === 'commander') {
@@ -180,15 +217,15 @@ export function editDraft(draft, edits, catalog) {
         next.commander = card.name;
         changes.push('Commander → ' + card.name);
       } else {
-        const total = count + (next.cards[index]?.count ?? 0);
-        if (total > copyLimit(card, format)) throw new Error(card.name + ' exceeds its copy limit.');
-        if (index >= 0) next.cards[index].count = total;
-        else next.cards.push({ name: card.name, count });
-        changes.push('+' + count + ' ' + card.name);
+        const limit = copyLimit(card, format);
+        if (held(next, card.name) + count > limit) throw new Error(`${card.name} exceeds its copy limit of ${limit}${format === 'modern' ? ' (main deck and sideboard together)' : ''}.`);
+        put(zone, card.name, count);
+        changes.push('+' + count + ' ' + card.name + where);
       }
     }
   }
-  if (next.cards.reduce((n, entry) => n + entry.count, 0) > 150) throw new Error('The draft can hold up to 150 main-deck cards.');
+  if (zoneCount(next, 'main') > 150) throw new Error('The draft can hold up to 150 main-deck cards.');
+  if (zoneCount(next, 'side') > SIDEBOARD_MAX) throw new Error(`A Modern sideboard holds up to ${SIDEBOARD_MAX} cards.`);
   return { next, changes };
 }
 
@@ -386,6 +423,44 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
     return detail(id);
   }
 
+  // Brad's pool browser (Stage 3): one page of cards for the open draft, each with its state. Reads only.
+  const RARITIES = ['common', 'uncommon', 'rare', 'mythic', 'special', 'bonus'];
+  function pool(id, args = {}) {
+    const { draft } = read(id);
+    const catalog = load();
+    const format = deckFormat(draft.format);
+    const commander = format === 'commander' ? draft.commander || null : null;
+    const num = (value, low, high) => {
+      const n = Number(value);
+      return value === '' || value == null || !Number.isFinite(n) ? null : Math.min(high, Math.max(low, Math.floor(n)));
+    };
+    const limit = num(args.limit, 1, 60) ?? 40;
+    const offset = num(args.offset, 0, 1e6) ?? 0;
+    const all = args.all === '1' || args.all === true;
+    const asCommander = format === 'commander' && (args.commanders === '1' || args.commanders === true);
+    const rarity = String(args.rarity ?? '').split(',').map(item => item.trim().toLowerCase()).filter(item => RARITIES.includes(item));
+    const filters = { query: label(args.q, 180), type: label(args.type, 40) || null, limit, offset,
+      pick: String(args.pick ?? '').toUpperCase().replace(/[^WUBRGC]/gu, '') || null, rarity: rarity.length ? rarity : null,
+      mvMin: num(args.mvMin, 0, 20), mvMax: num(args.mvMax, 0, 20) };
+    if (!catalog) return { total: 0, offset, limit, all, format, commander, catalog_revision: null, cards: [] };
+    // "Show all cards" skips the pool's layers; every card then says what refuses it.
+    const found = all ? searchCards(catalog, { ...filters, xmageOnly: false, commander: asCommander ? true : null })
+      : poolSearch(catalog, { ...filters, format, commander, canCommand: asCommander });
+    return { total: found.total, offset, limit, all, format, commander, catalog_revision: catalogRevision(catalog),
+      cards: found.cards.map(card => poolCard(catalog, draft, card, { asCommander })) };
+  }
+
+  // Steve's research, newest first, exactly as he found it, with each card's state under the deck as it is now beside
+  // it ("now"), so a commander change re-checks the cards without rewriting what he found. Reads only.
+  function research(id) {
+    const { draft, research: entries = [] } = read(id);
+    const catalog = load();
+    return { catalog_revision: catalogRevision(catalog), entries: [...entries].reverse().map(entry => ({ ...entry, cards: entry.cards.map(found => {
+      const card = catalog ? cardByName(catalog, found.name) : null;
+      return { ...found, now: card ? poolCard(catalog, draft, card) : { name: found.name, state: 'ineligible', reason: 'it is not in the current card catalog' } };
+    }) })) };
+  }
+
   // Brew's card lookup searches the open deck's pool: its format, and inside its commander's identity.
   function search(args = {}, draft = {}) {
     return cardSearch({ query: label(args.query, 180), colors: args.colors, type: args.type, mv: args.mv,
@@ -536,6 +611,7 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
         'Draft change example: {"reply":"Swap a Forest for an Elf.","edits":[{"action":"remove","name":"Forest","count":1},{"action":"add","name":"Llanowar Elves","count":1,"from":"r12"}]}',
         'Put edits inside the JSON only if Brad asks you to change the deck. The app applies add, remove, or commander actions after you return the JSON.',
         'Every add or commander edit needs "from": where you found the card. Use a research id (yourResearch, or the one a lookup result gives, like r12) whose results listed it, a memory id from deckMemories (like m96) whose text names it, or "deck" for a card already in the draft. The card must also be legal in this deck after the edit. If you have not found a card by research yet, look it up first.',
+        ...(deckFormat(draft.format) === 'modern' ? ['A Modern deck has a sideboard of up to 15 cards. Add or remove there with "zone": "side", and carry copies across with {"action":"move","name":"…","count":1,"to":"side"} (or "to":"main"). The copy limit counts both zones together.'] : []),
         'Your edits are proposals: the Workshop applies or refuses them after you answer, and tells you which. Write a change as a proposal ("I\'d swap a Mountain for Rift Bolt"), never as done.',
         `Every card you recommend or suggest (not only edits) goes in a "cards" list with the same "from" sources, plus a short why: {"reply":"…","cards":[{"name":"Nested Shambler","from":"r4","why":"sac fodder that leaves Squirrels"}]}. Search before you recommend: you may look up to ${BREW_LOOKUPS} times in one turn, one lookup per answer. The Workshop checks each card you name against this deck's pool and shows Brad which are grounded, unverified or not allowed; bold a card name only when you mean that card.`,
       ] : []),
@@ -606,7 +682,7 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
         deck.draft = edit.next;
         const fromOf = new Map(sources.admitted.map(item => [item.name, item.from]));
         turn.changes = edit.changes.map(change => {
-          const name = /^\+\d+ (.+)$/u.exec(change)?.[1] ?? /^Commander → (.+)$/u.exec(change)?.[1];
+          const name = /^\+\d+ (.+?)(?: \(sideboard\))?$/u.exec(change)?.[1] ?? /^Commander → (.+)$/u.exec(change)?.[1];
           return fromOf.has(name) ? `${change} (from ${fromOf.get(name)})` : change;
         });
         turn.admitted = sources.admitted;
@@ -622,7 +698,25 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
       }
     }
     deck.turns.push(turn);
-    write(deck);
+    try {
+      write(deck);
+    } catch (error) {
+      if (error.status !== 409) throw error;
+      // Brad changed the deck while Steve was answering (2026-12-19). Brad's newer draft stands: Steve's reply and
+      // research are kept, and an edit Steve proposed is refused rather than written over Brad's.
+      const fresh = read(id);
+      fresh.research = deck.research;
+      fresh.researchNext = deck.researchNext;
+      if (turn.outcome?.status === 'applied') {
+        const reason = 'Brad changed the deck while you were answering, and his newer draft stands. Propose it again against the current list if you still want it.';
+        turn.outcome = { status: 'refused', reasons: [reason] };
+        turn.editError = reason;
+        delete turn.changes;
+        delete turn.admitted;
+      }
+      fresh.turns.push(turn);
+      write(fresh);
+    }
     return detail(id);
   }
 
@@ -822,7 +916,7 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
     return imported ? detail(imported.id) : importDeck(source.path, undefined, { format: cleanFormat });
   }
 
-  return { create, list, detail, change, search, chat, save, resolve, history, importSources, importOptions, importDeck, analysis,
+  return { create, list, detail, change, search, pool, research, chat, save, resolve, history, importSources, importOptions, importDeck, analysis,
     deckChoices, resolveDeck, commanderChoices, resolveCommander, openStock, archiveBrew, interview, clearBrew };
 }
 

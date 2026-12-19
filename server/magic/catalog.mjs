@@ -170,7 +170,11 @@ const SCORE = { exact: 1000, tag: 6, nameWord: 5, type: 3, tagPart: 2, namePart:
  * the way a Commander deck's colours work; it reads right for 60-card decks too.
  * Sorted by match, then Commander popularity (EDHREC rank), then name.
  */
-export function searchCards(data, { query = '', colors = null, type = null, format = null, maxMv = null, commander = null, xmageOnly = true, limit = 12 } = {}) {
+// The pool browser (Workshop version 5) adds paging and filters. `pick` is the browser's color chips: a card shows when
+// its color identity has any picked color, or it is colorless and C is picked. Ties break by rank, then name, then
+// oracle id, so pages never repeat or skip a card.
+export function searchCards(data, { query = '', colors = null, type = null, format = null, maxMv = null, commander = null, xmageOnly = true, limit = 12,
+  offset = 0, rarity = null, mvMin = null, mvMax = null, pick = null, exclude = null } = {}) {
   if (!data) return { cards: [], total: 0 };
   // An exact name ranks that card first but never hides the rest: "sacrifice" names a card called Sacrifice, and on
   // 2026-12-19 a Golgari creature search for it came back empty because only that card was kept.
@@ -178,6 +182,8 @@ export function searchCards(data, { query = '', colors = null, type = null, form
   const { concepts, terms, mv: dropMv } = readQuery(data, query);
   const typeTerms = words(type);
   const deck = colorSet(colors).filter(c => c !== 'C');
+  const rarities = rarity?.length ? new Set([rarity].flat().map(r => String(r).toLowerCase())) : null;
+  const picked = pick ? new Set(String(pick).toUpperCase()) : null;
   const out = [];
   for (const c of data.cards) {
     // Unknown support (a catalog built without XMage's list) is not support (2026-12-19, card-pool.mjs).
@@ -186,6 +192,11 @@ export function searchCards(data, { query = '', colors = null, type = null, form
     if (commander === true && !c.commander) continue;
     if (maxMv != null && c.mv > maxMv) continue;
     if (dropMv != null && c !== exact && c.mv !== dropMv) continue;
+    if (mvMin != null && !(c.mv >= mvMin)) continue;
+    if (mvMax != null && !(c.mv <= mvMax)) continue;
+    if (rarities && !rarities.has(c.rarity)) continue;
+    if (picked && !([...c.identity].some(x => picked.has(x)) || (!c.identity && picked.has('C')))) continue;
+    if (exclude && c.name === exclude) continue;
     if (colors && ![...c.identity].every(x => deck.includes(x))) continue;
     const typeLine = c.type.toLowerCase();
     if (typeTerms.length && !typeTerms.every(t => typeLine.includes(t))) continue;
@@ -215,6 +226,8 @@ export function searchCards(data, { query = '', colors = null, type = null, form
     }
     out.push({ c, score });
   }
-  out.sort((a, b) => b.score - a.score || (a.c.edhrec_rank ?? 1e9) - (b.c.edhrec_rank ?? 1e9) || a.c.name.localeCompare(b.c.name));
-  return { cards: out.slice(0, limit).map(x => x.c), total: out.length };
+  out.sort((a, b) => b.score - a.score || (a.c.edhrec_rank ?? 1e9) - (b.c.edhrec_rank ?? 1e9) || a.c.name.localeCompare(b.c.name)
+    || String(a.c.oracle_id ?? '').localeCompare(String(b.c.oracle_id ?? '')));
+  const start = Math.max(0, Math.floor(offset) || 0);
+  return { cards: out.slice(start, start + limit).map(x => x.c), total: out.length };
 }

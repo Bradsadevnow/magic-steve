@@ -864,8 +864,8 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 400, { ok: false, error: error.message });
     }
   }
-  const workshopRoute = pathname.match(/^\/api\/workshop(?:\/([0-9a-f-]{36})(?:\/(edit|chat|save|deal|recap|game|analysis|train|interview|clear))?)?$/u);
-  if (workshopRoute || pathname === '/api/workshop-cards' || pathname === '/api/workshop/setup' || pathname === '/api/workshop/import') {
+  const workshopRoute = pathname.match(/^\/api\/workshop(?:\/([0-9a-f-]{36})(?:\/(edit|chat|save|deal|recap|game|analysis|train|interview|clear|pool|research))?)?$/u);
+  if (workshopRoute || pathname === '/api/workshop/setup' || pathname === '/api/workshop/import') {
     if (!isLocalRequest(req) || (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`)) {
       return sendJson(res, 403, { ok: false, error: 'Workshop is local only.' });
     }
@@ -886,14 +886,13 @@ const server = http.createServer(async (req, res) => {
         }
       }
       if (req.method === 'POST' && pathname === '/api/workshop/setup') return answer(await buildWorkshopReferences());
-      if (req.method === 'GET' && pathname === '/api/workshop-cards') {
-        return answer({ result: workshop.search(Object.fromEntries(reqUrl.searchParams)) });
-      }
       if (req.method === 'GET' && !action) return answer(id ? { deck: workshop.detail(id) } : { decks: workshop.list(), references: workshopReferences() });
       if (req.method === 'GET' && action === 'analysis') {
         const version = reqUrl.searchParams.get('version');
         return answer({ analysis: workshop.analysis(id, version == null ? null : Number(version)) });
       }
+      if (req.method === 'GET' && action === 'pool') return answer({ pool: workshop.pool(id, Object.fromEntries(reqUrl.searchParams)) });
+      if (req.method === 'GET' && action === 'research') return answer({ research: workshop.research(id) });
       if (req.method === 'GET' && action === 'game') {
         const game = reqUrl.searchParams.get('game');
         if (!workshop.history(id).some(entry => entry.id === game)) throw new Error('That game does not belong to this deck.');

@@ -601,6 +601,31 @@
             <summary><span>📊 Deck breakdown</span><span class="workshop-insights-hint">Structure · Curve · Colors · Roles</span></summary>
             <div id="workshop-analytics"></div>
           </details>
+          <details id="workshop-pool" class="workshop-card workshop-pool">
+            <summary><span>🔎 Card pool</span><span class="workshop-insights-hint">Search · filter · add · Steve’s research</span></summary>
+            <div class="workshop-pool-tabs" role="group" aria-label="Card pool views">
+              <button type="button" class="subview-btn active" data-pool-tab="pool" aria-pressed="true">✨ Card pool</button>
+              <button type="button" class="subview-btn" data-pool-tab="research" aria-pressed="false">🔬 Steve’s research</button>
+            </div>
+            <div id="workshop-pool-browse">
+              <form id="workshop-pool-form" class="workshop-pool-filters">
+                <input id="workshop-pool-query" class="workshop-filter-input" type="search" placeholder="Name, rules text, or what it does: burn, ramp, 1-drop…" aria-label="Search the card pool" maxlength="180">
+                <div id="workshop-pool-colors" class="deck-color-pips workshop-pool-pips" role="group" aria-label="Filter by color"></div>
+                <label>Type <select id="workshop-pool-type">
+                  <option value="">Any</option><option value="creature">Creature</option><option value="instant">Instant</option><option value="sorcery">Sorcery</option>
+                  <option value="artifact">Artifact</option><option value="enchantment">Enchantment</option><option value="planeswalker">Planeswalker</option>
+                  <option value="land">Land</option><option value="battle">Battle</option></select></label>
+                <label>Mana value <select id="workshop-pool-mvmin" aria-label="Lowest mana value"></select> – <select id="workshop-pool-mvmax" aria-label="Highest mana value"></select></label>
+                <div id="workshop-pool-rarity" class="workshop-pool-rarity" role="group" aria-label="Filter by rarity"></div>
+                <label id="workshop-pool-commanders-label" class="workshop-pool-toggle"><input type="checkbox" id="workshop-pool-commanders"> Can be commander</label>
+                <label class="workshop-pool-toggle" title="Also show cards this deck can't hold, dimmed, with the reason"><input type="checkbox" id="workshop-pool-all"> Show all cards</label>
+              </form>
+              <p id="workshop-pool-count" class="table-status" role="status"></p>
+              <ul id="workshop-pool-grid" class="workshop-pool-grid" aria-label="Card pool results"></ul>
+              <button type="button" id="workshop-pool-more" class="btn sm quiet workshop-pool-more" hidden>More cards</button>
+            </div>
+            <div id="workshop-pool-research" class="workshop-pool-research" hidden></div>
+          </details>
           <section id="workshop-deck-board" class="workshop-card workshop-deck-board" aria-labelledby="workshop-draft-title">
             <div class="workshop-line">
               <h2 id="workshop-draft-title">Decklist</h2>
@@ -616,6 +641,7 @@
             <div id="workshop-drop-tools" class="workshop-drop-tools">
               <span id="workshop-cut-zone" class="workshop-drop-zone">Drop here to remove</span>
               <span id="workshop-command-zone" class="workshop-drop-zone">Drop here to set commander</span>
+              <span id="workshop-side-zone" class="workshop-drop-zone" hidden>Drop here to sideboard</span>
             </div>
             <div id="workshop-list" class="workshop-list" aria-label="Deck cards"></div>
             <details id="workshop-checks" class="workshop-checks">

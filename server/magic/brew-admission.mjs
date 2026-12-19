@@ -88,7 +88,7 @@ export function checkAdmittedInPool(next, admitted, catalog) {
     const status = item.action === 'commander'
       ? poolStatus(catalog, item.name, { format, asCommander: true })
       : poolStatus(catalog, item.name, { format, commander: format === 'commander' ? next.commander || null : null,
-        count: next.cards.find(entry => entry.name === item.name)?.count ?? 1 });
+        count: Math.max(1, [...next.cards, ...(next.sideboard ?? [])].filter(entry => entry.name === item.name).reduce((n, entry) => n + entry.count, 0)) });
     if (!status.eligible) refusals.push(`${status.name}: ${status.reason}.`);
     else item.catalog_revision = status.catalog_revision;
   }

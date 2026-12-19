@@ -232,9 +232,12 @@ test('A slow model reply cannot overwrite a newer draft edit', async t => {
   home.change(deck.id, { generation: deck.generation, name: 'Renamed in another window' });
   while (!finish) await Promise.resolve();
   finish({ content: '{"reply":"Added.","edits":[{"action":"add","name":"Red Spell"}]}' });
-  await assert.rejects(chat, /draft changed/i);
-  assert.equal(home.detail(deck.id).draft.name, 'Renamed in another window');
-  assert.equal(home.detail(deck.id).turns.length, 0);
+  // Since 2026-12-19 his reply is kept and only his edit is refused; Brad's newer draft stands.
+  const after = await chat;
+  assert.equal(after.draft.name, 'Renamed in another window');
+  assert.equal(after.draft.cards.some(entry => entry.name === 'Red Spell'), false);
+  assert.equal(after.turns.length, 1);
+  assert.equal(after.turns[0].outcome.status, 'refused');
 });
 
 test('Workshop imports 100+0, incomplete 96-99+0, and sideboard-commander Commander decks and deduplicates saved precons', async t => {

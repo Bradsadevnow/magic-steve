@@ -102,8 +102,13 @@ export class Workshop {
     on('sort', 'change', () => this.renderDecklist());
     on('view-mode', 'change', () => this.renderDecklist());
     on('filter', 'input', () => this.renderDecklist());
-    this.dropTarget('deck-board', drag => drag.source === 'brew', drag => [{ action: 'add', name: drag.name }]);
-    this.dropTarget('cut-zone', drag => drag.source === 'deck', drag => [{ action: 'remove', name: drag.name }]);
+    // Drags (Stage 3): from Brew or the pool adds; between the main deck and the sideboard is one atomic move.
+    this.dropTarget('deck-board', drag => ['brew', 'pool', 'side'].includes(drag.source),
+      drag => [drag.source === 'side' ? { action: 'move', name: drag.name, to: 'main' } : { action: 'add', name: drag.name }]);
+    this.dropTarget('cut-zone', drag => ['deck', 'side'].includes(drag.source),
+      drag => [{ action: 'remove', name: drag.name, ...(drag.source === 'side' && { zone: 'side' }) }]);
+    this.dropTarget('side-zone', drag => this.deck?.draft?.format === 'modern' && ['deck', 'brew', 'pool'].includes(drag.source),
+      drag => [drag.source === 'deck' ? { action: 'move', name: drag.name, to: 'side' } : { action: 'add', name: drag.name, zone: 'side' }]);
     this.dropTarget('command-zone', drag => drag.commander && drag.name !== this.deck.draft.commander, drag => {
       const edits = [];
       const previous = this.deck.draft.commander;
@@ -151,6 +156,271 @@ export class Workshop {
     for (const btn of this.document.querySelectorAll('[data-workshop-subview]')) {
       btn.addEventListener('click', () => this.setSubview(btn.dataset.workshopSubview));
     }
+    this.setupPool();
+  }
+
+  // ── Card pool browser (Workshop Stage 3, 2026-12-19) ──────────────────────────────────────────────────────────
+  // Its search and filters live here, not in the page, so Brew, the decklist and other decks never reset them.
+  setupPool() {
+    if (!this.get('pool')) return;
+    this.pool = { q: '', pick: '', type: '', mvMin: '', mvMax: '', rarity: '', commanders: false, all: false, tab: 'pool',
+      cards: [], total: 0, seq: 0, deckId: null, generation: null, research: null, researchShown: 12 };
+    const pips = this.get('pool-colors');
+    for (const [value, label, title] of [['W', 'W', 'White'], ['U', 'U', 'Blue'], ['B', 'B', 'Black'], ['R', 'R', 'Red'], ['G', 'G', 'Green'], ['C', '◇', 'Colorless']]) {
+      const pip = this.button(label, () => {
+        const picked = new Set(this.pool.pick);
+        if (picked.has(value)) picked.delete(value); else picked.add(value);
+        this.pool.pick = [...'WUBRGC'].filter(color => picked.has(color)).join('');
+        pip.classList.toggle('active', picked.has(value));
+        pip.setAttribute('aria-pressed', String(picked.has(value)));
+        void this.loadPool(true);
+      }, `deck-pip-btn pip-${value}`);
+      pip.title = title;
+      pip.setAttribute('aria-pressed', 'false');
+      pips.append(pip);
+    }
+    const rarity = this.get('pool-rarity');
+    for (const [value, label] of [['common', 'C'], ['uncommon', 'U'], ['rare', 'R'], ['mythic', 'M']]) {
+      const chip = this.button(label, () => {
+        const picked = new Set(this.pool.rarity.split(',').filter(Boolean));
+        if (picked.has(value)) picked.delete(value); else picked.add(value);
+        this.pool.rarity = [...picked].join(',');
+        chip.classList.toggle('active', picked.has(value));
+        chip.setAttribute('aria-pressed', String(picked.has(value)));
+        void this.loadPool(true);
+      }, `workshop-rarity-chip rarity-${value}`);
+      chip.title = value[0].toUpperCase() + value.slice(1);
+      chip.setAttribute('aria-pressed', 'false');
+      rarity.append(chip);
+    }
+    for (const id of ['pool-mvmin', 'pool-mvmax']) {
+      const select = this.get(id);
+      select.append(this.option('', 'any'));
+      for (let mv = 0; mv <= 8; mv++) select.append(this.option(String(mv), mv === 8 ? '8+' : String(mv)));
+    }
+    let typing = 0;
+    this.get('pool-query').addEventListener('input', () => {
+      clearTimeout(typing);
+      typing = setTimeout(() => { this.pool.q = this.get('pool-query').value.trim(); void this.loadPool(true); }, 250);
+    });
+    this.get('pool-form').addEventListener('submit', event => event.preventDefault());
+    const field = (id, key, read) => this.get(id).addEventListener('change', () => { this.pool[key] = read(this.get(id)); void this.loadPool(true); });
+    field('pool-type', 'type', el => el.value);
+    field('pool-mvmin', 'mvMin', el => el.value);
+    field('pool-mvmax', 'mvMax', el => el.value === '8' ? '' : el.value);
+    field('pool-commanders', 'commanders', el => el.checked);
+    field('pool-all', 'all', el => el.checked);
+    this.get('pool-more').addEventListener('click', () => void this.loadPool(false));
+    for (const tab of this.document.querySelectorAll('[data-pool-tab]')) tab.addEventListener('click', () => this.setPoolTab(tab.dataset.poolTab));
+    try { this.get('pool').open = localStorage.getItem('steve.workshop.pool') === 'open'; } catch { /* storage unavailable */ }
+    this.get('pool').addEventListener('toggle', () => {
+      try { localStorage.setItem('steve.workshop.pool', this.get('pool').open ? 'open' : 'closed'); } catch { /* storage unavailable */ }
+      this.syncPool(true);
+    });
+  }
+
+  setPoolTab(tab) {
+    this.pool.tab = tab === 'research' ? 'research' : 'pool';
+    for (const btn of this.document.querySelectorAll('[data-pool-tab]')) {
+      const active = btn.dataset.poolTab === this.pool.tab;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    }
+    this.get('pool-browse').hidden = this.pool.tab !== 'pool';
+    this.get('pool-research').hidden = this.pool.tab !== 'research';
+    this.syncPool(true);
+  }
+
+  /** After the deck changes: a new deck reloads the pool with the same filters; a new draft generation re-checks the cards shown. */
+  syncPool(force = false) {
+    const pool = this.pool;
+    if (!pool) return;
+    const deck = this.deck;
+    const modern = deck?.draft?.format === 'modern';
+    this.get('pool-commanders-label').hidden = modern;
+    this.get('side-zone').hidden = !modern;
+    if (!deck || !this.get('pool').open) return;
+    const newDeck = pool.deckId !== deck.id;
+    const changed = newDeck || pool.generation !== deck.generation;
+    if (newDeck) { pool.cards = []; pool.research = null; pool.researchShown = 12; }
+    pool.deckId = deck.id;
+    pool.generation = deck.generation;
+    if (pool.tab === 'pool' && (newDeck || force && !pool.cards.length)) void this.loadPool(true);
+    else if (pool.tab === 'pool' && changed) void this.reloadPool();
+    else if (pool.tab === 'pool') this.renderPool();
+    if (pool.tab === 'research' && (changed || force || !pool.research)) void this.loadResearch();
+  }
+
+  poolParams(offset, limit) {
+    const p = this.pool;
+    return new URLSearchParams({ q: p.q, pick: p.pick, type: p.type, mvMin: p.mvMin, mvMax: p.mvMax, rarity: p.rarity, offset: String(offset), limit: String(limit),
+      ...(p.commanders && this.deck?.draft?.format !== 'modern' && { commanders: '1' }), ...(p.all && { all: '1' }) });
+  }
+
+  async loadPool(reset = true) {
+    const p = this.pool;
+    if (!this.deck || !this.get('pool').open) return;
+    const seq = ++p.seq;
+    const offset = reset ? 0 : p.cards.length;
+    if (reset) this.say('Searching the pool…', 'pool-count');
+    try {
+      const { pool } = await this.request(`/${this.deck.id}/pool?${this.poolParams(offset, 40)}`);
+      if (seq !== p.seq) return;
+      p.cards = reset ? pool.cards : [...p.cards, ...pool.cards];
+      p.total = pool.total;
+      this.renderPool();
+    } catch (error) {
+      if (seq === p.seq) this.say(error.message, 'pool-count');
+    }
+  }
+
+  /** The same pages again after an edit, so counts and states are current without losing your place. */
+  async reloadPool() {
+    const p = this.pool;
+    const seq = ++p.seq;
+    const wanted = Math.max(40, p.cards.length);
+    const cards = [];
+    try {
+      let total = 0;
+      while (cards.length < wanted) {
+        const { pool } = await this.request(`/${this.deck.id}/pool?${this.poolParams(cards.length, Math.min(60, wanted - cards.length))}`);
+        if (seq !== p.seq) return;
+        cards.push(...pool.cards);
+        total = pool.total;
+        if (!pool.cards.length || cards.length >= total) break;
+      }
+      p.cards = cards;
+      p.total = total;
+      this.renderPool();
+    } catch (error) {
+      if (seq === p.seq) this.say(error.message, 'pool-count');
+    }
+  }
+
+  renderPool() {
+    const p = this.pool;
+    const grid = this.get('pool-grid');
+    grid.replaceChildren(...p.cards.map(card => this.poolTile(card)));
+    const shown = p.cards.length;
+    this.say(p.total ? `${p.total.toLocaleString()} card${p.total === 1 ? '' : 's'}${p.all ? ' (all cards, dimmed when this deck can’t hold them)' : ' this deck can hold'} · showing ${shown.toLocaleString()}`
+      : 'No cards match. Try fewer filters, or Show all cards to see why.', 'pool-count');
+    this.get('pool-more').hidden = shown >= p.total;
+  }
+
+  /** One card in the pool or in Steve's research: its face, copies in each zone, and the edits its state allows. */
+  poolTile(card, { from = '' } = {}) {
+    const modern = this.deck?.draft?.format === 'modern';
+    const editable = Boolean(this.deck) && !this.version;
+    const tile = this.node('li', '', `workshop-pool-card is-${card.state}`);
+    const face = this.button('', () => this.showCard(card.name, card), 'workshop-pool-face');
+    face.setAttribute('aria-label', `${card.name}${card.state === 'ineligible' ? ', not allowed: ' + card.reason : ''}`);
+    if (card.art) {
+      const img = this.node('img');
+      img.src = card.art; img.alt = ''; img.loading = 'lazy'; img.decoding = 'async'; img.draggable = false;
+      face.append(img);
+    } else face.append(this.node('span', '✦', 'workshop-pool-noart'));
+    if (card.cost) face.append(this.manaPips(card.cost));
+    const meta = this.node('span', '', 'workshop-pool-meta');
+    meta.append(this.node('strong', card.name, 'workshop-pool-name'));
+    if (card.type) meta.append(this.node('small', card.type, 'workshop-pool-type'));
+    face.append(meta);
+    const badges = this.node('span', '', 'workshop-pool-badges');
+    if (card.state === 'commander') badges.append(this.node('span', '👑', 'workshop-pool-badge'));
+    if (card.main) badges.append(this.node('span', '×' + card.main, 'workshop-pool-badge'));
+    if (card.side) badges.append(this.node('span', 'SB ×' + card.side, 'workshop-pool-badge is-side'));
+    if (badges.childElementCount) face.append(badges);
+    face.addEventListener('mouseenter', event => this.previewCard(card, event));
+    face.addEventListener('mousemove', event => this.previewCard(card, event));
+    face.addEventListener('mouseleave', () => this.previewCard(null));
+    tile.append(face);
+    if (from) tile.append(this.node('small', from, 'workshop-pool-from'));
+    if (card.state === 'ineligible') {
+      tile.append(this.node('small', '✗ ' + (card.reason ?? 'not allowed in this deck'), 'workshop-pool-reason'));
+      return tile;
+    }
+    if (card.state === 'full') tile.append(this.node('small', `At its limit (${card.limit})`, 'workshop-pool-note'));
+    if (!editable || card.state === 'commander') return tile;
+    if (card.state === 'addable') this.makeDraggable(face, { name: card.name, source: 'pool', commander: card.canCommand });
+    const actions = this.node('div', '', 'workshop-pool-actions');
+    const act = (text, title, edits, disabled = false) => {
+      const btn = this.button(text, () => void this.edit({ edits }), 'workshop-pool-act');
+      btn.title = title;
+      btn.setAttribute('aria-label', `${title}: ${card.name}`);
+      btn.disabled = disabled;
+      actions.append(btn);
+    };
+    // Every button keeps its place (greyed out when it doesn't apply), so clicking ＋ four times adds four.
+    const full = card.state === 'full';
+    const sideCount = (this.deck.draft.sideboard ?? []).reduce((n, entry) => n + entry.count, 0);
+    const sideFull = sideCount >= 15;
+    act('＋', full ? `At its copy limit of ${card.limit}` : 'Add a copy to the main deck', [{ action: 'add', name: card.name }], full);
+    act('−', 'Remove a copy from the main deck', [{ action: 'remove', name: card.name }], !card.main);
+    if (modern) {
+      act('⇢SB', sideFull ? 'The sideboard is full (15)' : 'Move a copy to the sideboard', [{ action: 'move', name: card.name, to: 'side' }], !card.main || sideFull);
+      act('＋SB', full ? `At its copy limit of ${card.limit}` : sideFull ? 'The sideboard is full (15)' : 'Add a copy to the sideboard',
+        [{ action: 'add', name: card.name, zone: 'side' }], full || sideFull);
+      act('−SB', 'Remove a copy from the sideboard', [{ action: 'remove', name: card.name, zone: 'side' }], !card.side);
+      act('⇠Main', 'Move a copy to the main deck', [{ action: 'move', name: card.name, to: 'main' }], !card.side);
+    } else {
+      const previous = this.deck.draft.commander;
+      act('👑', card.canCommand ? 'Make it the commander' : 'It can’t be a commander', [
+        ...(card.main ? [{ action: 'remove', name: card.name }] : []),
+        ...(previous && !this.deck.draft.cards.some(entry => entry.name === previous) ? [{ action: 'add', name: previous }] : []),
+        { action: 'commander', name: card.name }], !card.canCommand);
+    }
+    tile.append(actions);
+    return tile;
+  }
+
+  async loadResearch() {
+    const p = this.pool;
+    const seq = ++p.seq;
+    const box = this.get('pool-research');
+    if (!p.research) box.replaceChildren(this.node('p', 'Opening Steve’s research…', 'table-status'));
+    try {
+      const { research } = await this.request(`/${this.deck.id}/research`);
+      if (seq !== p.seq) return;
+      p.research = research;
+      this.renderResearch();
+    } catch (error) {
+      if (seq === p.seq) box.replaceChildren(this.node('p', error.message, 'table-status'));
+    }
+  }
+
+  /** Each search Steve ran, as he ran it, with what each card would be for this deck now. */
+  renderResearch() {
+    const p = this.pool;
+    const box = this.get('pool-research');
+    const entries = p.research?.entries ?? [];
+    if (!entries.length) {
+      box.replaceChildren(this.node('p', 'Steve hasn’t searched for this deck yet. Ask him for cards in Brew and every search he runs lands here.', 'table-status'));
+      return;
+    }
+    const list = this.node('div', '', 'workshop-research-list');
+    for (const entry of entries.slice(0, p.researchShown)) {
+      const article = this.node('article', '', 'workshop-research-entry');
+      const head = this.node('header', '', 'workshop-research-head');
+      head.append(this.node('strong', entry.id, 'workshop-research-id'));
+      head.append(this.node('span', entry.query?.query ? `“${entry.query.query}”` : 'anything', 'workshop-research-query'));
+      const filters = [entry.query?.colors && `colors ${entry.query.colors}`, entry.query?.type, entry.query?.mv != null && `MV ≤ ${entry.query.mv}`,
+        entry.query?.commander && 'commanders', entry.pool?.format, entry.pool?.identity && `identity ${entry.pool.identity}`].filter(Boolean);
+      for (const item of filters) head.append(this.node('span', item, 'workshop-research-filter'));
+      const fit = entry.cards.filter(card => card.now?.state !== 'ineligible').length;
+      head.append(this.node('small', `${entry.cards.length} of ${entry.total ?? entry.cards.length} found · ${fit} still fit this deck`, 'workshop-research-fit'));
+      const when = [String(entry.at ?? '').slice(0, 10), entry.catalog_revision && `catalog ${String(entry.catalog_revision).slice(0, 10)}`,
+        entry.workshop && `Workshop v${entry.workshop}`].filter(Boolean).join(' · ');
+      head.append(this.node('small', when, 'workshop-research-when'));
+      article.append(head);
+      const grid = this.node('ul', '', 'workshop-pool-grid is-compact');
+      for (const card of entry.cards) grid.append(this.poolTile({ ...card.now, name: card.name }));
+      article.append(grid);
+      list.append(article);
+    }
+    const parts = [list];
+    if (entries.length > p.researchShown) {
+      parts.push(this.button(`Older searches (${entries.length - p.researchShown})`, () => { p.researchShown += 12; this.renderResearch(); }, 'btn sm quiet workshop-pool-more'));
+    }
+    box.replaceChildren(...parts);
   }
 
   setSubview(subview = 'deck') {
@@ -344,6 +614,7 @@ export class Workshop {
     if (!deck && this.subview !== 'deck') this.setSubview('deck');
     else if (deck && this.subview === 'memory') this.setSubview('memory');
     this.render();
+    this.syncPool();
   }
 
   async apply(action, body = {}) {
@@ -549,7 +820,7 @@ export class Workshop {
         return;
       }
       this.drag = card;
-      event.dataTransfer.effectAllowed = card.source === 'brew' ? 'copyMove' : 'move';
+      event.dataTransfer.effectAllowed = 'copyMove';
       event.dataTransfer.setData('text/plain', card.name);
       this.get('deck-board').dataset.dragging = card.source;
     });
@@ -559,7 +830,7 @@ export class Workshop {
   clearDrag() {
     this.drag = null;
     delete this.get('deck-board').dataset.dragging;
-    for (const id of ['deck-board', 'cut-zone', 'command-zone']) this.get(id).classList.remove('workshop-drop-active');
+    for (const id of ['deck-board', 'cut-zone', 'command-zone', 'side-zone']) this.get(id)?.classList.remove('workshop-drop-active');
   }
 
   dropTarget(id, accepts, edits) {
@@ -683,9 +954,10 @@ export class Workshop {
     summary.append(
       this.node('span', isModern ? `${totalCards}/60+ main` : `${totalCards}/100 cards`,
         `workshop-stat-pill${isModern ? (totalCards >= 60 ? ' is-ok' : '') : (totalCards === 100 ? ' is-ok' : '')}`),
-      ...(sbCount ? [this.node('span', `${sbCount} sideboard`, 'workshop-stat-pill')] : []),
-      this.node('span', issues.length ? `${issues.length} check${issues.length === 1 ? '' : 's'}` : '✓ Legal',
-        `workshop-stat-pill${issues.length ? ' is-warn' : ' is-ok'}`),
+      ...(isModern || sbCount ? [this.node('span', `${sbCount}/15 sideboard`, `workshop-stat-pill${sbCount > 15 ? ' is-warn' : ''}`)] : []),
+      // A draft may be mid-brew (59 cards is fine); "ready" is when it can be saved and played.
+      this.node('span', issues.length ? `✎ Draft · ${issues.length} check${issues.length === 1 ? '' : 's'} before it’s ready` : '✓ Ready to play',
+        `workshop-stat-pill${issues.length ? ' is-draft' : ' is-ok'}`),
     );
     const typeCounts = new Map();
     for (const entry of list.cards || []) {
@@ -772,9 +1044,9 @@ export class Workshop {
         btn.append(qty, info);
         if (card.cost) btn.append(this.manaPips(card.cost));
         row.append(btn);
-        if (!saved && !isCommander && !isSideboard) {
-          this.makeDraggable(btn, { name, source: 'deck', commander: card.commander });
-          const remove = this.button('×', () => void this.edit({ edits: [{ action: 'remove', name }] }), 'workshop-remove-card');
+        if (!saved && !isCommander) {
+          this.makeDraggable(btn, { name, source: isSideboard ? 'side' : 'deck', commander: card.commander });
+          const remove = this.button('×', () => void this.edit({ edits: [{ action: 'remove', name, ...(isSideboard && { zone: 'side' }) }] }), 'workshop-remove-card');
           remove.title = 'Remove a copy of ' + name;
           remove.setAttribute('aria-label', remove.title);
           row.append(remove);
@@ -799,8 +1071,8 @@ export class Workshop {
       else if (count > 1) preview.append(this.node('span', '×' + count, 'workshop-copies'));
       tile.append(preview);
       if (!saved && !isCommander) {
-        this.makeDraggable(preview, { name, source: 'deck', commander: card.commander });
-        const remove = this.button('×', () => void this.edit({ edits: [{ action: 'remove', name }] }), 'workshop-remove-card');
+        this.makeDraggable(preview, { name, source: isSideboard ? 'side' : 'deck', commander: card.commander });
+        const remove = this.button('×', () => void this.edit({ edits: [{ action: 'remove', name, ...(isSideboard && { zone: 'side' }) }] }), 'workshop-remove-card');
         remove.title = 'Remove a copy of ' + name;
         remove.setAttribute('aria-label', remove.title);
         tile.append(remove);
