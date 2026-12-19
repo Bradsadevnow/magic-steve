@@ -1,0 +1,91 @@
+// Environment 50 (2026-12-19): "choose one or more" spells. XMage asks for the modes one at a time: each pick leaves
+// the list, the rest are renumbered, its own labels keep stray numbers ("3. Destroy target enchantment."), and "Done"
+// appears. Nothing said what was already chosen. In 2026-12-19_23-17-34 (decisions 130-143) Steve picked "Destroy
+// target creature" for Casualties of War, then read it as missing from the list, kept adding modes (artifact,
+// enchantment, land), and at "Select an artifact" the only artifact was his own Food Token: he passed, which cancelled
+// the spell, and he cast it again three times. This reads the mode loop back to him: what is chosen, what Done does,
+// and which modes have no target he would want.
+
+const TYPES = ['artifact', 'creature', 'enchantment', 'land', 'planeswalker', 'battle'];
+const HARM = /\b(destroy|exile)\b[^.]*?\btarget (artifact|creature|enchantment|land|planeswalker|battle)\b/iu;
+const MESSAGE = /^Choose mode \(selected (\d+) of (\d+)(?:, min (\d+))?\):\s*(.+)$/u;
+
+export const cleanLabel = text => String(text ?? '').replace(/^\s*\d+\.\s+/u, '').trim();
+const same = (a, b) => cleanLabel(a).toLowerCase() === cleanLabel(b).toLowerCase();
+const has = (card, type) => (card?.card_types ?? []).some(t => String(t).toLowerCase() === type)
+  || (type === 'land' && card?.is_land === true);
+
+/** Permanents of a type, split into the opponents' and yours. */
+function holders(board, type) {
+  const theirs = [];
+  const yours = [];
+  for (const player of board ?? []) {
+    for (const card of player.battlefield ?? []) if (has(card, type)) (player.is_you ? yours : theirs).push(card);
+  }
+  return { theirs, yours };
+}
+
+/** A harmful mode's target note: none of theirs to hit, only yours. Null when an opponent has one. */
+export function targetNote(text, board) {
+  const found = HARM.exec(String(text ?? ''));
+  if (!found) return null;
+  const type = found[2].toLowerCase();
+  const { theirs, yours } = holders(board, type);
+  if (theirs.length) return null;
+  if (yours.length) return `the only ${type}${yours.length > 1 ? 's' : ''} on the battlefield ${yours.length > 1 ? 'are' : 'is'} yours: ${yours.map(c => `${c.id} ${c.name}`).join(', ')}`;
+  return `no ${type} on the battlefield`;
+}
+
+/** The modes printed on the card ("• Destroy target artifact."). */
+export const printedModes = text => String(text ?? '').split(' // ')[0].split('\n').map(l => l.trim()).filter(l => /^[•●]/u.test(l)).map(l => l.replace(/^[•●]\s*/u, ''));
+
+/**
+ * The mode loop as Steve should read it, or null when this isn't one. `labels` gives each choice's clean text (with
+ * a target note when one applies); `lines` say what is chosen and what Done does.
+ */
+export function modeChoice(p, cardText) {
+  const found = MESSAGE.exec(String(p?.message ?? ''));
+  if (!found) return null;
+  const [, selected, total, min, spell] = found;
+  const choices = p.choices ?? [];
+  const isControl = c => /^(done|cancel)$/iu.test(cleanLabel(c.description));
+  const remaining = choices.filter(c => !isControl(c)).map(c => cleanLabel(c.description));
+  const modes = printedModes(cardText);
+  // Modes missing from the list are either chosen or have no legal target at all (XMage leaves those out).
+  const absent = modes.filter(m => !remaining.some(r => same(r, m)));
+  const unavailable = absent.filter(m => targetNote(m, p.board)?.startsWith('no '));
+  const chosen = absent.filter(m => !unavailable.includes(m));
+  const n = Number(selected);
+  const known = modes.length > 0 && chosen.length === n;
+  const labels = new Map(choices.map(c => {
+    const label = cleanLabel(c.description);
+    const note = isControl(c) ? null : targetNote(label, p.board);
+    return [c.index ?? c.id, note ? `${label} (${note})` : label];
+  }));
+  const done = choices.some(c => /^done$/iu.test(cleanLabel(c.description)));
+  const lines = [
+    `${spell} has you choose its modes one at a time (${n} of ${total} chosen so far${min ? `, at least ${min}` : ''}). A chosen mode leaves this list; its target is picked after you finish.`,
+    n === 0 ? 'Pick the mode you want most; you can add more after.'
+      : known ? `Already chosen: ${chosen.join(' ')}`
+        : `${n} mode${n === 1 ? ' is' : 's are'} chosen already; this list no longer shows ${n === 1 ? 'it' : 'them'}.`,
+    ...(done ? ['"Done" casts the spell with the modes already chosen. Add another mode only if you want its effect too: every chosen mode needs a target.'] : []),
+    ...(unavailable.length ? [`Not offered because nothing can be targeted: ${unavailable.join(' ')}`] : []),
+  ];
+  return { spell, selected: n, total: Number(total), chosen: known ? chosen : null, labels, lines };
+}
+
+/**
+ * A required target where every choice is his own permanent: passing doesn't skip just this target, it cancels the
+ * spell (decision 140 of 2026-12-19_23-17-34: Casualties of War went back to his hand).
+ */
+export function ownTargetsLine(p) {
+  const message = String(p?.message ?? '');
+  if (!/^Select /u.test(message) || /\bup to\b/iu.test(message)) return null;
+  const choices = (p.choices ?? []).filter(c => c.id != null);
+  if (!choices.length) return null;
+  const yours = new Set((p.board ?? []).filter(pl => pl.is_you).flatMap(pl => pl.battlefield ?? []).map(c => String(c.id)));
+  if (!choices.every(c => yours.has(String(c.id)) || c.controller === (p.board ?? []).find(pl => pl.is_you)?.name)) return null;
+  const you = (p.board ?? []).find(pl => pl.is_you)?.name;
+  const spell = [...(p.stack ?? [])].reverse().find(s => !s.owner || s.owner === you)?.name;
+  return `Every choice here is your own permanent. This target is required: passing cancels ${spell ? `your ${spell} entirely, so none of its modes happen` : 'the whole spell, not just this target'}. Weigh losing this permanent against losing the spell.`;
+}

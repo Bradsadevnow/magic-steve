@@ -84,6 +84,8 @@ Check the cockpit at `http://127.0.0.1:3740/controls` in the in-app browser or a
 
 Run `node --test tests/magic-mana-payment.test.mjs` for payment preservation at the Warden boundary, live-source checks, cancellation evidence, and retry behavior. Since environment 49 the scope is fixed printed costs, a clear mana pool and untapped sources with exactly one fixed `{T}: Add` ability (lands, rocks, creatures that can tap); `node --test tests/env49-mana-sources.test.mjs` covers Brad's acceptance list and the #24 replay. Fixed-cost casts can include `mana_plan` and `auto_tap: false`. Verify the requested, validated, authorized, transmitted and observed stages in **Mind & Scoring → WireSteve**.
 
+Run `node --test tests/mode-choice.test.mjs` for "choose one or more" mode loops (environment 50): what is chosen, what Done does, modes that only hit his own permanents, and a required target that is only his own.
+
 December 16 live check used separate Freeform XMage fixtures with Marwyn and Wirewood Channeler. A strict four-Forest cast resolved, the four named lands tapped in order, and Marwyn remained untapped. A deliberately incomplete bridge call tapped one Forest, cancelled, then returned Channeler to hand and restored the land and mana pool. The incomplete call went directly to the bridge to exercise rollback after consumption. Magic Steve normally rejects a known incomplete plan before sending it.
 
 #### Local Gemma / Unsloth payment smoke

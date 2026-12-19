@@ -52,6 +52,7 @@ import { lessonLine } from './lessons.mjs';
 import { hasPayment, paymentError, paymentFields, planFromSources } from './mana-payment.mjs';
 import { magicIdentity } from './identity.mjs';
 import { graveyardCast, spellText } from './action-kinds.mjs';
+import { modeChoice, ownTargetsLine } from './mode-choice.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -184,12 +185,17 @@ const PROMPTS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'prompts
  *  49 / 32 2026-12-19: strict payment (mana_plan + auto_tap:false) takes any untapped source by its mana abilities,
  *      not only basic lands (decision #24 of 2026-12-19_17-14-13 tapped Sea Gate Wreckage + Wastes for Mind Stone and
  *      was refused as non-basic); mana beyond the cost is accepted and stays in the pool; a refusal says whether the
- *      plan is not legal or legal but not supported by strict payment yet, and lists the sources it can use. */
+ *      plan is not legal or legal but not supported by strict payment yet, and lists the sources it can use.
+ *  50 / 32 2026-12-19: a "choose one or more" spell's mode loop says how many modes are chosen and which, that "Done"
+ *      casts with them, which modes no one can target, and which only hit his own permanents; XMage's stray label
+ *      numbers ("3. Destroy target enchantment.") are dropped. A required target that is only his own says passing
+ *      cancels the spell. (2026-12-19_23-17-34, decisions 130-143: Casualties of War picked the creature mode, read it
+ *      as missing, added every other mode, refused to destroy his own Food Token and cancelled the spell three times.) */
 export const TABLE_ENV_VERSION = 32;
 // ENV_VERSION is every format game's environment (Modern and Commander share it; Brad moved to Modern on 2026-12-17
 // for 2-player balance). It was COMMANDER_TABLE_ENV_VERSION, and the history above says "Commander only" for the
 // versions from before the move. TABLE_ENV_VERSION is the legacy Table's.
-export const ENV_VERSION = 49;
+export const ENV_VERSION = 50;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -1549,7 +1555,16 @@ export function renderDecision(p, { recent = '', feasibility = false, paymentGui
       .map(card => [String(card.id), cleanRules(card.rules)]));
     const myField = (p.board ?? []).find(pl => pl.is_you)?.battlefield ?? [];
     const pay = Object.assign(paymentNote(myField), { battlefield: myField });
-    for (const c of p.choices) out.push(choiceLine(c, owners, exileCast(p, c), rulesById, pay));
+    // Environment 50: a "choose one or more" spell's mode loop says what is chosen and what Done does.
+    const modes = modeChoice(p, catalogCard(/^Choose mode .*?:\s*(.+)$/u.exec(String(p.message ?? ''))?.[1])?.text);
+    if (modes) {
+      out.push(...modes.lines.map(line => `  ${line}`));
+      for (const c of p.choices) out.push(`  ${modes.labels.get(c.index ?? c.id)} -> "${c.id ?? String(c.index)}"`);
+    } else {
+      for (const c of p.choices) out.push(choiceLine(c, owners, exileCast(p, c), rulesById, pay));
+    }
+    const ownTargets = ownTargetsLine(p);
+    if (ownTargets) out.push(ownTargets);
     const landDrop = landDropLine(p, landHolds);
     if (landDrop) out.push(landDrop);
     const search = searchFit(p);
