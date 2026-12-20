@@ -28,7 +28,7 @@
  * text (read-only observation; it makes no move, so it doesn't go through the
  * Warden).
  */
-import { castChoice, describeSources, hasPayment, paymentFields, strictSources } from './mana-payment.mjs';
+import { castChoice, describeSources, hasPayment, paymentFields, planFromSources, strictSources } from './mana-payment.mjs';
 import { auditPolicyCompliance, clearViabilityReview, createViabilityLatch, detectReactiveOpportunities, evaluatePlanHealth, reactiveOpportunityLines, recordReactiveResponse, resolvePolicies, scheduleOutcome, scheduleTasks, taskMetrics, trackerLines, updatePlanHealth, verifyExceptionRequest, windowStatus } from './scheduler.mjs';
 import { defendRecheck } from './static-facts.mjs';
 import { settleSuspend, suspendRecord, watchSuspend, withSuspends } from './suspends.mjs';
@@ -456,8 +456,20 @@ function activeStrategyText(ledger) {
     .map(e => e.versions?.at(-1)?.text || '').join(' ');
 }
 
+/**
+ * Distinguishes actionable coaching directives/corrections (which should trigger a planner review)
+ * from ordinary conversational questions (which should not unnecessarily invoke planning).
+ */
+export function isActionableCoaching(text) {
+  const s = String(text ?? '').trim();
+  if (!s) return false;
+  const isPureQuestion = /\?\s*$/u.test(s) && !/\b(?:don't|do not|stop|instead|try to|switch|focus on|always|never|should|cast|use|save|hold|play|remove|kill|destroy|exile|attack|block)\b/iu.test(s);
+  if (isPureQuestion) return false;
+  return /\b(?:don't|do not|stop|instead|try to|focus on|switch|should|next time|from now on|plan|strategy|policy|always|never|wrong|miscount|no \w+ counters|use your|cast |save |hold |play |skip |avoid |prefer |prioritize|wait for|keep )\b/iu.test(s);
+}
+
 /** Play cannot start substantive planning until setup has reached the normal game. */
-export function commanderPlanningTrigger(p, { ready = false, lastReview = 0, flags = [], changed = [], viabilityReview = null, opportunities = [] } = {}) {
+export function commanderPlanningTrigger(p, { ready = false, lastReview = 0, flags = [], changed = [], viabilityReview = null, opportunities = [], coachMessages = [] } = {}) {
   const player = p.board?.find(seat => seat.is_you);
   const turn = turnOf(p.context);
   const operational = Array.isArray(player?.hand) && turn > 0 &&
@@ -465,6 +477,9 @@ export function commanderPlanningTrigger(p, { ready = false, lastReview = 0, fla
     (ready || isPriority(p) && /\b(?:upkeep|draw|main|combat|end step|cleanup)\b/iu.test(p.context || ''));
   if (!operational) return { status: 'deferred', reason: 'requires_operational_state' };
   if (!ready) return { status: 'triggered', reason: 'required_context_available' };
+  if (coachMessages.length) {
+    return { status: 'triggered', reason: 'coach_chat', coach_messages: coachMessages.slice(0, 5) };
+  }
   if (changed.some(item => item.status === 'invalidated')) return { status: 'triggered', reason: 'material_state_change' };
   if (viabilityReview) return { status: 'triggered', reason: 'plan_invalidated', viability_review: viabilityReview };
   if (changed.some(item => item.type === 'objective' || item.type === 'task')) return { status: 'triggered', reason: 'objective_changed' };
@@ -767,6 +782,15 @@ async function playGameLoop({
     if (matchupText) row.prompt = prompt = `=== MATCHUP ===\n${matchupText}\n\n${prompt}`;
     const coachNotes = control?.coachNotes?.() || '';
     if (coachNotes) row.prompt = prompt = `${coachNotes}\n\n${prompt}`;
+    if (trigger?.coach_messages?.length) {
+      const lines = trigger.coach_messages.map((m) => `- Operator: "${String(m).slice(0, 400)}"`).join('\n');
+      const coachBlock = [
+        '=== OPERATOR COACHING (THIS GAME ONLY — NOT PERSISTENT MEMORY) ===',
+        lines,
+        'Review your active strategy, objectives, plans, tasks and policies in light of this coaching. Retire or revise any superseded entries using normal ops, or keep your existing strategy with a reason if no revision is warranted.',
+      ].join('\n');
+      row.prompt = prompt = `${coachBlock}\n\n${prompt}`;
+    }
     const basePlanSystem = pinnedPrompts?.planning ?? planningSystemPrompt(mode, { commander });
     const planSystem = searchDeck
       ? `${basePlanSystem}\nDeck intelligence is available: {"queries":[{"source":"deck","query":"..."}]} searches your authoritative starting decklist with observable zone accounting (derived tags are classifications only, not strategic relevance; query an exact card name for full Oracle text).`
@@ -1014,9 +1038,11 @@ async function playGameLoop({
         }
       }
       const flags = commander ? openFlags(ledger).filter(flag => !reviewedFlags.has(flag.id)) : [];
+      const pendingCoach = control?.peekCoachPlanning?.() ?? [];
       planningTrigger = commander ? commanderPlanningTrigger(p, {
         ready: planningReady, lastReview: lastPlannedTurn, flags, changed: pendingPlanningChanges,
         viabilityReview: viabilityLatch.pending, opportunities: opportunities?.due(turnNow) ?? [],
+        coachMessages: pendingCoach,
       }) : undefined;
       const revision = situation?.current?.game_seq === p.game_seq ? situation?.current?.revision ?? null : null;
       const attemptKey = JSON.stringify([revision ?? p.context, turnNow, planningTrigger?.reason, flags.map(flag => flag.id)]);
@@ -1047,11 +1073,14 @@ async function playGameLoop({
             clearViabilityReview(viabilityLatch);
             lastPlannedTurn = turnNow;
             for (const flag of flags) reviewedFlags.add(flag.id);
+            if (planningTrigger.reason === 'coach_chat') control?.consumeCoachPlanning?.(planningTrigger.coach_messages?.length ?? 0);
             opportunities?.reviewed(turnNow, { opportunity: planningTrigger.reason === 'strategic_opportunity' });
             pendingPlanningChanges.splice(0, pendingCount);
           } else if (planningTrigger.reason === 'strategic_opportunity' && applied?.length) {
             // The opportunity was already shown and acted on; don't replay the exact same trigger next turn.
             opportunities?.reviewed(turnNow, { opportunity: true });
+          } else if (planningTrigger.reason === 'coach_chat' && applied?.length) {
+            control?.consumeCoachPlanning?.(planningTrigger.coach_messages?.length ?? 0);
           }
         }
         if (commander) planningChanges = applied.filter(change => change.ending).map(({ id, ending }) => {
@@ -1341,10 +1370,16 @@ async function playGameLoop({
 
       function validateMove(reply) {
         if (hasPayment(reply)) strictPaymentStop = paymentStop;
-        if (strictPaymentStop && castChoice(p, reply.choice) && reply.auto_tap !== false) {
-          // A strict payment that failed is never swapped for auto-tap (no silent substitution); say what he can name.
-          const usable = strictSources(p.board);
-          return { ok: false, error: `Keep strict mana payment on this decision, or pass.${usable.length ? ` Sources strict payment can use now: ${describeSources(usable)}.` : ' No untapped source strict payment can use is left, so pass.'}` };
+        const cast = strictPaymentStop && reply.auto_tap !== false ? castChoice(p, reply.choice) : null;
+        if (cast) {
+          // A strict payment that failed is never swapped for auto-tap when strict payment can actually cover the cast.
+          // If strict sources cannot cover it (e.g. needs Ornithopter of Paradise or a multi-ability land), allow normal
+          // auto-tap instead of deadlocking a legal spell.
+          const cost = cast.mana_cost ?? cast.cost ?? null;
+          if (cost && planFromSources(cost, p.board)) {
+            const usable = strictSources(p.board);
+            return { ok: false, error: `Keep strict mana payment on this decision, or pass.${usable.length ? ` Sources strict payment can use now: ${describeSources(usable)}.` : ' No untapped source strict payment can use is left, so pass.'}` };
+          }
         }
         return validateReply(reply, p);
       }

@@ -1114,6 +1114,10 @@ function manaBlock(you, board = null) {
   const lines = [`Untapped lands (${untapped.length}): ${untapped.length ? untapped.map(fmt).join(', ') : 'none'}`];
   if (tapped.length) lines.push(`Tapped lands (${tapped.length}): ${tapped.map(fmt).join(', ')}`);
   lines.push(...directManaLines(untapped, you.battlefield || []));
+  const poolEntries = Object.entries(you.mana_pool ?? {}).filter(([, n]) => Number(n) > 0);
+  if (poolEntries.length) {
+    lines.push(`Mana pool (floating): ${poolEntries.map(([col, n]) => `{${col}}:${Number(n)}`).join(' ')}`);
+  }
   const manaPerms = (you.battlefield || []).filter(isManaPermanent)
     .sort((a, b) => Number(Boolean(a.tapped)) - Number(Boolean(b.tapped)));
   if (manaPerms.length) {

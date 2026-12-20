@@ -853,3 +853,37 @@ test('already-met criteria are rejected on establish, and counters tracks Statio
   const done = observeCommander(ok.ledger, { board: board2, turn: 4, decision: 40 });
   assert.equal(done.some(e => e.id === 'objective1'), true);
 });
+
+test('coaching trigger fires only for actionable directives, and landLabel surfaces zero storage counters', async () => {
+  const { commanderPlanningTrigger, isActionableCoaching } = await import('../server/magic/play.mjs');
+  const { landLabel } = await import('../server/magic/static-facts.mjs');
+
+  // Ordinary questions do NOT invoke planning.
+  assert.equal(isActionableCoaching('why did you do that?'), false);
+  assert.equal(isActionableCoaching('whats p46?'), false);
+  // Actionable coaching directives DO invoke planning.
+  assert.equal(isActionableCoaching('you have no storage counters, cast Zhulodok instead'), true);
+  assert.equal(isActionableCoaching('use your ornithopter next time when you pay for the spell'), true);
+
+  const p = {
+    action_pending: true,
+    action_type: 'GAME_SELECT',
+    message: 'Play spells and abilities',
+    context: 'T7 Precombat Main (Steve)',
+    board: [{ is_you: true, name: 'Steve', hand: [] }],
+  };
+  assert.equal(commanderPlanningTrigger(p, { ready: true, lastReview: 7, coachMessages: [] }).status, 'current');
+  const trig = commanderPlanningTrigger(p, { ready: true, lastReview: 7, coachMessages: ['cast Zhulodok instead'] });
+  assert.equal(trig.status, 'triggered');
+  assert.equal(trig.reason, 'coach_chat');
+  assert.deepEqual(trig.coach_messages, ['cast Zhulodok instead']);
+
+  // Zero storage counters are shown explicitly on counter-dependent lands; plain lands stay clean.
+  const mring = {
+    id: 'p15',
+    name: 'Mage-Ring Network',
+    rules: ['{T}: Add {C}.', '{1}, {T}: Put a storage counter on {this}.', '{T}, Remove any number of storage counters from {this}: Add {C} for each storage counter removed this way.'],
+  };
+  assert.equal(landLabel(mring), 'p15 Mage-Ring Network [counters {"storage":0}]');
+  assert.equal(landLabel({ id: 'p18', name: 'Wastes', rules: ['{T}: Add {C}.'] }), 'p18 Wastes');
+});

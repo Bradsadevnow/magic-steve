@@ -20,7 +20,7 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createBridge } from './bridge.mjs';
 import { createGameRecord, gamesDir } from './record.mjs';
-import { playGame, finishTotals } from './play.mjs';
+import { playGame, finishTotals, isActionableCoaching } from './play.mjs';
 import { MODES, TABLE_ENV_VERSION, ENV_VERSION, systemPrompt, renderDecision, renderBoard, validateReply, PLANNING_MODES, targetsSelf } from './decide.mjs';
 import { renderLedger, openFlags } from './plans.mjs';
 import { describeMove } from './file-game.mjs';
@@ -212,6 +212,10 @@ export function createMagicRuntime({
           ...g.coach_notes.map((c) => ({ at: c.at, text: `Brad (asking you to reconsider): ${c.text}` })),
         ].sort((a, b) => String(a.at).localeCompare(String(b.at))).slice(-6).map((c) => `- ${c.text}`);
         return said.length ? `Coaching conversation this game:\n${said.join('\n').slice(0, 1400)}` : '';
+      },
+      peekCoachPlanning: () => [...(g.pending_coach_planning ?? [])],
+      consumeCoachPlanning: (n = 0) => {
+        if (n > 0 && Array.isArray(g.pending_coach_planning)) g.pending_coach_planning.splice(0, n);
       },
       async review({ p, row, attempt, move, why }) {
         // With review on, his real moves wait for Brad (casting, activating, attacking, blocking, targeting); so do two
@@ -603,6 +607,10 @@ export function createMagicRuntime({
         return row;
       };
       line({ who: 'brad', text });
+      // Actionable coaching triggers a planner review (this game only — never persistent memory or knowledge).
+      if (g.opts.run_mode === 'coaching' && isActionableCoaching(text)) {
+        (g.pending_coach_planning ||= []).push(text);
+      }
       g.talking = true;
       changed();
       try {

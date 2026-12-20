@@ -19,15 +19,24 @@ function formatPendingQuestion(pending) {
 }
 
 function formatPendingSummary(pending, proposal) {
-  const move = proposal?.reply ?? pending?.proposed?.reply ?? pending?.reply ?? pending?.choice ?? null;
-  if (typeof move === 'string') return move;
-  if (move?.choice != null) return `Proposed: ${move.choice}`;
-  if (proposal?.choice != null) return `Proposed: ${proposal.choice}`;
-  return '';
+  const raw = proposal?.describe
+    ?? (proposal?.reply?.choice != null ? `chose ${proposal.reply.choice}` : null)
+    ?? (proposal?.choice != null ? `chose ${proposal.choice}` : null)
+    ?? '';
+  const m = /^chose\s+(\d+|p\d+)$/iu.exec(String(raw).trim());
+  if (m && Array.isArray(pending?.choices)) {
+    const want = m[1];
+    const match = pending.choices.find((ch) => String(ch.id ?? ch.index ?? '') === want);
+    if (match) {
+      const label = /see screenshot/i.test(match.description || '') ? (match.name ?? want) : (match.description ?? match.name ?? want);
+      return label;
+    }
+  }
+  return raw;
 }
 
 function formatPendingWhy(pending, proposal) {
-  return proposal?.reply?.why ?? proposal?.why ?? pending?.proposed?.reply?.why ?? pending?.proposed?.why ?? pending?.why ?? '';
+  return proposal?.why ?? proposal?.reply?.why ?? pending?.proposed?.reply?.why ?? pending?.proposed?.why ?? pending?.why ?? '';
 }
 
 export function createPlannerCoach({ doc = document, win = window } = {}) {
@@ -101,10 +110,9 @@ export function createPlannerCoach({ doc = document, win = window } = {}) {
   };
 
   const mountPosition = () => {
-    if (panel.parentElement !== host) host.prepend(panel);
-    const overview = host.querySelector('.pp-overview');
-    if (overview && overview.nextSibling !== panel) {
-      overview.after(panel);
+    // Mount outside #planner-app so planner-popout.js re-renders never detach or blur the chat input.
+    if (panel.parentElement !== doc.body) {
+      host.before(panel);
     }
   };
 
@@ -154,12 +162,21 @@ export function createPlannerCoach({ doc = document, win = window } = {}) {
     if (pending) {
       const q = formatPendingQuestion(pending);
       const summary = formatPendingSummary(pending, proposal);
-      moveEl.textContent = q
-        ? (summary ? `Current decision: ${q} — ${summary}` : `Current decision: ${q}`)
-        : (summary ? `Current decision: ${summary}` : 'Current decision');
-      const why = formatPendingWhy(pending, proposal);
-      whyEl.textContent = why ? `“${why}”` : '';
-      whyEl.hidden = !why;
+      if (proposal?.failed) {
+        const err = proposal.attempts?.at(-1)?.error || proposal.error || 'Model did not produce a valid move.';
+        moveEl.textContent = `Current decision: ⚠ Proposal failed (${err})`;
+        whyEl.textContent = '';
+        whyEl.hidden = true;
+      } else if (summary) {
+        moveEl.textContent = `Current decision: → ${summary}`;
+        const why = formatPendingWhy(pending, proposal);
+        whyEl.textContent = why ? `“${why}”` : '';
+        whyEl.hidden = !why;
+      } else {
+        moveEl.textContent = q ? `Current decision: ${q} — Thinking…` : 'Current decision: Thinking…';
+        whyEl.textContent = '';
+        whyEl.hidden = true;
+      }
 
       choicesEl.replaceChildren();
       const rawChoices = Array.isArray(pending.choices)
@@ -188,8 +205,8 @@ export function createPlannerCoach({ doc = document, win = window } = {}) {
         choicesEl.append(btn);
       }
       overrideBtn.disabled = !selectedOverride || busy;
-      approveBtn.disabled = busy;
-      reconsiderBtn.disabled = busy;
+      approveBtn.disabled = busy || !proposal || Boolean(proposal?.failed);
+      reconsiderBtn.disabled = busy || !proposal;
     }
 
     // Chat log (skip DOM churn if unchanged so typing/selection stays smooth)

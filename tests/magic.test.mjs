@@ -722,3 +722,24 @@ test('records only the bridge log has are merged at the end of the game', async 
   const saved = JSON.parse(fs.readFileSync(path.join(record.folder, 'bridge-interventions.json'), 'utf8'));
   assert.deepEqual(saved.interventions.map(r => [r.id, r.sources]), [['bi-9', ['bridge_log']]]);
 });
+
+test('strict payment does not deadlock when a cast needs an unsupported mana source like Mage-Ring Network', async () => {
+  const { planFromSources, strictSources } = await import('../server/magic/mana-payment.mjs');
+  const board = [
+    {
+      is_you: true,
+      name: 'Steve',
+      battlefield: [
+        { id: 'p12', name: 'Mage-Ring Network', tapped: false, rules: ['{T}: Add {C}.', '{1}, {T}: Put a storage counter on {this}.', '{T}, Remove X storage counters from {this}: Add {C} for each storage counter removed this way.'] },
+        { id: 'p47', name: 'Reliquary Tower', tapped: false, rules: ['{T}: Add {C}.'] },
+        { id: 'p16', name: 'Wastes', tapped: false, rules: ['{T}: Add {C}.'] },
+        { id: 'p17', name: 'Wastes', tapped: false, rules: ['{T}: Add {C}.'] },
+        { id: 'p18', name: 'Wastes', tapped: false, rules: ['{T}: Add {C}.'] },
+        { id: 'p23', name: 'Wastes', tapped: false, rules: ['{T}: Add {C}.'] },
+      ],
+    },
+  ];
+  assert.equal(strictSources(board).length, 5, 'Mage-Ring Network is excluded because it has 2+ mana abilities');
+  assert.equal(planFromSources('{6}', board), null, '5 strict sources cannot cover Ugin {6}');
+  assert.ok(planFromSources('{5}', board), '5 strict sources still cover a {5} spell (no silent substitution)');
+});

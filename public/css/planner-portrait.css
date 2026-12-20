@@ -207,6 +207,7 @@ body.planner-popout .pp-fold {
 
 /* Embedded Coach panel (combines "Steve wants to…" + "Talk to Steve" on the vertical Planner) */
 .pp-coach-panel {
+  margin: 12px 16px 0;
   border-radius: 14px;
   border: 1px solid rgba(255, 141, 226, 0.34);
   background:

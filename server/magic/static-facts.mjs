@@ -79,9 +79,22 @@ export function landTypes(card, board = null) {
 }
 
 /** "p34 Hallowed Fountain (Plains Island)" for a nonbasic land with types; the plain name otherwise. */
+const LAND_COUNTER_RE = /\bwith X ([a-z+/0-9-]+) counters?\b|\b(?:number of|any number of) ([a-z+/0-9-]+) counters?\b|\b(?:put|remove) (?:a|an|\d+|X|one or more) ([a-z+/0-9-]+) counters?\b/giu;
+
 export function landLabel(card, board = null) {
   const types = BASIC[card?.name] ? [] : landTypes(card, board);
-  return `${card.id} ${card.name}${types.length ? ` (${types.join(' ')})` : ''}`;
+  const raw = card?.counters;
+  const counters = raw && typeof raw === 'object' && !Array.isArray(raw) ? { ...raw } : {};
+  const rules = (card?.rules ?? []).join(' ');
+  for (const m of rules.matchAll(LAND_COUNTER_RE)) {
+    const kind = (m[1] ?? m[2] ?? m[3] ?? '').toLowerCase();
+    if (kind && !Object.keys(counters).some(k => k.toLowerCase() === kind)) {
+      counters[kind] = 0;
+    }
+  }
+  const hasAny = Object.keys(counters).length > 0;
+  const counterText = hasAny ? ` [counters ${JSON.stringify(counters)}]` : '';
+  return `${card.id} ${card.name}${types.length ? ` (${types.join(' ')})` : ''}${counterText}`;
 }
 
 /**

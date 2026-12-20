@@ -1151,6 +1151,12 @@ export class MagicTable {
       handCount,
       zoneDrawer(`📚 ${player.library_size}`, 'Library', `${player.library_size ?? '?'} cards remaining in deck.`));
     if (lands.length) head.append(el('span', 'table-count', `🌿 ${untappedLands}/${lands.length} lands`));
+    const poolEntries = Object.entries(player.mana_pool ?? {}).filter(([, n]) => Number(n) > 0);
+    if (poolEntries.length) {
+      const pool = el('span', 'table-count table-mana-pool', `✨ Pool ${poolEntries.map(([col, n]) => `{${col}}:${Number(n)}`).join(' ')}`);
+      pool.title = 'Floating mana currently in mana pool';
+      head.append(pool);
+    }
     if (player.graveyard?.length) {
       head.append(zoneDrawer(`🪦 ${player.graveyard.length}`, `Graveyard (${player.graveyard.length})`, player.graveyard.map(c => c.name).join(', ')));
     }
