@@ -42,9 +42,9 @@ test('Worn Powerstone pays two generic, or one with {C} left in the pool', () =>
   assert.deepEqual(one.excess, ['C'], 'the extra mana is accounted for, not refused');
 });
 
-test('a source with several mana abilities stays unsupported until the ability order is verified live', () => {
+test("a source with several mana abilities, for generic mana, stays unsupported until the ability order is verified live", () => {
   assert.equal(ABILITY_ORDER_VERIFIED, false);
-  const terminate = { id: 'p80', name: 'Bloodghast Bolt', action: 'cast', mana_cost: '{B}' };
+  const terminate = { id: 'p80', name: 'Bloodghast Bolt', action: 'cast', mana_cost: '{1}' };
   const v = validateReply({ choice: 'p80', mana_plan: 'p12:B', auto_tap: false }, priority([crypt], [terminate]));
   assert.equal(v.ok, false);
   assert.match(v.error, /^Legal, but not supported by strict payment yet: p12 Blood Crypt has 2 mana abilities/u);
@@ -96,4 +96,43 @@ test('a protect policy still holds when the explicit plan taps the protected roc
   assert.match(tapAudit.reason, /taps protected mana permanent p50 Worn Powerstone; p37,p38 would pay Mind Stone \{2\} without it/u);
   const keeps = auditPolicyCompliance({ ledger, policyTrace, p, reply: { choice: 'p35', mana_plan: 'p37,p38', auto_tap: false }, move: { verb: 'mtg_choose', args: { choice: 'p35' } } });
   assert.equal(keeps?.entries?.find(a => a.category === 'cast_payment_preservation')?.status, 'compliant');
+});
+
+// 2026-12-20_17-45-09 #35 and #64 (harness audit): Terra named Cinder Glade's color and lost the cast both times.
+const glade = { tapped: false, name: 'Cinder Glade', id: 'p35', card_types: ['Land'],
+  rules: ['({T}: Add {R} or {G}.)', '{this} enters tapped unless you control two or more basic lands.', '{T}: Add {R}.', '{T}: Add {G}.'] };
+const forest = { tapped: false, name: 'Forest', id: 'p13', card_types: ['Land'], rules: ['{T}: Add {G}.'] };
+const forest2 = { ...forest, id: 'p48' };
+const swamp = { tapped: false, name: 'Swamp', id: 'p97', card_types: ['Land'], rules: ['{T}: Add {B}.'] };
+const swarm = { id: 'p17', name: 'Scouring Swarm', action: 'cast', mana_cost: '{1}{B}{G}' };
+const devil = { id: 'p15', name: 'Mayhem Devil', action: 'cast', mana_cost: '{1}{B}{R}' };
+const gruul = { id: 'p90', name: 'Two Colors', action: 'cast', mana_cost: '{R}{G}' };
+
+test('a multi-ability land pays when exactly one of its abilities fits a colored pip still unpaid at its turn', () => {
+  const g = checkPayment({ choice: 'p17', mana_plan: 'p97,p35:G,p13', auto_tap: false }, priority([swamp, glade, forest], [swarm]));
+  assert.equal(g.ok, true, g.message);
+  assert.equal(g.wire, 'p97,p35:1,p13');
+  const r = checkPayment({ choice: 'p15', mana_plan: 'p97,p35:R,p13', auto_tap: false }, priority([swamp, glade, forest], [devil]));
+  assert.equal(r.ok, true, r.message);
+  const bare = checkPayment({ choice: 'p15', mana_plan: 'p97,p35,p13', auto_tap: false }, priority([swamp, glade, forest], [devil]));
+  assert.equal(bare.ok, true, 'with one fitting pip the color can be left out');
+  assert.equal(validateReply({ choice: 'p80', mana_plan: 'p12:B', auto_tap: false }, priority([crypt], [{ id: 'p80', name: 'Bolt', action: 'cast', mana_cost: '{B}' }])).ok, true,
+    'Blood Crypt for {B}: the case the 2026-12-19 fixture showed');
+});
+
+test('a multi-ability land that would pay generic, or that two unpaid pips both fit, stays unsupported', () => {
+  const generic = validateReply({ choice: 'p17', mana_plan: 'p97,p13,p35:G', auto_tap: false }, priority([swamp, forest, forest2, glade], [swarm]));
+  assert.equal(generic.ok, false);
+  assert.match(generic.error, /^Legal, but not supported by strict payment yet: p35 Cinder Glade/u);
+  assert.match(generic.error, /A plan that pays Scouring Swarm: "mana_plan": "(?=[^"]*p97)(?=[^"]*p13)(?=[^"]*p48)[p0-9,]+"/u, '#49: the retry is handed a plan that works');
+  const both = checkPayment({ choice: 'p90', mana_plan: 'p35:R,p13', auto_tap: false }, priority([glade, forest], [gruul]));
+  assert.equal(both.kind, 'unsupported');
+  const wrong = checkPayment({ choice: 'p15', mana_plan: 'p97,p35:G,p13', auto_tap: false }, priority([swamp, glade, forest], [devil]));
+  assert.equal(wrong.kind, 'unsupported');
+  assert.match(wrong.message, /it can only pay \{R\}: name it "p35:R"/u);
+});
+
+test('when no strict plan pays, the refusal says to leave mana_plan out (#64\'s retry)', () => {
+  const v = validateReply({ choice: 'p15', mana_plan: 'p97,p13,p48', auto_tap: false }, priority([swamp, forest, forest2], [devil]));
+  assert.match(v.error, /No plan from those sources pays Mayhem Devil; leave mana_plan out and auto-tap pays it/u);
 });

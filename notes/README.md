@@ -4,6 +4,7 @@ Keep project decisions and measurements here so another session can pick up the 
 
 This checkout is the Magic Steve fork, so most notes here describe main Steve before the fork (the stage, voice and gestures were removed). For the current checkout, start with the [handoff](../docs/HANDOFF.md), [the Magic table](../docs/MAGIC.md) and [documentation map](../docs/README.md). The dated notes below record what was known at the time.
 
+- [Harness audit (Dec 20, 2026)](harness-audit-2026-12-20.md) — eight Commander games, each failure given one responsible party (observation, reasoning, expression, validation, execution, consequence, continuity), what it cost, and seven regression cases to fix against.
 - [README outline](readme-outline.md) — draft structure for the repository README.
 - [Feature inventory](../FEATURES.md) — current cockpit, stage, activity, memory, and model behavior.
 - [Guide for coding agents](../AGENTS.md) — house rules, run and test, where code and art live.

@@ -100,6 +100,11 @@ export async function openTable(opts = {}) {
   }
 }
 
+/** The patched bridge jar a workshop launch loaded, from the launcher's "Commander bridge overlay: <path>" line. */
+export function overlayFromLog(text) {
+  return /Commander bridge overlay: .*?(mage-steve-bridge-[a-f0-9]{16}\.jar)/u.exec(String(text ?? ''))?.[1] ?? null;
+}
+
 /** Opens a table and seats Steve headlessly in a single Bridge JVM. Resolves once the game has started; `close()` tidies up after. */
 async function seatSteve({ deck = 'boros-aggro', opponentDeck = 'selesnya-landfall', deckType = '', gameType = null, terminalFile = '',
   deckFile: preparedDeck = null, opponentFile: preparedOpponent = null, port = 19000, log = () => {} } = {}) {
@@ -136,7 +141,7 @@ async function seatSteve({ deck = 'boros-aggro', opponentDeck = 'selesnya-landfa
     await close();
     throw Object.assign(new Error('The bridge joined an older game that never finished, even after restarting the XMage server.'), { staleGame: true });
   }
-  return { url: `http://localhost:${port}/mcp`, close, ...(gameType && terminalFile && { terminalFile }) };
+  return { url: `http://localhost:${port}/mcp`, close, overlay: overlayFromLog(seen), ...(gameType && terminalFile && { terminalFile }) };
 }
 
 export const STEVEN_PORT = 19001;
@@ -209,7 +214,7 @@ export async function seatPair({ deckFile, opponentFile, deckType = '', gameType
     const started = await waitForLog(hostLog, [/STEVE_BRIDGE_MATCH_(STARTED|FAILED|TIMEOUT)/u], { timeoutMs: 660000 });
     if (!/STEVE_BRIDGE_MATCH_STARTED/u.test(started.text)) throw new Error(`The match on table ${tableId} didn't start (see ${path.basename(hostLog)}).`);
     log('both seats are in; the match has started');
-    return { url: `http://localhost:${port}/mcp`, stevenUrl: `http://localhost:${STEVEN_PORT}/mcp`, tableId, close, terminalFile, stevenTerminalFile };
+    return { url: `http://localhost:${port}/mcp`, stevenUrl: `http://localhost:${STEVEN_PORT}/mcp`, tableId, close, terminalFile, stevenTerminalFile, overlay: overlayFromLog(hosted.text) };
   } catch (error) {
     await close();
     throw error;

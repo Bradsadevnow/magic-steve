@@ -55,6 +55,11 @@ export function createGameRecord(meta, { now = new Date(), dir = gamesDir() } = 
     events: (rows) => { for (const r of rows) append('events.jsonl', r); },
     observation: (row) => append('observations.jsonl', row),
     appendLog: (text) => fs.appendFileSync(path.join(folder, 'game-log.txt'), String(text || '')),
+    // Settings only known once the table is open (the bridge jar that was loaded) join the fixed settings.
+    amend: (fields) => {
+      const file = path.join(folder, 'meta.json');
+      write('meta.json', { ...JSON.parse(fs.readFileSync(file, 'utf8')), ...fields });
+    },
     finish: (result) => write('result.json', { finished_at: new Date().toISOString(), ...result }),
   };
 }

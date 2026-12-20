@@ -50,7 +50,7 @@ import { matchupLine } from './archetypes.mjs';
 import { boardFacts, inferDecisionType, renderKnowledgeBlock, situationTags } from '../knowledge-context.mjs';
 import { lessonLine } from './lessons.mjs';
 import {
-  MODES, PLANNING_MODES, MEMORY_MODES, KNOWLEDGE_MODES, RECALL_SHOWN, renderRecall, systemPrompt, planningSystemPrompt, assembleDecisionSystemPrompt, renderBoard, renderDecision, landEntryChoice, renderTurnFeasibility, protectedManaGuidance, parseReply, validateReply,
+  MODES, PLANNING_MODES, MEMORY_MODES, KNOWLEDGE_MODES, RECALL_SHOWN, renderRecall, systemPrompt, planningSystemPrompt, assembleDecisionSystemPrompt, renderBoard, renderDecision, landEntryChoice, renderTurnFeasibility, protectedManaGuidance, parseReply, repairJson, validateReply,
   fallbackMove, onlyPass, passIsLegal, isPriority, isLandCard, isNumericDecision, exileCast, paymentLines, noteManaChoice, altCostCheck,
 } from './decide.mjs';
 import { createInvestigationService, MAX_INVESTIGATION_HOPS, parseInvestigationRequest } from './investigate.mjs';
@@ -171,6 +171,11 @@ export function cancelledCastLine(c) {
   const times = c.times > 1 ? ` That is ${c.times} times this turn.` : '';
   return `You started ${verb} ${what} and passed at "${c.message}", so it was cancelled. `
     + `${c.offered.length === 1 ? 'The only choice offered was' : 'The choices offered were'} ${shown}.${times}`;
+}
+
+/** A block XMage refused: the step closed with it, so no block was declared. */
+export function lostBlockLine(b) {
+  return `Your block "${b.blockers}" was refused by the game (${b.error}), and the declare-blockers step closed with it: no block was declared that combat.`;
 }
 
 function startedCasting(p, move, why, by) {
@@ -369,12 +374,47 @@ export function salvageOps(content) {
 
 /** What is wrong with a fragment, in words he can act on, with the shape he probably meant. */
 export function brokenOpHint(fragment) {
-  const bare = /[{,]\s*"([A-Za-z_]+)"\s*[,}\]]/u.exec(fragment);
+  const text = String(fragment ?? '');
   const hints = [];
-  if (bare) hints.push(`"${bare[1]}" has no value: every key needs one, like "${bare[1]}": 3`);
-  if (/life/iu.test(bare?.[1] ?? '') || /"life/iu.test(fragment)) hints.push('a life total is its own criterion: {"kind": "life", "player": "opponent", "max": 0}');
-  if (!hints.length) hints.push('it isn\'t valid JSON');
+  // Backslash-escaped quotes are the commonest break from local models (harness audit 2026-12-20: 25 replies).
+  if (text.includes('\\"')) hints.push('it has backslash-escaped quotes (\\"); write plain " around every key and value');
+  const bare = bareKey(text);
+  if (bare) hints.push(`"${bare}" has no value: every key needs one, like "${bare}": 3`);
+  if (/^life/iu.test(bare ?? '') || /"life"\s*:/u.test(text)) hints.push('a life total is its own criterion: {"kind": "life", "player": "opponent", "max": 0}');
+  if (!hints.length) {
+    // Where JSON.parse stopped, so the fix points at the right place.
+    let at = null;
+    try { JSON.parse(text); } catch (e) { at = Number(/position (\d+)/u.exec(e.message)?.[1]); }
+    hints.push(Number.isFinite(at) ? `it stops being valid JSON at "${text.slice(Math.max(0, at - 25), at + 15)}"` : 'it isn\'t valid JSON');
+  }
   return hints.join('; ');
+}
+
+/**
+ * A string sitting where an object key should be, with no colon after it ({"op": "keep", "goal1"}). A string inside
+ * a list is a value, not a key: "mid_game" in "when": ["early_game", "mid_game"] used to be named as a key with no value.
+ */
+function bareKey(text) {
+  const stack = [];
+  let prev = '';
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '"') {
+      let j = i + 1;
+      while (j < text.length && text[j] !== '"') j += text[j] === '\\' ? 2 : 1;
+      const word = text.slice(i + 1, j);
+      let k = j + 1;
+      while (/\s/u.test(text[k] ?? '')) k++;
+      if (stack.at(-1) === '{' && (prev === '{' || prev === ',') && /^[A-Za-z_][A-Za-z0-9_]*$/u.test(word) && /[,}]/u.test(text[k] ?? '')) return word;
+      prev = '"';
+      i = j;
+      continue;
+    }
+    if (ch === '{' || ch === '[') stack.push(ch);
+    else if (ch === '}' || ch === ']') stack.pop();
+    if (!/\s/u.test(ch)) prev = ch;
+  }
+  return null;
 }
 
 function planRetryText(error, rejected, { broken = [], repeat = false } = {}) {
@@ -727,7 +767,9 @@ async function playGameLoop({
     observation.planning = [
       ...reconcileCommander(updated, observation),
       ...observeCommander(updated, { board: observation.board, turn: observation.turn,
-        observation: observation.observation, revision: observation.revision }),
+        observation: observation.observation, revision: observation.revision,
+        // Temporal objectives (environment 57) read their "until" events from the turn structure here.
+        clock: { turn: observation.turn, active: observation.active_player || null, phase: observation.phase ?? null, step: observation.step ?? null } }),
     ];
     pendingPlanningChanges.push(...observation.planning);
     observation.recall = 'stale';
@@ -871,14 +913,23 @@ async function playGameLoop({
       }
       if (!a.result) {
         let parsed = parseReply(content);
+        if (parsed.repaired) a.repaired = parsed.repaired;
         // Environment 38: an identical reply to one that already failed is named as a repeat, and a reply whose ops
         // list holds a broken op keeps the ops that do parse.
         const same = content.trim() && (content.trim() === lastFailedPlanReply || row.attempts.some(x => x.raw?.trim() === content.trim()));
         if (same) a.repeat = true;
         let broken = [];
         if (!parsed.ok) {
-          const salvage = salvageOps(content);
-          if (salvage && salvage.broken.length && (salvage.ops.length || salvage.broken.length)) {
+          // The repaired reply's salvage, when it keeps more ops (2026-12-20_17-55-48 plan #13: 5 ops instead of 1).
+          let salvage = salvageOps(content);
+          for (const fix of repairJson(content)) {
+            const fixed = salvageOps(fix.text);
+            if (fixed && (!salvage || fixed.ops.length > salvage.ops.length)) { salvage = fixed; a.repaired = fix.repaired; }
+          }
+          if (salvage && !salvage.broken.length && salvage.ops.length) {
+            a.parse_error = parsed.error;
+            parsed = { ok: true, reply: { ops: salvage.ops } };
+          } else if (salvage && salvage.broken.length && (salvage.ops.length || salvage.broken.length)) {
             broken = salvage.broken;
             a.salvaged = { kept: salvage.ops.length, broken: broken.map(b => ({ index: b.index, fragment: b.fragment.slice(0, 400), error: b.error })) };
             a.parse_error = parsed.error;
@@ -948,6 +999,7 @@ async function playGameLoop({
   let altCostWatch = null;          // an alternative cost he picked, until XMage accepts or cancels it (environment 46)
   let cancelled = null;             // a spell he started and passed inside, for the next priority prompt (environment 48)
   let cancelledNote = null;
+  let lostBlock = null;   // a block the game refused after its step had closed, told at his next prompt
   const cancelCounts = new Map();
   const countCancel = c => {
     if (!c) return null;
@@ -1329,6 +1381,11 @@ async function playGameLoop({
           prompt = `=== PAYING ===\n${paying.join('\n')}\n\n${prompt}`;
         }
         if (cancelledNote) prompt = `=== LAST ATTEMPT ===\n${cancelledCastLine(cancelledNote)}\n\n${prompt}`;
+        if (lostBlock) {
+          prompt = `=== LAST ATTEMPT ===\n${lostBlockLine(lostBlock)}\n\n${prompt}`;
+          row.told_block_not_declared = lostBlock.n;
+          lostBlock = null;
+        }
         const bridgeActed = interventions.untold();
         if (bridgeActed.length) {
           // External actions that changed his game, kept by id; never his choices and never scored as his.
@@ -1441,9 +1498,10 @@ async function playGameLoop({
           // If strict sources cannot cover it (e.g. needs Ornithopter of Paradise or a multi-ability land), allow normal
           // auto-tap instead of deadlocking a legal spell.
           const cost = cast.mana_cost ?? cast.cost ?? null;
-          if (cost && planFromSources(cost, p.board)) {
+          const working = cost ? planFromSources(cost, p.board) : null;
+          if (working) {
             const usable = strictSources(p.board);
-            return { ok: false, error: `Keep strict mana payment on this decision, or pass.${usable.length ? ` Sources strict payment can use now: ${describeSources(usable)}.` : ' No untapped source strict payment can use is left, so pass.'}` };
+            return { ok: false, error: `Keep strict mana payment on this decision, or pass. A plan that pays ${cast.name}: "mana_plan": "${working.plan.join(',')}", "auto_tap": false.${usable.length ? ` Sources strict payment can use now: ${describeSources(usable)}.` : ''}` };
           }
         }
         const move = validateReply(reply, p);
@@ -1540,6 +1598,7 @@ async function playGameLoop({
 
         if (!a.result) {
           const parsed = parseReply(content);
+          if (parsed.repaired) a.repaired = parsed.repaired;
           if (!parsed.ok) {
             a.result = 'unparseable';
             a.error = parsed.error;
@@ -1590,6 +1649,19 @@ async function playGameLoop({
                   if (rejected) {
                     a.result = 'bridge_rejected';
                     a.error = `the game refused it: ${rejected}`;
+                    // XMage closes declare-blockers when it refuses a block, so a retry can't reach it (harness audit
+                    // 2026-12-20: five retries "superseded", no block declared, nothing said). Stop asking, record
+                    // that no block was declared, and tell him at the next prompt.
+                    if (v.args?.blockers != null && bridge.readChoice) {
+                      await observer?.refresh?.();
+                      const current = await bridge.readChoice();
+                      if (!current?.action_pending || opportunityKey(current) !== opportunityKey(p)) {
+                        superseded = true;
+                        next = current;
+                        row.block_not_declared = { blockers: v.args.blockers, error: rejected };
+                        lostBlock = { blockers: v.args.blockers, error: rejected, n: row.n };
+                      }
+                    }
                   } else {
                     a.result = 'ok';
                     moved = { passed: v.passed, next: r.fetched };

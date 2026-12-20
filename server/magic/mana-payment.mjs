@@ -179,6 +179,20 @@ export function manaAbilities(card) {
 }
 
 /**
+ * The colored pips of a cost still unpaid after this mana, applied to colored pips first (as XMage pays).
+ */
+export function unpaidPips(cost, mana) {
+  const left = [...mana];
+  const unpaid = [];
+  for (const sym of costSymbols(cost)) {
+    if (/^\d+$/u.test(sym)) continue;
+    const i = left.indexOf(sym);
+    if (i < 0) unpaid.push(sym); else left.splice(i, 1);
+  }
+  return unpaid;
+}
+
+/**
  * Whether the bridge's ":N" ability index is known to follow the rules order. Until a live fixture shows it does
  * (Brad: verify before execution), a source with more than one mana ability stays unsupported in strict payment.
  */
@@ -200,7 +214,8 @@ export function manaSource(card) {
   const usable = abilities.filter(a => a.supported);
   if (!usable.length) return { card, abilities, legal: true, usable, reason: `${name}'s mana ability is legal, but strict payment can't use it yet: ${abilities[0].reason}` };
   if (abilities.length > 1 && !ABILITY_ORDER_VERIFIED) {
-    return { card, abilities, legal: true, usable: [], reason: `${name} has ${abilities.length} mana abilities; strict payment can't pick one of them yet` };
+    return { card, abilities, legal: true, usable: [], byPip: usable,
+      reason: `${name} has ${abilities.length} mana abilities; strict payment can use it only where exactly one of them pays a colored pip still unpaid when it is tapped` };
   }
   return { card, abilities, legal: true, usable };
 }
@@ -264,17 +279,36 @@ export function checkPayment(reply, p) {
   const board = lands(p.board);
   const produced = [];
   const wire = [];
+  const perEntry = [];
   for (const entry of entries) {
     const [id, color] = entry.split(':');
     const card = board.find(c => c.id === id);
     if (!card) return bad('illegal', `${id} is not a permanent you control right now.`);
     const source = manaSource(card);
     if (!source.legal) return bad('illegal', `${source.reason}.`);
+    // A source with several mana abilities (Cinder Glade, Blood Crypt) when exactly one of them pays a colored pip
+    // that is still unpaid at its turn in the plan. The 2026-12-19 payment fixture showed XMage then takes the ability
+    // that fits the pip without asking, whatever index is sent; the ability order itself is still unverified, so a
+    // source that would pay generic, or that two unpaid pips both fit, stays unsupported. (2026-12-20_17-45-09 #35,
+    // #49, #64: Terra named "p35:G" and "p35:R" for Scouring Swarm and Mayhem Devil and lost all three casts.)
+    if (!source.usable?.length && source.byPip?.length) {
+      const unpaid = unpaidPips(cost, produced);
+      const fits = source.byPip.filter(a => a.produces.length === 1 && unpaid.includes(a.produces[0]));
+      if (fits.length === 1 && (!color || fits[0].produces[0] === color)) {
+        produced.push(...fits[0].produces);
+        perEntry.push(fits[0].produces);
+        wire.push(`${id}:${fits[0].index}`);
+        continue;
+      }
+      const pip = fits.length === 1 ? ` At this point in the plan it can only pay {${fits[0].produces[0]}}: name it "${id}:${fits[0].produces[0]}".` : '';
+      return bad('unsupported', `${source.reason}.${pip} Move it to where it pays an unpaid colored pip, name other sources, or leave mana_plan out to let auto-tap use it.`);
+    }
     if (!source.usable?.length) return bad('unsupported', `${source.reason}. Leave mana_plan out to let auto-tap use it, or name other sources.`);
     const pick = color ? source.usable.filter(a => a.produces.includes(color)) : source.usable;
     if (!pick.length) return bad('illegal', `${id} ${card.name} can't make {${color}}; it makes ${source.usable.map(a => `{${a.produces.join('}{')}}`).join(' or ')}.`);
     if (pick.length > 1) return bad('malformed', `${id} ${card.name} makes ${pick.map(a => `{${a.produces.join('}{')}}`).join(' or ')}: name the color, like "${id}:${pick[0].produces[0]}".`);
     produced.push(...pick[0].produces);
+    perEntry.push(pick[0].produces);
     wire.push(source.abilities.length > 1 ? `${id}:${pick[0].index}` : id);
   }
   const paid = coverCost(cost, produced);
@@ -282,7 +316,7 @@ export function checkPayment(reply, p) {
   // Each source the bridge taps answers one payment prompt; once the cost is paid there is no prompt left for the rest.
   let running = [];
   for (let i = 0; i < entries.length - 1; i++) {
-    running = [...running, ...manaSource(board.find(c => c.id === ids[i])).usable.find(a => !entries[i].includes(':') || a.produces.includes(entries[i].split(':')[1])).produces];
+    running = [...running, ...perEntry[i]];
     if (coverCost(cost, running).ok) {
       return bad('unsupported', `${entries.slice(0, i + 1).join(',')} already pays ${cost}, so ${entries.slice(i + 1).join(',')} would never be tapped; strict payment taps sources only while the cost is unpaid. Drop the extra sources.`);
     }
@@ -296,7 +330,13 @@ export function paymentError(reply, p) {
   if (check.ok) return null;
   const label = check.kind === 'unsupported' ? 'Legal, but not supported by strict payment yet: ' : check.kind === 'illegal' ? 'Not legal: ' : '';
   const sources = check.kind === 'malformed' && /cast choice|auto_tap/u.test(check.message) ? [] : strictSources(p.board);
-  return `${label}${check.message}${sources.length ? ` Sources strict payment can use now: ${describeSources(sources)}.` : ''}`;
+  // A plan that works, so a retry isn't a second guess (2026-12-20_17-45-09 #49: the retry dropped Cinder Glade and
+  // left Forest p48 unused, one mana short, and the cast was lost).
+  const cast = check.kind === 'malformed' ? null : castChoice(p, reply.choice);
+  const working = cast ? planFromSources(cast.mana_cost ?? '', p.board) : null;
+  const suggestion = working ? ` A plan that pays ${cast.name}: "mana_plan": "${working.plan.join(',')}".`
+    : cast && fixedCost(String(cast.mana_cost ?? '')) && sources.length ? ` No plan from those sources pays ${cast.name}; leave mana_plan out and auto-tap pays it.` : '';
+  return `${label}${check.message}${sources.length ? ` Sources strict payment can use now: ${describeSources(sources)}.` : ''}${suggestion}`;
 }
 
 /**

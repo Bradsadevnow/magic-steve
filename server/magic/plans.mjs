@@ -384,7 +384,7 @@ function checkCards(op, kind, board, { actions = null } = {}) {
   for (const id of list) {
     if (!CARD_ID.test(id)) return { error: `"${id}" is not a card id (they look like p13)` };
     const card = cards[id];
-    if (!card) return { error: `${id} is not in your hand or on your battlefield` };
+    if (!card) return { error: `${id} is not in your hand or on your battlefield${list.length > 1 ? `; leave it out of "cards"` : ''}` };
     if (kind === 'hold' && !actions && card.zone !== 'hand') return { error: `a hold plan keeps cards in hand; ${id} ${card.name} is on the battlefield (protect keeps a creature out of combat; defend keeps it home to block)` };
     if (kind === 'hold' && actions) {
       const fits = card.zone === 'hand' ? actions.some(a => HAND_ACTIONS.has(a)) : actions.some(a => FIELD_ACTIONS.has(a));
@@ -502,6 +502,69 @@ function controlMatchesOnBoard(rule, board) {
  * visible board (so the entry would auto-close on the very next observation). Returns null if any criterion is
  * unmet, unverifiable, or event-based ("cast").
  */
+/**
+ * Temporal modes for an objective (environment 57, Brad 2026-12-20: "A currently satisfied condition is not
+ * necessarily a completed objective"). Achieve, maintain, preserve until a future event, verify after it:
+ *   achieve   the default and the old meaning: completes when the criteria first hold; refused if they hold already.
+ *   maintain  keeps something already true: fails the first time a criterion is read as not holding; never
+ *             completes on its own (its parent's ending closes it).
+ *   until     maintain until "until" happens, then completes if it held the whole time.
+ *   verify    checked once when "until" happens, whatever happens before; it may be false now.
+ * A criterion that can't be read (a life total missing from the observation) is never a violation.
+ * Ten "already met" refusals in the recorded games were goals like "Keep our life above zero through Mage's next
+ * combat" (2026-12-20_17-21-56 plans #24, #31, #32).
+ */
+export const TEMPORAL_MODES = ['achieve', 'maintain', 'until', 'verify'];
+export const TEMPORAL_EVENTS = ['end_of_combat', 'end_of_opponent_combat', 'end_of_turn', 'my_next_turn', 'opponent_next_turn'];
+
+export function temporalSpec(type, op, criteria, board, { previous = null } = {}) {
+  const rawMode = op.mode ?? previous?.mode ?? 'achieve';
+  const mode = String(rawMode).trim().toLowerCase();
+  if (!TEMPORAL_MODES.includes(mode)) return { error: `"mode" is one of ${TEMPORAL_MODES.join(', ')} ("${rawMode}" isn't).` };
+  const rawUntil = op.until ?? (op.mode == null ? previous?.until : undefined);
+  const until = rawUntil == null || rawUntil === '' ? null : String(rawUntil).trim().toLowerCase();
+  if (mode === 'achieve' && op.until == null) return { mode, until: null };
+  if (type !== 'objective') return { error: `"mode" and "until" belong to objectives; a ${type} is one thing that happens, so it always means achieve.` };
+  if (mode === 'achieve' || mode === 'maintain') {
+    if (until) return { error: `"until" goes with mode "until" or "verify"; ${mode} has no end event. For a condition that must hold up to an event, use "mode": "until".` };
+  } else if (!TEMPORAL_EVENTS.includes(until ?? '')) {
+    return { error: `mode "${mode}" needs "until": one of ${TEMPORAL_EVENTS.join(', ')}${until ? ` ("${until}" isn't)` : ''}.` };
+  }
+  if (mode !== 'achieve' && criteria.some(c => c.kind === 'cast')) return { error: `A cast happens once, so it can only be achieved; mode "${mode}" needs criteria about the board (life, control, zone_count, counters).` };
+  if ((mode === 'maintain' || mode === 'until') && Array.isArray(board) && criteria.length && !describeCriteriaAlreadyMet(criteria, board)) {
+    return { error: `mode "${mode}" keeps something that is already true, and these criteria don't hold on the board now. To make them true, leave "mode" out (achieve); to check them at an event, use "mode": "verify".` };
+  }
+  return { mode, until };
+}
+
+/**
+ * Whether an objective's "until" event has happened, read from the observation stream's turn structure. The first
+ * observation after the objective is active anchors it; events are judged against that anchor. Mutates
+ * entry.temporal. Returns the event's evidence, or null.
+ */
+export function temporalEvent(entry, until, clock, board) {
+  if (!clock || clock.turn == null || !clock.active) return null;
+  const me = (board ?? []).find(s => s?.is_you)?.name ?? null;
+  const key = c => `${c.turn}:${c.active}`;
+  const inCombat = clock.phase === 'Combat' && clock.step !== 'End Combat';
+  const combatOver = clock.step === 'End Combat' || ['Postcombat Main', 'End'].includes(clock.phase);
+  const t = entry.temporal ??= { anchor: { turn: clock.turn, active: clock.active, phase: clock.phase ?? null, step: clock.step ?? null } };
+  const turnChanged = key(clock) !== key(t.anchor);
+  const opponentsTurn = me != null && clock.active !== me;
+  if (inCombat || (clock.phase === 'Combat' && !t.combat)) {
+    t.combat ??= key(clock);
+    if (opponentsTurn) t.opponent_combat ??= key(clock);
+  }
+  const ended = (seen) => seen && (key(clock) !== seen || combatOver);
+  let happened = false;
+  if (until === 'end_of_turn') happened = turnChanged;
+  else if (until === 'my_next_turn') happened = turnChanged && me != null && clock.active === me;
+  else if (until === 'opponent_next_turn') happened = turnChanged && opponentsTurn;
+  else if (until === 'end_of_combat') happened = Boolean(ended(t.combat));
+  else if (until === 'end_of_opponent_combat') happened = Boolean(ended(t.opponent_combat));
+  return happened ? { source: 'turn_structure', event: until, turn: clock.turn, active: clock.active, phase: clock.phase ?? null, step: clock.step ?? null } : null;
+}
+
 export function describeCriteriaAlreadyMet(criteria, board) {
   if (!Array.isArray(criteria) || !criteria.length || !Array.isArray(board)) return null;
   const player = board.find(s => s?.is_you);
@@ -961,9 +1024,24 @@ export function normalizePolicySpec(ledger, op, board, { issuer = 'steve', previ
       : 'Policy strength must be forbid, require, or prefer.' };
   }
 
+  // A revise that leaves "cards" out keeps the policy's cards that are still his. Cards that left (a sacrificed token)
+  // are dropped and recorded, instead of refusing every revise for a card he can no longer name (2026-12-20_17-45-09
+  // plans #28 and #29: policy4 still named the sacrificed Insect Token p145, so no revise could repair it).
+  let droppedCards = [];
+  let inherited = prevConstraint?.cards?.length && kind !== 'open' ? prevConstraint.cards : null;
+  if (inherited && rawConstraint.cards === undefined && op.cards === undefined && board) {
+    const { cards: mine } = myCards(board);
+    droppedCards = inherited.filter(c => !mine[c.id]);
+    if (droppedCards.length) {
+      inherited = inherited.filter(c => mine[c.id]);
+      if (!inherited.length) {
+        return { error: `None of this policy's cards is still yours (${droppedCards.map(c => `${c.id} ${c.name}`).join(', ')} left). Give "cards" with the ids it covers now, or abandon it.`, fields: ['cards'] };
+      }
+    }
+  }
   const cardsSource = rawConstraint.cards !== undefined ? { cards: rawConstraint.cards }
     : op.cards !== undefined ? op
-      : prevConstraint?.cards?.length && kind !== 'open' ? { cards: prevConstraint.cards.map(c => c.id) } : { cards: [] };
+      : inherited ? { cards: inherited.map(c => c.id) } : { cards: [] };
   // Environment 47: which actions a hold policy holds (HOLD_ACTIONS). Left out, the card's zone decides it, as before,
   // and the ledger marks it "defaulted" so we can see how often he doesn't say.
   const actionsInput = rawConstraint.actions !== undefined ? rawConstraint.actions : op.actions !== undefined ? op.actions : undefined;
@@ -1134,6 +1212,7 @@ export function normalizePolicySpec(ledger, op, board, { issuer = 'steve', previ
     spec: {
       kind,
       cards: checkedCards.cards,
+      ...(droppedCards.length && { dropped_cards: droppedCards.map(c => ({ id: c.id, name: c.name })) }),
       strength,
       authority,
       authority_tier,
@@ -1209,11 +1288,14 @@ function commanderEntry(ledger, op, { turn, board, planning, issuer = 'steve', r
   const criteriaGrounding = groundCommanderCriteria(type, criteria.criteria, op, board);
   if (criteriaGrounding) return criteriaGrounding;
 
-  if (['objective', 'task'].includes(type) && criteria.criteria.length && Array.isArray(board)) {
+  const temporal = ['objective', 'task'].includes(type) ? temporalSpec(type, op, criteria.criteria, board) : { mode: 'achieve', until: null };
+  if (temporal.error) return { error: temporal.error, fields: ['mode', 'until'] };
+  if (temporal.mode === 'achieve' && ['objective', 'task'].includes(type) && criteria.criteria.length && Array.isArray(board)) {
     const already = describeCriteriaAlreadyMet(criteria.criteria, board);
     if (already) {
+      const keep = type === 'objective' ? ' If it should stay true, say so: "mode": "maintain", or "mode": "until" with "until": "end_of_opponent_combat" (or end_of_combat, end_of_turn, my_next_turn, opponent_next_turn).' : '';
       return {
-        error: `Those criteria are already met right now (${already}), so this ${type} would close immediately. Pick a future milestone not yet true on the board (for counters/Station use {"kind":"counters","name":"...","counter":"charge","min":N}), or skip establishing it if it is already done.`,
+        error: `Those criteria are already met right now (${already}), so this ${type} would close immediately. Pick a future milestone not yet true on the board (for counters/Station use {"kind":"counters","name":"...","counter":"charge","min":N}), or skip establishing it if it is already done.${keep}`,
         fields: ['criteria'],
       };
     }
@@ -1301,6 +1383,7 @@ function commanderEntry(ledger, op, { turn, board, planning, issuer = 'steve', r
   const by = issuer === 'operator' ? 'operator' : 'steve';
   const initialStatus = type === 'objective' ? 'proposed' : 'active';
   const version = { v: 1, text: words(op.text), why, turn, criteria: criteria.criteria,
+    ...(temporal.mode !== 'achieve' && { mode: temporal.mode, ...(temporal.until && { until: temporal.until }) }),
     ...(requirements.cards.length && { requires: requirements.cards }),
     ...(order.after.length && { after: order.after }),
     ...(usesSpec.uses && { uses: usesSpec.uses }),
@@ -1341,15 +1424,40 @@ function commanderEntry(ledger, op, { turn, board, planning, issuer = 'steve', r
 const TASK_WINDOWS = ['precombat', 'before_blockers', 'combat', 'postcombat', 'end_step', 'same_turn'];
 const ATOMIC_VERBS = /\b(?:cast|play|activate|crack|sacrifice|sac|attack|swing|block|equip|fetch|tap|untap|discard|exile|destroy|counter|draw|tutor)\b/iu;
 
-function checkAtomicTaskText(type, text) {
+/**
+ * The text a task commands, without the parts that are its consequence, payment or timing. A task is one action
+ * Steve takes, but its text may name what the action is for ("Cast Thoughtseize to see their hand"), the mana that
+ * pays for it ("Tap eight lands and cast Darksteel Monolith"), what its trigger does ("Attack with Bane; exile
+ * Lathril if able") or when it can happen ("Wait to untap six mana, then cast Zhulodok"). Six of the ten recorded
+ * refusals through 2026-12-20 were these; two actions that are each a decision ("Play a land and cast Nihil
+ * Spellbomb", "Cast and sacrifice Mishra's Bauble") are still refused.
+ */
+function commandedText(text) {
+  return String(text || '')
+    // "to <verb> ..." after the action is its purpose; "to" before a zone, player or target is not (live game
+    // 2026-12-20_19-38-07 plan #19: "Cast Korvold ... to establish a second threat and draw cards" was refused).
+    .replace(/\bto (?!(?:target|the|a|an|your|their|its|his|her|my|hand|play|battlefield|graveyard|exile|library|it|them|each|any|all|one|two|three|\d+)\b)[a-z]+\b[^,;.]*/giu, ' ')
+    .replace(/[^,;.]*\b(?:if able|if possible|if it can|with (?:its|the) trigger|when it (?:enters|attacks|resolves))\b[^,;.]*/giu, ' ')
+    .replace(/\bwait (?:to|until|for)\b[^,;.]*/giu, ' ');
+}
+
+const PAYMENT_TAP = /^\s*tap\b[^,;]*$/iu;
+const CAST_LIKE = /\b(?:cast|activate|play|equip)\b/iu;
+
+export function checkAtomicTaskText(type, text) {
   if (type !== 'task') return null;
-  const s = String(text || '').trim();
+  const s = commandedText(text).trim();
+  const actions = parts => {
+    const acting = parts.filter(p => ATOMIC_VERBS.test(p));
+    // Tapping mana sources for a cast in the same task is that cast's payment, not a second action.
+    return acting.some(p => CAST_LIKE.test(p)) ? acting.filter(p => !PAYMENT_TAP.test(p) || CAST_LIKE.test(p)) : acting;
+  };
   const parts = s.split(/(?:,\s*then\b|\band then\b|;\s*then\b|;\s*)/iu).map(x => x.trim()).filter(Boolean);
-  if (parts.length >= 2 && parts.filter(p => ATOMIC_VERBS.test(p)).length >= 2) {
+  if (parts.length >= 2 && actions(parts).length >= 2) {
     return 'Each task must be one atomic action. Split sequenced steps into separate tasks linked with "after".';
   }
   const andSplit = s.split(/\s+and\s+/iu).map(x => x.trim()).filter(Boolean);
-  if (andSplit.length >= 2 && andSplit.every(p => ATOMIC_VERBS.test(p))) {
+  if (andSplit.length >= 2 && andSplit.every(p => ATOMIC_VERBS.test(p)) && actions(andSplit).length >= 2) {
     return 'Each task must be one atomic action. Split sequenced steps into separate tasks linked with "after".';
   }
   return null;
@@ -1656,6 +1764,12 @@ export function applyOps(ledger, ops, { turn = null, board = null, planning = nu
         const criteriaGrounding = groundCommanderCriteria(entry.type, criteria.criteria, { text, why }, board);
         if (criteriaGrounding) { refuse(op, criteriaGrounding.error, criteriaGrounding); continue; }
         version.criteria = criteria.criteria;
+        if (['objective', 'task'].includes(entry.type)) {
+          const temporal = temporalSpec(entry.type, op, criteria.criteria, (op.mode != null || op.criteria != null) ? board : null, { previous: before });
+          if (temporal.error) { refuse(op, temporal.error, { fields: ['mode', 'until'] }); continue; }
+          if (temporal.mode !== 'achieve') { version.mode = temporal.mode; if (temporal.until) version.until = temporal.until; }
+          if (temporal.mode !== (before.mode ?? 'achieve') || temporal.until !== (before.until ?? null)) delete entry.temporal;
+        }
         if (op.requires === undefined && before.requires) version.requires = before.requires;
         if (op.requires !== undefined) {
           const requirements = battlefieldRequirements(entry.type, op.requires, board);
@@ -2055,12 +2169,15 @@ function castEventMatches(event, rule) {
 }
 
 /** Record only facts visible in the supplied snapshot, new XMage history, or correlated castEvents. */
-export function observeCommander(ledger, { board, history = '', turn, decision, observation, revision, castEvents = [] }) {
+const UNREAD = Symbol('unread');
+
+export function observeCommander(ledger, { board, history = '', turn, decision, observation, revision, castEvents = [], clock = null }) {
   if (!ledger?.commander) return [];
   const player = board?.find(seat => seat.is_you);
   if (!player) return [];
   const found = [];
   const closedIds = new Set();
+  const failedIds = new Set();
   for (const entry of active(ledger).filter(item => ['objective', 'task'].includes(item.type))) {
     const version = current(entry);
     const criteria = version.criteria ?? [];
@@ -2069,19 +2186,21 @@ export function observeCommander(ledger, { board, history = '', turn, decision, 
       if (rule.kind === 'life') {
         const seat = rule.player === 'opponent' ? board.find(s => s && !s.is_you) : player;
         const life = Number(seat?.life);
-        if (!Number.isFinite(life)) return null;
+        if (!Number.isFinite(life)) return UNREAD;
         const met = rule.max != null ? life <= rule.max : life >= rule.min;
         return met ? { source: 'visible_board', decision, ...(observation && { observation, revision }), criterion: rule, life } : null;
       }
       if (rule.kind === 'zone_count') {
         const seen = zoneCount(rule, board);
-        if (!seen || !zoneMet(rule, seen.count)) return null;
+        if (!seen) return UNREAD;
+        if (!zoneMet(rule, seen.count)) return null;
         return { source: 'visible_board', decision, ...(observation && { observation, revision }), criterion: rule,
           player: rule.player, zone: rule.zone, ...(rule.name && { name: rule.name }), count: seen.count, cards: seen.cards };
       }
       if (rule.kind === 'counters') {
         const seen = permanentCounters(rule, board);
-        if (!seen || !countersMet(rule, seen.count)) return null;
+        if (!seen) return UNREAD;
+        if (!countersMet(rule, seen.count)) return null;
         return { source: 'visible_board', decision, ...(observation && { observation, revision }), criterion: rule,
           player: rule.player, name: rule.name, ...(rule.counter && { counter: rule.counter }), count: seen.count, cards: seen.cards };
       }
@@ -2134,17 +2253,54 @@ export function observeCommander(ledger, { board, history = '', turn, decision, 
       if (criteria[i].kind === 'cast' && item) entry.observed[`${version.v}:${i}`] = item;
       if (criteria[i].kind === 'cast' && !item) evidence[i] = entry.observed[`${version.v}:${i}`] ?? null;
     });
-    if (!evidence.every(Boolean)) continue;
-    closeCommander(entry, 'completed', { turn, decision, by: 'engine', why: 'The recorded evidence meets the criteria.', evidence });
-    closedIds.add(entry.id);
-    found.push({ id: entry.id, type: entry.type, text: version.text, ...entry.ending });
+    const mode = version.mode ?? 'achieve';
+    const met = evidence.every(item => item && item !== UNREAD);
+    const close = (status, why, proof, ids) => {
+      closeCommander(entry, status, { turn, decision, by: 'engine', why, evidence: proof });
+      ids.add(entry.id);
+      found.push({ id: entry.id, type: entry.type, text: version.text, ...entry.ending });
+    };
+    if (mode === 'achieve') {
+      if (met) close('completed', 'The recorded evidence meets the criteria.', evidence, closedIds);
+      continue;
+    }
+    const where = { source: 'visible_board', decision, ...(observation && { observation, revision }) };
+    const broken = evidence.flatMap((item, i) => item === null ? [{ ...where, criterion: criteria[i], holds: false, observed: observedValue(criteria[i], board) }] : []);
+    const held = evidence.filter(item => item && item !== UNREAD);
+    const event = (mode === 'until' || mode === 'verify') ? temporalEvent(entry, version.until, clock, board) : null;
+    if ((mode === 'maintain' || mode === 'until') && broken.length) {
+      close('failed', `It stopped holding${mode === 'until' ? ` before ${version.until.replaceAll('_', ' ')}` : ''}.`, broken, failedIds);
+    } else if (event && mode === 'until') {
+      if (met) close('completed', `It held until ${version.until.replaceAll('_', ' ')}.`, [...held, event], closedIds);
+      else close('invalidated', `${version.until.replaceAll('_', ' ')} came, but the board didn't show whether it still held.`, [event], failedIds);
+    } else if (event && mode === 'verify') {
+      if (broken.length) close('failed', `It didn't hold at ${version.until.replaceAll('_', ' ')}.`, [...broken, event], failedIds);
+      else if (met) close('completed', `It held at ${version.until.replaceAll('_', ' ')}.`, [...held, event], closedIds);
+      else close('invalidated', `${version.until.replaceAll('_', ' ')} came, but the board didn't show whether it held.`, [event], failedIds);
+    }
   }
   if (closedIds.size) {
     found.push(...cascadeChildren(ledger, closedIds, 'completed', { turn, decision }));
     found.push(...cascadeBoundPolicies(ledger, closedIds, 'completed', { turn, decision }));
-    ledger.revision = (ledger.revision ?? 1) + 1;
   }
+  for (const status of ['failed', 'invalidated']) {
+    const ids = new Set([...failedIds].filter(id => find(ledger, id)?.status === status));
+    if (!ids.size) continue;
+    found.push(...cascadeChildren(ledger, ids, status, { turn, decision }));
+    found.push(...cascadeBoundPolicies(ledger, ids, status, { turn, decision }));
+  }
+  if (closedIds.size || failedIds.size) ledger.revision = (ledger.revision ?? 1) + 1;
   return found;
+}
+
+/** What the board showed for a criterion that didn't hold: the life total, the count. */
+function observedValue(rule, board) {
+  const you = board.find(s => s?.is_you);
+  if (rule.kind === 'life') return { life: Number((rule.player === 'opponent' ? board.find(s => s && !s.is_you) : you)?.life) };
+  if (rule.kind === 'zone_count') return { count: zoneCount(rule, board)?.count ?? null };
+  if (rule.kind === 'counters') return { count: permanentCounters(rule, board)?.count ?? null };
+  if (rule.kind === 'control') return { count: controlMatchesOnBoard(rule, board)?.length ?? null };
+  return null;
 }
 
 export function finishCommanderGoal(ledger, { winner, turn, decision, endReason }) {
@@ -2224,6 +2380,14 @@ export function duplicateTasks(ledger) {
   return [...groups.values()].filter(ids => ids.length > 1);
 }
 
+/** How an objective's criteria are judged, in the ledger Steve reads: "confirm", or its temporal mode. */
+function temporalLabel(v) {
+  if (v.mode === 'maintain') return 'keep true';
+  if (v.mode === 'until') return `keep true until ${v.until}`;
+  if (v.mode === 'verify') return `check at ${v.until}`;
+  return 'confirm';
+}
+
 export function renderLedger(ledger) {
   if (ledger.commander) {
     const twins = new Map(duplicateTasks(ledger).flatMap(ids => ids.map(id => [id, ids.filter(x => x !== id)])));
@@ -2236,7 +2400,7 @@ export function renderLedger(ledger) {
       const bracket = entry.type === 'policy'
         ? policyBracket(v)
         : (v.cards?.length ? ` [${v.kind}: ${cardList(v.cards)}]` : '');
-      const criteria = v.criteria?.length ? ` | confirm ${JSON.stringify(v.criteria)}` : '';
+      const criteria = v.criteria?.length ? ` | ${temporalLabel(v)} ${JSON.stringify(v.criteria)}` : '';
       const after = (v.after?.length && entry.status === 'active' ? ` | after ${v.after.join(', ')}` : '') + usesText(v, entry);
       const statusSuffix = entry.status === 'active' ? criteria : (entry.status === 'proposed' ? `${criteria} [proposed · needs plan]` : ` [${entry.status}]`);
       const twin = twins.has(entry.id) ? ` [duplicate of ${twins.get(entry.id).join(', ')}: same criteria; keep one, abandon the rest]` : '';
@@ -2287,7 +2451,7 @@ export function renderFilteredLedger(ledger, policyTrace = null) {
     const v = current(entry);
     const scope = entry.parent ? ` for ${entry.parent}` : '';
     const cards = v.cards?.length ? ` [${v.kind}: ${cardList(v.cards)}]` : '';
-    const criteria = v.criteria?.length ? ` | confirm ${JSON.stringify(v.criteria)}` : '';
+    const criteria = v.criteria?.length ? ` | ${temporalLabel(v)} ${JSON.stringify(v.criteria)}` : '';
     const after = (v.after?.length && entry.status === 'active' ? ` | after ${v.after.join(', ')}` : '') + usesText(v, entry);
     lines.push(`  ${entry.id}${scope}${cards}: ${v.text}${entry.status === 'active' ? criteria : ` [${entry.status}]`}${after}`);
   }

@@ -304,6 +304,69 @@ test('a scripted game labels every outcome, keeps first failures, and records co
   assert.ok(!bridge.calls.some(([n, a]) => n === 'concede' || (n === 'choose_action' && a == null)));
 });
 
+test('a block the game refuses after its step closed is not retried: no block is recorded and told at the next prompt', async (t) => {
+  // Harness audit 2026-12-20: XMage closes declare-blockers when it refuses a block (intimidate here, which the
+  // harness can't check without colors), and the retry was "superseded" with nothing said.
+  const { dir, record } = tempRecord(t);
+  const attackerBoard = [board[0], { ...board[1], battlefield: [{ id: 'p5', name: 'Shade', power: '3', toughness: '3', tapped: true,
+    rules: ['Intimidate (This creature can\'t be blocked except by artifact creatures and/or creatures that share a color with it.)'] }] }];
+  const blockers = { action_pending: true, action_type: 'GAME_SELECT', message: 'Select blockers', response_type: 'select', context: 'T3 Declare Blockers (Mage)',
+    board: attackerBoard, incoming_attackers: [{ id: 'p5', name: 'Shade', power: '3', toughness: '3' }],
+    choices: [{ id: 'p40', index: 0, name: 'Bear', choice_type: 'blocker', power: '2', toughness: '2' }] };
+  const script = [blockers, D.burst, D.over];
+  let i = 0;
+  const calls = [];
+  const bridge = {
+    calls,
+    async call(name, args) {
+      calls.push([name, args]);
+      if (name === 'pass_priority') return script[i];
+      if (name === 'choose_action') {
+        if (script[i] === blockers) { i++; return { success: false, error: 'p40: attacker p5 is not a valid block target' }; }
+        i++;
+        return script[i];
+      }
+      if (name === 'get_game_history') return { history: '', cursor: 0, event_count: 0 };
+      if (name === 'get_game_log') return { log: '', cursor: 0 };
+      return {};
+    },
+    async readChoice() { return script[i]; },
+  };
+  const model = fakeModel(['{"blockers": "p40:p5", "why": "trade"}', '{"choice": "no", "why": "hold"}']);
+  await playGame({ bridge, callModel: model.call, record, temperature: 0.2, startRetryMs: 1 });
+  const [game] = readGames(dir);
+  const first = game.decisions[0];
+  assert.equal(first.attempts.length, 1, 'no second model call for a step that is gone');
+  assert.equal(first.attempts[0].result, 'bridge_rejected');
+  assert.equal(first.outcome, 'situation_superseded');
+  assert.deepEqual(first.block_not_declared, { blockers: 'p40:p5', error: 'p40: attacker p5 is not a valid block target' });
+  assert.match(model.seen[1].messages.at(-1).content, /=== LAST ATTEMPT ===\nYour block "p40:p5" was refused by the game .*no block was declared that combat\./u);
+  assert.equal(game.decisions[1].told_block_not_declared, 1);
+});
+
+test('a block onto a flyer by a creature without flying or reach is refused before the bridge', () => {
+  const p = { action_pending: true, action_type: 'GAME_SELECT', message: 'Select blockers', response_type: 'select', board,
+    incoming_attackers: [{ id: 'p5', name: 'Extractor Demon', power: '5', toughness: '5', rules: ['Flying'] }],
+    choices: [{ id: 'p40', index: 0, name: 'Suspicious Bookcase', choice_type: 'blocker' },
+      { id: 'p41', index: 1, name: 'Spider', choice_type: 'blocker', rules: ['Reach'] }] };
+  const no = validateReply({ blockers: 'p40:p5' }, p);
+  assert.equal(no.ok, false);
+  assert.match(no.error, /Extractor Demon has flying: only a creature with flying or reach can block it, and Suspicious Bookcase has neither/u);
+  assert.equal(validateReply({ blockers: 'p41:p5' }, p).ok, true);
+  assert.match(renderDecision(p), /p5 Extractor Demon 5\/5 \(flying\)/u);
+});
+
+test('"blockers": "no" and "attackers": "none" mean no blocks and no attack (2026-12-20_20-18-24 #59)', () => {
+  const p = { action_pending: true, action_type: 'GAME_SELECT', message: 'Select blockers', response_type: 'select', board,
+    incoming_attackers: [{ id: 'p42', name: 'Riddlekeeper', power: '1', toughness: '4' }],
+    choices: [{ id: 'p30', index: 0, name: 'Tireless Tracker', choice_type: 'blocker' }] };
+  const v = validateReply({ blockers: 'no', why: 'keep the Tracker' }, p);
+  assert.equal(v.ok, true, v.error);
+  assert.equal(v.passed, true);
+  assert.equal(validateReply({ blockers: '' }, p).ok, true);
+  assert.equal(validateReply({ blockers: 'p30:p42' }, p).args.blockers, 'p30:p42');
+});
+
 test('the summary separates first-try, recovered and failed accuracy', (t) => {
   const { dir, record } = tempRecord(t);
   const row = (outcome, first, extra = {}) => ({ outcome, first_attempt_valid: first, decided_by: outcome === 'auto_passed' ? 'auto' : (outcome.includes('fallback') || outcome === 'runtime_forced' ? 'runtime' : 'steve'), calls: [{ prompt_tokens: 90, completion_tokens: 10 }], think_ms: 100, ...extra });

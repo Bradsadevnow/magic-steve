@@ -205,12 +205,28 @@ const PROMPTS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'prompts
  *      an interacting permanent entering, or a move of his that used cards his strategy doesn't name
  *      (strategic-opportunity.mjs). Policy mode is filtered and Rules on the Table on by default. (2026-12-20_01-33-36:
  *      the turn-1 strategy never saw Hearthhull's text, his engine moves on turn 7 reached the planner as bare
- *      events, and the strategy named the engine only on turn 10.) */
+ *      events, and the strategy named the engine only on turn 10.)
+ *  55  Activation transactions: a repeat activation at the same card is held while the first is on the stack, and
+ *      PENDING ACTIVATIONS says which returns are on their way (activation-transactions.mjs).
+ *  56  Fixes from the harness audit of eight Commander games (notes/harness-audit-2026-12-20.md). Strict payment
+ *      takes a multi-ability land where exactly one ability pays a colored pip still unpaid at its turn, and every
+ *      payment refusal names a plan that works or says to leave mana_plan out. A block onto a flyer or shadow
+ *      creature is refused before the bridge, and the attackers line says "(flying)". A block XMage refuses anyway
+ *      is not retried (its step is gone): the decision records block_not_declared and his next prompt says so.
+ *      Replies with backslash-escaped quotes or a "why" left open before the next key are repaired and the repair is
+ *      recorded; a broken op's hint names the real problem. A task's purpose, payment, trigger or timing clause no
+ *      longer counts as a second action. A policy revise that leaves "cards" out drops cards that left and records
+ *      them as dropped_cards.
+ *  57  Temporal objectives (Brad: "A currently satisfied condition is not necessarily a completed objective"). An
+ *      objective's "mode" is achieve (default), maintain, until or verify, with "until" one of end_of_combat,
+ *      end_of_opponent_combat, end_of_turn, my_next_turn, opponent_next_turn, read from the observation stream's turn
+ *      structure (plans.mjs temporalSpec, temporalEvent). Maintain and until fail on a criterion read as not holding,
+ *      never on one that can't be read; the ledger shows "keep true until …" or "check at …". */
 export const TABLE_ENV_VERSION = 34;
 // ENV_VERSION is every format game's environment (Modern and Commander share it; Brad moved to Modern on 2026-12-17
 // for 2-player balance). It was COMMANDER_TABLE_ENV_VERSION, and the history above says "Commander only" for the
 // versions from before the move. TABLE_ENV_VERSION is the legacy Table's.
-export const ENV_VERSION = 55;
+export const ENV_VERSION = 57;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -1679,7 +1695,7 @@ export function renderDecision(p, { recent = '', feasibility = false, paymentGui
   const mine = spellBeingTargeted(p);
   if (mine) out.push(`You are choosing the target for your own ${mine.name || 'spell'}.`);
   if (p.combat?.length) out.push(`Combat: ${JSON.stringify(p.combat)}`);
-  if (p.incoming_attackers?.length) out.push(`Attacking you: ${blockAttackers(p).map(a => `${a.id} ${a.name}${a.power != null ? ` ${a.power}/${a.toughness}` : ''}${a.menace ? ' (menace)' : ''}`).join(', ')}`);
+  if (p.incoming_attackers?.length) out.push(`Attacking you: ${blockAttackers(p).map(a => `${a.id} ${a.name}${a.power != null ? ` ${a.power}/${a.toughness}` : ''}${[a.menace && 'menace', a.flying && 'flying', a.shadow && 'shadow'].filter(Boolean).map(k => ` (${k})`).join('')}`).join(', ')}`);
   if (p.choices?.length) {
     out.push('', isBlocker ? '=== AVAILABLE BLOCKERS (use these IDs before the colon in each pair) ==='
       : '=== LEGAL CHOICES (answer with the quoted id after the arrow) ===');
@@ -1745,7 +1761,35 @@ export function renderDecision(p, { recent = '', feasibility = false, paymentGui
 // ---- reading the reply ---------------------------------------------------------
 
 /** Find the first balanced JSON object in a reply, tolerating fences and chatter. */
+// Reply keys a model may write after a string it forgot to close ("why": "... depends_on": [...]).
+const REPLY_KEYS = 'depends_on|serves|defer|choice|why|blockers|attackers|mana_plan|auto_tap|ops|investigate';
+
+/**
+ * Two slips local models make, repaired only when the reply does not parse as written, and named in `repaired` so the
+ * record shows it (harness audit 2026-12-20, Gemma 4 12B): backslash-escaped quotes it writes itself
+ * ({"name\":\"Hearthhull"}), 25 planner replies in two games; and a "why" left open before the next key, which lost a
+ * land drop at 2026-12-20_17-55-48 #181.
+ */
+export function repairJson(text) {
+  const s = String(text || '');
+  const fixes = [];
+  if (s.includes('\\"')) fixes.push({ repaired: 'escaped_quotes', text: s.replace(/\\"/gu, '"') });
+  const keys = new RegExp(`([^"\\s{,\\[])(\\s*)(${REPLY_KEYS})"\\s*:`, 'gu');
+  if (keys.test(s)) fixes.push({ repaired: 'unclosed_string', text: s.replace(keys, '$1", "$3":') });
+  return fixes;
+}
+
 export function parseReply(text) {
+  const strict = parseStrict(text);
+  if (strict.ok) return strict;
+  for (const fix of repairJson(text)) {
+    const again = parseStrict(fix.text);
+    if (again.ok) return { ...again, repaired: fix.repaired };
+  }
+  return strict;
+}
+
+function parseStrict(text) {
   const s = String(text || '');
   const start = s.indexOf('{');
   if (start < 0) return { ok: false, error: 'no JSON object in the reply' };
@@ -1823,6 +1867,17 @@ export function validateReply(reply, p) {
   const choice = reply.choice == null ? null : String(reply.choice).trim();
   const lower = choice?.toLowerCase() ?? null;
   const keys = choiceKeys(p);
+  // "blockers": "no" (or "attackers": "none") says "no blocks" in the combat field itself. It was refused as an invalid
+  // assignment, and the retry in 2026-12-20_20-18-24 #59 blocked with the creature his reason said to keep home.
+  for (const field of ['blockers', 'attackers']) {
+    const said = reply[field];
+    if (said == null || reply.choice != null) continue;
+    const text = Array.isArray(said) ? said.join(',').trim() : String(said).trim();
+    if (text === '' || PASS_WORDS.has(text.toLowerCase())) {
+      const { [field]: _, ...rest } = reply;
+      return validateReply({ ...rest, choice: 'no' }, p);
+    }
+  }
 
   if (hasPayment(reply)) {
     if (reply.attackers != null || reply.blockers != null || reply.amount != null || reply.amounts != null) {

@@ -292,8 +292,9 @@ import { readFileSync } from 'node:fs';
 test('env 44: the planning prompt\'s operation shapes are slots only: no example text, ids, cards or tags to copy', () => {
   const prompt = readFileSync(new URL('../server/magic/prompts/commander-planning.md', import.meta.url), 'utf8');
   const shapes = prompt.split('\n').filter(l => l.startsWith('{"op"') || l.startsWith('{"kind"'));
-  assert.equal(shapes.length, 12, 'environment 52 added the counters criterion');
-  const literal = new Set(['establish', 'revise', 'keep', 'strategy', 'objective', 'plan', 'task', 'policy', 'goal1', 'control', 'life', 'cast', 'zone_count', 'counters', 'opponent']);
+  assert.equal(shapes.length, 13, 'environment 52 added the counters criterion; 57 the temporal objective');
+  // Fixed vocabulary, not example content: "until" is a mode name, like "establish" is an op (environment 57).
+  const literal = new Set(['establish', 'revise', 'keep', 'strategy', 'objective', 'plan', 'task', 'policy', 'goal1', 'control', 'life', 'cast', 'zone_count', 'counters', 'opponent', 'until']);
   for (const line of shapes) {
     for (const [, value] of line.matchAll(/":"([^"]*)"/gu)) assert.ok(literal.has(value) || /^<[^<>]+>$/u.test(value), `"${value}" in ${line}`);
     for (const [, value] of line.matchAll(/\["([^"]*)"\]/gu)) assert.match(value, /^<[^<>]+>$/u, line);
