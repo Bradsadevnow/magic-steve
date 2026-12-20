@@ -311,6 +311,8 @@ async function writeWorkshopGameRecap(file, id, deck, game) {
 
 const magic = createMagicRuntime({
   onUpdate: table => broadcast({ type: 'magic_update', table }),
+  // Environment 58: the pinned revision's items, read-only, for the planner's deck design intent (design-intent.mjs).
+  deckMemoryItems: ({ deckId, branch, revision }) => getDeckMemoryRevision({ deckId, branch, revision })?.items ?? [],
   fileGame: fileMagicGame,
   resolveModel: () => (magicBrain === 'openai' ? (getOpenAiConfig()?.chatModel || 'gpt-5.6-terra') : resolveActiveModel()),
   callModel: ({ messages, temperature, maxTokens }) => {

@@ -1290,6 +1290,8 @@ function commanderEntry(ledger, op, { turn, board, planning, issuer = 'steve', r
 
   const temporal = ['objective', 'task'].includes(type) ? temporalSpec(type, op, criteria.criteria, board) : { mode: 'achieve', until: null };
   if (temporal.error) return { error: temporal.error, fields: ['mode', 'until'] };
+  const assumed = assumptionsSpec(type, op.assumptions, board);
+  if (assumed.error) return { error: assumed.error, fields: ['assumptions'] };
   if (temporal.mode === 'achieve' && ['objective', 'task'].includes(type) && criteria.criteria.length && Array.isArray(board)) {
     const already = describeCriteriaAlreadyMet(criteria.criteria, board);
     if (already) {
@@ -1384,6 +1386,7 @@ function commanderEntry(ledger, op, { turn, board, planning, issuer = 'steve', r
   const initialStatus = type === 'objective' ? 'proposed' : 'active';
   const version = { v: 1, text: words(op.text), why, turn, criteria: criteria.criteria,
     ...(temporal.mode !== 'achieve' && { mode: temporal.mode, ...(temporal.until && { until: temporal.until }) }),
+    ...(assumed.assumptions && { assumptions: assumed.assumptions }),
     ...(requirements.cards.length && { requires: requirements.cards }),
     ...(order.after.length && { after: order.after }),
     ...(usesSpec.uses && { uses: usesSpec.uses }),
@@ -1770,6 +1773,12 @@ export function applyOps(ledger, ops, { turn = null, board = null, planning = nu
           if (temporal.mode !== 'achieve') { version.mode = temporal.mode; if (temporal.until) version.until = temporal.until; }
           if (temporal.mode !== (before.mode ?? 'achieve') || temporal.until !== (before.until ?? null)) delete entry.temporal;
         }
+        if (op.assumptions !== undefined || before.assumptions) {
+          const assumed = assumptionsSpec(entry.type, op.assumptions, board, { previous: before });
+          if (assumed.error) { refuse(op, assumed.error, { fields: ['assumptions'] }); continue; }
+          if (assumed.assumptions) version.assumptions = assumed.assumptions;
+          if (op.assumptions !== undefined) delete entry.assumption_checks;
+        }
         if (op.requires === undefined && before.requires) version.requires = before.requires;
         if (op.requires !== undefined) {
           const requirements = battlefieldRequirements(entry.type, op.requires, board);
@@ -1839,6 +1848,9 @@ export function applyOps(ledger, ops, { turn = null, board = null, planning = nu
         JSON.stringify(version.after ?? null) === JSON.stringify(before.after ?? null) &&
         JSON.stringify(version.uses ?? null) === JSON.stringify(before.uses ?? null) &&
         JSON.stringify(version.criteria ?? null) === JSON.stringify(before.criteria ?? null) &&
+        // Environments 57 and 58: a revise that only changes the mode, its event or the assumptions is a change.
+        (version.mode ?? 'achieve') === (before.mode ?? 'achieve') && (version.until ?? null) === (before.until ?? null) &&
+        JSON.stringify(version.assumptions ?? null) === JSON.stringify(before.assumptions ?? null) &&
         version.kind === before.kind &&
         JSON.stringify(version.scope ?? null) === JSON.stringify(before.scope ?? null) &&
         JSON.stringify(version.condition ?? null) === JSON.stringify(before.condition ?? null) &&
@@ -2057,7 +2069,7 @@ export function raisePolicyReviewFlags(ledger, { tags = [], turn = null, decisio
  * outcome evidence contradicts its premise. Deduplicated by (plan, premise, evidence_key, version)
  * so an unchanged contradiction never causes a replanning storm. Mutates.
  */
-export function raiseContradictionFlag(ledger, { planId, entryId = null, premise, reason, evidenceKey = null, ruleRef = null, turn = null, decision = null } = {}) {
+export function raiseContradictionFlag(ledger, { planId, entryId = null, premise, reason, evidenceKey = null, ruleRef = null, turn = null, decision = null, scope = null, evidence = null } = {}) {
   if (!ledger || !planId || !reason) return null;
   const target = find(ledger, planId);
   if (!target) return null;
@@ -2075,6 +2087,8 @@ export function raiseContradictionFlag(ledger, { planId, entryId = null, premise
     reason,
     ...(evidenceKey && { evidence_key: evidenceKey }),
     ...(ruleRef && { rule_ref: ruleRef }),
+    ...(scope && { scope }),
+    ...(evidence && { evidence }),
     raised_turn: turn,
     raised_at_decision: decision,
     resolved_at: null,
@@ -2171,6 +2185,140 @@ function castEventMatches(event, rule) {
 /** Record only facts visible in the supplied snapshot, new XMage history, or correlated castEvents. */
 const UNREAD = Symbol('unread');
 
+/**
+ * One criterion against the board: its evidence when it holds, null when it doesn't, UNREAD when the board can't show
+ * it. Shared by objectives and tasks (observeCommander) and strategy assumptions (assessStrategyAssumptions).
+ */
+function judgeCriterion(rule, { board, player, history = '', decision, observation, revision, castEvents = [] }) {
+  if (rule.kind === 'life') {
+    const seat = rule.player === 'opponent' ? board.find(s => s && !s.is_you) : player;
+    const life = Number(seat?.life);
+    if (!Number.isFinite(life)) return UNREAD;
+    const met = rule.max != null ? life <= rule.max : life >= rule.min;
+    return met ? { source: 'visible_board', decision, ...(observation && { observation, revision }), criterion: rule, life } : null;
+  }
+  if (rule.kind === 'zone_count') {
+    const seen = zoneCount(rule, board);
+    if (!seen) return UNREAD;
+    if (!zoneMet(rule, seen.count)) return null;
+    return { source: 'visible_board', decision, ...(observation && { observation, revision }), criterion: rule,
+      player: rule.player, zone: rule.zone, ...(rule.name && { name: rule.name }), count: seen.count, cards: seen.cards };
+  }
+  if (rule.kind === 'counters') {
+    const seen = permanentCounters(rule, board);
+    if (!seen) return UNREAD;
+    if (!countersMet(rule, seen.count)) return null;
+    return { source: 'visible_board', decision, ...(observation && { observation, revision }), criterion: rule,
+      player: rule.player, name: rule.name, ...(rule.counter && { counter: rule.counter }), count: seen.count, cards: seen.cards };
+  }
+  if (rule.kind === 'cast') {
+    // Prefer correlated cast events so spell identity, instance identity and target all bind to the same action.
+    const events = Array.isArray(castEvents) ? castEvents : [];
+    const matched = events.find(ev => castEventMatches(ev, rule));
+    if (matched) {
+      return {
+        source: 'correlated_cast',
+        decision: matched.decision ?? decision,
+        ...(matched.action_id && { action_id: matched.action_id }),
+        card_name: matched.card_name ?? null,
+        ...(matched.card_id != null && { card_id: String(matched.card_id) }),
+        spell_name: matched.spell_name ?? null,
+        ...(matched.targets?.length && { targets: matched.targets }),
+        ...(matched.line && { line: matched.line }),
+      };
+    }
+    // Fallback to engine_history ONLY when no target or instance correlation is required.
+    // If `spell` is specified, match the exact spell face logged by XMage (so Brazen Borrower != Petty Theft).
+    if (rule.target || rule.instance) return null;
+    const expected = `${player.name} cast ${rule.spell ?? rule.name}`;
+    const line = history.split('\n').map(text => text.trim().replace(/^-\s*/u, ''))
+      .find(text => text === expected);
+    return line ? { source: 'engine_history', decision, line, spell_name: rule.spell ?? rule.name } : null;
+  }
+  const seats = rule.player === 'opponent' ? board.filter(seat => seat && !seat.is_you) : [player];
+  const matching = seats.flatMap(seat => seat.battlefield ?? []).filter(card => {
+    if (rule.exclude && words(card.name).toLowerCase() === rule.exclude.toLowerCase()) return false;
+    if (rule.untapped && card.tapped !== false) return false;
+    // An instance criterion counts that card only (environment 37); its name must still match.
+    if (rule.instance && String(card.id) !== rule.instance) return false;
+    if (rule.name) return words(card.name).toLowerCase() === rule.name.toLowerCase();
+    // A printed type is insufficient to verify what the object is on the battlefield.
+    if (rule.type && Array.isArray(card.card_types)) return card.card_types.some(type => type.toLowerCase() === rule.type.toLowerCase());
+    const typeLine = words(card.type_line);
+    if (!typeLine && rule.type?.toLowerCase() === 'creature') return card.power != null && card.toughness != null;
+    if (!typeLine && rule.type?.toLowerCase() === 'land') return card.is_land === true;
+    const part = typeLine.split(/\s+[—–-]\s+/u)[rule.subtype ? 1 : 0];
+    return Boolean(part?.toLowerCase().split(/\s+/u).includes((rule.type ?? rule.subtype).toLowerCase()));
+  });
+  if (rule.max != null ? matching.length > rule.max : matching.length < rule.count) return null;
+  return { source: 'visible_board', decision, ...(observation && { observation, revision }),
+    criterion: rule, cards: matching.map(card => ({ id: card.id, name: card.name })) };
+}
+
+/**
+ * Strategy assumptions (environment 58, Brad 2026-12-20): what a strategy relies on, as up to three
+ * {"text", "criteria"?} items. Criteria use the objective kinds and are watched on every observation:
+ *   holds so far    every criterion read as holding (never "true": not seeing flyers doesn't mean there are none)
+ *   contradicted    one read as not holding; raises a strategy-scope flag that calls a reconsideration
+ *   unverified      no criteria, or the board can't show them
+ * A broken assumption calls for reconsideration and never closes the strategy: keep, revise or replace is his call.
+ * A plan losing a mana source is tactical and stays with plans and tasks (requires, premise checks).
+ */
+export function assumptionsSpec(type, raw, board, { previous = null } = {}) {
+  if (raw === undefined) return { assumptions: previous?.assumptions ?? null };
+  if (type !== 'strategy') return { error: `"assumptions" belong to a strategy (what the whole approach relies on); a ${type} has "requires" for the permanents it can't lose.` };
+  if (raw === null || (Array.isArray(raw) && !raw.length)) return { assumptions: null };
+  const shape = '"assumptions" is a list of 1 to 3 objects, each with "text" (what the strategy relies on) and optional "criteria" (the board check that would show it no longer holds, as objective criteria)';
+  if (!Array.isArray(raw) || raw.length > 3) return { error: `${shape}.` };
+  const out = [];
+  for (const [i, item0] of raw.entries()) {
+    const item = typeof item0 === 'string' ? { text: item0 } : item0;
+    if (!isPlainObject(item) || !words(item.text)) return { error: `Assumption ${i + 1} needs "text". ${shape}.` };
+    const extra = Object.keys(item).filter(k => !['text', 'criteria'].includes(k) && meaningful(item[k]));
+    if (extra.length) return { error: `${extra.map(k => `"${k}"`).join(', ')} is not read on an assumption. ${shape}.` };
+    if (words(item.text).length > 140) return { error: `Assumption ${i + 1} is over 140 characters.` };
+    let criteria = null;
+    if (item.criteria != null) {
+      const c = criteriaFor('objective', item.criteria, board);
+      if (c.error) return { error: `Assumption ${i + 1}: ${c.error}` };
+      criteria = c.criteria;
+      const player = board?.find?.(seat => seat?.is_you);
+      if (player && criteria.some(rule => judgeCriterion(rule, { board, player }) === null)) {
+        return { error: `Assumption ${i + 1} ("${words(item.text)}") is already contradicted by the board, so the strategy would start broken. Leave it out or choose a strategy that doesn't rely on it.` };
+      }
+    }
+    out.push({ text: words(item.text), ...(criteria && { criteria }) });
+  }
+  return { assumptions: out };
+}
+
+/** Check every active strategy's assumptions against the board; raise a flag for each newly contradicted one. */
+export function assessStrategyAssumptions(ledger, { board, turn = null, decision = null, observation = null, revision = null } = {}) {
+  const player = board?.find?.(seat => seat?.is_you);
+  if (!ledger?.commander || !player) return [];
+  const raised = [];
+  for (const strategy of active(ledger, 'strategy')) {
+    const v = current(strategy);
+    if (!v.assumptions?.length) continue;
+    strategy.assumption_checks = v.assumptions.map((a, i) => {
+      if (!a.criteria?.length) return { status: 'unverified' };
+      const results = a.criteria.map(rule => judgeCriterion(rule, { board, player, decision, observation, revision }));
+      const broken = results.flatMap((r, k) => r === null ? [{ criterion: a.criteria[k], observed: observedValue(a.criteria[k], board) }] : []);
+      if (broken.length) {
+        const shown = broken.map(b => Object.entries(b.observed ?? {}).map(([key, value]) => `${key} ${value}`).join(', ')).filter(Boolean).join('; ');
+        const flag = raiseContradictionFlag(ledger, { planId: strategy.id, entryId: strategy.id, premise: a.text,
+          reason: `the board no longer shows it${shown ? ` (${shown})` : ''}`, evidenceKey: `assumption${i + 1}`,
+          turn, decision, scope: 'strategy', evidence: broken });
+        if (flag) raised.push(flag);
+        return { status: 'contradicted', turn };
+      }
+      return { status: results.every(r => r && r !== UNREAD) ? 'holds' : 'unverified' };
+    });
+  }
+  return raised;
+}
+
+
 export function observeCommander(ledger, { board, history = '', turn, decision, observation, revision, castEvents = [], clock = null }) {
   if (!ledger?.commander) return [];
   const player = board?.find(seat => seat.is_you);
@@ -2182,71 +2330,7 @@ export function observeCommander(ledger, { board, history = '', turn, decision, 
     const version = current(entry);
     const criteria = version.criteria ?? [];
     if (!criteria.length) continue;
-    const evidence = criteria.map(rule => {
-      if (rule.kind === 'life') {
-        const seat = rule.player === 'opponent' ? board.find(s => s && !s.is_you) : player;
-        const life = Number(seat?.life);
-        if (!Number.isFinite(life)) return UNREAD;
-        const met = rule.max != null ? life <= rule.max : life >= rule.min;
-        return met ? { source: 'visible_board', decision, ...(observation && { observation, revision }), criterion: rule, life } : null;
-      }
-      if (rule.kind === 'zone_count') {
-        const seen = zoneCount(rule, board);
-        if (!seen) return UNREAD;
-        if (!zoneMet(rule, seen.count)) return null;
-        return { source: 'visible_board', decision, ...(observation && { observation, revision }), criterion: rule,
-          player: rule.player, zone: rule.zone, ...(rule.name && { name: rule.name }), count: seen.count, cards: seen.cards };
-      }
-      if (rule.kind === 'counters') {
-        const seen = permanentCounters(rule, board);
-        if (!seen) return UNREAD;
-        if (!countersMet(rule, seen.count)) return null;
-        return { source: 'visible_board', decision, ...(observation && { observation, revision }), criterion: rule,
-          player: rule.player, name: rule.name, ...(rule.counter && { counter: rule.counter }), count: seen.count, cards: seen.cards };
-      }
-      if (rule.kind === 'cast') {
-        // Prefer correlated cast events so spell identity, instance identity and target all bind to the same action.
-        const events = Array.isArray(castEvents) ? castEvents : [];
-        const matched = events.find(ev => castEventMatches(ev, rule));
-        if (matched) {
-          return {
-            source: 'correlated_cast',
-            decision: matched.decision ?? decision,
-            ...(matched.action_id && { action_id: matched.action_id }),
-            card_name: matched.card_name ?? null,
-            ...(matched.card_id != null && { card_id: String(matched.card_id) }),
-            spell_name: matched.spell_name ?? null,
-            ...(matched.targets?.length && { targets: matched.targets }),
-            ...(matched.line && { line: matched.line }),
-          };
-        }
-        // Fallback to engine_history ONLY when no target or instance correlation is required.
-        // If `spell` is specified, match the exact spell face logged by XMage (so Brazen Borrower != Petty Theft).
-        if (rule.target || rule.instance) return null;
-        const expected = `${player.name} cast ${rule.spell ?? rule.name}`;
-        const line = history.split('\n').map(text => text.trim().replace(/^-\s*/u, ''))
-          .find(text => text === expected);
-        return line ? { source: 'engine_history', decision, line, spell_name: rule.spell ?? rule.name } : null;
-      }
-      const seats = rule.player === 'opponent' ? board.filter(seat => seat && !seat.is_you) : [player];
-      const matching = seats.flatMap(seat => seat.battlefield ?? []).filter(card => {
-        if (rule.exclude && words(card.name).toLowerCase() === rule.exclude.toLowerCase()) return false;
-        if (rule.untapped && card.tapped !== false) return false;
-        // An instance criterion counts that card only (environment 37); its name must still match.
-        if (rule.instance && String(card.id) !== rule.instance) return false;
-        if (rule.name) return words(card.name).toLowerCase() === rule.name.toLowerCase();
-        // A printed type is insufficient to verify what the object is on the battlefield.
-        if (rule.type && Array.isArray(card.card_types)) return card.card_types.some(type => type.toLowerCase() === rule.type.toLowerCase());
-        const typeLine = words(card.type_line);
-        if (!typeLine && rule.type?.toLowerCase() === 'creature') return card.power != null && card.toughness != null;
-        if (!typeLine && rule.type?.toLowerCase() === 'land') return card.is_land === true;
-        const part = typeLine.split(/\s+[—–-]\s+/u)[rule.subtype ? 1 : 0];
-        return Boolean(part?.toLowerCase().split(/\s+/u).includes((rule.type ?? rule.subtype).toLowerCase()));
-      });
-      if (rule.max != null ? matching.length > rule.max : matching.length < rule.count) return null;
-      return { source: 'visible_board', decision, ...(observation && { observation, revision }),
-        criterion: rule, cards: matching.map(card => ({ id: card.id, name: card.name })) };
-    });
+    const evidence = criteria.map(rule => judgeCriterion(rule, { board, player, history, decision, observation, revision, castEvents }));
     // Preserve a cast across later snapshots, while control conditions must hold in the same snapshot.
     entry.observed ??= {};
     evidence.forEach((item, i) => {
@@ -2380,6 +2464,13 @@ export function duplicateTasks(ledger) {
   return [...groups.values()].filter(ids => ids.length > 1);
 }
 
+/** A strategy's assumptions as the planner reads them, each with what the board shows so far. */
+function assumptionsText(v, entry) {
+  if (!v.assumptions?.length || entry.status !== 'active') return '';
+  const label = { holds: 'holds so far', contradicted: 'contradicted', unverified: 'unverified' };
+  return ` | assumes ${v.assumptions.map((a, i) => `"${a.text}" (${label[entry.assumption_checks?.[i]?.status] ?? (a.criteria ? 'not checked yet' : 'unverified')})`).join('; ')}`;
+}
+
 /** How an objective's criteria are judged, in the ledger Steve reads: "confirm", or its temporal mode. */
 function temporalLabel(v) {
   if (v.mode === 'maintain') return 'keep true';
@@ -2404,10 +2495,12 @@ export function renderLedger(ledger) {
       const after = (v.after?.length && entry.status === 'active' ? ` | after ${v.after.join(', ')}` : '') + usesText(v, entry);
       const statusSuffix = entry.status === 'active' ? criteria : (entry.status === 'proposed' ? `${criteria} [proposed · needs plan]` : ` [${entry.status}]`);
       const twin = twins.has(entry.id) ? ` [duplicate of ${twins.get(entry.id).join(', ')}: same criteria; keep one, abandon the rest]` : '';
-      lines.push(`  ${entry.id}${scope}${bracket}: ${v.text}${statusSuffix}${after}${twin}`);
+      lines.push(`  ${entry.id}${scope}${bracket}: ${v.text}${statusSuffix}${after}${twin}${assumptionsText(v, entry)}`);
     }
     for (const f of openFlags(ledger)) {
-      if (f.kind === 'premise_contradiction') {
+      if (f.kind === 'premise_contradiction' && f.scope === 'strategy') {
+        lines.push(`  Flag ${f.plan}: Strategy assumption "${f.premise}" no longer holds: ${f.reason}. Reconsider: keep the strategy with a reason, revise it, or replace it. It stays active until you decide.`);
+      } else if (f.kind === 'premise_contradiction') {
         lines.push(`  Flag ${f.plan}: Premise contradicted — ${f.reason}${f.rule_ref ? ` (${f.rule_ref})` : ''}`);
       } else if (f.kind === 'missed_window') {
         lines.push(`  Flag ${f.plan}: Missed window (${f.window}) for ${f.entry}${f.phase_label ? ` at ${f.phase_label}` : ''} — reconsider or revise.`);
@@ -2453,7 +2546,7 @@ export function renderFilteredLedger(ledger, policyTrace = null) {
     const cards = v.cards?.length ? ` [${v.kind}: ${cardList(v.cards)}]` : '';
     const criteria = v.criteria?.length ? ` | ${temporalLabel(v)} ${JSON.stringify(v.criteria)}` : '';
     const after = (v.after?.length && entry.status === 'active' ? ` | after ${v.after.join(', ')}` : '') + usesText(v, entry);
-    lines.push(`  ${entry.id}${scope}${cards}: ${v.text}${entry.status === 'active' ? criteria : ` [${entry.status}]`}${after}`);
+    lines.push(`  ${entry.id}${scope}${cards}: ${v.text}${entry.status === 'active' ? criteria : ` [${entry.status}]`}${after}${assumptionsText(v, entry)}`);
   }
   const shownPolicies = active(ledger, 'policy')
     .filter(pol => {

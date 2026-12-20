@@ -119,3 +119,11 @@ test('events: end of turn, the next turns, and the next combat, from the anchor'
     'set during a combat, it is that combat');
   assert.equal(temporalEvent({}, 'end_of_turn', { turn: 5 }, board()), null, 'no active player, no reading');
 });
+
+test('a revise that only changes the mode is a change, not a keep', () => {
+  const made = ledgerWith({ ...survive, mode: 'maintain' });
+  const r = applyOps(made.ledger, [{ op: 'revise', id: 'objective1', mode: 'until', until: 'end_of_turn', why: 'only this turn matters' }], { planning: 2, board: board(), turn: 13 });
+  assert.deepEqual(r.applied.map(a => a.op), ['revise']);
+  const v = r.ledger.entries.find(e => e.id === 'objective1').versions.at(-1);
+  assert.deepEqual([v.mode, v.until], ['until', 'end_of_turn']);
+});

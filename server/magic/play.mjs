@@ -40,6 +40,7 @@ import { attemptBrief, attemptLines, attemptMetrics, createAttempts, followUp, i
 import { performance } from 'node:perf_hooks';
 import fs from 'node:fs';
 import { createPlannerDigest } from './planner-digest.mjs';
+import { renderDesignIntent, strategicPlanningReason } from './design-intent.mjs';
 import { createOpportunityWatch, opportunityText } from './strategic-opportunity.mjs';
 import { INTERVENTIONS_FILE, createInterventions, interventionLine, interventionNote, withInterventions } from './bridge-interventions.mjs';
 import path from 'node:path';
@@ -196,7 +197,7 @@ function startedCasting(p, move, why, by) {
       initialMana: floatingMana(you), ...(costUncertain && { costUncertain }) }) };
 }
 import {
-  createLedger, applyOps, raiseFlags, raisePolicyReviewFlags, raiseContradictionFlag, raiseMissedWindowFlag, expireTurnPolicies,
+  createLedger, applyOps, raiseFlags, raisePolicyReviewFlags, raiseContradictionFlag, assessStrategyAssumptions, raiseMissedWindowFlag, expireTurnPolicies,
   renderLedger, renderFilteredLedger, renderPlanning, openFlags, checkAdherence, checkServes,
   observeCommander, reconcileCommander, finishCommanderGoal, estimateTokens as ledgerTokens,
   duplicateTasks,
@@ -530,6 +531,8 @@ export function commanderPlanningTrigger(p, { ready = false, lastReview = 0, fla
   }
   if (changed.some(item => item.status === 'invalidated')) return { status: 'triggered', reason: 'material_state_change' };
   if (viabilityReview) return { status: 'triggered', reason: 'plan_invalidated', viability_review: viabilityReview };
+  // Environment 58: a broken strategy assumption calls a reconsideration, which also shows the deck's design intent.
+  if (flags.some(flag => flag.scope === 'strategy')) return { status: 'triggered', reason: 'strategy_reconsideration' };
   if (changed.some(item => item.type === 'objective' || item.type === 'task')) return { status: 'triggered', reason: 'objective_changed' };
   if (flags.length) return { status: 'triggered', reason: 'policy_or_plan_review' };
   // Environment 52: something that may change how he wins (strategic-opportunity.mjs), all pending ones in one review,
@@ -547,7 +550,7 @@ async function playGameLoop({
   control = null, recall = null, recallKnowledge = null, rules = null, deckMemory = '', captureVisibleState = false, commander = false, format = null, sideboard = [], promptMode = 'modular',
   retrievalMode = 'hybrid', policyMode = 'filtered', knowledgeRouting = 'both', deckMemoryRevision = null, knowledgeRevisions = null,
   context = null, scheduler = 'shadow', investigateHandlers = null, pinnedPrompts = null, calibration = false, readTerminal = null, readEnding = null, seatName = 'Steve',
-  matchup = null, stackDelayMs = 0, deckIntel = false, deckList = null, deckId = null, deckRevision = null, tactical = null,
+  matchup = null, designIntent = [], stackDelayMs = 0, deckIntel = false, deckList = null, deckId = null, deckRevision = null, tactical = null,
   activationTransactions = process.env.MAGIC_ACTIVATION_TRANSACTIONS !== 'off',
 }, keepObserver) {
   // matchup (environment 24, archetypes.mjs): both seats' archetypes and themes, the opponent's as disclosed to Steve.
@@ -836,6 +839,13 @@ async function playGameLoop({
     }
     if (remembered) row.prompt = prompt = `${remembered}\n\n${prompt}`;
     if (knowledgeText) row.prompt = prompt = `=== DOMAIN KNOWLEDGE ===\n${knowledgeText}\n\n${prompt}`;
+    // Environment 58: Brew design intent, only when he forms or reconsiders a strategy (design-intent.mjs).
+    const strategic = commander ? strategicPlanningReason(ledger, trigger) : null;
+    const intentText = renderDesignIntent(designIntent, strategic);
+    if (intentText) {
+      row.design_intent = { reason: strategic, shown: designIntent.map(m => m.id), revision: deckMemoryRevision ?? null };
+      row.prompt = prompt = `${intentText}\n\n${prompt}`;
+    }
     if (matchupText) row.prompt = prompt = `=== MATCHUP ===\n${matchupText}\n\n${prompt}`;
     const coachNotes = control?.coachNotes?.() || '';
     if (coachNotes) row.prompt = prompt = `${coachNotes}\n\n${prompt}`;
@@ -1114,6 +1124,7 @@ async function playGameLoop({
         raiseFlags(ledger, p.board, { turn: turnNow, decision: totals.decisions + 1 });
         raisePolicyReviewFlags(ledger, { tags: situationTags(boardFacts(p)), turn: turnNow, decision: totals.decisions + 1 });
         if (commander) {
+          assessStrategyAssumptions(ledger, { board: p.board, turn: turnNow, decision: totals.decisions + 1 });
           for (const c of assessLedgerPremises(ledger, p.board, { context: p.context })) {
             raiseContradictionFlag(ledger, {
               planId: c.entry.parent || c.entry.id, entryId: c.entry.id,

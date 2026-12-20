@@ -1,9 +1,13 @@
 {
-  "about": "The Brew starter interview (2026-12-14), generalized from Brad's Elven Empire run. Each step is one Brew message. {commander} and {deck} fill in from the deck; a hands step deals real seven-card hands from the current draft into {hand}. Edit freely: the server reads this file each time the interview starts.",
+  "about": "The Brew starter interview (2026-12-14), generalized from Brad's Elven Empire run. Each step is one Brew message. The design step (2026-12-20) asks what the deck leaves out on purpose and when to switch win routes: the deck's design intent, which Brew extraction keeps as category design. {commander} and {deck} fill in from the deck; a hands step deals real seven-card hands from the current draft into {hand}. Edit freely: the server reads this file each time the interview starts.",
   "steps": [
     {
       "title": "Deck identity",
       "text": "Let's work out this deck's identity. Commander decks differ a lot, so start by naming the archetype and let it shape every answer that follows.\n- What archetype is {deck} (for example spellslinger, aristocrats, Voltron, control, landfall, combo, tribal, or a blend), and what is its primary strategy?\n- What are its primary and secondary win conditions?\n- How important is {commander} to the overall strategy? Can we win without them?\n- What are the deck's biggest strengths and vulnerabilities?\n- Which cards are essential engines rather than simply good cards?"
+    },
+    {
+      "title": "Design choices and exclusions",
+      "text": "Now the choices behind the list, including what it leaves out on purpose.\n- What did {deck} deliberately leave out (a card type, a strategy, a kind of interaction, or specific cards people often play), and why?\n- What does the deck accept being bad at, and how do we cope when that weakness comes up?\n- Which resources does the deck depend on most (mana, cards in hand, creatures, life, the graveyard), and what happens when one runs short?\n- If the primary win route is shut down mid-game, which alternative route should we switch to, and what would tell us it's time to switch?"
     },
     {
       "title": "Opening hands and mulligans",
@@ -38,7 +42,7 @@
     },
     {
       "title": "Pilot's guide",
-      "text": "Based on our discussion and the current {deck} decklist, develop a practical pilot's guide for this deck.\n\nIdentify:\n- Opening hand and mulligan criteria.\n- Early, middle, and late-game priorities.\n- Important card synergies and sequencing decisions.\n- Primary and alternative win conditions.\n- Common piloting mistakes to avoid.\n- Threat assessment and removal priorities.\n- Recovery strategies following disruption.\n- Strategic assumptions that need to be tested through actual gameplay.\n\nBe specific about the cards currently in the deck. Express strategic advice as conditional decision-making principles rather than absolute rules.\n\nDistinguish established card interactions from your own strategic hypotheses. Do not invent game experiences or assume that untested strategies are proven."
+      "text": "Based on our discussion and the current {deck} decklist, develop a practical pilot's guide for this deck.\n\nIdentify:\n- Opening hand and mulligan criteria.\n- Early, middle, and late-game priorities.\n- Important card synergies and sequencing decisions.\n- Primary and alternative win conditions, and when to switch between them.\n- What the deck deliberately leaves out, and why.\n- Common piloting mistakes to avoid.\n- Threat assessment and removal priorities.\n- Recovery strategies following disruption.\n- Strategic assumptions that need to be tested through actual gameplay.\n\nBe specific about the cards currently in the deck. Express strategic advice as conditional decision-making principles rather than absolute rules.\n\nDistinguish established card interactions from your own strategic hypotheses. Do not invent game experiences or assume that untested strategies are proven."
     }
   ]
 }

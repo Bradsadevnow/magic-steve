@@ -32,7 +32,7 @@ export const SOURCES = ['record', 'reflection', 'coaching'];
 export const CATEGORY_FOR = { record: 'game_record', reflection: 'reflection', coaching: 'instruction' };
 
 // The deck-strategy categories a Brew extraction writes (memory-extraction.mjs), besides instruction.
-const BREW_CATEGORIES = new Set(['synergy', 'mulligan', 'game_plan', 'tactics', 'threats']);
+const BREW_CATEGORIES = new Set(['design', 'synergy', 'mulligan', 'game_plan', 'tactics', 'threats']);
 
 /** Where a memory came from, by its category: Brad's instructions are coaching, game-record lessons are the record,
  * deck strategy from the Workshop is brew, and everything else Steve wrote about himself (mistakes, tendencies,

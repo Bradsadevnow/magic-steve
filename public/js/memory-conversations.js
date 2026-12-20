@@ -2,7 +2,7 @@ import { sparkleOrigin } from './sparkle.js';
 
 const endpoint = '/api/memory/exchanges';
 const actionLabel = { new: 'New memory', support: 'More evidence', correction: 'Possible correction' };
-const DECK_KINDS = { synergy: '🔗 Synergy', mulligan: '🖐 Mulligan', game_plan: '🗺 Game plan', tactics: '⚔ Tactics', threats: '🎯 Threats' };
+const DECK_KINDS = { design: '📐 Design', synergy: '🔗 Synergy', mulligan: '🖐 Mulligan', game_plan: '🗺 Game plan', tactics: '⚔ Tactics', threats: '🎯 Threats' };
 const dateTime = timestamp => new Date(timestamp).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
 async function request(url, options) {

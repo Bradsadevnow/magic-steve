@@ -23,6 +23,7 @@ import { createGameRecord, gamesDir } from './record.mjs';
 import { playGame, finishTotals, isActionableCoaching } from './play.mjs';
 import { MODES, TABLE_ENV_VERSION, ENV_VERSION, systemPrompt, renderDecision, renderBoard, validateReply, PLANNING_MODES, targetsSelf, paymentLines, xCostLines } from './decide.mjs';
 import { renderLedger, openFlags } from './plans.mjs';
+import { designIntentFrom } from './design-intent.mjs';
 import { describeMove } from './file-game.mjs';
 import { openTable as defaultOpenTable } from './launch.mjs';
 import { bridgeLogFile, readBridgeEnding } from './bridge-ending.mjs';
@@ -100,6 +101,7 @@ export function brief(row) {
 export function createMagicRuntime({
   onUpdate = () => {}, fileGame = null, callModel, resolveModel = async () => 'unknown', bridgeFactory = (url) => createBridge({ url }),
   dir = null, log = () => {}, openTable = defaultOpenTable, openPair = defaultOpenPair, pairStallMs = 15 * 60 * 1000, talk = null, recall = null, recallKnowledge = null, snapshotKnowledge = null, lessonsFile = null, prepareWorkshopDeck = workshopDeckFile,
+  deckMemoryItems = null,
 } = {}) {
 
   let game = null;          // the live game, or the last one to finish
@@ -403,6 +405,7 @@ export function createMagicRuntime({
         ...shared, seatName: 'Steven', bridge: bridgeFactory(table.stevenUrl), record: stevenRecord, control: wrap('steven', stevenControl),
         // Steven brings no deck memory (memory is empty, and his games are never filed); knowledge recall is read-only.
         recall: async () => ({ memories: [], branch: 'steven', revision: 0 }),
+        designIntent: [], // Steve's deck design, not Steven's (environment 58).
         matchup: JSON.parse(fs.readFileSync(path.join(stevenRecord.folder, 'meta.json'), 'utf8')).matchup ?? null,
         sideboard: workshop?.opponent?.draft?.sideboard ?? [], calibration: false,
         readTerminal: table.stevenTerminalFile ? () => readTerminalEvidence(table.stevenTerminalFile) : null,
@@ -495,7 +498,15 @@ export function createMagicRuntime({
             ? async () => ({ memories: [], branch: memoryBranch, revision: 0 })
             : (recall ? (text, extra = {}) => recall(text, { ...extra, deckId: workshop.deck.deckId, memoryBranch, pinnedRevision, currentDeckCards: workshop.deck.currentDeckCards, recallConfig }) : null))
           : (recall ? (text, extra = {}) => recall(text, { ...extra, recallConfig }) : null);
+        // Environment 58: Brew design intent from the pinned deck memory; none in an empty-memory run.
+        let designIntent = [];
+        if (workshop && !baseline && deckMemoryItems) {
+          try {
+            designIntent = designIntentFrom(deckMemoryItems({ deckId: workshop.deck.deckId ?? workshop.deck.id, branch: memoryBranch, revision: pinnedRevision }));
+          } catch (e) { log(`Deck design intent unavailable: ${e.message}`); }
+        }
         const shared = {
+          designIntent,
           bridge, callModel: workshop?.pilot?.call ?? callModel, record, mode: opts.mode, temperature: opts.temperature, maxTokens: opts.max_tokens, log, control, recall: gameRecall,
           captureVisibleState: Boolean(workshop), commander: Boolean(workshop), format,
           stackDelayMs: opts.run_mode === 'benchmark' ? 0 : 500,

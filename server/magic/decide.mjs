@@ -221,12 +221,17 @@ const PROMPTS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'prompts
  *      objective's "mode" is achieve (default), maintain, until or verify, with "until" one of end_of_combat,
  *      end_of_opponent_combat, end_of_turn, my_next_turn, opponent_next_turn, read from the observation stream's turn
  *      structure (plans.mjs temporalSpec, temporalEvent). Maintain and until fail on a criterion read as not holding,
- *      never on one that can't be read; the ledger shows "keep true until …" or "check at …". */
+ *      never on one that can't be read; the ledger shows "keep true until …" or "check at …".
+ *  58  Deck design intent and strategy assumptions (Brad, 2026-12-20). Brew beliefs in design, game_plan and threats
+ *      from the pinned deck memory reach the planner when it forms or reconsiders a strategy (design-intent.mjs);
+ *      beliefs from play still never do. A strategy names up to three "assumptions" (text, optional criteria);
+ *      a contradicted one raises a strategy-scope flag and a strategy_reconsideration call, never a close. The
+ *      starter interview asks what the deck leaves out and why, filed as category design. */
 export const TABLE_ENV_VERSION = 34;
 // ENV_VERSION is every format game's environment (Modern and Commander share it; Brad moved to Modern on 2026-12-17
 // for 2-player balance). It was COMMANDER_TABLE_ENV_VERSION, and the history above says "Commander only" for the
 // versions from before the move. TABLE_ENV_VERSION is the legacy Table's.
-export const ENV_VERSION = 57;
+export const ENV_VERSION = 58;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who

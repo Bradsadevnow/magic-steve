@@ -25,10 +25,12 @@ An objective may say how its criteria relate to time with "mode" (tasks always a
 - "maintain": keep something that is true now true. It fails the first time it stops holding and ends with its strategy.
 - "until": keep it true until an event, given in "until", then it is done. It fails if it stops holding first. "Survive the opponent's next combat" is {"kind":"life","player":"you","min":1} with "mode":"until","until":"end_of_opponent_combat".
 - "verify": checked once when the "until" event happens, whatever happens before; it need not be true now.
+A strategy may name up to three "assumptions": what the whole route relies on, each with "text" and, when the board can show it, "criteria" (objective criteria that hold while the assumption does). They are optional. Criteria that hold mean "not contradicted so far", never proven: seeing no flyers doesn't mean the opponent has none. When one stops holding you get a flag to reconsider. Keep the strategy with a reason, revise it, or replace it; it is never closed for you. A plan losing one card is not a strategy assumption: use "requires" on the plan.
+
 The events are "end_of_combat" (the next combat to end, anyone's), "end_of_opponent_combat", "end_of_turn", "my_next_turn" and "opponent_next_turn" (the start of that turn). If an intended outcome needs information beyond those checks, describe it in the plan and choose a measurable milestone for the objective.
 
 Shapes of the operations. Everything in <angle brackets> is a slot you fill from the game; a slot copied as written is refused.
-{"op":"establish","type":"strategy","for":"goal1","text":"<your route to winning>"}
+{"op":"establish","type":"strategy","for":"goal1","text":"<your route to winning>","assumptions":[{"text":"<what the route relies on>","criteria":[<criterion>]}]}
 {"op":"establish","type":"objective","id":"<label>","for":"<strategy ID or label>","text":"<what will be true>","criteria":[<criterion>]}
 {"op":"establish","type":"objective","id":"<label>","for":"<strategy ID or label>","text":"<what must stay true>","criteria":[<criterion>],"mode":"until","until":"<event>"}
 {"op":"establish","type":"plan","id":"<label>","for":"<objective ID or label>","text":"<how you get there>"}
