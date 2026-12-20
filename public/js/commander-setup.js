@@ -559,6 +559,7 @@ export class CommanderSetup {
       rules: this.get('rules').checked, shared: this.get('shared').checked, review: this.get('review').checked,
       deck_memory: this.get('memory')?.value === 'empty' ? 'empty' : 'latest',
       calibration: this.calibrationSelected(),
+      tactical_review: this.get('tactical')?.value ?? 'both',
     };
   }
 
@@ -632,6 +633,7 @@ export class CommanderSetup {
     for (const key of ['steve', 'opponent', 'provider', 'count', 'temperature']) this.get(key).value = setup[key];
     this.get('mode').value = setup.run;
     if (this.get('calibration')) this.get('calibration').checked = false;
+    if (this.get('tactical')) this.get('tactical').value = setup.tactical_review ?? 'both';
     this.get('review').checked = setup.review !== false;
     this.get('rules').checked = setup.rules !== false;
     this.get('shared').checked = setup.shared !== false;

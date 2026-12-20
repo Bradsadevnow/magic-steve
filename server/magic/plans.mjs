@@ -515,13 +515,13 @@ export function describeCriteriaAlreadyMet(criteria, board) {
       if (!Number.isFinite(life)) return null;
       const met = rule.max != null ? life <= rule.max : life >= rule.min;
       if (!met) return null;
-      parts.push(`${rule.player} life is already ${life}`);
+      parts.push(`${rule.player === 'opponent' ? "the opponent's" : 'your'} life is already ${life}`);
       continue;
     }
     if (rule.kind === 'zone_count') {
       const seen = zoneCount(rule, board);
       if (!seen || !zoneMet(rule, seen.count)) return null;
-      parts.push(`${rule.player} ${rule.zone}${rule.name ? ` "${rule.name}"` : ''} count is already ${seen.count}`);
+      parts.push(`${rule.player === 'opponent' ? "the opponent's" : 'your'} ${rule.zone}${rule.name ? ` "${rule.name}"` : ''} count is already ${seen.count}`);
       continue;
     }
     if (rule.kind === 'counters') {
@@ -535,8 +535,9 @@ export function describeCriteriaAlreadyMet(criteria, board) {
       if (!matching) return null;
       const notMet = rule.max != null ? matching.length > rule.max : matching.length < rule.count;
       if (notMet) return null;
-      const what = rule.name ?? rule.subtype ?? rule.type ?? 'permanents';
-      parts.push(`${rule.player === 'opponent' ? 'opponent' : 'you'} already control ${matching.length} ${what}`);
+      // A card name stays as written; a type or subtype reads as a plural unless there is exactly one.
+      const what = rule.name ?? `${rule.subtype ?? rule.type ?? 'permanent'}${matching.length === 1 ? '' : 's'}`;
+      parts.push(`${rule.player === 'opponent' ? 'the opponent already controls' : 'you already control'} ${matching.length} ${what}`);
       continue;
     }
     return null;

@@ -23,6 +23,143 @@ const isUntapped = card => card?.tapped === false;
  * carry yet, and say so: extra costs, amounts that vary, color choices, spend restrictions, activation conditions.
  */
 const MANA_LINE = /^[^:]*\{T\}[^:]*:\s*Add\b/iu;
+const ACTIVATED_MANA = /^([^:]+):\s*Add\s+(.+)$/iu;
+const STORAGE_MANA = /^\{T\}, Remove (?:any number of|X) storage counters? from .+: Add \{C\} for each storage counter removed this way\.?$/iu;
+const BASIC_MANA = { Plains: 'W', Island: 'U', Swamp: 'B', Mountain: 'R', Forest: 'G', Wastes: 'C' };
+const MANA_COLORS = ['W', 'U', 'B', 'R', 'G'];
+const symbols = text => [...text.matchAll(/\{([WUBRGC])\}/gu)].map(match => match[1]);
+const permanentName = name => String(name ?? '').toLowerCase().replace(/[-\u2010-\u2015]/gu, ' ');
+const normalizeAbility = (line, card) => String(line).trim().replaceAll('{this}', card.name).replace(/\.$/u, '');
+const manaRules = card => (card.rules ?? []).map(line => normalizeAbility(line, card))
+  .filter(line => !/^\(/u.test(line) && ACTIVATED_MANA.test(line));
+
+export function hasActivatedMana(card) {
+  return manaRules(card).length > 0;
+}
+
+export const floatingMana = seat => Object.entries(seat?.mana_pool ?? {})
+  .flatMap(([color, count]) => /^[WUBRGC]$/u.test(color) && Number.isSafeInteger(Number(count)) && count > 0
+    ? Array(Number(count)).fill(color) : []);
+
+/** Production options for one activation of each ability, using only facts present in the seat snapshot. */
+export function liveManaAbilities(card, battlefield = []) {
+  const rules = manaRules(card);
+  const basic = Object.hasOwn(BASIC_MANA, card.name) ? BASIC_MANA[card.name] : null;
+  if (!rules.length && basic) rules.push(`{T}: Add {${basic}}`);
+  return rules.map(line => {
+    const [, cost, effect] = ACTIVATED_MANA.exec(line);
+    const base = { line, cost, options: null };
+    if (/\{T\}/u.test(cost) && (card.tapped || sickCreature(card))) return { ...base, options: [], unavailable: true };
+    if (STORAGE_MANA.test(line)) {
+      const count = Number(Object.entries(card.counters ?? {}).find(([key]) => key.toLowerCase() === 'storage')?.[1] ?? 0);
+      if (!Number.isSafeInteger(count) || count < 0) return base;
+      // When checking affordability, the most counters dominates the smaller amounts. The actual amount is a later choice.
+      return { ...base, options: [Array(count).fill('C')], storage: count };
+    }
+    const sacrificeTarget = /^(?:\{T\}, )?Sacrifice (.+)$/u.exec(cost)?.[1];
+    const sacrifice = sacrificeTarget === card.name || /^this (?:artifact|creature|permanent)$/u.test(sacrificeTarget ?? '');
+    if (cost !== '{T}' && !sacrifice) return base;
+    if (/Activate only if you control seven or more lands/iu.test(effect) &&
+      battlefield.filter(permanent => permanent.is_land || permanent.card_types?.includes('Land') ||
+        Object.hasOwn(BASIC_MANA, permanent.name)).length < 7) return { ...base, options: [], unavailable: true };
+    const damage = /\. (.+ deals \d+ damage to you)$/u.exec(effect);
+    const unrestricted = damage ? effect.slice(0, damage.index) : effect;
+    const fixed = /^((?:\{[WUBRGC]\})+)(?:\. If (.+), add ((?:\{[WUBRGC]\})+) instead)?$/u.exec(unrestricted);
+    if (fixed) {
+      const names = fixed[2]?.replace(/^you control /u, '').split(/,? and /u).map(name => permanentName(name.replace(/^an? /u, '')));
+      // These are named-permanent conditions. Other conditions stay unknown.
+      if (names && !names.every(name => /^urza's (?:mine|power plant|tower)$/u.test(name))) {
+        const original = symbols(fixed[1]);
+        const alternative = symbols(fixed[3]);
+        const minimum = original.filter((color, index) => alternative[index] === color);
+        return { ...base, options: [minimum], uncertain: true, condition: `${fixed[3]} instead if ${fixed[2]} (not visible)` };
+      }
+      const production = names?.every(name => battlefield.some(permanent => permanentName(permanent.name) === name))
+        ? fixed[3] : fixed[1];
+      return { ...base, options: [symbols(production)], sacrifice, ...(damage && { condition: damage[1] }) };
+    }
+    const any = /^(one|two|three) mana of any (?:one )?color$/iu.exec(effect);
+    if (any) {
+      const count = { one: 1, two: 2, three: 3 }[any[1].toLowerCase()];
+      return { ...base, options: MANA_COLORS.map(color => Array(count).fill(color)), sacrifice };
+    }
+    if (/^\{[WUBRGC]\}(?:,? (?:or )?\{[WUBRGC]\})+$/u.test(unrestricted)) {
+      return { ...base, options: symbols(unrestricted).map(color => [color]), sacrifice, ...(damage && { condition: damage[1] }) };
+    }
+    const restricted = /^((?:\{[WUBRGC]\})+)\. Spend this mana only (.+)$/u.exec(effect);
+    return restricted ? { ...base, condition: `${restricted[1]} only ${restricted[2]}` } : base;
+  });
+}
+
+export function liveMana(seat, exclude = null) {
+  if (!Array.isArray(seat?.battlefield)) return { pool: floatingMana(seat), sources: [], unknown: true };
+  const battlefield = seat.battlefield;
+  const sources = battlefield.filter(card => card !== exclude).map(card => ({
+    card, abilities: liveManaAbilities(card, battlefield).filter(ability => !ability.unavailable),
+  }));
+  return { pool: floatingMana(seat), sources, unknown: sources.some(({ card, abilities }) =>
+    abilities.some(ability => ability.options === null || ability.uncertain) ||
+    (!card.tapped && (card.is_land || card.card_types?.includes('Land')) && !(card.rules?.length || Object.hasOwn(BASIC_MANA, card.name))))
+    || battlefield.some(card => card.rules?.some(rule => /\b(?:whenever|if)\b.*\b(?:taps?|tapped)\b.*\b(?:add|produces?|mana pool)\b/iu.test(rule))) };
+}
+
+export function manaOptions(sources) {
+  return sources.map(({ abilities }) => abilities.flatMap(ability => ability.options ?? []))
+    .filter(options => options.some(option => option.length));
+}
+
+const MANA_PROMPT = /^Choose which mana to produce from (.+?) \(/u;
+export function pendingMana(p) {
+  const name = MANA_PROMPT.exec(String(p?.message ?? ''))?.[1];
+  if (!name) return null;
+  const seat = own(p.board);
+  const field = seat?.battlefield ?? [];
+  const matches = field.filter(card => card.name === name && !card.tapped && !sickCreature(card));
+  // Same-name permanents can have different counters. Text ties a choice to an ability, not to an object ID.
+  const card = matches.length === 1 ? matches[0] : null;
+  const abilities = card ? liveManaAbilities(card, field) : [];
+  const choices = (p.choices ?? []).map(choice => {
+    const key = String(choice.id ?? choice.index);
+    const line = card ? normalizeAbility(choice.description ?? '', card) : '';
+    const exact = abilities.find(ability => ability.line === line);
+    const fixed = /^\{T\}: Add ((?:\{[WUBRGC]\})+)$/u.exec(line);
+    const produced = fixed && symbols(fixed[1]);
+    // XMage can present each color in its own row while the permanent describes the colors together.
+    const mode = produced && abilities.find(ability => ability.cost === '{T}' && !ability.uncertain &&
+      ability.options?.some(option => option.join() === produced.join()));
+    return { key, ability: exact ?? (mode ? { ...mode, options: [produced] } : null) };
+  });
+  return { name, seat, card, choices };
+}
+
+/** Cover a fixed cost with floating mana and at most one production option per permanent. */
+export function coverManaOptions(cost, pool, sources) {
+  if (cost !== '' && !fixedCost(cost)) return null;
+  const options = [];
+  const guaranteed = [...pool];
+  for (const source of sources) {
+    if (source.length === 1) guaranteed.push(...source[0]);
+    else options.push(source);
+  }
+  const required = costSymbols(cost);
+  const available = guaranteed.length + options.reduce((total, source) => total + Math.max(...source.map(option => option.length)), 0);
+  if (required.reduce((total, symbol) => total + (/^\d+$/u.test(symbol) ? Number(symbol) : 1), 0) > available) return false;
+  for (const color of new Set(required.filter(symbol => /^[WUBRGC]$/u.test(symbol)))) {
+    const count = mana => mana.filter(symbol => symbol === color).length;
+    const possible = count(guaranteed) + options.reduce((total, source) => total + Math.max(...source.map(count)), 0);
+    if (possible < count(required)) return false;
+  }
+  const seen = new Set();
+  function visit(i, mana) {
+    if (coverCost(cost, mana).ok) return true;
+    if (i === options.length) return false;
+    const key = `${i}:${[...mana].sort().join('')}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return options[i].some(option => visit(i + 1, [...mana, ...option]));
+  }
+  return visit(0, guaranteed);
+}
 export function manaAbilities(card) {
   const lines = (card?.rules ?? []).map(r => String(r ?? '').trim()).filter(r => !/^\(/u.test(r) && MANA_LINE.test(r));
   return lines.map((line, index) => {

@@ -69,12 +69,82 @@ test('a benchmark game runs the plain loop: no pausing, no review, stamped bench
   await runtime.current().done;
   const [game] = readGames(dir);
   assert.equal(game.meta.run_mode, 'benchmark');
+  assert.equal(game.meta.tactical_review, 'both');
   assert.equal(game.meta.system_prompt_sha, createHash('sha256').update(systemPrompt('planning')).digest('hex').slice(0, 12));
   assert.deepEqual(game.decisions.map((d) => d.outcome), ['chose']);
   assert.equal(game.decisions[0].coaching, undefined);
+  assert.match(game.decisions[0].prompt, /=== SEQUENCING ===/);
+  assert.notEqual(conditionKey(game.meta), conditionKey({ ...game.meta, tactical_review: 'off' }));
   assert.ok(updates.some((u) => u.pending?.choices?.length === 2), 'the Table saw the pending decision');
   assert.equal(runtime.snapshot().game.status, 'finished');
   await assert.rejects(runtime.start({ mode: 'affect' }), /mode must be one of planning, memory, knowledge/);
+});
+
+test('coached tactical review carries an approved line through observed resolution, haste, and combat', async (t) => {
+  const bridgeCard = { id: 'p85', name: 'Crashing Drawbridge', rules: ['{T}: Creatures you control gain haste until end of turn.'] };
+  const creature = { id: 'p4', name: 'Kozilek, the Great Distortion', card_types: ['Creature'], power: 12, toughness: 12 };
+  const context = 'T10 Precombat Main (Steve) YOUR_MAIN';
+  const seat = (field, hand = []) => [{ ...board[0], battlefield: field, hand }, board[1]];
+  const frame = (field, choices, extra = {}) => ({ ...decision(10), context, choices, board: seat(field), ...extra });
+  const activate = { ...bridgeCard, action: 'activate' };
+  const line = { goal: 'Attack now with Kozilek', keep: ['p85'], steps: [
+    { do: 'Resolve Kozilek', card: 'p4', until: 'battlefield', during: 'your_main' },
+    { do: 'Activate Drawbridge', card: 'p4', until: 'haste' },
+    { do: 'Attack with Kozilek', card: 'p4', until: 'attacking' },
+  ] };
+  const hasty = { ...creature, rules: ['Haste'] };
+  const script = [
+    frame([bridgeCard], [{ ...creature, action: 'cast' }], { board: seat([bridgeCard], [creature]) }),
+    frame([bridgeCard], [activate], { stack: [{ name: creature.name, owner: 'Steve' }] }),
+    frame([bridgeCard, creature], [activate]),
+    frame([bridgeCard, hasty], [{ ...hasty, choice_type: 'attacker' }], { context: 'T10 Combat/Declare Attackers (Steve)', message: 'Select attackers' }),
+    frame([bridgeCard, hasty], [], { context: 'T10 Combat/Declare Attackers (Steve)', combat: [{ attackers: [hasty] }] }),
+    { game_over: true },
+  ];
+  const { runtime, dir, seen, bridge } = setup(t, [
+    JSON.stringify({ choice: 'p4', line }), '{"choice":"no"}', '{"choice":"p85"}', '{"attackers":"p4"}',
+  ], script);
+  await runtime.start({ mode: 'planning', run_mode: 'coaching', review: true });
+  const first = await until(() => runtime.snapshot().proposal, 'cast and line proposal');
+  assert.equal(first.sequence_proposal.line.goal, line.goal);
+  runtime.decide({ action: 'approve' });
+  const third = await until(() => runtime.snapshot().proposal?.n === 3 && runtime.snapshot().proposal, 'haste proposal after resolution');
+  assert.match(third.tactical.sequence.join('\n'), /Observed · Resolve Kozilek[\s\S]*Next · Activate Drawbridge/);
+  runtime.decide({ action: 'approve' });
+  await until(() => runtime.snapshot().proposal?.n === 4, 'attack proposal');
+  runtime.decide({ action: 'approve' });
+  await runtime.current().done;
+  const [game] = readGames(dir);
+  assert.equal(game.meta.tactical_review, 'both');
+  assert.match(seen[1][1].content, /Next · Resolve Kozilek/);
+  assert.equal(game.decisions[0].sequence_update.event, 'started');
+  assert.equal(game.decisions[2].sequence_transition.event, 'advanced');
+  assert.equal(game.decisions[4].sequence_transition.event, 'completed');
+  assert.deepEqual(bridge.moves, [{ choice: 'p4' }, { choice: 'no' }, { choice: 'p85' }, { attackers: 'p4' }, { choice: 'no' }]);
+});
+
+test('a coached game can explicitly turn tactical review off', async (t) => {
+  const { dir, runtime } = setup(t, ['{"choice":"p8"}'], [decision(1), { game_over: true }]);
+  await runtime.start({ mode: 'planning', run_mode: 'coaching', tactical_review: 'off' });
+  await runtime.current().done;
+  const [game] = readGames(dir);
+  assert.equal(game.meta.tactical_review, 'off');
+  assert.doesNotMatch(game.decisions[0].prompt, /=== SEQUENCING ===|=== RESOURCE TRADEOFFS ===/);
+});
+
+test('an Autonomous game gets both tactical tracks without a Setup parameter', async (t) => {
+  const blocker = { id: 'p8', name: 'Solemn Simulacrum', power: 2, toughness: 2, choice_type: 'blocker' };
+  const fighter = { id: 'p10', name: 'Mortivore', power: 5, toughness: 5 };
+  const flyer = { id: 'p11', name: 'Vulturous Zombie', power: 5, toughness: 5, rules: ['Flying'] };
+  const block = { ...decision(12), message: 'Select blockers', choices: [blocker], incoming_attackers: [fighter, flyer],
+    board: [{ ...board[0], life: 9, battlefield: [blocker] }, { ...board[1], battlefield: [fighter, flyer] }] };
+  const { dir, runtime, seen } = setup(t, ['{"blockers":"p8:p10"}'], [block, { game_over: true }]);
+  await runtime.start({ mode: 'planning', run_mode: 'autonomous' });
+  await runtime.current().done;
+  assert.equal(runtime.snapshot().game.tactical_review, 'both');
+  assert.equal(readGames(dir)[0].meta.tactical_review, 'both');
+  assert.match(seen[0][1].content, /=== RESOURCE TRADEOFFS ===[\s\S]*p8:p10 → take 5, 4 life/);
+  assert.match(seen[0][1].content, /=== SEQUENCING ===/);
 });
 
 test('the Table receives turn, priority, stack and combat from new seat observations between decisions', async t => {
@@ -117,7 +187,7 @@ test('coaching: paused at the start, one step at a time, and only real moves rev
   const first = await until(() => runtime.snapshot().proposal, 'the first proposal');
   assert.equal(first.attempt, 1);
   assert.match(first.raw, /burn face/);
-  assert.match(first.prompt, /^=== COACHING ===\nCoaching conversation this game:\n- Brad: Lands before spells when you can\.\n\n=== GOALS & PLANS ===\nYour goals and plans: none yet\.\n\n=== DECISION ===/);
+  assert.match(first.prompt, /^=== COACHING ===\nCoaching conversation this game:\n- Brad: Lands before spells when you can\.\n\n=== GOALS & PLANS ===\nYour goals and plans: none yet\.\n\n=== SEQUENCING ===[\s\S]*?\n\n=== DECISION ===/);
   assert.throws(() => runtime.decide({ action: 'override', reply: { choice: 'p99' } }), /not one of the legal choices/);
   runtime.decide({ action: 'reconsider', note: 'is face the right target?' });
   const second = await until(() => runtime.snapshot().proposal?.raw?.includes('the elf') && runtime.snapshot().proposal, 'the reconsidered proposal');
@@ -126,7 +196,9 @@ test('coaching: paused at the start, one step at a time, and only real moves rev
   assert.equal(second.attempts[0].result, 'reconsider');
   assert.equal(second.n, first.n);
   assert.equal(second.attempt, 2);
-  runtime.decide({ action: 'approve' });
+  const target = { game_id: runtime.snapshot().game.id, decision_n: first.n, attempt_n: first.attempt };
+  assert.throws(() => runtime.decide({ action: 'approve', target }), /decision has moved on/);
+  runtime.decide({ action: 'approve', target: { ...target, attempt_n: second.attempt } });
   await until(() => runtime.snapshot().decisions.length === 1, 'the first decision');
   assert.equal(runtime.snapshot().decisions[0].attempt, second.attempt);
   assert.equal(runtime.snapshot().controls.paused, true, 'a step lets one decision through');
@@ -220,7 +292,9 @@ test('chat at the table: refused in benchmark, recorded with its turn, and heard
   await runtime.start({ mode: 'planning', run_mode: 'coaching', paused: true });
   await until(() => runtime.snapshot().pending, 'the first decision');
   await assert.rejects(runtime.chat('   '), /Say something first/);
-  await runtime.chat('Play your land before you cast anything.');
+  const target = { game_id: runtime.snapshot().game.id, decision_n: 1, attempt_n: null };
+  await assert.rejects(runtime.chat('Wrong decision', { ...target, decision_n: 0 }), /decision has moved on/);
+  await runtime.chat('Play your land before you cast anything.', target);
   assert.match(talked[0].table, /^=== DECISION ===\nDecision: Play spells and abilities\nWhen: Round 3 Precombat Main \(Steve\)\nLife: Steve \(you\) 20 \| Mage 20/, 'Steve hears the full decision, life totals, and recent turns');
   assert.deepEqual(runtime.snapshot().chat.map((c) => [c.who, c.turn]), [['brad', 3], ['steve', 3]]);
   runtime.resume();
@@ -228,8 +302,27 @@ test('chat at the table: refused in benchmark, recorded with its turn, and heard
   assert.match(seen[0].at(-1).content, /^=== COACHING ===\nCoaching conversation this game:\n- Brad: Play your land before you cast anything\.\n- You: Okay, land first\./);
   const lines = fs.readFileSync(path.join(dir, runtime.current().id, 'coach.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
   assert.deepEqual(lines.map((l) => [l.who, l.text, l.turn, l.decision_n]),
-    [['brad', 'Play your land before you cast anything.', 3, 0], ['steve', 'Okay, land first.', 3, 0]]);
+    [['brad', 'Play your land before you cast anything.', 3, 1], ['steve', 'Okay, land first.', 3, 1]]);
   await assert.rejects(runtime.chat('gg'), /No game is being played/);
+});
+
+test('Coach chat and its delayed reply stay attached to the proposal under review', async (t) => {
+  let answer;
+  const talk = async () => new Promise(resolve => { answer = resolve; });
+  const { runtime } = setup(t, ['{"choice":"p3"}', '{"choice":"p3"}'],
+    [decision(1), decision(2), { game_over: true }], { talk });
+  await runtime.start({ mode: 'planning', run_mode: 'coaching', review: true });
+  const first = await until(() => runtime.snapshot().proposal, 'first proposal');
+  const target = { game_id: runtime.snapshot().game.id, decision_n: first.n, attempt_n: first.attempt };
+  const chat = runtime.chat('How much mana will this take?', target);
+  await until(() => answer, 'pending chat reply');
+  runtime.decide({ action: 'approve', target });
+  await until(() => runtime.snapshot().proposal?.n === 2, 'second proposal');
+  answer({ reply: 'One red mana.' });
+  await chat;
+  assert.deepEqual(runtime.snapshot().chat.map(c => [c.who, c.decision_n, c.attempt_n]), [['brad', 1, 1], ['steve', 1, 1]]);
+  runtime.stop();
+  await runtime.current().done;
 });
 
 test('a game has no game mind (cut 2026-12-13): nothing reads its turns, and no mind.jsonl is written', async (t) => {
@@ -305,22 +398,44 @@ test('payment steps say what the spell costs, what is paid, and which color stra
   await runtime.current().done;
   const prompts = seen.map(m => m[1].content).filter(c => c.includes('=== PAYING ==='));
   assert.equal(prompts.length, 2, 'both payment steps, and not the cast itself');
-  assert.match(prompts[0], /Wrenn and Six costs \{R\}\{G\}\.\nTapped for it so far: Swamp \{B\}; \{B\} fits no part of the cost and sits unused\.\nStill owed before this land: \{R\}\{G\}\./);
-  assert.match(prompts[0], /Your other untapped lands: p26 Blood Crypt \(\{B\} or \{R\}\)\./);
-  assert.match(prompts[0], /"0" \{R\} here: your other untapped lands can't make \{G\}, so the spell would be cancelled\./);
-  assert.match(prompts[0], /"1" \{G\} here: the rest \(\{R\}\) can be paid\./);
-  assert.match(prompts[1], /Tapped for it so far: Stomping Ground \{G\}, Swamp \{B\}/, 'his choice from the land before is remembered');
-  assert.match(prompts[1], /Still owed before this land: \{R\}\.[\s\S]*"1" \{R\} here: the rest \(nothing\) can be paid\./);
+  assert.match(prompts[0], /Wrenn and Six costs \{R\}\{G\}\.\nMana accounted for so far: \{B\}\.\nStill owed: \{R\}\{G\}\./);
+  assert.match(prompts[0], /p26 Blood Crypt: \{T\} → \{B\} or \{R\}\./);
+  assert.match(prompts[0], /"0" \{T\} → \{R\}\. This mode leaves the cost unpaid\./);
+  assert.match(prompts[0], /"1" \{T\} → \{G\}\. The cost can be paid/);
+  assert.match(prompts[1], /Mana accounted for so far: \{G\}\{B\}/, 'his choice from the land before is remembered');
+  assert.match(prompts[1], /Still owed: \{R\}\.[\s\S]*"1" \{T\} → \{R\}\. The cost can be paid/);
 });
 
 test('a "Pay {B}?" question says when nothing untapped can pay it', () => {
   // Game 2026-12-17_21-32-35 decision 91: Nihil Spellbomb's draw, every land tapped, and he said yes.
   const tapped = { id: 'p6', name: 'Blood Crypt', is_land: true, tapped: true, rules: ['{T}: Add {B} or {R}.'] };
   const ask = (bf, pool) => ({ action_type: 'GAME_ASK', response_type: 'boolean', message: 'Pay {B} and draw a card?', board: [{ name: 'Steve', is_you: true, battlefield: bf, mana_pool: pool }] });
-  assert.deepEqual(paymentLines(ask([tapped])), ['Your untapped lands: none.', "{B} can't be paid from these (missing {B}): answering yes would fail."]);
-  assert.match(paymentLines(ask([{ ...tapped, tapped: false }])).join('\n'), /They can pay \{B\}\./);
-  assert.match(paymentLines(ask([tapped], { B: 1 })).join('\n'), /mana pool \{B\}[\s\S]*They can pay \{B\}\./, 'floating mana counts');
+  assert.deepEqual(paymentLines(ask([tapped])), ['Visible mana cannot pay {B}.']);
+  assert.match(paymentLines(ask([{ ...tapped, tapped: false }])).join('\n'), /You can pay \{B\}\./);
+  assert.match(paymentLines(ask([tapped], { B: 1 })).join('\n'), /Floating: \{B\}[\s\S]*You can pay \{B\}\./, 'floating mana counts');
   assert.deepEqual(paymentLines({ ...ask([tapped]), message: 'Pay {X}{B}?' }), [], 'costs it cannot model say nothing');
+});
+
+test('an empty Mage-Ring storage payment is refused before crossing the bridge', async (t) => {
+  const battlefield = [
+    { id: 'p15', name: 'Mage-Ring Network', card_types: ['Land'], tapped: false, rules: [
+      '{T}: Add {C}.', '{1}, {T}: Put a storage counter on {this}.',
+      '{T}, Remove any number of storage counters from {this}: Add {C} for each storage counter removed this way.',
+    ] },
+    ...Array.from({ length: 5 }, (_, i) => ({ id: `p${20 + i}`, name: 'Wastes', card_types: ['Land'], tapped: false })),
+  ];
+  const cast = { ...decision(7), board: [{ name: 'Steve', is_you: true, life: 20, battlefield }],
+    choices: [{ id: 'p46', name: 'Zhulodok, Void Gorger', action: 'cast', mana_cost: '{5}{C}' }] };
+  const pay = { ...cast, action_type: 'GAME_CHOOSE_ABILITY',
+    message: 'Choose which mana to produce from Mage-Ring Network (tapping to pay for a spell)',
+    choices: [{ index: 0, description: battlefield[0].rules[0] },
+      { index: 1, description: battlefield[0].rules[2].replace('{this}', 'Mage-Ring Network') }] };
+  const { runtime, bridge, seen } = setup(t, ['{"choice":"p46"}', '{"choice":"1"}', '{"choice":"0"}'],
+    [cast, pay, { game_over: true }]);
+  await runtime.start({ mode: 'planning', run_mode: 'benchmark' });
+  await runtime.current().done;
+  assert.deepEqual(bridge.moves, [{ choice: 'p46' }, { choice: '0' }]);
+  assert.match(seen.at(-1).at(-1).content, /zero mana \(0 storage counters\).*cannot finish paying/);
 });
 
 test('the Memory rung recalls at planning and at each decision, shows only matches, and records what it recalled', async (t) => {

@@ -282,6 +282,30 @@ body.planner-popout .pp-fold {
   color: #fff2fc;
 }
 
+.pp-coach-payment {
+  margin: 0.35rem 0;
+  padding-inline-start: 1.15rem;
+  font-size: 0.8rem;
+  line-height: 1.4;
+}
+
+.pp-coach-tactic {
+  margin-block: 0.35rem;
+}
+
+.pp-coach-tactic > summary {
+  cursor: pointer;
+  color: var(--accent, #efafea);
+}
+
+.pp-tactical-selector {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  margin-top: 0.4rem;
+}
+
 .pp-coach-why {
   font-size: 0.84rem;
   font-style: italic;

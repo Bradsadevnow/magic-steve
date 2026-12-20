@@ -21,7 +21,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { createBridge } from './bridge.mjs';
 import { createGameRecord, gamesDir } from './record.mjs';
 import { playGame, finishTotals, isActionableCoaching } from './play.mjs';
-import { MODES, TABLE_ENV_VERSION, ENV_VERSION, systemPrompt, renderDecision, renderBoard, validateReply, PLANNING_MODES, targetsSelf } from './decide.mjs';
+import { MODES, TABLE_ENV_VERSION, ENV_VERSION, systemPrompt, renderDecision, renderBoard, validateReply, PLANNING_MODES, targetsSelf, paymentLines, xCostLines } from './decide.mjs';
 import { renderLedger, openFlags } from './plans.mjs';
 import { describeMove } from './file-game.mjs';
 import { openTable as defaultOpenTable } from './launch.mjs';
@@ -30,8 +30,17 @@ import { openPair as defaultOpenPair, STEVEN_PORT } from './launch.mjs';
 import { classifyFailure, createPairWatch, matchOutcome } from './pair.mjs';
 import { loadRules, rulesBlock } from './rules.mjs';
 import { FORMAT_SPECS, workshopDeckFile } from './workshop.mjs';
+import { acceptSequence, DEFAULT_TACTICAL_REVIEW, tacticalIncludes, tacticalMode } from './tactical-sequence.mjs';
 
 export const RUN_MODES = ['benchmark', 'autonomous', 'coaching'];
+
+function checkCoachTarget(game, target) {
+  if (!target) return;
+  if (target.game_id !== game.id || target.decision_n !== (game.proposal?.n ?? game.pending_n ?? null) ||
+    target.attempt_n !== (game.proposal?.attempt ?? null)) {
+    throw new Error('That decision has moved on. Review the current decision before sending feedback.');
+  }
+}
 
 /** Brad reviews real moves only (2026-12-13): a pass (no attackers and no blockers included) or a land drop goes straight in. */
 export function skipsReview(move, p) {
@@ -107,6 +116,7 @@ export function createMagicRuntime({
       active: game.status === 'starting' || game.status === 'running',
       game: {
         id: game.id, status: game.status, error: game.error, starting: game.starting ?? null, filed: game.filed ?? null, mode: game.opts.mode, run_mode: game.opts.run_mode,
+        tactical_review: game.opts.tactical_review ?? 'off',
         ...(game.opts.calibration && { calibration: true }),
         temperature: game.opts.temperature, opponent: game.opts.opponent, opponent_deck: game.opts.opponent_deck, deck: game.opts.deck,
         ...(game.workshop && { workshop: { id: game.workshop.id, version: game.workshop.version,
@@ -124,6 +134,7 @@ export function createMagicRuntime({
       } }),
       controls: { paused: game.paused, review: game.review_mode, coaching: game.opts.run_mode === 'coaching', talking: Boolean(game.talking) },
       pending: p ? {
+        n: game.pending_n ?? null,
         context: p.context, message: p.message, action_type: p.action_type, response_type: p.response_type,
         choices: p.choices || [], board: p.board || null, stack: p.stack || [], combat: p.combat || [],
         incoming_attackers: p.incoming_attackers || [], min: p.min ?? null, max: p.max ?? null, items: p.items || null,
@@ -171,13 +182,14 @@ export function createMagicRuntime({
             active_player: o.active_player, priority_player: o.priority_player, stack: o.stack, combat: o.combat };
           g.ledger = data.ledger;
         }
-        if (type === 'pending') { g.pending = data.p; g.ledger = data.ledger; if (data.recent != null) g.recent = data.recent; }
+        if (type === 'pending') { g.pending = data.p; g.pending_n = data.n; g.ledger = data.ledger; if (data.recent != null) g.recent = data.recent; }
         if (type === 'decision') {
           g.decisions.push(data.row);
           if (g.decisions.length > KEEP_DECISIONS) g.decisions.shift();
           g.totals = data.totals;
           g.ledger = data.ledger;
           g.proposal = null;
+          g.pending_n = null;
         }
         if (type === 'plan') { g.plans.push(data.row); g.ledger = data.ledger; }
         if (type === 'knowledge_recall') {
@@ -221,10 +233,15 @@ export function createMagicRuntime({
         // With review on, his real moves wait for Brad (casting, activating, attacking, blocking, targeting); so do two
         // failed answers, so Brad can pick instead of the runtime. Passes and land drops go straight in.
         if (!g.opts.calibration && (!g.review_mode || skipsReview(move, p))) return null;
+        g.pending = p;
+        g.pending_n = row.n;
         g.proposal = {
           n: row.n, attempt: attempt?.n ?? null, prompt: row.prompt, raw: attempt?.raw ?? null, move, why, describe: move ? describeMove({ ...row, attempts: [{ result: 'ok', move }] }) : null,
           failed: !move, attempts: row.attempts.map((a) => ({ n: a.n, result: a.result, error: a.error ?? null, raw: a.raw })),
-          coaching: row.coaching ?? [], self_target: Boolean(move && targetsSelf(p, move)),
+          coaching: row.coaching ?? [], paying: [...paymentLines(p), ...xCostLines(p)], self_target: Boolean(move && targetsSelf(p, move)),
+          ...(row.tactical && { tactical: row.tactical }),
+          ...(tacticalIncludes(g.opts.tactical_review, 'sequence') && attempt?.parsed && Object.hasOwn(attempt.parsed, 'line') &&
+            { sequence_proposal: acceptSequence(attempt.parsed.line, p, row.n) }),
         };
         if (g.opts.calibration) {
           const proposed = { ...attempt, move, result: move ? 'proposed' : 'no_proposal' };
@@ -247,6 +264,7 @@ export function createMagicRuntime({
     const opts = { ...defaultOpts, ...input };
     if (!MODES.includes(opts.mode)) throw new Error(`mode must be one of ${MODES.join(', ')}`);
     if (!RUN_MODES.includes(opts.run_mode)) throw new Error(`run_mode must be one of ${RUN_MODES.join(', ')}`);
+    opts.tactical_review = tacticalMode(opts.tactical_review ?? DEFAULT_TACTICAL_REVIEW) ?? 'off';
     opts.temperature = Number(opts.temperature);
     if (!Number.isFinite(opts.temperature)) throw new Error('temperature must be a number');
     const rulesWanted = opts.rules !== false;   // on unless turned off (2026-12-20)
@@ -288,6 +306,7 @@ export function createMagicRuntime({
     if (opts.run_mode === 'benchmark') opts.file = false;
     const record = createGameRecord({
       env_version: workshop ? ENV_VERSION : TABLE_ENV_VERSION, ...(workshop && { scheduler: 'shadow' }), ...(workshop && { deck_intel: deckIntel }), mode: opts.mode, run_mode: opts.run_mode, provider: workshop?.pilot?.provider ?? 'local', model, temperature: opts.temperature,
+      tactical_review: opts.tactical_review,
       max_tokens: workshop?.pilot?.maxTokens ?? opts.max_tokens, thinking: workshop?.pilot?.thinking ?? false,
       opponent: opts.opponent, opponent_deck: oppLabel, deck: deckLabel, bridge: opts.bridge,
       ...(workshop?.batchId && { batch_id: workshop.batchId }),
@@ -481,6 +500,7 @@ export function createMagicRuntime({
           sideboard: workshop?.deck?.draft?.sideboard ?? [],
           promptMode, retrievalMode, policyMode, knowledgeRouting,
           deckIntel, deckList: workshop?.deck?.draft ?? null,
+          tactical: tacticalMode(opts.tactical_review),
           deckId: workshop?.deck?.deckId ?? workshop?.deck?.id ?? null,
           deckRevision: workshop?.deck?.version ?? null,
           readTerminal: table?.terminalFile ? () => readTerminalEvidence(table.terminalFile) : null,
@@ -559,6 +579,7 @@ export function createMagicRuntime({
     decide(verdict = {}) {
       needCoaching();
       if (!game.proposal || !reviewWaiter) throw new Error('Nothing is waiting for your review.');
+      checkCoachTarget(game, verdict.target);
       const action = String(verdict.action || '');
       if (!['approve', 'reconsider', 'override'].includes(action)) throw new Error('action must be approve, reconsider or override');
       if (action === 'approve' && game.proposal.failed) throw new Error('Steve has no legal move to approve; pick one yourself.');
@@ -590,7 +611,7 @@ export function createMagicRuntime({
      * they were said at. In a coaching game Brad's words reach Steve's next decisions as "Brad, your coach, said";
      * in an autonomous game they don't; a benchmark game is unassisted, so it has no chat.
      */
-    async chat(message) {
+    async chat(message, target = null) {
       const text = String(message || '').trim().slice(0, 1200);
       if (!text) throw new Error('Say something first.');
       if (!game || game.status !== 'running') throw new Error('No game is being played.');
@@ -598,7 +619,9 @@ export function createMagicRuntime({
       if (!talk) throw new Error('Chat is not connected.');
       if (game.talking) throw new Error('Steve is still answering.');
       const g = game;
-      const at = { turn: Number(/^T(\d+)/u.exec(g.pending?.context || '')?.[1]) || null, decision_n: g.decisions.at(-1)?.n ?? 0 };
+      checkCoachTarget(g, target);
+      const at = { turn: Number(/^T(\d+)/u.exec(g.pending?.context || '')?.[1]) || null,
+        decision_n: g.proposal?.n ?? g.pending_n ?? null, attempt_n: g.proposal?.attempt ?? null };
       const line = (entry) => {
         const row = { at: new Date().toISOString(), ...at, ...entry };
         g.chat.push(row);
@@ -615,7 +638,11 @@ export function createMagicRuntime({
       changed();
       try {
         const parts = [];
-        if (g.pending) parts.push(renderDecision(g.pending, { recent: g.recent || '' }));
+        if (g.pending) {
+          const paying = paymentLines(g.pending);
+          if (paying.length) parts.push(`=== PAYING ===\n${paying.join('\n')}`);
+          parts.push(renderDecision(g.pending, { recent: g.recent || '' }));
+        }
         if (g.ledger) parts.push(renderLedger(g.ledger));
         if (g.proposal && !g.proposal.failed) {
           parts.push(`Your current proposed move (waiting for Brad): ${g.proposal.describe}${g.proposal.why ? ` — "${g.proposal.why}"` : ''}`);

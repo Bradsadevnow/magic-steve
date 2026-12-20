@@ -13,14 +13,15 @@ const strategy = { op: 'establish', type: 'strategy', for: 'goal1', text: 'Aggre
 test('env 38: "Reduce Mage\'s life to 0" is expressible, and completes on the visible life total', () => {
   const made = applyOps(createLedger({ commander: true }), [strategy,
     { op: 'establish', type: 'objective', for: 'strategy1', text: "Reduce Mage's life to 0", criteria: [{ kind: 'life', player: 'opponent', max: 0 }] },
-    { op: 'establish', type: 'objective', for: 'strategy1', text: 'Stay above 5', criteria: [{ kind: 'life', player: 'you', min: 6 }] },
+    // "min" is covered by a goal still ahead of him: an objective already true is refused (environment 52).
+    { op: 'establish', type: 'objective', for: 'strategy1', text: 'Climb back to 25', criteria: [{ kind: 'life', player: 'you', min: 25 }] },
     { op: 'establish', type: 'plan', for: 'objective1', text: 'Bolt face' },
-    { op: 'establish', type: 'plan', for: 'objective2', text: 'Avoid fetches' },
+    { op: 'establish', type: 'plan', for: 'objective2', text: 'Gain life with lifelink' },
   ], { planning: 1, decision: 1, board: board() });
   assert.deepEqual(made.rejected, []);
   assert.deepEqual(made.ledger.entries.find(e => e.id === 'objective1').versions.at(-1).criteria, [{ kind: 'life', player: 'opponent', max: 0 }]);
   const objectives = found => found.map(x => x.id).filter(id => id.startsWith('objective'));
-  assert.deepEqual(objectives(observeCommander(made.ledger, { board: board(2), decision: 2 })), ['objective2'], 'at 2 life they are not at 0');
+  assert.deepEqual(objectives(observeCommander(made.ledger, { board: board(2), decision: 2 })), [], 'at 2 life they are not at 0, and he is still at 20');
   assert.deepEqual(objectives(observeCommander(made.ledger, { board: board(0), decision: 3 })), ['objective1']);
   for (const bad of [{ kind: 'life', player: 'opponent' }, { kind: 'life', player: 'opponent', max: 0, min: 1 }, { kind: 'life', player: 'table', max: 0 }]) {
     const r = applyOps(createLedger({ commander: true }), [strategy, { op: 'establish', type: 'objective', for: 'strategy1', text: 'x', criteria: [bad] }], { planning: 1, board: board() });
@@ -40,9 +41,12 @@ test('env 38: a life task is pursued, not ready, and the scheduler does not read
 });
 
 test('env 38: count 0 means max 0, and the reading is recorded', () => {
+  // The opponent has a creature, so "no creatures" is still ahead (an objective already true is refused, environment 52).
+  const b = board();
+  b[1].battlefield = [{ id: 'm1', name: 'Llanowar Elves', card_types: ['Creature'] }];
   const r = applyOps(createLedger({ commander: true }), [strategy,
     { op: 'establish', type: 'objective', for: 'strategy1', text: 'Establish early pressure', criteria: [{ kind: 'control', type: 'creature', count: 0, player: 'opponent' }] },
-  ], { planning: 1, board: board() });
+  ], { planning: 1, board: b });
   assert.deepEqual(r.rejected, []);
   assert.deepEqual(r.ledger.entries.find(e => e.id === 'objective1').versions.at(-1).criteria,
     [{ kind: 'control', player: 'opponent', type: 'creature', max: 0, untapped: false, exclude: '', normalized: 'count 0 read as max 0' }]);

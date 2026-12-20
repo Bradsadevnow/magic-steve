@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import { blockAttackers, blockerChoices, blockError } from './block-assignment.mjs';
 import { cardByName, loadCatalog } from './catalog.mjs';
 import { combatRestriction, landLabel, landTypes, permanentFacts } from './static-facts.mjs';
+import { coverManaOptions, hasActivatedMana, liveMana, liveManaAbilities, manaOptions, pendingMana } from './mana-payment.mjs';
 
 /**
  * Contextual MDFC land-back info from the local catalog. Never changes isLandCard(): a card like
@@ -205,11 +206,11 @@ const PROMPTS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'prompts
  *      (strategic-opportunity.mjs). Policy mode is filtered and Rules on the Table on by default. (2026-12-20_01-33-36:
  *      the turn-1 strategy never saw Hearthhull's text, his engine moves on turn 7 reached the planner as bare
  *      events, and the strategy named the engine only on turn 10.) */
-export const TABLE_ENV_VERSION = 32;
+export const TABLE_ENV_VERSION = 34;
 // ENV_VERSION is every format game's environment (Modern and Commander share it; Brad moved to Modern on 2026-12-17
 // for 2-player balance). It was COMMANDER_TABLE_ENV_VERSION, and the history above says "Commander only" for the
 // versions from before the move. TABLE_ENV_VERSION is the legacy Table's.
-export const ENV_VERSION = 52;
+export const ENV_VERSION = 55;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -543,7 +544,7 @@ export function openingHandFeasibility(hand, commanders = []) {
 }
 
 const isCreatureCard = (c) => c?.power != null && c?.toughness != null && !isLandCard(c);
-const isManaPermanent = (c) => !isLandCard(c) && (cleanRules(c?.rules).some((r) => /\bAdd\b|\bmana\b/iu.test(r)));
+const isManaPermanent = (c) => !isLandCard(c) && hasActivatedMana(c);
 
 /**
  * Find an exact ordered subset of basic-land entries [{ id, name, color }] that covers a fixed printed mana cost.
@@ -580,51 +581,15 @@ function ownUntappedBasics(you) {
 // mana" with Tron, which makes eight there. Only "{T}: Add ..." abilities count (no other cost); "If you control
 // A and B, add X instead" is checked against the battlefield; a condition it can't see is reported, not assumed.
 const COLORS = ['W', 'U', 'B', 'R', 'G'];
-const sameName = (a, b) => String(a).toLowerCase().replace(/[-\u2010-\u2015]/gu, ' ').replace(/\s+/gu, ' ').trim() ===
-  String(b).toLowerCase().replace(/[-\u2010-\u2015]/gu, ' ').replace(/\s+/gu, ' ').trim();
-
-function manaPhrase(text) {
-  const t = String(text).trim();
-  const symbols = t.match(/^(?:\{[WUBRGC]\})+$/u) ? t.match(/\{([WUBRGC])\}/gu).map(x => x[1]) : null;
-  if (symbols) return { amount: symbols.length, colors: [...new Set(symbols)] };
-  const any = /^(one|two|three) mana of any (?:one )?color$/iu.exec(t) || /^(one|two|three) mana in any combination of colors$/iu.exec(t);
-  if (any) return { amount: { one: 1, two: 2, three: 3 }[any[1].toLowerCase()], colors: COLORS };
-  const choice = t.match(/^\{[WUBRGC]\}(?:,? (?:or )?\{[WUBRGC]\})+$/u);
-  if (choice) return { amount: 1, colors: [...new Set(t.match(/\{([WUBRGC])\}/gu).map(x => x[1]))] };
-  return null;
-}
-
 export function landMana(card, battlefield = []) {
-  const lines = Array.isArray(card?.rules) ? card.rules.map(line => String(line).replace(/\{this\}/gu, card.name)) : [];
-  const options = [];
-  let condition = null;
-  for (const line of lines) {
-    const m = /^\{T\}: Add (.+?)\.(?:\s+(.*))?$/u.exec(line.trim());
-    if (!m) continue;
-    let mana = manaPhrase(m[1]);
-    if (!mana) continue;
-    const instead = /^If (.+?), add (.+?) instead\./u.exec(m[2] ?? '');
-    if (instead) {
-      const better = manaPhrase(instead[2]);
-      const needs = /^you control (.+)$/u.exec(instead[1]);
-      const names = needs ? needs[1].split(/,? and /u).map(part => part.replace(/^an? /u, '').trim()) : null;
-      if (better && names?.every(name => battlefield.some(c => sameName(c.name, name)))) mana = better;
-      else if (better && !names) condition = `${instead[2]} instead if ${instead[1].replace(/^a card/u, 'a card')} (not visible)`;
-    }
-    // Mana that can only be spent on some spells (Eldrazi Temple's {C}{C}) is named, not counted: smoke game
-    // 2026-12-17_16-15-21 read Temple as two colorless for anything.
-    const only = /^Spend this mana only (.+?)\.?$/u.exec(m[2] ?? '');
-    if (only) { condition = `${m[1]} only ${only[1].replace(/\.$/u, '')}`; continue; }
-    options.push(mana);
-  }
-  if (!options.length && Object.hasOwn(basicMana, card?.name)) options.push({ amount: 1, colors: [basicMana[card.name]] });
+  const abilities = liveManaAbilities(card, battlefield);
+  const options = abilities.flatMap(ability => ability.options ?? []).filter(option => option.length);
   if (!options.length) return null;
-  return {
-    id: card.id, name: card.name,
-    amount: Math.max(...options.map(o => o.amount)),
-    colors: [...new Set(options.flatMap(o => o.colors))],
-    ...(condition && { condition }),
-  };
+  const amount = Math.max(...options.map(option => option.length));
+  const colors = [...new Set(options.flat())];
+  const condition = abilities.map(ability => ability.condition).filter(Boolean).join('; ');
+  const mixed = options.some(option => option.length !== amount || new Set(option).size > 1);
+  return { id: card.id, name: card.name, amount, colors, ...(condition && { condition }), ...(mixed && { options }) };
 }
 
 /** Untapped lands' mana: each taps once, for its best option in one color it can make. */
@@ -653,41 +618,10 @@ export function landPaymentGap(cost, sources) {
     spare += src.amount - used;
   }
   const missing = Object.entries(need).filter(([, n]) => n > 0).map(([col]) => col);
-  if (!missing.length && spare >= generic) return [];
-  // The greedy pass can spend a dual land on the wrong color: Hallowed Fountain (W/U) went to {W} and Godless Shrine
-  // (W/B) could not make {U}, so No More Lies read as unpayable (2026-12-18, environment 36). Search exactly before
-  // saying no; the greedy result still names what is missing.
-  if (exactLandPayment(pips, sources)) return [];
-  if (missing.length) return missing;
-  return ['generic'];
-}
-
-function exactLandPayment(pips, sources) {
-  const colored = {};
-  let generic = 0;
-  for (const pip of pips) {
-    if (/^\d+$/u.test(pip)) generic += Number(pip);
-    else colored[pip] = (colored[pip] ?? 0) + 1;
-  }
-  const keys = Object.keys(colored);
-  const seen = new Set();
-  const visit = (i, need, spare) => {
-    if (keys.every(k => need[k] <= 0)) {
-      const rest = sources.slice(i).reduce((n, s) => n + s.amount, 0);
-      return spare + rest >= generic;
-    }
-    if (i >= sources.length) return false;
-    const key = `${i}|${keys.map(k => need[k]).join(',')}|${spare}`;
-    if (seen.has(key)) return false;
-    seen.add(key);
-    const src = sources[i];
-    for (const col of src.colors.filter(c => need[c] > 0)) {
-      const used = Math.min(need[col], src.amount);
-      if (visit(i + 1, { ...need, [col]: need[col] - used }, spare + src.amount - used)) return true;
-    }
-    return visit(i + 1, need, spare + src.amount);
-  };
-  return visit(0, colored, 0);
+  const options = sources.map(source => source.options ?? source.colors.map(color => Array(source.amount).fill(color)));
+  const exact = coverManaOptions(String(cost).toUpperCase(), [], options);
+  if (exact || (exact == null && !missing.length && spare >= generic)) return [];
+  return missing.length ? missing : ['generic'];
 }
 
 // Words a search filter may use that every catalog type line spells out (supertypes, card types, basic land types).
@@ -724,27 +658,60 @@ export function searchFit(p) {
  * Ballista with one Treasure and every land tapped; {X}{X} at X=1 is 2 mana, and XMage cancelled the spell.
  * Counts untapped lands, the mana pool, and each untapped nonland mana source that isn't summoning sick as one.
  */
-export function xCostLines(p) {
+function xCost(p) {
   const m = /^Announce the value for ((?:\{X\})+)(?: \(source: (.+?)\))?/u.exec(String(p?.message ?? ''));
-  if (!m) return [];
-  const xs = m[1].length / 3;
+  if (!m) return null;
   const source = m[2]?.trim();
-  const printed = source ? catalogCard(source)?.cost : null;
-  const rest = printed ? String(printed).replace(/\{X\}/gu, '') : null;
+  const seat = p.board?.find(pl => pl.is_you);
+  const attached = p.casting?.action === 'cast' && p.casting.name === source;
+  const printed = attached ? p.casting.cost : !p.casting && source ? catalogCard(source)?.cost : null;
+  const mana = liveMana(seat);
+  if (p.casting?.costUncertain) mana.unknown = true;
+  return { notation: m[1], source, printed, xs: m[1].length / 3, mana };
+}
+
+function xAffordability(printed, mana, limit = Infinity) {
+  const xs = String(printed ?? '').match(/\{X\}/gu)?.length;
+  if (!xs) return null;
+  const rest = printed.replace(/\{X\}/gu, '');
+  if (rest && !/^(?:\{(?:\d+|[WUBRGC])\})+$/u.test(rest)) return null;
+  const options = manaOptions(mana.sources);
+  const have = mana.pool.length + options.reduce((total, source) => total + Math.max(...source.map(o => o.length)), 0);
+  const pays = x => coverManaOptions(rest + (x ? '{' + x * xs + '}' : ''), mana.pool, options);
+  if (!pays(0)) return { max: -1, exact: !mana.unknown, have };
+  let low = 0;
+  let high = Math.min(Math.floor(have / xs), limit);
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    if (pays(mid)) low = mid;
+    else high = mid - 1;
+  }
+  return { max: low, exact: !mana.unknown || low === limit, have };
+}
+
+function xChoiceNote(cost, mana) {
+  const result = xAffordability(cost, mana);
+  if (!result) return '';
+  if (!result.exact) return result.max >= 0
+    ? (result.max === 0 ? '; X = 0 is covered, positive X unverified' : '; verified through X = ' + result.max)
+    : '; X affordability unverified';
+  if (result.max < 0) return '; visible mana cannot cover even X = 0 at the printed cost';
+  return result.max === 0 ? '; only X = 0 is affordable at the printed cost' : '; affordable X = 0–' + result.max + ' at the printed cost';
+}
+
+export function xCostLines(p) {
+  const spell = xCost(p);
+  if (!spell) return [];
+  const { notation, xs, source, printed, mana } = spell;
+  const rest = printed ? printed.replace(/\{X\}/gu, '') : null;
   const parts = rest != null ? costParts(rest) : null;
   const restMana = parts ? parts.generic + parts.pips.length : null;
-  const you = (p.board ?? []).find(pl => pl.is_you);
-  const bf = you?.battlefield ?? [];
-  const lands = landManaPool(bf).sources;
-  const others = bf.filter(c => isManaPermanent(c) && !c.tapped && !(c.summoning_sick && isCreatureCard(c)));
-  const pool = Object.values(you?.mana_pool ?? {}).reduce((sum, n) => sum + (Number(n) || 0), 0);
-  const have = lands.reduce((sum, src) => sum + src.amount, 0) + others.length + pool;
-  const lines = [`${m[1]}${source ? ` (${source}${printed ? `, ${printed}` : ''})` : ''}: each point of X costs ${xs} mana${xs > 1 ? `, so X = 1 is ${xs} mana and X = 2 is ${xs * 2}` : ''}${restMana ? `, on top of ${owedText(parts)} for the rest` : ''}.`];
-  const seen = [...lands.map(src => `${src.id} ${src.name}`), ...others.map(c => `${c.id} ${c.name}`)];
-  lines.push(`Mana you can see: ${have}${seen.length || pool ? ` (${[...seen, ...(pool ? [`${pool} in your pool`] : [])].join(', ')})` : ' (nothing untapped)'}.`);
-  if (restMana != null) {
-    const most = Math.floor((have - restMana) / xs);
-    lines.push(most >= 0 ? `So X can be at most ${most}${most === 0 && restMana ? ', which pays only the rest of the cost' : ''}.` : `That isn't enough for the rest of the cost, even with X = 0.`);
+  const lines = [`${notation}${source ? ` (${source}${printed ? `, ${printed}` : ''})` : ''}: each point of X costs ${xs} mana${xs > 1 ? `, so X = 1 is ${xs} mana and X = 2 is ${xs * 2}` : ''}${restMana ? `, on top of ${owedText(parts)} for the rest` : ''}.`];
+  const result = xAffordability(printed, mana, p.max ?? Infinity);
+  if (result) {
+    lines.push(`Mana you can see: ${result.have}. ${describeLiveMana(mana)}`);
+    if (!result.exact) lines.push(result.max < 0 ? 'Affordability is unverified.' : `Mana verified through X = ${result.max}. Higher values are unverified.`);
+    else lines.push(result.max >= 0 ? `So X can be at most ${result.max} at the shown cost.` : 'Visible mana does not cover even X = 0 at the shown cost.');
   }
   return lines;
 }
@@ -777,22 +744,124 @@ function applyMana(parts, colors) {
 }
 
 const owedText = (o) => `${o.generic ? `{${o.generic}}` : ''}${o.pips.map(c => `{${c}}`).join('')}` || 'nothing';
-const MANA_FROM = /^Choose which mana to produce from (.+?) \(/u;
-const addedColors = (choice) => {
-  const m = /Add ((?:\{[WUBRGC]\})+)/u.exec(String(choice?.description ?? ''));
-  return m ? m[1].match(/[WUBRGC]/gu) : null;
-};
+const manaText = colors => colors.length ? colors.map(color => '{' + color + '}').join('') : 'zero mana';
 
 /**
  * Remember the color Steve chose from a land while paying for his spell, so the next payment step knows what is paid.
  * The land is asked about while still untapped; once it taps, its color comes from here.
  */
-export function noteManaChoice(casting, p, choice) {
+export function noteManaChoice(casting, p, args = {}) {
   if (!casting) return;
-  const land = MANA_FROM.exec(String(p?.message ?? ''))?.[1];
-  const picked = (p?.choices ?? []).find(c => String(c.id ?? c.index) === String(choice));
-  const colors = addedColors(picked);
-  if (land && colors) casting.chosen = { ...casting.chosen, [land]: colors };
+  const pending = pendingMana(p);
+  const ability = pending?.choices.find(c => c.key === String(args.choice))?.ability;
+  if (pending?.card?.id && ability) {
+    const id = pending.card.id;
+    if (ability.storage > 0) casting.storageSource = id;
+    else if (ability.options?.length === 1) casting.chosen = { ...casting.chosen, [id]: ability.options[0] };
+  } else if (casting.storageSource && Number.isInteger(args.amount) && isStorageAmount(p)) {
+    casting.chosen = { ...casting.chosen, [casting.storageSource]: Array(args.amount).fill('C') };
+    delete casting.storageSource;
+  } else if (Number.isInteger(args.amount) && xCost(p) && casting.cost?.includes('{X}')) {
+    casting.cost = casting.cost.replaceAll('{X}', '{' + args.amount + '}');
+  }
+}
+
+const isStorageAmount = p => /^Announce the value for \{X\} \(storage counters to remove\)/u.test(String(p?.message ?? ''));
+
+function describeLiveMana(mana) {
+  const sources = mana.sources.filter(({ abilities }) => abilities.length).map(({ card, abilities }) =>
+    `${card.id} ${card.name}: ${abilities.map(a => a.options ? `${a.cost} → ${describeProduction(a)}` : `${a.line} (unverified)`).join(' or ')}`);
+  return [mana.pool.length ? `Floating: ${manaText(mana.pool)}.` : '', sources.length ? `Other available sources: ${sources.join('; ')}.` : '',
+    mana.unknown ? 'Some mana production or activation constraints are unverified.' : ''].filter(Boolean).join(' ');
+}
+
+function describeProduction(ability) {
+  if (!ability?.options) return 'unverified production';
+  if (!ability.options.length) return 'unavailable';
+  if (ability.storage != null) return ability.storage
+    ? `0–${ability.storage} {C} (${ability.storage} storage counter${ability.storage === 1 ? '' : 's'}, one removed per {C})`
+    : 'zero mana (0 storage counters)';
+  return ability.options.map(manaText).join(' or ') + (ability.condition ? ` (${ability.condition})` : '');
+}
+
+function paymentState(p, casting, pending, exclude = pending?.card) {
+  const seat = pending?.seat ?? p.board?.find(pl => pl.is_you);
+  const mana = liveMana(seat, exclude);
+  if (!casting?.cost || !/^(?:\{(?:\d+|[WUBRGC])\})+$/u.test(casting.cost)) return { mana };
+  const field = seat?.battlefield ?? [];
+  const before = casting.manaSources ?? field.filter(card => casting.untapped?.includes(String(card.id)));
+  const spent = [];
+  let unknown = false;
+  for (const card of before) {
+    const current = field.find(c => c.id === card.id);
+    if (current && !current.tapped) continue;
+    const abilities = liveManaAbilities(card, before);
+    if (!abilities.length) continue;
+    const options = abilities.flatMap(ability => ability.options ?? []);
+    const seen = casting.chosen?.[card.id];
+    if (seen) spent.push(...seen);
+    else if (abilities.every(ability => ability.options && !ability.uncertain && ability.storage == null)
+      && options.length && options.every(option => option.join() === options[0].join())
+      && (current || abilities.every(ability => ability.sacrifice))) spent.push(...options[0]);
+    else unknown = true;
+  }
+  const originalPool = casting.initialMana ?? [];
+  // The current pool can contain mana already seen from those taps. Use the original pool and observed production
+  // together, or the live pool where there has been no observed spending. Never count a tap and its floating mana twice.
+  const available = spent.length || unknown ? [...originalPool, ...spent] : mana.pool.length ? mana.pool : originalPool;
+  return { mana, available, unknown, owed: applyMana(costParts(casting.cost), available) };
+}
+
+function optionPays(casting, state, options) {
+  if (!state.owed || state.unknown || casting.costUncertain || !options?.length) return 'unknown';
+  const cost = owedText(state.owed);
+  if (options.some(option => coverManaOptions(cost === 'nothing' ? '' : cost, option, manaOptions(state.mana.sources)))) return 'payable';
+  return state.mana.unknown ? 'unknown' : 'short';
+}
+
+function storagePayment(p, casting) {
+  if (!casting?.storageSource || !isStorageAmount(p)) return null;
+  const seat = p.board?.find(pl => pl.is_you);
+  const card = seat?.battlefield?.find(c => c.id === casting.storageSource);
+  const ability = card && liveManaAbilities(card, seat.battlefield).find(a => a.storage != null);
+  if (!ability) return null;
+  const state = paymentState(p, casting, { seat, card });
+  const verdict = amount => optionPays(casting, state, [Array(amount).fill('C')]);
+  return { card, ability, state, verdict };
+}
+
+function optionalPayment(p) {
+  const cost = p.response_type === 'boolean' && /^Pay ((?:\{[^}]+\})+)/u.exec(String(p.message ?? ''))?.[1];
+  if (!cost) return null;
+  const mana = liveMana(p.board?.find(pl => pl.is_you));
+  const payable = coverManaOptions(cost, mana.pool, manaOptions(mana.sources));
+  return payable == null ? null : { cost, mana, payable };
+}
+
+export function livePaymentError(reply, p, casting = p.casting) {
+  const pending = pendingMana(p);
+  if (pending?.card) {
+    const ability = pending.choices.find(c => c.key === String(reply.choice))?.ability;
+    if (ability?.options && !ability.options.length) return `${pending.name}'s selected mana ability is unavailable.`;
+    if (ability && optionPays(casting, paymentState(p, casting, pending), ability.options) === 'short') {
+      return `${pending.name}'s selected ability makes ${describeProduction(ability)}. The visible sources cannot finish paying ${casting.name} ${casting.cost} with that choice.`;
+    }
+  }
+  if (Number.isInteger(reply.amount)) {
+    const spell = xCost(p);
+    const bounds = spell && xAffordability(spell.printed, spell.mana, p.max ?? Infinity);
+    if (bounds?.exact && !casting?.costUncertain && reply.amount > bounds.max) {
+      return bounds.max < 0 ? 'Visible mana does not cover the cost even at X = 0.' : `Visible mana can pay for X up to ${bounds.max}; X = ${reply.amount} cannot be paid.`;
+    }
+    const storage = storagePayment(p, casting);
+    if (storage) {
+      if (reply.amount > storage.ability.storage) return `Only ${storage.ability.storage} storage counters can be removed.`;
+      if (storage.verdict(reply.amount) === 'short') {
+        return `Removing ${reply.amount} storage counters cannot finish paying ${casting.name} ${casting.cost}.`;
+      }
+    }
+  }
+  return null;
 }
 
 /**
@@ -802,62 +871,41 @@ export function noteManaChoice(casting, p, choice) {
  * cancelled both casts. Game 2026-12-17_21-32-35 had him say yes to "Pay {B}" with every land tapped.
  * Untapped lands and the mana pool are counted; other sources are named as unknown rather than assumed.
  */
-export function paymentLines(p, casting = null) {
-  const you = (p?.board ?? []).find(pl => pl.is_you);
-  if (!you || isPriority(p)) return [];
-  const battlefield = you.battlefield ?? [];
-  const nonland = battlefield.filter(c => isManaPermanent(c) && !c.tapped).length;
-  const caveat = nonland ? ` (not counting your ${nonland} untapped nonland mana source${nonland === 1 ? '' : 's'})` : '';
-  const describe = (src) => `${src.id} ${src.name} (${src.colors.map(c => `{${c}}`).join(' or ')})`;
-  const msg = String(p.message ?? '');
-
-  const land = MANA_FROM.exec(msg)?.[1];
-  if (land && casting?.cost) {
-    const parts = costParts(casting.cost);
-    if (!parts) return [];
-    const lines = [`${casting.name} costs ${casting.cost}.`];
-    const paid = [];
-    let unknown = 0;
-    for (const c of battlefield) {
-      if (!isLandCard(c) || !c.tapped || !casting.untapped?.includes(String(c.id))) continue;
-      const colors = casting.chosen?.[c.name] ?? landMana(c, battlefield)?.colors;
-      if (colors?.length === 1 || casting.chosen?.[c.name]) paid.push({ name: c.name, colors: casting.chosen?.[c.name] ?? colors });
-      else unknown += 1;
-    }
-    const owed = applyMana(parts, paid.flatMap(x => x.colors));
-    if (paid.length) {
-      lines.push(`Tapped for it so far: ${paid.map(x => `${x.name} {${x.colors.join('}{')}}`).join(', ')}${owed.unused.length ? `; {${owed.unused.join('}{')}} fits no part of the cost and sits unused` : ''}.`);
-    }
-    if (unknown) lines.push(`${unknown} more land${unknown === 1 ? '' : 's'} tapped for it with a color not shown.`);
-    lines.push(`Still owed before this land: ${owedText(owed)}.`);
-    const asked = battlefield.find(c => isLandCard(c) && !c.tapped && c.name === land);
-    const others = landManaPool(battlefield.filter(c => c !== asked)).sources;
-    lines.push(`Your other untapped lands: ${others.length ? others.map(describe).join(', ') : 'none'}${caveat}.`);
-    for (const c of p.choices ?? []) {
-      const colors = addedColors(c);
-      if (!colors) continue;
-      const after = applyMana(owed, colors);
-      const gap = landPaymentGap(owedText(after) === 'nothing' ? '' : owedText(after), others);
-      const id = String(c.id ?? c.index);
-      lines.push(gap.length
-        ? `  "${id}" {${colors.join('}{')}} here: your other untapped lands can't make ${gap.map(g => g === 'generic' ? 'the generic part' : `{${g}}`).join(', ')}, so the spell would be cancelled.`
-        : `  "${id}" {${colors.join('}{')}} here: the rest (${owedText(after)}) can be paid.`);
+export function paymentLines(p, casting = p.casting) {
+  if (isPriority(p)) return [];
+  const pending = pendingMana(p);
+  if (pending) {
+    const state = paymentState(p, casting, pending);
+    const lines = casting?.cost ? [`${casting.name} costs ${casting.cost}${casting.costUncertain ? ' as printed; modifiers may apply' : ''}.`] : [];
+    if (state.available?.length) lines.push(`Mana accounted for so far: ${manaText(state.available)}.`);
+    if (state.owed) lines.push(`Still owed: ${state.unknown ? 'unverified' : owedText(state.owed)}.`);
+    const other = describeLiveMana(state.mana);
+    if (other) lines.push(other);
+    for (const { key, ability } of pending.choices) {
+      const verdict = optionPays(casting, state, ability?.options);
+      lines.push(`  "${key}"${ability?.options ? ` ${ability.cost} → ${describeProduction(ability)}` : ': production unverified'}.${
+        verdict === 'payable' ? ' The cost can be paid with this mode.' : verdict === 'short' ? ' This mode leaves the cost unpaid.' : ' Payment is unverified.'}`);
     }
     return lines;
   }
-
-  const pay = /^Pay ((?:\{[^}]+\})+)/u.exec(msg);
-  if (pay && p.response_type === 'boolean') {
-    const parts = costParts(pay[1]);
-    if (!parts) return [];
-    const pool = Object.entries(you.mana_pool ?? {}).flatMap(([col, n]) => Array(Math.max(0, Number(n) || 0)).fill(col));
-    const owed = applyMana(parts, pool);
-    const sources = landManaPool(battlefield).sources;
-    const gap = landPaymentGap(owedText(owed) === 'nothing' ? '' : owedText(owed), sources);
-    const have = `Your untapped lands: ${sources.length ? sources.map(describe).join(', ') : 'none'}${pool.length ? `; mana pool {${pool.join('}{')}}` : ''}${caveat}.`;
-    return [have, gap.length
-      ? `${pay[1]} can't be paid from these (missing ${gap.map(g => g === 'generic' ? 'the generic part' : `{${g}}`).join(', ')}): answering yes would fail.`
-      : `They can pay ${pay[1]}.`];
+  const storage = storagePayment(p, casting);
+  if (storage) {
+    const { card, ability, state, verdict } = storage;
+    const lines = [`${card.name}: ${ability.cost} → ${describeProduction(ability)}.`];
+    if (state.owed) lines.push(`Still owed: ${state.unknown ? 'unverified' : owedText(state.owed)}.`);
+    const other = describeLiveMana(state.mana);
+    if (other) lines.push(other);
+    if (Number.isSafeInteger(p.min) && Number.isSafeInteger(p.max)) {
+      const minimum = smallestStoragePayment(storage, p.min, p.max);
+      if (minimum != null && verdict(minimum) === 'payable') lines.push(`Removing ${minimum} or more counters covers the cost with the other visible mana.`);
+    }
+    return lines;
+  }
+  const optional = optionalPayment(p);
+  if (optional) {
+    const { cost, mana, payable } = optional;
+    return [describeLiveMana(mana), payable ? `You can pay ${cost}.` :
+      !mana.unknown ? `Visible mana cannot pay ${cost}.` : `Whether you can pay ${cost} is unverified.`].filter(Boolean);
   }
   return [];
 }
@@ -1341,7 +1389,7 @@ function choiceLine(c, owners, exiled, rulesById, pay = null) {
     // XMage leaves the cost off a cast-from-exile option: Steve cast the Mage's Walking Ballista "for free" off a
     // Ragavan hit and had one Treasure for its {X}{X} (game 2026-12-17_23-15-39, decision 33). The catalog fills it in.
     const cost = c.mana_cost || exiled.mana_cost || catalogCard(exiled.name || c.name)?.cost;
-    const details = [cost ? `mana cost ${cost}` : '', ...cleanRules(exiled.rules)];
+    const details = [cost ? `mana cost ${cost}${xChoiceNote(cost, pay.mana)}` : '', ...cleanRules(exiled.rules)];
     return `  Cast ${exiled.name || c.name} from exile${details.filter(Boolean).map(detail => ` · ${detail}`).join('')} -> "${key}"`;
   }
   // Environment 47: XMage offers a flashback cast as an ability with only its cost. It is a cast from the graveyard,
@@ -1367,7 +1415,7 @@ function choiceLine(c, owners, exiled, rulesById, pay = null) {
   else if (c.action && !c.description) detail.push(ACTION_WORDS[c.action] || c.action);
   // Environment 45: with another way to cast it, each cost says whether his lands pay it.
   const modes = c.action === 'cast' ? castModes(rulesById?.get(String(c.id)) ?? [], pay) : [];
-  if (c.mana_cost) detail.push(`${c.mana_cost}${modes.length && pay ? pay(c.mana_cost) : ''}`);
+  if (c.mana_cost) detail.push(`${c.mana_cost}${modes.length && pay ? pay(c.mana_cost) : ''}${c.action === 'cast' ? xChoiceNote(c.mana_cost, pay.mana) : ''}`);
   detail.push(...modes);
   if (c.power != null && c.toughness != null) detail.push(`${c.power}/${c.toughness}`);
   if (c.is_you) detail.push('you');
@@ -1639,8 +1687,9 @@ export function renderDecision(p, { recent = '', feasibility = false, paymentGui
     const rulesById = new Map((p.board ?? []).flatMap(pl => ['battlefield', 'hand', 'graveyard', 'exile', 'command_zone']
       .flatMap(zone => (Array.isArray(pl[zone]) ? pl[zone] : []))).filter(card => card?.id != null)
       .map(card => [String(card.id), cleanRules(card.rules)]));
-    const myField = (p.board ?? []).find(pl => pl.is_you)?.battlefield ?? [];
-    const pay = Object.assign(paymentNote(myField), { battlefield: myField });
+    const seat = p.board?.find(pl => pl.is_you);
+    const myField = seat?.battlefield ?? [];
+    const pay = Object.assign(paymentNote(myField), { battlefield: myField, mana: liveMana(seat) });
     // Environment 50: a "choose one or more" spell's mode loop says what is chosen and what Done does.
     const modes = modeChoice(p, catalogCard(/^Choose mode .*?:\s*(.+)$/u.exec(String(p.message ?? ''))?.[1])?.text);
     if (modes) {
@@ -1785,6 +1834,10 @@ export function validateReply(reply, p) {
   }
 
   if (p.response_type === 'boolean' && !isPriority(p)) {
+    if (lower === 'yes') {
+      const pay = optionalPayment(p);
+      if (pay && !pay.payable && !pay.mana.unknown) return { ok: false, error: `Visible mana cannot pay ${pay.cost}.` };
+    }
     if (lower === 'yes' || lower === 'no') return { ok: true, verb: 'mtg_choose', args: { choice: lower }, passed: false, why };
     return { ok: false, error: `this is a yes/no question; answer "yes" or "no", not ${JSON.stringify(reply.choice ?? null)}` };
   }
@@ -1837,6 +1890,8 @@ export function validateReply(reply, p) {
     }
     if (!Number.isSafeInteger(n) || n < 0 || n > 2 ** 31 - 1) return { ok: false, error: 'this needs "amount" as a nonnegative whole number' };
     if ((p.min != null && n < p.min) || (p.max != null && n > p.max)) return { ok: false, error: `amount ${n} is outside ${p.min ?? '?'}..${p.max ?? '?'}` };
+    const error = livePaymentError({ amount: n }, p);
+    if (error) return { ok: false, error };
     return normalized
       ? { ok: true, verb: 'mtg_choose', args: { amount: n }, passed: false, why, normalized }
       : { ok: true, verb: 'mtg_choose', args: { amount: n }, passed: false, why };
@@ -1858,6 +1913,8 @@ export function validateReply(reply, p) {
     }
     return { ok: false, error: `"${choice}" is not one of the legal choices (${preferredKeys(p).join(', ') || 'only passing'})` };
   }
+  const error = livePaymentError({ choice }, p);
+  if (error) return { ok: false, error };
   const search = searchFit(p);
   if (search && !search.fits.some(c => String(c.id ?? c.index) === choice)) {
     const picked = (p.choices ?? []).find(c => String(c.id ?? c.index) === choice);
@@ -1879,16 +1936,35 @@ export function fallbackMove(p) {
     return { verb: 'mtg_choose', args: { choice: 'no' }, label: passIsLegal(p) ? 'invalid_fallback' : 'runtime_forced' };
   }
   if (isNumericDecision(p)) {
+    const storage = storagePayment(p, p.casting);
+    const minimum = storage && Number.isSafeInteger(p.min) && Number.isSafeInteger(p.max)
+      ? smallestStoragePayment(storage, p.min, p.max) : p.min;
     const reply = isSingleAmount(p)
-      ? (Number.isSafeInteger(p.min) && Number.isSafeInteger(p.max) ? { amount: p.min } : null)
+      ? (Number.isSafeInteger(minimum) && Number.isSafeInteger(p.max) ? { amount: minimum } : null)
       : (p.items?.length ? { amounts: defaultSplit(p) } : null);
     const move = reply && validateReply(reply, p);
     return move?.ok ? { verb: move.verb, args: move.args, label: 'runtime_forced' } : null;
   }
   if (passIsLegal(p)) return { verb: 'mtg_pass', args: {}, label: 'invalid_fallback' };
+  if (pendingMana(p)) {
+    const choice = preferredKeys(p).find(key => !livePaymentError({ choice: key }, p));
+    return choice != null ? { verb: 'mtg_choose', args: { choice }, label: 'runtime_forced' } : null;
+  }
   const first = (p.choices || [])[0];
   const choice = first ? String(first.id ?? first.index) : '0';
   return { verb: 'mtg_choose', args: { choice }, label: 'runtime_forced' };
+}
+
+function smallestStoragePayment(storage, min, max) {
+  let low = Math.max(0, min);
+  let high = Math.min(max, storage.ability.storage);
+  if (low > high || storage.verdict(high) === 'short') return null;
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2);
+    if (storage.verdict(mid) === 'short') low = mid + 1;
+    else high = mid;
+  }
+  return low;
 }
 
 /** A legal split for the runtime: XMage's defaults when they fit, else each item's minimum

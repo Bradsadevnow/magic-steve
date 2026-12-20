@@ -608,17 +608,18 @@ test('env 31: exiled cards show their cost, and an X announcement says what X co
     action_pending: true, action_type: 'GAME_GET_AMOUNT', response_type: 'amount', message, context: 'T2 Postcombat Main (Steve)', board: seat(battlefield, extra) });
   assert.deepEqual(xCostLines(ask([tapped, treasure])), [
     '{X}{X} (Walking Ballista, {X}{X}): each point of X costs 2 mana, so X = 1 is 2 mana and X = 2 is 4.',
-    'Mana you can see: 1 (p86 Treasure Token).',
-    'So X can be at most 0.',
+    'Mana you can see: 1. Other available sources: p86 Treasure Token: {T}, Sacrifice this artifact → {W} or {U} or {B} or {R} or {G}.',
+    'So X can be at most 0 at the shown cost.',
   ]);
   assert.match(renderDecision(ask([tapped, treasure])), /Submit a whole number in the JSON field "amount"\.\n\{X\}\{X\} \(Walking Ballista/u);
   const mountains = [1, 2, 3].map(i => ({ id: `p3${i}`, name: 'Mountain', is_land: true, tapped: false }));
   assert.deepEqual(xCostLines(ask(mountains, 'Announce the value for {X} (source: Fireball)')).slice(-2), [
-    'Mana you can see: 3 (p31 Mountain, p32 Mountain, p33 Mountain).', 'So X can be at most 2.']);
+    'Mana you can see: 3. Other available sources: p31 Mountain: {T} → {R}; p32 Mountain: {T} → {R}; p33 Mountain: {T} → {R}.',
+    'So X can be at most 2 at the shown cost.']);
   assert.match(xCostLines(ask([], 'Announce the value for {X} (source: Fireball)', { mana_pool: { R: 1 } })).join('\n'),
-    /on top of \{R\} for the rest[\s\S]*Mana you can see: 1 \(1 in your pool\)[\s\S]*So X can be at most 0, which pays only the rest of the cost\./u);
+    /on top of \{R\} for the rest[\s\S]*Mana you can see: 1\. Floating: \{R\}\.[\s\S]*So X can be at most 0/u);
   const sickElf = { id: 'p40', name: 'Llanowar Elves', power: 1, toughness: 1, summoning_sick: true, rules: ['{T}: Add {G}.'] };
-  assert.match(xCostLines(ask([sickElf, treasure])).join('\n'), /Mana you can see: 1 \(p86 Treasure Token\)/u, 'a summoning-sick creature cannot tap for it');
+  assert.match(xCostLines(ask([sickElf, treasure])).join('\n'), /Mana you can see: 1\. Other available sources: p86 Treasure Token/u, 'a summoning-sick creature cannot tap for it');
   assert.deepEqual(xCostLines(ask([], 'Choose a number')), [], 'only X announcements');
 });
 

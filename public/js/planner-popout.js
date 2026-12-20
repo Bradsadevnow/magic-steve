@@ -15,7 +15,7 @@ const unavailable = 'Unavailable in this recording.';
 const labels = { goal: 'Goal', strategy: 'Strategy', objective: 'Objective', plan: 'Plan', task: 'Task', policy: 'Policy' };
 const state = {
   games: [], live: null, game: params.get('game'), pinned: Number(params.get('decision')) || null,
-  timeline: [], frame: null, loading: false, error: null, reconnecting: false,
+  timeline: [], frame: null, loading: false, error: null, reconnecting: false, tactical: params.get('tactical') ?? 'both',
 };
 let requestVersion = 0;
 let refreshTimer;
@@ -102,6 +102,7 @@ function deepLink(game, n = null) {
   if (n != null) query.set('decision', n);
   if (seat === 'steven') query.set('seat', 'steven');
   if (embedded) query.set('embed', '1');
+  if (state.tactical !== 'both') query.set('tactical', state.tactical);
   return '/planner.html?' + query;
 }
 
@@ -127,6 +128,7 @@ async function load() {
   const pinned = state.pinned;
   const query = new URLSearchParams({ id: game });
   if (pinned != null) query.set('n', pinned);
+  query.set('tactical', state.game || pinned != null || !state.live?.id ? state.tactical : 'off');
   state.loading = state.frame == null;
   state.error = null;
   if (state.loading) render();
@@ -687,9 +689,47 @@ function frameView(frame) {
   const permalink = el('a', 'pp-decision-link', 'Link to #' + frame.n);
   permalink.href = deepLink(state.loadedGame, frame.n);
   intro.append(permalink);
-  body.append(intro, reasoningView(frame), ...[trackerView(frame)].filter(Boolean), ledgerView(frame), observations(frame), executionView(frame), changesView(frame));
-  if (frame.trace || frame.payments.length) {
-    const policies = renderWireSteve(document, { ...frame.trace, delegated_payments: frame.payments },
+  if (state.game || state.pinned != null || !state.live?.id) {
+    const label = el('label', 'pp-tactical-selector', 'Tactical replay');
+    const select = el('select');
+    for (const [value, name] of [['both', 'Sequencing and valuation'], ['sequence', 'Sequencing'], ['valuation', 'Resource valuation'], ['off', 'Off']]) {
+      const option = el('option', null, name);
+      option.value = value;
+      select.append(option);
+    }
+    select.value = state.tactical;
+    select.addEventListener('change', () => {
+      state.tactical = select.value;
+      history.replaceState(null, '', deepLink(state.loadedGame, state.pinned));
+      void load();
+    });
+    label.append(select);
+    intro.append(label);
+  }
+  body.append(intro);
+  for (const [heading, notes] of [['Tactical review Steve saw', frame.tactical],
+    ['Tactical review of the recorded position', frame.tactical_preview]]) {
+    if (!notes) continue;
+    const review = panel(heading);
+    for (const [name, lines] of [['Sequence', notes.sequence], ['Resource tradeoffs', notes.valuation]]) {
+      if (!lines?.length) continue;
+      review.append(el('h3', null, name), ...lines.map(line => sub(line)));
+    }
+    body.append(review);
+  }
+  if (frame.sequence_update || frame.sequence_transition) {
+    const update = frame.sequence_update;
+    const box = panel('Sequence update');
+    if (frame.sequence_transition) {
+      const { event, reason, checkpoint } = frame.sequence_transition;
+      box.append(sub([human(event), reason ?? checkpoint?.do].filter(Boolean).join(' · ')));
+    }
+    if (update) box.append(sub(update.error ?? update.line?.goal ?? 'Steve abandoned the line.'));
+    body.append(box);
+  }
+  body.append(reasoningView(frame), ...[trackerView(frame)].filter(Boolean), ledgerView(frame), observations(frame), executionView(frame), changesView(frame));
+  if (frame.trace || frame.payments.length || frame.activations?.length) {
+    const policies = renderWireSteve(document, { ...frame.trace, delegated_payments: frame.payments, activation_transactions: frame.activations },
       { decisionN: frame.n, turn: frame.turn });
     if (frame.trace) policies.prepend(sub('Match means applicable. Skip means out of scope or its conditions failed. Unknown means applicability was unverified.'));
     body.append(policies);

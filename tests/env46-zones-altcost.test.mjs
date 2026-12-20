@@ -7,9 +7,10 @@ import { altCostCheck, renderDecision } from '../server/magic/decide.mjs';
 import { altCostPick, altCostResult } from '../server/magic/play.mjs';
 
 const card = (id, name, extra = {}) => ({ id, name, ...extra });
-function board({ theirGrave = [], myGrave = [], theirExile = [], omitTheirGrave = false } = {}) {
+const goyf = card('p12', 'Nethergoyf', { power: 4, toughness: 5 });
+function board({ theirGrave = [], myGrave = [], theirExile = [], omitTheirGrave = false, myBattlefield = [goyf] } = {}) {
   return [
-    { name: 'Steve', is_you: true, life: 15, hand: [], battlefield: [card('p12', 'Nethergoyf', { power: 4, toughness: 5 })], graveyard: myGrave, exile: [] },
+    { name: 'Steve', is_you: true, life: 15, hand: [], battlefield: myBattlefield, graveyard: myGrave, exile: [] },
     { name: 'Mage', life: 9, hand_size: 5, battlefield: [card('m3', 'Exhibition Tidecaller', { power: 0, toughness: 2 })],
       ...(omitTheirGrave ? {} : { graveyard: theirGrave }), exile: theirExile },
   ];
@@ -17,9 +18,11 @@ function board({ theirGrave = [], myGrave = [], theirExile = [], omitTheirGrave 
 const withStrategy = (b) => applyOps(createLedger({ commander: true }), [{ op: 'establish', type: 'strategy', for: 'goal1', text: 'Starve Dredge of its graveyard', why: 'Their engine is the graveyard.' }], { turn: 1, board: b }).ledger;
 const objective = (criteria, text = 'Their graveyard stays empty') => ({ op: 'establish', type: 'objective', id: 'yard', for: 'strategy1', text, criteria });
 const plan = { op: 'establish', type: 'plan', for: 'yard', text: 'Crack Nihil Spellbomb on their graveyard' };
+// An objective that is already true is refused (environment 52), so these start with cards in their graveyard.
+const stocked = () => board({ theirGrave: [card('m8', 'Stinkweed Imp')] });
 
 test('a zone_count criterion is accepted with player, zone and one threshold', () => {
-  const b = board();
+  const b = stocked();
   let ledger = withStrategy(b);
   const r = applyOps(ledger, [objective([{ kind: 'zone_count', player: 'opponent', zone: 'graveyard', max: 0 }]), plan], { turn: 2, board: b });
   ledger = r.ledger;
@@ -70,15 +73,16 @@ test('zone counts are checked on the visible board, with name filters and thresh
 });
 
 test('a zone missing from the observation never completes a criterion', () => {
-  let ledger = withStrategy(board());
-  ledger = applyOps(ledger, [objective([{ kind: 'zone_count', player: 'opponent', zone: 'graveyard', max: 0 }]), plan], { turn: 2, board: board() }).ledger;
+  let ledger = withStrategy(stocked());
+  ledger = applyOps(ledger, [objective([{ kind: 'zone_count', player: 'opponent', zone: 'graveyard', max: 0 }]), plan], { turn: 2, board: stocked() }).ledger;
+  assert.equal(ledger.entries.find(e => e.type === 'objective')?.status, 'active');
   observeCommander(ledger, { board: board({ omitTheirGrave: true }), turn: 2, decision: 5 });
   assert.equal(ledger.entries.find(e => e.type === 'objective').status, 'active');
 });
 
 test('completion is kept: a graveyard that refills does not reopen a completed objective', () => {
-  let ledger = withStrategy(board());
-  ledger = applyOps(ledger, [objective([{ kind: 'zone_count', player: 'opponent', zone: 'graveyard', max: 0 }]), plan], { turn: 2, board: board() }).ledger;
+  let ledger = withStrategy(stocked());
+  ledger = applyOps(ledger, [objective([{ kind: 'zone_count', player: 'opponent', zone: 'graveyard', max: 0 }]), plan], { turn: 2, board: stocked() }).ledger;
   observeCommander(ledger, { board: board(), turn: 4, decision: 30 });
   const obj = ledger.entries.find(e => e.type === 'objective');
   assert.equal(obj.status, 'completed');
@@ -104,9 +108,11 @@ test('an objective naming a zone with no zone criterion gets an advisory, and no
     ['the text names a graveyard, but no criterion counts a zone: completion will be judged on control only']);
   assert.deepEqual(criteriaAdvisories('objective', 'Empty their yard', [{ kind: 'zone_count', player: 'opponent', zone: 'graveyard', max: 0 }]), []);
   assert.deepEqual(criteriaAdvisories('plan', 'Exile their graveyard', []), []);
+  // Established before Nethergoyf lands, since an objective already true is refused (environment 52).
+  const before = board({ myBattlefield: [] });
   const b = board();
-  let ledger = withStrategy(b);
-  const r = applyOps(ledger, [objective([{ kind: 'control', name: 'Nethergoyf', count: 1 }], 'Limit opponent\'s graveyard access'), plan], { turn: 3, board: b });
+  let ledger = withStrategy(before);
+  const r = applyOps(ledger, [objective([{ kind: 'control', name: 'Nethergoyf', count: 1 }], 'Limit opponent\'s graveyard access'), plan], { turn: 3, board: before });
   ledger = r.ledger;
   assert.equal(r.rejected.length, 0);
   const obj = ledger.entries.find(e => e.type === 'objective');

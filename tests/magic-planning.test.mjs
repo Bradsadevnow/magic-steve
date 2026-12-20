@@ -61,9 +61,9 @@ function tempDir(t) {
 
 // ---- the primer didn't move; Baseline is gone ------------------------------------------------
 
-test('the primer is unchanged and Planning builds on it; Baseline is gone (2026-12-13)', () => {
-  // a45796ef6d93 is the primer every Baseline game ran with; Planning's prompt starts with it.
-  assert.equal(sha(primer()), 'a45796ef6d93');
+test('Planning builds on the versioned decision primer and Baseline stays retired', () => {
+  // Environment 53 distinguishes starting a cast from paying the selected mana cost.
+  assert.equal(sha(primer()), '5bdd8e2ea629');
   const planning = systemPrompt('planning');
   assert.ok(planning.startsWith(primer()));
   assert.match(planning, /"serves"/);

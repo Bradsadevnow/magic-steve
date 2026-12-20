@@ -72,8 +72,8 @@ export function decisionSnapshot(history, n) {
   // Knowledge recall lives on the decision row itself, so a replay shows the principles he saw then (M-17).
   const knowledge = row.knowledge_recall && !row.knowledge_recall.error ? row.knowledge_recall : null;
   const schedule = row.schedule ?? null;
-  const policyTrace = row.delegated_payments?.length
-    ? { ...row.policy_trace, delegated_payments: row.delegated_payments } : row.policy_trace ?? null;
+  const policyTrace = row.delegated_payments?.length || row.activation_transactions?.length
+    ? { ...row.policy_trace, delegated_payments: row.delegated_payments, activation_transactions: row.activation_transactions } : row.policy_trace ?? null;
   const statusOf = new Map((schedule?.tasks ?? []).map(t => [t.id, t]));
   const policyStatusOf = new Map((policyTrace?.entries ?? []).map(p => [p.id, p]));
   const tree = ledgerTree(ledger.entries).map(e => ({

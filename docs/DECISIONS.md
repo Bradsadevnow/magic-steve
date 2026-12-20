@@ -272,3 +272,11 @@ This is the Magic Steve fork. D-001 to D-014 were made for main Steve and came w
 **Decision.** Live and Replay share the same audit projection. Each selected decision binds to its own recorded observation, intent, policy and recall. The audit identifies Steve's request, the Warden authorization and the bridge response separately. When evidence is missing, the inspector marks the gap and can show the original prompt where available. The current plan remains visible above the timeline. Sending the board reuses the recorded pre-decision frame and targets an idle Game Table.
 
 **Consequence.** Grounded lessons can link to their cited decision. Older records can lack an exact ledger, linked receipt or confirmed post-move board. New submissions record their execution evidence at decision time. [Operator guide](MAGIC.md#planner-and-decision-replay)
+
+## D-033 Evaluate resource trades independently of sequencing (2026-12-20, status: accepted)
+
+**Context.** In `2026-12-20_16-26-48_knowledge`, Steve gave up Zhulodok to prevent two damage at 32 life, missed a survivable block at nine life, and activated Drawbridge before Kozilek resolved.
+
+**Decision.** Carry ordered lines checked against later observations. Separately, show combat survival, what capabilities a trade loses and the visible plays those capabilities enable. Life and permanents have contextual value. Compare the two arms independently and together in replay or any live run mode.
+
+**Consequence.** Both tracks start enabled in all live run modes and Planner Replay. The selector supports one track or Off for comparison. The first valuation comparison covers simple blocks. Other combat and hypothetical future turns require judgment. [Operator guide](MAGIC.md#tactical-review)

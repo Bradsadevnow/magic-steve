@@ -65,6 +65,8 @@ export function createPlannerCoach({ doc = document, win = window } = {}) {
   const proposalBox = h('div', 'pp-coach-proposal');
   const moveEl = h('div', 'pp-coach-move');
   const whyEl = h('div', 'pp-coach-why');
+  const paymentEl = h('ul', 'pp-coach-payment');
+  const tacticsEl = h('div', 'pp-coach-tactics');
   const choicesEl = h('div', 'pp-coach-choices');
   const actionsRow = h('div', 'pp-coach-actions');
   const approveBtn = h('button', 'pp-coach-btn pp-coach-btn--primary', '✓ Let him');
@@ -76,7 +78,7 @@ export function createPlannerCoach({ doc = document, win = window } = {}) {
   overrideBtn.disabled = true;
   const msgEl = h('div', 'pp-coach-msg');
   actionsRow.append(approveBtn, reconsiderBtn, overrideBtn);
-  proposalBox.append(moveEl, whyEl, choicesEl, actionsRow, msgEl);
+  proposalBox.append(moveEl, whyEl, paymentEl, tacticsEl, choicesEl, actionsRow, msgEl);
 
   const chatBox = h('div', 'pp-coach-chat');
   const chatLog = h('ul', 'pp-coach-log');
@@ -116,6 +118,11 @@ export function createPlannerCoach({ doc = document, win = window } = {}) {
     }
   };
 
+  function targetOf(state) {
+    return { game_id: state?.game?.id, decision_n: state?.proposal?.n ?? state?.pending?.n ?? null,
+      attempt_n: state?.proposal?.attempt ?? null };
+  }
+
   async function postJson(route, body = {}) {
     busy = true;
     msgEl.textContent = '';
@@ -123,7 +130,7 @@ export function createPlannerCoach({ doc = document, win = window } = {}) {
       const res = await win.fetch(`/api/magic/${route}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
+        body: JSON.stringify({ ...body, target: targetOf(lastState) }),
       });
       const data = await res.json().catch(() => ({ ok: false, error: 'No answer from server.' }));
       if (!data.ok) msgEl.textContent = data.error || 'Request failed.';
@@ -141,6 +148,9 @@ export function createPlannerCoach({ doc = document, win = window } = {}) {
   }
 
   function render(state) {
+    const previous = targetOf(lastState);
+    const target = targetOf(state);
+    if (Object.keys(target).some(key => target[key] !== previous[key])) selectedOverride = null;
     lastState = state;
     ensureTogglePill();
 
@@ -154,12 +164,38 @@ export function createPlannerCoach({ doc = document, win = window } = {}) {
     if (!shouldShow) return;
     mountPosition();
 
-    statusEl.textContent = pending ? 'Waiting for you' : isCoaching ? 'Coaching live' : active ? 'Game running' : 'Idle';
+    statusEl.textContent = target.decision_n == null ? (isCoaching ? 'Coaching live' : active ? 'Game running' : 'Idle')
+      : `Decision #${target.decision_n}${target.attempt_n > 1 ? ` · attempt ${target.attempt_n}` : ''}`;
     statusEl.className = `pp-coach-status${pending ? ' pp-coach-status--wait' : ''}`;
 
     // Proposal section
     proposalBox.hidden = !pending;
     if (pending) {
+      const paying = proposal?.paying ?? [];
+      paymentEl.hidden = !paying.length;
+      paymentEl.replaceChildren(...paying.map(line => h('li', '', line.trim())));
+      tacticsEl.replaceChildren();
+      for (const [heading, lines] of [['Sequence', proposal?.tactical?.sequence], ['Resource tradeoffs', proposal?.tactical?.valuation]]) {
+        if (!lines?.length) continue;
+        const details = h('details', 'pp-coach-tactic');
+        details.append(h('summary', null, heading));
+        const facts = h('ul', 'pp-coach-payment');
+        facts.append(...lines.map(line => h('li', '', line)));
+        details.append(facts);
+        tacticsEl.append(details);
+      }
+      const proposed = proposal?.sequence_proposal;
+      if (proposed?.line) {
+        const { goal, steps, keep, reserve } = proposed.line;
+        const details = h('details', 'pp-coach-tactic');
+        details.append(h('summary', null, `Proposed line · ${goal}`));
+        const actions = h('ol', 'pp-coach-payment');
+        actions.append(...steps.map(step => h('li', '', `${step.do} · watch ${step.name} ${step.until.replaceAll('_', ' ')}`)));
+        details.append(actions);
+        if (keep.length) details.append(h('p', 'pp-coach-why', `Keep ${keep.join(', ')} available.`));
+        if (reserve) details.append(h('p', 'pp-coach-why', `Reserve ${reserve.cost}${reserve.source ? ` plus tapping ${reserve.source}` : ''}.`));
+        tacticsEl.append(details);
+      } else if (proposed) tacticsEl.append(h('p', 'pp-coach-why', proposed.error ?? 'Proposes abandoning the current line.'));
       const q = formatPendingQuestion(pending);
       const summary = formatPendingSummary(pending, proposal);
       if (proposal?.failed) {
@@ -211,7 +247,7 @@ export function createPlannerCoach({ doc = document, win = window } = {}) {
 
     // Chat log (skip DOM churn if unchanged so typing/selection stays smooth)
     const lines = Array.isArray(state?.chat) ? state.chat : [];
-    const sig = lines.map((item) => `${item.role ?? item.who}:${item.text ?? item.message ?? item.content ?? ''}`).join('\n');
+    const sig = lines.map(item => JSON.stringify([item.role ?? item.who, item.decision_n, item.attempt_n, item.text ?? item.message ?? item.content])).join('\n');
     if (chatLog.dataset.sig !== sig) {
       chatLog.dataset.sig = sig;
       chatLog.replaceChildren();
@@ -222,7 +258,8 @@ export function createPlannerCoach({ doc = document, win = window } = {}) {
           const who = item.role === 'user' || item.who === 'brad' ? 'You' : 'Steve';
           const text = item.text ?? item.message ?? item.content ?? '';
           const li = h('li', `pp-coach-line${who === 'You' ? ' pp-coach-line--you' : ''}`);
-          li.append(h('strong', '', `${who}: `), doc.createTextNode(text));
+          const decision = item.decision_n > 0 ? ` · #${item.decision_n}${item.attempt_n > 1 ? ` attempt ${item.attempt_n}` : ''}` : '';
+          li.append(h('strong', '', `${who}${decision} `), doc.createTextNode(text));
           chatLog.append(li);
         }
         chatLog.scrollTop = chatLog.scrollHeight;
@@ -245,11 +282,12 @@ export function createPlannerCoach({ doc = document, win = window } = {}) {
     if (!busy) void postJson('decision', { action: 'approve' });
   });
 
-  reconsiderBtn.addEventListener('click', () => {
+  reconsiderBtn.addEventListener('click', async () => {
     if (!busy) {
       const note = input.value.trim();
       if (note) input.value = '';
-      void postJson('decision', { action: 'reconsider', ...(note && { note }) });
+      const res = await postJson('decision', { action: 'reconsider', ...(note && { note }) });
+      if (!res.ok && note && !input.value) input.value = note;
     }
   });
 

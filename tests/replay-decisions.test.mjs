@@ -125,6 +125,32 @@ test('a replay redraws the decision with today\'s renderer and repairs the recor
   assert.equal(seen, '- Steve cast Reclamation Sage\nTurn 12 (Mage):\n  Draw:\n    - Mage drew a card\n  Precombat Main:\n    - Mage cast a spell');
 });
 
+test('tactical replays can compare independent valuation and sequence arms against an exact control', async (t) => {
+  const games = fs.mkdtempSync(path.join(os.tmpdir(), 'steve-tactics-replay-'));
+  t.after(() => fs.rmSync(games, { recursive: true, force: true }));
+  const id = 'fixture';
+  const dir = path.join(games, id);
+  fs.mkdirSync(dir);
+  const blocker = { id: 'p1', name: 'Blocker', power: 2, toughness: 2, choice_type: 'blocker' };
+  const attacker = { id: 'p2', name: 'Attacker', power: 5, toughness: 5 };
+  const prompt = '=== DECISION ===\nDecision: Select blockers\n';
+  fs.writeFileSync(path.join(dir, 'meta.json'), JSON.stringify({ id, mode: 'planning' }));
+  fs.writeFileSync(path.join(dir, 'decisions.jsonl'), JSON.stringify({ n: 1, action_type: 'GAME_SELECT', message: 'Select blockers',
+    initial_system_prompt: 'Recorded system', prompt, choices: [blocker], incoming_attackers: [attacker],
+    visible_state: { board: [{ is_you: true, name: 'Steve', life: 4, battlefield: [blocker] },
+      { is_you: false, name: 'Mage', life: 20, battlefield: [attacker] }] } }) + '\n');
+  const results = await replay({ scenarios: [{ id: 'combat', game: id, n: 1, correct: [{ blockers: 'p1:p2' }] }],
+    conditions: ['off', 'sequence', 'valuation', 'both'].map(tactical => ({ memory: 'recorded', recall: 'situated', prompt: 'recorded', exact: true, tactical })),
+    gamesDir: games, callModel: async () => ({ content: '{"blockers":"p1:p2"}' }), deckCards: () => [] });
+  assert.equal(results[0].user_prompt, prompt);
+  assert.match(results[1].user_prompt, /=== SEQUENCING ===/);
+  assert.doesNotMatch(results[1].user_prompt, /=== RESOURCE TRADEOFFS ===/);
+  assert.match(results[2].user_prompt, /=== RESOURCE TRADEOFFS ===[\s\S]*0?4 life/);
+  assert.doesNotMatch(results[2].user_prompt, /=== SEQUENCING ===/);
+  assert.match(results[3].user_prompt, /=== RESOURCE TRADEOFFS ===[\s\S]*=== SEQUENCING ===/);
+  assert.ok(results.every(result => result.score === 'right'));
+});
+
 test('prompt rewrite: held-out scenarios never reach GPT, and edits keep the answer format', async () => {
   const { collectCases, applyEdits } = await import('../tools/rewrite-prompt.mjs');
   const scenarios = [{ id: 'T', split: 'tune', label: 'keep?', correct: [{ choice: 'no' }], why: 'three lands' }, { id: 'H', split: 'held' }];

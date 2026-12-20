@@ -1,5 +1,6 @@
 import { taskMetrics } from './scheduler.mjs';
 import { describeMove } from './file-game.mjs';
+import { reviewTactics } from './tactical-review.mjs';
 
 const ATTENTION = /reject|failed|fallback|forced|held|stopped|superseded|retry|override/iu;
 const conflict = row => row.policy_trace?.compliance?.overall_disposition === 'HOLD' ||
@@ -27,7 +28,7 @@ function execution(row) {
     }));
 }
 
-export function plannerAudit(history, selectedN = null) {
+export function plannerAudit(history, selectedN = null, { tactical = null } = {}) {
   const decisions = history.decisions ?? [];
   const plans = history.plans ?? [];
   const lastPlan = plans.findLast(plan => Array.isArray(plan.ledger_after?.entries));
@@ -166,9 +167,15 @@ export function plannerAudit(history, selectedN = null) {
     attempts: (row.attempts ?? []).map(({ n, parsed, raw, move, error, result, observation, state_revision }) =>
       ({ n, request: parsed ?? raw ?? null, validated: move ?? null, error, result, observation, revision: state_revision })),
     coaching: row.coaching ?? [],
-    execution: execution(row), payments: row.delegated_payments ?? [],
+    ...(row.tactical || row.sequence_update || row.sequence_transition ? { tactical: row.tactical ?? null,
+      sequence_update: row.sequence_update ?? null, sequence_transition: row.sequence_transition ?? null } : {}),
+    execution: execution(row), payments: row.delegated_payments ?? [], activations: row.activation_transactions ?? [],
     events: eventsAt(row.n),
     following: following ? { n: following.n, events: eventsAt(following.n) } : null,
   };
+  if (tactical) {
+    frame.tactical_preview = reviewTactics({ ...row, ...frame.before,
+      incoming_attackers: visible?.incoming_attackers ?? row.incoming_attackers ?? [] }, tactical);
+  }
   return { overview, timeline, frame, tasks };
 }

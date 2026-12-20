@@ -149,6 +149,8 @@ test('a complete match keeps two linked records, isolated seats, no hidden state
   assert.equal(steven.meta.workshop, undefined, 'Steven\'s game never joins the Workshop deck history');
   assert.equal(steven.meta.model, steve.meta.model, 'same model');
   assert.equal(steven.meta.env_version, steve.meta.env_version, 'same rungs');
+  assert.equal(steve.meta.tactical_review, 'both');
+  assert.equal(steven.meta.tactical_review, steve.meta.tactical_review, 'the same tactical tracks reach both seats');
   // Symmetrical instrumentation: both seats have decisions, receipts and a result with the match block.
   for (const g of [steve, steven]) {
     assert.ok(g.decisions.length >= 1, `${g.meta.match.seat} recorded decisions`);

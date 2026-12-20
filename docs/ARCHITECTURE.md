@@ -17,6 +17,10 @@ Magic Steve runs as one Node server with a cockpit at `/controls` (port 3740 via
 
 ## Commander observations and decisions
 
+Every live run mode enables both tactical review inputs to the executor by default. [tactical-sequence.mjs](../server/magic/tactical-sequence.mjs) checks submitted sequence metadata against visible card identities and holds one line in the game loop. Only observed checkpoints advance it. The live loop records the line update, later transitions and the exact advice shown with the decision. [combat-valuation.mjs](../server/magic/combat-valuation.mjs) compares simple block outcomes from the same position, with no persistent valuation score. Both supply evidence to Steve's ordinary decision. The legality checks, Warden and XMage still govern the submitted move. [Operator guide](MAGIC.md#tactical-review)
+
+[activation-transactions.mjs](../server/magic/activation-transactions.mjs) keeps one journal per seat and game for Groundskeeper's land return. `play.mjs` asks it to `guard` a move before the Warden, tells it what was `accepted` after the bridge answered, and `reconcile`s each new priority position, reading the observation's stack when the decision has none. A failed result becomes a planner regression only through an explicit, still-current dependency (`activationDependencies`, `activationRegression`). The journal never moves a card or treats an accepted submission as the result. [Operator guide](MAGIC.md#activation-transactions)
+
 | Component | Responsibility |
 | --- | --- |
 | XMage | Authoritative environment and legal opportunities to act |

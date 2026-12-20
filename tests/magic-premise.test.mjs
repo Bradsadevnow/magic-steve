@@ -96,13 +96,16 @@ test('Ketramose P11 regression: Fatal Push intended to destroy indestructible Ke
   assert.match(contradiction.premise_assessment.card_text, /Destroy target creature/i);
 });
 
+// Criteria here are stand-ins for the premise under test. Each is still in the future on this board, because an
+// objective or task that is already true is refused (environment 52). Losing indestructible has no criterion kind,
+// so Shadowspear on the battlefield stands in for task 1.
 test('Counterexample 1: conditional plan removing indestructible first (Shadowspear) then destroying Ketramose is admitted', () => {
   const board = ketramoseBoard();
   const base = seedBaseLedger(board);
   const r = applyOps(base, [
     { op: 'establish', type: 'objective', for: 'strategy1', text: 'Remove Ketramose after stripping indestructible', criteria: [{ kind: 'control', player: 'opponent', name: 'Ketramose, the New Dawn', max: 0 }], why: 'Need Shadowspear first' },
     { op: 'establish', type: 'plan', for: 'objective1', text: 'Activate Shadowspear to make Ketramose lose indestructible, then Fatal Push it', why: 'Two-step removal' },
-    { op: 'establish', type: 'task', for: 'plan1', text: 'Activate Shadowspear so Ketramose loses indestructible', criteria: [{ kind: 'control', player: 'opponent', name: 'Ketramose, the New Dawn', count: 1 }], why: 'Strip indestructible' },
+    { op: 'establish', type: 'task', for: 'plan1', text: 'Activate Shadowspear so Ketramose loses indestructible', criteria: [{ kind: 'control', player: 'you', name: 'Shadowspear', count: 1 }], why: 'Strip indestructible' },
     { op: 'establish', type: 'task', for: 'plan1', text: 'Cast Fatal Push on Ketramose after it loses indestructible', after: ['task1'], criteria: [{ kind: 'cast', name: 'Fatal Push' }, { kind: 'control', player: 'opponent', name: 'Ketramose, the New Dawn', max: 0 }], why: 'Now destroyable' },
   ], { turn: 5, board, planning: 2 });
 
@@ -137,7 +140,7 @@ test('Counterexample 4: speculative strategy involving hidden information is adm
   const board = ketramoseBoard();
   const base = seedBaseLedger(board);
   const r = applyOps(base, [
-    { op: 'establish', type: 'objective', for: 'strategy1', text: 'Hold interaction for their unknown counterspell', criteria: [{ kind: 'control', player: 'you', name: 'Six', count: 1 }], why: 'Speculative play around Force of Negation' },
+    { op: 'establish', type: 'objective', for: 'strategy1', text: 'Hold interaction for their unknown counterspell', criteria: [{ kind: 'life', player: 'opponent', max: 0 }], why: 'Speculative play around Force of Negation' },
     { op: 'establish', type: 'plan', for: 'objective1', text: 'Bait countermagic before committing threats', why: 'Respect hidden hand' },
   ], { turn: 5, board, planning: 2 });
 
@@ -221,18 +224,18 @@ test('Atomic task ordering: bundled multi-step prose task is rejected while atom
   const board = ketramoseBoard();
   const base = seedBaseLedger(board);
   const bundled = applyOps(base, [
-    { op: 'establish', type: 'objective', for: 'strategy1', text: 'Win with Psychic Frog', criteria: [{ kind: 'control', player: 'you', name: 'Six', count: 1 }], why: 'Close game' },
+    { op: 'establish', type: 'objective', for: 'strategy1', text: 'Win with Psychic Frog', criteria: [{ kind: 'life', player: 'opponent', max: 0 }], why: 'Close game' },
     { op: 'establish', type: 'plan', for: 'objective1', text: 'Give Psychic Frog flying and attack', why: 'Evasion' },
-    { op: 'establish', type: 'task', for: 'plan1', text: 'Activate Psychic Frog flying, then attack with it', criteria: [{ kind: 'control', player: 'you', name: 'Six', count: 1 }], why: 'Bundled' },
+    { op: 'establish', type: 'task', for: 'plan1', text: 'Activate Psychic Frog flying, then attack with it', criteria: [{ kind: 'life', player: 'opponent', max: 15 }], why: 'Bundled' },
   ], { turn: 14, board, planning: 2 });
 
   assert.ok(bundled.rejected.some(r => /atomic action/i.test(r.error)));
 
   const atomic = applyOps(base, [
-    { op: 'establish', type: 'objective', for: 'strategy1', text: 'Win with Psychic Frog', criteria: [{ kind: 'control', player: 'you', name: 'Six', count: 1 }], why: 'Close game' },
+    { op: 'establish', type: 'objective', for: 'strategy1', text: 'Win with Psychic Frog', criteria: [{ kind: 'life', player: 'opponent', max: 0 }], why: 'Close game' },
     { op: 'establish', type: 'plan', for: 'objective1', text: 'Give Psychic Frog flying before blockers, then attack', why: 'Evasion' },
-    { op: 'establish', type: 'task', for: 'plan1', text: 'Activate Psychic Frog flying', window: 'before_blockers', criteria: [{ kind: 'control', player: 'you', name: 'Six', count: 1 }], why: 'Grant evasion first' },
-    { op: 'establish', type: 'task', for: 'plan1', text: 'Attack with Psychic Frog', after: ['task1'], window: 'combat', criteria: [{ kind: 'control', player: 'you', name: 'Six', count: 1 }], why: 'Swing in combat' },
+    { op: 'establish', type: 'task', for: 'plan1', text: 'Activate Psychic Frog flying', window: 'before_blockers', criteria: [{ kind: 'life', player: 'opponent', max: 15 }], why: 'Grant evasion first' },
+    { op: 'establish', type: 'task', for: 'plan1', text: 'Attack with Psychic Frog', after: ['task1'], window: 'combat', criteria: [{ kind: 'life', player: 'opponent', max: 15 }], why: 'Swing in combat' },
   ], { turn: 14, board, planning: 2 });
 
   assert.equal(atomic.rejected.length, 0);

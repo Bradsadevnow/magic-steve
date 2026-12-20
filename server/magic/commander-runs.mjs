@@ -7,6 +7,7 @@ import { loadRules } from './rules.mjs';
 import { getDeckMemoryRevision } from '../deck-memory.mjs';
 import { getMagicRecallConfig } from '../memory.mjs';
 import { ENV_VERSION, pinCommanderPrompts } from './decide.mjs';
+import { DEFAULT_TACTICAL_REVIEW, tacticalMode } from './tactical-sequence.mjs';
 
 const modes = new Set(['coaching', 'autonomous', 'benchmark']);
 
@@ -89,8 +90,10 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
     });
     // Steve vs. Steven (2026-12-18): the opponent seat is a second instance of Steve's loop instead of XMage's AI.
     const opponentPilot = input.opponent_pilot === 'steven' ? 'steven' : 'xmage';
+    const tactical = tacticalMode(input.tactical_review ?? DEFAULT_TACTICAL_REVIEW) ?? 'off';
     const setup = { format, steve: input.steve, opponent: input.opponent, opponent_pilot: opponentPilot, provider: pilot.provider, count, run, temperature, rules, shared,
       deck_memory: emptyChosen ? 'empty' : 'latest', review: input.review !== false,
+      tactical_review: tactical,
       ...(input.model != null && { model: pilot.model }) };
     return {
       setup,
@@ -107,11 +110,13 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
         prompt_mode: promptMode,
         retrieval_mode: retrievalMode,
         policy_mode: policyMode,
+        tactical_review: tactical,
         knowledge_routing: knowledgeRouting,
         knowledge_revisions: library.map(({ id, revision }) => ({ id, revision })),
         rules: rules ? { effective: rulesData.effective } : null,
       },
       input: { mode: 'knowledge', run_mode: run, launch: true, file, rules, temperature, ...(opponentPilot === 'steven' && { opponent: 'steven' }),
+        tactical_review: tactical,
         calibration, paused: calibration || input.paused === true, review: calibration || input.review !== false },
       table: { format, deck: steve, opponent, files, pilot, rulesData, library, emptyMemory: memoryMode === 'empty', memoryBranch, pinnedRevision, recallConfig, promptMode, retrievalMode, policyMode, knowledgeRouting, pinnedPrompts, promptSha },
     };

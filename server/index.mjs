@@ -42,6 +42,7 @@ import { debriefGame, talkAtTable } from './magic/debrief.mjs';
 import net from 'node:net';
 import { gamesDir, readGames } from './magic/record.mjs';
 import { plannerAudit } from './magic/planner-audit.mjs';
+import { DEFAULT_TACTICAL_REVIEW, tacticalMode } from './magic/tactical-sequence.mjs';
 import { judgeMemoryUse, listRecentGames } from './magic/memory-use.mjs';
 import { trackedDecks, trackRecords } from './magic/track-records.mjs';
 import { summarize } from './magic/summarize.mjs';
@@ -922,6 +923,7 @@ const server = http.createServer(async (req, res) => {
         const opponent = body.opponent ? workshop.resolve(body.opponent) : deck;
         const run = ['coaching', 'autonomous', 'benchmark'].includes(body.run) ? body.run : 'coaching';
         return answer({ table: await magic.start({ mode: 'knowledge', run_mode: run, launch: true, file: run !== 'benchmark', rules: body.rules !== false,
+          tactical_review: body.tactical_review,
           ...(body.opponent_pilot === 'steven' && { opponent: 'steven' }) }, { deck, opponent }) });
       }
       if (action === 'recap') {
@@ -1128,7 +1130,8 @@ const server = http.createServer(async (req, res) => {
             const selected = reqUrl.searchParams.get('n');
             if (selected != null && !/^[1-9][0-9]*$/u.test(selected)) return sendJson(res, 400, { ok: false, error: 'That is not a decision number.' });
             if (!history) return sendJson(res, 404, { ok: false, error: 'No such game.' });
-            return sendJson(res, 200, { ok: true, ...plannerAudit(history, selected == null ? null : Number(selected)) });
+            return sendJson(res, 200, { ok: true, ...plannerAudit(history, selected == null ? null : Number(selected),
+              { tactical: tacticalMode(reqUrl.searchParams.get('tactical') ?? DEFAULT_TACTICAL_REVIEW) }) });
           }
           return history ? sendJson(res, 200, { ok: true, ...history }) : sendJson(res, 404, { ok: false, error: 'No such game.' });
         }
@@ -1146,7 +1149,7 @@ const server = http.createServer(async (req, res) => {
       if (what === 'stop') return sendJson(res, 200, { ok: true, ...magic.stop() });
       if (what === 'review') return sendJson(res, 200, { ok: true, ...magic.setReview(body.on) });
       if (what === 'decision') return sendJson(res, 200, { ok: true, ...magic.decide(body) });
-      if (what === 'chat') return sendJson(res, 200, { ok: true, ...(await magic.chat(body.message)) });
+      if (what === 'chat') return sendJson(res, 200, { ok: true, ...(await magic.chat(body.message, body.target)) });
       // The memory inspector's consistency reading, on GPT. Written to the game's own folder only.
       if (what === 'memory-use') {
         const cfg = getOpenAiConfig();

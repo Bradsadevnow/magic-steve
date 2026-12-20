@@ -51,9 +51,10 @@ export function drawSchedule(document, root, decisions) {
   const sums = el('p', 'subtext ts-tally', `This game: took a ready task ${tally.took_ready} · passed with one ready ${tally.passed} · other move ${tally.other_move} · none ready ${tally.none_ready}`);
   root.replaceChildren(head, move, lanes, sums,
     el('p', 'subtext ts-note', 'Feasibility only. Steve retains discretion to defer a ready task.'));
-  const withTrace = [...(decisions || [])].reverse().find(d => d.policy_trace || d.delegated_payments?.length);
+  const withTrace = [...(decisions || [])].reverse().find(d => d.policy_trace || d.delegated_payments?.length || d.activation_transactions?.length);
   if (withTrace) {
-    root.append(renderWireSteve(document, { ...withTrace.policy_trace, delegated_payments: withTrace.delegated_payments }, { decisionN: withTrace.n, turn: withTrace.turn }));
+    root.append(renderWireSteve(document, { ...withTrace.policy_trace, delegated_payments: withTrace.delegated_payments,
+      activation_transactions: withTrace.activation_transactions }, { decisionN: withTrace.n, turn: withTrace.turn }));
   }
 }
 
@@ -74,7 +75,8 @@ export function renderWireSteve(document, trace, { decisionN = null, turn = null
   if (!trace) return panel;
 
   const head = el('div', 'ws-head');
-  const titleText = `📡 WireSteve Policy Trace${decisionN != null ? ` · #${decisionN}` : ''}${turn != null ? ` · T${turn}` : ''}`;
+  const title = trace.activation_transactions?.length ? 'WireSteve' : 'WireSteve Policy Trace';
+  const titleText = `📡 ${title}${decisionN != null ? ` · #${decisionN}` : ''}${turn != null ? ` · T${turn}` : ''}`;
   head.append(
     el('h4', 'ws-title', titleText),
     el('span', `ws-mode ws-mode-${trace.policy_mode || 'shadow'}`, trace.policy_mode || 'shadow'),
@@ -118,6 +120,22 @@ export function renderWireSteve(document, trace, { decisionN = null, turn = null
     if (observed?.resources_restored != null) details.append(el('p', 'ws-text',
       `Resources restored · ${observed.resources_restored ? 'Yes' : 'No'}`));
     if (payment.live_validation || observed?.reason) details.append(el('p', 'ws-text', payment.live_validation ?? observed.reason));
+    panel.append(details);
+  }
+
+  for (const receipt of trace.activation_transactions ?? []) {
+    const details = el('details', 'ws-row');
+    const label = receipt.event === 'duplicate_held' ? 'Duplicate held' : receipt.status;
+    const target = receipt.target ? `→ ${receipt.target_name} (${receipt.target})` : '· Selecting target';
+    details.append(el('summary', null, `Groundskeeper ${target} · ${label}`));
+    details.append(el('p', 'ws-text', `Source ${receipt.source} · ${receipt.ability}`));
+    details.append(el('p', 'ws-text', `Activation accepted at #${receipt.activation_decision}${receipt.activation_receipt ? ` · ${receipt.activation_receipt}` : ''}`));
+    if (receipt.target_decision != null) details.append(el('p', 'ws-text',
+      `Target accepted at #${receipt.target_decision}${receipt.target_receipt ? ` · ${receipt.target_receipt}` : ''}`));
+    if (receipt.reason) details.append(el('p', 'ws-text', receipt.reason));
+    if (receipt.dependencies?.length) {
+      details.append(el('p', 'ws-text', `Dependencies · ${receipt.dependencies.map(ref => ref.type === 'sequence' ? `sequence from #${ref.id}` : ref.id).join(', ')}`));
+    }
     panel.append(details);
   }
 

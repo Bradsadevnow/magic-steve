@@ -295,6 +295,8 @@ export async function replay({ scenarios, conditions, repeats = 1, gamesDir, cal
   const decide = await import('../server/magic/decide.mjs');
   const play = await import('../server/magic/play.mjs');
   const plans = await import('../server/magic/plans.mjs');
+  const { reviewTactics, tacticalPrompt } = await import('../server/magic/tactical-review.mjs');
+  const { tacticalMode } = await import('../server/magic/tactical-sequence.mjs');
   const results = [];
   const games = new Map();
   for (const sc of scenarios) {
@@ -423,6 +425,14 @@ export async function replay({ scenarios, conditions, repeats = 1, gamesDir, cal
               trialPrompt = rebuildPrompt(trialPrompt, projected.lessons);
             }
           }
+          if (c.tactical) {
+            const tactical = tacticalMode(c.tactical);
+            const notes = tacticalPrompt(reviewTactics(p, tactical), tactical, p);
+            const sections = splitSections(trialPrompt);
+            const baseline = sections.filter(section => !['RESOURCE TRADEOFFS', 'CURRENT SEQUENCE', 'SEQUENCING'].includes(section.name));
+            if (baseline.length !== sections.length) trialPrompt = baseline.map(section => section.lines.join('\n').trimEnd()).join('\n\n');
+            if (notes) trialPrompt = `${notes}\n\n${trialPrompt}`;
+          }
           out.messages = [{ role: 'system', content: c.opening ? referenceSystem : assembled.system }, { role: 'user', content: trialPrompt }];
           out.request_settings = { temperature: meta.temperature ?? 0.2, enableThinking: meta.thinking ?? false, maxTokens: c.intervention || decisionPrompt ? Number(meta.max_tokens) || 300 : Math.max(Number(meta.max_tokens) || 0, 4096) };
           const executorStarted = Date.now();
@@ -474,7 +484,7 @@ export function summarize(results) {
   const by = new Map();
   for (const r of results.filter(x => !x.error || x.result)) {
     const key = `${r.memory}${r.shown != null ? ` ×${r.shown}` : ''} · ${r.recall} · ${/\.json$/iu.test(r.prompt) ? path.basename(r.prompt) : r.prompt}`;
-    const condition = r.intervention ? `${key} · ${r.intervention}` : key;
+    const condition = [key, r.intervention, r.tactical && `tactical ${r.tactical}`].filter(Boolean).join(' · ');
     const s = by.get(condition) || { asked: 0, right: 0, wrong: 0, unscored: 0, legal: 0, tokens: [], quadrants: {} };
     s.asked++;
     s[r.score]++;
@@ -515,8 +525,16 @@ async function main() {
   }
   else if (args.game && args.decisions) scenarios = args.decisions.map(n => ({ id: `${args.game}#${n}`, game: args.game, n: Number(n) }));
   else throw new Error('Give --scenarios <file>, or --game <id> --decisions 1,2,3.');
-  const conditions = args.openingMatrix ? openingConditions() : decisionPrompt
+  let conditions = args.openingMatrix ? openingConditions() : decisionPrompt
     || args.recordedDecision ? [{ memory: 'recorded', recall: 'situated', prompt: 'recorded', intervention: 'baseline', exact: true }] : conditionsFor(args);
+  if (args.tactical) {
+    const modes = String(args.tactical).split(',').map(mode => mode.trim());
+    if (modes.some(mode => !['off', 'both', 'sequence', 'valuation'].includes(mode))) throw new Error('Use --tactical off,sequence,valuation,both.');
+    conditions = conditions.flatMap(condition => modes.map(mode => ({ ...condition, tactical: mode })));
+  } else if (!args.asRecorded && !args.recordedDecision && !args['decision-prompt'] && !args.openingMatrix) {
+    const { DEFAULT_TACTICAL_REVIEW } = await import('../server/magic/tactical-sequence.mjs');
+    conditions = conditions.map(condition => ({ ...condition, tactical: DEFAULT_TACTICAL_REVIEW }));
+  }
   if (args.openingMatrix) {
     if (args['recall-config']) throw new Error('The opening matrix uses the recorded recall settings.');
     args.repeats = Math.max(2, args.repeats === 1 ? 3 : args.repeats);
