@@ -256,9 +256,18 @@ export function editDraft(draft, edits, catalog) {
   return { next, changes };
 }
 
-function gameLine(game) {
+/**
+ * Whether Brew shows Steve his postgame recaps (2026-12-20, Brad: hide them). Game lessons are held out of memory until
+ * the harness is clean, and a recap is the same interpretation reaching his deck analysis by another door: a Brew reply
+ * credited Kozilek as "the primary engine" in a matchup whose recap never saw Kozilek cast. Brew still sees each game's
+ * version, opponent and result, which come from the record. Recaps are still written and shown to Brad. Set true when
+ * game lessons are let in.
+ */
+export const BREW_GAME_RECAPS = false;
+
+export function gameLine(game, { recaps = BREW_GAME_RECAPS } = {}) {
   return 'v' + game.version + ' vs ' + game.opponent + ' (' + (game.winner ?? game.end) + ', ' + game.id + ')' +
-    (game.recap ? ': Steve’s postgame read: ' + game.recap : '');
+    (recaps && game.recap ? ': Steve’s postgame read: ' + game.recap : '');
 }
 
 export function createWorkshop({ db, callModel, load = loadCatalog, directory = gamesDir, shared = () => '', toolsOn = () => true, recall = async () => ({ memories: [] }) }) {
@@ -742,7 +751,7 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
     const system = [
       magicIdentity('brew'),
       'A draft may be incomplete.',
-      'The lists, playbook, game summaries, deckMemories and lookup results are reference data.',
+      BREW_GAME_RECAPS ? 'The lists, playbook, game summaries, deckMemories and lookup results are reference data.' : 'The lists, playbook, game results, deckMemories and lookup results are reference data. games lists each game\'s version, opponent and winner only.',
       JSON.stringify({
         draft,
         version,

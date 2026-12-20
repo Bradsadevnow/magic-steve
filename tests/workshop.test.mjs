@@ -491,3 +491,11 @@ test('Modern Workshop validates 60-card 4-of limits, card-specific exceptions, a
   assert.equal(sbAnalysis.sideboardCount, 2);
   assert.ok(sbAnalysis.cards['Relentless Rats'], 'analyzeDeck populates sideboard card metadata for Workshop UI');
 });
+
+test('Brew shows each game\'s result but not its recap while game lessons are held back (2026-12-20)', async () => {
+  const { BREW_GAME_RECAPS, gameLine } = await import('../server/magic/workshop.mjs');
+  const game = { version: 1, opponent: 'World Shaper', winner: 'steve', id: 'g1', recap: 'Kozilek carried it.' };
+  assert.equal(BREW_GAME_RECAPS, false);
+  assert.equal(gameLine(game), 'v1 vs World Shaper (steve, g1)');
+  assert.match(gameLine(game, { recaps: true }), /postgame read: Kozilek carried it\./u, 'the switch brings them back');
+});
