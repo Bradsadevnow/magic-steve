@@ -30,16 +30,25 @@ function brainConfig(choice) {
   return openAi ? { provider: 'openai', ...openAi } : null;
 }
 
-// The Table's Local/OpenAI toggle also picks the chat's brain (2026-12-13, D-021); the background jobs keep theirs.
-let chatBrain = null;
-/** Point the live chat at 'local' or 'openai'; null goes back to STEVE_BRAIN. */
+// The Table's Local/OpenAI toggle also picks the chat's brain (2026-12-13, D-021) unless the Chat & memory panel pins
+// one (chatBrain 'local' or 'openai', 2026-12-20: flipping the Table to Gemma for a game used to move chat with it).
+// The background jobs keep theirs.
+let tableBrain = null;
+/** The Table's brain, 'local' or 'openai'; null goes back to STEVE_BRAIN. Chat follows it unless pinned. */
 export function setChatBrain(choice) {
-  chatBrain = choice === 'local' || choice === 'openai' ? choice : null;
+  tableBrain = choice === 'local' || choice === 'openai' ? choice : null;
+}
+
+/** Which brain the live chat uses: the panel's pin, else the Table's, else STEVE_BRAIN. */
+export function chatBrainChoice() {
+  const pinned = getLlmConfig().chatBrain;
+  if (pinned === 'local' || (pinned === 'openai' && getOpenAiConfig())) return pinned;
+  return tableBrain ?? brainChoice('STEVE_BRAIN');
 }
 
 /** The live chat's brain, or null to use the local model the old way. */
 export function getChatConfig() {
-  return brainConfig(chatBrain ?? brainChoice('STEVE_BRAIN'));
+  return brainConfig(chatBrainChoice());
 }
 
 /** The background jobs' brain, or null when they have none (no key, and not told to think locally). */

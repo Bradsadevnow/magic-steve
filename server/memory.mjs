@@ -43,7 +43,11 @@ const DEFAULT_LLM_CONFIG = {
   maxTokens: 1536,
   sleepThresholdTokens: 10_000,
   autoSleep: false,
+  // The chat's brain (2026-12-20): 'table' follows the Table's Local/OpenAI button; 'local' or 'openai' stays put
+  // whatever the Table plays on. Brew chat in the Workshop follows it too.
+  chatBrain: 'table',
 };
+export const CHAT_BRAINS = Object.freeze(['table', 'local', 'openai']);
 export const THINKING_EFFORTS = Object.freeze(['none', 'low', 'medium', 'high', 'xhigh', 'max']);
 export const DEFAULT_MAGIC_RECALL_CONFIG = Object.freeze({
   algorithm: 'situated',
@@ -740,6 +744,7 @@ export function saveLlmConfig(patch = {}) {
       ? { sleepThresholdTokens: Math.max(400, Math.min(32000, Math.round(Number(patch.sleepThresholdTokens)))) }
       : {}),
     ...(typeof patch.autoSleep === 'boolean' ? { autoSleep: patch.autoSleep } : {}),
+    ...(CHAT_BRAINS.includes(patch.chatBrain) ? { chatBrain: patch.chatBrain } : {}),
   };
   fs.writeFileSync(LLM_CONFIG_PATH, JSON.stringify(next, null, 2), 'utf8');
   return next;
@@ -758,6 +763,7 @@ export function getPublicLlmConfig() {
     maxTokens: cfg.maxTokens,
     sleepThresholdTokens: cfg.sleepThresholdTokens,
     autoSleep: cfg.autoSleep,
+    chatBrain: CHAT_BRAINS.includes(cfg.chatBrain) ? cfg.chatBrain : 'table',
   };
 }
 

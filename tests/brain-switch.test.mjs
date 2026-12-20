@@ -29,7 +29,9 @@ async function setup(t, env) {
     }
     fs.rmSync(root, { recursive: true, force: true });
   });
-  return import(pathToFileURL(path.join(root, 'server', 'llm.mjs')).href);
+  const llm = await import(pathToFileURL(path.join(root, 'server', 'llm.mjs')).href);
+  // The Chat & memory panel's pin lives in the temporary copy's data/llm_config.json, never Steve's real one.
+  return { ...llm, pinChat: (chatBrain) => fs.writeFileSync(path.join(root, 'data', 'llm_config.json'), JSON.stringify({ chatBrain })) };
 }
 
 function fakeModels(t) {
@@ -79,4 +81,20 @@ test('a local brain works without any OpenAI key; only pictures need one', async
   assert.equal(llm.getJobsConfig().provider, 'local');
   assert.equal(llm.getJobsConfig().apiKey, null);
   assert.equal(llm.getOpenAiConfig(), null);
+});
+
+test('the chat brain pin outlasts the Table button; "table" follows it (2026-12-20)', async (t) => {
+  const llm = await setup(t, { STEVE_BRAIN: 'openai', STEVE_OPENAI_API_KEY: 'fixture-key' });
+  llm.setChatBrain('local');
+  assert.equal(llm.getChatConfig().provider, 'local', 'unpinned, chat follows the Table to Gemma');
+  llm.pinChat('openai');
+  assert.equal(llm.getChatConfig().provider, 'openai', 'pinned to OpenAI, a Gemma game leaves chat alone');
+  llm.pinChat('local');
+  llm.setChatBrain('openai');
+  assert.equal(llm.getChatConfig().provider, 'local');
+  llm.pinChat('table');
+  assert.equal(llm.getChatConfig().provider, 'openai');
+  const noKey = await setup(t, { STEVE_BRAIN: 'local' });
+  noKey.pinChat('openai');
+  assert.equal(noKey.getChatConfig().provider, 'local', 'an OpenAI pin without a key falls back instead of breaking chat');
 });

@@ -967,7 +967,7 @@ test('cockpit streams previews and thinking, keeps controls consistent, and hand
   ctx.renderBrain(brain);
   assert.equal(el('thinking-options').hidden, false);
   assert.equal(el('thinking-effort').value, 'low');
-  assert.equal(el('live-model-status').textContent, 'OpenAI');
+  assert.equal(el('live-model-status').textContent, '✨ OpenAI (follows table)');
   assert.equal(el('token-pressure').hidden, true, 'a missing snapshot hides the meter');
   ctx.renderBrain({ ...brain, pressure: { totalTokens: 2400, thresholdTokens: 10000, percent: 24 } });
   assert.equal(el('token-pressure').hidden, false);

@@ -444,7 +444,8 @@ function getBrainSnapshot() {
     activity,
     conversationActivity: getConversationActivity('main', activity),
     activities: listActivities(),
-    llm: { ...getPublicLlmConfig(), liveProvider: openAi ? 'openai' : 'unsloth' },
+    llm: { ...getPublicLlmConfig(), liveProvider: openAi ? 'openai' : 'unsloth',
+      nextModel: getChatConfig()?.chatModel || getPublicLlmConfig().model || null, hasOpenAi: Boolean(getOpenAiConfig()) },
     affect: {
       ...getAffectState(),
       mood: getAffectMoodLabel(),
@@ -971,6 +972,7 @@ const server = http.createServer(async (req, res) => {
       setChatBrain(next);
       const info = magicBrainInfo();
       broadcast({ type: 'magic_brain', ...info });
+      broadcastBrain(); // the chat panel's "next reply" changes with it when chat follows the Table
       return sendJson(res, 200, { ok: true, ...info });
     } catch (error) {
       return sendJson(res, 400, { ok: false, error: error.message });
@@ -1469,6 +1471,9 @@ const server = http.createServer(async (req, res) => {
   if (req.method === 'POST' && pathname === '/api/llm/config') {
     try {
       const body = await readJsonBody(req);
+      if (body.chatBrain === 'openai' && !getOpenAiConfig()) {
+        return sendJson(res, 400, { ok: false, error: 'Set STEVE_OPENAI_API_KEY in .env.local to chat on OpenAI.' });
+      }
       saveLlmConfig(body);
       broadcastBrain();
       return sendJson(res, 200, { ok: true, brain: getBrainSnapshot() });

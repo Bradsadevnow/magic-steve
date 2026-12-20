@@ -80,6 +80,7 @@ const memorySettingsStatus = document.getElementById('memory-settings-status');
 const llmThreshold = document.getElementById('llm-threshold');
 const toggleAutoSleep = document.getElementById('toggle-autosleep');
 const saveMemoryBtn = document.getElementById('save-memory-settings');
+const chatBrainInputs = [...document.querySelectorAll('input[name="chat-brain"]')];
 const memorySettingsDraft = new Map();
 let memorySettingsSaving = false;
 
@@ -958,8 +959,18 @@ function renderBrain(brain) {
 
   if (brain.llm) {
     syncThinkingLevel();
-    liveModelStatus.textContent = brain.llm.liveProvider === 'openai' ? 'OpenAI'
-      : brain.llm.liveProvider === 'unsloth' ? 'Local · Unsloth Studio' : '—';
+    // The brain the next reply goes to and its model; "follows table" says why it may change under a game.
+    const where = brain.llm.liveProvider === 'openai' ? '✨ OpenAI' : brain.llm.liveProvider === 'unsloth' ? '🏠 Local' : '—';
+    const follows = (brain.llm.chatBrain ?? 'table') === 'table' ? ' (follows table)' : '';
+    liveModelStatus.textContent = `${where}${brain.llm.nextModel ? ` · ${brain.llm.nextModel}` : ''}${follows}`;
+    if (!memorySettingsDraft.has('chatBrain')) {
+      for (const input of chatBrainInputs) input.checked = input.value === (brain.llm.chatBrain ?? 'table');
+    }
+    const openAiOption = chatBrainInputs.find(input => input.value === 'openai');
+    if (openAiOption) {
+      openAiOption.disabled = brain.llm.hasOpenAi === false;
+      openAiOption.closest('label').title = brain.llm.hasOpenAi === false ? 'Set STEVE_OPENAI_API_KEY in .env.local to chat on OpenAI' : '';
+    }
     if (!memorySettingsDraft.has('sleepThresholdTokens')) {
       llmThreshold.value = String(brain.llm.sleepThresholdTokens ?? llmThreshold.defaultValue);
     }
@@ -1183,11 +1194,12 @@ async function supersedeFact(id) {
 
 function syncMemorySettings() {
   llmThreshold.disabled = toggleAutoSleep.disabled = memorySettingsSaving || !currentBrain?.llm;
+  for (const input of chatBrainInputs) if (input.value !== 'openai' || currentBrain?.llm?.hasOpenAi !== false) input.disabled = llmThreshold.disabled;
   saveMemoryBtn.disabled = llmThreshold.disabled || !memorySettingsDraft.size;
 }
 
 function editMemorySetting(key, value) {
-  if (value === currentBrain?.llm?.[key]) memorySettingsDraft.delete(key);
+  if (value === (currentBrain?.llm?.[key] ?? (key === 'chatBrain' ? 'table' : undefined))) memorySettingsDraft.delete(key);
   else memorySettingsDraft.set(key, value);
   memorySettingsStatus.textContent = '';
   syncMemorySettings();
@@ -1206,7 +1218,7 @@ async function saveMemorySettings(event) {
       body: JSON.stringify(Object.fromEntries(memorySettingsDraft)),
     });
     const data = await res.json().catch(() => ({}));
-    if (!res.ok || !data.ok) throw new Error(data.error || 'Could not save memory settings.');
+    if (!res.ok || !data.ok) throw new Error(data.error || 'Could not save chat & memory settings.');
     memorySettingsDraft.clear();
     renderBrain(data.brain);
     memorySettingsStatus.textContent = 'Saved';
@@ -1383,6 +1395,7 @@ chatInput.addEventListener('keydown', (e) => {
 
 llmThreshold.addEventListener('input', () => editMemorySetting('sleepThresholdTokens', llmThreshold.valueAsNumber));
 toggleAutoSleep.addEventListener('change', () => editMemorySetting('autoSleep', toggleAutoSleep.checked));
+for (const input of chatBrainInputs) input.addEventListener('change', () => { if (input.checked) editMemorySetting('chatBrain', input.value); });
 memoryPreferences.addEventListener('submit', saveMemorySettings);
 syncMemorySettings();
 

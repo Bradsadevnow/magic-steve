@@ -184,7 +184,7 @@ This is the Magic Steve fork. D-001 to D-014 were made for main Steve and came w
 
 **Context.** Tools were all off unless `STEVE_TOOLS` was on, because web search reads a hostile edge and the rickroll acts on Brad's screen. Brad wants Steve to help pick decks and set up matches from chat ("make it ai native"), and his launcher never sets `STEVE_TOOLS`.
 
-**Decision.** `find_decks` and `suggest_match` are on unless `STEVE_TOOLS` is off. They only read the deck folders, and a suggestion is a card that fills the Table's setup when Brad clicks it; Brad still deals. `web_search` and `rickroll` keep the old rule: off unless `STEVE_TOOLS` is on (`liveSpec`). Every nomination still goes through the gate. The chat's brain follows the Table's Local/OpenAI toggle; background jobs keep their own.
+**Decision.** `find_decks` and `suggest_match` are on unless `STEVE_TOOLS` is off. They only read the deck folders, and a suggestion is a card that fills the Table's setup when Brad clicks it; Brad still deals. `web_search` and `rickroll` keep the old rule: off unless `STEVE_TOOLS` is on (`liveSpec`). Every nomination still goes through the gate. The chat's brain follows the Table's Local/OpenAI toggle; background jobs keep their own. (2026-12-20: Brad asked for chat to be pinnable apart from the Table; **Follow table** keeps this behavior and stays the default. See [architecture](ARCHITECTURE.md).)
 
 **Consequence.** Steve's chat prompt now carries a short tools section and a `tool` key by default. `STEVE_TOOLS=off` restores the tool-free prompt exactly. ([FEATURES.md](../FEATURES.md#steves-tools-his-hands), [ARCHITECTURE.md](ARCHITECTURE.md))
 

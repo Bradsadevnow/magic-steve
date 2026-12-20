@@ -876,7 +876,7 @@
           <section class="settings-sheet" aria-labelledby="memory-settings-title">
             <header class="settings-sheet-head"><h2 id="memory-settings-title">Chat &amp; memory</h2></header>
             <dl class="settings-model-summary" aria-label="Chat model">
-              <div><dt>Configured provider</dt><dd id="live-model-status">Connecting…</dd></div>
+              <div><dt>Next reply</dt><dd id="live-model-status">Connecting…</dd></div>
               <div><dt>Last reply model</dt><dd id="last-reply-model">—</dd></div>
             </dl>
             <div class="settings-field settings-speaker">
@@ -884,6 +884,14 @@
               <input id="speaker-input" type="text" value="Brad" placeholder="Speaker" />
             </div>
             <form id="memory-preferences" class="settings-memory-form">
+              <fieldset class="chat-brain-picker">
+                <legend class="field-label">Chat brain <small class="subtext">Steve's chat and Brew. The Table's button only moves gameplay unless chat follows it.</small></legend>
+                <div class="chat-brain-options" role="radiogroup">
+                  <label class="chat-brain-option"><input type="radio" name="chat-brain" value="table" /><span>🔗 Follow table</span></label>
+                  <label class="chat-brain-option"><input type="radio" name="chat-brain" value="local" /><span>🏠 Local</span></label>
+                  <label class="chat-brain-option"><input type="radio" name="chat-brain" value="openai" /><span>✨ OpenAI</span></label>
+                </div>
+              </fieldset>
               <div>
                 <label class="field-label" for="llm-threshold">Conversation token budget</label>
                 <input id="llm-threshold" type="number" min="400" max="32000" value="10000" required />
@@ -893,7 +901,7 @@
                 <input id="toggle-autosleep" type="checkbox" />
               </label>
               <div class="settings-save-row">
-                <button id="save-memory-settings" data-sticker="save" class="btn primary sm" type="submit" disabled>Save memory settings</button>
+                <button id="save-memory-settings" data-sticker="save" class="btn primary sm" type="submit" disabled>Save chat &amp; memory</button>
                 <span id="memory-settings-status" class="subtext" role="status"></span>
               </div>
             </form>
