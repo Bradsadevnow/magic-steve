@@ -441,9 +441,108 @@ export function cardReference(raw, board) {
   return { error: `No card is named "${text}". Use a card's exact name, without its id.` };
 }
 
-const CRITERION_KINDS = ['control', 'life', 'cast', 'zone_count'];
+const CRITERION_KINDS = ['control', 'life', 'cast', 'zone_count', 'counters'];
 /** Zones whose cards XMage shows for both seats (environment 46). Hands and libraries are hidden or counted only. */
 export const VISIBLE_ZONES = ['graveyard', 'exile'];
+
+function readCardCounters(card, counterName = '') {
+  const raw = card?.counters;
+  if (!raw) return 0;
+  const want = words(counterName).toLowerCase();
+  if (Array.isArray(raw)) {
+    if (!want) return raw.reduce((sum, x) => sum + (Number(x?.count) || 0), 0);
+    return raw.reduce((sum, x) => sum + (words(x?.name).toLowerCase() === want ? (Number(x?.count) || 0) : 0), 0);
+  }
+  if (typeof raw === 'object') {
+    if (!want) return Object.values(raw).reduce((sum, v) => sum + (Number(v) || 0), 0);
+    for (const [k, v] of Object.entries(raw)) {
+      if (words(k).toLowerCase() === want) return Number(v) || 0;
+    }
+  }
+  return 0;
+}
+
+/**
+ * A counters criterion against the visible board: { count, cards } or null when the seat/battlefield isn't present.
+ * Returns the highest counter total among matching permanents (0 when none are on the battlefield).
+ */
+export function permanentCounters(rule, board) {
+  const seats = rule.player === 'opponent' ? (board ?? []).filter(s => s && !s.is_you) : (board ?? []).filter(s => s?.is_you);
+  if (!seats.length || !seats.some(s => Array.isArray(s.battlefield))) return null;
+  const matching = seats.flatMap(s => s.battlefield ?? []).filter(card => {
+    if (rule.instance && String(card.id) !== rule.instance) return false;
+    return !rule.name || words(card?.name).toLowerCase() === rule.name.toLowerCase();
+  });
+  const counts = matching.map(card => ({ id: card.id ?? null, name: card.name, count: readCardCounters(card, rule.counter) }));
+  const count = counts.length ? Math.max(...counts.map(c => c.count)) : 0;
+  return { count, cards: counts };
+}
+export const countersMet = (rule, n) => (rule.max != null ? n <= rule.max : n >= rule.min);
+
+function controlMatchesOnBoard(rule, board) {
+  const seats = rule.player === 'opponent' ? (board ?? []).filter(seat => seat && !seat.is_you) : (board ?? []).filter(seat => seat?.is_you);
+  if (!seats.length || !seats.some(s => Array.isArray(s.battlefield))) return null;
+  const matching = seats.flatMap(seat => seat.battlefield ?? []).filter(card => {
+    if (rule.exclude && words(card.name).toLowerCase() === rule.exclude.toLowerCase()) return false;
+    if (rule.untapped && card.tapped !== false) return false;
+    if (rule.instance && String(card.id) !== rule.instance) return false;
+    if (rule.name) return words(card.name).toLowerCase() === rule.name.toLowerCase();
+    if (rule.type && Array.isArray(card.card_types)) return card.card_types.some(type => type.toLowerCase() === rule.type.toLowerCase());
+    const typeLine = words(card.type_line);
+    if (!typeLine && rule.type?.toLowerCase() === 'creature') return card.power != null && card.toughness != null;
+    if (!typeLine && rule.type?.toLowerCase() === 'land') return card.is_land === true;
+    const part = typeLine.split(/\s+[—–-]\s+/u)[rule.subtype ? 1 : 0];
+    return Boolean(part?.toLowerCase().split(/\s+/u).includes((rule.type ?? rule.subtype).toLowerCase()));
+  });
+  return matching;
+}
+
+/**
+ * Returns a short description when every criterion in an established objective/task is already satisfied on the
+ * visible board (so the entry would auto-close on the very next observation). Returns null if any criterion is
+ * unmet, unverifiable, or event-based ("cast").
+ */
+export function describeCriteriaAlreadyMet(criteria, board) {
+  if (!Array.isArray(criteria) || !criteria.length || !Array.isArray(board)) return null;
+  const player = board.find(s => s?.is_you);
+  if (!player) return null;
+  const parts = [];
+  for (const rule of criteria) {
+    if (rule.kind === 'cast') return null;
+    if (rule.kind === 'life') {
+      const seat = rule.player === 'opponent' ? board.find(s => s && !s.is_you) : player;
+      const life = Number(seat?.life);
+      if (!Number.isFinite(life)) return null;
+      const met = rule.max != null ? life <= rule.max : life >= rule.min;
+      if (!met) return null;
+      parts.push(`${rule.player} life is already ${life}`);
+      continue;
+    }
+    if (rule.kind === 'zone_count') {
+      const seen = zoneCount(rule, board);
+      if (!seen || !zoneMet(rule, seen.count)) return null;
+      parts.push(`${rule.player} ${rule.zone}${rule.name ? ` "${rule.name}"` : ''} count is already ${seen.count}`);
+      continue;
+    }
+    if (rule.kind === 'counters') {
+      const seen = permanentCounters(rule, board);
+      if (!seen || !countersMet(rule, seen.count)) return null;
+      parts.push(`${rule.name}${rule.counter ? ` ${rule.counter}` : ''} counters are already ${seen.count}`);
+      continue;
+    }
+    if (rule.kind === 'control') {
+      const matching = controlMatchesOnBoard(rule, board);
+      if (!matching) return null;
+      const notMet = rule.max != null ? matching.length > rule.max : matching.length < rule.count;
+      if (notMet) return null;
+      const what = rule.name ?? rule.subtype ?? rule.type ?? 'permanents';
+      parts.push(`${rule.player === 'opponent' ? 'opponent' : 'you'} already control ${matching.length} ${what}`);
+      continue;
+    }
+    return null;
+  }
+  return parts.length ? parts.join('; ') : null;
+}
 
 /**
  * A zone_count criterion against the visible board (environment 46): { count, cards } or null when the seat or the
@@ -513,13 +612,14 @@ const CRITERION_FIELDS = {
   cast: ['kind', 'name', 'spell', 'instance', 'target', 'ref_from'],
   control: ['kind', 'player', 'name', 'subtype', 'type', 'count', 'max', 'untapped', 'exclude', 'instance', 'ref_from', 'normalized'],
   zone_count: ['kind', 'player', 'zone', 'name', 'max', 'min', 'normalized'],
+  counters: ['kind', 'player', 'name', 'counter', 'min', 'max', 'instance', 'ref_from', 'normalized'],
 };
 
 function criteriaFor(type, criteria, board = null) {
   if (!['objective', 'task'].includes(type)) return { criteria: [] };
   // Environment 44: say what came in and what the contract takes (the bare "Supply one to three observable criteria"
   // was refused 8 times in game 2026-12-18_19-09-02 without telling him the shape).
-  const list = 'a list of 1 to 3 objects, each with "kind" ("control", "life", "cast" or "zone_count") and that kind\'s fields';
+  const list = 'a list of 1 to 3 objects, each with "kind" ("control", "life", "cast", "zone_count" or "counters") and that kind\'s fields';
   const shape = `"criteria" must be ${list}`;
   if (criteria == null) return { error: `${type === 'objective' ? 'An objective' : 'A task'} needs "criteria": ${list}.` };
   if (!Array.isArray(criteria)) {
@@ -532,7 +632,7 @@ function criteriaFor(type, criteria, board = null) {
     return { error: `Criterion ${badKind + 1} ${isPlainObject(c) ? (c.kind === undefined ? `has no "kind" (it has ${Object.keys(c).map(k => `"${k}"`).join(', ')})` : `has "kind": "${c.kind}"`) : 'is not an object'}. ${shape}.` };
   }
   if (type === 'objective' && criteria.some(c => c.kind === 'cast')) {
-    return { error: `"cast" criteria are for tasks; an objective is checked on the board with "control", "life" or "zone_count". ${shape}.` };
+    return { error: `"cast" criteria are for tasks; an objective is checked on the board with "control", "life", "zone_count" or "counters". ${shape}.` };
   }
   const clean = [];
   for (const raw of criteria) {
@@ -573,6 +673,25 @@ function criteriaFor(type, criteria, board = null) {
         if (ref.instance) normalized = [normalized, `${ref.ref_from ?? rule.name} counted by name "${ref.name}"`].filter(Boolean).join('; ');
       }
       clean.push({ kind: 'zone_count', player, zone, ...(name && { name }), ...(maxOk ? { max: rule.max } : { min: rule.min }), ...(normalized && { normalized }) });
+      continue;
+    }
+    if (rule?.kind === 'counters') {
+      const player = rule.player == null ? 'you' : words(String(rule.player)).toLowerCase();
+      const shapeText = 'A counters criterion is {"kind": "counters", "name": "<card name>", "counter": "<type, e.g. charge>", "min": N} (or "max": N)';
+      if (!['you', 'opponent'].includes(player)) return { error: `${shapeText}. "player" must be "you" or "opponent".`, fields: ['criteria.player'] };
+      const hasMax = rule.max !== undefined && rule.max !== null;
+      const hasMin = rule.min !== undefined && rule.min !== null;
+      if (hasMax && hasMin) return { error: `${shapeText}. Give "max" or "min", not both.`, fields: ['criteria.max', 'criteria.min'] };
+      const maxOk = hasMax && Number.isInteger(rule.max) && rule.max >= 0 && rule.max <= 100;
+      const minOk = hasMin && Number.isInteger(rule.min) && rule.min >= 1 && rule.min <= 100;
+      if (!maxOk && !minOk) return { error: `${shapeText}. ${hasMax || hasMin ? 'That threshold is out of range.' : 'It needs "min" (1 to 100) or "max" (0 to 100).'}`, fields: ['criteria'] };
+      if (!words(rule.name)) return { error: `${shapeText}. "name" is required.`, fields: ['criteria.name'] };
+      if (words(rule.name).length > LIMITS.text) return { error: 'Use a short card name.' };
+      const ref = rule.instance ? { name: words(rule.name), instance: String(rule.instance), ref_from: rule.ref_from } : cardReference(rule.name, board);
+      if (ref.error) return { error: ref.error };
+      const counter = words(rule.counter).toLowerCase();
+      const idFields = ref.instance ? { instance: ref.instance, ...(ref.ref_from && { ref_from: ref.ref_from }) } : {};
+      clean.push({ kind: 'counters', player, name: ref.name, ...(counter && { counter }), ...(maxOk ? { max: rule.max } : { min: rule.min }), ...idFields });
       continue;
     }
     // Environment 37: card references are normalized with their identity kept (cardReference).
@@ -737,6 +856,7 @@ function canonicalCriteria(criteria) {
   return JSON.stringify((criteria ?? []).map((r) => (
     r.kind === 'life' ? { kind: 'life', player: r.player, max: r.max, min: r.min }
     : r.kind === 'zone_count' ? { kind: 'zone_count', player: r.player, zone: r.zone, name: r.name ? normText(r.name) : undefined, max: r.max, min: r.min }
+    : r.kind === 'counters' ? { kind: 'counters', player: r.player ?? 'you', name: normText(r.name), counter: r.counter ? normText(r.counter) : undefined, max: r.max, min: r.min, instance: r.instance }
     : r.kind === 'cast'
       ? { kind: 'cast', name: normText(r.name), spell: r.spell ? normText(r.spell) : undefined, instance: r.instance, target: r.target ? { id: r.target.id, name: r.target.name ? normText(r.target.name) : undefined } : undefined }
       : { kind: 'control', player: r.player ?? 'you', name: r.name ? normText(r.name) : undefined, type: r.type ? normText(r.type) : undefined,
@@ -1076,7 +1196,8 @@ function commanderEntry(ledger, op, { turn, board, planning, issuer = 'steve', r
     const named = op.for == null ? 'No "for" was given.'
       : parent ? `${parent.id} is ${parent.type === parentType ? parent.status : `a ${parent.type}`}${parent.closed_turn ? ` (T${parent.closed_turn})` : ''}.`
         : `"${op.for}" is not an entry.`;
-    const options = open.length ? `Open ${parentType}s: ${open.map(e => `${e.id} "${current(e).text}"`).join('; ')}.` : `There is no open ${parentType}; establish one first.`;
+    const plural = parentType === 'strategy' ? 'strategies' : `${parentType}s`;
+    const options = open.length ? `Open ${plural}: ${open.map(e => `${e.id} "${current(e).text}"`).join('; ')}.` : `There is no open ${parentType}; establish one first.`;
     return {
       error: `${type === 'plan' ? 'A plan needs "for": an active or proposed objective id.' : `A ${type} needs "for": an active ${parentType} id.`} ${named} ${options}`,
       fields: ['for'],
@@ -1086,6 +1207,16 @@ function commanderEntry(ledger, op, { turn, board, planning, issuer = 'steve', r
   if (criteria.error) return { error: criteria.error, fields: ['criteria'] };
   const criteriaGrounding = groundCommanderCriteria(type, criteria.criteria, op, board);
   if (criteriaGrounding) return criteriaGrounding;
+
+  if (['objective', 'task'].includes(type) && criteria.criteria.length && Array.isArray(board)) {
+    const already = describeCriteriaAlreadyMet(criteria.criteria, board);
+    if (already) {
+      return {
+        error: `Those criteria are already met right now (${already}), so this ${type} would close immediately. Pick a future milestone not yet true on the board (for counters/Station use {"kind":"counters","name":"...","counter":"charge","min":N}), or skip establishing it if it is already done.`,
+        fields: ['criteria'],
+      };
+    }
+  }
 
   let policySpec = null;
   let policyGrounding = null;
@@ -1947,6 +2078,12 @@ export function observeCommander(ledger, { board, history = '', turn, decision, 
         return { source: 'visible_board', decision, ...(observation && { observation, revision }), criterion: rule,
           player: rule.player, zone: rule.zone, ...(rule.name && { name: rule.name }), count: seen.count, cards: seen.cards };
       }
+      if (rule.kind === 'counters') {
+        const seen = permanentCounters(rule, board);
+        if (!seen || !countersMet(rule, seen.count)) return null;
+        return { source: 'visible_board', decision, ...(observation && { observation, revision }), criterion: rule,
+          player: rule.player, name: rule.name, ...(rule.counter && { counter: rule.counter }), count: seen.count, cards: seen.cards };
+      }
       if (rule.kind === 'cast') {
         // Prefer correlated cast events so spell identity, instance identity and target all bind to the same action.
         const events = Array.isArray(castEvents) ? castEvents : [];
@@ -2204,12 +2341,17 @@ export function openFlags(ledger) {
 }
 
 /** The user message for a planning call. */
-export function renderPlanning({ ledger, boardText, feasibilityText = '', recent, turn }) {
+export function renderPlanning({ ledger, boardText, feasibilityText = '', recent, turn, digest = '', review = '' }) {
   // turn is XMage's round; its history counts each player's turn (see whenLine in decide.mjs).
   const out = [ledger.commander ? `Round ${turn ?? '?'}: update your approach for the current board.`
     : `Round ${turn ?? '?'}: your turn is starting. Update your goals and plans.`, '', boardText || 'Board: unknown.'];
   if (feasibilityText?.trim()) out.push('', '=== TURN FEASIBILITY ===', feasibilityText.trim());
   if (recent?.trim()) out.push('', 'Since your last planning (each player\'s turn counts: round N is turns 2N-1 and 2N):', recent.trim());
+  if (review?.trim()) out.push('', '=== WHY THIS REVIEW ===', review.trim());
+  // Environment 52 (planner-digest.mjs): his own moves, his reasoning kept apart from what was observed.
+  if (digest?.trim()) out.push('', '=== WHAT YOUR MOVES DID ===',
+    'Your own moves since your last planning. "Your reasoning" is what you believed when you chose; "Observed outcome" is what the game showed afterwards. Use them to judge what this deck can do; the reasoning may be wrong.',
+    digest.trim());
   out.push('', renderLedger(ledger));
   const open = openFlags(ledger);
   if (open.length) out.push(ledger.commander ? 'Answer each flagged entry with an operation.'

@@ -54,9 +54,10 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
     let steve = workshop.resolveDeck ? workshop.resolveDeck(input.steve, choices, format) : workshop.resolveCommander(input.steve, choices);
     let opponent = input.opponent === 'mirror' ? steve : (workshop.resolveDeck ? workshop.resolveDeck(input.opponent, choices, format) : workshop.resolveCommander(input.opponent, choices));
     const pilot = await pinPilot(input.provider, input.model);
-    const rules = input.rules === true;
-    const rulesData = rules ? loadRules() : null;
-    if (rules && !rulesData) throw new Error('Build the rules index in Workshop or turn off Rules on the Table.');
+    // On by default (2026-12-20): Brad wants built features running, not parked behind switches nobody flips. Rules on the Table ran in 1 of 145 games.
+    const rulesData = input.rules === false ? null : loadRules();
+    if (input.rules === true && !rulesData) throw new Error('Build the rules index in Workshop or turn off Rules on the Table.');
+    const rules = Boolean(rulesData);
     const shared = input.shared !== false;
     const library = shared ? structuredClone(snapshotKnowledge()) : [];
     if (file && steve.deckId?.startsWith('stock:')) {
@@ -73,7 +74,8 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
     const recallConfig = structuredClone(input.recall_config ?? getRecallConfig());
     const promptMode = input.prompt_mode ?? recallConfig?.promptMode ?? 'modular';
     const retrievalMode = input.retrieval_mode ?? recallConfig?.retrievalMode ?? 'hybrid';
-    const policyMode = input.policy_mode ?? recallConfig?.policyMode ?? 'shadow';
+    // On by default (2026-12-20): Brad wants built features running, not parked behind switches nobody flips. Filtered ran in 0 of 95 games.
+    const policyMode = input.policy_mode ?? 'filtered';
     const knowledgeRouting = input.knowledge_routing ?? recallConfig?.knowledgeRouting ?? 'both';
     const freezeFile = deck => {
       const file = prepare(deck, path.join(directory(), 'workshop-lists'));
@@ -135,7 +137,7 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
         await game.done;
         const end = game.result?.end_reason;
         const completed = game.status === 'finished' && Boolean(game.result?.winner) && Boolean(game.result?.events) &&
-          !['stopped', 'decision_cap', 'bridge_errors', 'numeric_recovery_stopped'].includes(end);
+          !['stopped', 'decision_cap', 'bridge_errors', 'numeric_recovery_stopped', 'stalled'].includes(end);
         const usage = totals => (totals?.prompt_tokens ?? 0) + (totals?.completion_tokens ?? 0);
         run.games.push({ id: game.id, status: completed ? 'completed' : 'interrupted',
           winner: completed ? game.result.winner : null, end: end ?? null, error: game.error,

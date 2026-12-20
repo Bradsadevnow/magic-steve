@@ -327,10 +327,24 @@ export class MindView {
     return box;
   }
 
+  /** What the bridge answered for him before this prompt: the environment acting, never his decision. */
+  bridgeActed(records) {
+    const panel = this.el('section', 'mind-bridge-acted');
+    panel.append(this.el('h5', null, `🛠 The bridge acted for him · ${records.length}`),
+      this.el('p', 'subtext', 'XMage\'s bridge answered these without asking him. They reached his prompt as changes to his game, not as his choices, and never count toward his decisions.'));
+    for (const r of records) {
+      const item = this.el('p', `mind-op bridge-${r.reason_code === 'loop_unresolved' ? 'stalled' : 'acted'}`, `🛠 ${r.line}`);
+      item.title = `${r.id} · ${r.reason_code}`;
+      panel.append(item);
+    }
+    return panel;
+  }
+
   detail(snap) {
     const box = this.el('div', `mind-detail detail-${this.stage}`);
     const s = snap.stages.find(x => x.key === this.stage);
     box.append(this.el('h4', null, `${ICON[s.key]} ${s.label} · #${snap.n}`));
+    if (snap.bridgeActed?.length && (this.stage === 'observe' || this.stage === 'schedule')) box.append(this.bridgeActed(snap.bridgeActed));
     if (this.stage === 'observe') {
       this.kv(box, 'When', snap.context);
       this.kv(box, 'Asked', snap.message);

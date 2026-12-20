@@ -1,0 +1,258 @@
+/* Phase 1 unified application shell — scoped layer sitting beside legacy cockpit.css.
+   Preserves Magic Steve's celestial purple/pink sparkle identity while keeping instrumentation crisp. */
+
+:root {
+  --shell-bar-h: 0px;
+  --shell-rail-w: 204px;
+  --shell-rail-w-collapsed: 60px;
+  --shell-bg: rgba(18, 12, 28, 0.94);
+  --shell-border: rgba(235, 160, 232, 0.22);
+  --shell-pink: #ff8de2;
+  --shell-lavender: #c9a0ff;
+  --shell-cyan: #7be8ff;
+  --shell-ink: #f7eefb;
+  --shell-muted: #b8a3c9;
+  --shell-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+body.shell-enabled {
+  padding-top: var(--shell-bar-h);
+  padding-left: var(--shell-rail-w);
+  transition: padding-left 180ms ease;
+}
+
+body.shell-enabled.shell-rail-collapsed {
+  padding-left: var(--shell-rail-w-collapsed);
+}
+
+/* Hide legacy competing horizontal workspace nav when unified shell is active */
+body.shell-enabled header.masthead .workspace-nav,
+body.shell-enabled header.masthead .cockpit-brand {
+  display: none;
+}
+
+body.shell-enabled header.masthead {
+  border-bottom-color: rgba(255, 141, 226, 0.14);
+}
+
+/* Global status bar */
+.shell-topbar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--shell-bar-h);
+  z-index: 900;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 12px;
+  background:
+    radial-gradient(circle at 12% 20%, rgba(255, 141, 226, 0.18), transparent 36%),
+    radial-gradient(circle at 82% 80%, rgba(123, 232, 255, 0.14), transparent 40%),
+    var(--shell-bg);
+  border-bottom: 1px solid var(--shell-border);
+  backdrop-filter: blur(12px);
+  color: var(--shell-ink);
+  overflow: hidden;
+}
+
+.shell-topbar::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    radial-gradient(1.5px 1.5px at 8% 35%, rgba(255, 255, 255, 0.9), transparent),
+    radial-gradient(1.5px 1.5px at 24% 72%, rgba(255, 141, 226, 0.85), transparent),
+    radial-gradient(1px 1px at 42% 24%, rgba(201, 160, 255, 0.85), transparent),
+    radial-gradient(1.5px 1.5px at 66% 68%, rgba(123, 232, 255, 0.8), transparent),
+    radial-gradient(1px 1px at 88% 28%, rgba(255, 214, 246, 0.9), transparent);
+  opacity: 0.72;
+  animation: shell-glitter 4.8s ease-in-out infinite alternate;
+}
+
+@keyframes shell-glitter {
+  0% { opacity: 0.48; }
+  100% { opacity: 0.92; }
+}
+
+.shell-topbar-left,
+.shell-topbar-center,
+.shell-topbar-right {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.shell-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: 'Shantell Sans', system-ui, sans-serif;
+  font-size: 0.98rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  color: #ffe3f8;
+  text-shadow: 0 0 12px rgba(255, 141, 226, 0.55);
+  white-space: nowrap;
+}
+
+.shell-brand-sparkle {
+  color: var(--shell-pink);
+  filter: drop-shadow(0 0 6px rgba(255, 141, 226, 0.8));
+}
+
+.shell-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  font-family: var(--shell-mono);
+  font-size: 0.72rem;
+  color: var(--shell-ink);
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  white-space: nowrap;
+}
+
+.shell-pill--live {
+  border-color: rgba(123, 232, 255, 0.45);
+  color: var(--shell-cyan);
+  background: rgba(123, 232, 255, 0.09);
+}
+
+.shell-pill--replay {
+  border-color: rgba(255, 141, 226, 0.5);
+  color: #ffd3f5;
+  background: rgba(255, 141, 226, 0.12);
+}
+
+.shell-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 28px;
+  min-width: 28px;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--shell-ink);
+  font-size: 0.78rem;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.shell-icon-btn:hover {
+  background: rgba(255, 141, 226, 0.16);
+  border-color: rgba(255, 141, 226, 0.55);
+  box-shadow: 0 0 12px rgba(255, 141, 226, 0.28);
+}
+
+/* Collapsible left navigation rail */
+.shell-rail {
+  position: fixed;
+  top: var(--shell-bar-h);
+  left: 0;
+  bottom: 0;
+  width: var(--shell-rail-w);
+  z-index: 880;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 8px;
+  background:
+    linear-gradient(180deg, rgba(36, 20, 56, 0.96), rgba(16, 11, 26, 0.98));
+  border-right: 1px solid var(--shell-border);
+  box-shadow: 4px 0 24px rgba(10, 4, 20, 0.45);
+  transition: width 180ms ease, padding 180ms ease;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+body.shell-enabled.shell-rail-collapsed .shell-rail {
+  width: var(--shell-rail-w-collapsed);
+  padding: 10px 6px;
+}
+
+.shell-nav-btn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 10px;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--shell-muted);
+  font-size: 0.88rem;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 140ms ease, color 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.shell-nav-btn:hover {
+  background: rgba(201, 160, 255, 0.12);
+  color: var(--shell-ink);
+}
+
+.shell-nav-btn.active {
+  background: linear-gradient(90deg, rgba(255, 141, 226, 0.22), rgba(201, 160, 255, 0.14));
+  border-color: rgba(255, 141, 226, 0.48);
+  color: #fff2fc;
+  box-shadow: 0 0 14px rgba(255, 141, 226, 0.22), inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+}
+
+.shell-nav-icon {
+  flex: 0 0 22px;
+  text-align: center;
+  font-size: 1rem;
+  filter: drop-shadow(0 0 4px rgba(255, 141, 226, 0.35));
+}
+
+.shell-rail-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 4px 10px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+body.shell-enabled.shell-rail-collapsed .shell-rail-head {
+  justify-content: center;
+  padding: 2px 0 10px;
+}
+
+body.shell-enabled.shell-rail-collapsed .shell-brand,
+body.shell-enabled.shell-rail-collapsed .shell-nav-label,
+body.shell-enabled.shell-rail-collapsed .shell-rail-foot {
+  display: none;
+}
+
+.shell-rail-foot {
+  margin-top: auto;
+  padding: 10px 8px 4px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 0.72rem;
+  color: var(--shell-muted);
+  line-height: 1.35;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shell-topbar::before { animation: none; opacity: 0.55; }
+  body.shell-enabled,
+  .shell-rail,
+  .shell-nav-btn,
+  .shell-icon-btn { transition: none; }
+}

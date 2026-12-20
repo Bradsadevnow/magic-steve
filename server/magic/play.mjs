@@ -35,6 +35,10 @@ import { settleSuspend, suspendRecord, watchSuspend, withSuspends } from './susp
 import { createLandEntries, finishLandEntries, landEntryMetrics, observeLandEntries, recordLandEntry } from './land-entries.mjs';
 import { attemptBrief, attemptLines, attemptMetrics, createAttempts, followUp, inProgress, observeAttempts, startAttempt, usedThisTurn } from './attempts.mjs';
 import { performance } from 'node:perf_hooks';
+import fs from 'node:fs';
+import { createPlannerDigest } from './planner-digest.mjs';
+import { createOpportunityWatch, opportunityText } from './strategic-opportunity.mjs';
+import { INTERVENTIONS_FILE, createInterventions, interventionLine, interventionNote, withInterventions } from './bridge-interventions.mjs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createTableWarden } from './table-boundary.mjs';
@@ -44,9 +48,10 @@ import { boardFacts, inferDecisionType, renderKnowledgeBlock, situationTags } fr
 import { lessonLine } from './lessons.mjs';
 import {
   MODES, PLANNING_MODES, MEMORY_MODES, KNOWLEDGE_MODES, RECALL_SHOWN, renderRecall, systemPrompt, planningSystemPrompt, assembleDecisionSystemPrompt, renderBoard, renderDecision, landEntryChoice, renderTurnFeasibility, protectedManaGuidance, parseReply, validateReply,
-  fallbackMove, onlyPass, passIsLegal, isPriority, isNumericDecision, exileCast, paymentLines, noteManaChoice, altCostCheck,
+  fallbackMove, onlyPass, passIsLegal, isPriority, isLandCard, isNumericDecision, exileCast, paymentLines, noteManaChoice, altCostCheck,
 } from './decide.mjs';
 import { createInvestigationService, MAX_INVESTIGATION_HOPS, parseInvestigationRequest } from './investigate.mjs';
+import { createDeckIntel } from './deck-intel.mjs';
 
 /**
  * A spell's steps (mode, targets, kicker, paying life) are separate decisions, each asked fresh. Without this he
@@ -445,8 +450,14 @@ export function buildSituatedContext(p, { ledger, recent = '', kind = 'decision'
   };
 }
 
+/** The text of his active strategy and its objectives, for telling a new discovery from one already planned for. */
+function activeStrategyText(ledger) {
+  return (ledger?.entries || []).filter(e => e.status === 'active' && ['strategy', 'objective', 'plan'].includes(e.type ?? e.level))
+    .map(e => e.versions?.at(-1)?.text || '').join(' ');
+}
+
 /** Play cannot start substantive planning until setup has reached the normal game. */
-export function commanderPlanningTrigger(p, { ready = false, lastReview = 0, flags = [], changed = [], viabilityReview = null } = {}) {
+export function commanderPlanningTrigger(p, { ready = false, lastReview = 0, flags = [], changed = [], viabilityReview = null, opportunities = [] } = {}) {
   const player = p.board?.find(seat => seat.is_you);
   const turn = turnOf(p.context);
   const operational = Array.isArray(player?.hand) && turn > 0 &&
@@ -458,6 +469,11 @@ export function commanderPlanningTrigger(p, { ready = false, lastReview = 0, fla
   if (viabilityReview) return { status: 'triggered', reason: 'plan_invalidated', viability_review: viabilityReview };
   if (changed.some(item => item.type === 'objective' || item.type === 'task')) return { status: 'triggered', reason: 'objective_changed' };
   if (flags.length) return { status: 'triggered', reason: 'policy_or_plan_review' };
+  // Environment 52: something that may change how he wins (strategic-opportunity.mjs), all pending ones in one review,
+  // and only where he has priority with an empty stack, so the review sees what the move actually did.
+  if (opportunities.length && isPriority(p) && !(p.stack?.length)) {
+    return { status: 'triggered', reason: 'strategic_opportunity', opportunities: opportunities.map(o => ({ kind: o.kind, text: o.text })) };
+  }
   if (turn > lastReview) return { status: 'triggered', reason: 'scheduled_review' };
   return { status: 'current', reason: 'no_review_due' };
 }
@@ -466,13 +482,19 @@ async function playGameLoop({
   bridge, callModel, record, mode = 'planning', temperature = 0.2, maxTokens = 300,
   log = () => {}, clock = () => performance.now(), startRetries = 150, startRetryMs = 2000, planMaxTokens = 600,
   control = null, recall = null, recallKnowledge = null, rules = null, deckMemory = '', captureVisibleState = false, commander = false, format = null, sideboard = [], promptMode = 'modular',
-  retrievalMode = 'hybrid', policyMode = 'shadow', knowledgeRouting = 'both', deckMemoryRevision = null, knowledgeRevisions = null,
+  retrievalMode = 'hybrid', policyMode = 'filtered', knowledgeRouting = 'both', deckMemoryRevision = null, knowledgeRevisions = null,
   context = null, scheduler = 'shadow', investigateHandlers = null, pinnedPrompts = null, calibration = false, readTerminal = null, readEnding = null, seatName = 'Steve',
-  matchup = null, stackDelayMs = 0,
+  matchup = null, stackDelayMs = 0, deckIntel = false, deckList = null, deckId = null, deckRevision = null,
 }, keepObserver) {
   // matchup (environment 24, archetypes.mjs): both seats' archetypes and themes, the opponent's as disclosed to Steve.
   // It opens every prompt and gates which knowledge applies. Null for games without labelled decks.
   const matchupText = matchupLine(matchup);
+  // Environment 51 (bridge-interventions.mjs): every bridge result is read for what the bridge answered for Steve.
+  // The records go to the game folder, never into his decision rows' choices, and his next prompt names them.
+  const interventions = createInterventions({ log,
+    write: record?.folder ? data => fs.writeFileSync(path.join(record.folder, INTERVENTIONS_FILE), `${JSON.stringify(data, null, 2)}\n`) : undefined });
+  bridge = withInterventions(bridge, interventions);
+  const loopStartedAt = Date.now();
   // context: the run's pinned context caps (recall config, 2026-12-15); without them, the caps every earlier game used.
   const caps = contextFor(context, KNOWLEDGE_MODES.has(mode) && typeof recallKnowledge === 'function');
   // rules (D-023, optional): (p) -> { text, ids } | null, the official rules for the keywords in view. Off unless given.
@@ -614,8 +636,20 @@ async function playGameLoop({
   const evidence = createEvidence(bridge, record, { keepChars: Math.max(1400, caps.decisionRecentChars) });
   const autoRetrieval = retrievalMode !== 'active';
   const activeRetrieval = retrievalMode !== 'automatic';
+  let latestPrompt = null;
+  const searchDeck = deckIntel && deckList
+    ? createDeckIntel({
+      deck: deckList, deckId, deckRevision,
+      getState: () => ({
+        board: latestPrompt?.board ?? situation?.current?.board ?? [],
+        hand: latestPrompt?.hand ?? situation?.current?.hand ?? [],
+        stack: latestPrompt?.stack ?? situation?.current?.stack ?? [],
+      }),
+    })
+    : null;
   const investigator = createInvestigationService({
     ...(investigateHandlers || {}),
+    searchDeck: investigateHandlers?.searchDeck ?? searchDeck,
     searchDeckMemory: recall
       ? async (query, { situated } = {}) => {
         const found = await recall(query, situated ? { situated } : undefined);
@@ -691,17 +725,25 @@ async function playGameLoop({
   // revision alone, it re-ran at nearly every decision: 51 failed calls (102 model calls) in game 2026-12-17_15-26-42.
   let failedPlanning = null;
   const reviewedFlags = new Set();
+  // Environment 52: his own moves since the last planning call, his reasoning beside what the runtime saw happen.
+  const digest = planningOn && commander ? createPlannerDigest() : null;
+  const opportunities = planningOn && commander ? createOpportunityWatch({ isLand: isLandCard }) : null;
   if (MEMORY_MODES.has(mode)) totals.memory = { recalls: 0, shown: 0, distinct: 0 };
   if (planningOn) totals.planning = { calls: 0, model_calls: 0, prompt_tokens: 0, completion_tokens: 0, think_ms_total: 0, outcomes: {} };
 
   /** One planning call: his ledger ops for the turn that's starting. A failed call leaves the ledger as it was. */
   async function plan(p, turn, trigger) {
+    latestPrompt = p;
     const planning = totals.planning.calls + 1;
     const t0 = clock();
     const recentText = evidence.takeRecent(caps.planningRecentChars);
     const feasibilityText = commander ? renderTurnFeasibility(p, { recent: recentText }) : '';
-    let prompt = renderPlanning({ ledger, boardText: renderBoard(p.board), feasibilityText, recent: recentText, turn });
+    const digestText = digest?.take() ?? '';
+    // Whatever the reason for this call, pending opportunities are shown once and then cleared.
+    const reviewText = opportunityText(trigger?.opportunities ?? opportunities?.pending() ?? []);
+    let prompt = renderPlanning({ ledger, boardText: renderBoard(p.board, { choices: p.choices }), feasibilityText, recent: recentText, turn, digest: digestText, review: reviewText });
     const row = { n: planning, turn, at_decision: totals.decisions + 1, context: p.context, prompt,
+      ...(digestText && { digest: digestText }),
       ...(trigger && { trigger: { ...trigger } }),
       ...(situation && { state_revision: situation.current?.game_seq === p.game_seq ? situation.current.revision : null }),
       open_flags_before: openFlags(ledger).map((f) => f.id), attempts: [], calls: [] };
@@ -725,7 +767,11 @@ async function playGameLoop({
     if (matchupText) row.prompt = prompt = `=== MATCHUP ===\n${matchupText}\n\n${prompt}`;
     const coachNotes = control?.coachNotes?.() || '';
     if (coachNotes) row.prompt = prompt = `${coachNotes}\n\n${prompt}`;
-    const messages = [{ role: 'system', content: pinnedPrompts?.planning ?? planningSystemPrompt(mode, { commander }) }, { role: 'user', content: prompt }];
+    const basePlanSystem = pinnedPrompts?.planning ?? planningSystemPrompt(mode, { commander });
+    const planSystem = searchDeck
+      ? `${basePlanSystem}\nDeck intelligence is available: {"queries":[{"source":"deck","query":"..."}]} searches your authoritative starting decklist with observable zone accounting (derived tags are classifications only, not strategic relevance; query an exact card name for full Oracle text).`
+      : basePlanSystem;
+    const messages = [{ role: 'system', content: planSystem }, { role: 'user', content: prompt }];
     let result = null;
     let planInvestigateHops = 0;
     for (let attempt = 1; attempt <= 2 && !result; attempt++) {
@@ -762,7 +808,7 @@ async function playGameLoop({
         (row.investigations ||= []);
         if (planInvestigateHops < MAX_INVESTIGATION_HOPS) {
           planInvestigateHops += 1;
-          const inv = await investigator.investigate(queries, { stage: 'planner', stateRevision: row.state_revision ?? null, situated: situatedPlan });
+          const inv = await investigator.investigate(queries, { stage: 'planner', stateRevision: row.state_revision ?? null, situated: situatedPlan, planningCall: row.n });
           row.investigations.push({
             retrieval_mode: retrievalMode, stage: 'planner', state_revision: row.state_revision ?? null,
             hop: planInvestigateHops, budget_exhausted: false, queries: inv.records,
@@ -888,6 +934,7 @@ async function playGameLoop({
       // What happened since the last pull that answered is read from the bridge's log (environment 45).
       if (evidence.lastPullAt === pulledBefore && pulledBefore != null && readEnding) {
         const ending = await readEnding(pulledBefore).catch(error => { log(`Bridge log ending unavailable: ${error.message}`); return null; });
+        if (ending?.interventions?.length) interventions.mergeLog(ending.interventions);
         if (ending) {
           terminal.ending = ending;
           if (!terminal.life.length && ending.life.length) terminal.final_life = { source: 'bridge_log', life: ending.life };
@@ -900,6 +947,8 @@ async function playGameLoop({
       observeCommander(ledger, { board: latest?.board ?? lastBoard, history, turn: totals.turns, decision: totals.decisions });
       break;
     }
+    // The bridge's loop guard ran out of recovery: the game is stalled, not won or lost (environment 51).
+    if (interventions.stalled) { endReason = 'stalled'; log('The bridge reported the game stalled: the same prompts kept returning after it answered them.'); break; }
     if (totals.decisions >= MAX_DECISIONS) { endReason = 'decision_cap'; break; }
     if (control?.shouldStop?.()) { endReason = 'stopped'; break; }
     if (p?.error && !p.action_pending) {
@@ -920,6 +969,10 @@ async function playGameLoop({
       if (Array.isArray(p.board)) p = { ...p, board: seatBoard(p.board) };
     }
     emit('pending', { p, ledger, recent: evidence.peekRecent() });
+    opportunities?.observe(p.board);
+    for (const done of digest?.settle({ n: totals.decisions + 1, p }) ?? []) {
+      if (done.changes.length) opportunities?.discovery(done, activeStrategyText(ledger));
+    }
 
     const before = { board: p.board, turn: turnOf(p.context), decision: totals.decisions + 1 };
     const observed = observeCommander(ledger, before);
@@ -963,7 +1016,7 @@ async function playGameLoop({
       const flags = commander ? openFlags(ledger).filter(flag => !reviewedFlags.has(flag.id)) : [];
       planningTrigger = commander ? commanderPlanningTrigger(p, {
         ready: planningReady, lastReview: lastPlannedTurn, flags, changed: pendingPlanningChanges,
-        viabilityReview: viabilityLatch.pending,
+        viabilityReview: viabilityLatch.pending, opportunities: opportunities?.due(turnNow) ?? [],
       }) : undefined;
       const revision = situation?.current?.game_seq === p.game_seq ? situation?.current?.revision ?? null : null;
       const attemptKey = JSON.stringify([revision ?? p.context, turnNow, planningTrigger?.reason, flags.map(flag => flag.id)]);
@@ -994,7 +1047,11 @@ async function playGameLoop({
             clearViabilityReview(viabilityLatch);
             lastPlannedTurn = turnNow;
             for (const flag of flags) reviewedFlags.add(flag.id);
+            opportunities?.reviewed(turnNow, { opportunity: planningTrigger.reason === 'strategic_opportunity' });
             pendingPlanningChanges.splice(0, pendingCount);
+          } else if (planningTrigger.reason === 'strategic_opportunity' && applied?.length) {
+            // The opportunity was already shown and acted on; don't replay the exact same trigger next turn.
+            opportunities?.reviewed(turnNow, { opportunity: true });
           }
         }
         if (commander) planningChanges = applied.filter(change => change.ending).map(({ id, ending }) => {
@@ -1179,6 +1236,14 @@ async function playGameLoop({
           prompt = `=== PAYING ===\n${paying.join('\n')}\n\n${prompt}`;
         }
         if (cancelledNote) prompt = `=== LAST ATTEMPT ===\n${cancelledCastLine(cancelledNote)}\n\n${prompt}`;
+        const bridgeActed = interventions.untold();
+        if (bridgeActed.length) {
+          // External actions that changed his game, kept by id; never his choices and never scored as his.
+          row.bridge_acted = bridgeActed.map(r => ({ id: r.id, actor: 'bridge', reason_code: r.reason_code, response_sent: r.response_sent,
+            outcome: r.outcome, turn: r.turn ?? null, line: interventionLine(r) }));
+          prompt = `${interventionNote(bridgeActed)}\n\n${prompt}`;
+          emit('bridge_intervention', { records: bridgeActed });
+        }
         if (casting) {
           row.casting = { ...casting };
           prompt = `=== IN PROGRESS ===\n${castingLine(casting)}\n\n${prompt}`;
@@ -1511,8 +1576,19 @@ async function playGameLoop({
         const first = failures === 0;
         row.outcome = moved.passed ? (first ? 'passed' : 'passed_after_retry') : (first ? 'chose' : 'chose_after_retry');
         row.decided_by = 'steve';
+        // Environment 51: the loop guard answered this prompt itself and never sent his move. The answer is the
+        // bridge's; his move stays on the row as what he asked for, and the outcome says it was not carried out.
+        if (moved.next?.action_taken === 'bridge_intervened_loop') {
+          row.outcome = 'bridge_intervened';
+          row.decided_by = 'bridge';
+        }
         next = moved.next;
         const ok = row.attempts.find((x) => x.result === 'ok');
+        if (digest && ok) {
+          const picked = String(ok.move?.args?.choice ?? '');
+          const choice = (p.choices || []).find(c => String(c.id) === picked) ?? (p.choices || []).find(c => String(c.index) === picked) ?? null;
+          digest.note({ n: row.n, turn, p, choice, why: ok.parsed?.why ?? '' });
+        }
         casting = startedCasting(p, ok?.move, ok?.parsed?.why, 'steve') ?? casting;
         suspendWatch = watchSuspend(p, ok?.move?.args?.choice, { n: row.n, turn }) ?? suspendWatch;
         altCostWatch = altCostPick(p, ok?.move?.args?.choice, { n: row.n, spell: casting?.name, logOffset: evidence.logText.length }) ?? altCostWatch;
@@ -1678,7 +1754,7 @@ async function playGameLoop({
     p = next ?? await bridge.call('pass_priority', {});
   }
 
-  const winner = decideWinner({ endReason, last: p, lastBoard, seatName, finalLife: terminal?.final_life?.life ?? null,
+  const winner = endReason === 'stalled' ? null : decideWinner({ endReason, last: p, lastBoard, seatName, finalLife: terminal?.final_life?.life ?? null,
     logText: `${evidence.logText}${terminal?.ending?.events?.length ? `\n${terminal.ending.events.join('\n')}` : ''}` });
   if (['game_over', 'player_dead'].includes(endReason)) finishCommanderGoal(ledger, { winner, turn: totals.turns, decision: totals.decisions, endReason });
   finishLandEntries(landEntries);
@@ -1688,6 +1764,16 @@ async function playGameLoop({
     totals.memory.distinct = recalledIds.size;
     totals.memory.recalled = Object.fromEntries(recalledIds);
   }
+  // Every record the bridge logged during the game, in case a result never carried it (game 2026-12-20_01-21-54:
+  // two mana cancels waited in the outbox because choose_action wakeups did not drain it).
+  if (readEnding) {
+    // A reader that throws before returning a promise (a bridge URL it can't parse) is caught the same way.
+    const logged = await Promise.resolve().then(() => readEnding(loopStartedAt)).catch(error => { log(`Bridge interventions not read from the log: ${error.message}`); return null; });
+    if (logged?.interventions?.length) interventions.mergeLog(logged.interventions);
+  }
+  const acted = interventions.list();
+  if (acted.length) totals.bridge_interventions = { count: acted.length, stalled: interventions.stalled,
+    by_reason: acted.reduce((m, r) => ({ ...m, [r.reason_code]: (m[r.reason_code] ?? 0) + 1 }), {}) };
   return { endReason, last: p, totals, winner, events: evidence.events, ledger, ...(attempts.list.length && { attempts: attempts.list }), ...(terminal && { terminal }) };
 }
 

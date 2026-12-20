@@ -10,6 +10,9 @@
     <link rel="stylesheet" href="/css/headings.css" />
     <link rel="stylesheet" href="/css/cockpit.css" />
     <link rel="stylesheet" href="/css/sticker-controls.css" />
+    <link rel="stylesheet" href="/css/shell.css" />
+    <link rel="stylesheet" href="/css/cognition.css" />
+    <link rel="stylesheet" href="/css/workspaces.css" />
   </head>
   <body>
     <header class="masthead">
@@ -272,7 +275,7 @@
               <label id="table-card-size-wrap" class="table-card-size" title="Card size on the battlefield and in the hand">🔍 <input id="table-card-size" type="range" min="35" max="100" step="5" value="50" aria-label="Card size"></label>
               <button id="table-brain-toggle" class="btn sm" type="button" title="Switch Magic gameplay brain between Local (Unsloth) and OpenAI">🏠 Local</button>
               <a id="table-popout-mind" class="btn sm quiet" href="?view=table&amp;table=mind" target="_blank" rel="noopener" title="Open Mind &amp; Scoring in a second window">↗ 2nd screen</a>
-              <a id="table-popout-coach" class="btn sm quiet" href="?view=table&amp;table=coach" target="steve-coach" rel="noopener" title="Open Coach &amp; Score in its own window">↗ Coach</a>
+              <a id="table-popout-coach" class="btn sm quiet" href="?view=table&amp;table=coach" target="steve-coach" rel="noopener" title="Open Coach &amp; Score in its own window" hidden>↗ Coach</a>
               <a id="table-popout-planner" class="btn sm quiet glitter-btn" href="/planner.html" target="steve-planner" rel="noopener" title="Open Steve's planner in its own live window (works as an OBS browser source)">↗ Planner</a>
             </div>
             <div id="table-controls" class="table-controls" role="toolbar" aria-label="Game controls">
@@ -368,13 +371,7 @@
                     <option value="automatic">Automatic (pre-inject only)</option>
                   </select>
                 </label>
-                <label class="recall-tuning-row">
-                  <span>Policy mode</span>
-                  <select id="table-policy-mode">
-                    <option value="shadow">Shadow (WireSteve observe only)</option>
-                    <option value="filtered">Filtered (route applicable policies)</option>
-                  </select>
-                </label>
+                
                 <label class="recall-tuning-row">
                   <span>Knowledge route</span>
                   <select id="table-knowledge-routing">
@@ -507,7 +504,7 @@
               <label>Local temperature <input id="commander-temperature" type="number" value="0.2" min="0" max="2" step="0.05" required></label>
               <label>Batch games <input id="commander-count" type="number" value="10" min="1" max="100" step="1" required></label>
               <label title="Latest: the deck's newest Deck Memory revision, pinned for the run. Empty: no deck memory, for a play-to-learn baseline.">Deck memory <select id="commander-memory"><option value="latest">Latest revision</option><option value="empty">Empty</option></select></label>
-              <label class="table-toggle"><input id="commander-rules" type="checkbox"> Rules on the Table</label>
+              <label class="table-toggle"><input id="commander-rules" type="checkbox" checked> Rules on the Table</label>
               <label class="table-toggle"><input id="commander-shared" type="checkbox" checked> Shared Magic knowledge</label>
               <label class="table-toggle" id="commander-review-wrap"><input id="commander-review" type="checkbox" checked> Review each move</label>
               <label class="table-toggle" id="commander-calibration-wrap" hidden><input id="commander-calibration" type="checkbox"> Calibrate retrieval (paused, memory held)</label>
@@ -675,7 +672,7 @@
               <div class="workshop-inline">
                 <label>Mage's deck <select id="workshop-opponent"></select></label>
                 <label>Run <select id="workshop-run"><option value="coaching">Coaching</option><option value="autonomous">Autonomous</option><option value="benchmark">Benchmark · empty deck memory</option></select></label>
-                <label><input type="checkbox" id="workshop-rules"> Rules on the table</label>
+                <label><input type="checkbox" id="workshop-rules" checked> Rules on the table</label>
                 <button type="button" class="btn sm" id="workshop-deal">Deal version</button>
               </div>
               <div id="workshop-games"></div>
@@ -686,6 +683,7 @@
       </section>
 
       <section id="knowledge-panel" class="settings knowledge-page" aria-labelledby="knowledge-title" hidden>
+        <div id="cognition-workspace-host"></div>
         <header class="table-head">
           <div class="table-title-wrap">
             <h2 id="knowledge-title" class="table-title">Steve's Knowledge Library <span class="table-sparkle" aria-hidden="true">✦</span></h2>
@@ -1114,5 +1112,6 @@
       </div>
     </dialog>
     <script type="module" src="/js/controls.js"></script>
+    <script type="module" src="/js/shell.js"></script>
   </body>
 </html>

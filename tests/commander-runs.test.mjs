@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { loadRules } from '../server/magic/rules.mjs';   // rules are on by default when built (2026-12-20)
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -71,7 +72,7 @@ test('Commander batch pins both lists, stops at a game boundary, and persists it
   assert.equal(stored.id, run.id);
   assert.equal(stored.status, 'stopped');
   assert.equal(launches, 2);
-  assert.deepEqual(stored.setup, { format: 'commander', ...input, opponent_pilot: 'xmage', run: 'benchmark', rules: false, shared: true, deck_memory: 'latest', review: true });
+  assert.deepEqual(stored.setup, { format: 'commander', ...input, opponent_pilot: 'xmage', run: 'benchmark', rules: Boolean(loadRules()), shared: true, deck_memory: 'latest', review: true });
   assert.deepEqual(stored.settings.deck_memory, { mode: 'pinned', deck_id: 'workshop:elf', branch: 'main', revision: 4 });
   assert.deepEqual(stored.settings.knowledge_revisions, [{ id: 'elves', revision: 2 }]);
   assert.equal(stored.games.length, 1);

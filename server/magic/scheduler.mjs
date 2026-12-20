@@ -8,7 +8,7 @@
 import { cardByName, loadCatalog } from './catalog.mjs';
 import { isLandCard } from './decide.mjs';
 import { castChoice, checkPayment, hasPayment, planFromSources } from './mana-payment.mjs';
-import { evaluateMechanicalConstraint, zoneCount, zoneMet } from './plans.mjs';
+import { evaluateMechanicalConstraint, countersMet, permanentCounters, zoneCount, zoneMet } from './plans.mjs';
 import { aetherVialStatus, cardManaValue, isCreatureCard } from './static-facts.mjs';
 
 export const SCHEDULER_MODES = ['off', 'shadow'];
@@ -203,6 +203,11 @@ export function scheduleTasks(ledger, p, { inProgress = null, usedAt = null } = 
         // A zone count is an outcome too (environment 46): no single choice is the task action.
         const seen = zoneCount(rule, p?.board ?? []);
         if (!seen || !zoneMet(rule, seen.count)) pursuing = true;
+        continue;
+      }
+      if (rule.kind === 'counters') {
+        const seen = permanentCounters(rule, p?.board ?? []);
+        if (!seen || !countersMet(rule, seen.count)) pursuing = true;
         continue;
       }
       if (controlMet(rule, battlefield, p?.board ?? [])) continue;

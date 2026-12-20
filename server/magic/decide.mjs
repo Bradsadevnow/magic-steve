@@ -190,12 +190,26 @@ const PROMPTS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'prompts
  *      casts with them, which modes no one can target, and which only hit his own permanents; XMage's stray label
  *      numbers ("3. Destroy target enchantment.") are dropped. A required target that is only his own says passing
  *      cancels the spell. (2026-12-19_23-17-34, decisions 130-143: Casualties of War picked the creature mode, read it
- *      as missing, added every other mode, refused to destroy his own Food Token and cancelled the spell three times.) */
+ *      as missing, added every other mode, refused to destroy his own Food Token and cancelled the spell three times.)
+ *  51  The bridge's per-turn cap (25 interactions, then its default answer) is replaced by a loop guard that answers
+ *      only a prompt that keeps returning with nothing changed. Every answer the bridge gives for him reaches his next
+ *      prompt as "=== THE BRIDGE ACTED FOR YOU ===", framed as a change to his game (bridge-interventions.mjs); a
+ *      guard out of recovery ends the game 'stalled' with no winner. (2026-12-19_23-42-03: the cap declared no
+ *      attackers on two of his Eldrazi turns, and nothing in his record said so.)
+ *  52  The planner sees what the executor learned and is told the strategy outlives this turn's mana. Every board
+ *      shows each commander's rules, other faces, zone, casts so far and next cost with tax, and whether it is
+ *      castable now; the mulligan shows his. Planning prompts add "=== WHAT YOUR MOVES DID ===" (his reasoning beside
+ *      the runtime's observed before/after, planner-digest.mjs) and, when one fired, "=== WHY THIS REVIEW ===": a new
+ *      trigger, strategic_opportunity, for a commander entering or leaving, a Station/level/graveyard threshold met,
+ *      an interacting permanent entering, or a move of his that used cards his strategy doesn't name
+ *      (strategic-opportunity.mjs). Policy mode is filtered and Rules on the Table on by default. (2026-12-20_01-33-36:
+ *      the turn-1 strategy never saw Hearthhull's text, his engine moves on turn 7 reached the planner as bare
+ *      events, and the strategy named the engine only on turn 10.) */
 export const TABLE_ENV_VERSION = 32;
 // ENV_VERSION is every format game's environment (Modern and Commander share it; Brad moved to Modern on 2026-12-17
 // for 2-player balance). It was COMMANDER_TABLE_ENV_VERSION, and the history above says "Commander only" for the
 // versions from before the move. TABLE_ENV_VERSION is the legacy Table's.
-export const ENV_VERSION = 50;
+export const ENV_VERSION = 52;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -1109,12 +1123,76 @@ function manaBlock(you, board = null) {
   return lines.join('\n');
 }
 
-function playerBlock(p, { includeHand = true, board = null } = {}) {
+/** Total mana value of a cost like "{1}{B}{R}{G}" (hybrid and Phyrexian count 1, X counts 0). */
+function costValue(cost) {
+  return [...String(cost || '').matchAll(/\{([^}]+)\}/gu)].reduce((sum, [, sym]) => sum + (/^\d+$/u.test(sym) ? Number(sym) : /^X$/iu.test(sym) ? 0 : 1), 0);
+}
+
+/**
+ * Each commander's rules, where it is, and what its next cast costs (environment 52, 2026-12-20). Until then the
+ * command zone was names only: in game 2026-12-20_01-33-36 the planner set "Ramp via lands, then deploy value
+ * threats" on turn 1 without ever seeing Hearthhull's land-sacrifice and Station text, and named that engine as the
+ * strategy only on turn 10. This is what the table shows both players; nothing here is advice.
+ * choices: the pending decision's legal choices, to say whether his commander can be cast right now.
+ */
+export function commanderLines(p, { choices = null } = {}) {
+  // XMage drops "commanders" once the command zone is empty, but tags the card itself with a "Commander" rules line.
+  const tagged = [...(p.battlefield || []), ...(p.exile || []), ...(p.graveyard || [])]
+    .filter(c => typeof c === 'object' && (c.rules || []).some(r => /^Commander\b/u.test(String(r)))).map(c => c.name);
+  const names = [...new Set([...(p.commanders || []), ...(p.command_zone || []).map(c => c.name), ...tagged].filter(Boolean))];
+  if (!names.length) return [];
+  const whose = p.is_you ? 'your commander' : `${p.name}'s commander`;
+  const casts = Number.isInteger(p.commander_tax) ? p.commander_tax : 0;
+  const tax = casts * 2;
+  const where = name => {
+    if ((p.command_zone || []).some(c => c.name === name)) return 'command zone';
+    if ((p.battlefield || []).some(c => c.name === name)) return 'battlefield';
+    if ((p.graveyard || []).some(c => (c.name ?? c) === name)) return 'graveyard';
+    if ((p.exile || []).some(c => (c.name ?? c) === name)) return 'exile';
+    if ((p.hand || []).some(c => c.name === name)) return 'hand';
+    return null;
+  };
+  const castsText = `cast from the command zone ${casts} time${casts === 1 ? '' : 's'} so far`;
+  const lines = [];
+  for (const name of names) {
+    const zone = where(name);
+    const card = (p.command_zone || []).find(c => c.name === name);
+    const info = catalogCard(name);
+    const faces = String(info?.name || '').split(' // ');
+    if (zone === 'command zone' && card) {
+      lines.push(card.id ? cardLine(card) : cardLine({ ...card, id: '' }).replace(/^(\s*(?:\[[^\]]*\] )?) /u, '$1'));
+      if (info?.type) lines.push(`    Type: ${String(info.type).split(' // ')[0]}`);
+      if (faces.length > 1) {
+        // A double-faced commander: XMage shows the front; the back is part of what the card can do.
+        const costs = String(info.cost || '').split(' // ');
+        const types = String(info.type || '').split(' // ');
+        const texts = String(info.text || '').split(' // ');
+        for (let i = 1; i < faces.length; i++) {
+          lines.push(`    Other face: ${faces[i]}${costs[i] ? ` ${costs[i]}` : ''}${types[i] ? ` (${types[i]})` : ''}${texts[i] ? ` — ${texts[i].replace(/\n/gu, ' / ')}` : ''}`);
+        }
+      }
+      const cost = card.mana_cost
+        ? `${card.mana_cost}${tax ? ` plus {${tax}} commander tax (mana value ${costValue(card.mana_cost) + tax})` : ` (mana value ${costValue(card.mana_cost)}, no commander tax yet)`}`
+        : 'not reported';
+      let availability = '';
+      if (p.is_you && Array.isArray(choices) && choices.length) {
+        const offered = choices.some(c => c.id === card.id && (c.playable_abilities || []).some(a => /^Cast\b/iu.test(a)));
+        availability = offered ? ' It can be cast right now (it is among the legal choices).' : ' It is not among the legal choices right now.';
+      }
+      lines.push(`    ${whose}, in the command zone; ${castsText}. Next cast costs ${cost}.${availability}`);
+    } else {
+      const after = `if it goes back to the command zone, its next cast costs {${tax + 2}} more than printed`;
+      lines.push(`  ${name}: ${whose}, ${zone ? `on the ${zone === 'battlefield' ? 'battlefield' : `${zone}`}` : 'not in view'}; ${castsText}; ${after}.`);
+    }
+  }
+  return lines;
+}
+
+function playerBlock(p, { includeHand = true, board = null, choices = null } = {}) {
   const who = p.is_you ? `${p.name} (you)` : p.name;
   const lines = [`${who}: life ${p.life}, library ${p.library_size}, hand ${p.hand_size ?? (p.hand || []).length}${p.is_active ? ', active player' : ''}`];
-  if (p.command_zone?.length) {
-    lines.push(` Command zone: ${p.command_zone.map((c) => c.name || c.id).join(', ')}`);
-  }
+  const commander = commanderLines(p, { choices });
+  if (commander.length) lines.push(' Commander:', ...commander);
   if (includeHand && p.is_you && p.hand?.length) {
     lines.push(' Hand:');
     for (const c of p.hand) lines.push(cardLine(c, { facts: handFacts(c, board) }));
@@ -1366,9 +1444,9 @@ function orderedBoard(board) {
 }
 
 /** The board on its own, as the decision shows it: for the planning call. */
-export function renderBoard(board) {
+export function renderBoard(board, { choices = null } = {}) {
   if (!board) return '';
-  return ['Board:', ...orderedBoard(board).map(player => playerBlock(player, { board }))].join('\n');
+  return ['Board:', ...orderedBoard(board).map(player => playerBlock(player, { board, choices }))].join('\n');
 }
 
 /** The user message for one decision: what's being asked, the board, the legal choices. */
@@ -1507,10 +1585,14 @@ export function renderDecision(p, { recent = '', feasibility = false, paymentGui
     const you = p.board.find((pl) => pl.is_you);
     if (!isMulligan && !isMana) {
       out.push('', '=== BOARD ===');
-      for (const player of orderedBoard(p.board)) out.push(playerBlock(player, { includeHand: false, board: p.board }));
+      for (const player of orderedBoard(p.board)) out.push(playerBlock(player, { includeHand: false, board: p.board, choices: p.choices }));
     }
     if (you && !isMulligan && (fullContext || isMana)) {
       out.push('', '=== MANA AVAILABLE ===', manaBlock(you, p.board));
+    }
+    if (you && isMulligan) {
+      const commander = commanderLines(you);
+      if (commander.length) out.push('', '=== YOUR COMMANDER ===', ...commander);
     }
     if (you && (isMulligan || isPriority(p))) {
       const opening = feasibility && isMulligan ? openingHandFeasibility(you.hand, you.commanders ?? you.command_zone) : null;

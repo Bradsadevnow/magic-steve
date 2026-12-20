@@ -921,7 +921,7 @@ const server = http.createServer(async (req, res) => {
         const deck = workshop.resolve(workshopRef(id, body.version));
         const opponent = body.opponent ? workshop.resolve(body.opponent) : deck;
         const run = ['coaching', 'autonomous', 'benchmark'].includes(body.run) ? body.run : 'coaching';
-        return answer({ table: await magic.start({ mode: 'knowledge', run_mode: run, launch: true, file: run !== 'benchmark', rules: body.rules === true,
+        return answer({ table: await magic.start({ mode: 'knowledge', run_mode: run, launch: true, file: run !== 'benchmark', rules: body.rules !== false,
           ...(body.opponent_pilot === 'steven' && { opponent: 'steven' }) }, { deck, opponent }) });
       }
       if (action === 'recap') {

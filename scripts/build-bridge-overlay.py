@@ -17,7 +17,26 @@ CHANGES = {
     "mage-bench-terminal-evidence.patch": Path("mage/client/bridge/processor/BridgeCallbackDispatcher.java"),
     # Steve vs. Steven: host a table with two human seats for two bridges (inert without -Dxmage.bridge.opponentType=bridge).
     "mage-bench-bridge-host.patch": Path("mage/client/bridge/BridgeClient.java"),
+    # Progress-aware loop guard in place of the per-turn interaction cap, and every bridge answer recorded (2026-12-19).
+    "mage-bench-loop-guard.patch": (
+        Path("mage/client/bridge/processor/BridgeInteractionState.java"),
+        Path("mage/client/bridge/tools/ActionResult.java"),
+        Path("mage/client/bridge/processor/BridgeDecisionFlowService.java"),
+        Path("mage/client/bridge/processor/BridgePassPriorityFlow.java"),
+        Path("mage/client/bridge/processor/BridgePassPriorityFlowContext.java"),
+        Path("mage/client/bridge/processor/BridgePassPriorityFlowContextImpl.java"),
+    ),
 }
+# New classes, kept as source in this repo (scripts/bridge-src) so tests can compile them on their own.
+ADDED = (
+    Path("mage/client/bridge/processor/BridgeLoopGuard.java"),
+    Path("mage/client/bridge/processor/BridgeLoopFingerprint.java"),
+)
+ADDED_ROOT = ROOT / "scripts" / "bridge-src"
+
+
+def sources_of(value):
+    return value if isinstance(value, tuple) else (value,)
 
 
 def archive_classes(source, target):
@@ -49,17 +68,25 @@ def build():
     with tempfile.TemporaryDirectory(prefix="build-", dir=output) as scratch:
         staging = Path(scratch)
         patch_env = {**os.environ, "GIT_CEILING_DIRECTORIES": str(output.resolve())}
-        unique_sources = list(dict.fromkeys(CHANGES.values()))
-        for patch, source in CHANGES.items():
-            relative = SOURCES / source
-            target = staging / relative
-            if not target.exists():
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_bytes((bridge / relative).read_bytes())
-            original = target.read_bytes()
+        unique_sources = list(dict.fromkeys(source for value in CHANGES.values() for source in sources_of(value)))
+        for added in ADDED:
+            target = staging / SOURCES / added
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes((ADDED_ROOT / added).read_bytes())
+        unique_sources += list(ADDED)
+        for patch, value in CHANGES.items():
+            originals = {}
+            for source in sources_of(value):
+                relative = SOURCES / source
+                target = staging / relative
+                if not target.exists():
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes((bridge / relative).read_bytes())
+                originals[target] = target.read_bytes()
             subprocess.run(["git", "apply", str(PATCHES / patch)], cwd=staging, env=patch_env, check=True)
-            if target.read_bytes() == original:
-                raise RuntimeError(f"{patch} did not modify {source}")
+            for target, original in originals.items():
+                if target.read_bytes() == original:
+                    raise RuntimeError(f"{patch} did not modify {target.name}")
 
         # Compile against the installed build, without modifying its checkout or target directory.
         base_jar = staging / "base.jar"

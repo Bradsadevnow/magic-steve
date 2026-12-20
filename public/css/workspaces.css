@@ -1,0 +1,77 @@
+/* Phase 3: Shared workspace polish across Review, Workshop, Laboratory, and Settings.
+   Brings the remaining destinations into the same calm celestial tonal language as Play, Cognition,
+   and the vertical Planner popout without modifying legacy cockpit.css. */
+
+body.shell-enabled #workspace > section.settings {
+  max-width: 1520px;
+  margin-left: auto;
+  margin-right: auto;
+  padding: 14px 18px 28px;
+}
+
+/* Give Play / Game Table full horizontal screen real estate: tuck the right chat dock away by default */
+body.shell-enabled:not(.shell-dock-open):has(#workspace[data-view="table"]) #steve-dock {
+  display: none !important;
+}
+
+body.shell-enabled:not(.shell-dock-open):has(#workspace[data-view="table"]),
+body.shell-enabled:not(.shell-dock-open):has(#workspace[data-view="table"]) #workspace,
+body.shell-enabled:not(.shell-dock-open):has(#workspace[data-view="table"]) header.masthead {
+  padding-right: 0 !important;
+  margin-right: 0 !important;
+  grid-template-columns: minmax(0, 1fr) !important;
+}
+
+body.shell-enabled #workspace[data-view="table"] > #table-panel {
+  max-width: none;
+  width: 100%;
+  padding: 8px 10px 18px;
+}
+
+/* Consistent heading hierarchy: playful Shantell Sans for destination headings only */
+body.shell-enabled #memory-dreams-title,
+body.shell-enabled #knowledge-title,
+body.shell-enabled #nerdstats-title,
+body.shell-enabled #settings-title,
+body.shell-enabled #table-title {
+  font-family: 'Shantell Sans', system-ui, sans-serif;
+  text-shadow: 0 0 12px rgba(255, 141, 226, 0.35);
+}
+
+/* Flatten heavy nested borders across Review, Workshop, Laboratory, and Settings cards */
+body.shell-enabled .memory-card,
+body.shell-enabled .workshop-card,
+body.shell-enabled .stats-card,
+body.shell-enabled .settings-sheet {
+  border-radius: 14px;
+  border: 1px solid rgba(235, 160, 232, 0.16);
+  background: rgba(24, 16, 38, 0.82);
+  box-shadow: 0 8px 24px rgba(8, 3, 18, 0.24);
+}
+
+/* Subtle left accent rails for active sub-navigation */
+body.shell-enabled .subview-nav,
+body.shell-enabled .workshop-subview-tabs {
+  gap: 6px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  padding-bottom: 8px;
+  margin-bottom: 12px;
+}
+
+body.shell-enabled .subview-btn.active {
+  border-color: rgba(255, 141, 226, 0.5);
+  background: rgba(255, 141, 226, 0.16);
+  color: #fff0fc;
+  box-shadow: 0 0 10px rgba(255, 141, 226, 0.2);
+}
+
+/* Crisp tabular numerals for stats and diagnostics */
+body.shell-enabled #magic-stats,
+body.shell-enabled .stats-card,
+body.shell-enabled .memory-stat-pill {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body.shell-enabled .subview-btn { transition: none; }
+}

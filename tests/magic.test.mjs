@@ -681,3 +681,44 @@ test('MDFC land backs stay nonlands globally while mulligan feasibility and hand
   assert.match(rendered, /MDFC land plays in hand \(nonland cards outside the battlefield\): 2/u);
   assert.match(rendered, /MDFC back face: Sea Gate, Reborn \(Land; enters tapped unless you pay 3 life; adds \{U\}\)/u);
 });
+
+// ---- environment 51: what the bridge answered for him ---------------------------------------------------------
+
+test('a bridge intervention reaches his next prompt and the game folder, never as his decision', async (t) => {
+  const { record } = tempRecord(t);
+  const acted = { id: 'bi-1', actor: 'bridge', turn: 1, step: 'DECLARE_ATTACKERS', message: 'Select attackers', reason_code: 'loop_repeat',
+    trigger_fingerprint: 'ab12', response_sent: 'declared no attackers', outcome: 'advanced' };
+  const script = [{ ...D.land, bridge_interventions: [acted] }, { ...D.over, bridge_interventions: [{ ...acted, outcome: 'advanced' }] }];
+  const model = fakeModel(['{"choice": "p8", "why": "land"}']);
+  const result = await playGame({ bridge: fakeBridge(script), callModel: model.call, record, startRetryMs: 1 });
+  assert.equal(result.endReason, 'game_over');
+  const prompt = model.seen[0].messages.at(-1).content;
+  assert.match(prompt, /=== THE BRIDGE ACTED FOR YOU ===/u);
+  assert.match(prompt, /the bridge declared no attackers/u);
+  const rows = fs.readFileSync(path.join(record.folder, 'decisions.jsonl'), 'utf8').trim().split('\n').map(l => JSON.parse(l));
+  assert.equal(rows[0].decided_by, 'steve');
+  assert.deepEqual(rows[0].bridge_acted.map(r => [r.id, r.actor]), [['bi-1', 'bridge']]);
+  const saved = JSON.parse(fs.readFileSync(path.join(record.folder, 'bridge-interventions.json'), 'utf8'));
+  assert.equal(saved.interventions.length, 1, 'the second delivery of bi-1 is not a second record');
+  assert.equal(result.totals.bridge_interventions.count, 1);
+});
+
+test('a guard out of recovery ends the game stalled, with no winner', async (t) => {
+  const { record } = tempRecord(t);
+  const stall = { id: 'bi-4', actor: 'bridge', turn: 3, reason_code: 'loop_unresolved', response_sent: 'none', outcome: 'stalled' };
+  const script = [{ ...D.land, bridge_stalled: true, bridge_interventions: [stall] }];
+  const result = await playGame({ bridge: fakeBridge(script), callModel: fakeModel([]).call, record, startRetryMs: 1 });
+  assert.equal(result.endReason, 'stalled');
+  assert.equal(result.winner, null);
+  assert.equal(result.totals.bridge_interventions.stalled, true);
+});
+
+test('records only the bridge log has are merged at the end of the game', async (t) => {
+  const { record } = tempRecord(t);
+  const logged = { id: 'bi-9', actor: 'bridge', turn: 4, reason_code: 'mana_no_source', response_sent: 'cancelled the spell', outcome: 'advanced' };
+  const result = await playGame({ bridge: fakeBridge([D.over]), callModel: fakeModel([]).call, record, startRetryMs: 1,
+    readEnding: async () => ({ events: [], life: [], game_over: true, interventions: [logged] }) });
+  assert.equal(result.totals.bridge_interventions.count, 1);
+  const saved = JSON.parse(fs.readFileSync(path.join(record.folder, 'bridge-interventions.json'), 'utf8'));
+  assert.deepEqual(saved.interventions.map(r => [r.id, r.sources]), [['bi-9', ['bridge_log']]]);
+});

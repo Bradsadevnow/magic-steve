@@ -551,6 +551,10 @@ test('classifyPermanent assigns one primary display group from card types withou
   assert.equal(classifyPermanent({ name: 'Courser of Kruphix', type: 'Enchantment Creature — Centaur', power: 2, toughness: 4 }), 'creature');
   assert.equal(classifyPermanent({ name: 'Dryad Arbor', is_land: true, type: 'Land Creature — Forest Dryad', power: 1, toughness: 1 }), 'land');
   assert.equal(classifyPermanent({ name: 'Arcane Signet', type: 'Artifact' }), 'artifact');
+  // Mind Stone taps for mana and has no power, but XMage says it's an Artifact (2026-12-19_23-42-03).
+  assert.equal(classifyPermanent({ name: 'Mind Stone', card_types: ['Artifact'], rules: ['{T}: Add {C}.', '{1}, {T}, Sacrifice Mind Stone: Draw a card.'] }), 'artifact');
+  assert.equal(classifyPermanent({ name: 'Wastes', card_types: ['Land'], rules: ['{T}: Add {C}.'] }), 'land');
+  assert.equal(classifyPermanent({ name: 'Sol Ring', rules: ['{T}: Add {C}{C}.'] }), 'land', 'with no types reported, a mana source is still guessed as a land');
   assert.equal(classifyPermanent({ name: 'Prowess of the Fair', type: 'Kindred Enchantment — Elf' }), 'enchantment');
   assert.equal(classifyPermanent({ name: 'Tyvar Kell', type: 'Legendary Planeswalker — Tyvar' }), 'planeswalker');
 });

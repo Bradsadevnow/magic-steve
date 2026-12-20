@@ -229,7 +229,6 @@ export class RecallTuning {
     this.algorithmEl = document.getElementById('table-recall-algorithm');
     this.promptModeEl = document.getElementById('table-prompt-mode');
     this.retrievalModeEl = document.getElementById('table-retrieval-mode');
-    this.policyModeEl = document.getElementById('table-policy-mode');
     this.knowledgeRoutingEl = document.getElementById('table-knowledge-routing');
     this.weightsEl = document.getElementById('table-recall-weights');
     this.knowledgeEl = document.getElementById('table-knowledge-weights');
@@ -245,9 +244,6 @@ export class RecallTuning {
       void this.save();
     });
     this.retrievalModeEl?.addEventListener('change', () => {
-      void this.save();
-    });
-    this.policyModeEl?.addEventListener('change', () => {
       void this.save();
     });
     this.knowledgeRoutingEl?.addEventListener('change', () => {
@@ -276,7 +272,7 @@ export class RecallTuning {
     this.resetBtn?.addEventListener('click', () => {
       this.apply({
         algorithm: 'situated', promptMode: 'modular', retrievalMode: 'hybrid',
-        policyMode: 'shadow', knowledgeRouting: 'both',
+        knowledgeRouting: 'both',
         weights: DEFAULT_RECALL_WEIGHTS, knowledgeWeights: DEFAULT_KNOWLEDGE_WEIGHTS, context: DEFAULT_CONTEXT_CAPS,
       });
       void this.save();
@@ -297,7 +293,6 @@ export class RecallTuning {
     if (this.algorithmEl && config?.algorithm) this.algorithmEl.value = config.algorithm;
     if (this.promptModeEl && config?.promptMode) this.promptModeEl.value = config.promptMode;
     if (this.retrievalModeEl && config?.retrievalMode) this.retrievalModeEl.value = config.retrievalMode;
-    if (this.policyModeEl && config?.policyMode) this.policyModeEl.value = config.policyMode;
     if (this.knowledgeRoutingEl && config?.knowledgeRouting) this.knowledgeRoutingEl.value = config.knowledgeRouting;
     const weights = { ...DEFAULT_RECALL_WEIGHTS, ...(config?.weights || {}) };
     for (const [key, value] of Object.entries(weights)) {
@@ -326,7 +321,6 @@ export class RecallTuning {
       algorithm: this.algorithmEl?.value || 'situated',
       promptMode: this.promptModeEl?.value || 'modular',
       retrievalMode: this.retrievalModeEl?.value || 'hybrid',
-      policyMode: this.policyModeEl?.value || 'shadow',
       knowledgeRouting: this.knowledgeRoutingEl?.value || 'both',
       weights,
       ...(this.capInputs.length && { context: Object.fromEntries(this.capInputs

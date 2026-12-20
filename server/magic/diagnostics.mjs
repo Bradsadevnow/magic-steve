@@ -99,7 +99,7 @@ export function compareRuns(games) {
     const key = JSON.stringify(pin);
     const row = groups.get(key) ?? { ...pin, won: 0, lost: 0, other: 0, interrupted: 0, games: [] };
     row.games.push(game.id);
-    if (!game.result || ['stopped', 'decision_cap', 'bridge_errors', 'interrupted', 'error'].includes(game.result.end_reason)) row.interrupted++;
+    if (!game.result || ['stopped', 'decision_cap', 'bridge_errors', 'interrupted', 'error', 'stalled'].includes(game.result.end_reason)) row.interrupted++;
     else if (game.result.winner === 'steve') row.won++;
     else if (game.result.winner === 'opponent') row.lost++;
     else row.other++;

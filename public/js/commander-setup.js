@@ -633,7 +633,7 @@ export class CommanderSetup {
     this.get('mode').value = setup.run;
     if (this.get('calibration')) this.get('calibration').checked = false;
     this.get('review').checked = setup.review !== false;
-    this.get('rules').checked = setup.rules === true;
+    this.get('rules').checked = setup.rules !== false;
     this.get('shared').checked = setup.shared !== false;
     if (this.get('memory')) this.get('memory').value = setup.deck_memory === 'empty' ? 'empty' : 'latest';
     this.renderSeats();

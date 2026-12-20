@@ -115,6 +115,8 @@ export function decisionSnapshot(history, n) {
     planning: planning && { n: planning.n, applied: planning.applied ?? [], rejected: planning.rejected ?? [], cited: planning.lessons_cited ?? [],
       recall: planningRecall, knowledge_recall: planning.knowledge_recall ?? null },
     lastPlanning: lastPlanning ? { n: lastPlanning.n, at: lastPlanning.at_decision } : null,
+    // Environment 51: what XMage's bridge answered for him since his last prompt (actor bridge, never his choice).
+    bridgeActed: row.bridge_acted ?? [],
     schedule, policyTrace, recall, knowledge, cited: row.lessons_cited ?? [], citedUnknown: row.lessons_cited_unknown ?? [],
     checks: { plan_check: row.plan_check ?? [], serves: row.serves ?? null, serves_valid: row.serves_valid ?? null, ledger_changes: after },
     attempts: (row.attempts ?? []).map(a => ({ result: a.result, error: a.error ?? null })), think_ms: row.think_ms ?? null,

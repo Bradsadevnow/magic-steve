@@ -34,10 +34,13 @@ export function readContext(context) {
 }
 
 const BASICS = new Set(['Plains', 'Island', 'Swamp', 'Mountain', 'Forest', 'Wastes']);
-/** XMage's board doesn't mark lands: a card with no power that is a basic or taps for mana is drawn as one.
- * Mana creatures and lands turned into creatures keep their power, so they stay with the creatures. */
+/** XMage's board doesn't always mark lands. Its card types decide when it reports them (Mind Stone is an Artifact,
+ * not a land, though it taps for mana: 2026-12-19); otherwise a card with no power that is a basic or taps for mana
+ * is drawn as one. Mana creatures and lands turned into creatures keep their power, so they stay with the creatures. */
 export function isLand(c) {
   if (c.is_land != null) return Boolean(c.is_land);
+  const types = Array.isArray(c.card_types) ? c.card_types : Array.isArray(c.types) ? c.types : null;
+  if (types?.length) return types.some(t => /^land$/iu.test(String(t)));
   if (c.power != null) return false;
   return BASICS.has(c.name) || (c.rules || []).some(r => /^\{T\}: Add \{/u.test(r));
 }

@@ -2,7 +2,7 @@ import { performance } from 'node:perf_hooks';
 import { cardByName, loadCatalog, searchCards } from './catalog.mjs';
 import { loadRules, lookupRule } from './rules.mjs';
 
-export const INVESTIGATION_SOURCES = Object.freeze(['oracle', 'rules', 'deck_memory', 'knowledge', 'history']);
+export const INVESTIGATION_SOURCES = Object.freeze(['oracle', 'rules', 'deck_memory', 'knowledge', 'history', 'deck']);
 export const MAX_INVESTIGATION_HOPS = 2;
 export const MAX_QUERIES_PER_HOP = 4;
 
@@ -117,12 +117,13 @@ export function createInvestigationService({
   searchRules = defaultRulesLookup,
   searchDeckMemory = null,
   searchKnowledge = null,
+  searchDeck = null,
   getHistoryText = () => '',
   clock = () => performance.now(),
 } = {}) {
   const cache = new Map();
 
-  async function runQuery({ source, query, stage, stateRevision = null, situated = null }) {
+  async function runQuery({ source, query, stage, stateRevision = null, situated = null, planningCall = null }) {
     const t0 = clock();
     const cleanSource = String(source || '').trim().toLowerCase();
     const cleanQuery = String(query || '').trim();
@@ -143,8 +144,8 @@ export function createInvestigationService({
       };
     }
 
-    // History changes every turn/event, so never serve stale history from cache.
-    const cacheable = cleanSource !== 'history';
+    // History and deck zone accounting change during the game, so never serve stale entries from cache.
+    const cacheable = cleanSource !== 'history' && cleanSource !== 'deck';
     const cacheKey = `${cleanSource}:${cleanQuery.toLowerCase()}`;
     if (cacheable && cache.has(cacheKey)) {
       const cached = cache.get(cacheKey);
@@ -174,6 +175,12 @@ export function createInvestigationService({
         } else {
           out = await searchKnowledge(cleanQuery);
         }
+      } else if (cleanSource === 'deck') {
+        if (!searchDeck) {
+          out = { ok: false, error: 'Deck intelligence is disabled in this run.', results: [], rankings: [], source_ids: [], injected_text: '' };
+        } else {
+          out = await searchDeck(cleanQuery, { stage, stateRevision, planningCall });
+        }
       }
 
       const record = {
@@ -181,6 +188,11 @@ export function createInvestigationService({
         query: cleanQuery,
         stage,
         state_revision: stateRevision,
+        ...(out?.result_id && { result_id: out.result_id }),
+        ...(out?.deck_id != null && { deck_id: out.deck_id }),
+        ...(out?.deck_revision != null && { deck_revision: out.deck_revision }),
+        ...(out?.planning_call != null && { planning_call: out.planning_call }),
+        ...(out?.query_normalization && { query_normalization: out.query_normalization }),
         ok: out?.ok !== false,
         error: out?.error || null,
         cache_hit: false,
@@ -210,10 +222,10 @@ export function createInvestigationService({
     }
   }
 
-  async function investigate(queries, { stage, stateRevision = null, situated = null } = {}) {
+  async function investigate(queries, { stage, stateRevision = null, situated = null, planningCall = null } = {}) {
     const records = [];
     for (const q of queries.slice(0, MAX_QUERIES_PER_HOP)) {
-      records.push(await runQuery({ ...q, stage, stateRevision, situated }));
+      records.push(await runQuery({ ...q, stage, stateRevision, situated, planningCall }));
     }
     const text = records
       .map((r) => `[${r.source} | "${r.query}"${r.cache_hit ? ' (cached)' : ''}]\n${r.ok ? (r.injected_text || '(no results)') : `Error: ${r.error}`}`)

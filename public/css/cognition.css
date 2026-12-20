@@ -1,0 +1,299 @@
+/* Phase 2: 3-pane Cognition / Planner workspace — monitoring separated from investigation. */
+
+.cog-workspace {
+  display: grid;
+  grid-template-columns: 248px minmax(0, 1fr) 320px;
+  gap: 12px;
+  height: calc(100vh - var(--shell-bar-h, 44px) - 24px);
+  min-height: 520px;
+  margin-bottom: 16px;
+  color: var(--shell-ink, #f7eefb);
+}
+
+@media (max-width: 1180px) {
+  .cog-workspace {
+    grid-template-columns: 220px minmax(0, 1fr);
+    height: auto;
+  }
+  .cog-inspector {
+    grid-column: 1 / -1;
+    max-height: 360px;
+  }
+}
+
+.cog-pane {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: rgba(24, 16, 38, 0.86);
+  border: 1px solid rgba(235, 160, 232, 0.18);
+  border-radius: 14px;
+  overflow: hidden;
+  box-shadow: 0 10px 28px rgba(8, 3, 18, 0.35);
+}
+
+.cog-pane-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  background: linear-gradient(90deg, rgba(255, 141, 226, 0.09), rgba(123, 232, 255, 0.05));
+}
+
+.cog-pane-title {
+  margin: 0;
+  font-family: 'Shantell Sans', system-ui, sans-serif;
+  font-size: 0.94rem;
+  color: #ffe3f8;
+}
+
+.cog-pane-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px 12px;
+}
+
+.cog-select {
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(12, 8, 20, 0.9);
+  color: var(--shell-ink, #f7eefb);
+  font-family: var(--shell-mono, ui-monospace, monospace);
+  font-size: 0.75rem;
+}
+
+/* Left timeline rows */
+.cog-timeline-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+.cog-tl-row {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  padding: 7px 9px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: rgba(255, 255, 255, 0.025);
+  color: var(--shell-ink, #f7eefb);
+  text-align: left;
+  cursor: pointer;
+  font-size: 0.78rem;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.cog-tl-row:hover {
+  background: rgba(201, 160, 255, 0.11);
+}
+
+.cog-tl-row.active {
+  background: rgba(255, 141, 226, 0.16);
+  border-color: rgba(255, 141, 226, 0.52);
+}
+
+.cog-tl-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  font-family: var(--shell-mono, ui-monospace, monospace);
+  font-size: 0.69rem;
+  color: var(--shell-muted, #b8a3c9);
+}
+
+.cog-tl-label {
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Center contextual tabs */
+.cog-tabs {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.cog-tab {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--shell-muted, #b8a3c9);
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.cog-tab.active {
+  color: #fff0fc;
+  border-color: rgba(255, 141, 226, 0.55);
+  background: rgba(255, 141, 226, 0.18);
+}
+
+/* Glanceable 3-question grid */
+.cog-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.cog-kpi {
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.035);
+  border-left: 2px solid rgba(255, 141, 226, 0.55);
+}
+
+.cog-kpi-label {
+  font-size: 0.68rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--shell-muted, #b8a3c9);
+}
+
+.cog-kpi-val {
+  margin-top: 2px;
+  font-family: var(--shell-mono, ui-monospace, monospace);
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: #ffe9fa;
+}
+
+.cog-q-block {
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.cog-q-head {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #ffb8ee;
+  margin-bottom: 5px;
+}
+
+.cog-q-text {
+  font-size: 0.88rem;
+  line-height: 1.45;
+  color: var(--shell-ink, #f7eefb);
+}
+
+.cog-entry {
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: rgba(12, 8, 22, 0.55);
+  margin-top: 6px;
+  font-size: 0.8rem;
+  line-height: 1.4;
+}
+
+.cog-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-family: var(--shell-mono, ui-monospace, monospace);
+  font-size: 0.66rem;
+  background: rgba(201, 160, 255, 0.16);
+  color: #e6d4ff;
+  margin-right: 6px;
+}
+
+.cog-badge--ok {
+  background: rgba(123, 232, 255, 0.15);
+  color: #9bf0ff;
+}
+
+.cog-badge--warn {
+  background: rgba(255, 190, 120, 0.18);
+  color: #ffd7a6;
+}
+
+.cog-badge--bad {
+  background: rgba(255, 120, 160, 0.2);
+  color: #ffbfd2;
+}
+
+.cog-mono {
+  font-family: var(--shell-mono, ui-monospace, monospace);
+  font-size: 0.74rem;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: #e4d8ee;
+  background: rgba(10, 6, 18, 0.65);
+  padding: 8px;
+  border-radius: 8px;
+  margin: 6px 0 0;
+}
+
+.cog-muted {
+  color: var(--shell-muted, #b8a3c9);
+  font-size: 0.8rem;
+}
+
+.cog-action-btn {
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(123, 232, 255, 0.45);
+  background: rgba(123, 232, 255, 0.12);
+  color: #c8f6ff;
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.cog-action-btn:hover {
+  background: rgba(123, 232, 255, 0.22);
+}
+
+.cog-clickable {
+  cursor: pointer;
+  border: 1px solid transparent;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.cog-clickable:hover {
+  background: rgba(201, 160, 255, 0.11);
+  border-color: rgba(201, 160, 255, 0.3);
+}
+
+.cog-details {
+  margin-top: 8px;
+  border-radius: 8px;
+  background: rgba(10, 6, 18, 0.45);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  padding: 6px 8px;
+}
+
+.cog-details > summary {
+  cursor: pointer;
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: #ffb8ee;
+  user-select: none;
+}
+
+.cog-section-gap {
+  margin-top: 10px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cog-tl-row, .cog-clickable { transition: none; }
+}

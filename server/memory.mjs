@@ -49,7 +49,7 @@ export const DEFAULT_MAGIC_RECALL_CONFIG = Object.freeze({
   algorithm: 'situated',
   promptMode: 'modular',
   retrievalMode: 'hybrid',
-  policyMode: 'shadow',
+  policyMode: 'filtered',   // always filtered since 2026-12-20; the setting is gone from the cockpit
   knowledgeRouting: 'both',
   weights: {
     semantic: 1.0,
@@ -635,7 +635,7 @@ export function getMagicRecallConfig() {
     const algorithm = raw.algorithm === 'semantic' ? 'semantic' : 'situated';
     const promptMode = raw.promptMode === 'monolithic' ? 'monolithic' : 'modular';
     const retrievalMode = ['automatic', 'active', 'hybrid'].includes(raw.retrievalMode) ? raw.retrievalMode : 'hybrid';
-    const policyMode = ['shadow', 'filtered'].includes(raw.policyMode) ? raw.policyMode : 'shadow';
+    const policyMode = 'filtered';
     const knowledgeRouting = ['both', 'planner_only'].includes(raw.knowledgeRouting) ? raw.knowledgeRouting : 'both';
     const weights = {};
     for (const [k, def] of Object.entries(DEFAULT_MAGIC_RECALL_CONFIG.weights)) {
@@ -675,9 +675,7 @@ export function saveMagicRecallConfig(patch = {}) {
   const retrievalMode = ['automatic', 'active', 'hybrid'].includes(patch.retrievalMode)
     ? patch.retrievalMode
     : current.retrievalMode;
-  const policyMode = ['shadow', 'filtered'].includes(patch.policyMode)
-    ? patch.policyMode
-    : current.policyMode;
+  const policyMode = 'filtered';
   const knowledgeRouting = ['both', 'planner_only'].includes(patch.knowledgeRouting)
     ? patch.knowledgeRouting
     : current.knowledgeRouting;

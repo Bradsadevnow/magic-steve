@@ -687,10 +687,10 @@ test('control counts by name over type, says "at most" with max, and can count t
   const strategy = { op: 'establish', type: 'strategy', for: 'goal1', text: 'Stabilize, then win' };
   const check = (criteria) => applyOps(createLedger({ commander: true }), [strategy, objective(criteria)], { turn: 1, board: withVoice, planning: 1 });
 
-  const both = check([{ kind: 'control', name: 'Emberheart Challenger', type: 'creature', count: 1 }]);
+  const both = check([{ kind: 'control', name: 'Emberheart Challenger', type: 'creature', count: 2 }]);
   assert.deepEqual(both.rejected, []);
   assert.deepEqual(both.ledger.entries.find(e => e.id === 'objective1').versions.at(-1).criteria,
-    [{ kind: 'control', name: 'Emberheart Challenger', count: 1, untapped: false, exclude: '', normalized: 'type "creature" not counted: name is narrower' }], 'the name counts; the type is dropped');
+    [{ kind: 'control', name: 'Emberheart Challenger', count: 2, untapped: false, exclude: '', normalized: 'type "creature" not counted: name is narrower' }], 'the name counts; the type is dropped');
   // Environment 38: "count": 0 is read as "max": 0 and says so; the opposing-card guard still applies.
   const none = check([{ kind: 'control', player: 'opponent', name: 'Voice of Victory', count: 0 }]);
   assert.deepEqual(none.rejected, []);
@@ -816,4 +816,40 @@ test('env 38 end to end: a broken op is quoted in the retry, good ops are kept, 
   assert.equal(second.repeat, true, 'the same reply twice is named');
   assert.equal(game.plans[0].outcome, 'partial', 'the goal that parsed is kept');
   assert.deepEqual(game.plans[0].applied.map(x => x.text), ['Race them']);
+});
+
+test('already-met criteria are rejected on establish, and counters tracks Station thresholds', () => {
+  const hearthhull = (charge = 0) => ({
+    id: 'p4', name: 'Hearthhull, the Worldseed',
+    counters: charge ? [{ name: 'charge', count: charge }] : [],
+    rules: ['Station', 'STATION 2+: {1}, {T}, Sacrifice a land: Draw two cards.', 'Commander'],
+  });
+  const board0 = [{ ...me(), battlefield: [hearthhull(0)] }, them];
+  const board2 = [{ ...me(), battlefield: [hearthhull(2)] }, them];
+
+  // Missing parent error uses "strategies", not "strategys".
+  const badParent = applyOps(createLedger({ commander: true }), [
+    { op: 'establish', type: 'strategy', for: 'goal1', text: 'Station Hearthhull' },
+    { op: 'establish', type: 'objective', for: 'strategy', text: 'Reach Station 2+', criteria: [{ kind: 'counters', name: 'Hearthhull, the Worldseed', counter: 'charge', min: 2 }] },
+  ], { turn: 3, board: board0, planning: 1 });
+  assert.match(badParent.rejected[0].error, /Open strategies:/u);
+
+  // Already-satisfied control criterion is rejected instead of silently auto-closing.
+  const alreadyMet = applyOps(createLedger({ commander: true }), [
+    { op: 'establish', type: 'strategy', for: 'goal1', text: 'Station Hearthhull' },
+    { op: 'establish', type: 'objective', for: 'strategy1', text: 'Reach Station 2+', criteria: [{ kind: 'control', name: 'Hearthhull, the Worldseed', count: 1 }] },
+  ], { turn: 3, board: board0, planning: 1 });
+  assert.equal(alreadyMet.rejected.length, 1);
+  assert.match(alreadyMet.rejected[0].error, /already met right now.*you already control 1 Hearthhull, the Worldseed/u);
+
+  // counters criterion is accepted while at 0, stays open on observeCommander, and completes at 2.
+  const ok = applyOps(createLedger({ commander: true }), [
+    { op: 'establish', type: 'strategy', for: 'goal1', text: 'Station Hearthhull' },
+    { op: 'establish', type: 'objective', id: 'obj_st2', for: 'strategy1', text: 'Reach Station 2+', criteria: [{ kind: 'counters', name: 'Hearthhull, the Worldseed', counter: 'charge', min: 2 }] },
+    { op: 'establish', type: 'plan', for: 'obj_st2', text: 'Tap creatures to Station Hearthhull' },
+  ], { turn: 3, board: board0, planning: 1 });
+  assert.deepEqual(ok.rejected, []);
+  assert.equal(observeCommander(ok.ledger, { board: board0, turn: 3, decision: 30 }).length, 0);
+  const done = observeCommander(ok.ledger, { board: board2, turn: 4, decision: 40 });
+  assert.equal(done.some(e => e.id === 'objective1'), true);
 });

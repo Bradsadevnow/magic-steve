@@ -14,7 +14,8 @@ const pct = (n, d) => (d ? Math.round((n / d) * 1000) / 10 : null);
 const avg = xs => (xs.length ? Math.round((xs.reduce((a, b) => a + b, 0) / xs.length) * 100) / 100 : null);
 
 function isAskedDecision(d) {
-  return d.decided_by !== 'auto' && d.decided_by !== 'brad' && !String(d.outcome).startsWith('brad_') && d.outcome !== 'auto_passed';
+  // decided_by 'bridge' (environment 51): the bridge's loop guard answered instead of him; never scored as his.
+  return d.decided_by !== 'auto' && d.decided_by !== 'brad' && d.decided_by !== 'bridge' && !String(d.outcome).startsWith('brad_') && d.outcome !== 'auto_passed';
 }
 
 function decisionCategory(d) {

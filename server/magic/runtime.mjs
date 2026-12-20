@@ -245,12 +245,13 @@ export function createMagicRuntime({
     if (!RUN_MODES.includes(opts.run_mode)) throw new Error(`run_mode must be one of ${RUN_MODES.join(', ')}`);
     opts.temperature = Number(opts.temperature);
     if (!Number.isFinite(opts.temperature)) throw new Error('temperature must be a number');
-    opts.rules = Boolean(opts.rules);
+    const rulesWanted = opts.rules !== false;   // on unless turned off (2026-12-20)
     // Steve vs. Steven (2026-12-18): the opponent seat is a second instance of the same loop.
     const versusSteven = opts.opponent === 'steven';
     if (versusSteven && !(workshop && opts.launch)) throw new Error('Steve vs. Steven needs a Workshop deal opened from the cockpit.');
-    const rulesData = opts.rules ? (workshop?.rulesData ?? loadRules()) : null;
-    if (opts.rules && !rulesData) throw new Error('The rules aren\'t built yet: run node scripts/build-rules.mjs, or deal without them.');
+    const rulesData = rulesWanted ? (workshop?.rulesData ?? loadRules()) : null;
+    if (opts.rules === true && !rulesData) throw new Error('The rules aren\'t built yet: run node scripts/build-rules.mjs, or deal without them.');
+    opts.rules = Boolean(rulesData);
     const system = workshop?.pinnedPrompts?.system ?? systemPrompt(opts.mode, { commander: Boolean(workshop) });
     const model = workshop?.pilot?.model ?? await resolveModel();
     if (game?.busy) throw new Error(`Game ${game.id} is still running or filing.`);
@@ -269,7 +270,11 @@ export function createMagicRuntime({
     const recallConfig = workshop?.recallConfig ?? opts.recall_config ?? null;
     const promptMode = workshop?.promptMode ?? recallConfig?.promptMode ?? opts.prompt_mode ?? 'modular';
     const retrievalMode = workshop?.retrievalMode ?? recallConfig?.retrievalMode ?? opts.retrieval_mode ?? 'hybrid';
-    const policyMode = workshop?.policyMode ?? recallConfig?.policyMode ?? opts.policy_mode ?? 'shadow';
+    // Filtered by default (2026-12-20): Steve sees only the policies WireSteve finds in force. Shadow listed every
+    // policy as written, and in game 2026-12-20_01-33-36 he kept a vigilant Hearthhull home for a policy that was
+    // SKIP at all 43 decisions it covered. Shadow is still reachable for experiments through opts.policy_mode.
+    const policyMode = workshop?.policyMode ?? opts.policy_mode ?? 'filtered';
+    const deckIntel = Boolean(workshop?.deckIntel ?? opts.deck_intel ?? /^(1|on|true|yes)$/iu.test(String(process.env.MAGIC_DECK_INTEL ?? '')));
     const knowledgeRouting = workshop?.knowledgeRouting ?? recallConfig?.knowledgeRouting ?? opts.knowledge_routing ?? 'both';
     const knowledgeRevisions = library ? library.map(node => ({ id: node.id, revision: node.revision })) : null;
     if (workshop) { opts.deck = deckLabel; opts.opponent_deck = oppLabel; }
@@ -278,7 +283,7 @@ export function createMagicRuntime({
     const matchup = workshop ? buildMatchup({ format: workshop.format === 'modern' ? 'modern' : 'commander', deck: workshop.deck, opponent: workshop.opponent }) : null;
     if (opts.run_mode === 'benchmark') opts.file = false;
     const record = createGameRecord({
-      env_version: workshop ? ENV_VERSION : TABLE_ENV_VERSION, ...(workshop && { scheduler: 'shadow' }), mode: opts.mode, run_mode: opts.run_mode, provider: workshop?.pilot?.provider ?? 'local', model, temperature: opts.temperature,
+      env_version: workshop ? ENV_VERSION : TABLE_ENV_VERSION, ...(workshop && { scheduler: 'shadow' }), ...(workshop && { deck_intel: deckIntel }), mode: opts.mode, run_mode: opts.run_mode, provider: workshop?.pilot?.provider ?? 'local', model, temperature: opts.temperature,
       max_tokens: workshop?.pilot?.maxTokens ?? opts.max_tokens, thinking: workshop?.pilot?.thinking ?? false,
       opponent: opts.opponent, opponent_deck: oppLabel, deck: deckLabel, bridge: opts.bridge,
       ...(workshop?.batchId && { batch_id: workshop.batchId }),
@@ -471,6 +476,9 @@ export function createMagicRuntime({
           stackDelayMs: opts.run_mode === 'benchmark' ? 0 : 500,
           sideboard: workshop?.deck?.draft?.sideboard ?? [],
           promptMode, retrievalMode, policyMode, knowledgeRouting,
+          deckIntel, deckList: workshop?.deck?.draft ?? null,
+          deckId: workshop?.deck?.deckId ?? workshop?.deck?.id ?? null,
+          deckRevision: workshop?.deck?.version ?? null,
           readTerminal: table?.terminalFile ? () => readTerminalEvidence(table.terminalFile) : null,
           // Environment 45: the bridge's log holds the ending its exit takes from us (bridge-ending.mjs).
           readEnding: (since) => readBridgeEnding(bridgeLogFile(new URL(opts.bridge).port || 19000), { since }),

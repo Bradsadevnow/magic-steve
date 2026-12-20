@@ -10,6 +10,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { interventionsFromLogLines } from './bridge-interventions.mjs';
 
 const TAIL_BYTES = 4 * 1024 * 1024;
 
@@ -55,7 +56,8 @@ export async function readBridgeEnding(file, { since }) {
     } finally { await fh.close(); }
   } catch { return null; }
   const lines = text.split('\n').flatMap((raw) => { try { return [JSON.parse(raw)]; } catch { return []; } });
-  const ending = endingFromLines(lines, since);
-  if (!ending.events.length && !ending.life.length && !ending.game_over) return null;
+  // Bridge interventions (environment 51) are logged as they happen, so one that came right before the end is here.
+  const ending = { ...endingFromLines(lines, since), interventions: interventionsFromLogLines(lines, since) };
+  if (!ending.events.length && !ending.life.length && !ending.game_over && !ending.interventions.length) return null;
   return { source: 'bridge_log', since: new Date(since).toISOString(), ...ending };
 }

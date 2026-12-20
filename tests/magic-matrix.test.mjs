@@ -319,7 +319,7 @@ test('spatial board preserves independent tapped + summoning sick states and sha
     choices: [{ id: 'p12', name: 'Arcane Signet', action: 'activate' }],
   });
   assert.ok(rendered.indexOf('Mage: life 18') < rendered.indexOf('Steve (you): life 38'), 'opponent ordered above Steve');
-  assert.match(rendered, /Command zone: Lathril, Blade of the Elves/);
+  assert.match(rendered, /Commander:\n  Lathril, Blade of the Elves/);
   assert.match(rendered, /\[TAPPED, SUMMONING SICK\] p112 Timberwatch Elf 1\/2/);
   assert.match(rendered, /\[UNTAPPED, SUMMONING SICK\] p3 Lathril, Blade of the Elves 3\/4/);
   assert.match(rendered, /Nonland mana sources \(1\):\n\s+\[UNTAPPED\] p12 Arcane Signet/);
