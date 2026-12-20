@@ -696,6 +696,18 @@ Modern decks edit their sideboard: `"zone": "side"` on an add or remove, and `{"
 
 Workshop keeps persistent Commander and Modern lists. **Open in Workshop** in Setup opens the selected deck. **Import from Table** copies a local Commander list into a new draft and records its starting list. For an unmarked 100-card list, build the card catalog and select its commander when importing. Modern lists can carry a sideboard. Drafts and brew conversations are saved in SQLite as you work. Use **Build cards & rules** if those files are missing. Card search uses the local catalog and Steve’s brew replies can look up the official rules. His edits apply to the selected draft as one validated batch. Undo restores the prior draft. You can leave and reopen a deck to continue its chat.
 
+**Card grounding (Workshop 9, 2026-12-20).** Gemma knows cards from its weights and trusts them: in the Eldrazi Unbound interview it called Darksteel Monolith (an 8-mana artifact that makes no mana) a mana engine. Brew now works in three layers, each with its own authority ([card-grounding.mjs](../server/magic/card-grounding.mjs)):
+
+| Layer | Purpose | Authority |
+| --- | --- | --- |
+| Deck sheet | Which cards, their costs and types | Catalog data, in every Brew prompt |
+| Verified cards | What a card does | Exact Oracle text, read by name |
+| Brew discussion | Synergies, roles, improvements | Steve's hypotheses |
+
+Reading a card is a prerequisite the app enforces, not an instruction he may skip. Cards Brad names (an interview hand, a question) are read before Steve answers. He can read more with a `"kind":"deck"` lookup (up to 10 names). A reply that names a deck card he hasn't read goes back once with that card's text, so he can check his claims. Read cards go into a per-deck cache (`deck.verified`) that carries across turns until the catalog revision changes. The turn records what was read before the answer, looked up, checked, and whether the reply was revised (`turn.grounding`).
+
+Extraction holds Brew beliefs to two standards ([memory-extraction.mjs](../server/memory-extraction.mjs) `groundBrewProposals`). A mechanical claim (makes mana, costs less, enters tapped, draws) is checked against the Oracle text of the card it is about, and dropped when the text can't support it. A strategic claim ("Monolith is too expensive here") is kept as his hypothesis.
+
 Brew sees each of the deck's last five games as version, opponent and result. Postgame recaps are left out while game lessons are held back (`BREW_GAME_RECAPS` in [workshop.mjs](../server/magic/workshop.mjs), 2026-12-20). They are still written and shown in the cockpit.
 
 **Save version** validates the Commander list and stores an immutable revision. Brew history stays with the deck. Use **Extract to Deck Memory** to process new conversation turns into source-linked memory proposals, then review them through the existing memory machinery. **Deck Memory** manages snapshots, branches, and rollback. Use **Use as draft** to edit a copy of an older saved list. The Commander launcher exports the XMage list with its commander in the sideboard.

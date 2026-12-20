@@ -16,6 +16,7 @@ import { assessmentsFrom, experimentLines, experiments, VERDICTS } from './exper
 import { cleanDeckDisplayName, colorSortRank, commanderPrecons, deckSignatureCards, FACE_COMMANDERS, LAUNCHERS_DIR, listDecks, modernDecks, parseDeck, readDeckDetail, stockCommanderList, stockDeckText } from './decks.mjs';
 import { fileWorkshopBrewExchange } from '../deck-memory.mjs';
 import { interviewMessages } from './starter-interview.mjs';
+import { DECK_LOOKUP_NAMES, deckLookupText, deckSheet, groundingCheckNote, namedDeckCards, readCards, verifiedForPrompt } from './card-grounding.mjs';
 import { lessonFor, lessonsFile, readLessons } from './lessons.mjs';
 
 export const COMMANDER_GAME = 'Commander Two Player Duel';
@@ -49,7 +50,10 @@ export const BREW_REPLY_MAX = 30000;
 //     estimates (mana.mjs, mana_model 1); Pilot diagnostics (mana-pilot.mjs) are Brad's only.
 //   8 2026-12-19: experiments. Accepted swaps carry their game evidence (exposure, record), Steve's reads
 //     ("assessments") and Brad's verdict; a revert is a linked swap ("revises", "from": "cN").
-export const WORKSHOP_VERSION = 8;
+//   9 2026-12-20: card grounding (card-grounding.mjs). A deck sheet (name, cost, type) in every Brew prompt; exact
+//     Oracle text by name ("kind":"deck" lookup) into a per-deck verified cache that carries across turns; cards Brad
+//     names are read before Steve answers, and a reply naming a deck card he hasn't read is sent back once to be checked.
+export const WORKSHOP_VERSION = 9;
 export const BREW_LOOKUPS = 3;
 
 // The Workshop's word on a Brew turn's edit (the authoritative result, never Steve's description of it).
@@ -661,11 +665,12 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
     // He names the call as he likes ("lookup", "research", "search") and may put the kind in "type"; prose before it
     // is his reply.
     const native = /<\|tool_call>\s*call:(\w+)\s*(\{[\s\S]*?\})\s*<tool_call\|>/u.exec(String(content ?? ''));
-    if (native && /^(lookup|research|search|cards?|card_search|rules?)$/u.test(native[1])) {
+    if (native && /^(lookup|research|search|cards?|card_search|rules?|deck|read_cards?)$/u.test(native[1])) {
       try {
         const args = JSON.parse(native[2]);
-        const kind = ['cards', 'rules'].includes(args.kind) ? args.kind : ['cards', 'rules'].includes(args.type) ? args.type : /^rules?$/u.test(native[1]) ? 'rules' : 'cards';
-        const lookup = { ...args, kind, ...(['cards', 'rules'].includes(args.type) && { type: undefined }) };
+        const kind = ['cards', 'rules', 'deck'].includes(args.kind) ? args.kind : ['cards', 'rules', 'deck'].includes(args.type) ? args.type
+          : /^rules?$/u.test(native[1]) ? 'rules' : /^(deck|read_cards?)$/u.test(native[1]) || Array.isArray(args.names) ? 'deck' : 'cards';
+        const lookup = { ...args, kind, ...(['cards', 'rules', 'deck'].includes(args.type) && { type: undefined }) };
         const said = String(content).slice(0, native.index).trim();
         return { [field]: said || 'Looking it up.', lookup };
       } catch { /* fall through to the usual reading */ }
@@ -748,6 +753,18 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
       };
     });
     const experimentRows = experimentLines(experimentsOf(deck));
+    // Card grounding (Workshop 9): the commander's text is in the prompt already, and every deck card Brad names is
+    // read before Steve answers, so a dealt hand or a "what about Monolith?" comes with the real text.
+    const turnId = randomUUID();
+    const at = new Date().toISOString();
+    const revision = catalogRevision(catalog);
+    const readOpts = { catalog, draft, catalogRevision: revision, at, turn: turnId };
+    const grounding = { before: [], looked: [], checked: [], revised: false };
+    if (draft.commander) readCards(deck, [draft.commander], readOpts);
+    const asked = namedDeckCards(text, draft);
+    grounding.before = readCards(deck, asked, readOpts).read.map(card => card.name);
+    const sheet = deckSheet(draft, catalog);
+    const verifiedCards = verifiedForPrompt(deck, draft, { also: asked }).map(({ name, cost, type, text: oracle, pt }) => ({ name, cost, type, text: oracle, ...(pt && { pt }) }));
     const system = [
       magicIdentity('brew'),
       'A draft may be incomplete.',
@@ -755,8 +772,10 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
       JSON.stringify({
         draft,
         version,
+        deckSheet: sheet,
         deckStats,
         commanderRules,
+        verifiedCards,
         ...(deckMemories.length && { deckMemories }),
         ...(deck.research?.length && { yourResearch: researchLines(deck.research) }),
         ...(deck.considering?.length && { consideringBoard: boardLines(deck.considering) }),
@@ -764,6 +783,7 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
         playbook: (saved ?? deck.versions.at(-1))?.playbook,
         games: history(id).slice(0, 5).map(gameLine),
       }),
+      'Card grounding: deckSheet lists each card in the deck with its mana cost and type, from the catalog. verifiedCards holds the exact Oracle text of cards read so far. What a card does (what it makes, what it costs, when it can be used, what it affects) comes only from its Oracle text: commanderRules, verifiedCards or a deck lookup, never from memory. To read cards, return {"reply":"Reading them.","lookup":{"kind":"deck","names":["Card One","Card Two"]}} with up to ' + DECK_LOOKUP_NAMES + ' names; read every card you will make a claim about before answering. A reply naming a deck card you have not read is sent back with its text for you to check. Your judgments about the cards (good, slow, worth the slot, how they fit together) are hypotheses and yours to make.',
       'Deck stats are from the list, excluding the commander and sideboard. Color counts are cost symbols, not mana sources. Role counts cover catalog tags only.',
       stats.mana ? 'deckStats.mana describes the list: what costs require at each mana value, what lands could produce, and source availability estimates (the chance the sources seen could pay a card\'s colored pips, under the listed assumptions). A mana value is not the turn a card must be cast, and these are estimates, not casting probabilities.' : '',
       draft.sideboard?.length ? 'draft.sideboard lists the deck\'s sideboard / wishboard (outside the maindeck). Distinguish maindeck from sideboard/wishboard when reasoning about wish targets or postboard plans.' : '',
@@ -801,11 +821,22 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
       { role: 'user', content: [shown.length ? outcomeNote(shown.at(-1)) : '', text].filter(Boolean).join('\n') }];
     let answer = await modelAnswer(messages, 'reply');
     const lookups = [];
-    const turnId = randomUUID();
-    const at = new Date().toISOString();
     // Up to BREW_LOOKUPS searches a turn (2026-12-19): a "what fills this slot?" answer needs more than one. Each card
     // search is filed as research before he answers, so he can cite it.
     let conversation = messages;
+    // Deck lookups read exact Oracle text into the verified cache. They have their own budget, and a card already read
+    // comes back from the cache marked unchanged.
+    let deckReads = 0;
+    const deckLookup = () => answer.lookup?.kind === 'deck' || (answer.lookup?.kind === 'cards' && Array.isArray(answer.lookup.names));
+    while (deckLookup() && deckReads < BREW_LOOKUPS) {
+      deckReads += 1;
+      const names = (Array.isArray(answer.lookup.names) ? answer.lookup.names : [answer.lookup.name ?? answer.lookup.query]).slice(0, DECK_LOOKUP_NAMES);
+      const result = readCards(deck, names, readOpts);
+      grounding.looked.push(...result.read.map(card => card.name), ...result.cached.map(card => card.name));
+      conversation = [...conversation, { role: 'assistant', content: JSON.stringify(answer.lookup) },
+        { role: 'user', content: deckLookupText(result) + '\nAnswer the original request with one JSON object containing a reply string, or return another lookup.' }];
+      answer = await modelAnswer(conversation, 'reply');
+    }
     while (enabled && ['cards', 'rules'].includes(answer.lookup?.kind) && lookups.length < BREW_LOOKUPS) {
       const found = answer.lookup.kind === 'cards' ? search(answer.lookup, draft) : rulesLookup({ query: label(answer.lookup.query, 180) });
       const filed = found.source === 'cards' && !found.missing
@@ -819,12 +850,30 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
           : 'That was your last lookup this turn. Answer the original request with one JSON object containing a reply string. List every card you recommend in "cards" with its source. Put any change you want in "swaps".') }];
       answer = await modelAnswer(conversation, 'reply');
     }
+    // The prerequisite (Workshop 9): every deck card the reply names must have been read. Cards he named without
+    // reading are read now and the reply goes back once, with their text, for him to check his claims against.
+    const wasShown = new Set([...verifiedCards.map(card => card.name.toLowerCase()), draft.commander?.toLowerCase(), ...grounding.before.map(n => n.toLowerCase()), ...grounding.looked.map(n => n.toLowerCase())]);
+    const unread = namedDeckCards(typeof answer.reply === 'string' ? answer.reply : '', draft).filter(name => !wasShown.has(name.toLowerCase()));
+    if (unread.length) {
+      const result = readCards(deck, unread, readOpts);
+      const cards = [...result.read, ...result.cached.filter(card => !wasShown.has(card.name.toLowerCase()))];
+      grounding.checked = cards.map(card => card.name);
+      if (cards.length) {
+        const first = answer;
+        conversation = [...conversation, { role: 'assistant', content: JSON.stringify(answer) }, { role: 'user', content: groundingCheckNote(cards) }];
+        try {
+          const checked = await modelAnswer(conversation, 'reply');
+          if (typeof checked?.reply === 'string' && checked.reply.trim()) { answer = checked; grounding.revised = true; }
+        } catch (error) { answer = first; grounding.checkError = error.message; }
+      }
+    }
     const lookup = lookups[0] ?? null;
     // A pilot's guide runs past 5,000 characters (cut at exactly 5,000 on 2026-12-14); 30,000 holds the most
     // Gemma can write in one Brew answer (8,192 tokens, set in index.mjs).
     const reply = label(answer.reply, BREW_REPLY_MAX);
     const turn = { id: turnId, message: text, reply, at, ...(lookup && { lookup }), ...(lookups.length > 1 && { lookups }), ...(saved && { version }),
-      workshop: WORKSHOP_VERSION, catalog_revision: catalogRevision(catalog) };
+      workshop: WORKSHOP_VERSION, catalog_revision: catalogRevision(catalog),
+      grounding: { before: grounding.before, looked: [...new Set(grounding.looked)], checked: grounding.checked, revised: grounding.revised, ...(grounding.checkError && { checkError: grounding.checkError }) } };
     // Every card he recommends, checked against the deck's pool with its source (advice, so nothing is refused).
     if (enabled && catalog) {
       // A card his edit adds is put forward with the edit's source, so it isn't flagged as named without one.
@@ -884,6 +933,7 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
       const fresh = read(id);
       fresh.research = deck.research;
       fresh.researchNext = deck.researchNext;
+      fresh.verified = deck.verified;
       // Swaps he filed this turn join the board as it is now (Brad may have decided others meanwhile); accepting
       // one checks it against the deck at that moment anyway.
       const mine = (deck.considering ?? []).filter(entry => entry.turn === turnId);

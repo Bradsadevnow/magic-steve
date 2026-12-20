@@ -457,10 +457,86 @@ async function tagDeckCards(d, deckId, proposals) {
 }
 
 /**
- * Ground Brew proposals against authoritative catalog Oracle text.
- * Rejects clear mechanical contradictions (e.g. claiming a non-mana card turns creatures into mana sources),
- * and flags multi-card or uncertain mechanical claims for human review without claiming they are verified.
+ * Two standards for Brew beliefs (2026-12-20, Brad). A mechanical claim says what a card does: makes mana, costs less,
+ * enters tapped, draws. It is checked against that card's Oracle text and dropped when the text can't support it
+ * ("Darksteel Monolith produces mana": its text has no mana ability). A strategic claim says what Steve thinks of a card
+ * ("Monolith is too expensive for this deck") and is kept as a hypothesis: grounding must never stop him forming opinions.
+ * A claim is read against the card it is about: the stretch of the sentence from that card's name to the next card's.
  */
+const MECHANICS = [
+  {
+    id: 'mana',
+    claim: /\b(mana\s+(?:source|rock|engine|artifact|ability)|turns?\b[^.]{0,60}\binto\s+(?:a\s+)?mana\s+source|adds?\s+(?:an?\s+additional\s+|extra\s+)?\{?[WUBRGCX0-9]\}?|doubl\w*\s+(?:[a-z]+\s+)?mana|produces?\s+(?:[a-z]+\s+)?mana|generat(?:es?|ing)\s+(?:[a-z]+\s+)?mana|tap(?:s|ping)?\s+for\s+(?:[a-z]+\s+){0,2}(?:mana|colorless)|tap(?:s|ping)?\s+for\s+\{)/iu,
+    // A real mana ability, or an effect that adds mana ("add an additional {C}").
+    text: /\badd\b/iu,
+    why: 'no mana ability in its Oracle text',
+  },
+  {
+    id: 'cost',
+    claim: /\b(cheaper|costs?\s+(?:less|reduc\w*)|reduc(?:es?|ing)\s+(?:the\s+)?(?:mana\s+)?costs?|cost\s+reduc\w*)\b/iu,
+    text: /\bless to cast\b|\bcosts?\b[^.]{0,40}\bless\b|rather than pay|without paying|\breduc/iu,
+    why: 'nothing in its Oracle text changes what spells cost',
+  },
+  {
+    id: 'tapped',
+    claim: /\benters?\s+(?:the\s+battlefield\s+)?tapped\b/iu,
+    text: /enters?\s+(?:the\s+battlefield\s+)?tapped/iu,
+    why: 'its Oracle text does not make it enter tapped',
+  },
+  {
+    id: 'draw',
+    claim: /\b(draws?\s+(?:you\s+)?(?:a\s+|an?\s+extra\s+|\w+\s+)?cards?|card\s+draw)\b/iu,
+    text: /\bdraws?\b/iu,
+    why: 'no draw effect in its Oracle text',
+  },
+];
+
+const escapeName = text => text.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+const nameForms = name => [name, ...(name.includes(',') && name.split(',')[0].trim().length >= 5 ? [name.split(',')[0].trim()] : [])];
+
+/** The stretches of a fact about each card: from the card's name to the next card's name or the end of the clause. */
+function claimWindows(fact, cards) {
+  const marks = [];
+  for (const card of cards) {
+    for (const form of nameForms(card.name)) {
+      const re = new RegExp(`(?<![\\p{L}])${escapeName(form)}(?![\\p{L}])`, 'giu');
+      let m;
+      while ((m = re.exec(fact))) marks.push({ card, at: m.index, end: m.index + m[0].length });
+      if (marks.some(mark => mark.card === card)) break;
+    }
+  }
+  marks.sort((a, b) => a.at - b.at);
+  const windows = marks.map((mark, i) => {
+    const next = marks.slice(i + 1).find(other => other.card !== mark.card && other.at >= mark.end);
+    const stop = fact.slice(mark.end).search(/[.;!?]/u);
+    const clauseEnd = stop < 0 ? fact.length : mark.end + stop;
+    return { card: mark.card, text: fact.slice(mark.end, Math.min(next?.at ?? fact.length, clauseEnd)), joined: false };
+  });
+  // Cards joined as one subject ("Darksteel Monolith and Thran Dynamo are a mana engine") share what follows them,
+  // and the claim must hold for each.
+  for (let i = windows.length - 2; i >= 0; i -= 1) {
+    if (/^\s*(?:,|\+|&|and|or|plus|with)?\s*(?:,|and|or)?\s*$/iu.test(windows[i].text) && windows[i + 1].card !== windows[i].card) {
+      windows[i].text = windows[i + 1].text;
+      windows[i].joined = true;
+    }
+  }
+  return windows;
+}
+
+/** Mechanical claims a fact makes, each tied to the card it is about (or to all its cards when no name is written). */
+export function mechanicalClaims(fact, cards) {
+  const windows = claimWindows(String(fact || ''), cards);
+  const claims = [];
+  for (const rule of MECHANICS) {
+    // Each card the claim is about is checked on its own: a mana claim about Monolith isn't rescued by Dynamo.
+    const about = windows.filter(window => rule.claim.test(window.text)).map(window => window.card);
+    if (about.length) { claims.push(...[...new Set(about)].map(card => ({ rule, cards: [card] }))); continue; }
+    // No card named before the claim ("It taps for mana"): judge it against every card the belief names.
+    if (!windows.length && rule.claim.test(String(fact || ''))) claims.push({ rule, cards });
+  }
+  return claims;
+}
+
 export function groundBrewProposals(proposals, { catalog = loadCatalog(), dropped = [] } = {}) {
   const kept = [];
   for (const item of proposals) {
@@ -469,32 +545,26 @@ export function groundBrewProposals(proposals, { catalog = loadCatalog(), droppe
       kept.push(item);
       continue;
     }
-    const oracleAll = cards.map(c => c.text || '').join('\n');
     const fact = String(item.fact || '');
-    const claimsMana = /\b(mana\s+source|turns?\b[^.]{0,60}\binto\s+(?:a\s+)?mana\s+source|add\s+\{?[WUBRGCX0-9]\}?|produces?\s+(?:[a-z]+\s+)?mana|tap(?:s|ping)?\s+for\s+(?:[a-z]+\s+)?mana)\b/iu.test(fact);
-    const hasMana = /\bAdd\b|\bmana\b/iu.test(oracleAll);
-    const claimsDraw = /\b(draws?\s+a?\s*cards?|card\s+draw)\b/iu.test(fact);
-    const hasDraw = /\bdraw\b/iu.test(oracleAll);
-    if (claimsMana && !hasMana) {
+    const claims = mechanicalClaims(fact, cards);
+    const failed = claims.find(({ rule, cards: about }) => !about.some(card => rule.text.test(card.text || '')));
+    if (failed) {
       dropped.push({
         fact: fact.slice(0, 200),
-        why: `Mechanical claim contradicts catalog Oracle text for ${cards.map(c => c.name).join(', ')} (no mana ability in Oracle text).`,
-      });
-      continue;
-    }
-    if (claimsDraw && !hasDraw) {
-      dropped.push({
-        fact: fact.slice(0, 200),
-        why: `Mechanical claim contradicts catalog Oracle text for ${cards.map(c => c.name).join(', ')} (no draw effect in Oracle text).`,
+        why: `Mechanical claim contradicts catalog Oracle text for ${failed.cards.map(c => c.name).join(', ')} (${failed.rule.why}).`,
       });
       continue;
     }
     kept.push({
       ...item,
       catalogCheck: {
-        status: cards.length > 1 ? 'uncertain_interaction' : 'flagged_for_review',
+        claim: claims.length ? 'mechanical' : 'strategic',
+        status: claims.length ? 'matches_oracle' : 'hypothesis',
+        ...(claims.length && { checked: [...new Set(claims.map(claim => claim.rule.id))] }),
         cards: cards.map(c => ({ name: c.name, text: c.text || '' })),
-        note: 'Catalog Oracle text retrieved; complex or strategic interactions still require human review.',
+        note: claims.length
+          ? 'The mechanics it states match the catalog Oracle text; what it concludes from them still needs review in play.'
+          : 'A strategic judgment, kept as Steve’s hypothesis; nothing in it is checked against the cards.',
       },
     });
   }

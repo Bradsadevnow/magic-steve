@@ -735,8 +735,9 @@ test('Brew catalog grounding rejects contradicting card mechanics, flags multi-c
   const grounded = groundBrewProposals(proposals, { catalog, dropped });
   assert.equal(grounded.length, 2, 'contradicting mana claim is rejected');
   assert.ok(dropped.some(d => d.fact.includes('taps for green mana')));
-  assert.equal(grounded[0].catalogCheck?.status, 'uncertain_interaction');
-  assert.match(grounded[0].catalogCheck?.note || '', /require human review/i);
+  assert.equal(grounded[0].catalogCheck?.claim, 'strategic', 'an engine read is a judgment, not a stated mechanic');
+  assert.equal(grounded[0].catalogCheck?.status, 'hypothesis');
+  assert.match(grounded[0].catalogCheck?.note || '', /hypothesis/i);
 
   const db = getDb();
   const now = new Date().toISOString();
