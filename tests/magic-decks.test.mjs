@@ -105,3 +105,23 @@ test('cleanDeckDisplayName and deckSignatureCards format Modern archetype names 
     ],
   }, 3), ['Monastery Swiftspear', 'Lightning Bolt', 'Eidolon of the Great Revel']);
 });
+
+test('a stock list that files its commander in the main deck loads as 99 plus that commander (2026-12-20)', async () => {
+  const { stockCommanderList, stockDeckText } = await import('../server/magic/decks.mjs');
+  const filler = Array.from({ length: 96 }, (_, i) => `1 [CMM:${i + 1}] Filler ${i}`);
+  const text = ['1 [CMM:2] Kozilek, the Great Distortion', '1 [CMM:708] Omarthis, Ghostfire Initiate', ...filler, '1 [CMM:704] Zhulodok, Void Gorger', '1 [MH3:298] Worn Powerstone', ''].join('\n');
+  const raw = parseDeck(text);
+  assert.equal(raw.mainCount, 100);
+  const listed = stockCommanderList(raw, { name: 'Eldrazi Unbound (C)' });
+  assert.equal(listed.commander, 'Zhulodok, Void Gorger', 'the face commander, not Kozilek');
+  assert.equal(listed.main.reduce((n, c) => n + c.count, 0), 99);
+  const moved = parseDeck(stockDeckText(text, listed.commander));
+  assert.deepEqual([moved.mainCount, moved.sideCount, moved.sideboard[0].name, moved.sideboard[0].set], [99, 1, 'Zhulodok, Void Gorger', 'CMM:704']);
+  assert.equal(stockCommanderList(raw, { name: 'Unknown deck' }), null, 'no table entry and no catalog: left out, not guessed');
+  const catalog = {};
+  const byName = (_c, name) => ({ 'Kozilek, the Great Distortion': { name, identity: '', commander: true } }[name] ?? { name, identity: '', commander: false });
+  assert.equal(stockCommanderList(raw, { name: 'Unknown deck', catalog, byName }).commander, 'Kozilek, the Great Distortion', 'one eligible card of full identity is used');
+  const asWritten = parseDeck([...filler.slice(0, 99 - 96), ...filler, 'SB: 1 [CMM:704] Zhulodok, Void Gorger'].join('\n'));
+  assert.equal(stockCommanderList(asWritten, {}).moved, false);
+  assert.equal(stockCommanderList(parseDeck(filler.join('\n')), { name: 'Eldrazi Unbound (C)' }), null, 'a short list stays out');
+});

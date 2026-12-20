@@ -209,11 +209,66 @@ export function readDeckDetail(nameOrPath, { roots = defaultDeckRoots() } = {}) 
   };
 }
 
-export function commanderPrecons() {
+/**
+ * Face commanders of XMage sample precons whose file lists the commander among the 100 main cards instead of on an
+ * SB: line (2026-12-20: these 12 were missing from Setup). Each has several commander-eligible cards of the deck's full
+ * colour identity, so the list itself can't say which one leads; Eldrazi Unbound also runs Kozilek.
+ */
+export const FACE_COMMANDERS = {
+  'Eldrazi Unbound (C)': 'Zhulodok, Void Gorger',
+  'Enduring Enchantments (WBG)': 'Anikthea, Hand of Erebos',
+  'Planeswalker Party (URW)': 'Commodore Guff',
+  'Sliver Swarm (WUBRG)': 'Sliver Gravemother',
+  'Squirreled Away (BG)': 'Hazel of the Rootbloom',
+  'Mishras Burnished Banner (UBR)': 'Mishra, Eminent One',
+  'Urzas Iron Alliance (WUB)': 'Urza, Chief Artificer',
+  'Quick Draw (UR)': 'Stella Lee, Wild Card',
+  'Grand Larceny (BUG)': 'Gonti, Canny Acquisitor',
+  'Most Wanted (RWB)': 'Olivia, Opulent Outlaw',
+  'Rebellion Rising (RW)': 'Neyali, Suns\' Vanguard',
+  'Corrupting Influence (WBG)': 'Ixhel, Scion of Atraxa',
+};
+
+/**
+ * A stock Commander list as 99 cards and a commander, or null. A list with its commander on an SB: line is read as
+ * written. A 100-card list with no sideboard takes its face commander from FACE_COMMANDERS, or, with a catalog, the one
+ * commander-eligible single card whose identity covers the deck; when that is ambiguous the list is left out.
+ */
+export function stockCommanderList(parsed, { name = '', catalog = null, byName = null } = {}) {
+  if (parsed.mainCount === 99 && parsed.sideCount === 1) return { commander: parsed.sideboard[0].name, main: parsed.main, moved: false };
+  if (parsed.mainCount !== 100 || parsed.sideCount !== 0) return null;
+  let commander = FACE_COMMANDERS[name] ?? null;
+  if (!commander && catalog && byName) {
+    const identity = new Set(parsed.main.flatMap(c => [...(byName(catalog, c.name)?.identity ?? '')]));
+    const fits = parsed.main.filter(c => c.count === 1).map(c => byName(catalog, c.name))
+      .filter(card => card?.commander && [...identity].every(x => card.identity.includes(x)));
+    if (fits.length === 1) commander = fits[0].name;
+  }
+  const entry = commander && parsed.main.find(c => c.name.toLowerCase() === commander.toLowerCase() && c.count === 1);
+  if (!entry) return null;
+  return { commander: entry.name, main: parsed.main.filter(c => c !== entry), moved: true };
+}
+
+/** The list's text with its commander's line moved to SB:, as XMage reads a Commander deck. */
+export function stockDeckText(text, commander) {
+  let done = false;
+  const lines = String(text).split(/\r?\n/u).filter(raw => {
+    const m = /^1\s+(?:\[[^\]]+\]\s+)?(.+)$/u.exec(raw.trim());
+    if (!done && m && m[1].trim().toLowerCase() === commander.toLowerCase()) { done = raw.trim(); return false; }
+    return true;
+  });
+  if (!done) throw new Error(`${commander} is not in the list.`);
+  while (lines.length && !lines.at(-1).trim()) lines.pop();
+  return [...lines, `SB: ${done}`, ''].join('\n');
+}
+
+export function commanderPrecons({ catalog = null, byName = null } = {}) {
   const sample = defaultDeckRoots()[1];
   const root = path.join(sample.dir, 'Commander');
   return listDecks({ roots: [{ label: 'Commander', dir: root }] })
-    .filter(deck => deck.count === 99 && deck.sideCount === 1 && path.relative(root, deck.path).includes(path.sep))
+    .filter(deck => path.relative(root, deck.path).includes(path.sep))
+    .filter(deck => (deck.count === 99 && deck.sideCount === 1)
+      || (deck.count === 100 && deck.sideCount === 0 && stockCommanderList(parseDeck(fs.readFileSync(deck.path, 'utf8')), { name: deck.name, catalog, byName })))
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 

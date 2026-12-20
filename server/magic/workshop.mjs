@@ -13,7 +13,7 @@ import { gamesDir } from './record.mjs';
 import { manaAnalysis, manaBrief } from './mana.mjs';
 import { pilotDiagnostics } from './mana-pilot.mjs';
 import { assessmentsFrom, experimentLines, experiments, VERDICTS } from './experiments.mjs';
-import { cleanDeckDisplayName, colorSortRank, commanderPrecons, deckSignatureCards, LAUNCHERS_DIR, listDecks, modernDecks, parseDeck, readDeckDetail } from './decks.mjs';
+import { cleanDeckDisplayName, colorSortRank, commanderPrecons, deckSignatureCards, FACE_COMMANDERS, LAUNCHERS_DIR, listDecks, modernDecks, parseDeck, readDeckDetail, stockCommanderList, stockDeckText } from './decks.mjs';
 import { fileWorkshopBrewExchange } from '../deck-memory.mjs';
 import { interviewMessages } from './starter-interview.mjs';
 import { lessonFor, lessonsFile, readLessons } from './lessons.mjs';
@@ -413,6 +413,9 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
     }).map(({ name }) => cardByName(catalog, name));
     const fullIdentity = allCommanders.filter(card => [...deckColors].every(color => card.identity.includes(color)));
     const commanders = (fullIdentity.length ? fullIdentity : allCommanders).map(card => card.name);
+    // A known face commander goes first, so the default import leads with it (decks.mjs FACE_COMMANDERS).
+    const face = FACE_COMMANDERS[path.basename(source.path, '.dck')];
+    if (face && commanders.includes(face)) commanders.sort((a, b) => (b === face) - (a === face));
     if (!commanders.length) throw new Error('No eligible commander was found in this list.');
     return { source, commanders, marked: false };
   }
@@ -965,14 +968,17 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
       .filter(deck => (deck.draft?.format === 'modern' ? 'modern' : 'commander') === cleanFormat);
     const byPath = new Map(savedRows.filter(deck => deck.source?.path).map(deck => [deck.source.path, deck]));
     const savedPaths = new Set(savedRows.filter(deck => deck.versions.length && deck.source?.path).map(deck => deck.source.path));
-    const stockList = cleanFormat === 'modern' ? [] : commanderPrecons();
+    const stockList = cleanFormat === 'modern' ? [] : commanderPrecons({ catalog, byName: cardByName });
     const stockPaths = new Set(stockList.map(deck => deck.path));
     const stock = stockList.flatMap(deck => {
       if (savedPaths.has(deck.path)) return [];
       const text = fs.readFileSync(deck.path, 'utf8');
-      const parsed = parseDeck(text);
-      const leader = cleanFormat === 'commander' ? parsed.sideboard[0]?.name : '';
-      if (cleanFormat === 'commander' && (parsed.mainCount !== 99 || parsed.sideCount !== 1 || !leader)) return [];
+      const raw = parseDeck(text);
+      // A list that files its commander among 100 main cards is read as 99 and that commander (decks.mjs).
+      const listed = cleanFormat === 'commander' ? stockCommanderList(raw, { name: deck.name, catalog, byName: cardByName }) : null;
+      if (cleanFormat === 'commander' && !listed) return [];
+      const parsed = listed ? { ...raw, main: listed.main } : raw;
+      const leader = listed?.commander ?? '';
       if (cleanFormat === 'modern' && parsed.mainCount < 60) return [];
       const check = cleanFormat === 'modern' && catalog
         ? checkDraft({ format: 'modern', commander: '', cards: parsed.main }, catalog)
@@ -1030,7 +1036,9 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
     const stockText = fs.readFileSync(stock.path, 'utf8');
     const hash = createHash('sha256').update(stockText).digest('hex');
     if ('precon:' + hash !== reference) throw new Error('The stock list changed. Refresh Setup and choose it again.');
-    const parsed = parseDeck(stockText);
+    const raw = parseDeck(stockText);
+    const listed = cleanFormat === 'commander' ? stockCommanderList(raw, { name: path.basename(stock.path, '.dck'), catalog: load(), byName: cardByName }) : null;
+    const parsed = listed ? { ...raw, main: listed.main } : raw;
     const currentDeckCards = [stock.commander, ...parsed.main.map(c => c.name)].filter(Boolean);
     const imported = store().prepare('SELECT data FROM workshop_decks ORDER BY updated DESC').all()
       .map(row => JSON.parse(row.data)).find(deck => deck.source?.path === stock.path);
@@ -1040,7 +1048,8 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
       : `stock:${stock.name.toLowerCase().replace(/[^a-z0-9]+/gu, '-').replace(/^-|-$/gu, '')}`;
     return { id, deckId, format: cleanFormat, version: 'stock', name: stock.name,
       draft: { name: stock.name, format: cleanFormat, commander: stock.commander || '', cards: parsed.main },
-      currentDeckCards, stockText, memory: '', gameRefs: [] };
+      // XMage reads the commander from SB:, so a list that filed it in the main deck goes to the table moved there.
+      currentDeckCards, stockText: listed?.moved ? stockDeckText(stockText, listed.commander) : stockText, memory: '', gameRefs: [] };
   }
 
   const commanderChoices = () => deckChoices('commander');
