@@ -6,6 +6,7 @@
  * Steve, with its structure informed by mage-bench's pilot prompt (MIT,
  * github.com/GregorStocks/mage-bench, puppeteer/prompts/default.md).
  */
+import { tableGlance, readableHistory, recentNote } from './table-view.mjs';
 import fs from 'node:fs';
 import { blockAttackers, blockerChoices, blockError } from './block-assignment.mjs';
 import { cardByName, loadCatalog } from './catalog.mjs';
@@ -232,12 +233,20 @@ const PROMPTS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'prompts
  *      matchup names every opponent; a player who lost stays on the board marked OUT OF THE GAME (has_left from the
  *      bridge, or no life); an elimination calls a pod_changed re-plan with a THE TABLE block; "player": "opponent" in a
  *      criterion means any one opponent still in, judged seat by seat, and "opponent": "<name>" aims at one; he wins
- *      only as the last player standing, and the record keeps the eliminations and his placement. Duels unchanged. */
+ *      only as the last player standing, and the record keeps the eliminations and his placement. Duels unchanged.
+ *  64  The planner reads an op written as a key, {"keep": {"id": ...}} or {"keep": "task1", ...}, as {"op": "keep",
+ *      "id": ...}. Gemma 12B wrote those in the first four-player game; 74 of its 79 refused ops now read.
+ *  65  The table made plain (Brad, 2026-12-21, from 2026-12-21_22-03-20): his side first under a divider and every
+ *      opponent permanent tagged with its controller; identical permanents grouped; sickness says what it stops;
+ *      "All attack" names its creatures and the creatures that can't attack say why; combat damage in the history
+ *      names the attacker with a total; a TABLE AT A GLANCE line per player, whose attacks hit whom; choosing whom
+ *      to attack gets the history; the planner sees at least a whole round with the right round note; rules text
+ *      without HTML entities; a pod matchup names commanders, not "unknown archetype". */
 export const TABLE_ENV_VERSION = 38;
 // ENV_VERSION is every format game's environment (Modern and Commander share it; Brad moved to Modern on 2026-12-17
 // for 2-player balance). It was COMMANDER_TABLE_ENV_VERSION, and the history above says "Commander only" for the
 // versions from before the move. TABLE_ENV_VERSION is the legacy Table's.
-export const ENV_VERSION = 63;
+export const ENV_VERSION = 65;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -454,10 +463,16 @@ export function renderRecall(memories) {
 
 // ---- rendering ---------------------------------------------------------------
 
+// Environment 65: XMage's rules text carries HTML entities ("Landfall &mdash; Whenever", "&bull Put"): plain text.
+const ENTITIES = { mdash: '—', ndash: '–', bull: '•', amp: '&', quot: '"', apos: "'", lt: '<', gt: '>', nbsp: ' ', rsquo: '’', lsquo: '‘', minus: '−' };
+export function decodeEntities(text) {
+  return String(text).replace(/&(#\d+|[a-z]+);?/giu, (m, e) => (e[0] === '#' ? String.fromCodePoint(Number(e.slice(1))) : ENTITIES[e.toLowerCase()] ?? m));
+}
+
 function cleanRules(rules) {
   return (rules || [])
     .map((r) => {
-      const line = String(r);
+      const line = decodeEntities(String(r));
       return (line.startsWith(RESTRICTION_ICON) ? line.slice(RESTRICTION_ICON.length) : line.replace(/^ICON_\w+/, '')).trim();
     })
     .filter((r) => r && r !== ':');
@@ -480,22 +495,31 @@ export function countedCounters(card) {
   return counters;
 }
 
-function cardStatusFlags(c, { showTapState = false } = {}) {
+function cardStatusFlags(c, { showTapState = false, side = null } = {}) {
   const flags = [];
   if (showTapState) flags.push(c.tapped ? 'TAPPED' : 'UNTAPPED');
   else if (c.tapped) flags.push('TAPPED');
-  if (c.summoning_sick) flags.push('SUMMONING SICK');
+  // Environment 65: what sickness stops. On his side it stops attacking (Lathril "attacked" while sick at
+  // 2026-12-21_22-03-20 #216); on an opponent's it stops nothing he must plan around: it still blocks.
+  if (c.summoning_sick) {
+    const haste = (c.rules ?? []).some(r => /\bhaste\b/iu.test(String(r)));
+    flags.push(haste ? 'SUMMONING SICK, but has haste'
+      : side === 'you' ? "SUMMONING SICK: can't attack or use {T} abilities this turn"
+        : side === 'opponent' ? 'SUMMONING SICK: can still block' : 'SUMMONING SICK');
+  }
   if (c.playable) flags.push('playable');
   const counters = countedCounters(c);
   if (counters && Object.keys(counters).length) flags.push(`counters ${JSON.stringify(counters)}`);
   return flags;
 }
 
-function cardLine(c, { showRules = true, showTapState = false, facts = [], permanent = false } = {}) {
+function cardLine(c, { showRules = true, showTapState = false, facts = [], permanent = false, side = null, controller = null, ids = null } = {}) {
   // facts (environment 35): what the board makes true of this card now, worked out for him (static-facts.mjs).
-  const flags = [...cardStatusFlags(c, { showTapState }), ...facts];
-  const prefix = flags.length ? `[${flags.join(', ')}] ` : '';
-  const bits = [`${c.id} ${c.name}`];
+  const flags = [...cardStatusFlags(c, { showTapState, side }), ...facts];
+  // Environment 65: an opponent's permanent names its controller on its own line, so a long board never leaves
+  // whose it is to the heading 30 lines up.
+  const prefix = `${controller ? `(${controller}) ` : ''}${flags.length ? `[${flags.join(', ')}] ` : ''}`;
+  const bits = [ids?.length > 1 ? `${ids.length}× ${c.name} (ids ${ids.join(', ')})` : `${c.id} ${c.name}`];
   // A permanent's cost and mana value (2026-12-21): the bridge sends mana_cost only for cards in hand, so "exile target
   // creature with mana value X or less" was guessed at. The catalog fills both in; nothing is shown when it doesn't know.
   const showMv = permanent && !isLandCard(c);
@@ -1359,10 +1383,14 @@ export function commanderLines(p, { choices = null } = {}) {
 }
 
 function playerBlock(p, { includeHand = true, board = null, choices = null } = {}) {
-  const who = p.is_you ? `${p.name} (you)` : p.name;
+  // Environment 65: each side opens with a divider saying whose it is, his own first.
+  const who = p.is_you ? `══ YOUR SIDE: ${p.name} (you) ══` : `══ OPPONENT: ${p.name} ══`;
+  const side = p.is_you ? 'you' : 'opponent';
+  const controller = p.is_you ? null : p.name;
   // Four-player Commander (2026-12-21): a player who lost stays on XMage's board; nothing of theirs can matter now.
-  if (seatOut(p) && !p.is_you) return [`${who}: OUT OF THE GAME (lost${Number(p.life) <= 0 ? ` at ${p.life} life` : ''}).`].join('\n');
-  const lines = [`${who}: life ${p.life}, library ${p.library_size}, hand ${p.hand_size ?? (p.hand || []).length}${p.is_active ? ', active player' : ''}`];
+  if (seatOut(p) && !p.is_you) return [`${who} OUT OF THE GAME (lost${Number(p.life) <= 0 ? ` at ${p.life} life` : ''}).`].join('\n');
+  const lines = [`${who} life ${p.life}, library ${p.library_size}, hand ${p.hand_size ?? (p.hand || []).length}${p.is_active ? (p.is_you ? ', active player (your turn)' : ', active player (their turn)') : ''}`];
+  const permanentLines = (cards) => groupedLines(cards, c => ({ showTapState: true, permanent: true, side, controller, facts: board ? permanentFacts(c, board, p) : [] }));
   const commander = commanderLines(p, { choices });
   if (commander.length) lines.push(' Commander:', ...commander);
   if (includeHand && p.is_you && p.hand?.length) {
@@ -1376,12 +1404,12 @@ function playerBlock(p, { includeHand = true, board = null, choices = null } = {
       .sort((a, b) => Number(Boolean(a.tapped)) - Number(Boolean(b.tapped)));
     const lands = p.battlefield.filter(isLandCard);
     if (creatures.length) {
-      lines.push(` Creatures (${creatures.length}):`);
-      for (const c of creatures) lines.push(cardLine(c, { showTapState: true, permanent: true, facts: board ? permanentFacts(c, board, p) : [] }));
+      lines.push(` ${p.is_you ? 'Your creatures' : `${p.name}'s creatures`} (${creatures.length}):`);
+      lines.push(...permanentLines(creatures));
     }
     if (otherNonlands.length) {
-      lines.push(` Other permanents (${otherNonlands.length}):`);
-      for (const c of otherNonlands) lines.push(cardLine(c, { showTapState: true, permanent: true, facts: board ? permanentFacts(c, board, p) : [] }));
+      lines.push(` ${p.is_you ? 'Your other permanents' : `${p.name}'s other permanents`} (${otherNonlands.length}):`);
+      lines.push(...permanentLines(otherNonlands));
     }
     if (lands.length) {
       // Land types (environment 35): "Hallowed Fountain (Plains Island)" is an Island for islandwalk.
@@ -1410,6 +1438,19 @@ function playerBlock(p, { includeHand = true, board = null, choices = null } = {
     }
   }
   return lines.join('\n');
+}
+
+/** Environment 65: identical permanents in one line ("4× Beast Token (ids p78, p98, p120, p145) 4/4"). Cards group
+ * only when everything shown for them but the id is the same: state, counters, attachments, facts and text. */
+function groupedLines(cards, optsFor) {
+  const groups = new Map();
+  for (const c of cards) {
+    const opts = optsFor(c);
+    const key = cardLine({ ...c, id: '#' }, opts);
+    if (groups.has(key)) groups.get(key).cards.push(c);
+    else groups.set(key, { opts, cards: [c] });
+  }
+  return [...groups.values()].map(g => cardLine(g.cards[0], { ...g.opts, ids: g.cards.length > 1 ? g.cards.map(c => c.id) : null }));
 }
 
 const ACTION_WORDS = { land: 'play land', cast: 'cast', activate: 'activate', attack: 'attack with', block: 'block with' };
@@ -1507,8 +1548,9 @@ export function altCostCheck(choice, battlefield = []) {
   return m ? { cost: m[1], ...paymentCheck(battlefield)(m[1]) } : null;
 }
 
-function choiceLine(c, owners, exiled, rulesById, pay = null, commander = null) {
+function choiceLine(c, owners, exiled, rulesById, pay = null, commander = null, all = null) {
   const key = c.id ?? String(c.index);
+  if (all) return `  All attack = ${all} -> "${key}"`;
   if (commander) {
     const example = paymentExample(commander.cost, pay.mana);
     const cost = commander.cost ? ` · mana cost ${commander.cost}` : (commander.printed ? ` · printed cost ${commander.printed}; commander tax unverified` : '');
@@ -1553,6 +1595,25 @@ function choiceLine(c, owners, exiled, rulesById, pay = null, commander = null) 
   if (owner) detail.push(`${owner} permanent`);
   else if (c.target_type && c.target_type !== 'card') detail.push(c.target_type);
   return `  ${what}${detail.length ? ` (${detail.join(', ')})` : ''} -> "${key}"`;
+}
+
+/** Environment 65: "All attack" names the creatures it sends. At 2026-12-21_22-03-20 #216 he chose "all" for
+ * Lathril's menace when the only attacker on offer was an Elf token. */
+function attackAll(p, c) {
+  if (String(c.id ?? '') !== 'all' || !/all attack/iu.test(String(c.name ?? ''))) return null;
+  const attackers = (p.choices || []).filter(x => x.choice_type === 'attacker');
+  return attackers.length ? `only ${attackers.map(x => `${x.id} ${x.name}`).join(', ')} (every creature that can attack)` : null;
+}
+
+/** Environment 65: his creatures that are not offered as attackers, and why when the board says. */
+function cannotAttackLine(p) {
+  if (!/^select attackers/iu.test(String(p.message || '')) && !(p.choices || []).some(c => c.choice_type === 'attacker')) return null;
+  const offered = new Set((p.choices || []).map(c => String(c.id ?? '')));
+  const you = (p.board || []).find(s => s.is_you);
+  const left = (you?.battlefield || []).filter(c => c.power != null && c.toughness != null && !c.is_land && !offered.has(String(c.id)));
+  if (!left.length) return null;
+  const why = c => (c.tapped ? 'tapped' : c.summoning_sick ? 'summoning sick' : 'not allowed to attack now');
+  return `Can't attack this combat: ${left.map(c => `${c.id} ${c.name} (${why(c)})`).join(', ')}.`;
 }
 
 function yourName(board) {
@@ -1646,10 +1707,11 @@ function yesNoMeaning(p) {
   return `"yes" = ${q.replace(/\?\s*$/, '')}. "no" = don't.`;
 }
 
-/** Order players spatially: opponents at top, Steve (is_you) at bottom. */
+/** Environment 65: his own side first, then each opponent in seat order (it was opponents first, his side last, which
+ * in a four-player game put his creatures under three opponents' boards). */
 function orderedBoard(board) {
   if (!Array.isArray(board)) return [];
-  return [...board].sort((a, b) => Number(Boolean(a?.is_you)) - Number(Boolean(b?.is_you)));
+  return [...board].sort((a, b) => Number(Boolean(b?.is_you)) - Number(Boolean(a?.is_you)));
 }
 
 /** The board on its own, as the decision shows it: for the planning call. */
@@ -1674,12 +1736,8 @@ function cancelledMark(cancelled, c) {
 export function whenLine(context) {
   return String(context || '?').replace(/^T(\d+)\b/u, 'Round $1');
 }
-const RECENT_NOTE = '(Here each player\'s turn counts: round N is turns 2N-1 and 2N.)';
-/** The same note for any table size: four players take four turns a round. */
-export function recentNote(players = 2) {
-  if (players <= 2) return RECENT_NOTE;
-  return `(Here each player's turn counts: with ${players} players, round N is turns ${players}N-${players - 1} to ${players}N.)`;
-}
+// recentNote moved to table-view.mjs (environment 65) so the planner reads the same note.
+export { recentNote };
 /** A seat that has lost or left: XMage keeps it on the board (has_left from the bridge, or no life left). */
 export function seatOut(seat) {
   return Boolean(seat?.has_left) || Number(seat?.life) <= 0;
@@ -1792,7 +1850,7 @@ export function landDropLine(p, holds = []) {
   return `Land drop: unused this turn. Playing ${lands.map(c => `${c.id} ${c.name}`).join(' or ')} costs no mana.${last}${held ? ` (${held}.)` : ''}`;
 }
 
-export function renderDecision(position, { recent = '', feasibility = false, paymentGuidance = null, landHolds = [], cancelledChoices = null } = {}) {
+export function renderDecision(position, { recent = '', feasibility = false, paymentGuidance = null, landHolds = [], cancelledChoices = null, hits = null } = {}) {
   const blockers = blockerChoices(position);
   const isBlocker = blockers.length > 0;
   // The bridge can list playable spells and abilities alongside blockers.
@@ -1802,7 +1860,12 @@ export function renderDecision(position, { recent = '', feasibility = false, pay
   const isMulligan = msg.includes('mulligan');
   const isMana = p.action_type === 'GAME_PLAY_MANA' || /\bmana\b/u.test(msg) && !isPriority(p);
   const isCombat = (p.choices || []).some((c) => c.choice_type === 'attacker' || c.choice_type === 'blocker');
-  const fullContext = isPriority(p) || (isCombat && !isBlocker);
+  // Environment 65: choosing whom to attack ("Select a player, planeswalker, or battle to attack") is a combat
+  // decision too. It had no history at all: 4 of 4 target picks in 2026-12-21_22-03-20 saw life totals only.
+  const isAttackTarget = /\bto attack\b/iu.test(String(p.message || ''));
+  const fullContext = isPriority(p) || (isCombat && !isBlocker) || isAttackTarget;
+  const players = p.board?.length ?? 2;
+  const you = yourName(p.board);
 
   const out = [
     '=== DECISION ===',
@@ -1812,14 +1875,15 @@ export function renderDecision(position, { recent = '', feasibility = false, pay
   if (!isMulligan && p.board?.length) {
     out.push(`Life: ${p.board.map((pl) => `${pl.is_you ? `${pl.name} (you)` : pl.name} ${seatOut(pl) && !pl.is_you ? 'out' : pl.life}`).join(' | ')}`);
   }
-  if (recent && fullContext) out.push('', '=== RECENT TURNS ===', recentNote(p.board?.length ?? 2), recent);
+  if (!isMulligan && !isMana && hits && p.board?.length && (fullContext || isBlocker)) out.push('', ...tableGlance(p.board, hits, { players }));
+  if (recent && fullContext) out.push('', '=== RECENT TURNS ===', recentNote(players), readableHistory(recent, { you }));
   if (p.board) {
     const you = p.board.find((pl) => pl.is_you);
     if (!isMulligan && !isMana) {
       out.push('', '=== BOARD ===');
       for (const player of orderedBoard(p.board)) out.push(playerBlock(player, { includeHand: false, board: p.board, choices: p.choices }));
     }
-    if (you && !isMulligan && (fullContext || isMana)) {
+    if (you && !isMulligan && ((fullContext && !isAttackTarget) || isMana)) {
       out.push('', '=== MANA AVAILABLE ===', manaBlock(you, p.board));
     }
     if (you && isMulligan) {
@@ -1876,8 +1940,10 @@ export function renderDecision(position, { recent = '', feasibility = false, pay
       out.push(...modes.lines.map(line => `  ${line}`));
       for (const c of p.choices) out.push(`  ${modes.labels.get(c.index ?? c.id)} -> "${c.id ?? String(c.index)}"`);
     } else {
-      for (const c of p.choices) out.push(choiceLine(c, owners, exileCast(p, c), rulesById, pay, commandZoneCast(p, c)) + cancelledMark(cancelledChoices, c));
+      for (const c of p.choices) out.push(choiceLine(c, owners, exileCast(p, c), rulesById, pay, commandZoneCast(p, c), attackAll(p, c)) + cancelledMark(cancelledChoices, c));
     }
+    const cannot = cannotAttackLine(p);
+    if (cannot) out.push(cannot);
     const ownTargets = ownTargetsLine(p);
     if (ownTargets) out.push(ownTargets);
     const landDrop = landDropLine(p, landHolds);

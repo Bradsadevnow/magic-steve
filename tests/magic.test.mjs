@@ -507,7 +507,7 @@ test('env 10/11: catalog lands count as mana, stack spells show their text, and 
     choices: [{ id: 'p2', name: 'Steve', is_you: true, target_type: 'player' }, { id: 'p1', name: 'Mage', target_type: 'player' }],
   });
   assert.match(text, /Lands: untapped \(3\): p26 Command Tower, p39 Forest, p49 Swamp/u, 'Command Tower is a land; an MDFC played as its spell face is not');
-  assert.match(text, /Other permanents \(1\):\n {2}\[UNTAPPED\] p60 Bala Ged Recovery/u);
+  assert.match(text, /other permanents \(1\):\n {2}(\([^)]+\) )?\[UNTAPPED\] p60 Bala Ged Recovery/u);
   assert.match(text, /Stack: Pact of the Serpent \(yours\) — Choose a creature type\. Target player draws X cards and loses X life\./u);
 
   const { createEvidence } = await import('../server/magic/play.mjs');

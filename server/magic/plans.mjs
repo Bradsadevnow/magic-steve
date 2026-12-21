@@ -23,6 +23,7 @@
  */
 
 import { assessPremise } from './premise.mjs';
+import { recentNote } from './table-view.mjs';
 import { combatRestriction } from './static-facts.mjs';
 import { cardByName, loadCatalog } from './catalog.mjs';
 import { HOLD_ACTIONS, choiceActionKind } from './action-kinds.mjs';
@@ -208,8 +209,23 @@ function unknownOpText(op) {
 
 export function normalizeOp(raw, ledger = null) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { op: raw, transforms: [] };
-  const op = { ...raw };
+  let op = { ...raw };
   const transforms = [];
+  // Environment 64: Gemma 12B wrote the op as a key in a four-player game (2026-12-21_21-42-38, 79 ops refused):
+  // {"keep": {"id": "task1", ...}} and {"keep": "strategy1", "reason": ...}. With no "op" and exactly one key that
+  // names an op, holding an object or an id, that key is the op.
+  if (op.op == null) {
+    const named = Object.keys(op).filter(key => OPS.includes(key.trim().toLowerCase()) || OP_ALIASES[key.trim().toLowerCase()]);
+    const value = named.length === 1 ? op[named[0]] : undefined;
+    if (value && typeof value === 'object' && !Array.isArray(value) && value.op == null && Object.keys(op).length === 1) {
+      transforms.push(`{"${named[0]}": {...}} read as "op": "${named[0]}"`);
+      op = { op: named[0], ...value };
+    } else if (typeof value === 'string' && value.trim() && op.id == null) {
+      transforms.push(`"${named[0]}": "${value}" read as "op": "${named[0]}", "id": "${value}"`);
+      const { [named[0]]: _, ...rest } = op;
+      op = { op: named[0], id: value.trim(), ...rest };
+    }
+  }
   const name = String(op.op ?? '').trim().toLowerCase();
   // Op names.
   if (OP_ALIASES[name]) {
@@ -2653,12 +2669,15 @@ export function openFlags(ledger) {
 }
 
 /** The user message for a planning call. */
-export function renderPlanning({ ledger, boardText, feasibilityText = '', recent, turn, digest = '', review = '' }) {
+export function renderPlanning({ ledger, boardText, feasibilityText = '', recent, turn, digest = '', review = '', players = 2, glance = '' }) {
   // turn is XMage's round; its history counts each player's turn (see whenLine in decide.mjs).
   const out = [ledger.commander ? `Round ${turn ?? '?'}: update your approach for the current board.`
-    : `Round ${turn ?? '?'}: your turn is starting. Update your goals and plans.`, '', boardText || 'Board: unknown.'];
+    : `Round ${turn ?? '?'}: your turn is starting. Update your goals and plans.`];
+  // Environment 65: who is where at a glance, and whose attacks hit whom, before the full board.
+  if (glance?.trim()) out.push('', glance.trim());
+  out.push('', boardText || 'Board: unknown.');
   if (feasibilityText?.trim()) out.push('', '=== TURN FEASIBILITY ===', feasibilityText.trim());
-  if (recent?.trim()) out.push('', 'Since your last planning (each player\'s turn counts: round N is turns 2N-1 and 2N):', recent.trim());
+  if (recent?.trim()) out.push('', `Recent turns ${recentNote(players)}:`, recent.trim());
   if (review?.trim()) out.push('', '=== WHY THIS REVIEW ===', review.trim());
   // Environment 52 (planner-digest.mjs): his own moves, his reasoning kept apart from what was observed.
   if (digest?.trim()) out.push('', '=== WHAT YOUR MOVES DID ===',

@@ -1,7 +1,7 @@
 // Four-player Commander (2026-12-21): what changes when Steve sits with three opponents instead of one.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyOps, createLedger, observeCommander, criterionSeats, lifeSeat } from '../server/magic/plans.mjs';
+import { applyOps, createLedger, observeCommander, criterionSeats, lifeSeat, normalizeOp } from '../server/magic/plans.mjs';
 import { decideWinner, newlyEliminated, podPlacement, commanderPlanningTrigger } from '../server/magic/play.mjs';
 import { renderDecision, recentNote, seatOut } from '../server/magic/decide.mjs';
 import { buildMatchup, matchupLine } from '../server/magic/archetypes.mjs';
@@ -96,7 +96,7 @@ test('Steve is told every opponent at the table, and an out seat reads as out', 
   const board = pod({ b: { life: 0 } });
   board[0].hand = [];
   const text = renderDecision({ board, context: 'T3 Steve PRECOMBAT_MAIN', message: 'Select action', action_type: 'GAME_SELECT', choices: [] });
-  assert.match(text, /ObMage2: OUT OF THE GAME \(lost at 0 life\)/u);
+  assert.match(text, /══ OPPONENT: ObMage2 ══ OUT OF THE GAME \(lost at 0 life\)/u);
   assert.match(text, /Life: Steve \(you\) 40 \| LathrilMage1 40 \| ObMage2 out \| ProsshMage3 40/u);
 });
 
@@ -107,4 +107,17 @@ test('the launcher passes the other bots to the bridge only for a pod; bot names
   const env = podEnv({ pod: [{ file: 'C:\\decks\\a.dck', name: 'ObMage2' }, { file: 'C:\\decks\\b.dck', name: 'MerenMage3' }], opponentName: 'ProsshMage1' }, { PATH: 'x' });
   assert.deepEqual(env, { PATH: 'x', MAGIC_BRIDGE_OPPONENT_NAME: 'ProsshMage1', MAGIC_BRIDGE_POD_DECKS: 'C:/decks/a.dck|C:/decks/b.dck', MAGIC_BRIDGE_POD_NAMES: 'ObMage2|MerenMage3' });
   assert.deepEqual(podEnv({}, { PATH: 'x' }), { PATH: 'x' }, 'a duel sets nothing new');
+});
+
+test('an op written as a key reads as that op; anything less clear is left for the refusal', () => {
+  // Gemma 12B's shapes from the first four-player game (2026-12-21_21-42-38).
+  const nested = normalizeOp({ keep: { id: 'strategy1', reason: 'still the plan' } });
+  assert.deepEqual([nested.op.op, nested.op.id, nested.op.why], ['keep', 'strategy1', 'still the plan']);
+  const flat = normalizeOp({ keep: 'objective1', reason: 'still on track' });
+  assert.deepEqual([flat.op.op, flat.op.id, flat.op.why], ['keep', 'objective1', 'still on track']);
+  assert.equal(normalizeOp({ update: { id: 'plan1', text: 'x' } }).op.op, 'revise');
+  // Not an op: a number, two op keys, or an explicit "op" already there.
+  assert.equal(normalizeOp({ establish: 3 }).op.op, undefined);
+  assert.equal(normalizeOp({ keep: 'a', abandon: 'b' }).op.op, undefined);
+  assert.equal(normalizeOp({ op: 'keep', keep: { id: 'x' } }).op.id, undefined);
 });

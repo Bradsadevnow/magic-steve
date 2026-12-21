@@ -318,10 +318,11 @@ test('spatial board preserves independent tapped + summoning sick states and sha
     board: boardWithBothFlags,
     choices: [{ id: 'p12', name: 'Arcane Signet', action: 'activate' }],
   });
-  assert.ok(rendered.indexOf('Mage: life 18') < rendered.indexOf('Steve (you): life 38'), 'opponent ordered above Steve');
+  // Environment 65: his own side first, each side under a divider.
+  assert.ok(rendered.indexOf('══ YOUR SIDE: Steve (you) ══ life 38') < rendered.indexOf('══ OPPONENT: Mage ══ life 18'), 'Steve ordered above the opponent');
   assert.match(rendered, /Commander:\n  Lathril, Blade of the Elves/);
-  assert.match(rendered, /\[TAPPED, SUMMONING SICK\] p112 Timberwatch Elf \{2\}\{G\} \(MV 3\) 1\/2/);
-  assert.match(rendered, /\[UNTAPPED, SUMMONING SICK\] p3 Lathril, Blade of the Elves \{2\}\{B\}\{G\} \(MV 4\) 3\/4/);
+  assert.match(rendered, /\[TAPPED, SUMMONING SICK: can't attack or use \{T\} abilities this turn\] p112 Timberwatch Elf \{2\}\{G\} \(MV 3\) 1\/2/);
+  assert.match(rendered, /\(Mage\) \[UNTAPPED, SUMMONING SICK: can still block\] p3 Lathril, Blade of the Elves \{2\}\{B\}\{G\} \(MV 4\) 3\/4/);
   assert.match(rendered, /Nonland mana sources \(1\):\n\s+\[UNTAPPED\] p12 Arcane Signet/);
 
   const safeHistory = searchVisibleHistory('Turn 1: Steve cast Forest\nPrivate hand: Mage holds Murder', 'Murder Forest');

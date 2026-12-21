@@ -78,7 +78,7 @@ test('Planning builds on the versioned decision primer and Baseline stays retire
       { name: 'Mage', is_you: false, life: 20, library_size: 53, hand_size: 7, battlefield: [] }],
     choices: [{ id: 'p8', index: 0, name: 'Rockface Village', action: 'land' }] };
   // Check the current renderer separately from the original primer hash.
-  assert.equal(renderDecision(land), '=== DECISION ===\nDecision: Play spells and abilities\nWhen: Round 1 Precombat Main (Steve) YOUR_MAIN\nLife: Steve (you) 20 | Mage 20\n\n=== BOARD ===\nMage: life 20, library 53, hand 7\nSteve (you): life 20, library 53, hand 2\n\n=== MANA AVAILABLE ===\nUntapped lands (0): none\n\n=== YOUR HAND (2) ===\n  [playable] p3 Burst Lightning {R} — {this} deals 2 damage to any target.\n  p8 Rockface Village land — {T}: Add {C}.\n\n=== LEGAL CHOICES (answer with the quoted id after the arrow) ===\n  Rockface Village (play land) -> "p8"\nLand drop: unused this turn. Playing p8 Rockface Village costs no mana.\nYou may pass with choice "no".');
+  assert.equal(renderDecision(land), '=== DECISION ===\nDecision: Play spells and abilities\nWhen: Round 1 Precombat Main (Steve) YOUR_MAIN\nLife: Steve (you) 20 | Mage 20\n\n=== BOARD ===\n══ YOUR SIDE: Steve (you) ══ life 20, library 53, hand 2\n══ OPPONENT: Mage ══ life 20, library 53, hand 7\n\n=== MANA AVAILABLE ===\nUntapped lands (0): none\n\n=== YOUR HAND (2) ===\n  [playable] p3 Burst Lightning {R} — {this} deals 2 damage to any target.\n  p8 Rockface Village land — {T}: Add {C}.\n\n=== LEGAL CHOICES (answer with the quoted id after the arrow) ===\n  Rockface Village (play land) -> "p8"\nLand drop: unused this turn. Playing p8 Rockface Village costs no mana.\nYou may pass with choice "no".');
 });
 
 // ---- the ledger -----------------------------------------------------------------------------
@@ -350,7 +350,7 @@ test('a planning game plans once per turn, retries bad ops, checks moves, and re
   // The planning call has its own primer and token budget, and was told what went wrong.
   assert.match(seen[0].messages[0].content, /this is your moment to plan/);
   assert.equal(seen[0].maxTokens, 600);
-  assert.match(seen[0].messages[1].content, /Since your last planning \(each player.s turn counts: round N is turns 2N-1 and 2N\):\nTurn 1 \(Mage\):/);
+  assert.match(seen[0].messages[1].content, /Recent turns \(Here each player.s turn counts: round N is turns 2N-1 and 2N\.\):\nTurn 1 \(Mage\):/);
   assert.match(seen[1].messages.at(-1).content, /a hold plan keeps cards in hand/);
   // Decisions carry the active ledger first; the full history never goes in.
   assert.match(seen[2].messages[1].content, /^=== GOALS & PLANS ===\nYour goals and plans:\n {2}goal1: Race them\n {4}plan1 \[hold p3 Burst Lightning\]/);

@@ -28,6 +28,7 @@
  * text (read-only observation; it makes no move, so it doesn't go through the
  * Warden).
  */
+import { combatHits, lastTurns, readableHistory, tableGlance } from './table-view.mjs';
 import { castChoice, commandZoneCast, describeSources, floatingMana, hasPayment, paymentFields, planFromSources, strictSources } from './mana-payment.mjs';
 import { acceptSequence, observeSequence, tacticalIncludes, tacticalMode } from './tactical-sequence.mjs';
 import { reviewTactics, tacticalPrompt } from './tactical-review.mjs';
@@ -320,8 +321,14 @@ export function createEvidence(bridge, record, { keepChars = 1400 } = {}) {
   let logText = '';
   let recent = '';
   let rolling = '';
+  let all = '';
+  let hits = null;
   let lastPullAt = null;
   return {
+    /** Environment 65: every combat hit this game, with its attacker (table-view.mjs), for the table summary. */
+    get hits() { return (hits ??= combatHits(all)); },
+    /** The last n whole turns of the game's history (a four-player round for the planner). */
+    lastTurns(n) { return lastTurns(all, n); },
     get events() { return events; },
     /** When the last history call that answered was sent (ms): the bridge log covers what came after (environment 45). */
     get lastPullAt() { return lastPullAt; },
@@ -344,6 +351,8 @@ export function createEvidence(bridge, record, { keepChars = 1400 } = {}) {
             observed = chunk;
             recent += historyChunk(h.history, recent);
             rolling = `${recentWindow(rolling + chunk, keepChars)}\n`;   // the window trims its last newline; without it the next turn ran on
+            all += chunk;
+            hits = null;
             events += h.event_count ?? 1;
           }
         }
@@ -796,7 +805,10 @@ async function playGameLoop({
     call: (name, args) => { fulfillStartedAt = clock(); return bridge.call(name, args); },
   };
   const warden = createTableWarden({ bridge: timedBridge });
-  const evidence = createEvidence(bridge, record, { keepChars: Math.max(1400, caps.decisionRecentChars) });
+  // Environment 65: the rolling window keeps enough for a four-player round; each prompt still takes its own share.
+  const evidence = createEvidence(bridge, record, { keepChars: Math.max(6000, caps.decisionRecentChars) });
+  /** A decision's history: a duel's share, and more for each seat past two, so a round of a pod fits. */
+  const decisionRecent = p => evidence.peekRecent(Math.round(caps.decisionRecentChars * Math.max(1, (p?.board?.length ?? 2) / 2)));
   const autoRetrieval = retrievalMode !== 'active';
   const activeRetrieval = retrievalMode !== 'automatic';
   let latestPrompt = null;
@@ -903,13 +915,19 @@ async function playGameLoop({
     latestPrompt = p;
     const planning = totals.planning.calls + 1;
     const t0 = clock();
-    const recentText = evidence.takeRecent(caps.planningRecentChars);
+    const players = p.board?.length ?? 2;
+    const sinceLast = evidence.takeRecent(Math.round(caps.planningRecentChars * Math.max(1, players / 2)));
+    // Environment 65: in a pod the planner sees at least the last whole round, however recently it last planned
+    // (a re-plan at round 6 had seen only turns 19 to 21 of 2026-12-21_22-03-20).
+    const round = players > 2 ? evidence.lastTurns(players) : '';
+    const recentText = round.length > sinceLast.length ? round : sinceLast;
     const feasibilityText = commander ? renderTurnFeasibility(p, { recent: recentText }) : '';
     const digestText = digest?.take() ?? '';
     // Whatever the reason for this call, pending opportunities are shown once and then cleared.
     const reviewText = opportunityText(trigger?.opportunities ?? opportunities?.pending() ?? []);
     const boardText = [renderBoard(p.board, { choices: p.choices }), planningStack(p)].filter(Boolean).join('\n\n');
-    let prompt = renderPlanning({ ledger, boardText, feasibilityText, recent: recentText, turn, digest: digestText, review: reviewText });
+    let prompt = renderPlanning({ ledger, boardText, feasibilityText, recent: readableHistory(recentText, { you: p.board?.find(s => s.is_you)?.name }), turn, digest: digestText, review: reviewText,
+      players, glance: tableGlance(p.board, evidence.hits, { players }).join('\n') });
     if (trigger?.transaction_regressions?.length) {
       prompt = ['=== BLOCKED EXECUTION ===', JSON.stringify(trigger.transaction_regressions),
         'The board below and current stack are authoritative. Review the affected work using the observed result. Costs already paid remain spent.',
@@ -1495,7 +1513,7 @@ async function playGameLoop({
           : '';
         const paymentGuidance = commander ? protectedManaGuidance(p, activeTrace) : null;
         const landHolds = planningOn ? landDropHolds(ledger, (p.choices ?? []).filter(c => c.action === 'land').map(c => c.id)) : [];
-        let prompt = renderDecision(withSuspends(p, suspended), { recent: evidence.peekRecent(caps.decisionRecentChars), feasibility: commander, paymentGuidance, landHolds, cancelledChoices: cancelledThisTurn(row.turn) });
+        let prompt = renderDecision(withSuspends(p, suspended), { recent: decisionRecent(p), hits: evidence.hits, feasibility: commander, paymentGuidance, landHolds, cancelledChoices: cancelledThisTurn(row.turn) });
         const pendingActivations = activations?.guidance(p);
         if (pendingActivations) prompt = `=== PENDING ACTIVATIONS ===\n${pendingActivations}\n\n${prompt}`;
         if (activations?.isTargeting(p) && planningOn) {
@@ -1542,7 +1560,7 @@ async function playGameLoop({
         }
         let hasMemories = false;
         let hasKnowledge = false;
-        const situatedDec = buildSituatedContext(p, { ledger, recent: evidence.peekRecent(caps.decisionRecentChars), kind: 'decision', stateRevision: row.state_revision ?? null, applicability: commander, format, matchup });
+        const situatedDec = buildSituatedContext(p, { ledger, recent: decisionRecent(p), kind: 'decision', stateRevision: row.state_revision ?? null, applicability: commander, format, matchup });
         const recalledDec = autoRetrieval ? await remember(row, decisionQuery(p), caps.decisionMemories, situatedDec) : '';
         const injectDecisionKnowledge = autoRetrieval && knowledgeRouting !== 'planner_only';
         const knowledgeText = injectDecisionKnowledge ? await rememberKnowledge(row, p, situatedDec) : '';
@@ -1707,7 +1725,7 @@ async function playGameLoop({
           }
           if (decisionInvestigateHops < MAX_INVESTIGATION_HOPS) {
             decisionInvestigateHops += 1;
-            const situatedDec = buildSituatedContext(p, { ledger, recent: evidence.peekRecent(caps.decisionRecentChars), kind: 'decision', stateRevision: basedOn?.revision ?? null, applicability: commander });
+            const situatedDec = buildSituatedContext(p, { ledger, recent: decisionRecent(p), kind: 'decision', stateRevision: basedOn?.revision ?? null, applicability: commander });
             const inv = await investigator.investigate(queries, { stage: 'executor', stateRevision: originRev, situated: situatedDec });
             row.investigations.push({
               retrieval_mode: retrievalMode, stage: 'executor', state_revision: originRev,

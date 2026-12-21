@@ -130,7 +130,9 @@ export function buildMatchup({ format = null, deck = null, opponent = null, disc
     // stays the first seat, so code that reads a duel's matchup still finds one.
     ...(pod?.length && { pod: { players: pod.length + 1, opponents: pod.map(p => {
       const a = seat(p.deck, deckLabels(p.deck ?? {}));
-      return { player: p.player, actual: a, disclosed: disclose ? { deck: a.deck, archetype: a.archetype, themes: a.themes } : { deck: null, archetype: null, themes: [] } };
+      // Environment 65: a commander is public at the table, so it is disclosed with the deck.
+      const commander = p.deck?.draft?.commander ?? p.deck?.commander ?? null;
+      return { player: p.player, actual: { ...a, commander }, disclosed: disclose ? { deck: a.deck, archetype: a.archetype, themes: a.themes, commander } : { deck: null, archetype: null, themes: [], commander } };
     }) } }),
   };
 }
@@ -159,9 +161,16 @@ export function matchupLine(matchup) {
   const describe = d => (d.archetype || d.deck
     ? `${archetypeWord(d.archetype)}${d.deck ? ` (${d.deck}${themePhrase(d.themes)})` : ''}`
     : 'a deck you have not been told');
+  // Environment 65: in a pod an unlabelled deck reads as its name and commander, not "an unknown archetype" three times.
+  const podDescribe = d => {
+    if (d.archetype) return describe(d);
+    if (!d.deck && !d.commander) return 'a deck you have not been told';
+    return `${d.deck ?? 'a deck'}${d.commander ? `, led by ${d.commander}` : ''}${themePhrase(d.themes)} (no archetype label)`;
+  };
   if (matchup.pod?.opponents?.length) {
-    const list = matchup.pod.opponents.map(o => `${o.player} plays ${describe(o.disclosed ?? {})}`).join('; ');
-    return `${FORMAT_LINES.pod}You are playing ${mine}. Your opponents: ${list}.`;
+    const list = matchup.pod.opponents.map(o => `${o.player} plays ${podDescribe(o.disclosed ?? {})}`).join('; ');
+    const yours = me.archetype ? mine : `${me.deck ?? 'your deck'}${themePhrase(me.themes)}`;
+    return `${FORMAT_LINES.pod}You are playing ${yours}. Your opponents: ${list}.`;
   }
   const theirs = them.archetype || them.deck ? describe(them) : 'an opponent whose deck you have not been told';
   return `${FORMAT_LINES[matchup.format] ?? ''}You are playing ${mine} against ${theirs}.`;
