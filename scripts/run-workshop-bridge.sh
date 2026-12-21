@@ -36,7 +36,8 @@ printf 'Commander bridge overlay: %s\n' "$OVERLAY"
 exec java $JVM_OPENS -Xmx1024m \
   -Dxmage.bridge.server=localhost -Dxmage.bridge.port=17171 "-Dxmage.bridge.mcpPort=$PORT" \
   "-Dxmage.bridge.username=$USERNAME" "-Dxmage.bridge.deck=$DECK" \
-  "-Dxmage.bridge.opponentDeck=$OPPONENT" -Dxmage.bridge.opponentName=Mage \
+  "-Dxmage.bridge.opponentDeck=$OPPONENT" "-Dxmage.bridge.opponentName=${MAGIC_BRIDGE_OPPONENT_NAME:-Mage}" \
+  "-Dxmage.bridge.podDecks=${MAGIC_BRIDGE_POD_DECKS:-}" "-Dxmage.bridge.podNames=${MAGIC_BRIDGE_POD_NAMES:-}" \
   "-Dxmage.bridge.gameType=$GAME_TYPE" "-Dxmage.bridge.deckType=$DECK_TYPE" \
   "-Dxmage.bridge.terminalFile=$TERMINAL_FILE" \
   "-Dxmage.bridge.opponentType=$OPPONENT_TYPE" "${TABLE_ARGS[@]}" \

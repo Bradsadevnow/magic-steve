@@ -467,22 +467,34 @@ function readCardCounters(card, counterName = '') {
  * Returns the highest counter total among matching permanents (0 when none are on the battlefield).
  */
 export function permanentCounters(rule, board) {
-  const seats = rule.player === 'opponent' ? (board ?? []).filter(s => s && !s.is_you) : (board ?? []).filter(s => s?.is_you);
+  const seats = criterionSeats(rule, board);
   if (!seats.length || !seats.some(s => Array.isArray(s.battlefield))) return null;
-  const matching = seats.flatMap(s => s.battlefield ?? []).filter(card => {
-    if (rule.instance && String(card.id) !== rule.instance) return false;
-    return !rule.name || words(card?.name).toLowerCase() === rule.name.toLowerCase();
+  const rows = seats.map(seat => {
+    const counts = (seat.battlefield ?? []).filter(card => {
+      if (rule.instance && String(card.id) !== rule.instance) return false;
+      return !rule.name || words(card?.name).toLowerCase() === rule.name.toLowerCase();
+    }).map(card => ({ id: card.id ?? null, name: card.name, count: readCardCounters(card, rule.counter) }));
+    return { seat, counts, value: counts.length ? Math.max(...counts.map(c => c.count)) : 0 };
   });
-  const counts = matching.map(card => ({ id: card.id ?? null, name: card.name, count: readCardCounters(card, rule.counter) }));
-  const count = counts.length ? Math.max(...counts.map(c => c.count)) : 0;
-  return { count, cards: counts };
+  const best = bestSeat(rule, rows);
+  return { count: best.value, cards: best.counts, ...(rows.length > 1 && { seat: best.seat.name }) };
 }
 export const countersMet = (rule, n) => (rule.max != null ? n <= rule.max : n >= rule.min);
 
 function controlMatchesOnBoard(rule, board) {
-  const seats = rule.player === 'opponent' ? (board ?? []).filter(seat => seat && !seat.is_you) : (board ?? []).filter(seat => seat?.is_you);
+  const seats = criterionSeats(rule, board);
   if (!seats.length || !seats.some(s => Array.isArray(s.battlefield))) return null;
-  const matching = seats.flatMap(seat => seat.battlefield ?? []).filter(card => {
+  const rows = seats.map(seat => {
+    const value = controlMatchesOnSeat(rule, seat);
+    return { seat, matching: value, value: value.length };
+  });
+  // A "count" needs that many on one opponent's battlefield, a "max" holds when one opponent has at most that many.
+  const best = bestSeat(rule.count != null ? { min: rule.count } : rule, rows);
+  return Object.assign(best.matching, rows.length > 1 ? { seat: best.seat.name } : {});
+}
+
+function controlMatchesOnSeat(rule, seat) {
+  const matching = (seat.battlefield ?? []).filter(card => {
     if (rule.exclude && words(card.name).toLowerCase() === rule.exclude.toLowerCase()) return false;
     if (rule.untapped && card.tapped !== false) return false;
     if (rule.instance && String(card.id) !== rule.instance) return false;
@@ -573,7 +585,7 @@ export function describeCriteriaAlreadyMet(criteria, board) {
   for (const rule of criteria) {
     if (rule.kind === 'cast') return null;
     if (rule.kind === 'life') {
-      const seat = rule.player === 'opponent' ? board.find(s => s && !s.is_you) : player;
+      const seat = rule.player === 'opponent' ? lifeSeat(rule, board) : player;
       const life = Number(seat?.life);
       if (!Number.isFinite(life)) return null;
       const met = rule.max != null ? life <= rule.max : life >= rule.min;
@@ -613,11 +625,13 @@ export function describeCriteriaAlreadyMet(criteria, board) {
  * zone isn't in the observation. Missing is never read as zero.
  */
 export function zoneCount(rule, board) {
-  const seat = rule.player === 'opponent' ? (board ?? []).find(s => s && !s.is_you) : (board ?? []).find(s => s?.is_you);
-  const zone = seat?.[rule.zone];
-  if (!Array.isArray(zone)) return null;
-  const cards = zone.filter(c => !rule.name || words(c?.name).toLowerCase() === rule.name.toLowerCase());
-  return { count: cards.length, cards: cards.map(c => ({ id: c.id ?? null, name: c.name })) };
+  const rows = criterionSeats(rule, board).filter(seat => Array.isArray(seat?.[rule.zone])).map(seat => {
+    const cards = seat[rule.zone].filter(c => !rule.name || words(c?.name).toLowerCase() === rule.name.toLowerCase());
+    return { seat, cards, value: cards.length };
+  });
+  const best = bestSeat(rule, rows);
+  if (!best) return null;
+  return { count: best.value, cards: best.cards.map(c => ({ id: c.id ?? null, name: c.name })), ...(rows.length > 1 && { seat: best.seat.name }) };
 }
 export const zoneMet = (rule, n) => (rule.max != null ? n <= rule.max : n >= rule.min);
 
@@ -672,12 +686,56 @@ function readCriteriaShape(criteria) {
 }
 
 const CRITERION_FIELDS = {
-  life: ['kind', 'player', 'max', 'min'],
+  life: ['kind', 'player', 'opponent', 'max', 'min'],
   cast: ['kind', 'name', 'spell', 'instance', 'target', 'ref_from'],
-  control: ['kind', 'player', 'name', 'subtype', 'type', 'count', 'max', 'untapped', 'exclude', 'instance', 'ref_from', 'normalized'],
-  zone_count: ['kind', 'player', 'zone', 'name', 'max', 'min', 'normalized'],
-  counters: ['kind', 'player', 'name', 'counter', 'min', 'max', 'instance', 'ref_from', 'normalized'],
+  control: ['kind', 'player', 'opponent', 'name', 'subtype', 'type', 'count', 'max', 'untapped', 'exclude', 'instance', 'ref_from', 'normalized'],
+  zone_count: ['kind', 'player', 'opponent', 'zone', 'name', 'max', 'min', 'normalized'],
+  counters: ['kind', 'player', 'opponent', 'name', 'counter', 'min', 'max', 'instance', 'ref_from', 'normalized'],
 };
+
+/**
+ * The opponent a criterion names, if any: "opponent": "<name>", or a player's name given as "player". Checked against
+ * the opponents on the board when there is one; without a board the name is kept as written.
+ */
+function namedOpponent(rule, board) {
+  if (!isPlainObject(rule)) return {};
+  const raw = words(String(rule.opponent ?? ''));
+  const asPlayer = words(String(rule.player ?? ''));
+  const wanted = raw || (asPlayer && !['you', 'opponent'].includes(asPlayer.toLowerCase()) ? asPlayer : '');
+  if (!wanted) return {};
+  const seats = (board ?? []).filter(seat => seat && !seat.is_you);
+  if (!seats.length) return { name: wanted };
+  const hit = seats.find(seat => String(seat.name).toLowerCase() === wanted.toLowerCase());
+  if (hit) return { name: hit.name };
+  if ((board ?? []).find(seat => seat?.is_you && String(seat.name).toLowerCase() === wanted.toLowerCase())) return {};
+  return { error: `"${wanted}" is not an opponent at this table. Name one of ${seats.map(seat => `"${seat.name}"`).join(', ')}, or leave "opponent" out to mean any opponent.` };
+}
+
+/**
+ * The seats a criterion reads: yours, the named opponent's, or every opponent still in the game. With several,
+ * "opponent" means any one of them: the seat whose value best meets the threshold is the one judged (the highest for
+ * "min"/"count", the lowest for "max"), so a criterion holds when some single opponent satisfies it on their own.
+ */
+export function criterionSeats(rule, board) {
+  const all = board ?? [];
+  if (rule.player !== 'opponent') return all.filter(seat => seat?.is_you);
+  const opponents = all.filter(seat => seat && !seat.is_you);
+  if (rule.opponent) return opponents.filter(seat => String(seat.name).toLowerCase() === String(rule.opponent).toLowerCase());
+  const live = opponents.filter(seat => !seat.has_left && !(Number(seat.life) <= 0));
+  return live.length ? live : opponents;
+}
+
+function bestSeat(rule, rows) {
+  if (!rows.length) return null;
+  const wantsLow = rule.max != null;
+  return rows.reduce((best, row) => (wantsLow ? row.value < best.value : row.value > best.value) ? row : best);
+}
+
+/** The seat whose life a life criterion reads (see criterionSeats). */
+export function lifeSeat(rule, board) {
+  const rows = criterionSeats(rule, board).map(seat => ({ seat, value: Number(seat.life) })).filter(row => Number.isFinite(row.value));
+  return bestSeat(rule, rows)?.seat ?? null;
+}
 
 function criteriaFor(type, criteria, board = null) {
   if (!['objective', 'task'].includes(type)) return { criteria: [] };
@@ -710,6 +768,15 @@ function criteriaFor(type, criteria, board = null) {
       }
     }
     let rule = raw;
+    // Four-player Commander (2026-12-21): "player": "opponent" alone is met when any opponent meets it; one opponent is
+    // named with "opponent": "<player>" (or "player": "<player>"), checked against the seats at the table.
+    const named = namedOpponent(rule, board);
+    if (named.error) return { error: named.error, fields: ['criteria.opponent'] };
+    if (named.name) {
+      const { opponent: _o, ...rest } = rule;
+      rule = { ...rest, player: 'opponent' };
+    }
+    const pushRule = item => clean.push(named.name && item.player === 'opponent' ? { ...item, opponent: named.name } : item);
     // Environment 46: how many cards a player has in a visible zone. "player" is required: a removal objective without
     // it read as his own board in 2026-12-18_19-40-40, and a graveyard count without it would do the same.
     if (rule?.kind === 'zone_count') {
@@ -736,7 +803,7 @@ function criteriaFor(type, criteria, board = null) {
         // A card id is read as its name: a zone count counts by name (the instance is not kept).
         if (ref.instance) normalized = [normalized, `${ref.ref_from ?? rule.name} counted by name "${ref.name}"`].filter(Boolean).join('; ');
       }
-      clean.push({ kind: 'zone_count', player, zone, ...(name && { name }), ...(maxOk ? { max: rule.max } : { min: rule.min }), ...(normalized && { normalized }) });
+      pushRule({ kind: 'zone_count', player, zone, ...(name && { name }), ...(maxOk ? { max: rule.max } : { min: rule.min }), ...(normalized && { normalized }) });
       continue;
     }
     if (rule?.kind === 'counters') {
@@ -755,7 +822,7 @@ function criteriaFor(type, criteria, board = null) {
       if (ref.error) return { error: ref.error };
       const counter = words(rule.counter).toLowerCase();
       const idFields = ref.instance ? { instance: ref.instance, ...(ref.ref_from && { ref_from: ref.ref_from }) } : {};
-      clean.push({ kind: 'counters', player, name: ref.name, ...(counter && { counter }), ...(maxOk ? { max: rule.max } : { min: rule.min }), ...idFields });
+      pushRule({ kind: 'counters', player, name: ref.name, ...(counter && { counter }), ...(maxOk ? { max: rule.max } : { min: rule.min }), ...idFields });
       continue;
     }
     // Environment 37: card references are normalized with their identity kept (cardReference).
@@ -774,7 +841,7 @@ function criteriaFor(type, criteria, board = null) {
       if (!['you', 'opponent'].includes(player) || hasMax === hasMin) {
         return { error: 'A life criterion is {"kind": "life", "player": "opponent" or "you", and "max" (at most, 0 to 100) or "min" (at least, 1 to 100)}, e.g. {"kind": "life", "player": "opponent", "max": 0}.' };
       }
-      clean.push({ kind: 'life', player, ...(hasMax ? { max: rule.max } : { min: rule.min }) });
+      pushRule({ kind: 'life', player, ...(hasMax ? { max: rule.max } : { min: rule.min }) });
       continue;
     }
     // "count": 0 (or "0") means none, which is "max": 0 (environment 38: refused before, and Gemma meant exactly that).
@@ -797,7 +864,7 @@ function criteriaFor(type, criteria, board = null) {
       } else if (rule.target !== undefined && rule.target !== null && rule.target !== '') {
         return { error: 'A cast criterion "target" must be a card/player id, name, or {"id", "name"} object.', fields: ['criteria.target'] };
       }
-      clean.push({ kind: 'cast', name: words(rule.name), ...(spell && { spell }), ...(target && { target }), ...identity });
+      pushRule({ kind: 'cast', name: words(rule.name), ...(spell && { spell }), ...(target && { target }), ...identity });
       continue;
     }
     // The narrowest selector counts (environment 29): a name with a type (Tarmogoyf, creature) counts by the name, and a
@@ -819,7 +886,7 @@ function criteriaFor(type, criteria, board = null) {
     }
     const field = selectors[0];
     if (rule[field].trim().length > LIMITS.text || words(rule.exclude).length > LIMITS.text) return { error: 'Use a short card name or type.' };
-    clean.push({ kind: 'control', ...(player === 'opponent' && { player }), [field]: words(rule[field]),
+    pushRule({ kind: 'control', ...(player === 'opponent' && { player }), [field]: words(rule[field]),
       ...(countOk ? { count: rule.count } : { max: rule.max }), untapped: rule.untapped === true, exclude: words(rule.exclude),
       ...(field === 'name' ? identity : {}), ...(rule.normalized && { normalized: rule.normalized }) });
   }
@@ -2191,7 +2258,7 @@ const UNREAD = Symbol('unread');
  */
 function judgeCriterion(rule, { board, player, history = '', decision, observation, revision, castEvents = [] }) {
   if (rule.kind === 'life') {
-    const seat = rule.player === 'opponent' ? board.find(s => s && !s.is_you) : player;
+    const seat = rule.player === 'opponent' ? lifeSeat(rule, board) : player;
     const life = Number(seat?.life);
     if (!Number.isFinite(life)) return UNREAD;
     const met = rule.max != null ? life <= rule.max : life >= rule.min;
@@ -2235,21 +2302,8 @@ function judgeCriterion(rule, { board, player, history = '', decision, observati
       .find(text => text === expected);
     return line ? { source: 'engine_history', decision, line, spell_name: rule.spell ?? rule.name } : null;
   }
-  const seats = rule.player === 'opponent' ? board.filter(seat => seat && !seat.is_you) : [player];
-  const matching = seats.flatMap(seat => seat.battlefield ?? []).filter(card => {
-    if (rule.exclude && words(card.name).toLowerCase() === rule.exclude.toLowerCase()) return false;
-    if (rule.untapped && card.tapped !== false) return false;
-    // An instance criterion counts that card only (environment 37); its name must still match.
-    if (rule.instance && String(card.id) !== rule.instance) return false;
-    if (rule.name) return words(card.name).toLowerCase() === rule.name.toLowerCase();
-    // A printed type is insufficient to verify what the object is on the battlefield.
-    if (rule.type && Array.isArray(card.card_types)) return card.card_types.some(type => type.toLowerCase() === rule.type.toLowerCase());
-    const typeLine = words(card.type_line);
-    if (!typeLine && rule.type?.toLowerCase() === 'creature') return card.power != null && card.toughness != null;
-    if (!typeLine && rule.type?.toLowerCase() === 'land') return card.is_land === true;
-    const part = typeLine.split(/\s+[—–-]\s+/u)[rule.subtype ? 1 : 0];
-    return Boolean(part?.toLowerCase().split(/\s+/u).includes((rule.type ?? rule.subtype).toLowerCase()));
-  });
+  // One opponent's battlefield at a time (four-player Commander, 2026-12-21; see criterionSeats).
+  const matching = controlMatchesOnBoard(rule, board) ?? [];
   if (rule.max != null ? matching.length > rule.max : matching.length < rule.count) return null;
   return { source: 'visible_board', decision, ...(observation && { observation, revision }),
     criterion: rule, cards: matching.map(card => ({ id: card.id, name: card.name })) };
@@ -2380,7 +2434,7 @@ export function observeCommander(ledger, { board, history = '', turn, decision, 
 /** What the board showed for a criterion that didn't hold: the life total, the count. */
 function observedValue(rule, board) {
   const you = board.find(s => s?.is_you);
-  if (rule.kind === 'life') return { life: Number((rule.player === 'opponent' ? board.find(s => s && !s.is_you) : you)?.life) };
+  if (rule.kind === 'life') return { life: Number((rule.player === 'opponent' ? lifeSeat(rule, board) : you)?.life) };
   if (rule.kind === 'zone_count') return { count: zoneCount(rule, board)?.count ?? null };
   if (rule.kind === 'counters') return { count: permanentCounters(rule, board)?.count ?? null };
   if (rule.kind === 'control') return { count: controlMatchesOnBoard(rule, board)?.length ?? null };

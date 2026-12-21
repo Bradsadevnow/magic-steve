@@ -23,6 +23,8 @@ import { deckDashboard } from './dashboard.mjs';
 import { checkPlaytest, current as currentRevision, decidePlaytest, everyGame, filePlaytest, PLAYTEST_PROMPT, recordVerdict, VERDICT_STATUS, playtestLines, playtestReadsFrom, playtestResults, playtestsFrom, probeMenu } from './playtests.mjs';
 
 export const COMMANDER_GAME = 'Commander Two Player Duel';
+// Four-player Commander (2026-12-21): Steve and three XMage bots at one table.
+export const COMMANDER_POD_GAME = 'Commander Free For All';
 export const COMMANDER_DECK = 'Variant Magic - Commander';
 export const MODERN_GAME = 'Two Player Duel';
 export const MODERN_DECK = 'Constructed - Modern';

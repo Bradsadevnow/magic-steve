@@ -18,12 +18,16 @@ export function drawPodBoard(root, table, { combat, auras, isLand, renderCards, 
   const doc = root.ownerDocument;
   const el = (tag, cls, text) => make(doc, tag, cls, text);
   const buttonFor = (cls, text, action) => button(doc, cls, text, action);
-  const players = table.seat_board;
-  const steve = players.find(player => player.is_you);
+  // Live and recorded pods as well as the samples (2026-12-21): whatever the table has, nothing assumed.
+  const players = table.seat_board ?? [];
+  const steve = players.find(player => player.is_you) ?? { name: 'Steve', is_you: true, battlefield: [], hand: [] };
   const opponents = players.filter(player => !player.is_you);
-  const { active_player: active, priority_player: priority, stack = [] } = table.seat_state;
-  const commanders = table.game.workshop.podCommanders;
-  const featured = combat.arrows.find(arrow => arrow.defender)?.defender ?? (priority !== steve.name ? priority : null) ?? opponents[0].name;
+  const { active_player: active, priority_player: priority, stack = [] } = table.seat_state ?? {};
+  const commanders = table.game?.workshop?.podCommanders ?? {};
+  const out = seat => Boolean(seat.has_left) || Number(seat.life) <= 0;
+  const standing = opponents.filter(seat => !out(seat));
+  const featured = combat.arrows.find(arrow => arrow.defender)?.defender ?? (priority && priority !== steve.name ? priority : null)
+    ?? (standing[0] ?? opponents[0])?.name;
   const headings = [];
   const bodies = [];
   let focused = opponents.some(seat => seat.name === root.dataset.focus) ? root.dataset.focus : '';
@@ -41,7 +45,8 @@ export function drawPodBoard(root, table, { combat, auras, isLand, renderCards, 
   }
 
   const toolbar = el('div', 'pod-toolbar');
-  toolbar.append(el('strong', 'pod-preview-label', '✦ Commander pod preview'));
+  toolbar.append(el('strong', 'pod-preview-label', table.podPreview ? '✦ Commander pod preview'
+    : `✦ Commander pod · ${standing.length} of ${opponents.length} opponents still in`));
   const presets = el('div', 'pod-presets');
   presets.setAttribute('role', 'group');
   presets.setAttribute('aria-label', 'Preview positions');
@@ -50,19 +55,20 @@ export function drawPodBoard(root, table, { combat, auras, isLand, renderCards, 
     preset.setAttribute('aria-pressed', String(table.podPreview === key));
     presets.append(preset);
   }
-  toolbar.append(presets);
+  if (table.podPreview) toolbar.append(presets);
 
   function seatHead(seat, index) {
     const label = el('span', 'pod-seat-name', seat.name);
-    const life = el('strong', 'pod-seat-life', `♥ ${seat.life}`);
-    const commander = el('span', 'pod-seat-commander', commanders[seat.name]);
-    commander.title = commanders[seat.name];
+    const life = el('strong', 'pod-seat-life', out(seat) && !seat.is_you ? '💀 Out' : `♥ ${seat.life}`);
+    const commander = el('span', 'pod-seat-commander', commanders[seat.name] ?? '');
+    commander.title = commanders[seat.name] ?? '';
     const head = seat.is_you ? el('div', 'pod-seat-head') : buttonFor('pod-seat-head', '', () => {
       focused = focused === seat.name ? '' : seat.name;
       updateFocus();
     });
     head.style.setProperty('--seat', String(index + 1));
     head.dataset.defender = seat.name;
+    if (out(seat) && !seat.is_you) head.dataset.out = 'true';
     head.dataset.active = String(seat.name === active);
     head.dataset.priority = String(seat.name === priority);
     const aimed = targets.players.get(seat.name) ?? [];
@@ -88,6 +94,7 @@ export function drawPodBoard(root, table, { combat, auras, isLand, renderCards, 
     body.id = `pod-seat-${index}`;
     body.setAttribute('aria-label', `${seat.name} battlefield`);
     body.style.setProperty('--seat', String(index + 1));
+    if (out(seat) && !seat.is_you) body.dataset.out = 'true';
     const permanents = (seat.battlefield ?? []).filter(card => !auras.hosts.has(String(card.id)));
     const field = el('div', 'pod-field');
     const options = { combatMap: combat, auras, commander: commanders[seat.name] };

@@ -703,7 +703,8 @@ test('control counts by name over type, says "at most" with max, and can count t
   // Environment 46: that is removal missing "player", and the refusal says so.
   assert.match(check([{ kind: 'control', name: 'Voice of Victory', count: 0 }]).rejected[0].error, /To remove it, add "player": "opponent"/u);
   assert.match(check([{ kind: 'control', type: 'creature', count: 1, max: 2 }]).rejected[0].error, /"count" \(at least, 1 to 100\) or "max" \(at most, 0 to 100\)/u);
-  assert.match(check([{ kind: 'control', type: 'creature', count: 1, player: 'Mage' }]).rejected[0].error, /optional "player": "opponent"/u);
+  // Four-player Commander (2026-12-21): an opponent's name is an opponent; anyone else is refused by naming who is there.
+  assert.match(check([{ kind: 'control', type: 'creature', count: 1, player: 'Nobody' }]).rejected[0].error, /"Nobody" is not an opponent at this table/u);
 
   const removal = applyOps(createLedger({ commander: true }), [strategy,
     objective([{ kind: 'control', player: 'opponent', name: 'Voice of Victory', max: 0 }]),

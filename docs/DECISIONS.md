@@ -328,3 +328,11 @@ This is the Magic Steve fork. D-001 to D-014 were made for main Steve and came w
 **Decision.** A dashboard comparison pairs a probability with an observed share of games for the same event: the land-drop odds (at least t lands among the cards seen by his turn t, fresh 7, no mulligans, averaged over the seats actually played) against the share of games where he had at least t lands in hand or on the battlefield at the end of his turn t. Each side carries a sentence saying what it measures and one saying what the gap also includes (mulligans, ramped or fetched lands, lands lost). A quantity with no equivalent on the other side (median lands, battlefield-only "on curve") is shown apart, never as the other half of a comparison.
 
 **Consequence.** Workshop 12. `parseGame` records his seat and his hand each turn; lands in hand are named from the catalog because hand cards in the record carry no type. New comparisons on the dashboard follow the same rule. [Operator guide](MAGIC.md#workshop)
+
+## D-040 In a pod, "opponent" in a criterion means any one opponent; a named opponent is one seat (2026-12-21, status: accepted)
+
+**Context.** Four-player Commander (Brad's greenlight): with three opponents, criteria that read "the opponent" picked the first seat, and control counts summed every opponent's battlefield. Brad: an unspecified opponent should mean any opponent satisfies the criterion, which is different from Steve choosing an opponent when he acts.
+
+**Decision.** `"player": "opponent"` is judged seat by seat over the opponents still in, and holds when one of them meets it alone (the highest value for "count"/"min", the lowest for "max"). `"opponent": "<name>"` names one seat and is checked against the table. A criterion only observes; an action still names its own target. Steve wins only as the last player standing; eliminations re-plan and are recorded with his placement.
+
+**Consequence.** Environment 63. Duels read the same as before (one opponent). Three bots' deck choice, opponent-specific beliefs and politics are left to the planner and to later work. [Operator guide](MAGIC.md#four-player-commander)

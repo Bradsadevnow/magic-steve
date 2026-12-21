@@ -25,7 +25,8 @@ test('env 38: "Reduce Mage\'s life to 0" is expressible, and completes on the vi
   assert.deepEqual(objectives(observeCommander(made.ledger, { board: board(0), decision: 3 })), ['objective1']);
   for (const bad of [{ kind: 'life', player: 'opponent' }, { kind: 'life', player: 'opponent', max: 0, min: 1 }, { kind: 'life', player: 'table', max: 0 }]) {
     const r = applyOps(createLedger({ commander: true }), [strategy, { op: 'establish', type: 'objective', for: 'strategy1', text: 'x', criteria: [bad] }], { planning: 1, board: board() });
-    assert.match(r.rejected[0].error, /A life criterion is \{"kind": "life"/);
+    // A word that isn't a player ("table") is refused by naming the players at the table (four-player Commander, 2026-12-21).
+    assert.match(r.rejected[0].error, /A life criterion is \{"kind": "life"|"table" is not an opponent at this table/);
   }
 });
 

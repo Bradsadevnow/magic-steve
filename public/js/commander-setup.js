@@ -2,6 +2,9 @@ import { manaSymbol } from './workshop-analytics.js';
 import { burstFrom } from './sparkle.js';
 import { archetypeChip, themeChips } from './archetype-chips.js';
 
+// Four-player Commander (2026-12-21): Commander seats Steve and three XMage bots, Modern seats one opponent.
+const SEATS = ['steve', 'opponent', 'pod1', 'pod2'];
+const POD_SEATS = ['pod1', 'pod2'];
 const tones = { W: '#ead194', U: '#73bae7', B: '#b695d5', R: '#f08b76', G: '#8bd2a2', C: '#c2ccd8' };
 const counts = new Intl.NumberFormat();
 
@@ -33,7 +36,7 @@ export class CommanderSetup {
     this.get('provider').addEventListener('change', () => this.renderPilot());
     this.get('mode').addEventListener('change', () => this.renderPilot());
     this.get('calibration')?.addEventListener('change', () => this.available());
-    for (const seat of ['steve', 'opponent']) {
+    for (const seat of SEATS) {
       this.get(seat).addEventListener('change', () => this.renderSeats());
       this.get(seat + '-workshop').addEventListener('click', () => void this.openWorkshop(seat));
       this.get(seat + '-fav')?.addEventListener('click', () => this.toggleFavoriteForSeat(seat));
@@ -46,7 +49,28 @@ export class CommanderSetup {
       });
       this.get(seat + '-art')?.addEventListener('mouseleave', () => this.hideCardHover());
     }
+    this.get('opponent-pilot')?.addEventListener('change', () => this.renderTable());
     this.initGallery();
+    this.renderTable();
+  }
+
+  /** A pod when Commander is dealt with XMage bots; Steven still plays a Commander duel. */
+  podMode() {
+    return this.format !== 'modern' && this.get('opponent-pilot')?.value !== 'steven';
+  }
+
+  /** Shows the seats the table has: three stacked XMage seats in a pod, one otherwise. */
+  renderTable() {
+    const pod = this.podMode();
+    this.get('opponents')?.classList.toggle('is-pod', pod);
+    this.document.querySelectorAll('[data-pod-seat]').forEach(node => { node.hidden = !pod; });
+    const title = this.get('opp-title');
+    if (title) title.textContent = pod ? 'XMage · seat 2' : 'XMage’s seat';
+    const gallerySeat = this.get('gallery-seat-opponent');
+    if (gallerySeat) gallerySeat.textContent = pod ? 'Seat 2' : 'XMage’s seat';
+    const sub = this.get('setup-sub');
+    if (sub && this.format !== 'modern') sub.textContent = pod ? 'Four seats · 40 life · free-for-all' : 'Two seats · 40 life';
+    if (!pod && POD_SEATS.includes(this.gallerySeat)) this.setGallerySeat('opponent');
   }
 
   get(id) { return this.document.getElementById('commander-' + id); }
@@ -102,21 +126,22 @@ export class CommanderSetup {
     if (title) title.textContent = next === 'modern' ? 'Modern Setup' : 'Commander Setup';
     const sub = this.get('setup-sub');
     if (sub) sub.textContent = next === 'modern' ? 'Two seats · 20 life · Constructed' : 'Two seats · 40 life';
+    this.renderTable();
     await this.loadChoices();
   }
 
   async loadChoices() {
-    const prev = { steve: this.get('steve').value, opponent: this.get('opponent').value };
+    const prev = Object.fromEntries(SEATS.map(seat => [seat, this.get(seat).value]));
     const { choices } = await this.api('decks?format=' + encodeURIComponent(this.format));
     this.choices = choices;
     const stockLabel = this.format === 'modern' ? 'Stock decks' : 'Stock precons';
     const workshopLabel = this.format === 'modern' ? 'Modern Metagame & Workshop' : 'Saved Workshop revisions';
     const emptyLabel = this.format === 'modern' ? 'Choose a Modern deck' : 'Choose a Commander deck';
-    for (const seat of ['steve', 'opponent']) {
+    for (const seat of SEATS) {
       const select = this.get(seat);
       const option = (value, label) => Object.assign(this.el('option', label), { value });
       select.replaceChildren(option(seat === 'opponent' ? 'mirror' : '',
-        seat === 'opponent' ? 'Mirror Steve’s deck' : emptyLabel));
+        seat === 'opponent' ? 'Mirror Steve’s deck' : POD_SEATS.includes(seat) ? 'Random stock precon' : emptyLabel));
       for (const [source, name] of [['workshop', workshopLabel], ['stock', stockLabel]]) {
         const group = Object.assign(this.el('optgroup'), { label: name });
         for (const choice of choices.filter(choice => choice.source === source)) {
@@ -180,7 +205,7 @@ export class CommanderSetup {
   }
 
   renderSeats() {
-    for (const seat of ['steve', 'opponent']) {
+    for (const seat of SEATS) {
       const deck = this.selection(seat);
       const face = this.get(seat + '-art');
       face.replaceChildren();
@@ -196,7 +221,8 @@ export class CommanderSetup {
       const info = this.el('div', '', 'commander-art-title');
       const pips = this.el('div', '', 'commander-pips');
       for (const color of colors) pips.append(manaSymbol(this.document, color));
-      if (!deck) info.append(this.el('strong', 'Choose a deck'));
+      if (!deck && POD_SEATS.includes(seat)) info.append(this.el('span', 'Dealt at the table'), this.el('strong', '🎲 Random precon'), this.el('span', 'Pick one, or leave it to chance'));
+      else if (!deck) info.append(this.el('strong', 'Choose a deck'));
       else {
         const subLabel = deck.commander || deck.subtitle || (this.format === 'modern' ? 'Modern · 60-card' : '');
         const badgeText = deck.source === 'stock'
@@ -264,7 +290,8 @@ export class CommanderSetup {
 
   selectDeck(seat, ref) {
     const select = this.get(seat);
-    if (!select || !ref) return;
+    // An empty ref is "random at the table", for seats 3 and 4 only.
+    if (!select || (!ref && !POD_SEATS.includes(seat))) return;
     select.value = ref;
     this.renderSeats();
   }
@@ -281,7 +308,7 @@ export class CommanderSetup {
 
   renderTrays() {
     const favs = this.getFavorites();
-    for (const seat of ['steve', 'opponent']) {
+    for (const seat of SEATS) {
       const currentRef = this.get(seat)?.value;
       const deck = this.selection(seat);
       const favBtn = this.get(seat + '-fav');
@@ -343,6 +370,7 @@ export class CommanderSetup {
     if (!gallery) return;
     this.get('gallery-seat-steve')?.addEventListener('click', () => this.setGallerySeat('steve'));
     this.get('gallery-seat-opponent')?.addEventListener('click', () => this.setGallerySeat('opponent'));
+    for (const seat of POD_SEATS) this.get('gallery-seat-' + seat)?.addEventListener('click', () => this.setGallerySeat(seat));
     this.get('gallery-search')?.addEventListener('input', () => this.renderGallery());
     this.get('gallery-source')?.addEventListener('change', () => this.renderGallery());
     this.get('gallery-archetype')?.addEventListener('change', () => this.renderGallery());
@@ -380,8 +408,7 @@ export class CommanderSetup {
 
   setGallerySeat(seat) {
     this.gallerySeat = seat;
-    this.get('gallery-seat-steve')?.classList.toggle('active', seat === 'steve');
-    this.get('gallery-seat-opponent')?.classList.toggle('active', seat === 'opponent');
+    for (const each of SEATS) this.get('gallery-seat-' + each)?.classList.toggle('active', seat === each);
     this.renderGallery();
   }
 
@@ -428,6 +455,13 @@ export class CommanderSetup {
       );
       mirror.addEventListener('click', () => this.selectDeck('opponent', 'mirror'));
       grid.append(mirror);
+    }
+    if (POD_SEATS.includes(this.gallerySeat)) {
+      const random = this.el('button', '', `commander-gallery-card is-mirror${!current ? ' is-selected' : ''}`);
+      random.type = 'button';
+      random.append(this.el('div', '🎲 Random precon', 'commander-gallery-name'), this.el('div', 'Dealt at the table from the stock precons', 'commander-gallery-sub'));
+      random.addEventListener('click', () => { this.selectDeck(this.gallerySeat, ''); this.renderGallery(); });
+      grid.append(random);
     }
     if (!list.length) {
       grid.append(this.el('p', 'No Commander decks match those filters.', 'subtext'));
@@ -555,6 +589,9 @@ export class CommanderSetup {
       format: this.format,
       steve: this.get('steve').value, opponent: this.get('opponent').value, provider: this.get('provider').value,
       opponent_pilot: this.get('opponent-pilot')?.value === 'steven' ? 'steven' : 'xmage',
+      // Four-player Commander (2026-12-21): the other two seats are dealt by the server.
+      pod: this.podMode(),
+      ...(this.podMode() && { pod_opponents: POD_SEATS.map(seat => this.get(seat).value).filter(Boolean) }),
       run: this.get('mode').value, temperature: Number(this.get('temperature').value), count: Number(this.get('count').value),
       rules: this.get('rules').checked, shared: this.get('shared').checked, review: this.get('review').checked,
       deck_memory: this.get('memory')?.value === 'empty' ? 'empty' : 'latest',
@@ -571,6 +608,7 @@ export class CommanderSetup {
     const formInputs = this.inputs();
     this.recordRecent('steve', formInputs.steve);
     this.recordRecent('opponent', formInputs.opponent);
+    for (const seat of POD_SEATS) if (formInputs.pod) this.recordRecent(seat, this.get(seat).value);
     this.say(batch ? 'Pinning the decks and starting the batch.' : 'Opening the Commander table.');
     try {
       const response = await this.api(batch ? 'runs' : 'deal', formInputs);
@@ -631,6 +669,8 @@ export class CommanderSetup {
       return;
     }
     for (const key of ['steve', 'opponent', 'provider', 'count', 'temperature']) this.get(key).value = setup[key];
+    // A pod's other two seats, as that run pinned them (a run before pods leaves them to chance).
+    POD_SEATS.forEach((seat, i) => { const ref = setup.pod_opponents?.[i]; this.get(seat).value = this.choices.some(c => c.ref === ref) ? ref : ''; });
     this.get('mode').value = setup.run;
     if (this.get('calibration')) this.get('calibration').checked = false;
     if (this.get('tactical')) this.get('tactical').value = setup.tactical_review ?? 'both';

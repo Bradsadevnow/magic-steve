@@ -450,6 +450,8 @@
                 </div>
               </section>
               <span class="commander-versus" aria-hidden="true">VS</span>
+              <!-- Four-player Commander (2026-12-21): Commander seats three XMage bots, stacked; Modern seats one. -->
+              <div id="commander-opponents" class="commander-opponents">
               <section class="commander-seat" aria-labelledby="commander-opp-title">
                 <div id="commander-opponent-art" class="commander-seat-art" title="Click to browse decks for XMage · Hover for commander text"></div>
                 <div class="commander-seat-controls">
@@ -468,6 +470,43 @@
                   </div>
                 </div>
               </section>
+              <section class="commander-seat is-pod-seat" data-pod-seat aria-labelledby="commander-pod1-title">
+                <div id="commander-pod1-art" class="commander-seat-art" title="Click to browse decks for this seat · Hover for commander text"></div>
+                <div class="commander-seat-controls">
+                  <div class="commander-seat-head">
+                    <h4 id="commander-pod1-title">XMage · seat 3</h4>
+                    <div class="commander-seat-btns">
+                      <button id="commander-pod1-fav" class="btn sm quiet deck-fav-btn" type="button" title="Star/unstar this Commander deck">☆ Fav</button>
+                      <button id="commander-pod1-rand" class="btn sm quiet" type="button" title="Pick a random deck">🎲</button>
+                    </div>
+                  </div>
+                  <label hidden>Seat 3 deck <select id="commander-pod1"></select></label>
+                  <div id="commander-pod1-tray" class="deck-quick-tray"></div>
+                  <div class="commander-seat-footer">
+                    <button id="commander-pod1-browse" class="btn sm quiet" type="button">🃏 Browse decks</button>
+                    <button id="commander-pod1-workshop" class="btn sm quiet" type="button">Open in Workshop</button>
+                  </div>
+                </div>
+              </section>
+              <section class="commander-seat is-pod-seat" data-pod-seat aria-labelledby="commander-pod2-title">
+                <div id="commander-pod2-art" class="commander-seat-art" title="Click to browse decks for this seat · Hover for commander text"></div>
+                <div class="commander-seat-controls">
+                  <div class="commander-seat-head">
+                    <h4 id="commander-pod2-title">XMage · seat 4</h4>
+                    <div class="commander-seat-btns">
+                      <button id="commander-pod2-fav" class="btn sm quiet deck-fav-btn" type="button" title="Star/unstar this Commander deck">☆ Fav</button>
+                      <button id="commander-pod2-rand" class="btn sm quiet" type="button" title="Pick a random deck">🎲</button>
+                    </div>
+                  </div>
+                  <label hidden>Seat 4 deck <select id="commander-pod2"></select></label>
+                  <div id="commander-pod2-tray" class="deck-quick-tray"></div>
+                  <div class="commander-seat-footer">
+                    <button id="commander-pod2-browse" class="btn sm quiet" type="button">🃏 Browse decks</button>
+                    <button id="commander-pod2-workshop" class="btn sm quiet" type="button">Open in Workshop</button>
+                  </div>
+                </div>
+              </section>
+              </div>
             </div>
             <section id="commander-gallery" class="commander-gallery" aria-label="Visual Commander deck browser" hidden>
               <header class="commander-gallery-head">
@@ -475,6 +514,8 @@
                   <span>Picking for:</span>
                   <button id="commander-gallery-seat-steve" class="btn sm quiet active" type="button">Steve’s seat</button>
                   <button id="commander-gallery-seat-opponent" class="btn sm quiet" type="button">XMage’s seat</button>
+                  <button id="commander-gallery-seat-pod1" class="btn sm quiet" type="button" data-pod-seat>Seat 3</button>
+                  <button id="commander-gallery-seat-pod2" class="btn sm quiet" type="button" data-pod-seat>Seat 4</button>
                 </div>
                 <div class="commander-gallery-filters">
                   <input id="commander-gallery-search" type="search" placeholder="Search decks or commanders…" aria-label="Search Commander decks">

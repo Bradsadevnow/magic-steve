@@ -112,7 +112,7 @@ export function deckLabels(deck = {}) {
  * The matchup a game is played in, as its meta records it. `disclosed` is what Steve is told about the opponent;
  * `actual` is what the deck is. Unknown stays null: it never means "any".
  */
-export function buildMatchup({ format = null, deck = null, opponent = null, disclose = true } = {}) {
+export function buildMatchup({ format = null, deck = null, opponent = null, disclose = true, pod = null } = {}) {
   const mine = deckLabels(deck ?? {});
   const theirs = deckLabels(opponent ?? {});
   const seat = (d, l) => ({ deck: d?.name ?? d?.draft?.name ?? null, deck_id: d?.deckId ?? (d?.id ? `workshop:${d.id}` : null),
@@ -126,6 +126,12 @@ export function buildMatchup({ format = null, deck = null, opponent = null, disc
       disclosed: disclose ? { deck: actual.deck, archetype: actual.archetype, themes: actual.themes } : { deck: null, archetype: null, themes: [] },
       disclosure: disclose ? 'given' : 'none',
     },
+    // Four-player Commander (2026-12-21): every opponent by player name, the first one included. "opponent" above
+    // stays the first seat, so code that reads a duel's matchup still finds one.
+    ...(pod?.length && { pod: { players: pod.length + 1, opponents: pod.map(p => {
+      const a = seat(p.deck, deckLabels(p.deck ?? {}));
+      return { player: p.player, actual: a, disclosed: disclose ? { deck: a.deck, archetype: a.archetype, themes: a.themes } : { deck: null, archetype: null, themes: [] } };
+    }) } }),
   };
 }
 
@@ -142,6 +148,7 @@ const themePhrase = (themes) => (themes?.length ? `; themes: ${themes.map((t) =>
 const FORMAT_LINES = Object.freeze({
   modern: 'This is a Modern game: two players, 20 life each. ',
   commander: 'This is a Commander game: 40 life each, with commanders in the command zone. ',
+  pod: 'This is a four-player Commander game, free-for-all: you and three opponents, 40 life each, commanders in the command zone. Each opponent takes their own turn, a player who loses leaves the game, and the last player standing wins. ',
 });
 
 export function matchupLine(matchup) {
@@ -149,9 +156,14 @@ export function matchupLine(matchup) {
   const me = matchup.steve ?? {};
   const them = matchup.opponent?.disclosed ?? {};
   const mine = `${archetypeWord(me.archetype)}${me.deck ? ` (${me.deck}${themePhrase(me.themes)})` : ''}`;
-  const theirs = them.archetype || them.deck
-    ? `${archetypeWord(them.archetype)}${them.deck ? ` (${them.deck}${themePhrase(them.themes)})` : ''}`
-    : 'an opponent whose deck you have not been told';
+  const describe = d => (d.archetype || d.deck
+    ? `${archetypeWord(d.archetype)}${d.deck ? ` (${d.deck}${themePhrase(d.themes)})` : ''}`
+    : 'a deck you have not been told');
+  if (matchup.pod?.opponents?.length) {
+    const list = matchup.pod.opponents.map(o => `${o.player} plays ${describe(o.disclosed ?? {})}`).join('; ');
+    return `${FORMAT_LINES.pod}You are playing ${mine}. Your opponents: ${list}.`;
+  }
+  const theirs = them.archetype || them.deck ? describe(them) : 'an opponent whose deck you have not been told';
   return `${FORMAT_LINES[matchup.format] ?? ''}You are playing ${mine} against ${theirs}.`;
 }
 
@@ -165,6 +177,7 @@ export function evidenceMatchup(matchup) {
   const them = matchup.opponent?.actual ?? {};
   return {
     format: matchup.format ?? null,
+    ...(matchup.pod && { players: matchup.pod.players }),
     as: normalizeArchetype(me.archetype), against: normalizeArchetype(them.archetype),
     as_themes: normalizeThemes(me.themes), against_themes: normalizeThemes(them.themes),
   };

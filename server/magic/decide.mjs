@@ -226,12 +226,18 @@ const PROMPTS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'prompts
  *      from the pinned deck memory reach the planner when it forms or reconsiders a strategy (design-intent.mjs);
  *      beliefs from play still never do. A strategy names up to three "assumptions" (text, optional criteria);
  *      a contradicted one raises a strategy-scope flag and a strategy_reconsideration call, never a close. The
- *      starter interview asks what the deck leaves out and why, filed as category design. */
+ *      starter interview asks what the deck leaves out and why, filed as category design.
+ *  59–62 are in docs/MAGIC.md and the handoff (Codex, 2026-12-21).
+ *  63  Four-player Commander (Brad, 2026-12-21). A pod seats Steve and three XMage bots (Commander Free For All); the
+ *      matchup names every opponent; a player who lost stays on the board marked OUT OF THE GAME (has_left from the
+ *      bridge, or no life); an elimination calls a pod_changed re-plan with a THE TABLE block; "player": "opponent" in a
+ *      criterion means any one opponent still in, judged seat by seat, and "opponent": "<name>" aims at one; he wins
+ *      only as the last player standing, and the record keeps the eliminations and his placement. Duels unchanged. */
 export const TABLE_ENV_VERSION = 38;
 // ENV_VERSION is every format game's environment (Modern and Commander share it; Brad moved to Modern on 2026-12-17
 // for 2-player balance). It was COMMANDER_TABLE_ENV_VERSION, and the history above says "Commander only" for the
 // versions from before the move. TABLE_ENV_VERSION is the legacy Table's.
-export const ENV_VERSION = 62;
+export const ENV_VERSION = 63;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -1354,6 +1360,8 @@ export function commanderLines(p, { choices = null } = {}) {
 
 function playerBlock(p, { includeHand = true, board = null, choices = null } = {}) {
   const who = p.is_you ? `${p.name} (you)` : p.name;
+  // Four-player Commander (2026-12-21): a player who lost stays on XMage's board; nothing of theirs can matter now.
+  if (seatOut(p) && !p.is_you) return [`${who}: OUT OF THE GAME (lost${Number(p.life) <= 0 ? ` at ${p.life} life` : ''}).`].join('\n');
   const lines = [`${who}: life ${p.life}, library ${p.library_size}, hand ${p.hand_size ?? (p.hand || []).length}${p.is_active ? ', active player' : ''}`];
   const commander = commanderLines(p, { choices });
   if (commander.length) lines.push(' Commander:', ...commander);
@@ -1667,6 +1675,15 @@ export function whenLine(context) {
   return String(context || '?').replace(/^T(\d+)\b/u, 'Round $1');
 }
 const RECENT_NOTE = '(Here each player\'s turn counts: round N is turns 2N-1 and 2N.)';
+/** The same note for any table size: four players take four turns a round. */
+export function recentNote(players = 2) {
+  if (players <= 2) return RECENT_NOTE;
+  return `(Here each player's turn counts: with ${players} players, round N is turns ${players}N-${players - 1} to ${players}N.)`;
+}
+/** A seat that has lost or left: XMage keeps it on the board (has_left from the bridge, or no life left). */
+export function seatOut(seat) {
+  return Boolean(seat?.has_left) || Number(seat?.life) <= 0;
+}
 
 export function protectedManaGuidance(p, policyTrace) {
   if (!policyTrace?.entries?.length || p?.action_type !== 'GAME_SELECT') return null;
@@ -1793,9 +1810,9 @@ export function renderDecision(position, { recent = '', feasibility = false, pay
     `When: ${whenLine(p.context)}`,
   ];
   if (!isMulligan && p.board?.length) {
-    out.push(`Life: ${p.board.map((pl) => `${pl.is_you ? `${pl.name} (you)` : pl.name} ${pl.life}`).join(' | ')}`);
+    out.push(`Life: ${p.board.map((pl) => `${pl.is_you ? `${pl.name} (you)` : pl.name} ${seatOut(pl) && !pl.is_you ? 'out' : pl.life}`).join(' | ')}`);
   }
-  if (recent && fullContext) out.push('', '=== RECENT TURNS ===', RECENT_NOTE, recent);
+  if (recent && fullContext) out.push('', '=== RECENT TURNS ===', recentNote(p.board?.length ?? 2), recent);
   if (p.board) {
     const you = p.board.find((pl) => pl.is_you);
     if (!isMulligan && !isMana) {

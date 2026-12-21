@@ -884,11 +884,15 @@ export class MagicTable {
     const stack = this.withCardText(observed?.stack);
     this.targets = stackTargets(stack, players);
     const auras = this.groupAuras(players);
-    if (table.podPreview && this.podRoot) {
-      this.root.dataset.podPreview = table.podPreview;
+    // Four-player Commander (2026-12-21): any table with more than one opponent, live or recorded, uses the pod board.
+    const isPod = Boolean(table.podPreview) || players.filter(p => p && !p.is_you).length > 1;
+    if (isPod && this.podRoot) {
+      this.root.dataset.podPreview = table.podPreview || 'live';
       this.podRoot.hidden = false;
       this.setStackRail(false);
-      drawPodBoard(this.podRoot, table, {
+      const podTable = table.podPreview ? table : { ...table, seat_board: players, seat_state: { ...(observed ?? {}), stack: observed?.stack ?? [] },
+        game: { ...(table.game ?? {}), workshop: { ...(table.game?.workshop ?? {}), podCommanders: table.game?.workshop?.podCommanders ?? table.podCommanders ?? {} } } };
+      drawPodBoard(this.podRoot, podTable, {
         combat: combatMap, auras, isLand, targets: this.targets,
         renderCards: (cards, options) => this.stackCards(cards, new Set(), false, options),
         renderCard: card => this.card(card),
@@ -909,7 +913,7 @@ export class MagicTable {
     this.combatArrows = combatMap.arrows;
     this.queueCombatArrows();
     this.drawTurn(table);
-    if (table.podPreview) this.sizePodPreview();
+    if (this.root?.dataset.podPreview) this.sizePodPreview();
   }
 
   sizePodPreview() {

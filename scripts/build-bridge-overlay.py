@@ -18,6 +18,10 @@ CHANGES = {
     "mage-bench-terminal-evidence.patch": Path("mage/client/bridge/processor/BridgeCallbackDispatcher.java"),
     # Steve vs. Steven: host a table with two human seats for two bridges (inert without -Dxmage.bridge.opponentType=bridge).
     "mage-bench-bridge-host.patch": Path("mage/client/bridge/BridgeClient.java"),
+    # Four-player Commander (2026-12-21): seats the bots named by -Dxmage.bridge.podDecks/podNames as well (inert without).
+    "mage-bench-pod.patch": Path("mage/client/bridge/BridgeClient.java"),
+    # ...and reports a player who lost or left the game ("has_left"), since XMage keeps them listed.
+    "mage-bench-seat-left.patch": Path("mage/client/bridge/BridgeGameStateBuilder.java"),
     # Progress-aware loop guard in place of the per-turn interaction cap, and every bridge answer recorded (2026-12-19).
     "mage-bench-loop-guard.patch": (
         Path("mage/client/bridge/processor/BridgeInteractionState.java"),

@@ -142,3 +142,32 @@ test('a batch reads one knowledge snapshot for every game, so learning mid-batch
   assert.equal(snapshots, 1);
   assert.deepEqual(runs.list()[0].games.map(({ filed }) => filed.exchangeId), [1, 2]);
 });
+
+test('a four-player pod pins two more stock decks, never Steve\'s or the chosen opponent\'s, and names every bot', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'steve-commander-pod-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const decks = {
+    elves: { id: 'elves', deckId: 'workshop:elves', name: 'Elven Empire', version: 1, draft: { commander: 'Lathril, Blade of the Elves' } },
+    prossh: { id: 'p', name: 'Power Hungry', version: 'stock', draft: { commander: 'Prossh, Skyraider of Kher' } },
+    ob: { id: 'o', name: 'Sworn to Darkness', version: 'stock', draft: { commander: 'Ob Nixilis, Captive Kingpin' } },
+    meren: { id: 'm', name: 'Devour for Power', version: 'stock', draft: { commander: 'The Gitrog Monster' } },
+  };
+  const choices = Object.keys(decks).map(ref => ({ ref, source: 'stock' }));
+  let seated = null;
+  const runs = createCommanderRuns({
+    directory: () => root, random: () => 0,
+    workshop: { commanderChoices: () => choices, resolveCommander: ref => decks[ref] },
+    pinPilot: async provider => ({ provider, model: 'Test Gemma', thinking: false, maxTokens: 4096 }),
+    snapshotKnowledge: () => [], readDeckMemory: () => ({ revision: 0 }),
+    prepare: deck => { const file = path.join(root, `${deck.id}.dck`); fs.writeFileSync(file, deck.name); return file; },
+    magic: { current: () => null, async start(input, table) { seated = { input, table }; return table; } },
+  });
+  await runs.deal({ steve: 'elves', opponent: 'prossh', provider: 'local', pod: true });
+  const { table } = seated;
+  assert.deepEqual(table.pod.map(p => p.deck.name), ['Sworn to Darkness', 'Devour for Power'], 'random picks skip the seated decks');
+  assert.deepEqual([table.opponentName, ...table.pod.map(p => p.name)], ['ProsshMage1', 'ObMage2', 'GitrogMage3']);
+  assert.ok(table.pod.every(p => fs.existsSync(p.file)), 'each bot list is frozen to a file');
+  await assert.rejects(runs.deal({ steve: 'elves', opponent: 'prossh', provider: 'local', pod: true, opponent_pilot: 'steven' }), /XMage bots only/u);
+  await runs.deal({ steve: 'elves', opponent: 'prossh', provider: 'local' });
+  assert.equal(seated.table.pod, undefined, 'a duel is still a duel');
+});

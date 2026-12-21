@@ -6178,3 +6178,31 @@ button.pod-seat-head:hover, button.pod-seat-head[aria-pressed="true"] { backgrou
 @keyframes dash-flash { 0%, 100% { box-shadow: none; } 30% { box-shadow: 0 0 0 2px #ff9ee0, 0 0 26px rgba(255, 130, 220, .7); } }
 @media (max-width: 760px) { .dash-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (prefers-reduced-motion: reduce) { .dash-kpi, .dash-kpi::after, .dash-hero::after, .dash-line-actual, .dash-line-actual-dot { animation: none; stroke-dashoffset: 0; } }
+
+/* Four-player Commander, live (2026-12-21): a player who lost stays on XMage's board; show them as gone. */
+.pod-seat-head[data-out="true"] { filter: grayscale(.85) brightness(.75); opacity: .72; position: relative; }
+.pod-seat-head[data-out="true"] .pod-seat-life { color: #e9d8ff; text-shadow: 0 0 10px rgba(190, 150, 255, .8); animation: pod-ghost 2.6s ease-in-out infinite; }
+.pod-seat-head[data-out="true"]::after { content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  background: repeating-linear-gradient(135deg, transparent 0 9px, rgba(200, 170, 255, .08) 9px 11px); }
+.pod-seat-body[data-out="true"] { filter: grayscale(1) brightness(.6); opacity: .5; }
+@keyframes pod-ghost { 50% { opacity: .55; transform: translateY(-1px); } }
+@media (prefers-reduced-motion: reduce) { .pod-seat-head[data-out="true"] .pod-seat-life { animation: none; } }
+
+/* Setup, four-player Commander (2026-12-21): three XMage seats stacked beside Steve's. */
+.commander-opponents { display: grid; gap: .7rem; min-width: 0; }
+.commander-opponents [hidden] { display: none !important; }
+.commander-opponents.is-pod > .commander-seat { display: grid; grid-template-columns: clamp(7.5rem, 11vw, 10rem) minmax(0, 1fr); align-items: stretch;
+  animation: pod-seat-in .45s ease both; box-shadow: 0 0 0 1px color-mix(in srgb, var(--seat-glow) 35%, transparent), 0 6px 20px color-mix(in srgb, var(--seat-glow) 16%, transparent); }
+.commander-opponents.is-pod > .commander-seat:nth-child(1) { --seat-glow: #ff8fd8; }
+.commander-opponents.is-pod > .commander-seat:nth-child(2) { --seat-glow: #b58cff; animation-delay: .07s; }
+.commander-opponents.is-pod > .commander-seat:nth-child(3) { --seat-glow: #7fd0ff; animation-delay: .14s; }
+.commander-opponents.is-pod > .commander-seat:hover { box-shadow: 0 0 0 1px color-mix(in srgb, var(--seat-glow) 70%, transparent), 0 0 22px color-mix(in srgb, var(--seat-glow) 35%, transparent); }
+.commander-opponents.is-pod .commander-seat-art { min-height: 8.2rem; height: 100%; }
+.commander-opponents.is-pod .commander-art-title { font-size: .78rem; }
+.commander-opponents.is-pod .commander-art-title strong { font-size: .9rem; }
+.commander-opponents.is-pod .commander-seat-controls { padding: .6rem .75rem .7rem; gap: .45rem; align-content: center; }
+.commander-opponents.is-pod .commander-seat-controls h4 { font-size: .9rem; color: color-mix(in srgb, var(--seat-glow) 55%, #fff); text-shadow: 0 0 10px color-mix(in srgb, var(--seat-glow) 45%, transparent); }
+.commander-opponents.is-pod .deck-quick-tray { max-height: 2.4rem; overflow: hidden; }
+@keyframes pod-seat-in { from { opacity: 0; transform: translateX(12px); } }
+@media (max-width: 760px) { .commander-opponents.is-pod > .commander-seat { grid-template-columns: 1fr; } }
+@media (prefers-reduced-motion: reduce) { .commander-opponents.is-pod > .commander-seat { animation: none; } }

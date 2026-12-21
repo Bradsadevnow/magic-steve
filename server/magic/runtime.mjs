@@ -30,7 +30,7 @@ import { bridgeLogFile, readBridgeEnding } from './bridge-ending.mjs';
 import { openPair as defaultOpenPair, STEVEN_PORT } from './launch.mjs';
 import { classifyFailure, createPairWatch, matchOutcome } from './pair.mjs';
 import { loadRules, rulesBlock } from './rules.mjs';
-import { FORMAT_SPECS, workshopDeckFile } from './workshop.mjs';
+import { COMMANDER_POD_GAME, FORMAT_SPECS, workshopDeckFile } from './workshop.mjs';
 import { acceptSequence, DEFAULT_TACTICAL_REVIEW, tacticalIncludes, tacticalMode } from './tactical-sequence.mjs';
 
 export const RUN_MODES = ['benchmark', 'autonomous', 'coaching'];
@@ -123,6 +123,7 @@ export function createMagicRuntime({
         temperature: game.opts.temperature, opponent: game.opts.opponent, opponent_deck: game.opts.opponent_deck, deck: game.opts.deck,
         ...(game.workshop && { workshop: { id: game.workshop.id, version: game.workshop.version,
           commanders: game.workshop.commanders, deck_memory: game.workshop.deck_memory,
+          ...(game.workshop.podCommanders && { podCommanders: game.workshop.podCommanders }),
           ...(game.workshop.matchup && { matchup: game.workshop.matchup }) } }),
         model: game.model, started_at: game.started_at, result: game.result,
         ...(game.match && { match: game.match }),
@@ -322,7 +323,8 @@ export function createMagicRuntime({
     if (workshop) { opts.deck = deckLabel; opts.opponent_deck = oppLabel; }
     // Environment 24: both seats' archetypes and themes. Steve is told the opponent's (disclosure "given"); the record
     // keeps the actual labels beside the disclosed ones, so a later "work it out" mode can show the difference.
-    const matchup = workshop ? buildMatchup({ format: workshop.format === 'modern' ? 'modern' : 'commander', deck: workshop.deck, opponent: workshop.opponent }) : null;
+    const podSeats = workshop?.pod?.length ? [{ player: workshop.opponentName, deck: workshop.opponent }, ...workshop.pod.map(p => ({ player: p.name, deck: p.deck }))] : null;
+    const matchup = workshop ? buildMatchup({ format: workshop.format === 'modern' ? 'modern' : 'commander', deck: workshop.deck, opponent: workshop.opponent, pod: podSeats }) : null;
     if (opts.run_mode === 'benchmark') opts.file = false;
     const record = createGameRecord({
       env_version: workshop ? ENV_VERSION : TABLE_ENV_VERSION, ...(workshop && { scheduler: 'shadow' }), ...(workshop && { deck_intel: deckIntel }), mode: opts.mode, run_mode: opts.run_mode, provider: workshop?.pilot?.provider ?? 'local', model, temperature: opts.temperature,
@@ -351,6 +353,9 @@ export function createMagicRuntime({
           cards: (workshop.deck.draft.cards ?? []).filter(card => card.zone !== 'side').map(({ name, count }) => ({ name, count })) } }),
         opponent: { id: workshop.opponent.id, version: workshop.opponent.version,
           ...(workshop.files && { list_sha256: workshop.files.opponent.sha256 }) } } } : {}),
+      ...(podSeats && { pod: { players: podSeats.length + 1, game_type: COMMANDER_POD_GAME,
+        seats: podSeats.map((p, i) => ({ player: p.player, deck: p.deck.name ?? p.deck.draft?.name, commander: p.deck.draft?.commander ?? null,
+          id: p.deck.id, version: p.deck.version, ...(i > 0 && workshop.files?.pod?.[i - 1] && { list_sha256: workshop.files.pod[i - 1].sha256 }) })) } }),
       system_prompt: system, system_prompt_sha: createHash('sha256').update(system).digest('hex').slice(0, 12),
     }, dir ? { dir } : {});
     // Steven's own record: the same meta from his side of the table, linked to Steve's by the match id (Steve's id).
@@ -384,7 +389,10 @@ export function createMagicRuntime({
     const format = workshop?.format === 'modern' ? 'modern' : (opts.format === 'modern' ? 'modern' : 'commander');
     const formatSpec = FORMAT_SPECS[format] ?? FORMAT_SPECS.commander;
     if (workshop) g.workshop = { id: workshop.deck.id, deck_id: workshop.deck.deckId ?? null, format, version: workshop.deck.version, name: workshop.deck.name,
-      commanders, deck_memory: deckMemoryMeta, ...(matchup && { matchup }) };
+      commanders, deck_memory: deckMemoryMeta, ...(matchup && { matchup }),
+      // Four-player Commander (2026-12-21): each seat's commander by player name, for the pod board.
+      ...(podSeats && { podCommanders: Object.fromEntries([['Steve', workshop.deck.draft.commander],
+        ...podSeats.map(p => [p.player, p.deck.draft?.commander ?? ''])]) }) };
     changed();
 
     /**
@@ -509,7 +517,8 @@ export function createMagicRuntime({
             deck: opts.deck,
             opponentDeck: opts.opponent_deck || 'selesnya-landfall',
             deckType: workshop ? formatSpec.deckType : opts.deck_type || 'Constructed - Freeform',
-            ...(workshop && { gameType: formatSpec.gameType,
+            ...(workshop && { gameType: workshop.pod?.length ? COMMANDER_POD_GAME : formatSpec.gameType,
+              ...(workshop.pod?.length && { pod: workshop.pod, opponentName: workshop.opponentName }),
               terminalFile: path.resolve(record.folder, 'terminal-evidence.json'),
               deckFile: workshop.files?.deck.file ?? prepareWorkshopDeck(workshop.deck, path.join(path.dirname(record.folder), 'workshop-lists')),
               opponentFile: workshop.files?.opponent.file ?? prepareWorkshopDeck(workshop.opponent, path.join(path.dirname(record.folder), 'workshop-lists')) }),
@@ -714,7 +723,8 @@ export function createMagicRuntime({
       const metaPath = path.join(folder, 'meta.json');
       const meta = fs.existsSync(metaPath) ? JSON.parse(fs.readFileSync(metaPath, 'utf8')) : {};
       const memoryPin = meta.workshop?.deck_memory ?? null;
-      const table = { deck: meta.deck, opponent: meta.opponent_deck, commanders: meta.workshop?.commanders, matchup: meta.workshop?.matchup };
+      const table = { deck: meta.deck, opponent: meta.opponent_deck, commanders: meta.workshop?.commanders, matchup: meta.workshop?.matchup,
+        ...(meta.pod?.seats && { podCommanders: Object.fromEntries([['Steve', meta.workshop?.commanders?.steve ?? ''], ...meta.pod.seats.map(s => [s.player, s.commander ?? ''])]) }) };
       const resultPath = path.join(folder, 'result.json');
       const finalLedger = includeFinalLedger && fs.existsSync(resultPath) ? JSON.parse(fs.readFileSync(resultPath, 'utf8')).ledger ?? null : null;
       return { id: path.basename(folder), memoryPin, table, ...(includeFinalLedger && { finalLedger }),

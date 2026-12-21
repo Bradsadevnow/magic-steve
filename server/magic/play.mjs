@@ -53,7 +53,7 @@ import { boardFacts, inferDecisionType, renderKnowledgeBlock, situationTags } fr
 import { lessonLine } from './lessons.mjs';
 import {
   MODES, PLANNING_MODES, MEMORY_MODES, KNOWLEDGE_MODES, RECALL_SHOWN, renderRecall, systemPrompt, planningSystemPrompt, assembleDecisionSystemPrompt, renderBoard, renderDecision, landEntryChoice, renderTurnFeasibility, protectedManaGuidance, parseReply, repairJson, validateReply,
-  fallbackMove, onlyPass, passIsLegal, isPriority, isLandCard, isNumericDecision, exileCast, paymentLines, noteManaChoice, altCostCheck, requiredManaPickerChoice, planningStack,
+  fallbackMove, onlyPass, passIsLegal, isPriority, isLandCard, isNumericDecision, exileCast, paymentLines, noteManaChoice, altCostCheck, requiredManaPickerChoice, planningStack, seatOut,
 } from './decide.mjs';
 import { createInvestigationService, MAX_INVESTIGATION_HOPS, parseInvestigationRequest } from './investigate.mjs';
 import { createDeckIntel } from './deck-intel.mjs';
@@ -364,7 +364,11 @@ export function createEvidence(bridge, record, { keepChars = 1400 } = {}) {
  * Steve, unless XMage's log says outright that he lost or conceded. (The log runs entries
  * together with no line breaks, "Steve gained 3 lifeMage lost 1 life", so only whole
  * "... the game" phrases count; a loose "Steve ... lost" match once called a win a loss.) */
-export function decideWinner({ endReason, last, lastBoard, logText, seatName = 'Steve', finalLife = null }) {
+export function decideWinner({ endReason, last, lastBoard, logText, seatName = 'Steve', finalLife = null, eliminated = [] }) {
+  // Four-player Commander (2026-12-21): one opponent at 0 life or gone is an elimination, not Steve's win. He wins
+  // only as the last player standing; his own loss is a loss whoever is left.
+  const seats = (lastBoard?.length ?? 0) > 2 || (finalLife?.length ?? 0) > 2;
+  if (seats) return podWinner({ endReason, last, lastBoard, logText, seatName, finalLife, eliminated });
   // Steve vs. Steven (2026-12-18): both bridges report player_dead when either player dies, so player_dead alone can't
   // say who. Steve's first win over Steven (2026-12-18_20-36-40) was scored a loss on both seats that way, though the
   // bridge log said "Steven has lost the game. Steve has won the game". XMage's own words and life totals go first.
@@ -381,6 +385,37 @@ export function decideWinner({ endReason, last, lastBoard, logText, seatName = '
   if (last?.player_dead || endReason === 'player_dead') return 'opponent';
   if (endReason === 'game_over') return 'steve';
   return 'unknown';
+}
+
+function podWinner({ endReason, last, lastBoard, logText, seatName, finalLife, eliminated }) {
+  const log = logText || '';
+  const name = String(seatName).replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+  if (new RegExp(`${name} has won the game`, 'iu').test(log)) return 'steve';
+  if (new RegExp(`${name} (has )?(lost|conceded|left) the game`, 'iu').test(log)) return 'opponent';
+  const me = (lastBoard || []).find(pl => pl.is_you);
+  const mine = (finalLife || []).find(l => l.seat === seatName);
+  if ((mine && Number(mine.life) <= 0) || (me && (me.life <= 0 || me.has_left))) return 'opponent';
+  if (last?.player_dead || endReason === 'player_dead') return 'opponent';
+  const out = new Set(eliminated.map(e => e.player));
+  const others = (lastBoard || []).filter(pl => !pl.is_you).map(pl => pl.name);
+  const finalOut = name => out.has(name) || (finalLife || []).some(l => l.seat === name && Number(l.life) <= 0) ||
+    (lastBoard || []).some(pl => pl.name === name && (pl.has_left || pl.life <= 0));
+  if (endReason === 'game_over' && others.length && others.every(finalOut)) return 'steve';
+  return 'unknown';
+}
+
+/** Opponents newly out of a pod since the last board: lost (has_left from the bridge) or at 0 life. */
+export function newlyEliminated(board, known = new Set()) {
+  return (board || []).filter(seat => seat && !seat.is_you && !known.has(seat.name) && seatOut(seat))
+    .map(seat => ({ player: seat.name, how: seat.has_left ? 'left' : 'life', life: seat.life }));
+}
+
+/** Where Steve finished in a pod: first if he won, else one place behind every opponent still in when he went out. */
+export function podPlacement({ winner, players, eliminated = [] }) {
+  if (!players || players <= 2) return null;
+  if (winner === 'steve') return 1;
+  if (winner !== 'opponent') return null;
+  return players - eliminated.length;
 }
 
 /** True when the decision falls in Steve's own turn. */
@@ -576,7 +611,7 @@ export function isActionableCoaching(text) {
 }
 
 /** Play cannot start substantive planning until setup has reached the normal game. */
-export function commanderPlanningTrigger(p, { ready = false, lastReview = 0, flags = [], changed = [], viabilityReview = null, opportunities = [], coachMessages = [] } = {}) {
+export function commanderPlanningTrigger(p, { ready = false, lastReview = 0, flags = [], changed = [], viabilityReview = null, opportunities = [], coachMessages = [], eliminations = [] } = {}) {
   const player = p.board?.find(seat => seat.is_you);
   const turn = turnOf(p.context);
   const operational = Array.isArray(player?.hand) && turn > 0 &&
@@ -587,6 +622,8 @@ export function commanderPlanningTrigger(p, { ready = false, lastReview = 0, fla
   if (coachMessages.length) {
     return { status: 'triggered', reason: 'coach_chat', coach_messages: coachMessages.slice(0, 5) };
   }
+  // Four-player Commander (2026-12-21): an opponent leaving changes every plan aimed at the table.
+  if (eliminations.length) return { status: 'triggered', reason: 'pod_changed', eliminations: eliminations.slice() };
   if (changed.some(item => item.status === 'invalidated')) return { status: 'triggered', reason: 'material_state_change' };
   if (viabilityReview) return { status: 'triggered', reason: 'plan_invalidated', viability_review: viabilityReview };
   // Environment 58: a broken strategy assumption calls a reconsideration, which also shows the deck's design intent.
@@ -806,6 +843,8 @@ async function playGameLoop({
     clock,
   });
   let lastBoard = null;
+  const eliminated = [];             // pod opponents out of the game, in order (2026-12-21)
+  const pendingEliminations = [];
   let pendingPlanningChanges = [];
 
   const attempts = createAttempts(); // environment 34: execution attempts, kept apart from the ledger
@@ -906,6 +945,11 @@ async function playGameLoop({
       row.prompt = prompt = `${intentText}\n\n${prompt}`;
     }
     if (matchupText) row.prompt = prompt = `=== MATCHUP ===\n${matchupText}\n\n${prompt}`;
+    if (trigger?.eliminations?.length || eliminated.length) {
+      const left = (p.board || []).filter(seat => !seat.is_you && !seatOut(seat)).map(seat => `${seat.name} (${seat.life} life)`);
+      const news = (trigger?.eliminations ?? []).map(e => `${e.player} has just lost the game.`).join(' ');
+      row.prompt = prompt = `=== THE TABLE ===\n${news ? news + ' ' : ''}Out: ${eliminated.map(e => e.player).join(', ') || 'nobody'}. Still in against you: ${left.join(', ') || 'nobody'}. Plans aimed at a player who is out no longer apply.\n\n${prompt}`;
+    }
     const coachNotes = control?.coachNotes?.() || '';
     if (coachNotes) row.prompt = prompt = `${coachNotes}\n\n${prompt}`;
     if (trigger?.coach_messages?.length) {
@@ -1079,7 +1123,16 @@ async function playGameLoop({
   const suspended = new Map();      // his cards in exile that he suspended
   await evidence.pull(0);
   while (true) {
-    if (p?.board) lastBoard = p.board;
+    if (p?.board) {
+      lastBoard = p.board;
+      for (const out of newlyEliminated(p.board, new Set(eliminated.map(e => e.player)))) {
+        const entry = { ...out, turn: turnOf(p.context), decision: totals.decisions + 1 };
+        eliminated.push(entry);
+        pendingEliminations.push(entry);
+        log(`${out.player} is out of the game (${out.how === 'left' ? 'lost' : `life ${out.life}`}).`);
+        emit('elimination', entry);
+      }
+    }
     if (gameEnded(p)) {
       endReason = p.player_dead ? 'player_dead' : 'game_over';
       const final = await readTerminal?.().catch(error => { log(`Terminal evidence unavailable: ${error.message}`); return null; });
@@ -1222,8 +1275,9 @@ async function playGameLoop({
       planningTrigger = commander ? commanderPlanningTrigger(p, {
         ready: planningReady, lastReview: lastPlannedTurn, flags, changed: pendingPlanningChanges,
         viabilityReview: viabilityLatch.pending, opportunities: opportunities?.due(turnNow) ?? [],
-        coachMessages: pendingCoach,
+        coachMessages: pendingCoach, eliminations: pendingEliminations,
       }) : undefined;
+      if (planningTrigger?.reason === 'pod_changed') pendingEliminations.length = 0;
       if (regressions.length && isPriority(p)) {
         planningTrigger = { ...planningTrigger, status: 'triggered', reason: 'transaction_regression',
           transaction_regressions: regressions };
@@ -2046,9 +2100,10 @@ async function playGameLoop({
     p = next ?? await bridge.call('pass_priority', {});
   }
 
-  const winner = endReason === 'stalled' ? null : decideWinner({ endReason, last: p, lastBoard, seatName, finalLife: terminal?.final_life?.life ?? null,
+  const winner = endReason === 'stalled' ? null : decideWinner({ endReason, last: p, lastBoard, seatName, finalLife: terminal?.final_life?.life ?? null, eliminated,
     logText: `${evidence.logText}${terminal?.ending?.events?.length ? `\n${terminal.ending.events.join('\n')}` : ''}` });
   if (['game_over', 'player_dead'].includes(endReason)) finishCommanderGoal(ledger, { winner, turn: totals.turns, decision: totals.decisions, endReason });
+  if ((lastBoard?.length ?? 0) > 2) totals.pod = { players: lastBoard.length, eliminated, placement: podPlacement({ winner, players: lastBoard.length, eliminated }) };
   finishLandEntries(landEntries);
   if (landEntries.list.length) totals.land_entries = landEntryMetrics(landEntries);
   if (taskRows.length || attempts.list.length) totals.tasks = { ...taskMetrics(taskRows, ledger), ...attemptMetrics(attempts) };

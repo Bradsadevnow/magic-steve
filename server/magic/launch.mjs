@@ -105,9 +105,17 @@ export function overlayFromLog(text) {
   return /Commander bridge overlay: .*?(mage-steve-bridge-[a-f0-9]{16}\.jar)/u.exec(String(text ?? ''))?.[1] ?? null;
 }
 
+/** The bridge's environment for a four-player pod (the other bots' deck files and names); the plain environment otherwise. */
+export function podEnv({ pod = null, opponentName = null } = {}, base = process.env) {
+  if (!pod?.length) return { ...base };
+  return { ...base, MAGIC_BRIDGE_OPPONENT_NAME: opponentName || 'Mage',
+    MAGIC_BRIDGE_POD_DECKS: pod.map(p => String(p.file).replaceAll('\\', '/')).join('|'),
+    MAGIC_BRIDGE_POD_NAMES: pod.map(p => p.name).join('|') };
+}
+
 /** Opens a table and seats Steve headlessly in a single Bridge JVM. Resolves once the game has started; `close()` tidies up after. */
 async function seatSteve({ deck = 'boros-aggro', opponentDeck = 'selesnya-landfall', deckType = '', gameType = null, terminalFile = '',
-  deckFile: preparedDeck = null, opponentFile: preparedOpponent = null, port = 19000, log = () => {} } = {}) {
+  deckFile: preparedDeck = null, opponentFile: preparedOpponent = null, port = 19000, log = () => {}, pod = null, opponentName = null } = {}) {
   const dir = LAUNCHERS();
   const deckFile = (preparedDeck || resolveDeckPath(deck) || path.join(dir, 'steve-decks', `${deck}.dck`)).replaceAll('\\', '/');
   const oppFile = (preparedOpponent || resolveDeckPath(opponentDeck) || path.join(dir, 'steve-decks', `${opponentDeck}.dck`)).replaceAll('\\', '/');
@@ -127,7 +135,7 @@ async function seatSteve({ deck = 'boros-aggro', opponentDeck = 'selesnya-landfa
       String(deckType || '').trim() || 'Constructed - Freeform',
       ...(gameType ? [gameType, terminalFile.replaceAll('\\', '/')] : []),
     ],
-    { cwd: dir, windowsHide: true }
+    { cwd: dir, windowsHide: true, env: podEnv({ pod, opponentName }) }
   );
   const { hit } = await waitFor(bridge, [/Failed to start MCP HTTP server/, /already owns/, /MCP HTTP server started on port/], { timeoutMs: 240000, logFile: bridgeLog });
   await new Promise((r) => setTimeout(r, 500));
