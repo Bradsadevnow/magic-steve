@@ -24,7 +24,7 @@ export const QUALITY = {
 };
 
 export const key = name => String(name ?? '').split(' // ')[0].trim().toLowerCase();
-const median = values => {
+export const median = values => {
   const sorted = [...values].sort((a, b) => a - b);
   if (!sorted.length) return null;
   const mid = Math.floor(sorted.length / 2);
@@ -76,6 +76,7 @@ export function parseGame(observations, decisionLines = [], result = {}) {
   let k = 0;
   let hisTurn = null;
   let hisActive = false;
+  let seat = null;
   let events = 0;
   const turns = [];            // per own turn: hand names, end-of-turn lands and mana, life after the round, casts
   const turnOf = n => (turns[n] ??= { hand: new Set(), lands: null, mana: null, life: null, oppLife: null, casts: [], landDrops: 0 });
@@ -105,6 +106,7 @@ export function parseGame(observations, decisionLines = [], result = {}) {
       events++;
       const mine = event.player === (you ?? 'Steve');
       // A snapshot's "turn" counts rounds while events count turns, so his turn is tracked from BEGIN_TURN alone.
+      if (event.type === 'BEGIN_TURN' && seat === null && (event.active_player ?? event.player) === (you ?? 'Steve')) seat = event.turn === 1 ? 'first' : 'second';
       if (event.type === 'BEGIN_TURN') { hisActive = (event.active_player ?? event.player) === (you ?? 'Steve'); if (hisActive) { k++; hisTurn = event.turn; turnOf(k); } }
       if (!event.card) {
         if (event.type === 'DREW_CARD' && mine) for (const p of pendingDraws) if (p.turn === event.turn) p.cast.drawnAfter.v++;
@@ -169,7 +171,9 @@ export function parseGame(observations, decisionLines = [], result = {}) {
       lastBoard = { mine: me.battlefield.length, theirs, mana };
       if (k) {
         const t = turnOf(k);
-        if (hisActive) { t.lands = me.battlefield.filter(isLand).length; t.mana = mana; }
+        // His hand as last seen on his turn (dashboard, 2026-12-20). Hand cards carry no type line, so the dashboard
+        // counts its lands from the deck's own card data.
+        if (hisActive) { t.lands = me.battlefield.filter(isLand).length; t.mana = mana; t.handNow = (me.hand ?? []).map(card => key(card.name)); }
         t.life = me.life ?? t.life;
         t.oppLife = board.filter(player => !player.is_you).map(player => player.life).filter(Number.isFinite);
       }
@@ -190,7 +194,7 @@ export function parseGame(observations, decisionLines = [], result = {}) {
     const choices = line.slice(0, 20000).match(/"name":\s*"((?:[^"\\]|\\.)*)"/gu)?.map(m => key(/"name":\s*"(.*)"/u.exec(m)[1])) ?? [];
     return n ? { n: Number(n), turn: Number(turn), message: message.slice(0, 160), names: new Set(choices) } : null;
   }).filter(Boolean);
-  return { you, events, turns: k, perTurn: turns, opening: opening ?? new Set(), firstInHand, drawn, casts, activations, uses, left,
+  return { you, seat, events, turns: k, perTurn: turns, opening: opening ?? new Set(), firstInHand, drawn, casts, activations, uses, left,
     seenInHand, used, named, mulligans, decisions, winner: result.winner ?? null, onField };
 
 }

@@ -591,6 +591,176 @@ export class Workshop {
     return box;
   }
 
+  // ── Deck dashboard (Workshop 12, 2026-12-20) ─────────────────────────────────────────────────────────────────
+  // What the list says, what the games show, and where the hypotheses stand, in one view. Every number keeps its
+  // evidence badge, and expected versus actual says what each side measures.
+  renderDashboard() {
+    const box = this.get('dashboard-subview');
+    if (!box || this.subview !== 'dashboard' || !this.deck) return;
+    const deck = this.deck;
+    const dash = deck.dashboard ?? {};
+    const k = dash.kpis ?? {};
+    const pct = p => (p == null ? '—' : Math.round(p * 100) + '%');
+    const hero = this.node('header', '', 'dash-hero');
+    const art = deck.analysis?.commanderArt;
+    if (art) hero.style.setProperty('--art', `url("${art}")`);
+    hero.append(this.node('span', '✦ Deck dashboard', 'dash-kicker'), this.node('h3', deck.draft.name, 'dash-title'),
+      this.node('p', `${dash.games?.length ?? 0} game${dash.games?.length === 1 ? '' : 's'} read${dash.unread ? ` · ${dash.unread} without records` : ''} · every number wears its evidence`, 'dash-sub'));
+    const tiles = this.node('div', '', 'dash-kpis');
+    const tile = (icon, label, value, sub, q, extra) => {
+      const t = this.node('article', '', 'dash-kpi');
+      const head = this.node('div', '', 'dash-kpi-head');
+      head.append(this.node('span', icon, 'dash-kpi-icon'), this.node('small', label));
+      if (q) head.append(this.qualityBadge(q));
+      t.append(head, this.node('strong', value, 'dash-kpi-value' + (q === 'estimated' ? ' is-estimate' : '')), this.node('small', sub, 'dash-kpi-sub'));
+      if (extra) t.append(extra);
+      tiles.append(t);
+    };
+    const g = k.games ?? {};
+    let range = null;
+    if (g.range) {
+      range = this.node('span', '', 'workshop-experiment-range dash-range');
+      range.style.setProperty('--lo', String(g.range[0]));
+      range.style.setProperty('--hi', String(g.range[1]));
+      range.title = 'Plausible win rate: ' + pct(g.range[0]) + '–' + pct(g.range[1]);
+    }
+    tile('🏆', 'Record', g.value ? `${g.wins}–${g.losses}` : '—', g.value ? `win rate ${pct(g.range?.[0])}–${pct(g.range?.[1])}${g.enough ? '' : ' · too few to tell'}` : 'no finished games', 'observed', range);
+    tile('💎', 'Six mana by', k.sixMana?.n ? 'turn ' + k.sixMana.value : '—', k.sixMana?.n ? `median · ${k.sixMana.n} of ${k.sixMana.of} games` : 'never reached', 'estimated');
+    tile('👑', 'Commander cast', k.commander?.n ? 'turn ' + k.commander.value : '—', k.commander ? `median · cast in ${k.commander.n} of ${k.commander.of}` : 'no commander', 'observed');
+    tile('🔄', 'Mulligans', k.mulligans?.value ?? '—', k.mulligans?.of ? `average per game · ${k.mulligans.games} of ${k.mulligans.of} games took one` : 'no games', 'observed');
+    tile('⏳', 'Game length', k.length ? k.length.value + ' turns' : '—', k.length ? `median · ${k.length.min}–${k.length.max}` : 'no games', 'observed');
+    const h = k.hypotheses ?? {};
+    tile('🔬', 'Hypotheses', String((h.proposed ?? 0) + (h.tracking ?? 0) + (h.paused ?? 0)), `${h.supported ?? 0} ✓ supported · ${h.refuted ?? 0} ✗ refuted · ${h.proposed ?? 0} new`, null);
+    const grid = this.node('div', '', 'dash-grid');
+    grid.append(this.landChart(dash.lands), this.hypothesisBoard(deck.playtests?.list ?? []));
+    const every = this.everyGameCard(deck.playtests?.every);
+    every.classList.add('dash-wide');
+    grid.append(every, this.dashExperiments(deck.experiments, k.experiments ?? {}), this.dashGames(dash.games ?? []));
+    const breakdown = this.get('analytics')?.closest('.workshop-insights');
+    const slot = this.node('section', '', 'dash-card dash-wide dash-breakdown');
+    if (breakdown) { breakdown.open = true; slot.append(breakdown); }
+    grid.append(slot);
+    box.replaceChildren(hero, tiles, grid);
+  }
+
+  /** Expected versus actual land access: two lines on one chart, each saying what it measures. */
+  landChart(lands) {
+    const card = this.node('section', '', 'dash-card dash-lands');
+    card.append(this.node('h4', '🌋 Land access · expected vs actual', 'dash-card-title'));
+    const rows = lands?.rows?.filter(r => r.games) ?? [];
+    if (!rows.length) { card.append(this.node('p', 'Play a game to see land access beside the odds.', 'table-status')); return card; }
+    const pct = p => (p == null ? '—' : Math.round(p * 100) + '%');
+    const NS = 'http://www.w3.org/2000/svg';
+    const W = 320; const H = 160; const L = 34; const B = 24; const T = 10; const R = 10;
+    const x = t => L + ((t - 1) / (lands.rows.length - 1)) * (W - L - R);
+    const y = p => T + (1 - p) * (H - T - B);
+    const svg = this.document.createElementNS(NS, 'svg');
+    svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+    svg.setAttribute('class', 'dash-chart');
+    svg.setAttribute('role', 'img');
+    svg.setAttribute('aria-label', 'Land access by his turn: expected odds and actual share of games');
+    const el = (tag, attrs, text) => { const n = this.document.createElementNS(NS, tag); for (const [a, v] of Object.entries(attrs)) n.setAttribute(a, v); if (text != null) n.textContent = text; svg.append(n); return n; };
+    for (const p of [0, 0.5, 1]) { el('line', { x1: L, x2: W - R, y1: y(p), y2: y(p), class: 'dash-gridline' }); el('text', { x: L - 6, y: y(p) + 3, class: 'dash-axis', 'text-anchor': 'end' }, Math.round(p * 100) + '%'); }
+    for (const r of lands.rows) el('text', { x: x(r.turn), y: H - 8, class: 'dash-axis', 'text-anchor': 'middle' }, 'T' + r.turn);
+    const path = (key, cls) => {
+      const pts = rows.filter(r => r[key] != null);
+      if (pts.length > 1) el('polyline', { points: pts.map(r => `${x(r.turn)},${y(r[key])}`).join(' '), class: cls });
+      for (const r of pts) {
+        const dot = el('circle', { cx: x(r.turn), cy: y(r[key]), r: key === 'actual' ? 4 : 3, class: cls + '-dot' });
+        const tip = this.document.createElementNS(NS, 'title');
+        tip.textContent = key === 'actual' ? `His turn ${r.turn}: ${r.hit} of ${r.games} games (${pct(r.actual)})` : `His turn ${r.turn}: ${pct(r.expected)} expected`;
+        dot.append(tip);
+      }
+    };
+    path('expected', 'dash-line-expected');
+    path('actual', 'dash-line-actual');
+    card.append(svg);
+    const legend = this.node('div', '', 'dash-legend');
+    const key = (cls, label, means, q) => { const row = this.node('p', '', 'dash-legend-row'); row.append(this.node('i', '', cls), this.node('b', label + ' '), this.node('span', means, 'dash-means')); if (q) row.append(this.qualityBadge(q)); legend.append(row); };
+    key('dash-swatch-expected', 'Expected', lands.expectedMeans, 'estimated');
+    key('dash-swatch-actual', 'Actual', lands.actualMeans, 'last_seen');
+    legend.append(this.node('p', 'ℹ️ ' + lands.differs, 'dash-note'));
+    const seats = Object.entries(lands.seats).filter(([, n]) => n).map(([s, n]) => `${n} ${s === 'first' ? 'going first' : s === 'second' ? 'with a turn-1 draw' : 'seat unknown'}`).join(' · ');
+    legend.append(this.node('p', 'Seats: ' + seats, 'dash-note'));
+    const table = this.node('table', '', 'dash-table');
+    const head = this.node('tr');
+    for (const h of ['Turn', 'Expected', 'Actual', 'On curve']) head.append(this.node('th', h));
+    table.append(head);
+    for (const r of lands.rows) {
+      const tr = this.node('tr');
+      tr.append(this.node('td', 'T' + r.turn), this.node('td', pct(r.expected)), this.node('td', r.games ? `${r.hit}/${r.games}` : '—'), this.node('td', r.games ? `${r.onCurve}/${r.games}` : '—'));
+      table.append(tr);
+    }
+    card.append(legend, table);
+    return card;
+  }
+
+  /** Hypotheses by state; a card opens its playtest on the Considering board. */
+  hypothesisBoard(tests) {
+    const card = this.node('section', '', 'dash-card dash-board');
+    card.append(this.node('h4', '🔬 Hypotheses', 'dash-card-title'));
+    const cols = [['💡 Proposed', t => t.status === 'proposed'], ['🔬 Tracking', t => ['tracking', 'paused'].includes(t.status) && (!t.verdict || t.verdict.verdict === 'testing')],
+      ['✓ Supported', t => t.status !== 'dismissed' && t.verdict?.verdict === 'supported'], ['✗ Refuted', t => t.status !== 'dismissed' && t.verdict?.verdict === 'refuted']];
+    const board = this.node('div', '', 'dash-columns');
+    for (const [label, test] of cols) {
+      const col = this.node('div', '', 'dash-column');
+      const items = tests.filter(test);
+      col.append(this.node('h5', `${label} · ${items.length}`));
+      for (const t of items) {
+        const mini = this.button('', () => this.openPlaytest(t.id), 'dash-mini');
+        mini.append(this.node('b', t.id + ' '), this.node('span', t.question), this.node('small', ` · ${t.games} game${t.games === 1 ? '' : 's'}${t.beliefs?.length ? ` · 🧠 ${t.beliefs.length}` : ''}`));
+        col.append(mini);
+      }
+      if (!items.length) col.append(this.node('small', '—', 'table-status'));
+      board.append(col);
+    }
+    card.append(board);
+    if (!tests.length) card.append(this.node('p', 'No hypotheses yet. The starter interview’s pilot’s guide files them, or ask Steve in Brew what to test.', 'table-status'));
+    return card;
+  }
+
+  openPlaytest(id) {
+    this.setSubview('deck');
+    this.considering.tab = 'playtests';
+    this.get('considering').open = true;
+    this.renderConsidering();
+    const target = this.document.getElementById('workshop-playtest-' + id);
+    if (target) { target.scrollIntoView({ behavior: 'smooth', block: 'center' }); target.classList.add('is-flash'); setTimeout(() => target.classList.remove('is-flash'), 1600); }
+  }
+
+  dashExperiments(found, counts) {
+    const card = this.node('section', '', 'dash-card');
+    card.append(this.node('h4', '🧪 Swap experiments', 'dash-card-title'));
+    const list = found?.list ?? [];
+    if (!list.length) { card.append(this.node('p', 'No accepted swaps yet. Each one you accept becomes an experiment.', 'table-status')); return card; }
+    const NAMES = { unsaved: '💾 not saved', waiting: '⏳ waiting', unexposed: '🌫️ not tested', testing: '🧪 testing' };
+    card.append(this.node('p', Object.entries(counts).map(([s, n]) => `${NAMES[s] ?? s} ${n}`).join(' · '), 'dash-note'));
+    for (const x of list.slice(-5).reverse()) {
+      const row = this.node('p', '', 'dash-exp');
+      row.append(this.node('b', x.id + ' '), this.node('span', x.improvement || ''), this.node('small', x.record.games ? ` · ${x.record.wins}–${x.record.losses}` : ''));
+      card.append(row);
+    }
+    return card;
+  }
+
+  dashGames(games) {
+    const card = this.node('section', '', 'dash-card');
+    card.append(this.node('h4', '🎮 Games', 'dash-card-title'));
+    if (!games.length) { card.append(this.node('p', 'No games with records yet.', 'table-status')); return card; }
+    const table = this.node('table', '', 'dash-table');
+    const head = this.node('tr');
+    for (const h of ['', 'When', 'Opponent', 'Turns', 'Mull.', 'Seat']) head.append(this.node('th', h));
+    table.append(head);
+    for (const g of games) {
+      const tr = this.node('tr', '', g.winner === 'steve' ? 'is-win' : g.winner ? 'is-loss' : '');
+      tr.append(this.node('td', g.winner === 'steve' ? '🏆' : g.winner ? '💥' : '·'), this.node('td', g.id.slice(5, 16).replace('_', ' ')),
+        this.node('td', g.opponent ?? '—'), this.node('td', String(g.turns)), this.node('td', String(g.mulligans)), this.node('td', g.seat === 'first' ? '1st' : g.seat === 'second' ? 'draw' : '?'));
+      table.append(tr);
+    }
+    card.append(table);
+    return card;
+  }
+
   /** A source chip opens what it points at: a research id in Steve's research tab, or a swap on the board. */
   openSource(from) {
     if (/^c\d+$/u.test(from)) {
@@ -893,11 +1063,20 @@ export class Workshop {
   }
 
   setSubview(subview = 'deck') {
-    this.subview = subview === 'memory' && this.deck ? 'memory' : 'deck';
+    this.subview = ['memory', 'dashboard'].includes(subview) && this.deck ? subview : 'deck';
     const deckBox = this.get('deck-subview');
     const memBox = this.get('memory-subview');
+    const dashBox = this.get('dashboard-subview');
     if (deckBox) deckBox.hidden = this.subview !== 'deck';
     if (memBox) memBox.hidden = this.subview !== 'memory';
+    if (dashBox) dashBox.hidden = this.subview !== 'dashboard';
+    // The deck breakdown moves into the dashboard while it is open, and back (one element, its charts kept).
+    const breakdown = this.get('analytics')?.closest('.workshop-insights');
+    if (breakdown) {
+      this.breakdownHome ??= { parent: breakdown.parentNode, next: breakdown.nextSibling };
+      if (this.subview === 'dashboard') this.renderDashboard();
+      else if (breakdown.parentNode !== this.breakdownHome.parent) this.breakdownHome.parent.insertBefore(breakdown, this.breakdownHome.next);
+    }
     for (const btn of this.document.querySelectorAll('[data-workshop-subview]')) {
       const active = btn.dataset.workshopSubview === this.subview;
       btn.classList.toggle('active', active);
@@ -1616,6 +1795,7 @@ export class Workshop {
     this.get('issues').replaceChildren(...deck.checks.issues.map(issue => this.node('li', issue)));
     this.renderDecklist();
     this.renderConsidering();
+    this.renderDashboard();
     // Cards Steve names become chips (2026-12-14): the deck's cards, plus whatever he looked up in that turn.
     const known = new Map(Object.entries(analysis?.cards ?? {}));
     if (list.commander && analysis?.commanderCard) known.set(list.commander, analysis.commanderCard);

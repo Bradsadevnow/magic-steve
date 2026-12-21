@@ -19,6 +19,7 @@ import { interviewMessages } from './starter-interview.mjs';
 import { DECK_LOOKUP_NAMES, deckCardNames, deckLookupText, deckSheet, groundingCheckNote, namedDeckCards, readCards, verifiedForPrompt } from './card-grounding.mjs';
 import { lessonFor, lessonsFile, readLessons } from './lessons.mjs';
 import { measure, readGame } from './probes.mjs';
+import { deckDashboard } from './dashboard.mjs';
 import { checkPlaytest, current as currentRevision, decidePlaytest, everyGame, filePlaytest, PLAYTEST_PROMPT, recordVerdict, VERDICT_STATUS, playtestLines, playtestReadsFrom, playtestResults, playtestsFrom, probeMenu } from './playtests.mjs';
 
 export const COMMANDER_GAME = 'Commander Two Player Duel';
@@ -61,7 +62,9 @@ export const BREW_REPLY_MAX = 30000;
 //  11 2026-12-20: hypotheses. A playtest's id is carried through Brew extraction into the beliefs it tests (linked
 //     only when unambiguous; Brad links the rest by hand), and Brad's verdict, recorded with the revision and games it
 //     judged, is what changes a linked belief's validation status in Deck Memory.
-export const WORKSHOP_VERSION = 11;
+//  12 2026-12-20: the deck dashboard (dashboard.mjs): KPI tiles, land access beside the land-drop odds (each side says
+//     what it measures and how they differ), hypotheses by state, experiments and the games, in one Workshop view.
+export const WORKSHOP_VERSION = 12;
 export const BREW_LOOKUPS = 3;
 
 // The Workshop's word on a Brew turn's edit (the authoritative result, never Steve's description of it).
@@ -411,11 +414,17 @@ export function createWorkshop({ db, callModel, beliefs = null, load = loadCatal
   function detail(id) {
     const { undo, ...deck } = read(id);
     const catalog = load();
-    return { ...deck, canUndo: Boolean(undo), checks: checkDraft(deck.draft, catalog), games: history(id), analysis: withPilot(analyzeDeck(deck.draft, catalog), deck.draft, catalog),
+    const analysis = withPilot(analyzeDeck(deck.draft, catalog), deck.draft, catalog);
+    const tests = playtestsOf(deck, catalog);
+    const found = experimentsOf(deck);
+    return { ...deck, canUndo: Boolean(undo), checks: checkDraft(deck.draft, catalog), games: history(id), analysis,
       art: cardByName(catalog, deck.draft.commander)?.art ?? null,
       boardCards: boardFaces(deck.considering, catalog),
-      experiments: experimentsOf(deck),
-      playtests: playtestsOf(deck, catalog),
+      experiments: found,
+      playtests: tests,
+      // The deck dashboard (Workshop 12): KPIs, land access beside the odds, hypotheses and the games, all read only.
+      dashboard: deckDashboard({ games: history(id), read: readGame, every: tests.every, tests: tests.list, experiments: found, odds: analysis.mana?.odds,
+        isLandName: name => Boolean(catalog?.byName?.get(name)?.type?.includes('Land')) }),
       colors: cardByName(catalog, deck.draft.commander)?.identity ?? '' };
   }
 
