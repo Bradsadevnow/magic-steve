@@ -320,8 +320,8 @@ test('spatial board preserves independent tapped + summoning sick states and sha
   });
   assert.ok(rendered.indexOf('Mage: life 18') < rendered.indexOf('Steve (you): life 38'), 'opponent ordered above Steve');
   assert.match(rendered, /Commander:\n  Lathril, Blade of the Elves/);
-  assert.match(rendered, /\[TAPPED, SUMMONING SICK\] p112 Timberwatch Elf 1\/2/);
-  assert.match(rendered, /\[UNTAPPED, SUMMONING SICK\] p3 Lathril, Blade of the Elves 3\/4/);
+  assert.match(rendered, /\[TAPPED, SUMMONING SICK\] p112 Timberwatch Elf \{2\}\{G\} \(MV 3\) 1\/2/);
+  assert.match(rendered, /\[UNTAPPED, SUMMONING SICK\] p3 Lathril, Blade of the Elves \{2\}\{B\}\{G\} \(MV 4\) 3\/4/);
   assert.match(rendered, /Nonland mana sources \(1\):\n\s+\[UNTAPPED\] p12 Arcane Signet/);
 
   const safeHistory = searchVisibleHistory('Turn 1: Steve cast Forest\nPrivate hand: Mage holds Murder', 'Murder Forest');

@@ -9,6 +9,8 @@
  * conditional multi-step plans (e.g. removing indestructible first) remain `unverified` or `supported`.
  */
 
+import { reportedAttackRestriction } from './static-facts.mjs';
+
 const norm = (s) => String(s || '').toLowerCase().replace(/\s+/gu, ' ').trim();
 
 function cardRulesText(card) {
@@ -184,6 +186,25 @@ export function assessPremise({
   }
 
   const allCards = allBoardCards(board);
+  // An explicit attack with a known creature can be checked against XMage's current restriction.
+  // Conditional or future lines can depend on a different board.
+  const attack = /^attack with (.+)$/iu.exec(norm(text));
+  if (attack && !after?.length && !/\b(?:after|once|when|until|if|next|future)\b/iu.test(combinedText)) {
+    const attackers = allCards.filter(c => c._side === 'you' && c._zone === 'battlefield' && c.name
+      && (attack[1] === norm(c.name) || ['.', ',', ' and ', ' to '].some(suffix => attack[1].startsWith(norm(c.name) + suffix))));
+    if (attackers.length === 1) {
+      const [attacker] = attackers;
+      const restriction = reportedAttackRestriction(attacker);
+      if (restriction) return {
+        status: 'contradicted',
+        premise: text,
+        board_evidence: `${attacker.id ?? ''} ${attacker.name}: ${restriction}`.trim(),
+        rule_ref: '508.1c: A declaration of attackers must obey attack restrictions.',
+        reason: `${attacker.name} ${restriction.replace(/^C/u, 'c')} on this board.`,
+        evidence_key: `${attacker.id ?? attacker.name}:attack:${restriction}`,
+      };
+    }
+  }
   const source = findSourceCard({ uses, cards, text, why, allCards });
   const { card: target, intendsRemoval } = findTargetCard({ criteria, parentCriteria, text, why, allCards });
   if (!source || !target) {
@@ -193,9 +214,10 @@ export function assessPremise({
   const sourceText = cardRulesText(source);
   const targetText = cardRulesText(target);
   const targetsWord = /\btarget\b/iu.test(sourceText);
-  const isDestroy = /\bdestroy\b/iu.test(sourceText) && !/\bexile\b/iu.test(sourceText);
-  const isDamageOnly = /\bdeals?\s+(?:\d+|X)\s+damage\b/iu.test(sourceText) && !/\bexile\b|\b-\d+\/-\d+\b/iu.test(sourceText);
-  const isExile = /\bexile\b/iu.test(sourceText);
+  // Exiling a source as part of its own effect (for example unearth) says nothing about the target.
+  const isExile = /\bexile (?:up to (?:one|two|three|X|\d+) )?target\b/iu.test(sourceText);
+  const isDestroy = /\bdestroy\b/iu.test(sourceText) && !isExile;
+  const isDamageOnly = /\bdeals?\s+(?:\d+|X)\s+damage\b/iu.test(sourceText) && !isExile && !/\b-\d+\/-\d+\b/iu.test(sourceText);
 
   // 1. Destroy / lethal-damage removal vs Indestructible
   if ((isDestroy || (isDamageOnly && intendsRemoval)) && intendsRemoval && hasKeyword(target, 'indestructible')) {

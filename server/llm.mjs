@@ -106,8 +106,11 @@ export async function pinCommanderPilot(provider, requestedModel) {
   if (provider === 'openai') {
     const config = getOpenAiConfig();
     if (!config) throw new Error('OpenAI is not configured for Magic Steve.');
+    const explicitPlannerCache = config.chatModel === 'gpt-5.6-terra' && process.env.MAGIC_PLANNER_CACHE === 'explicit';
     return { provider, model: config.chatModel, endpoint: 'https://api.openai.com/v1/chat/completions', maxTokens: options.maxTokens, thinking: false,
-      call: request => callOpenAiChat({ ...request, ...options, json: true }, config) };
+      plannerCacheMode: explicitPlannerCache ? 'explicit' : 'implicit',
+      call: request => callOpenAiChat({ ...request, ...options, json: true,
+        cacheSystemPrefix: explicitPlannerCache && request.phase === 'planning' }, config) };
   }
   if (provider !== 'local') throw new Error('Choose a supported pilot provider.');
   const config = getLlmConfig();
@@ -341,15 +344,23 @@ export async function callUnslothChat({ messages, temperature, maxTokens, timeou
   return readChatCompletion(res, { model, onDelta, provider: 'Unsloth' });
 }
 
-export async function callOpenAiChat({ messages, maxTokens, timeoutMs = 45000, enableThinking, onDelta, signal, json = true }, config) {
+export async function callOpenAiChat({ messages, maxTokens, timeoutMs = 45000, enableThinking, onDelta, signal, json = true,
+  cacheSystemPrefix = false }, config) {
   const stream = typeof onDelta === 'function';
+  // Leave the system text and role intact. Mark its endpoint on the wire so the live board and ledger are outside the write.
+  const system = messages[0];
+  const explicitCache = cacheSystemPrefix && system?.role === 'system' && typeof system.content === 'string' && system.content.length > 0;
+  const input = explicitCache ? [{
+    ...system, content: [{ type: 'text', text: system.content, prompt_cache_breakpoint: { mode: 'explicit' } }],
+  }, ...messages.slice(1)] : messages;
   const res = await fetch('https://api.openai.com/v1/chat/completions', {
     method: 'POST',
     headers: buildHeaders(config.apiKey),
     redirect: 'error',
     body: JSON.stringify({
       model: config.chatModel,
-      messages,
+      messages: input,
+      ...(explicitCache && { prompt_cache_options: { mode: 'explicit', ttl: '30m' } }),
       max_completion_tokens: maxTokens,
       ...(json ? { response_format: { type: 'json_object' } } : {}),
       reasoning_effort: enableThinking ? 'low' : 'none',

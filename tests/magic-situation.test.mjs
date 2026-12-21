@@ -37,6 +37,21 @@ test('seat revisions ignore duplicate and late snapshots and preserve uncertain 
   assert.equal(returned.revision, 3, 'a content hash can recur when the visible state returns');
 });
 
+test('moving an attachment between same-named permanents changes the attachment observation', () => {
+  const position = host => [
+    board()[0],
+    { name: 'Mage', life: 40, battlefield: [
+      { id: 'p2', name: 'Zombie Token' },
+      { id: 'p3', name: 'Zombie Token' },
+      { id: 'p4', name: 'Swiftfoot Boots', attached_to: 'Zombie Token', attached_to_id: host },
+    ] },
+  ];
+  const state = createSituation(() => {});
+  const observed = state.observe(snapshot(1, position('p2')));
+  assert.deepEqual(state.observe(snapshot(2, position('p3'))).changed_cards, ['p4']);
+  assert.equal(state.freshness(observed, { premises: ['p4'] }).status, 'stale');
+});
+
 test('ordered transitions drain intermediate states with XMage event causality and no gap', () => {
   const committed = [];
   const state = createSituation(revision => committed.push(revision));

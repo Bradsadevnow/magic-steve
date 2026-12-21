@@ -9,7 +9,7 @@
 import fs from 'node:fs';
 import { blockAttackers, blockerChoices, blockError } from './block-assignment.mjs';
 import { cardByName, loadCatalog } from './catalog.mjs';
-import { combatRestriction, landLabel, landTypes, permanentFacts } from './static-facts.mjs';
+import { attachmentFacts, cardManaValue, combatRestriction, landLabel, landTypes, permanentFacts, RESTRICTION_ICON } from './static-facts.mjs';
 import { coverManaOptions, hasActivatedMana, liveMana, liveManaAbilities, manaOptions, pendingMana } from './mana-payment.mjs';
 
 /**
@@ -53,7 +53,7 @@ import { lessonLine } from './lessons.mjs';
 import { hasPayment, paymentError, paymentFields, planFromSources } from './mana-payment.mjs';
 import { magicIdentity } from './identity.mjs';
 import { graveyardCast, spellText } from './action-kinds.mjs';
-import { modeChoice, ownTargetsLine } from './mode-choice.mjs';
+import { manaValueTargetNote, manaValueTargets, modeChoice, ownTargetsLine, printedModes } from './mode-choice.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -227,11 +227,11 @@ const PROMPTS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'prompts
  *      beliefs from play still never do. A strategy names up to three "assumptions" (text, optional criteria);
  *      a contradicted one raises a strategy-scope flag and a strategy_reconsideration call, never a close. The
  *      starter interview asks what the deck leaves out and why, filed as category design. */
-export const TABLE_ENV_VERSION = 34;
+export const TABLE_ENV_VERSION = 37;
 // ENV_VERSION is every format game's environment (Modern and Commander share it; Brad moved to Modern on 2026-12-17
 // for 2-player balance). It was COMMANDER_TABLE_ENV_VERSION, and the history above says "Commander only" for the
 // versions from before the move. TABLE_ENV_VERSION is the legacy Table's.
-export const ENV_VERSION = 58;
+export const ENV_VERSION = 61;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -450,7 +450,10 @@ export function renderRecall(memories) {
 
 function cleanRules(rules) {
   return (rules || [])
-    .map((r) => String(r).replace(/^ICON_\w+/, '').trim())
+    .map((r) => {
+      const line = String(r);
+      return (line.startsWith(RESTRICTION_ICON) ? line.slice(RESTRICTION_ICON.length) : line.replace(/^ICON_\w+/, '')).trim();
+    })
     .filter((r) => r && r !== ':');
 }
 
@@ -482,12 +485,18 @@ function cardStatusFlags(c, { showTapState = false } = {}) {
   return flags;
 }
 
-function cardLine(c, { showRules = true, showTapState = false, facts = [] } = {}) {
+function cardLine(c, { showRules = true, showTapState = false, facts = [], permanent = false } = {}) {
   // facts (environment 35): what the board makes true of this card now, worked out for him (static-facts.mjs).
   const flags = [...cardStatusFlags(c, { showTapState }), ...facts];
   const prefix = flags.length ? `[${flags.join(', ')}] ` : '';
   const bits = [`${c.id} ${c.name}`];
-  if (c.mana_cost) bits.push(c.mana_cost);
+  // A permanent's cost and mana value (2026-12-21): the bridge sends mana_cost only for cards in hand, so "exile target
+  // creature with mana value X or less" was guessed at. The catalog fills both in; nothing is shown when it doesn't know.
+  const showMv = permanent && !isLandCard(c);
+  const cost = c.mana_cost || (showMv ? String(catalogCard(c.name)?.cost ?? '').split(' // ')[0].trim() : '');
+  if (cost) bits.push(cost);
+  const mv = showMv ? cardManaValue(c) : null;
+  if (mv != null) bits.push(`(MV ${mv})`);
   if (c.power != null && c.toughness != null) bits.push(`${c.power}/${c.toughness}`);
   if (c.is_land) bits.push('land');
   const isBasicLand = /^(Plains|Island|Swamp|Mountain|Forest|Wastes)$/u.test(String(c.name || ''));
@@ -734,7 +743,26 @@ export function xCostLines(p) {
     if (!result.exact) lines.push(result.max < 0 ? 'Affordability is unverified.' : `Mana verified through X = ${result.max}. Higher values are unverified.`);
     else lines.push(result.max >= 0 ? `So X can be at most ${result.max} at the shown cost.` : 'Visible mana does not cover even X = 0 at the shown cost.');
   }
+  lines.push(...xTargetLines(source, p.board, result?.exact ? result.max : null));
   return lines;
+}
+
+/**
+ * "Target creature with mana value X or less" (2026-12-21): the X each opposing permanent needs, and whether the most
+ * he can afford reaches any. Kozilek's Command at X = 1 against a mana value 2 creature was cancelled 16 times.
+ */
+function xTargetLines(source, board, maxX) {
+  const out = [];
+  for (const mode of printedModes(catalogCard(source)?.text)) {
+    const t = manaValueTargets(mode, board, cardManaValue);
+    if (!t) continue;
+    const needs = t.theirs.map(e => `${e.card.id} ${e.card.name} is mana value ${e.mv ?? '?'}${e.mv != null ? `, so it needs X = ${e.mv} or more` : ''}`);
+    const note = maxX >= 0 && maxX != null ? manaValueTargetNote(mode, maxX, board, cardManaValue) : null;
+    const noOpposingTarget = t.theirs.every(e => e.mv != null && e.mv > maxX);
+    const reach = note && noOpposingTarget ? ` At your maximum, ${note.text}.` : '';
+    out.push(`"${mode}": ${needs.length ? needs.join('; ') : `the opponent has no ${t.kind}`}.${reach}`);
+  }
+  return out;
 }
 
 /** A fixed cost's colored pips and generic amount: "{1}{R}{G}" → { pips: ['R','G'], generic: 1 }. */
@@ -773,6 +801,13 @@ const manaText = colors => colors.length ? colors.map(color => '{' + color + '}'
  */
 export function noteManaChoice(casting, p, args = {}) {
   if (!casting) return;
+  // The modes he picked (2026-12-21), so a silent cancel can be explained with them (play.mjs silentCancel).
+  if (/^Choose mode \(/u.test(String(p?.message ?? '')) && args.choice != null) {
+    const mode = (p.choices ?? []).find(c => String(c.index ?? c.id) === String(args.choice))?.description;
+    const label = String(mode ?? '').replace(/^\s*\d+\.\s+/u, '').trim();
+    if (label && !/^(done|cancel)$/iu.test(label)) casting.modes = [...(casting.modes ?? []), label];
+    return;
+  }
   const pending = pendingMana(p);
   const ability = pending?.choices.find(c => c.key === String(args.choice))?.ability;
   if (pending?.card?.id && ability) {
@@ -782,8 +817,9 @@ export function noteManaChoice(casting, p, args = {}) {
   } else if (casting.storageSource && Number.isInteger(args.amount) && isStorageAmount(p)) {
     casting.chosen = { ...casting.chosen, [casting.storageSource]: Array(args.amount).fill('C') };
     delete casting.storageSource;
-  } else if (Number.isInteger(args.amount) && xCost(p) && casting.cost?.includes('{X}')) {
-    casting.cost = casting.cost.replaceAll('{X}', '{' + args.amount + '}');
+  } else if (Number.isInteger(args.amount) && xCost(p)) {
+    if (casting.cost?.includes('{X}')) casting.cost = casting.cost.replaceAll('{X}', '{' + args.amount + '}');
+    casting.x = args.amount;
   }
 }
 
@@ -1278,16 +1314,20 @@ function playerBlock(p, { includeHand = true, board = null, choices = null } = {
     const lands = p.battlefield.filter(isLandCard);
     if (creatures.length) {
       lines.push(` Creatures (${creatures.length}):`);
-      for (const c of creatures) lines.push(cardLine(c, { showTapState: true, facts: board ? permanentFacts(c, board, p) : [] }));
+      for (const c of creatures) lines.push(cardLine(c, { showTapState: true, permanent: true, facts: board ? permanentFacts(c, board, p) : [] }));
     }
     if (otherNonlands.length) {
       lines.push(` Other permanents (${otherNonlands.length}):`);
-      for (const c of otherNonlands) lines.push(cardLine(c, { showTapState: true, facts: board ? permanentFacts(c, board, p) : [] }));
+      for (const c of otherNonlands) lines.push(cardLine(c, { showTapState: true, permanent: true, facts: board ? permanentFacts(c, board, p) : [] }));
     }
     if (lands.length) {
       // Land types (environment 35): "Hallowed Fountain (Plains Island)" is an Island for islandwalk.
-      const untapped = lands.filter((c) => !c.tapped).map((c) => landLabel(c, board));
-      const tapped = lands.filter((c) => c.tapped).map((c) => landLabel(c, board));
+      const describeLand = c => {
+        const links = attachmentFacts(c);
+        return landLabel(c, board) + (links.length ? ` [${links.join(', ')}]` : '');
+      };
+      const untapped = lands.filter(c => !c.tapped).map(describeLand);
+      const tapped = lands.filter(c => c.tapped).map(describeLand);
       const parts = [];
       if (untapped.length) parts.push(`untapped (${untapped.length}): ${untapped.join(', ')}`);
       if (tapped.length) parts.push(`tapped (${tapped.length}): ${tapped.join(', ')}`);
@@ -1522,6 +1562,16 @@ export function renderBoard(board, { choices = null } = {}) {
   return ['Board:', ...orderedBoard(board).map(player => playerBlock(player, { board, choices }))].join('\n');
 }
 
+/**
+ * A choice the game has already cancelled twice or more this turn (2026-12-21): marked on its line so the next try is
+ * a different line of play, not the same one. Facts only: the choice stays legal and can still be picked.
+ */
+function cancelledMark(cancelled, c) {
+  const hit = c?.id != null ? cancelled?.get?.(String(c.id)) : null;
+  if (!hit || hit.times < 2) return '';
+  return `  [the game cancelled this ${hit.times} times this turn${hit.why ? ` (${hit.why})` : ''}; check what has changed before trying again]`;
+}
+
 /** The user message for one decision: what's being asked, the board, the legal choices. */
 /** XMage's context counts rounds ("T6" is round 6, both players' turns), its history counts every player's turn
  * ("Turn 11"). Say "Round" so the two numbers don't read as the same clock. */
@@ -1637,12 +1687,16 @@ export function landDropLine(p, holds = []) {
   return `Land drop: unused this turn. Playing ${lands.map(c => `${c.id} ${c.name}`).join(' or ')} costs no mana.${last}${held ? ` (${held}.)` : ''}`;
 }
 
-export function renderDecision(p, { recent = '', feasibility = false, paymentGuidance = null, landHolds = [] } = {}) {
+export function renderDecision(position, { recent = '', feasibility = false, paymentGuidance = null, landHolds = [], cancelledChoices = null } = {}) {
+  const blockers = blockerChoices(position);
+  const isBlocker = blockers.length > 0;
+  // The bridge can list playable spells and abilities alongside blockers.
+  // XMage's blocker callback only handles block selections and confirmation.
+  const p = isBlocker ? { ...position, choices: blockers } : position;
   const msg = String(p.message || p.action_type || '').toLowerCase();
   const isMulligan = msg.includes('mulligan');
   const isMana = p.action_type === 'GAME_PLAY_MANA' || /\bmana\b/u.test(msg) && !isPriority(p);
   const isCombat = (p.choices || []).some((c) => c.choice_type === 'attacker' || c.choice_type === 'blocker');
-  const isBlocker = blockerChoices(p).length > 0;
   const fullContext = isPriority(p) || (isCombat && !isBlocker);
 
   const out = [
@@ -1712,12 +1766,12 @@ export function renderDecision(p, { recent = '', feasibility = false, paymentGui
     const myField = seat?.battlefield ?? [];
     const pay = Object.assign(paymentNote(myField), { battlefield: myField, mana: liveMana(seat) });
     // Environment 50: a "choose one or more" spell's mode loop says what is chosen and what Done does.
-    const modes = modeChoice(p, catalogCard(/^Choose mode .*?:\s*(.+)$/u.exec(String(p.message ?? ''))?.[1])?.text);
+    const modes = modeChoice(p, catalogCard(/^Choose mode .*?:\s*(.+)$/u.exec(String(p.message ?? ''))?.[1])?.text, { mvOf: cardManaValue });
     if (modes) {
       out.push(...modes.lines.map(line => `  ${line}`));
       for (const c of p.choices) out.push(`  ${modes.labels.get(c.index ?? c.id)} -> "${c.id ?? String(c.index)}"`);
     } else {
-      for (const c of p.choices) out.push(choiceLine(c, owners, exileCast(p, c), rulesById, pay));
+      for (const c of p.choices) out.push(choiceLine(c, owners, exileCast(p, c), rulesById, pay) + cancelledMark(cancelledChoices, c));
     }
     const ownTargets = ownTargetsLine(p);
     if (ownTargets) out.push(ownTargets);
@@ -1749,7 +1803,6 @@ export function renderDecision(p, { recent = '', feasibility = false, paymentGui
     out.push('For blocks, use the JSON field "blockers" with a comma-separated list of blocker:attacker IDs. Use "choice" only for "no" (no blocks).');
     out.push('Menace requires two or more distinct blockers on that same attacker, or leave it unblocked. Repeat the attacker ID for each blocker.');
     const menace = blockAttackers(p).find(a => a.menace);
-    const blockers = blockerChoices(p);
     if (menace && blockers.length >= 2) {
       const example = blockers.slice(0, 2).map(b => `${b.id ?? b.index}:${menace.id}`).join(',');
       out.push(`Double-block format: ${JSON.stringify({ blockers: example, why: 'Both creatures block the menace attacker.' })}`);

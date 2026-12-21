@@ -1,8 +1,22 @@
 # Handoff
 
-Updated December 20, 2026. Resume in the **Magic Steve** checkout on branch `magic-steve`. Verify the Git root and preserve the working tree. Read [AGENTS.md](../AGENTS.md) and use the [documentation map](README.md) to find the owning guide.
+Updated December 21, 2026. Resume in the **Magic Steve** checkout on branch `magic-steve`. Verify the Git root and preserve the working tree. Read [AGENTS.md](../AGENTS.md) and use the [documentation map](README.md) to find the owning guide.
 
 ## Next session
+
+Blocker choices (December 21, environments 61 and 37). XMage's `Select blockers` callback only handles block selection and confirmation. The bridge also listed Blast Zone as an activation in game `2026-12-20_01-21-54` decision 102. The executor now filters those menus to blockers. The former TODO replays the archived prompt and checks that an ordinary priority prompt still offers the activation. Verified offline.
+
+Double-sided token art (December 21). Game `2026-12-21_15-23-12_knowledge` recorded Ob Nixilis of the Black Oath's token as a flying 5/5 Demon in XMage and both model prompts. The old Table cache held the Angel face of Scryfall's Angel // Demon printing. Artwork and metadata now select the exact named face with fresh token cache keys. The regression test seeds the stale cache and verifies the Demon face wins.
+
+Attachment visibility (December 21, environment 60). In game `2026-12-21_15-23-12_knowledge`, Steve's prompt showed the Reaver's Hexproof and Haste but omitted that Swiftfoot Boots was attached. Both model prompts now render the links in both directions, including for enchanted lands. Offline replay checks the Boots on the Reaver at #79 and on the Zombie at #90. Aura rendering and moves between same-named hosts have regression coverage. A new XMage game has yet to exercise the prompts.
+
+Planner pause (December 21). The live Planner header can now hold an Autonomous match at Steve's next choice and resume it. Runtime and Planner client tests cover queued pause, forced passes, resuming, stopping while held, and a stale game selection. The running cockpit had an active game during verification, so its server was left running the previous build.
+
+OpenAI planner cache trial (December 21). Two live Terra Modern Burn mirrors verified the 3,341-token planner prefix. Implicit caching also reused the full prior planning request on seven follow-ups and cost less per input token than the explicit planner arm. The executor had zero reads across 69 calls. The completed records are `2026-12-21_14-44-47_knowledge` and `2026-12-21_14-46-55_knowledge` in the ignored `.bridge-build/burn-cache-20261221-144117` trial folder. [Trial setup and measurements](MAGIC.md#openai-planner-cache-trial)
+
+Executor cache audit (December 21). The 67 adjacent pairs in the Burn mirrors share a median 492 visible tokens. All 68 writes ended at the changing user message. Reusing the existing matchup, sideboard and selected rules before the changing context clears 1,024 tokens on only four repeat requests. A fixed pack of definitions already seen in Burn reaches 1,044 tokens but changes when those rules appear. Replaying the same input kept all 69 renders byte-identical. Reordering object keys changed the raw combat JSON in two probes and neither change affected the first divergence. The per-call evidence is in `prefix-audit.json` and `serialization-audit.json` beside the trial records.
+
+Environment 59 (December 21). The 20-turn Tron win over Death's Shadow, game `2026-12-21_13-53-05_knowledge`, is preserved in the [regression fixture](../tests/fixtures/tron-bridge-sylex.json). The replay records the turn-four Command cancellations, rejects P41's Leveler attack under Bridge, and keeps the Sylex pivot and six oil separate from the final fetch into Blood Crypt. The patched behavior is verified offline. The next live check is whether Steve adapts when his prompt reports the cancellation or the attack restriction.
 
 Harness audit (December 20): all 8 autonomous Commander games, every refusal, retry, fallback and bridge action given one responsible party ([report](../notes/harness-audit-2026-12-20.md), `tools/harness-audit.mjs`). Terra's failures are mostly schema gaps (strict payment can't name a source and 5 casts were lost; no policy kind for "leave this permanent unused"); Gemma's are mostly format slips it writes itself (escaped quotes, unclosed strings), made worse by a retry hint that names the wrong problem. No game ran on the `source_id` bridge yet.
 

@@ -21,6 +21,7 @@ let requestVersion = 0;
 let refreshTimer;
 let liveStamp = '';
 let overviewStamp = '';
+let livePacketVersion = 0;
 const openPasses = new Set();
 let boardChannel;
 let boardTarget;
@@ -90,11 +91,54 @@ const btn = (text, run, disabled = false) => {
   return button;
 };
 
-async function getJson(url) {
-  const response = await fetch(url);
+async function getJson(url, options) {
+  const response = await fetch(url, options);
   const data = await response.json();
   if (!response.ok || !data.ok) throw new Error(data.error || 'Planner data is unavailable.');
   return data;
+}
+
+const pauseControls = el('div', 'pp-pause-controls');
+const pauseButton = btn('⏸ Pause', () => changePause('pause'));
+const resumeButton = btn('▶ Resume', () => changePause('resume'));
+const pauseStatus = el('span', 'pp-pause-status');
+pauseStatus.setAttribute('role', 'status');
+pauseButton.title = 'Pause at Steve’s next decision';
+pauseControls.append(pauseButton, resumeButton, pauseStatus);
+
+function renderPauseControls() {
+  const live = state.live;
+  const belongsToLive = !state.game || state.game === live?.id;
+  const controls = state.liveControls;
+  pauseControls.hidden = seat !== 'steve' || !belongsToLive || !live?.active || !controls?.can_pause;
+  const paused = Boolean(controls?.paused);
+  pauseButton.hidden = paused;
+  resumeButton.hidden = !paused;
+  pauseButton.disabled = resumeButton.disabled = Boolean(state.changingPause || state.reconnecting);
+  const at = controls?.paused_at;
+  pauseStatus.textContent = state.pauseError || (paused ? (at != null ? `Paused at #${at}` : 'Pausing at next decision…') : '');
+}
+
+async function changePause(action) {
+  if (pauseControls.hidden || state.changingPause || state.reconnecting) return;
+  const game = state.live?.id;
+  const version = livePacketVersion;
+  state.changingPause = true;
+  state.pauseError = null;
+  renderPauseControls();
+  try {
+    const data = await getJson('/api/magic/' + action, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ game_id: game }),
+    });
+    if (version === livePacketVersion) take(data);
+  } catch (error) {
+    if (state.live?.id === game) state.pauseError = error.message;
+  } finally {
+    state.changingPause = false;
+    renderPauseControls();
+  }
 }
 
 function deepLink(game, n = null) {
@@ -172,8 +216,12 @@ function seatView(table) {
 function take(packet) {
   const table = seatView(packet);
   if (!table) return;
+  livePacketVersion++;
   state.reconnecting = false;
+  if (state.live?.id !== table.game?.id) state.pauseError = null;
   state.live = table.game ? { ...table.game, active: table.active } : null;
+  state.liveControls = table.controls ?? null;
+  renderPauseControls();
   state.liveLedger = table.ledger ?? null;
   const nextOverview = [state.live?.id, state.live?.active, state.liveLedger?.revision].join(':');
   if (nextOverview !== overviewStamp) {
@@ -224,7 +272,8 @@ function header() {
   }
   selectGame.addEventListener('change', () => select(selectGame.value));
   nav.append(el('span', 'pp-badge ' + (live ? 'live' : 'last'), state.reconnecting && live ? 'Reconnecting' : live ? 'Live' : 'Replay'),
-    liveButton, selectGame);
+    liveButton, pauseControls, selectGame);
+  renderPauseControls();
   if (!embedded && state.hasSteven) {
     const both = el('a', 'btn sm quiet glitter-btn pp-split-link', '⇆ Steve | Steven');
     both.href = '/planner.html?split=1';

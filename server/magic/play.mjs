@@ -33,7 +33,8 @@ import { acceptSequence, observeSequence, tacticalIncludes, tacticalMode } from 
 import { reviewTactics, tacticalPrompt } from './tactical-review.mjs';
 import { activationDependencies, activationRegression, createActivationTransactions } from './activation-transactions.mjs';
 import { auditPolicyCompliance, clearViabilityReview, createViabilityLatch, detectReactiveOpportunities, evaluatePlanHealth, reactiveOpportunityLines, recordReactiveResponse, resolvePolicies, scheduleOutcome, scheduleTasks, taskMetrics, trackerLines, updatePlanHealth, verifyExceptionRequest, windowStatus } from './scheduler.mjs';
-import { defendRecheck } from './static-facts.mjs';
+import { cardManaValue, defendRecheck } from './static-facts.mjs';
+import { manaValueTargetNote } from './mode-choice.mjs';
 import { settleSuspend, suspendRecord, watchSuspend, withSuspends } from './suspends.mjs';
 import { createLandEntries, finishLandEntries, landEntryMetrics, observeLandEntries, recordLandEntry } from './land-entries.mjs';
 import { attemptBrief, attemptLines, attemptMetrics, createAttempts, followUp, inProgress, observeAttempts, startAttempt, usedThisTurn } from './attempts.mjs';
@@ -168,10 +169,48 @@ export function cancelledCastLine(c) {
   if (!c) return '';
   const verb = c.action === 'activate' ? 'activating' : 'casting';
   const what = c.id ? `${c.id} ${c.name}` : c.name;
-  const shown = c.offered.map(o => `${o.id} ${o.name}${o.yours ? ' (your permanent)' : ''}`).join(', ');
   const times = c.times > 1 ? ` That is ${c.times} times this turn.` : '';
+  if (c.kind === 'silent') {
+    const how = [c.x != null ? `X = ${c.x}` : '', c.modes?.length ? `modes: ${c.modes.join(' + ')}` : ''].filter(Boolean).join('; ');
+    const next = c.cause === 'no_legal_target' ? ' Change X or the modes, or choose another action.' : '';
+    return `You started ${verb} ${what}${how ? ` (${how})` : ''} and the game cancelled it before casting finished: `
+      + `it is still in your ${c.zone.replace('_', ' ')}.${c.cause === 'unreported' ? ' The game gave no reason.' : ''} ${c.why}${times}${next}`;
+  }
+  const shown = c.offered.map(o => `${o.id} ${o.name}${o.yours ? ' (your permanent)' : ''}`).join(', ');
   return `You started ${verb} ${what} and passed at "${c.message}", so it was cancelled. `
     + `${c.offered.length === 1 ? 'The only choice offered was' : 'The choices offered were'} ${shown}.${times}`;
+}
+
+/**
+ * 2026-12-21 (2026-12-21_13-53-05_knowledge, #57-#129): he cast Kozilek's Command at X = 1 with "exile target creature
+ * with mana value X or less" when the only creature was mana value 2. He never passed anything: XMage found no legal
+ * target after the modes, dropped the spell and gave priority back, so environment 48's note never fired and he cast it
+ * the same way 16 times. At the next priority stop: a spell he started that is not on the stack, not logged as
+ * cast, and still in the zone he cast it from was cancelled by the game. Returns the facts, or null. Never blocks.
+ * `since` is the log text after he started it.
+ */
+export function silentCancel(casting, p, since = '', { n, turn } = {}) {
+  if (!casting || casting.action !== 'cast' || casting.id == null || !isPriority(p)) return null;
+  const you = (p.board ?? []).find(pl => pl.is_you);
+  if (!you) return null;
+  const name = String(casting.name ?? '').toLowerCase();
+  const log = String(since).toLowerCase();
+  if (log.includes(`${String(you.name ?? 'steve').toLowerCase()} cast ${name}`)) return null;
+  if ((p.stack ?? []).some(s => String(s?.name ?? '').toLowerCase() === name && (!s.owner || s.owner === you.name || s.is_you))) return null;
+  const zone = (casting.zone ? [casting.zone] : ['hand', 'exile', 'command_zone'])
+    .find(z => Array.isArray(you[z]) && you[z].some(card => String(card?.id) === String(casting.id)));
+  if (!zone) return null;
+  const mvNotes = (casting.modes ?? []).map(m => ({ m, note: manaValueTargetNote(m, casting.x, p.board, cardManaValue) }))
+    .filter(e => e.note && !e.note.legal);
+  const logged = /spell cancelled[^\n]*/iu.exec(String(since))?.[0];
+  const cause = logged ? 'reported_cancel' : mvNotes.length ? 'no_legal_target' : 'unreported';
+  const why = logged ? `The game log says: "${logged.trim()}"`
+    : mvNotes.length ? `Why: "${mvNotes[0].m}" ${mvNotes[0].note.text}.`
+      : 'Check the chosen modes, targets and payment before trying again.';
+  const short = logged ? logged.trim() : mvNotes.length ? `"${mvNotes[0].m}" had no legal target at X = ${casting.x}` : null;
+  return { kind: 'silent', id: String(casting.id), name: casting.name, action: 'cast', zone, cause,
+    ...(casting.started_at != null && { started_at: casting.started_at }),
+    ...(casting.x != null && { x: casting.x }), ...(casting.modes?.length && { modes: casting.modes }), why, short, n, turn };
 }
 
 /** A block XMage refused: the step closed with it, so no block was declared. */
@@ -179,7 +218,7 @@ export function lostBlockLine(b) {
   return `Your block "${b.blockers}" was refused by the game (${b.error}), and the declare-blockers step closed with it: no block was declared that combat.`;
 }
 
-function startedCasting(p, move, why, by) {
+function startedCasting(p, move, why, by, n) {
   if (!isPriority(p) || move?.args?.choice == null) return null;
   const c = (p.choices || []).find((x) => String(x.id ?? x.index) === String(move.args.choice));
   if (!c || !['cast', 'activate'].includes(c.action)) return null;
@@ -188,11 +227,12 @@ function startedCasting(p, move, why, by) {
   const you = (p.board ?? []).find((pl) => pl.is_you);
   const manaSources = you?.battlefield ?? [];
   const untapped = manaSources.filter(x => !x.tapped && x.id != null).map(x => String(x.id));
-  const card = [...(you?.hand ?? []), ...(you?.exile ?? []), ...(you?.command_zone ?? [])].find(x => x.id === c.id);
+  const zone = ['hand', 'exile', 'command_zone'].find(z => Array.isArray(you?.[z]) && you[z].some(x => x.id === c.id));
+  const card = zone ? you[zone].find(x => x.id === c.id) : null;
   const costUncertain = [card, ...(p.board ?? []).flatMap(seat => seat.battlefield ?? [])].some(permanent =>
     permanent?.rules?.some(rule => /costs? .*\b(?:less|more)\b|\b(?:affinity|convoke|delve|improvise|emerge|offering|kicker|escalate|bargain)\b/iu.test(rule)));
   return { id: c.id != null ? String(c.id) : null, name: c.name || c.description || 'spell', action: fromExile ? 'cast' : c.action,
-    ...(fromExile && { fromExile }), why: String(why || '').slice(0, 200), by,
+    ...(fromExile && { fromExile }), zone, started_at: n, why: String(why || '').slice(0, 200), by,
     ...(c.mana_cost && { cost: c.mana_cost, untapped, manaSources: manaSources.filter(x => untapped.includes(String(x.id))),
       initialMana: floatingMana(you), ...(costUncertain && { costUncertain }) }) };
 }
@@ -226,6 +266,21 @@ function turnOf(context) {
 
 function estimateTokens(text) {
   return Math.ceil(String(text || '').length / 4);
+}
+
+function modelCallCost({ usage, messages, content, latency }) {
+  const details = usage.prompt_tokens_details;
+  const reads = details?.cached_tokens;
+  const writes = details?.cache_write_tokens;
+  return {
+    latency_ms: Math.round(latency),
+    prompt_tokens: usage.prompt_tokens ?? messages.reduce((sum, m) => sum + estimateTokens(m.content), 0),
+    completion_tokens: usage.completion_tokens ?? estimateTokens(content),
+    estimated: usage.prompt_tokens == null || usage.completion_tokens == null,
+    // Keep an explicit provider zero. Missing fields mean the provider did not report the count.
+    ...(Number.isInteger(reads) && reads >= 0 && { cached_tokens: reads }),
+    ...(Number.isInteger(writes) && writes >= 0 && { cache_write_tokens: writes }),
+  };
 }
 
 /** XMage's answer when nothing happened since the last pull: not history, so it never reaches a prompt. */
@@ -871,15 +926,10 @@ async function playGameLoop({
       let content = '';
       let lastCost = null;
       try {
-        const res = await callModel({ messages, temperature, maxTokens: planMaxTokens });
+        const res = await callModel({ messages, temperature, maxTokens: planMaxTokens, phase: 'planning' });
         content = res?.content ?? '';
         const usage = res?.usage || {};
-        lastCost = {
-          latency_ms: Math.round(clock() - callStart),
-          prompt_tokens: usage.prompt_tokens ?? messages.reduce((sum, m) => sum + estimateTokens(m.content), 0),
-          completion_tokens: usage.completion_tokens ?? estimateTokens(content),
-          estimated: usage.prompt_tokens == null || usage.completion_tokens == null,
-        };
+        lastCost = modelCallCost({ usage, messages, content, latency: clock() - callStart });
         row.calls.push(lastCost);
         totals.planning.prompt_tokens += lastCost.prompt_tokens;
         totals.planning.completion_tokens += lastCost.completion_tokens;
@@ -1011,12 +1061,17 @@ async function playGameLoop({
   let cancelledNote = null;
   let lostBlock = null;   // a block the game refused after its step had closed, told at his next prompt
   const cancelCounts = new Map();
+  const cancelWhy = new Map();
   const countCancel = c => {
     if (!c) return null;
     const key = `${c.turn}|${c.id ?? c.name}`;
     cancelCounts.set(key, (cancelCounts.get(key) ?? 0) + 1);
+    cancelWhy.set(key, c.short ?? (c.message ? `passed at "${c.message}"` : null));
     return { ...c, times: cancelCounts.get(key) };
   };
+  // Choices the game cancelled twice or more this turn, by id, for their line in LEGAL CHOICES (2026-12-21).
+  const cancelledThisTurn = turn => new Map([...cancelCounts].filter(([key, times]) => key.startsWith(`${turn}|`) && times >= 2)
+    .map(([key, times]) => [key.slice(String(turn).length + 1), { times, why: cancelWhy.get(key) }]));
   const suspended = new Map();      // his cards in exile that he suspended
   await evidence.pull(0);
   while (true) {
@@ -1100,6 +1155,19 @@ async function playGameLoop({
       if (observed.transition) sequenceTransition = observed.transition;
     }
     emit('pending', { p, n: totals.decisions + 1, ledger, recent: evidence.peekRecent() });
+    // Autonomous pause holds the next choice Steve actually has to make, before any planning for it.
+    if (control?.beforeOpportunity && !onlyPass(p)) {
+      const held = await control.beforeOpportunity({ n: totals.decisions + 1, shouldStop: control.shouldStop });
+      if (control.shouldStop?.()) { endReason = 'stopped'; break; }
+      if (held && bridge.readChoice) {
+        const current = await bridge.readChoice().catch(() => null);
+        if (control.shouldStop?.()) { endReason = 'stopped'; break; }
+        if (current && (current.game_over || current.player_dead || !current.action_pending || opportunityKey(current) !== opportunityKey(p))) {
+          p = current;
+          continue;
+        }
+      }
+    }
     opportunities?.observe(p.board);
     for (const done of digest?.settle({ n: totals.decisions + 1, p }) ?? []) {
       if (done.changes.length) opportunities?.discovery(done, activeStrategyText(ledger));
@@ -1325,6 +1393,7 @@ async function playGameLoop({
       altCostWatch = null;
     }
     if (isPriority(p)) {
+      if (casting && !cancelled) cancelled = countCancel(silentCancel(casting, p, evidence.logText.slice(casting.logOffset ?? evidence.logText.length), { n: row.n, turn: row.turn }));
       casting = null;
       cancelledNote = cancelled;
       cancelled = null;
@@ -1350,7 +1419,10 @@ async function playGameLoop({
     } else {
       totals.asked += 1;
       // Coaching only: the runtime may hold here (pause, step) before Steve is asked.
-      if (control?.beforeDecision) await control.beforeDecision({ p, n: row.n, turn: row.turn });
+      if (control?.beforeDecision) {
+        await control.beforeDecision({ p, n: row.n, turn: row.turn, shouldStop: control.shouldStop });
+        if (control.shouldStop?.()) { endReason = 'stopped'; break; }
+      }
       async function decisionPrompt() {
         if (commander) captureAuditBefore();
         if (situation) row.prompt_revision = basedOn?.revision ?? null;
@@ -1365,7 +1437,7 @@ async function playGameLoop({
           : '';
         const paymentGuidance = commander ? protectedManaGuidance(p, activeTrace) : null;
         const landHolds = planningOn ? landDropHolds(ledger, (p.choices ?? []).filter(c => c.action === 'land').map(c => c.id)) : [];
-        let prompt = renderDecision(withSuspends(p, suspended), { recent: evidence.peekRecent(caps.decisionRecentChars), feasibility: commander, paymentGuidance, landHolds });
+        let prompt = renderDecision(withSuspends(p, suspended), { recent: evidence.peekRecent(caps.decisionRecentChars), feasibility: commander, paymentGuidance, landHolds, cancelledChoices: cancelledThisTurn(row.turn) });
         const pendingActivations = activations?.guidance(p);
         if (pendingActivations) prompt = `=== PENDING ACTIVATIONS ===\n${pendingActivations}\n\n${prompt}`;
         if (activations?.isTargeting(p) && planningOn) {
@@ -1545,13 +1617,7 @@ async function playGameLoop({
           const res = await callModel({ messages, temperature, maxTokens });
           content = res?.content ?? '';
           const usage = res?.usage || {};
-          const estimated = usage.prompt_tokens == null || usage.completion_tokens == null;
-          lastCost = {
-            latency_ms: Math.round(clock() - callStart),
-            prompt_tokens: usage.prompt_tokens ?? messages.reduce((s, m) => s + estimateTokens(m.content), 0),
-            completion_tokens: usage.completion_tokens ?? estimateTokens(content),
-            estimated,
-          };
+          lastCost = modelCallCost({ usage, messages, content, latency: clock() - callStart });
           row.calls.push(lastCost);
           if (attempt === 1 && row.prompt_meta && usage.prompt_tokens != null) {
             row.prompt_meta.measured_prompt_tokens = usage.prompt_tokens;
@@ -1559,7 +1625,7 @@ async function playGameLoop({
           totals.model_calls += 1;
           totals.prompt_tokens += lastCost.prompt_tokens;
           totals.completion_tokens += lastCost.completion_tokens;
-          if (estimated) totals.tokens_estimated = true;
+          if (lastCost.estimated) totals.tokens_estimated = true;
         } catch (e) {
           row.calls.push({ latency_ms: Math.round(clock() - callStart), error: e.message });
           totals.model_calls += 1;
@@ -1750,12 +1816,15 @@ async function playGameLoop({
         row.outcome = bradMoved.passed ? 'brad_passed' : 'brad_chose';
         row.decided_by = 'brad';
         next = bradMoved.next;
-        casting = startedCasting(p, { args: row.brad_move.args }, brad.why, 'brad') ?? casting;
+        if (next?.action_taken !== 'bridge_intervened_loop') {
+          casting = startedCasting(p, { args: row.brad_move.args }, brad.why, 'brad', row.n) ?? casting;
+          if (casting && casting.logOffset == null) casting.logOffset = evidence.logText.length;
+        }
         suspendWatch = watchSuspend(p, row.brad_move.args?.choice, { n: row.n, turn }) ?? suspendWatch;
         altCostWatch = altCostPick(p, row.brad_move.args?.choice, { n: row.n, spell: casting?.name, logOffset: evidence.logText.length }) ?? altCostWatch;
         if (altCostWatch?.chosen_at === row.n) row.alt_cost = { cost: altCostWatch.cost, label: altCostWatch.label };
         if (altCostWatch?.chosen_at === row.n && casting) casting.cost = altCostWatch.cost;
-        noteManaChoice(casting, p, row.brad_move.args);
+        if (next?.action_taken !== 'bridge_intervened_loop') noteManaChoice(casting, p, row.brad_move.args);
         if (bradMoved.passed) cancelled = countCancel(targetCancel(casting, p, { n: row.n, turn })) ?? cancelled;
       } else if (moved) {
         strictPaymentStop = null;
@@ -1775,12 +1844,15 @@ async function playGameLoop({
           const choice = (p.choices || []).find(c => String(c.id) === picked) ?? (p.choices || []).find(c => String(c.index) === picked) ?? null;
           digest.note({ n: row.n, turn, p, choice, why: ok.parsed?.why ?? '' });
         }
-        casting = startedCasting(p, ok?.move, ok?.parsed?.why, 'steve') ?? casting;
+        if (row.decided_by === 'steve') {
+          casting = startedCasting(p, ok?.move, ok?.parsed?.why, 'steve', row.n) ?? casting;
+          if (casting && casting.logOffset == null) casting.logOffset = evidence.logText.length;
+        }
         suspendWatch = watchSuspend(p, ok?.move?.args?.choice, { n: row.n, turn }) ?? suspendWatch;
         altCostWatch = altCostPick(p, ok?.move?.args?.choice, { n: row.n, spell: casting?.name, logOffset: evidence.logText.length }) ?? altCostWatch;
         if (altCostWatch?.chosen_at === row.n) row.alt_cost = { cost: altCostWatch.cost, label: altCostWatch.label };
         if (altCostWatch?.chosen_at === row.n && casting) casting.cost = altCostWatch.cost;
-        noteManaChoice(casting, p, ok?.move?.args);
+        if (row.decided_by === 'steve') noteManaChoice(casting, p, ok?.move?.args);
         if (moved.passed) cancelled = countCancel(targetCancel(casting, p, { n: row.n, turn })) ?? cancelled;
         Object.assign(row, citedLessons(ok?.parsed?.lessons, row.recall?.shown));
         if (planningOn) {

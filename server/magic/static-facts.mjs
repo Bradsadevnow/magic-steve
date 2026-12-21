@@ -17,6 +17,15 @@ const catalogCard = name => { try { return cardByName(loadCatalog(), name); } ca
 const rulesOf = c => (Array.isArray(c?.rules) ? c.rules : []).map(r => String(r));
 const allBattlefield = board => (Array.isArray(board) ? board : []).flatMap(s => s?.battlefield ?? []);
 
+export const RESTRICTION_ICON = 'ICON_RESTRICT';
+
+/** XMage has already evaluated this restriction for the current battlefield. */
+export function reportedAttackRestriction(card) {
+  return rulesOf(card).filter(line => line.startsWith(RESTRICTION_ICON))
+    .map(line => line.slice(RESTRICTION_ICON.length).trim())
+    .find(line => /^(?:can't|cannot) attack(?: or block)?(?: \(|\.?$)/iu.test(line)) ?? null;
+}
+
 /** Every card in every exile zone. XMage's own count line wins when a card carries it. */
 export function exileTotal(board) {
   for (const c of allBattlefield(board)) {
@@ -212,9 +221,23 @@ export function creatureFacts(card, board, ownerSeat) {
   return out;
 }
 
+/** Attachment links reported for this permanent, using instance IDs when XMage supplies them. */
+export function attachmentFacts(card) {
+  const label = (id, name) => [id, name].filter(value => value != null && value !== '').join(' ');
+  const attachments = (Array.isArray(card?.attachments) ? card.attachments : [])
+    .map(item => typeof item === 'string' ? item : label(item?.id, item?.name)).filter(Boolean);
+  const attachedTo = card?.attached_to;
+  const host = typeof attachedTo === 'string' ? label(card.attached_to_id, attachedTo)
+    : label(card?.attached_to_id ?? attachedTo?.id, attachedTo?.name);
+  return [
+    ...(attachments.length ? [`attachments: ${attachments.join(', ')}`] : []),
+    ...(host ? [`attached to ${host}`] : []),
+  ];
+}
+
 /** The computed facts to show beside any battlefield permanent (creatures + Aether Vial-style permanents). */
 export function permanentFacts(card, board, controllerSeat) {
-  const out = creatureFacts(card, board, controllerSeat);
+  const out = [...creatureFacts(card, board, controllerSeat), ...attachmentFacts(card)];
   const vial = aetherVialStatus(card, controllerSeat);
   if (vial) out.push(vial.text);
   return out;

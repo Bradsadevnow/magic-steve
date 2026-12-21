@@ -1154,8 +1154,8 @@ const server = http.createServer(async (req, res) => {
         if (commanderRuns.isActive()) throw new Error('Wait for the active Commander run.');
         return sendJson(res, 202, { ok: true, ...(await magic.start(body)) });
       }
-      if (what === 'pause') return sendJson(res, 200, { ok: true, ...magic.pause() });
-      if (what === 'resume') return sendJson(res, 200, { ok: true, ...magic.resume() });
+      if (what === 'pause') return sendJson(res, 200, { ok: true, ...magic.pause(body.game_id) });
+      if (what === 'resume') return sendJson(res, 200, { ok: true, ...magic.resume(body.game_id) });
       if (what === 'step') return sendJson(res, 200, { ok: true, ...magic.step() });
       if (what === 'stop') return sendJson(res, 200, { ok: true, ...magic.stop() });
       if (what === 'review') return sendJson(res, 200, { ok: true, ...magic.setReview(body.on) });

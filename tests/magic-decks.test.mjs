@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -54,7 +55,7 @@ test('card art waits out Scryfall\'s "slow down", and only a card that doesn\'t 
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'magic-art-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   fs.cpSync(path.join(repo, 'server'), path.join(root, 'server'), { recursive: true });
-  const { cardArt } = await import(pathToFileURL(path.join(root, 'server', 'magic', 'card-art.mjs')).href);
+  const { cardArt, cardInfo } = await import(pathToFileURL(path.join(root, 'server', 'magic', 'card-art.mjs')).href);
   const image = () => new Response(new Uint8Array([1, 2, 3]), { status: 200, headers: { 'content-type': 'image/jpeg' } });
   const calls = {};
   const fetchImpl = async (url) => {
@@ -86,6 +87,31 @@ test('card art waits out Scryfall\'s "slow down", and only a card that doesn\'t 
   assert.ok(seenUrls[0].includes('/cards/search?') && seenUrls[0].includes('is%3Atoken'));
   assert.equal(seenUrls[1], 'https://cards.scryfall.io/art_crop/orc-army.jpg');
   assert.ok(fs.existsSync(path.join(root, 'data', 'magic', 'art')), 'art is kept in the copy\'s own data folder');
+
+  // This was the shape of Scryfall's first Demon result for Ob Nixilis's token.
+  const oldKey = createHash('sha256').update('demon token').digest('hex').slice(0, 20);
+  const oldFile = path.join(root, 'data', 'magic', 'art', oldKey);
+  fs.writeFileSync(oldFile + '.jpg', 'wrong cached side');
+  fs.writeFileSync(oldFile + '.json', JSON.stringify({ name: 'Angel // Demon', power: '4', toughness: '4' }));
+  const angel = { name: 'Angel', type_line: 'Token Creature — Angel', power: '4', toughness: '4',
+    oracle_text: 'Flying', image_uris: { art_crop: 'https://cards.scryfall.io/art_crop/front/angel.jpg' } };
+  const demon = { name: 'Demon', type_line: 'Token Creature — Demon', power: '5', toughness: '5',
+    oracle_text: 'Flying', image_uris: { art_crop: 'https://cards.scryfall.io/art_crop/back/demon.jpg' } };
+  const faceRequests = [];
+  const fetchFaces = async url => {
+    faceRequests.push(String(url));
+    return String(url).includes('/cards/search?')
+      ? Response.json({ data: [{ name: 'Angel // Demon', card_faces: [angel, demon] }] })
+      : image();
+  };
+  const demonFile = await cardArt('Demon Token', { fetchImpl: fetchFaces });
+  assert.ok(demonFile);
+  assert.notEqual(demonFile, oldFile + '.jpg');
+  assert.equal(faceRequests[1], demon.image_uris.art_crop);
+  assert.deepEqual(await cardInfo('Demon Token', { fetchImpl: fetchFaces, catalog: () => null }), {
+    name: 'Demon', mana_cost: '', type_line: 'Token Creature — Demon', oracle_text: 'Flying', power: '5', toughness: '5',
+  });
+  assert.ok(!faceRequests.includes(angel.image_uris.art_crop), 'the old Angel art is never fetched for the Demon');
 });
 
 test('cleanDeckDisplayName and deckSignatureCards format Modern archetype names and top spells', async () => {

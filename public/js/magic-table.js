@@ -17,7 +17,9 @@ import { cardColors, faceWords, frameTint, manaPips, textSize } from './card-fac
 
 const CARD_SIZE_KEY = 'magic-table-card-size';
 
-const art = name => `/api/magic/art?name=${encodeURIComponent(name)}`;
+// Bust the browser's week-long art cache for tokens that used to display the front of a double-sided card.
+const cardQuery = name => `name=${encodeURIComponent(name)}${/\s+token$/iu.test(String(name).trim()) ? '&face=2' : ''}`;
+const art = name => `/api/magic/art?${cardQuery(name)}`;
 
 let doc = globalThis.document;   // the page this Table draws in (set by the constructor)
 const el = (tag, cls, text) => {
@@ -876,7 +878,7 @@ export class MagicTable {
       if (text) return { ...s, rules: [text] };
       if (this.cardText && this.api && !this.cardText.has(s.name)) {
         this.cardText.set(s.name, '');
-        void this.api(`/api/magic/card?name=${encodeURIComponent(s.name)}`).then(res => {
+        void this.api(`/api/magic/card?${cardQuery(s.name)}`).then(res => {
           const oracle = res?.ok ? res.card?.oracle_text || '' : '';
           if (!oracle) return;
           this.cardText.set(s.name, oracle);
@@ -902,7 +904,9 @@ export class MagicTable {
       const filed = g.filed?.workshop && g.filed.ok ? ' Saved to Workshop.' : g.filed ? (g.filed.ok === false ? ` Not filed: ${g.filed.error}` : ` Filed as conversation #${g.filed.archiveId}.`) : '';
       return `${who} (${r.end_reason}) · ${how}.${filed}`;
     }
-    const paused = table.controls?.paused ? ' · ⏸ paused' : '';
+    const paused = table.controls?.paused
+      ? (g.run_mode === 'autonomous' && table.controls.paused_at == null ? ' · pause queued' : ' · ⏸ paused')
+      : '';
     const waiting = table.proposal ? ' · waiting for you' : '';
     return `${where} · ${how}${paused}${waiting}`;
   }
@@ -915,7 +919,7 @@ export class MagicTable {
     if (this.cardInfo.has(name)) return this.cardInfo.get(name);
     if (!this.api || this.cardInfoPending.has(name)) return null;
     this.cardInfoPending.add(name);
-    void this.api(`/api/magic/card?name=${encodeURIComponent(name)}`).then(res => {
+    void this.api(`/api/magic/card?${cardQuery(name)}`).then(res => {
       const info = res?.ok ? res.card : null;
       this.cardInfo.set(name, info);
       if (!info) return;
@@ -1111,7 +1115,7 @@ export class MagicTable {
       const cachedType = this.cardTypes?.get(c.name) || '';
       if (!cachedType && !c.type && !c.card_types && !c.types && c.name && this.cardTypePending && !this.cardTypePending.has(c.name) && this.api) {
         this.cardTypePending.add(c.name);
-        void this.api(`/api/magic/card?name=${encodeURIComponent(c.name)}`).then(res => {
+        void this.api(`/api/magic/card?${cardQuery(c.name)}`).then(res => {
           const typeLine = res?.ok ? (res.card?.type_line || res.card?.type || '') : '';
           if (typeLine) {
             this.cardTypes.set(c.name, typeLine);

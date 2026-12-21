@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 // STEVE_BRAIN and STEVE_JOBS_BRAIN choose who Steve thinks with. Pictures keep the OpenAI key either way.
 const LOCAL = 'http://127.0.0.1:8888/v1';
-const VARS = ['STEVE_BRAIN', 'STEVE_JOBS_BRAIN', 'STEVE_OPENAI_API_KEY'];
+const VARS = ['STEVE_BRAIN', 'STEVE_JOBS_BRAIN', 'STEVE_OPENAI_API_KEY', 'MAGIC_PLANNER_CACHE'];
 
 async function setup(t, env) {
   const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -43,6 +43,43 @@ function fakeModels(t) {
   });
   return urls;
 }
+
+test('OpenAI Magic planner cache marks the same system text only when the pilot opts in', async (t) => {
+  const llm = await setup(t, { STEVE_OPENAI_API_KEY: 'fixture-key', MAGIC_PLANNER_CACHE: 'explicit' });
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    requests.push({ url, body: JSON.parse(options.body) });
+    return Response.json({ choices: [{ message: { content: '{"ops":[]}' }, finish_reason: 'stop' }] });
+  });
+  const messages = [
+    { role: 'system', content: 'Stable planning instructions.\nKeep the existing JSON format.' },
+    { role: 'user', content: 'Fresh board and ledger.' },
+  ];
+  const pilot = await llm.pinCommanderPilot('openai');
+  delete process.env.MAGIC_PLANNER_CACHE;
+  const control = await llm.pinCommanderPilot('openai');
+  assert.equal(pilot.plannerCacheMode, 'explicit');
+  assert.equal(control.plannerCacheMode, 'implicit');
+
+  await pilot.call({ messages, phase: 'planning' });
+  await pilot.call({ messages });
+  await control.call({ messages, phase: 'planning' });
+  const [planner, executor, baseline] = requests.map(request => request.body);
+  assert.ok(requests.every(request => request.url === 'https://api.openai.com/v1/chat/completions'));
+  assert.deepEqual(planner.prompt_cache_options, { mode: 'explicit', ttl: '30m' });
+  assert.deepEqual(planner.messages[0], { role: 'system', content: [
+    { type: 'text', text: messages[0].content, prompt_cache_breakpoint: { mode: 'explicit' } },
+  ] });
+  assert.deepEqual(planner.messages.slice(1), messages.slice(1));
+  assert.equal(typeof messages[0].content, 'string', 'the original prompt record still uses the original messages');
+  assert.deepEqual(executor, baseline);
+  assert.equal(baseline.prompt_cache_options, undefined);
+  assert.deepEqual(baseline.messages, messages);
+  const { prompt_cache_options, ...plannerWithoutCacheOptions } = planner;
+  assert.deepEqual({ ...plannerWithoutCacheOptions, messages: [
+    { ...planner.messages[0], content: planner.messages[0].content[0].text }, ...planner.messages.slice(1),
+  ] }, baseline);
+});
 
 test('unset, Steve thinks with GPT when there is a key and has no job brain without one', async (t) => {
   let llm = await setup(t, { STEVE_OPENAI_API_KEY: 'fixture-key' });

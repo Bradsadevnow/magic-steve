@@ -787,6 +787,35 @@ test('records only the bridge log has are merged at the end of the game', async 
   assert.deepEqual(saved.interventions.map(r => [r.id, r.sources]), [['bi-9', ['bridge_log']]]);
 });
 
+test('planner and executor call rows keep provider cache counts and distinguish missing from zero', async (t) => {
+  const { record, dir } = tempRecord(t);
+  const bridge = fakeBridge([D.land, D.again, D.over]);
+  let planningCalls = 0;
+  let decisions = 0;
+  await playGame({
+    bridge, record,
+    callModel: async ({ phase }) => {
+      const usage = { prompt_tokens: 3500, completion_tokens: 20 };
+      if (phase === 'planning') {
+        planningCalls++;
+        usage.prompt_tokens_details = { cached_tokens: 0, cache_write_tokens: 3000 };
+        return { content: '{"ops":[]}', usage };
+      }
+      if (decisions++ === 0) usage.prompt_tokens_details = { cached_tokens: 1200 };
+      return { content: '{"choice":"no","why":"Hold."}', usage };
+    },
+  });
+  const [game] = readGames(dir);
+  assert.ok(planningCalls > 0);
+  const plan = game.plans[0].calls[0];
+  assert.equal(plan.cached_tokens, 0);
+  assert.equal(plan.cache_write_tokens, 3000);
+  assert.equal(plan.prompt_tokens, 3500);
+  assert.equal(game.decisions[0].calls[0].cached_tokens, 1200);
+  assert.equal(Object.hasOwn(game.decisions[0].calls[0], 'cache_write_tokens'), false);
+  assert.equal(Object.hasOwn(game.decisions[1].calls[0], 'cached_tokens'), false);
+});
+
 test('strict payment does not deadlock when a cast needs an unsupported mana source like Mage-Ring Network', async () => {
   const { planFromSources, strictSources } = await import('../server/magic/mana-payment.mjs');
   const board = [

@@ -73,11 +73,18 @@ test('the Planner shows one audit view through reconnects and pinned replay', as
     Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
     t.after(() => previous ? Object.defineProperty(globalThis, key, previous) : delete globalThis[key]);
   }
-  const table = (id, n, ledger = id === 'game1' ? turn2 : turn1) =>
-    ({ active: true, game: { id, status: 'running' }, decisions: [{ n }], ledger });
+  const table = (id, n, ledger = id === 'game1' ? turn2 : turn1, controls = { can_pause: true, paused: false }) =>
+    ({ active: true, game: { id, status: 'running', run_mode: 'autonomous' }, decisions: [{ n }], ledger, controls });
   let initial;
   const calls = [];
-  t.mock.method(globalThis, 'fetch', url => {
+  const transport = [];
+  t.mock.method(globalThis, 'fetch', (url, options) => {
+    if (options?.method === 'POST') {
+      const { game_id: id } = JSON.parse(options.body);
+      const paused = url.endsWith('/pause');
+      transport.push([url, id]);
+      return Promise.resolve(Response.json({ ok: true, ...table(id, 9, turn2, { can_pause: true, paused }) }));
+    }
     if (url.endsWith('/state')) return new Promise(resolve => { initial = resolve; });
     if (url.endsWith('/recent')) return Promise.resolve(Response.json({ ok: true, games: [] }));
     const query = new URL(url, 'http://localhost').searchParams;
@@ -115,6 +122,21 @@ test('the Planner shows one audit view through reconnects and pinned replay', as
   assert.match(contents(timeline), /Turn 2.*#9.*2 routine passes.*#8.*#7.*Turn 1.*#6/);
   assert.ok(!calls.some(call => call.game === 'old-game'));
 
+  const pause = find(root, item => item.textContent === '⏸ Pause');
+  const resume = find(root, item => item.textContent === '▶ Resume');
+  const pausePane = find(root, item => item.className === 'pp-pause-controls');
+  assert.equal(pause.hidden, false);
+  assert.equal(resume.hidden, true);
+  await pause.listeners.click();
+  assert.deepEqual(transport.at(-1), ['/api/magic/pause', 'game1']);
+  assert.match(contents(pausePane), /Pausing at next decision/);
+  sockets[0].receive({ type: 'magic_update', table: table('game1', 9, turn2, { can_pause: true, paused: true, paused_at: 10 }) });
+  assert.match(contents(pausePane), /Paused at #10/);
+  assert.equal(resume.hidden, false);
+  await resume.listeners.click();
+  assert.deepEqual(transport.at(-1), ['/api/magic/resume', 'game1']);
+  assert.equal(pause.hidden, false);
+
   find(root, item => item.dataset?.decision === 8).listeners.click();
   await settle();
   assert.match(contents(root), /#8 · Decision/);
@@ -133,6 +155,7 @@ test('the Planner shows one audit view through reconnects and pinned replay', as
   sockets[1].receive({ type: 'init', magic: table('game2', 10) });
   await settle();
   assert.equal(calls.at(-1).game, 'game1', 'reconnect preserves the pinned game');
+  assert.equal(pausePane.hidden, true, 'a different game in replay cannot control the live game');
   find(root, item => item.textContent === '● Live').listeners.click();
   await settle();
   assert.deepEqual(calls.at(-1), { game: 'game2', pinned: null });

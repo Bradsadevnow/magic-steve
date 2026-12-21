@@ -58,6 +58,23 @@ body.planner-popout .pp-game-select {
   border-radius: 9px;
 }
 
+.pp-pause-controls:not([hidden]) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.pp-pause-status {
+  color: #ffd0ef;
+  font-size: 0.8rem;
+}
+
+.pp-pause-controls button:not([hidden]) {
+  border-color: rgba(255, 141, 226, 0.55);
+  box-shadow: 0 0 10px rgba(255, 141, 226, 0.16);
+}
+
 /* Active plan banner: balanced, zero dead void, fewer nested borders */
 body.planner-popout .pp-overview {
   padding: 14px 16px;

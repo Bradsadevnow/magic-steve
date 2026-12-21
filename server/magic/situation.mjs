@@ -15,7 +15,7 @@ const visibleCards = board => new Map(board.flatMap(player => zones.flatMap(zone
   (Array.isArray(player[zone]) ? player[zone] : []).filter(card => card?.id)
     .map(card => [card.id, { seat: player.name, zone, name: card.name, tapped: card.tapped, power: card.power,
       toughness: card.toughness, base_power: card.base_power, base_toughness: card.base_toughness,
-      card_types: card.card_types, attachments: card.attachments, attached_to: card.attached_to,
+      card_types: card.card_types, attachments: card.attachments, attached_to: card.attached_to, attached_to_id: card.attached_to_id,
       counters: card.counters, rules: card.rules }]))));
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 

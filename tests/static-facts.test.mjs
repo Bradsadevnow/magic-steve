@@ -93,3 +93,46 @@ test('env 35 replay: Ketramose in hand says how it would enter', () => {
   const text = renderDecision({ board, action_type: 'GAME_SELECT', message: 'Play spells and abilities', context: 'T5 Steve main 1', choices: [] });
   assert.match(text, /if cast now: can't attack or block now: 3 of 7 cards in exile\] p38 Ketramose/);
 });
+
+test('turn-six Boots replay shows both ends of the current attachment in Planner and executor prompts', () => {
+  // 2026-12-21_15-23-12_knowledge #79 and #90, using the bridge's recorded attachment fields.
+  const boots = { id: 'p44', name: 'Swiftfoot Boots', card_types: ['Artifact'], rules: ['Equipped creature has hexproof and haste.'] };
+  const reaver = { id: 'p6', name: "Liliana's Reaver", card_types: ['Creature'], power: '4', toughness: '3' };
+  const zombie = { id: 'p50', name: 'Zombie Token', card_types: ['Creature'], power: '2', toughness: '2' };
+  const boardWithBootsOn = host => [{ name: 'Mage', life: 30, battlefield: [
+    ...[reaver, zombie].map(c => c.id === host.id ? { ...c, attachments: [{ id: boots.id, name: boots.name }], rules: ['Hexproof', 'Haste'] } : c),
+    { ...boots, attached_to: host.name, attached_to_id: host.id },
+  ] }];
+  const replay = board => renderDecision({ board, action_type: 'GAME_SELECT', message: 'Play spells and abilities', choices: [] });
+  for (const text of [renderBoard(boardWithBootsOn(reaver)), replay(boardWithBootsOn(reaver))]) {
+    assert.match(text, /\[UNTAPPED, attachments: p44 Swiftfoot Boots\] p6 Liliana's Reaver .*Hexproof/);
+    assert.match(text, /\[UNTAPPED, attached to p6 Liliana's Reaver\] p44 Swiftfoot Boots/);
+  }
+  const after = replay(boardWithBootsOn(zombie));
+  assert.match(after, /\[UNTAPPED, attached to p50 Zombie Token\] p44 Swiftfoot Boots/);
+  assert.match(after, /\[UNTAPPED, attachments: p44 Swiftfoot Boots\] p50 Zombie Token/);
+  assert.match(after, /\[UNTAPPED\] p6 Liliana's Reaver/);
+});
+
+test('a creature can show multiple attachments, and an Aura can identify an enchanted land across seats', () => {
+  const board = [
+    { is_you: true, name: 'Steve', life: 20, battlefield: [
+      { id: 'p30', name: 'Rancor', card_types: ['Enchantment'], attached_to: 'Grizzly Bears', attached_to_id: 'p10' },
+      { id: 'p31', name: 'Utopia Sprawl', card_types: ['Enchantment'], attached_to: 'Forest', attached_to_id: 'p11' },
+    ] },
+    { name: 'Mage', life: 20, battlefield: [
+      { id: 'p10', name: 'Grizzly Bears', card_types: ['Creature'], power: '4', toughness: '2', attachments: [
+        { name: 'Rancor', id: 'p30' }, { name: 'Swiftfoot Boots', id: 'p32' },
+      ] },
+      { id: 'p11', name: 'Forest', card_types: ['Land'], attachments: [{ name: 'Utopia Sprawl', id: 'p31' }] },
+      { id: 'p32', name: 'Swiftfoot Boots', card_types: ['Artifact'], attached_to: 'Grizzly Bears', attached_to_id: 'p10' },
+      { id: 'p33', name: 'Skullclamp', card_types: ['Artifact'] },
+    ] },
+  ];
+  const text = renderBoard(board);
+  assert.match(text, /attachments: p30 Rancor, p32 Swiftfoot Boots\] p10 Grizzly Bears/);
+  assert.match(text, /attached to p10 Grizzly Bears\] p30 Rancor/);
+  assert.match(text, /p11 Forest \[attachments: p31 Utopia Sprawl\]/);
+  assert.match(text, /attached to p11 Forest\] p31 Utopia Sprawl/);
+  assert.match(text, /\[UNTAPPED\] p33 Skullclamp/);
+});

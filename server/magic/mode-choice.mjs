@@ -36,6 +36,44 @@ export function targetNote(text, board) {
   return `no ${type} on the battlefield`;
 }
 
+// 2026-12-21 (game 2026-12-21_13-53-05_knowledge, decisions 57-129): Kozilek's Command at X = 1 with "Exile target
+// creature with mana value X or less" for Fear of Missing Out, which is mana value 2. XMage offers the mode, then finds
+// no legal target and drops the spell without a word; Steve tried the same line 16 times. These say, from the
+// catalog's mana values, which permanents an "X or less" target can reach.
+const MV_LIMIT = /\btarget ((?:nonland )?(?:artifact|creature|enchantment|planeswalker|permanent|battle)(?: or (?:artifact|creature|enchantment|planeswalker|battle))?) with mana value X or less\b/iu;
+
+const fitsKind = (card, kind) => kind === 'permanent' ? true
+  : kind === 'nonland permanent' ? !has(card, 'land')
+    : kind.replace(/^nonland /u, '').split(' or ').some(t => has(card, t));
+
+/** The battlefield permanents an "X or less" target could ever reach, with each one's mana value; null when no such text. */
+export function manaValueTargets(text, board, mvOf) {
+  const found = MV_LIMIT.exec(String(text ?? ''));
+  if (!found) return null;
+  const kind = found[1].toLowerCase();
+  const of = (mine) => (board ?? []).filter(pl => Boolean(pl.is_you) === mine).flatMap(pl => pl.battlefield ?? [])
+    .filter(card => fitsKind(card, kind)).map(card => ({ card, mv: mvOf?.(card) ?? null }));
+  return { kind, theirs: of(false), yours: of(true) };
+}
+
+const named = list => list.map(t => `${t.card.id} ${t.card.name} (MV ${t.mv ?? '?'})`).join(', ');
+
+/**
+ * At a known X: whether an "X or less" mode has a legal target. Returns { legal, text } or null when the text has no such
+ * target, X is unknown, or a mana value is unknown (then nothing is claimed).
+ */
+export function manaValueTargetNote(text, x, board, mvOf) {
+  if (!Number.isInteger(x)) return null;
+  const t = manaValueTargets(text, board, mvOf);
+  if (!t || [...t.theirs, ...t.yours].some(e => e.mv == null)) return null;
+  const hit = t.theirs.filter(e => e.mv <= x);
+  if (hit.length) return { legal: true, text: `at X = ${x} it can target ${named(hit)}` };
+  const own = t.yours.filter(e => e.mv <= x);
+  const theirs = t.theirs.length ? `no opposing ${t.kind} has mana value ${x} or less (${named(t.theirs)})` : `the opponent has no ${t.kind}`;
+  if (own.length) return { legal: true, text: `at X = ${x} ${theirs}; only your own ${named(own)} would be a legal target` };
+  return { legal: false, text: `at X = ${x} ${theirs}, so this mode has no legal target and the game cancels the spell` };
+}
+
 /** The modes printed on the card ("• Destroy target artifact."). */
 export const printedModes = text => String(text ?? '').split(' // ')[0].split('\n').map(l => l.trim()).filter(l => /^[•●]/u.test(l)).map(l => l.replace(/^[•●]\s*/u, ''));
 
@@ -43,7 +81,7 @@ export const printedModes = text => String(text ?? '').split(' // ')[0].split('\
  * The mode loop as Steve should read it, or null when this isn't one. `labels` gives each choice's clean text (with
  * a target note when one applies); `lines` say what is chosen and what Done does.
  */
-export function modeChoice(p, cardText) {
+export function modeChoice(p, cardText, { mvOf = null } = {}) {
   const found = MESSAGE.exec(String(p?.message ?? ''));
   if (!found) return null;
   const [, selected, total, min, spell] = found;
@@ -59,7 +97,8 @@ export function modeChoice(p, cardText) {
   const known = modes.length > 0 && chosen.length === n;
   const labels = new Map(choices.map(c => {
     const label = cleanLabel(c.description);
-    const note = isControl(c) ? null : targetNote(label, p.board);
+    const mvNote = isControl(c) ? null : manaValueTargetNote(label, p.casting?.x, p.board, mvOf)?.text;
+    const note = isControl(c) ? null : mvNote ?? targetNote(label, p.board);
     return [c.index ?? c.id, note ? `${label} (${note})` : label];
   }));
   const done = choices.some(c => /^done$/iu.test(cleanLabel(c.description)));

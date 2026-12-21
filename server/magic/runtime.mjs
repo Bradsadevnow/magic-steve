@@ -134,7 +134,9 @@ export function createMagicRuntime({
         decisions: game.steven.decisions.map(brief), totals: game.steven.totals,
         ledger: game.steven.ledger ? { revision: game.steven.ledger.revision ?? 1, text: renderLedger(game.steven.ledger), entries: game.steven.ledger.entries, flags: openFlags(game.steven.ledger) } : null,
       } }),
-      controls: { paused: game.paused, review: game.review_mode, coaching: game.opts.run_mode === 'coaching', talking: Boolean(game.talking) },
+      controls: { paused: game.paused, paused_at: game.paused_at ?? null,
+        can_pause: game.status === 'running' && game.opts.run_mode !== 'benchmark' && !game.stop_requested,
+        review: game.review_mode, coaching: game.opts.run_mode === 'coaching', talking: Boolean(game.talking) },
       pending: p ? {
         n: game.pending_n ?? null,
         context: p.context, message: p.message, action_type: p.action_type, response_type: p.response_type,
@@ -211,11 +213,27 @@ export function createMagicRuntime({
       },
       shouldStop: () => g.stop_requested,
     };
+    async function waitAtDecision(n, shouldStop = control.shouldStop) {
+      if (!g.paused || g.step_once || shouldStop()) return false;
+      g.paused_at = n;
+      try {
+        while (g.paused && !g.step_once && !shouldStop()) {
+          await new Promise(resolve => { waiter = resolve; changed(); });
+        }
+      } finally {
+        g.paused_at = null;
+        changed();
+      }
+      return true;
+    }
+    if (g.opts.run_mode === 'autonomous') {
+      return { ...control, beforeOpportunity: ({ n, shouldStop }) => waitAtDecision(n, shouldStop) };
+    }
     if (g.opts.run_mode !== 'coaching') return control;
     return {
       ...control,
-      async beforeDecision() {
-        while (g.paused && !g.step_once && !g.stop_requested) await new Promise((resolve) => { waiter = resolve; });
+      async beforeDecision({ n, shouldStop }) {
+        await waitAtDecision(n, shouldStop);
         g.step_once = false;   // a step lets exactly one decision through; the game stays paused for the next
       },
       coachNotes() {
@@ -313,6 +331,7 @@ export function createMagicRuntime({
       opponent: opts.opponent, opponent_deck: oppLabel, deck: deckLabel, bridge: opts.bridge,
       ...(workshop?.batchId && { batch_id: workshop.batchId }),
       ...(workshop?.pilot?.endpoint && { inference_endpoint: workshop.pilot.endpoint }),
+      ...(workshop?.pilot?.plannerCacheMode && { planner_cache_mode: workshop.pilot.plannerCacheMode }),
       ...(workshop?.promptSha && { prompt_sha256: workshop.promptSha, prompt_library_version: workshop.pinnedPrompts.library.version }),
       ...(opts.calibration && { calibration: true }),
       ...(recallConfig ? { recall_config: recallConfig } : {}),
@@ -378,11 +397,14 @@ export function createMagicRuntime({
       let closer = null;
       const closeSoon = (ms) => { if (!closer) closer = setTimeout(() => { table?.close?.().catch(() => {}); }, ms); };
       const steveControl = shared.control;
-      const wrap = (seat, control) => ({
-        ...control,
-        onEvent(type, data) { if (type === 'decision' || type === 'pending') watch.active(seat); control.onEvent?.(type, data); },
-        shouldStop: () => Boolean(control.shouldStop?.()) || Boolean(watch.aborted),
-      });
+      const wrap = (seat, control) => {
+        const shouldStop = () => Boolean(control.shouldStop?.()) || Boolean(watch.aborted);
+        return {
+          ...control,
+          onEvent(type, data) { if (type === 'decision' || type === 'pending') watch.active(seat); control.onEvent?.(type, data); },
+          shouldStop,
+        };
+      };
       const s = g.steven;
       const stevenControl = {
         onEvent(type, data) {
@@ -396,12 +418,16 @@ export function createMagicRuntime({
       };
       const stall = setInterval(() => {
         // A pause or a pending review is Brad's, not a stall.
-        if (g.paused || g.proposal) { watch.active('steve'); watch.active('steven'); return; }
-        if (watch.checkStall()) { log(`Steve vs. Steven stalled: ${watch.aborted.reason}`); changed(); closeSoon(0); }
+        if (g.paused_at != null || g.proposal) { watch.active('steve'); watch.active('steven'); return; }
+        if (watch.checkStall()) { log(`Steve vs. Steven stalled: ${watch.aborted.reason}`); release(); changed(); closeSoon(0); }
       }, 30000);
       const run = (seat, promise) => promise.then((res) => ({ res }), (error) => ({ error })).then((out) => {
         const kind = classifyFailure({ error: out.error, endReason: out.res?.endReason });
-        if (kind && kind !== 'stopped') { watch.abort(seat, kind, out.error?.message ?? `ended with ${out.res.endReason}`); closeSoon(20000); }
+        if (kind && kind !== 'stopped') {
+          watch.abort(seat, kind, out.error?.message ?? `ended with ${out.res.endReason}`);
+          release();
+          closeSoon(20000);
+        }
         return out;
       });
       const stevenArgs = {
@@ -572,15 +598,21 @@ export function createMagicRuntime({
 
   function needCoaching() {
     if (!game || game.status !== 'running') throw new Error('No game is being played.');
-    if (game.opts.run_mode !== 'coaching') throw new Error(`This is a ${game.opts.run_mode} game; only coaching games can be paused, stepped or reviewed.`);
+    if (game.opts.run_mode !== 'coaching') throw new Error(`This is a ${game.opts.run_mode} game; only coaching games can be stepped or reviewed.`);
+  }
+
+  function needPausable(expectedGame) {
+    if (expectedGame != null && expectedGame !== game?.id) throw new Error('The live game has changed.');
+    if (!game || game.status !== 'running' || game.stop_requested) throw new Error('No game is being played.');
+    if (game.opts.run_mode === 'benchmark') throw new Error('Benchmark games run without pausing.');
   }
 
   return {
     snapshot,
     start,
     current: () => game,
-    pause() { needCoaching(); game.paused = true; changed(); return snapshot(); },
-    resume() { needCoaching(); game.paused = false; game.step_once = false; release(); changed(); return snapshot(); },
+    pause(expectedGame) { needPausable(expectedGame); game.paused = true; game.step_once = false; changed(); return snapshot(); },
+    resume(expectedGame) { needPausable(expectedGame); game.paused = false; game.step_once = false; release(); changed(); return snapshot(); },
     step() { needCoaching(); game.paused = true; game.step_once = true; release(); changed(); return snapshot(); },
     setReview(on) { needCoaching(); game.review_mode = game.opts.calibration || Boolean(on); changed(); return snapshot(); },
     stop() {

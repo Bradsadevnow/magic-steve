@@ -35,7 +35,7 @@ function fakeBridge(script, { noEvents = false } = {}) {
   };
 }
 
-function setup(t, replies, script, { talk = null, noEvents = false, fileGame = null } = {}) {
+function setup(t, replies, script, { talk = null, noEvents = false, fileGame = null, beforeReply = null } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'magic-runtime-test-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const bridge = fakeBridge(script, { noEvents });
@@ -46,7 +46,9 @@ function setup(t, replies, script, { talk = null, noEvents = false, fileGame = n
     callModel: async ({ messages }) => {
       // Planning calls at the start of his turns get an empty plan; the replies are for decisions.
       if ([planningSystemPrompt(), planningSystemPrompt('planning', { commander: true })].includes(messages[0]?.content)) return { content: '{"ops": []}', usage: { prompt_tokens: 10, completion_tokens: 2 } };
-      seen.push(messages); return { content: replies.shift(), usage: { prompt_tokens: 10, completion_tokens: 2 } };
+      seen.push(messages);
+      if (beforeReply) await beforeReply(seen.length);
+      return { content: replies.shift(), usage: { prompt_tokens: 10, completion_tokens: 2 } };
     },
     openTable: async () => { throw new Error('no launching in tests'); }, talk, fileGame,
   });
@@ -65,7 +67,7 @@ async function until(fn, what) {
 test('a benchmark game runs the plain loop: no pausing, no review, stamped benchmark', async (t) => {
   const { dir, runtime, updates } = setup(t, ['{"choice": "p8", "why": "land"}'], [decision(1), { game_over: true }]);
   await runtime.start({ mode: 'planning', temperature: 0.2, startRetryMs: 1 });
-  assert.throws(() => runtime.pause(), /only coaching games/);
+  assert.throws(() => runtime.pause(), /Benchmark games run without pausing/);
   await runtime.current().done;
   const [game] = readGames(dir);
   assert.equal(game.meta.run_mode, 'benchmark');
@@ -145,6 +147,54 @@ test('an Autonomous game gets both tactical tracks without a Setup parameter', a
   assert.equal(readGames(dir)[0].meta.tactical_review, 'both');
   assert.match(seen[0][1].content, /=== RESOURCE TRADEOFFS ===[\s\S]*p8:p10 → take 5, 4 life/);
   assert.match(seen[0][1].content, /=== SEQUENCING ===/);
+});
+
+test('Autonomous pause lets an in-flight move finish and holds the next actual choice until Resume', async t => {
+  const forced = { ...decision(1), action_type: 'GAME_SELECT', response_type: 'boolean', choices: [] };
+  const first = Promise.withResolvers();
+  const { runtime, bridge, seen, dir } = setup(t, ['{"choice":"p8"}', '{"choice":"p3"}'],
+    [decision(1), forced, decision(2), { game_over: true }],
+    { beforeReply: n => n === 1 ? first.promise : null });
+  await runtime.start({ mode: 'planning', run_mode: 'autonomous' });
+  try {
+    const game = runtime.snapshot().game.id;
+    await until(() => seen.length === 1, 'the first in-flight move');
+    assert.throws(() => runtime.pause('different-game'), /live game has changed/);
+    assert.equal(runtime.pause(game).controls.paused, true);
+    assert.equal(runtime.snapshot().controls.paused_at, null, 'pause is queued while Steve makes the first move');
+    assert.throws(() => runtime.step(), /only coaching games/);
+    first.resolve();
+    const held = await until(() => runtime.snapshot().controls.paused_at === 3 && runtime.snapshot(), 'decision 3 is held');
+    assert.equal(held.pending.n, 3);
+    assert.equal(seen.length, 1, 'the second model decision has not started');
+    assert.equal(readGames(dir)[0].plans.length, 1, 'the next turn has not run its planner call');
+    assert.deepEqual(bridge.moves, [{ choice: 'p8' }, { choice: 'no' }], 'only the first choice and the forced pass went through');
+    assert.throws(() => runtime.resume('different-game'), /live game has changed/);
+    runtime.resume(game);
+    await runtime.current().done;
+    assert.equal(seen.length, 2);
+    assert.equal(runtime.snapshot().controls.paused_at, null);
+    assert.deepEqual(bridge.moves, [{ choice: 'p8' }, { choice: 'no' }, { choice: 'p3' }]);
+  } finally {
+    first.resolve();
+    if (runtime.snapshot().active) runtime.stop();
+    await runtime.current().done;
+  }
+});
+
+test('stopping an Autonomous game releases a held decision without asking Steve or submitting a move', async t => {
+  const { runtime, bridge, seen, dir } = setup(t, [], [decision(1)]);
+  await runtime.start({ mode: 'planning', run_mode: 'autonomous' });
+  try {
+    runtime.pause();
+    await until(() => runtime.snapshot().controls.paused_at === 1, 'first decision held');
+  } finally {
+    runtime.stop();
+    await runtime.current().done;
+  }
+  assert.equal(readGames(dir)[0].result.end_reason, 'stopped');
+  assert.deepEqual(seen, []);
+  assert.deepEqual(bridge.moves, []);
 });
 
 test('the Table receives turn, priority, stack and combat from new seat observations between decisions', async t => {

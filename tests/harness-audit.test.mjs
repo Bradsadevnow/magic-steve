@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { auditGame, misleadingHint, summarize } from '../tools/harness-audit.mjs';
-import { parseReply, repairJson, validateReply } from '../server/magic/decide.mjs';
+import { parseReply, renderDecision, repairJson, validateReply } from '../server/magic/decide.mjs';
 import { applyOps, checkAtomicTaskText } from '../server/magic/plans.mjs';
 import { brokenOpHint, salvageOps } from '../server/magic/play.mjs';
 
@@ -86,8 +86,6 @@ test('a retry hint is misleading when it blames a list item or a life criterion 
 });
 
 // ---- regressions from recorded games ------------------------------------------------------------------------------
-// Each "todo" states what the harness should do with an input Steve really sent. They fail today and are reported
-// without failing the suite; when a fix lands, drop the todo so the case keeps it fixed.
 
 test('Gemma\'s escaped quotes (\\") are repaired, so a planning reply keeps all of its ops', () => {
   const raw = cases.escaped_quotes_plan.raw;
@@ -119,11 +117,22 @@ test('a block onto a flying attacker is refused by the harness before it reaches
     assert.match(verdict.error, /flying/i);
   });
 
-test('a choice the blockers prompt lists is not refused as "not a block"',
-  { todo: 'today the listed Blast Zone activation is refused and the runtime passes; either accept it or stop listing it' }, () => {
-    const verdict = validateReply(cases.activation_at_blockers.reply, cases.activation_at_blockers.position);
-    assert.equal(verdict.ok, true);
-  });
+test('declaring blockers lists only blockers and leaves Blast Zone available at priority', () => {
+  const { position, reply } = cases.activation_at_blockers;
+  const [activation, blocker] = position.choices;
+  const prompt = renderDecision(position);
+  const blockOptions = prompt.split('=== AVAILABLE BLOCKERS')[1];
+  assert.ok(blockOptions);
+  assert.match(blockOptions, /Abomination of Llanowar.*"p47"/u);
+  assert.doesNotMatch(blockOptions, /Blast Zone|"p33"/u);
+  assert.equal(validateReply(reply, position).ok, false);
+  assert.equal(validateReply({ choice: 'no' }, position).passed, true);
+  assert.match(validateReply({ blockers: `${blocker.id}:p19` }, position).error, /menace/u);
+
+  const priority = { ...position, message: 'Play spells and abilities', choices: [activation] };
+  assert.match(renderDecision(priority), /Blast Zone.*"p33"/u);
+  assert.deepEqual(validateReply(reply, priority).args, { choice: 'p33' });
+});
 
 test('every recorded atomic-task refusal: purpose, payment, trigger and timing pass; two decisions are still refused', () => {
   const one = ['Cast Thoughtseize to see their hand and force a discard.', 'Tap Snow-Covered Island and cast Aether Vial.',

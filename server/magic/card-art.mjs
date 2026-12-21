@@ -21,6 +21,9 @@ const tokenBaseName = (name) => {
   return m ? m[1].trim() : null;
 };
 
+// Token faces used to share a name-only cache entry with the first face returned by Scryfall.
+const assetKey = name => tokenBaseName(name) ? `token-face-v2:${name}` : name;
+
 async function fetchWithRetry(url, { fetchImpl, accept }) {
   // Scryfall says "slow down" with 429: wait as it asks (a second at most) and try again, twice at most.
   for (let tries = 0; ; tries++) {
@@ -39,7 +42,11 @@ async function searchTokenCard(baseName, fetchImpl) {
   if (!res.ok) return { missing: false, card: null };
   const body = await res.json();
   const list = Array.isArray(body?.data) ? body.data : [];
-  const card = list.find((c) => c?.image_uris?.art_crop || c?.card_faces?.[0]?.image_uris?.art_crop) ?? list[0] ?? null;
+  // An exact name search can return a double-sided token with the matching face on its back.
+  const name = baseName.toLowerCase();
+  const faces = list.flatMap(c => c?.card_faces?.length ? c.card_faces : [c])
+    .filter(face => String(face?.name ?? '').trim().toLowerCase() === name);
+  const card = faces.find(face => face.image_uris?.art_crop) ?? faces[0] ?? null;
   return { missing: !card, card };
 }
 
@@ -47,7 +54,7 @@ async function searchTokenCard(baseName, fetchImpl) {
 export async function cardArt(name, { fetchImpl = fetch } = {}) {
   const clean = String(name || '').trim().slice(0, 141);
   if (!clean || misses.has(clean.toLowerCase())) return null;
-  const file = fileFor(clean);
+  const file = fileFor(assetKey(clean));
   if (fs.existsSync(file)) return file;
   const job = queue.then(async () => {
     if (fs.existsSync(file)) return file;
@@ -57,7 +64,7 @@ export async function cardArt(name, { fetchImpl = fetch } = {}) {
       if (token) {
         const found = await searchTokenCard(token, fetchImpl);
         if (found.missing) { misses.add(clean.toLowerCase()); return null; }
-        const artUrl = found.card?.image_uris?.art_crop || found.card?.card_faces?.[0]?.image_uris?.art_crop;
+        const artUrl = found.card?.image_uris?.art_crop;
         if (!artUrl) { misses.add(clean.toLowerCase()); return null; }
         res = await fetchWithRetry(artUrl, { fetchImpl, accept: 'image/*' });
       } else {
@@ -121,7 +128,7 @@ export async function cardInfo(name, { fetchImpl = fetch, catalog = loadCatalog 
   const known = cardByName(catalog(), clean);
   if (known) return fromCatalog(known);
   if (infoMisses.has(clean.toLowerCase())) return null;
-  const file = infoFileFor(clean);
+  const file = infoFileFor(assetKey(clean));
   if (fs.existsSync(file)) {
     try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { /* re-fetch */ }
   }
