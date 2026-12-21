@@ -19,7 +19,7 @@ import { interviewMessages } from './starter-interview.mjs';
 import { DECK_LOOKUP_NAMES, deckCardNames, deckLookupText, deckSheet, groundingCheckNote, namedDeckCards, readCards, verifiedForPrompt } from './card-grounding.mjs';
 import { lessonFor, lessonsFile, readLessons } from './lessons.mjs';
 import { measure, readGame } from './probes.mjs';
-import { checkPlaytest, decidePlaytest, everyGame, filePlaytest, PLAYTEST_PROMPT, playtestLines, playtestReadsFrom, playtestResults, playtestsFrom, probeMenu } from './playtests.mjs';
+import { checkPlaytest, current as currentRevision, decidePlaytest, everyGame, filePlaytest, PLAYTEST_PROMPT, recordVerdict, VERDICT_STATUS, playtestLines, playtestReadsFrom, playtestResults, playtestsFrom, probeMenu } from './playtests.mjs';
 
 export const COMMANDER_GAME = 'Commander Two Player Duel';
 export const COMMANDER_DECK = 'Variant Magic - Commander';
@@ -58,7 +58,10 @@ export const BREW_REPLY_MAX = 30000;
 //  10 2026-12-20: playtests (probes.mjs, playtests.mjs). Deck-agnostic probes count from the game records, each value
 //     tagged with its evidence quality; questions Steve proposes are versioned (the original is never edited) and Brad
 //     tracks or dismisses them. Games record the list they played, so draft games count too.
-export const WORKSHOP_VERSION = 10;
+//  11 2026-12-20: hypotheses. A playtest's id is carried through Brew extraction into the beliefs it tests (linked
+//     only when unambiguous; Brad links the rest by hand), and Brad's verdict, recorded with the revision and games it
+//     judged, is what changes a linked belief's validation status in Deck Memory.
+export const WORKSHOP_VERSION = 11;
 export const BREW_LOOKUPS = 3;
 
 // The Workshop's word on a Brew turn's edit (the authoritative result, never Steve's description of it).
@@ -279,7 +282,7 @@ export function gameLine(game, { recaps = BREW_GAME_RECAPS } = {}) {
     (recaps && game.recap ? ': Steve’s postgame read: ' + game.recap : '');
 }
 
-export function createWorkshop({ db, callModel, load = loadCatalog, directory = gamesDir, shared = () => '', toolsOn = () => true, recall = async () => ({ memories: [] }), readWholeDeck = () => false }) {
+export function createWorkshop({ db, callModel, beliefs = null, load = loadCatalog, directory = gamesDir, shared = () => '', toolsOn = () => true, recall = async () => ({ memories: [] }), readWholeDeck = () => false }) {
   function store() {
     const conn = db();
     conn.exec('CREATE TABLE IF NOT EXISTS workshop_decks (id TEXT PRIMARY KEY, generation INTEGER NOT NULL, data TEXT NOT NULL, updated TEXT NOT NULL)');
@@ -360,7 +363,49 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
   function playtestsOf(deck, catalog = load()) {
     const games = withLists(deck, history(deck.id));
     const ctx = { read: readGame, mv: name => (catalog ? cardByName(catalog, name)?.mv ?? null : null), commander: deck.draft.commander };
-    return { list: playtestResults(deck, games, ctx), every: everyGame(games, ctx) };
+    const list = playtestResults(deck, games, ctx);
+    // Each hypothesis with the Deck Memory beliefs linked to it, and unlinked ones that might be (they share a card,
+    // or extraction left a note naming it), for Brad to link by hand.
+    const all = beliefs ? beliefs.list({ deckId: `workshop:${deck.id}` }) : [];
+    for (const r of list) {
+      r.beliefs = all.filter(b => b.hypothesis?.id === r.id);
+      const names = new Set(r.cards.map(name => name.toLowerCase()));
+      r.candidates = all.filter(b => !b.hypothesis && (b.hypothesisNote?.includes(r.id) || b.cards.some(name => names.has(String(name).toLowerCase()))))
+        .slice(0, 30).map(({ id, fact, hypothesisNote }) => ({ id, fact, ...(hypothesisNote && { note: hypothesisNote }) }));
+    }
+    return { list, every: everyGame(games, ctx), memory: Boolean(beliefs) };
+  }
+
+  // Brad links a belief to a hypothesis, or unlinks it (Workshop 11). A link he makes carries the hypothesis's current
+  // revision; a belief linked after a verdict takes that verdict's status.
+  function linkBelief(id, { generation, playtest: which, fact, unlink = false } = {}) {
+    if (!beliefs) throw new Error('Deck Memory is not available here.');
+    const deck = current(id, generation);
+    const entry = deck.playtests?.find(item => item.id === which);
+    if (!entry) throw new Error('That playtest is not on this deck.');
+    const last = entry.verdicts?.at(-1);
+    beliefs.set({ deckId: `workshop:${deck.id}`, factId: fact, reason: `hypothesis:${entry.id}:${unlink ? 'unlink' : 'link'}`,
+      hypothesis: unlink ? null : { deck: `workshop:${deck.id}`, id: entry.id, revision: currentRevision(entry).revision ?? entry.revisions.length, by: 'brad', at: new Date().toISOString(),
+        ...(last && { verdict: { verdict: last.verdict, revision: last.revision, games: last.conditions.games, at: last.at } }) },
+      evidenceStatus: unlink ? null : last ? VERDICT_STATUS[last.verdict] : null });
+    return detail(id);
+  }
+
+  // Brad's verdict on a hypothesis (Workshop 11): recorded on it with the revision and games it judged, then applied to
+  // the linked beliefs' validation status. Supported means supported under the conditions tested.
+  function judge(id, { generation, playtest: which, verdict, note = '' } = {}) {
+    const deck = current(id, generation);
+    const entry = deck.playtests?.find(item => item.id === which);
+    if (!entry) throw new Error('That playtest is not on this deck.');
+    const tests = playtestsOf(deck);
+    const result = tests.list.find(item => item.id === entry.id);
+    const record = recordVerdict(entry, result, { verdict, note, at: new Date().toISOString() });
+    write(deck);
+    for (const belief of result.beliefs ?? []) {
+      beliefs.set({ deckId: `workshop:${deck.id}`, factId: belief.id, reason: `verdict:${entry.id}:${verdict}`, evidenceStatus: VERDICT_STATUS[verdict],
+        hypothesis: { ...belief.hypothesis, verdict: { verdict, revision: record.revision, games: record.conditions.games, at: record.at } } });
+    }
+    return detail(id);
   }
 
   function detail(id) {
@@ -787,7 +832,8 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
         fact: m.fact,
         category: m.category,
         source: lesson.source,
-        ...(lesson.source === 'brew' && { status: 'untested in play' }),
+        ...(lesson.source === 'brew' && { status: m.evidenceStatus === 'supported_in_play' ? 'supported in play under the conditions Brad judged'
+          : m.evidenceStatus === 'refuted_in_play' ? 'refuted in play under the conditions Brad judged' : 'untested in play' }),
         ...(m.cardRelevance != null && { cardRelevance: m.cardRelevance }),
       };
     });
@@ -1246,7 +1292,7 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
     return imported ? detail(imported.id) : importDeck(source.path, undefined, { format: cleanFormat });
   }
 
-  return { create, list, detail, change, decide, evaluate, playtest, search, pool, research, chat, save, resolve, history, importSources, importOptions, importDeck, analysis,
+  return { create, list, detail, change, decide, evaluate, playtest, linkBelief, judge, search, pool, research, chat, save, resolve, history, importSources, importOptions, importDeck, analysis,
     deckChoices, resolveDeck, commanderChoices, resolveCommander, openStock, archiveBrew, interview, clearBrew };
 }
 

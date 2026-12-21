@@ -5952,3 +5952,20 @@ body.pp-seat-steven .pp-app h2 { color: #cdb8ff; }
 .playtest-legend small { margin-right: 8px; }
 .workshop-ladder-step.is-estimate { border-style: dashed; }
 @media (max-width: 760px) { .playtest-criteria { grid-template-columns: 1fr; } .playtest-row { grid-template-columns: 1fr 26px; } .playtest-field { grid-column: 1 / -1; } }
+
+/* Workshop 11: hypotheses (beliefs a playtest tests, and Brad's verdict) */
+.hypothesis-beliefs, .hypothesis-verdict { display: grid; gap: 6px; padding: 8px 10px; border-radius: 12px; background: #ffffff08; border: 1px solid #ffffff10; }
+.hypothesis-belief { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; align-items: center; padding: 6px 9px; border-radius: 10px; font-size: .78rem; color: #efe6f8;
+  background: linear-gradient(90deg, #d99be81c, transparent); border-left: 3px solid #d99be8; }
+.hypothesis-belief.is-supported_in_play { border-left-color: #8be0a8; background: linear-gradient(90deg, #8be0a822, transparent); box-shadow: 0 0 10px #8be0a822; }
+.hypothesis-belief.is-refuted_in_play { border-left-color: #f48c76; background: linear-gradient(90deg, #f48c7622, transparent); }
+.hypothesis-belief-status { font-size: .7rem; color: #cdbfe0; white-space: nowrap; }
+.hypothesis-link-row { display: grid; grid-template-columns: 1fr auto; gap: 6px; }
+.hypothesis-pick { min-width: 0; }
+.workshop-experiment-verdict.is-testing { background: linear-gradient(135deg, #4a3a1f99, #2c2340cc); box-shadow: 0 0 12px #f0c27a44; }
+.memory-hypothesis-tag { margin: 4px 0; padding: 4px 10px; border-radius: 999px; display: inline-block; font-size: .76rem; color: #fff;
+  background: linear-gradient(135deg, #6b4bd255, #d066c855); border: 1px solid #c9a4ff66; box-shadow: 0 0 10px #c98cf044; }
+.memory-hypothesis-tag.is-supported { background: linear-gradient(135deg, #2f7a5455, #3a6bb055); border-color: #8be0a888; box-shadow: 0 0 12px #8be0a855; }
+.memory-hypothesis-tag.is-refuted { background: linear-gradient(135deg, #8a3a2f55, #6a2f6a55); border-color: #f48c7688; }
+.memory-hypothesis-tag.is-unlinked { background: #ffffff0a; border-style: dashed; color: #e8dcf5; box-shadow: none; }
+@media (max-width: 760px) { .hypothesis-belief { grid-template-columns: 1fr; } }

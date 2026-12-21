@@ -515,6 +515,7 @@ export class Workshop {
       card.append(read);
     }
     if (t.note) card.append(this.node('p', 'Your note: ' + t.note, 'workshop-swap-note'));
+    if (t.status !== 'proposed' && t.status !== 'dismissed') card.append(this.hypothesisBeliefs(t), this.hypothesisVerdict(t));
     const actions = this.node('div', '', 'workshop-swap-actions');
     const decide = decision => void this.run(async () => {
       await this.apply('playtest', { playtest: t.id, decision });
@@ -525,6 +526,69 @@ export class Workshop {
     else actions.append(this.button('🗑 Dismiss', () => decide('dismiss'), 'btn sm quiet workshop-swap-reject'));
     card.append(actions);
     return card;
+  }
+
+  // Hypotheses (Workshop 11): the Deck Memory beliefs a playtest tests, linked by its id, and your verdict on them.
+  hypothesisBeliefs(t) {
+    const box = this.node('section', '', 'hypothesis-beliefs');
+    box.append(this.node('h5', '🧠 Beliefs it tests', 'playtest-probe-title'));
+    if (!this.deck?.playtests?.memory) { box.append(this.node('small', 'Deck Memory isn’t available here.', 'table-status')); return box; }
+    const STATUS = { supported_in_play: '✓ supported in play', refuted_in_play: '✗ refuted in play', untested_hypothesis: '🧪 untested in play' };
+    if (!t.beliefs.length) box.append(this.node('small', 'No belief linked yet. Extraction links the beliefs that state this claim; link others here.', 'table-status'));
+    for (const b of t.beliefs) {
+      const row = this.node('div', '', 'hypothesis-belief is-' + (b.evidenceStatus ?? 'untested_hypothesis'));
+      row.append(this.node('span', b.fact, 'hypothesis-belief-fact'), this.node('span', STATUS[b.evidenceStatus] ?? b.evidenceStatus ?? '', 'hypothesis-belief-status'),
+        this.button('Unlink', () => void this.run(async () => { await this.apply('belief', { playtest: t.id, fact: b.id, unlink: true }); this.say(`Unlinked from ${t.id}.`); }), 'btn sm quiet'));
+      row.title = b.hypothesis?.by === 'brad' ? 'You linked this' : 'Linked by extraction';
+      box.append(row);
+    }
+    if (t.candidates.length) {
+      const pick = this.node('select', '', 'workshop-filter-input hypothesis-pick');
+      pick.setAttribute('aria-label', `Link a belief to ${t.id}`);
+      pick.append(new Option('Link a belief…', ''));
+      for (const c of t.candidates) pick.append(new Option((c.note ? '⚠ ' : '') + c.fact.slice(0, 110), String(c.id)));
+      const link = this.button('🔗 Link', () => void this.run(async () => {
+        if (!pick.value) return;
+        await this.apply('belief', { playtest: t.id, fact: Number(pick.value) });
+        this.say(`Linked to ${t.id}.`);
+      }), 'btn sm');
+      const row = this.node('div', '', 'hypothesis-link-row');
+      row.append(pick, link);
+      box.append(row);
+    }
+    return box;
+  }
+
+  hypothesisVerdict(t) {
+    const box = this.node('section', '', 'hypothesis-verdict');
+    const v = t.verdict;
+    if (v) {
+      const opp = Object.entries(v.conditions.opponents ?? {}).map(([name, n]) => `${name}${n > 1 ? ' ×' + n : ''}`).join(', ');
+      const p = this.node('p', '', 'workshop-experiment-verdict is-' + (v.verdict === 'supported' ? 'keep' : v.verdict === 'refuted' ? 'revert' : 'testing'));
+      p.append(this.node('b', 'Your verdict: ' + v.label), this.node('span', ` · revision ${v.revision} · ${v.conditions.games} game${v.conditions.games === 1 ? '' : 's'}${opp ? ' vs ' + opp : ''} · ${String(v.at).slice(0, 10)}${v.note ? ' · “' + v.note + '”' : ''}`));
+      p.title = 'Holds under the conditions tested: these games, this revision of the question.\n' + (v.evidence ?? []).join('\n');
+      box.append(p);
+      if (v.stale) box.append(this.node('p', '↻ More games or a revision since this verdict. It still stands for what it judged.', 'workshop-experiment-said'));
+      if (t.verdicts.length > 1) {
+        const old = this.node('details', '', 'playtest-original');
+        old.append(this.node('summary', `📜 Earlier verdicts (${t.verdicts.length - 1})`));
+        for (const e of t.verdicts.slice(0, -1).reverse()) old.append(this.node('p', `${e.label} · revision ${e.revision} · ${e.conditions.games} games · ${String(e.at).slice(0, 10)}${e.note ? ' · “' + e.note + '”' : ''}`));
+        box.append(old);
+      }
+    }
+    const actions = this.node('div', '', 'workshop-swap-actions');
+    const note = this.node('input', '', 'workshop-filter-input workshop-swap-input');
+    note.placeholder = 'Note (optional)';
+    note.maxLength = 300;
+    note.setAttribute('aria-label', `Verdict note on ${t.id}`);
+    const judge = verdict => void this.run(async () => {
+      await this.apply('judge', { playtest: t.id, verdict, note: note.value });
+      this.say(`${t.id}: verdict saved${t.beliefs.length ? `, and ${t.beliefs.length} linked belief${t.beliefs.length === 1 ? '' : 's'} updated in Deck Memory` : ''}.`);
+    });
+    const judgeBtn = (label, verdict, cls) => { const b = this.button(label, () => judge(verdict), cls); b.disabled = !t.games; if (!t.games) b.title = 'No games counted yet'; return b; };
+    actions.append(note, judgeBtn('✓ Supported', 'supported', 'btn sm workshop-swap-accept'), judgeBtn('⏳ Keep testing', 'testing', 'btn sm quiet'), judgeBtn('✗ Refuted', 'refuted', 'btn sm quiet workshop-swap-reject'));
+    box.append(actions);
+    return box;
   }
 
   /** A source chip opens what it points at: a research id in Steve's research tab, or a swap on the board. */

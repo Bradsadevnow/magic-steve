@@ -72,7 +72,7 @@ import { keepEpisode, listGuestMemories, listMemoryLibrary, MEMORY_RECALL_WINDOW
 import { addMemoryLink, isSuggestingLinks, linkAfterReview, linkPassStatus, listMemoryLinks, listMemoryMerges, listReplacedMemories, removeMemoryLink, reviewMemoryLink, reviewMemoryMerge, startLinkPass } from './memory-links.mjs';
 import { listRetiredMemories, reviveMemory, sleepOnMemories } from './memory-sleep.mjs';
 import { applyKnowledgeOp, getDomainTree, getKnowledgeNode, listDomains, listKnowledge, recordApplication } from './knowledge.mjs';
-import { assertExchangeScope, assertFactScope, assertProposalScope, clearDeckMemory, createDeckMemoryBranch, fileWorkshopGameExchange, getDeckMemoryRevision, listDeckBranches, listDeckMemoryRevisions, restoreDeckMemoryRevision, snapshotDeckMemory } from './deck-memory.mjs';
+import { assertExchangeScope, assertFactScope, assertProposalScope, clearDeckMemory, listDeckBeliefs, setBeliefHypothesis, createDeckMemoryBranch, fileWorkshopGameExchange, getDeckMemoryRevision, listDeckBranches, listDeckMemoryRevisions, restoreDeckMemoryRevision, snapshotDeckMemory } from './deck-memory.mjs';
 import { ensureMtgDomain } from './knowledge-domains/mtg.mjs';
 import { admitKnowledgeFromEvidence } from './knowledge-admission.mjs';
 import { buildMtgKnowledgeQuery, recallKnowledge, renderKnowledgeBlock } from './knowledge-recall.mjs';
@@ -253,6 +253,8 @@ async function buildWorkshopReferences() {
 const workshopModel = ({ messages }) => callChat({ messages, maxTokens: 8192, timeoutMs: 300000, enableThinking: false }, getChatConfig());
 const workshop = createWorkshop({
   db: getDb, callModel: workshopModel,
+  // Hypotheses (Workshop 11): beliefs in Deck Memory that playtests link to, and Brad's verdicts on them.
+  beliefs: { list: listDeckBeliefs, set: setBeliefHypothesis },
   shared: () => renderKnowledgeBlock(listKnowledge({ domain: 'mtg' }).filter(node => node.standing === 'supported').slice(0, 8)),
   toolsOn: () => toolsEnabled() && !toolState('main').frozen,
   recall: recallMagicMemory,
@@ -870,7 +872,7 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 400, { ok: false, error: error.message });
     }
   }
-  const workshopRoute = pathname.match(/^\/api\/workshop(?:\/([0-9a-f-]{36})(?:\/(edit|chat|save|deal|recap|game|analysis|train|interview|clear|pool|research|consider|evaluate|playtest))?)?$/u);
+  const workshopRoute = pathname.match(/^\/api\/workshop(?:\/([0-9a-f-]{36})(?:\/(edit|chat|save|deal|recap|game|analysis|train|interview|clear|pool|research|consider|evaluate|playtest|belief|judge))?)?$/u);
   if (workshopRoute || pathname === '/api/workshop/setup' || pathname === '/api/workshop/import') {
     if (!isLocalRequest(req) || (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`)) {
       return sendJson(res, 403, { ok: false, error: 'Workshop is local only.' });
@@ -912,6 +914,8 @@ const server = http.createServer(async (req, res) => {
       if (action === 'consider') return answer({ deck: workshop.decide(id, body) });
       if (action === 'evaluate') return answer({ deck: workshop.evaluate(id, body) });
       if (action === 'playtest') return answer({ deck: workshop.playtest(id, body) });
+      if (action === 'belief') return answer({ deck: workshop.linkBelief(id, body) });
+      if (action === 'judge') return answer({ deck: workshop.judge(id, body) });
       if (action === 'interview') return answer({ steps: workshop.interview(id) });
       if (action === 'clear') {
         if (chatsInProgress) return sendJson(res, 409, { ok: false, error: 'Wait for Steve to finish his current reply.' });

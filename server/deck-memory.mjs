@@ -463,3 +463,37 @@ export function assertExchangeScope(d, exchangeId, scope = {}) {
   const row = d.prepare('SELECT id, deck_id, memory_branch FROM training_exchanges WHERE id = ?').get(Number(exchangeId));
   return assertRowScope(row, scope, 'Conversation');
 }
+
+// ── Hypothesis links (Workshop 11, 2026-12-20) ───────────────────────────────────────────────────────────────────
+// A deck belief's hypothesis link and Brad's validation status live in its catalog check and evidence status, which
+// every deck-memory revision snapshots. Each change commits a revision, so what a belief was linked to and how it was
+// judged stays on record.
+const parseCheck = json => { try { return JSON.parse(json || 'null') ?? null; } catch { return null; } };
+
+/** A deck's active beliefs with their hypothesis link (or null), for the Workshop's playtests. */
+export function listDeckBeliefs({ deckId, branch = 'main', db = getDb() } = {}) {
+  if (!deckId) return [];
+  return db.prepare(`SELECT id, key, fact, category, card_names_json, evidence_status, catalog_check_json FROM ltm_facts
+    WHERE generation = 2 AND kind = 'fact' AND status = 'active' AND deck_id = ? AND memory_branch = ? ORDER BY id`).all(String(deckId), String(branch || 'main'))
+    .map(row => {
+      const check = parseCheck(row.catalog_check_json);
+      return { id: row.id, key: row.key, fact: row.fact, category: row.category, cards: parseCheck(row.card_names_json) ?? [],
+        evidenceStatus: row.evidence_status, hypothesis: check?.hypothesis ?? null, hypothesisNote: check?.hypothesisNote ?? null };
+    });
+}
+
+/**
+ * Sets (or with hypothesis null, removes) a belief's hypothesis link, and optionally its evidence status, then commits
+ * a deck-memory revision. Only Brad's actions call this: a link he makes or a verdict he gives.
+ */
+export function setBeliefHypothesis({ deckId, factId, hypothesis, evidenceStatus = null, reason, db = getDb() } = {}) {
+  const row = db.prepare(`SELECT * FROM ltm_facts WHERE id = ? AND generation = 2 AND status = 'active' AND deck_id = ?`).get(Number(factId), String(deckId));
+  if (!row) throw new Error('That belief is not in this deck\'s memory.');
+  const check = parseCheck(row.catalog_check_json) ?? { claim: 'strategic', status: 'hypothesis' };
+  const { hypothesis: _old, hypothesisNote: _note, ...rest } = check;
+  const next = hypothesis === undefined ? check : hypothesis === null ? rest : { ...rest, hypothesis };
+  db.prepare('UPDATE ltm_facts SET catalog_check_json = ?, evidence_status = COALESCE(?, evidence_status) WHERE id = ?')
+    .run(JSON.stringify(next), evidenceStatus, row.id);
+  const revision = commitDeckMemoryRevision(db, row.deck_id, row.memory_branch || 'main', reason || `hypothesis:${row.id}`);
+  return { id: row.id, hypothesis: next.hypothesis ?? null, evidenceStatus: evidenceStatus ?? row.evidence_status, revision };
+}

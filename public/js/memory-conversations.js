@@ -382,6 +382,9 @@ export class MemoryConversations {
       element(this.document, 'h3', proposal.fact), element(this.document, 'p', proposal.rationale, 'subtext'));
     if (proposal.action === 'correction') row.append(element(this.document, 'p', `Current memory · ${proposal.target}`, 'subtext'));
     if (proposal.cardNames?.length) row.append(element(this.document, 'p', `🃏 ${proposal.cardNames.join(' · ')}`, 'memory-card-names'));
+    // Hypotheses (Workshop 11): the playtest this belief tests, or why extraction left it unlinked.
+    if (proposal.grounding?.hypothesis) row.append(element(this.document, 'p', `🔬 Tests hypothesis ${proposal.grounding.hypothesis.id} (revision ${proposal.grounding.hypothesis.revision})`, 'memory-hypothesis-tag'));
+    else if (proposal.grounding?.hypothesisNote) row.append(element(this.document, 'p', `🔬 ${proposal.grounding.hypothesisNote}`, 'memory-hypothesis-tag is-unlinked'));
     appendMemoryEvidence(this.document, row, proposal.evidence, this.activityLabel);
     const grounding = proposal.grounding;
     if (grounding?.game && grounding.checks?.length) {

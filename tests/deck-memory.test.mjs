@@ -871,3 +871,85 @@ test('situated recall filters ineligible categories, ranks with 7 factors, and p
   assert.deepEqual(tuning.filteredOut.find(item => item.id === example.id)?.missing, ['Forest']);
   assert.ok(tuning.skipped.some(item => item.reason === 'entity_slots'));
 });
+
+test('a hypothesis id is carried from the Brew turn that filed it through extraction and approval, and only when unambiguous', async (t) => {
+  const previousKey = process.env.STEVE_OPENAI_API_KEY;
+  const previousBrain = process.env.STEVE_BRAIN;
+  delete process.env.STEVE_OPENAI_API_KEY;
+  process.env.STEVE_BRAIN = 'local';
+  const { load, setCleanup } = makeTempServer(t);
+  const memory = await load('memory.mjs');
+  const { fileWorkshopBrewExchange, listDeckBeliefs, setBeliefHypothesis, getDeckMemoryRevision } = await load('deck-memory.mjs');
+  const extraction = await load('memory-extraction.mjs');
+  const { listMemoryLibrary } = await load('memory-recall.mjs');
+  const db = memory.initMemoryStore();
+  let reply = () => ({ proposals: [] });
+  const seen = [];
+  const mock = http.createServer((req, res) => {
+    let raw = '';
+    req.on('data', chunk => { raw += chunk; });
+    req.on('end', () => {
+      const body = JSON.parse(raw);
+      seen.push(body.messages);
+      const { turns } = JSON.parse(body.messages[1].content);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(reply(turns)) }, finish_reason: 'stop' }], model: 'mock' }));
+    });
+  });
+  await new Promise(resolve => mock.listen(0, '127.0.0.1', resolve));
+  setCleanup(() => {
+    mock.close();
+    if (previousKey !== undefined) process.env.STEVE_OPENAI_API_KEY = previousKey;
+    if (previousBrain === undefined) delete process.env.STEVE_BRAIN; else process.env.STEVE_BRAIN = previousBrain;
+    memory.closeMemoryStore();
+  });
+  memory.saveLlmConfig({ baseUrl: `http://127.0.0.1:${mock.address().port}/v1`, model: 'mock' });
+  const T1 = '2026-12-20T10:00:00.000Z';
+  const T2 = '2026-12-20T10:05:00.000Z';
+  const rev = (question, at) => ({ question, cards: ['Darksteel Monolith'], probes: [], supports_if: 'a', weakens_if: 'b', memories: [], at, by: 'steve', revision: 1 });
+  db.exec('CREATE TABLE IF NOT EXISTS workshop_decks (id TEXT PRIMARY KEY, generation INTEGER NOT NULL, data TEXT NOT NULL, updated TEXT NOT NULL)');
+  db.prepare('INSERT INTO workshop_decks VALUES (?, 1, ?, ?)').run('456', JSON.stringify({
+    draft: { name: 'Eldrazi', commander: 'Kozilek, the Great Distortion', cards: [{ name: 'Darksteel Monolith', count: 1 }, { name: 'Wastes', count: 30 }] },
+    // Two hypotheses about the same card: card identity alone can't tell them apart.
+    playtests: [{ id: 'p1', status: 'proposed', revisions: [rev('Does Darksteel Monolith arrive too late to matter?', T1)] },
+      { id: 'p2', status: 'proposed', revisions: [rev('Is Darksteel Monolith worth it once it survives an untap?', T1)] }],
+  }), new Date().toISOString());
+  const GUIDE = 'Darksteel Monolith usually arrives too late to influence the game, so treat it as a late bonus.';
+  const LATER = 'If Darksteel Monolith survives an untap, it is a huge mana jump for the rest of the game.';
+  const filed = fileWorkshopBrewExchange({ deckId: 'workshop:456', deckName: 'Eldrazi', db, turns: [
+    { message: 'Write the pilot\'s guide.', reply: GUIDE, at: T1 },
+    { message: 'And Monolith?', reply: LATER, at: T2 },
+  ] });
+  const base = { about: 'steve', action: 'new', targetId: null, reason: 'Pilots the deck.' };
+  reply = turns => {
+    const guide = turns.find(turn => turn.text === GUIDE).id;
+    const later = turns.find(turn => turn.text === LATER).id;
+    return { proposals: [
+      { ...base, key: 'monolith_late', category: 'tactics', fact: 'Steve believes Darksteel Monolith arrives too late to matter.', hypothesis: 'p1', evidence: [{ turnId: guide, quote: GUIDE }] },
+      // p2 was filed in the guide turn, but this belief quotes the later one.
+      { ...base, key: 'monolith_untap', category: 'tactics', fact: 'Steve believes Darksteel Monolith is huge once it survives an untap.', hypothesis: 'p2', evidence: [{ turnId: later, quote: LATER }] },
+      { ...base, key: 'monolith_bonus', category: 'game_plan', fact: 'Steve treats Darksteel Monolith as a late bonus.', hypothesis: 'p9', evidence: [{ turnId: guide, quote: 'treat it as a late bonus' }] },
+    ] };
+  };
+  const { exchange, dropped } = await extraction.extractMemoryExchange(filed.exchangeId, { byTurn: false });
+  const sent = JSON.parse(seen.at(-1)[1].content);
+  assert.deepEqual(sent.hypotheses, ['p1: Does Darksteel Monolith arrive too late to matter?', 'p2: Is Darksteel Monolith worth it once it survives an untap?']);
+  assert.match(seen.at(-1)[0].content, /the same claim, not just the same card/u);
+  const byKey = Object.fromEntries(exchange.proposals.map(p => [p.key, p.grounding]));
+  assert.deepEqual(byKey.monolith_late.hypothesis, { deck: 'workshop:456', id: 'p1', revision: 1 });
+  assert.match(byKey.monolith_untap.hypothesisNote, /quotes no turn where p2 was filed/u);
+  assert.match(byKey.monolith_bonus.hypothesisNote, /p9 was not filed/u);
+  assert.ok(dropped.some(d => /Left unlinked from p2/u.test(d.why)), 'unlinked beliefs are noted, not dropped');
+  // Approval carries the link onto the belief; Brad's verdict then changes its status, in a new deck-memory revision.
+  const approved = memory.reviewProposal(exchange.proposals.find(p => p.key === 'monolith_late').id, 'approved');
+  const [belief] = listDeckBeliefs({ deckId: 'workshop:456', db });
+  assert.deepEqual([belief.hypothesis.id, belief.evidenceStatus], ['p1', 'untested_hypothesis']);
+  assert.equal(listMemoryLibrary({ deckId: 'workshop:456' })[0].hypothesis.id, 'p1');
+  const set = setBeliefHypothesis({ deckId: 'workshop:456', factId: approved.admittedFact.id, db, evidenceStatus: 'supported_in_play', reason: 'verdict:p1:supported',
+    hypothesis: { ...belief.hypothesis, verdict: { verdict: 'supported', revision: 1, games: 6, at: T2 } } });
+  const snap = getDeckMemoryRevision({ deckId: 'workshop:456', revision: set.revision, db });
+  assert.equal(snap.items[0].evidence_status, 'supported_in_play');
+  assert.equal(JSON.parse(snap.items[0].catalog_check_json).hypothesis.verdict.games, 6);
+  const before = getDeckMemoryRevision({ deckId: 'workshop:456', revision: set.revision - 1, db });
+  assert.equal(before.items[0].evidence_status, 'untested_hypothesis', 'the earlier revision keeps the belief as it was');
+});

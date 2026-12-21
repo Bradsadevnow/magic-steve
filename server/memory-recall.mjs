@@ -106,6 +106,8 @@ function describeMemory(row, traceQuery, recent) {
     ...row, about: row.deck_id ? 'deck' : (row.provenance === 'steve_self' ? 'steve' : 'user'), reactions: [...new Set(cleanTags)], keywords: [...new Set(keywords)], date: usable.at(-1)?.created_at || row.created_at,
     affect: parseAffectSnapshot(row.affect_json),
     ...(grounding?.kind === 'game_premises' && { gameGrounding: grounding }),
+    // The hypothesis a deck belief is linked to, and Brad's verdict on it (Workshop 11).
+    ...(grounding?.hypothesis && { hypothesis: grounding.hypothesis }),
     // Every mood stamp, strongest first: more than one after a merge.
     moods: memoryMoods(row),
     sources: sourceTraces.map(source => ({ id: source.trace_id, number: source.number })),

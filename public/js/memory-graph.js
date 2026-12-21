@@ -888,6 +888,14 @@ export class MemoryGraph {
       popup.append(chips);
     }
     popup.append(this.element('p', 'memory-popup-fact', memory.fact));
+    // Hypotheses (Workshop 11): the playtest this deck belief is linked to, and Brad's verdict under the conditions tested.
+    if (memory.hypothesis) {
+      const h = memory.hypothesis;
+      const verdict = h.verdict ? { supported: '✓ supported in play', refuted: '✗ refuted in play', testing: '⏳ still testing' }[h.verdict.verdict] : '🧪 untested in play';
+      const tag = this.element('p', `memory-hypothesis-tag is-${h.verdict?.verdict ?? 'untested'}`, `🔬 Hypothesis ${h.id} · ${verdict}${h.verdict ? ` (revision ${h.verdict.revision}, ${h.verdict.games} games)` : ''}`);
+      tag.title = 'Its evidence is on the Workshop’s 🔬 Playtests tab. A verdict holds under the conditions it judged.';
+      popup.append(tag);
+    }
     if (memory.guest) {
       const home = memory.guestDeck?.startsWith('workshop:') ? 'a Workshop deck’s memory' : memory.guestDeck ? `the ${memoryLabel(memory.guestDeck.replace(/^deck-/u, ''))} deck’s memory` : 'Steve’s general memory';
       popup.append(this.element('p', 'memory-popup-guest', `↗ Lives in ${home}; here because it’s linked to a memory here.`));

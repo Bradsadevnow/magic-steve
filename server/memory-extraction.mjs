@@ -1,3 +1,4 @@
+import { hypothesesFiled, linkHypotheses, withHypothesisCheck } from './magic/playtests.mjs';
 import { randomUUID } from 'node:crypto';
 import { callChat, extractJsonProposal, getJobsConfig } from './llm.mjs';
 import fs from 'node:fs';
@@ -428,6 +429,8 @@ function validateProposals(completion, turns, targets, active, { selfOnly = fals
       prior.evidence.push(...evidence);
     } else unique.set(dedupeKey, { about, key, fact, action, targetId: target?.id ?? null, targetFact: target?.fact ?? null, category: item.category,
       rationale: item.reason.trim(), evidence, ...(grounding && { catalogCheck: grounding }),
+      // The hypothesis Steve says this belief is (Workshop 11), checked after card tagging by linkHypotheses.
+      ...(brew && typeof item.hypothesis === 'string' && item.hypothesis.trim() && { hypothesis: item.hypothesis.trim() }),
       ...(diagnostic && { diagnostics: [diagnostic] }) });
   }
 }
@@ -788,6 +791,10 @@ export async function extractMemoryExchange(id, { again = false, callModel = cal
         `This game's matchup: ${matchupLine(workshopGame.records.matchup).replace(/^You are playing/u, 'Steve played')} Set learning.against to "matchup" when the lesson is about facing this kind of opponent (the default), or "any" when it would hold against any opponent.`,
       ] : []),
     ].join('\n') : gamePrompt;
+    // Hypotheses (Workshop 11): the playtests filed in this conversation's turns, by id, so a belief can say which one it is.
+    const workshopDeck = brew && /^workshop:/u.test(deckScope.deckId ?? '') ? readWorkshopDeck(d, deckScope.deckId.slice('workshop:'.length)) : null;
+    const filed = workshopDeck ? hypothesesFiled(workshopDeck, turns.map(turn => turn.timestamp)) : [];
+    const linkFiled = (proposals, dropped) => linkHypotheses(proposals, filed, deckScope.deckId, dropped).map(withHypothesisCheck);
     const evidenceDecisions = workshopGame ? new Set(turns.flatMap(turn =>
       [...(turn.decisions ?? []), ...(turn.text ?? '').matchAll(/#(\d+)/gu)].map(value => Array.isArray(value) ? Number(value[1]) : value))) : null;
     // On the local brain a Brew conversation is extracted one question and answer at a time (2026-12-20, Brad: "tune
@@ -795,21 +802,22 @@ export async function extractMemoryExchange(id, { again = false, callModel = cal
     // cards; GPT keeps the single call.
     if (brew && (byTurn ?? config?.provider === 'local')) {
       const dropped = [];
-      const { model, proposals: byTurn } = await extractBrewByTurn(turns, { targets, active, speakerOf, config, dropped, call: callModel });
+      const { model, proposals: byTurn } = await extractBrewByTurn(turns, { targets, active, speakerOf, config, dropped, call: callModel, filed });
       let proposals = byTurn;
       await tagDeckCards(d, deckScope.deckId, proposals);
-      proposals = groundBrewProposals(proposals, { dropped });
+      proposals = linkFiled(groundBrewProposals(proposals, { dropped }), dropped);
       commitExtraction(d, id, token, model, proposals, deckScope, diagnostics);
       if (dropped.length) console.log(`Brew extraction #${id} (turn by turn): dropped ${dropped.length} candidate(s) or turn(s) that didn't check out:`, dropped);
       return { exchange: getMemoryExchange(id), replayed: false, dropped, ...(again && { cleared }) };
     }
     const completion = await callModel({
       messages: [
-        { role: 'system', content: game || brew ? [magicIdentity('learning'), game ? lessonPrompt : brewPrompt].join('\n\n') : prompt },
+        { role: 'system', content: game || brew ? [magicIdentity('learning'), game ? lessonPrompt : brewPrompt, ...(filed.length ? [HYPOTHESIS_LINE] : [])].join('\n\n') : prompt },
         { role: 'user', content: JSON.stringify({
           [game ? 'game' : brew ? 'workshopConversation' : 'savedExchange']: id,
           turns: turns.map(turn => ({ ...turn, speaker: speakerOf(turn) })),
           existingMemories: targets,
+          ...(filed.length && { hypotheses: filed.map(h => `${h.id}: ${h.question}`) }),
           ...(workshopGame && { observedFacts: [...workshopGame.records.values()].filter(record => evidenceDecisions.has(record.n))
             .map(({ evidence, ...record }) => record) }),
         }) },
@@ -822,7 +830,7 @@ export async function extractMemoryExchange(id, { again = false, callModel = cal
     let proposals = validateProposals(completion, turns, targets, active, { selfOnly, lenient, brew, workshopGame, dropped, diagnostics });
     if (brew || workshopGame) {
       await tagDeckCards(d, deckScope.deckId, proposals);
-      if (brew) proposals = groundBrewProposals(proposals, { dropped });
+      if (brew) proposals = linkFiled(groundBrewProposals(proposals, { dropped }), dropped);
     }
     if (workshopGame) proposals = await screenGameLessons(proposals, workshopGame.records, { callModel, config, dropped });
     commitExtraction(d, id, token, completion.model, proposals, deckScope, diagnostics);
@@ -841,6 +849,14 @@ export async function extractMemoryExchange(id, { again = false, callModel = cal
     }
     throw error;
   }
+}
+
+// Workshop 11: the line that asks for the hypothesis id. Only sent when hypotheses were filed in the turns given.
+const HYPOTHESIS_LINE = 'hypotheses lists the playtests Steve filed in these turns, each with its id. When a belief is the claim one of them tests (the same claim, not just the same card), add "hypothesis":"p3" to it. Leave it out when unsure: an unlinked belief is reviewed by hand.';
+
+/** A Workshop deck's stored data, read only, for the hypotheses filed in it. Null when there is none. */
+function readWorkshopDeck(d, id) {
+  try { return JSON.parse(d.prepare('SELECT data FROM workshop_decks WHERE id = ?').get(id)?.data ?? 'null'); } catch { return null; }
 }
 
 // The local shape (2026-12-20): Gemma left "evidence" out of 104 of 150 proposals when asked for the full shape, so each
@@ -892,14 +908,16 @@ const normalizedKey = text => String(text || '').toLowerCase().replace(/[^a-z0-9
  * answer plus the keys already extracted, so it can skip repeats and reuse a key when a later answer restates a belief.
  * A failed exchange is skipped and reported; the run fails only when every exchange does.
  */
-export async function extractBrewByTurn(turns, { targets = [], active = [], speakerOf, config, dropped = [], call = callChat } = {}) {
+export async function extractBrewByTurn(turns, { targets = [], active = [], speakerOf, config, dropped = [], call = callChat, filed = [] } = {}) {
   const exchanges = brewExchanges(turns);
   const kept = [];
   const seen = new Map();
   let model = null;
   let failed = 0;
   for (const [index, exchange] of exchanges.entries()) {
-    const system = [magicIdentity('learning'), localBrewPrompt,
+    const here = new Set(exchange.map(turn => turn.timestamp));
+    const hypotheses = filed.filter(h => here.has(h.at));
+    const system = [magicIdentity('learning'), localBrewPrompt, ...(hypotheses.length ? [HYPOTHESIS_LINE] : []),
       `This is exchange ${index + 1} of ${exchanges.length} from a longer Workshop interview. Extract every belief this answer states that is specific to the deck, and skip any already listed in alreadyExtracted unless this answer adds to it (then reuse its key).`].join('\n\n');
     try {
       const completion = await call({
@@ -912,6 +930,7 @@ export async function extractBrewByTurn(turns, { targets = [], active = [], spea
             // Plain lines, not objects: given {key, fact} objects, Gemma wrote its new proposals in that shape and left out
             // the evidence (2026-12-20).
             alreadyExtracted: kept.map(item => `${item.key}: ${item.fact}`),
+            ...(hypotheses.length && { hypotheses: hypotheses.map(h => `${h.id}: ${h.question}`) }),
           }) },
         ],
         maxTokens: 12000, timeoutMs: 3 * TIMEOUT_MS, enableThinking: false,
@@ -925,6 +944,7 @@ export async function extractBrewByTurn(turns, { targets = [], active = [], spea
         if (earlier) {
           // A restatement adds its quotes to the belief it repeats instead of becoming a second one.
           earlier.evidence = [...(earlier.evidence ?? []), ...(item.evidence ?? [])];
+          if (item.hypothesis && !earlier.hypothesis) earlier.hypothesis = item.hypothesis;
           continue;
         }
         kept.push(item);
