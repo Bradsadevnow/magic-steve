@@ -210,7 +210,7 @@ import { renderPlanning } from '../server/magic/plans.mjs';
 test('env 41: a field nothing reads refuses the op and rolls it back, naming the field and what is read', () => {
   const ledger = base();
   const r = applyOps(ledger, [
-    { op: 'establish', type: 'policy', text: 'Hold Bolt', kind: 'hold', cards: ['p53'], scope: { decisions: ['priority'] }, when: ['early_game'], source: 'standard_burn_play' },
+    { op: 'establish', type: 'policy', text: 'Hold Bolt', kind: 'hold', release: { mana: 20 }, cards: ['p53'], scope: { decisions: ['priority'] }, when: ['early_game'], source: 'standard_burn_play' },
   ], { planning: 2, board });
   assert.equal(r.applied.length, 0);
   assert.match(r.rejected[0].error, /^"source" was not read on this establish policy, so it would be lost and the op is refused\. source: "sources" takes knowledge, memory or rule ids/);
@@ -222,7 +222,7 @@ test('env 41: a field nothing reads refuses the op and rolls it back, naming the
 
 test('env 41: nested fields are tracked too, and an echo of the entry\'s own text is not a loss', () => {
   const nested = applyOps(base(), [
-    { op: 'establish', type: 'policy', text: 'Hold Bolt', kind: 'hold', cards: ['p53'], scope: { decisions: ['priority'], zone: 'hand' }, when: ['early_game'] },
+    { op: 'establish', type: 'policy', text: 'Hold Bolt', kind: 'hold', release: { mana: 20 }, cards: ['p53'], scope: { decisions: ['priority'], zone: 'hand' }, when: ['early_game'] },
   ], { planning: 2, board });
   assert.deepEqual(nested.rejected[0].unread_fields, ['scope.zone']);
   const echo = applyOps(base(), [{ op: 'abandon', id: 'task1', text: "Cast Mishra's Bauble", why: 'drawn out' }], { planning: 2, board });
@@ -292,9 +292,9 @@ import { readFileSync } from 'node:fs';
 test('env 44: the planning prompt\'s operation shapes are slots only: no example text, ids, cards or tags to copy', () => {
   const prompt = readFileSync(new URL('../server/magic/prompts/commander-planning.md', import.meta.url), 'utf8');
   const shapes = prompt.split('\n').filter(l => l.startsWith('{"op"') || l.startsWith('{"kind"'));
-  assert.equal(shapes.length, 13, 'environment 52 added the counters criterion; 57 the temporal objective');
+  assert.equal(shapes.length, 14, 'environment 52 added the counters criterion; 57 the temporal objective; 66 swapped keep for assess and intend');
   // Fixed vocabulary, not example content: "until" is a mode name, like "establish" is an op (environment 57).
-  const literal = new Set(['establish', 'revise', 'keep', 'strategy', 'objective', 'plan', 'task', 'policy', 'goal1', 'control', 'life', 'cast', 'zone_count', 'counters', 'opponent', 'until']);
+  const literal = new Set(['establish', 'revise', 'keep', 'assess', 'intend', 'strategy', 'objective', 'plan', 'task', 'policy', 'goal1', 'control', 'life', 'cast', 'zone_count', 'counters', 'opponent', 'until']);
   for (const line of shapes) {
     for (const [, value] of line.matchAll(/":"([^"]*)"/gu)) assert.ok(literal.has(value) || /^<[^<>]+>$/u.test(value), `"${value}" in ${line}`);
     for (const [, value] of line.matchAll(/\["([^"]*)"\]/gu)) assert.match(value, /^<[^<>]+>$/u, line);

@@ -336,3 +336,24 @@ This is the Magic Steve fork. D-001 to D-014 were made for main Steve and came w
 **Decision.** `"player": "opponent"` is judged seat by seat over the opponents still in, and holds when one of them meets it alone (the highest value for "count"/"min", the lowest for "max"). `"opponent": "<name>"` names one seat and is checked against the table. A criterion only observes; an action still names its own target. Steve wins only as the last player standing; eliminations re-plan and are recorded with his placement.
 
 **Consequence.** Environment 63. Duels read the same as before (one opponent). Three bots' deck choice, opponent-specific beliefs and politics are left to the planner and to later work. [Operator guide](MAGIC.md#four-player-commander)
+
+## D-041 The planner is anchored to the table, to its danger, and to discipline (2026-12-21, status: accepted)
+
+**Context.** In `2026-12-21_22-33-51_knowledge` (environment 65) Steve's objective "Survive Saskia's focused aggression: life min 35" at 20 life failed and was never replaced. A task then tapped his only creature for Hearthhull's Station at 15 life, while Saskia hit him for about 7 a round. He died the next round. About 45% of the planner's ops in the previous game were "keep", and one game carried 10 hold policies, three of them on Sylvan Messenger.
+
+**Decision.** Brad approved three anchors with these adjustments.
+
+- **Table read.** Facts come from the game (TABLE AT A GLANCE). An assessment is Steve's belief (`{"op":"assess","player","threat":"high|medium|low","why"}`). An intent is what he means to do (`{"op":"intend","player","intent":"attack|disrupt|avoid|ignore","why"}`). Threat and target are separate. The read is kept per opponent in `ledger.table` and shown, labelled as beliefs, to the planner and with every decision.
+- **Pressure.** These are estimates, not a death clock.
+  - *Immediate:* could every opponent's creature power reach his life before his next turn?
+  - *Sustained:* at the combat damage of the last two rounds, how many rounds are left?
+  - Two rounds or fewer, or immediate lethal, means he is in danger. In danger, the planner is told which active tasks spend his untapped creatures.
+  - A decision that taps or sacrifices his creatures (a pick of one, or an ability whose cost does) says so.
+  - The plan is guidance, not authority: the executor may decline it with `"defer": "survival"`.
+- **Discipline.**
+  - Keep only answers a flag. Elsewhere it is a recorded no-op, not a refusal.
+  - A `maintain`/`until` life threshold must already hold; an achieve (recovery) target may be above current life (this check was already in `temporalSpec`).
+  - Every hold needs a `release`: `{"mana": N}` (N lands untapped) and/or `{"tags": [...]}`. Once a release holds, the hold no longer binds.
+  - A card already held by another active hold can't be held again; revise the first hold. An exact repeat still deduplicates.
+
+**Consequence.** Environment 66. Older ledgers' holds without a release keep binding until revised. The pressure rate counts combat damage only, inferred from whose turn it was. Replaying #137–138 of the Saskia game shows the danger and names Station as spending p138, his only blocker. Whether Gemma heeds it needs a live game.

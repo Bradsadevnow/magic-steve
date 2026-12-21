@@ -6,7 +6,7 @@
  * Steve, with its structure informed by mage-bench's pilot prompt (MIT,
  * github.com/GregorStocks/mage-bench, puppeteer/prompts/default.md).
  */
-import { tableGlance, readableHistory, recentNote } from './table-view.mjs';
+import { tableGlance, readableHistory, recentNote, pressureLines } from './table-view.mjs';
 import fs from 'node:fs';
 import { blockAttackers, blockerChoices, blockError } from './block-assignment.mjs';
 import { cardByName, loadCatalog } from './catalog.mjs';
@@ -241,12 +241,18 @@ const PROMPTS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'prompts
  *      "All attack" names its creatures and the creatures that can't attack say why; combat damage in the history
  *      names the attacker with a total; a TABLE AT A GLANCE line per player, whose attacks hit whom; choosing whom
  *      to attack gets the history; the planner sees at least a whole round with the right round note; rules text
- *      without HTML entities; a pod matchup names commanders, not "unknown archetype". */
+ *      without HTML entities; a pod matchup names commanders, not "unknown archetype". Spell target picks get the glance.
+ *  66  The planner anchored (Brad, 2026-12-21, from 2026-12-21_22-33-51, where a task tapped his only blocker for
+ *      Hearthhull's Station at 15 life): a table read per opponent kept apart from the facts ("assess" threat,
+ *      "intend" attack/disrupt/avoid/ignore); PRESSURE estimates immediate danger and rounds left, shown to the
+ *      planner and with decisions, and names work and abilities that spend his blockers; the executor may defer a
+ *      planned action with "survival"; keep only answers a flag (otherwise a no-op); every hold has a release
+ *      ({"mana": N} or tags) and a card already held can't be held twice. */
 export const TABLE_ENV_VERSION = 38;
 // ENV_VERSION is every format game's environment (Modern and Commander share it; Brad moved to Modern on 2026-12-17
 // for 2-player balance). It was COMMANDER_TABLE_ENV_VERSION, and the history above says "Commander only" for the
 // versions from before the move. TABLE_ENV_VERSION is the legacy Table's.
-export const ENV_VERSION = 65;
+export const ENV_VERSION = 66;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -1616,6 +1622,22 @@ function cannotAttackLine(p) {
   return `Can't attack this combat: ${left.map(c => `${c.id} ${c.name} (${why(c)})`).join(', ')}.`;
 }
 
+/** Environment 66: picking his own untapped creatures outside combat (a tap or sacrifice cost, Station, crew) while he
+ * is in danger. In 2026-12-21_22-33-51 #137 he tapped his only creature for Hearthhull's Station and died next round. */
+export const SPENDS_CREATURES = /\b(tap (another|an untapped|(?:one|two|three|x|\d+) untapped)?\s*(creature|creatures)[^.]*you control|sacrifice (another |a |an )?creature|crew \d|station\b)/iu;
+function blockerSpendLine(p, pressure, combat) {
+  if (!pressure?.danger || combat) return null;
+  const mine = new Set((pressure.blockers ?? []).map(b => String(b.id)));
+  const picked = (p.choices || []).filter(c => mine.has(String(c.id ?? '')));
+  if (!picked.length) {
+    // An ability whose cost taps or sacrifices his own creatures (Station, crew, convoke-like costs).
+    const costly = (p.choices || []).filter(c => SPENDS_CREATURES.test([c.description, ...(c.playable_abilities ?? [])].filter(Boolean).join(' ')));
+    if (!costly.length || !pressure.blockers?.length) return null;
+    return `You are in danger (see PRESSURE): ${costly.map(c => `${c.id ? `${c.id} ` : ''}${c.name ?? c.description?.split('(')[0]?.trim() ?? 'this ability'}`).join(', ')} ${costly.length === 1 ? 'costs' : 'cost'} tapping or sacrificing your creatures, and you have ${pressure.blockers.length} untapped to block (${pressure.blockers.map(b => `${b.id} ${b.name}`).join(', ')}). If a planned task is what asks for it, you may decline and add "defer": "survival".`;
+  }
+  return `You are in danger (see PRESSURE): ${picked.map(c => `${c.id} ${c.name ?? ''}`.trim()).join(', ')} ${picked.length === 1 ? 'is one' : 'are'} of your ${pressure.blockers.length} untapped creature${pressure.blockers.length === 1 ? '' : 's'}. Tapping or spending ${picked.length === 1 ? 'it' : 'them'} here leaves fewer blockers until your next turn. If a planned task is what asks for it, you may decline and add "defer": "survival".`;
+}
+
 function yourName(board) {
   return board?.find((pl) => pl.is_you)?.name ?? null;
 }
@@ -1850,7 +1872,7 @@ export function landDropLine(p, holds = []) {
   return `Land drop: unused this turn. Playing ${lands.map(c => `${c.id} ${c.name}`).join(' or ')} costs no mana.${last}${held ? ` (${held}.)` : ''}`;
 }
 
-export function renderDecision(position, { recent = '', feasibility = false, paymentGuidance = null, landHolds = [], cancelledChoices = null, hits = null } = {}) {
+export function renderDecision(position, { recent = '', feasibility = false, paymentGuidance = null, landHolds = [], cancelledChoices = null, hits = null, pressure = null } = {}) {
   const blockers = blockerChoices(position);
   const isBlocker = blockers.length > 0;
   // The bridge can list playable spells and abilities alongside blockers.
@@ -1875,7 +1897,12 @@ export function renderDecision(position, { recent = '', feasibility = false, pay
   if (!isMulligan && p.board?.length) {
     out.push(`Life: ${p.board.map((pl) => `${pl.is_you ? `${pl.name} (you)` : pl.name} ${seatOut(pl) && !pl.is_you ? 'out' : pl.life}`).join(' | ')}`);
   }
-  if (!isMulligan && !isMana && hits && p.board?.length && (fullContext || isBlocker)) out.push('', ...tableGlance(p.board, hits, { players }));
+  // A target pick (GAME_TARGET: "Select a nonland permanent an opponent controls") is where "who is the threat"
+  // decides the answer, so it gets the glance too (2026-12-21_22-33-51 #105 had none).
+  const isTargetPick = p.action_type === 'GAME_TARGET' || (p.choices || []).some(c => c.target_type);
+  if (!isMulligan && !isMana && hits && p.board?.length && (fullContext || isBlocker || isTargetPick)) out.push('', ...tableGlance(p.board, hits, { players }));
+  // Environment 66: the pressure estimate, wherever the glance is shown.
+  if (!isMulligan && !isMana && pressure && (fullContext || isBlocker || isTargetPick)) out.push('', ...pressureLines(pressure));
   if (recent && fullContext) out.push('', '=== RECENT TURNS ===', recentNote(players), readableHistory(recent, { you }));
   if (p.board) {
     const you = p.board.find((pl) => pl.is_you);
@@ -1944,6 +1971,8 @@ export function renderDecision(position, { recent = '', feasibility = false, pay
     }
     const cannot = cannotAttackLine(p);
     if (cannot) out.push(cannot);
+    const spend = blockerSpendLine(p, pressure, isCombat || isBlocker);
+    if (spend) out.push(spend);
     const ownTargets = ownTargetsLine(p);
     if (ownTargets) out.push(ownTargets);
     const landDrop = landDropLine(p, landHolds);

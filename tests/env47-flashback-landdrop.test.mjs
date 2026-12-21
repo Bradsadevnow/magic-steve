@@ -44,7 +44,7 @@ test('the dredge question says the card goes to hand and casting it is a separat
 
 const ledgerWith = (policy) => applyOps(createLedger({ commander: true }), [
   { op: 'establish', type: 'strategy', for: 'goal1', text: 'Grind with lands', why: 'Loam.' },
-  { op: 'establish', type: 'policy', text: 'Hold lands', when: ['mid_game'], scope: { decisions: ['priority'] }, ...policy },
+  { op: 'establish', type: 'policy', text: 'Hold lands', when: ['mid_game'], scope: { decisions: ['priority'] }, ...(policy.kind === 'hold' && { release: { mana: 20 } }), ...policy },
 ], { turn: 3, board: board() });
 
 test('a hold without actions on a land defaults to play_land (env 48) and is marked defaulted', () => {

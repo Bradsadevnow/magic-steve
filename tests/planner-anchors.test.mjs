@@ -1,0 +1,135 @@
+// Environment 66 (Brad, 2026-12-21): the planner anchored to the table, to the danger it is in, and to discipline.
+// From 2026-12-21_22-33-51: a survival objective failed and was never replaced, and a task tapped his only creature
+// for Hearthhull's Station at 16 life while Saskia hit him for about 10 a round.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { applyOps, createLedger, tableReadText, tableReadOut, renderPlanning, blockerSpendingWork } from '../server/magic/plans.mjs';
+import { resolvePolicies, deferReason } from '../server/magic/scheduler.mjs';
+import { pressure, pressureLines, combatHits } from '../server/magic/table-view.mjs';
+import { renderDecision } from '../server/magic/decide.mjs';
+
+const land = (id, tapped = false) => ({ id, name: 'Forest', is_land: true, tapped });
+const board = ({ life = 16, mine = [] } = {}) => [
+  { name: 'Steve', is_you: true, life, library_size: 80, hand_size: 2,
+    hand: [{ id: 'p68', name: 'Sylvan Messenger', mana_cost: '{3}{G}' }, { id: 'p50', name: 'Putrefy', mana_cost: '{1}{B}{G}' }],
+    battlefield: [land('p1'), land('p2'), land('p3', true), ...mine] },
+  { name: 'SaskiaMage2', life: 48, library_size: 80, hand_size: 5, battlefield: [
+    { id: 'p40', name: 'Goblin Token', power: 6, toughness: 6 }, { id: 'p41', name: 'Elf Token', power: 5, toughness: 5 }] },
+  { name: 'RikuMage3', life: 40, library_size: 80, hand_size: 5, battlefield: [{ id: 'p60', name: 'Fierce Empath', power: 1, toughness: 1 }] },
+  { name: 'OsgirMage1', life: -2, has_left: true, library_size: 80, hand_size: 0, battlefield: [] },
+];
+const vinecrasher = { id: 'p138', name: 'Centaur Vinecrasher', power: 1, toughness: 1 };
+const start = (b = board()) => applyOps(createLedger({ commander: true }), [
+  { op: 'establish', type: 'strategy', for: 'goal1', text: 'Survive Saskia and build lands' },
+], { turn: 5, board: b }).ledger;
+
+test('assess and intend keep a belief and an intent per opponent, threat and target apart', () => {
+  const b = board();
+  const r = applyOps(start(b), [
+    { op: 'assess', player: 'SaskiaMage2', threat: 'high', why: 'her attacks dealt me 20 in two rounds' },
+    { op: 'intend', player: 'SaskiaMage2', intent: 'disrupt', why: 'remove the tokens that hit me' },
+    { op: 'intend', player: 'RikuMage3', intent: 'attack', why: 'he has one 1/1 to block' },
+    { op: 'assess', player: 'OsgirMage1', threat: 'low', why: 'gone' },
+    { op: 'assess', player: 'Nobody', threat: 'low', why: 'x' },
+    { op: 'assess', player: 'RikuMage3', threat: 'huge', why: 'x' },
+    { op: 'intend', player: 'RikuMage3', intent: 'attack' },
+  ], { turn: 5, board: b });
+  assert.equal(r.applied.length, 3);
+  assert.match(r.rejected[0].error, /OsgirMage1 is out of the game/u);
+  assert.match(r.rejected[1].error, /"Nobody" is not an opponent at this table\. Name one of "SaskiaMage2", "RikuMage3", "OsgirMage1"/u);
+  assert.match(r.rejected[2].error, /"threat" is one of high, medium, low/u);
+  assert.match(r.rejected[3].error, /needs "why"/u);
+  const text = tableReadText(r.ledger, b);
+  assert.match(text, /SaskiaMage2: threat high \(round 5: her attacks dealt me 20 in two rounds\); intent disrupt/u);
+  assert.match(text, /RikuMage3: threat not assessed yet; intent attack/u);
+  // Gemma's op-as-key shape reads too.
+  assert.equal(applyOps(r.ledger, [{ assess: { player: 'RikuMage3', threat: 'low', why: 'one 1/1' } }], { turn: 6, board: b }).applied.length, 1);
+  tableReadOut(r.ledger, 'SaskiaMage2');
+  assert.doesNotMatch(tableReadText(r.ledger, null), /SaskiaMage2/u);
+});
+
+test('keep only answers a flag; anything else is a recorded no-op, never a refusal', () => {
+  const r = applyOps(start(), [{ op: 'keep', id: 'strategy1', why: 'still fine' }], { turn: 5, board: board() });
+  assert.deepEqual(r.rejected, []);
+  assert.match(r.applied[0].noop, /not flagged/u);
+});
+
+test('a hold needs a release, a second hold on a held card is refused, and a release lets the hold go', () => {
+  const b = board();
+  const base = start(b);
+  const hold = { op: 'establish', type: 'policy', text: 'Hold Sylvan Messenger', kind: 'hold', cards: ['p68'], scope: { decisions: ['priority'] }, when: ['mid_game'] };
+  assert.match(applyOps(base, [hold], { turn: 5, board: b }).rejected[0].error, /A hold needs "release"/u);
+  const held = applyOps(base, [{ ...hold, release: { mana: 4 } }], { turn: 5, board: b });
+  assert.deepEqual(held.rejected, []);
+  const again = applyOps(held.ledger, [{ ...hold, text: 'Hold Messenger for later', release: { tags: ['low_life'] } }], { turn: 5, board: b });
+  assert.match(again.rejected[0].error, /p68 Sylvan Messenger is already held by policy1/u);
+  assert.match(applyOps(base, [{ ...hold, release: { mana: 0 } }], { turn: 5, board: b }).rejected[0].error, /whole number of untapped lands/u);
+  const position = { action_type: 'GAME_SELECT', message: 'Play spells and abilities', context: 'T5 Precombat Main (Steve)', board: b, choices: [] };
+  const two = resolvePolicies(held.ledger, position).entries[0];
+  assert.notEqual(two.outcome, 'SKIP');
+  const four = resolvePolicies(held.ledger, { ...position, board: board({ mine: [land('p4'), land('p5')] }) }).entries[0];
+  assert.equal(four.outcome, 'SKIP');
+  assert.match(four.checks.find(c => c.dimension === 'release').reason, /4 lands untapped \(release at 4\)/u);
+});
+
+test('a maintained life threshold must hold now; a recovery target may be above it', () => {
+  const b = board({ life: 20 });
+  const base = start(b);
+  const maintain = applyOps(base, [{ op: 'establish', type: 'objective', for: 'strategy1', text: 'Stay above 35', criteria: [{ kind: 'life', player: 'you', min: 35 }], mode: 'maintain' }], { turn: 5, board: b });
+  assert.match(maintain.rejected[0].error, /mode "maintain" keeps something that is already true/u);
+  const recover = applyOps(base, [{ op: 'establish', type: 'objective', for: 'strategy1', text: 'Recover to 35', criteria: [{ kind: 'life', player: 'you', min: 35 }] }], { turn: 5, board: b });
+  assert.deepEqual(recover.rejected, []);
+});
+
+const history = [
+  'Turn 13 (SaskiaMage2):', '  Combat Damage:', '    - Steve lost 10 life',
+  'Turn 17 (SaskiaMage2):', '  Combat Damage:', '    - Steve lost 4 life', '    - Steve lost 6 life',
+  'Turn 19 (Steve):', '  Precombat Main:', '    - Steve played Forest',
+].join('\n');
+
+test('pressure keeps immediate danger and sustained pressure apart, as estimates', () => {
+  const pr = pressure(board({ mine: [vinecrasher] }), combatHits(history), { players: 4 });
+  assert.equal(pr.incoming, 12);
+  assert.equal(pr.immediate, false);
+  assert.equal(pr.rate, 10);
+  assert.equal(pr.rounds, 2);
+  assert.equal(pr.sustained, true);
+  assert.equal(pr.danger, true);
+  const text = pressureLines(pr).join('\n');
+  assert.match(text, /estimates from the board and the turn history, not certainties/u);
+  assert.match(text, /that is 12 damage against your 16 life\. You have 1 untapped creature to block \(p138 Centaur Vinecrasher\)/u);
+  assert.match(text, /At that pace you have about 2 rounds/u);
+  assert.match(text, /You are in danger/u);
+  assert.equal(pressure(board({ life: 12 }), [], { players: 4 }).immediate, true);
+});
+
+test('in danger, work that taps his blockers is named to the planner and to the executor, who may defer it', () => {
+  const b = board({ mine: [vinecrasher] });
+  const pr = pressure(b, combatHits(history), { players: 4 });
+  let { ledger } = applyOps(start(b), [
+    { op: 'establish', type: 'objective', id: 'o', for: 'strategy1', text: 'Station Hearthhull', criteria: [{ kind: 'life', player: 'you', min: 30 }] },
+    { op: 'establish', type: 'plan', id: 'pl', for: 'o', text: 'Tap creatures for Station' },
+    { op: 'establish', type: 'task', for: 'pl', text: "Activate Hearthhull's Station (Tap p138)", criteria: [{ kind: 'life', player: 'you', min: 30 }] },
+  ], { turn: 6, board: b });
+  assert.deepEqual(blockerSpendingWork(ledger, pr), ['task1 "Activate Hearthhull\'s Station (Tap p138)" spends p138 Centaur Vinecrasher']);
+  const prompt = renderPlanning({ ledger, boardText: 'Board: x', recent: '', turn: 6, players: 4, pressure: pr, board: b });
+  assert.match(prompt, /Active work that spends the creatures you need to block: task1/u);
+  assert.match(prompt, /No full read yet for: SaskiaMage2, RikuMage3/u);
+  const decision = renderDecision({ action_type: 'GAME_TARGET', message: 'Select an untapped creature you control', context: 'T6 Main', board: b,
+    choices: [{ id: 'p138', name: 'Centaur Vinecrasher', target_type: 'permanent' }] }, { pressure: pr, hits: combatHits(history) });
+  assert.match(decision, /=== PRESSURE/u);
+  assert.match(decision, /p138 Centaur Vinecrasher is one of your 1 untapped creature\. .*"defer": "survival"/u);
+  assert.equal(deferReason('survival'), 'survival');
+});
+
+test('an ability whose cost taps his creatures is named while he is in danger (Hearthhull, #137 and #138)', () => {
+  const b = board({ mine: [vinecrasher] });
+  const pr = pressure(b, combatHits(history), { players: 4 });
+  const pick = renderDecision({ action_type: 'GAME_SELECT', message: 'Play spells and abilities', context: 'T6 Precombat Main (Steve)', board: b,
+    choices: [{ id: 'p8', name: 'Hearthhull, the Worldseed', action: 'activate', playable_abilities: ['Station <i>(Tap another creature you control: Put...'] }] }, { pressure: pr, hits: combatHits(history) });
+  assert.match(pick, /p8 Hearthhull, the Worldseed costs tapping or sacrificing your creatures, and you have 1 untapped to block \(p138 Centaur Vinecrasher\)/u);
+  const safe = pressure(board({ life: 40, mine: [vinecrasher] }), [], { players: 4 });
+  const calm = renderDecision({ action_type: 'GAME_SELECT', message: 'Play spells and abilities', context: 'T6 Precombat Main (Steve)', board: b,
+    choices: [{ id: 'p8', name: 'Hearthhull, the Worldseed', action: 'activate', playable_abilities: ['Station <i>(Tap another creature you control: Put...'] }] }, { pressure: safe, hits: [] });
+  assert.doesNotMatch(calm, /You are in danger/u);
+});

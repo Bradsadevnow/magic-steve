@@ -118,3 +118,74 @@ export function tableGlance(board, hits = [], { players = board?.length ?? 2 } =
   lines.push('(Attacks come from the turn history: life lost in combat on a player\'s own turn is that player\'s attack. Damage outside combat is not counted here.)');
   return lines;
 }
+
+/**
+ * Environment 66 (Brad, 2026-12-21): pressure on him, as estimates, never a death clock. In
+ * 2026-12-21_22-33-51 he tapped his only creature to station Hearthhull at 16 life while Saskia hit him for about 10 a
+ * round, and died the next round. Two questions, kept apart:
+ * - immediate: could he die before his next turn? Every opponent still in acts before then; if all of them sent every
+ *   creature at him, would it be his life or more?
+ * - sustained: at the combat damage he has taken over the last two rounds, about how many rounds does he have?
+ * danger is either one: lethal possible before his next turn, or two rounds or fewer at the current rate.
+ */
+export function pressure(board, hits = [], { players = board?.length ?? 2 } = {}) {
+  const me = (board ?? []).find(s => s.is_you);
+  if (!me) return null;
+  const life = Number(me.life);
+  const live = (board ?? []).filter(s => !s.is_you && !out(s));
+  const byOpponent = live.map(s => ({
+    name: s.name,
+    power: (s.battlefield ?? []).filter(isCreature).reduce((sum, c) => sum + (Number(c.power) || 0), 0),
+  })).filter(o => o.power > 0).sort((a, b) => b.power - a.power);
+  const incoming = byOpponent.reduce((sum, o) => sum + o.power, 0);
+  const blockers = (me.battlefield ?? []).filter(c => isCreature(c) && !c.tapped);
+  const lastTurn = hits.reduce((m, h) => Math.max(m, h.turn ?? 0), 0);
+  const taken = since => hits.filter(h => h.to === me.name && h.turn > lastTurn - since);
+  const lastRound = taken(players).reduce((s, h) => s + h.amount, 0);
+  const twoRounds = taken(players * 2);
+  const twoTotal = twoRounds.reduce((s, h) => s + h.amount, 0);
+  const rate = twoTotal / 2;
+  const sources = new Map();
+  for (const h of twoRounds) sources.set(h.from, (sources.get(h.from) ?? 0) + h.amount);
+  const rounds = rate > 0 ? Math.max(0, Math.ceil(life / rate)) : null;
+  const immediate = life > 0 && incoming >= life;
+  const sustained = rounds != null && rounds <= 2;
+  return { life, incoming, byOpponent, blockers: blockers.map(c => ({ id: c.id, name: c.name, power: Number(c.power) || 0 })),
+    lastRound, rate, rounds, sources: [...sources].sort((a, b) => b[1] - a[1]), immediate, sustained, danger: immediate || sustained };
+}
+
+/** The pressure block for a prompt: estimates, labelled as such. Empty with no board. */
+export function pressureLines(pr) {
+  if (!pr) return [];
+  const lines = ['=== PRESSURE (estimates from the board and the turn history, not certainties) ==='];
+  const who = pr.byOpponent.map(o => `${o.name} ${o.power}`).join(', ');
+  lines.push(pr.incoming
+    ? `Immediate: before your next turn, opponents with creatures can attack: ${who}. If every one of them sent everything at you, that is ${pr.incoming} damage against your ${pr.life} life${pr.immediate ? ': you could die before your next turn' : ''}. You have ${pr.blockers.length} untapped creature${pr.blockers.length === 1 ? '' : 's'} to block${pr.blockers.length ? ` (${pr.blockers.map(b => `${b.id} ${b.name}`).join(', ')})` : ''}.`
+    : 'Immediate: no opponent has a creature to attack you with right now.');
+  lines.push(pr.rate > 0
+    ? `Sustained: you took ${pr.lastRound} combat damage last round and ${pr.rate * 2} over the last two (${pr.sources.map(([n, a]) => `${n} ${a}`).join(', ')}). At that pace you have about ${pr.rounds} round${pr.rounds === 1 ? '' : 's'}. Blockers, removal and opponents attacking each other change this.`
+    : 'Sustained: no combat damage to you in the last two rounds.');
+  if (pr.danger) lines.push('You are in danger. Survival comes before long-term value: keep blockers untapped, answer the creatures that hit you, or win before they do. Spending or tapping the creatures you need to block, for value later, can lose the game now.');
+  return lines;
+}
+
+/**
+ * Per-seat facts at one moment, for the record and the Planner's Table read (Brad, 2026-12-21). What the game showed,
+ * never his beliefs: life, creatures, power, hand, and the combat damage each opponent's attacks dealt him.
+ */
+export function seatFacts(board, hits = [], { players = board?.length ?? 2 } = {}) {
+  if (!Array.isArray(board)) return [];
+  const me = board.find(s => s.is_you)?.name;
+  const lastTurn = hits.reduce((m, h) => Math.max(m, h.turn ?? 0), 0);
+  const toMe = (from, since) => hits.filter(h => h.from === from && h.to === me && (since == null || h.turn > lastTurn - since))
+    .reduce((s, h) => s + h.amount, 0);
+  return board.filter(s => !s.is_you).map(s => {
+    const creatures = (s.battlefield ?? []).filter(isCreature);
+    return {
+      name: s.name, life: Number(s.life), out: out(s), hand: s.hand_size ?? (s.hand ?? []).length,
+      creatures: creatures.length, power: creatures.reduce((t, c) => t + (Number(c.power) || 0), 0),
+      ready_power: creatures.filter(c => !c.tapped).reduce((t, c) => t + (Number(c.power) || 0), 0),
+      dealt_you_game: toMe(s.name), dealt_you_last_round: toMe(s.name, players), dealt_you_two_rounds: toMe(s.name, players * 2),
+    };
+  });
+}

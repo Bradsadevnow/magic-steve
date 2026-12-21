@@ -439,8 +439,8 @@ test('Commander admission contract acceptance suite: policy grounding, uniquenes
   const badPolicies = applyOps(ledger, [
     { op: 'establish', type: 'strategy', for: 'goal1', text: 'Go wide with Elves' },
     { op: 'establish', type: 'policy', text: 'None', kind: 'open', scope: { decisions: ['declare_blockers'] }, when: ['early_game'] },
-    { op: 'establish', type: 'policy', text: 'Hold Burst Lightning', kind: 'hold', cards: ['p3'], when: ['early_game'] },
-    { op: 'establish', type: 'policy', text: 'Hold Burst Lightning', kind: 'hold', cards: ['p3'], scope: { decisions: ['priority'] } },
+    { op: 'establish', type: 'policy', text: 'Hold Burst Lightning', kind: 'hold', release: { mana: 20 }, cards: ['p3'], when: ['early_game'] },
+    { op: 'establish', type: 'policy', text: 'Hold Burst Lightning', kind: 'hold', release: { mana: 20 }, cards: ['p3'], scope: { decisions: ['priority'] } },
     { op: 'establish', type: 'policy', text: 'Play smart', kind: 'open', scope: { decisions: ['priority'] }, when: ['early_game'] },
   ], { turn: 1, board: cmdBoard, planning: 1 });
   assert.equal(badPolicies.rejected.length, 4);
@@ -492,18 +492,19 @@ test('Commander admission contract acceptance suite: policy grounding, uniquenes
 
   // 4. Policy deduplication (exact match reuses; differing lifetime/exception is distinct) & conflict detection.
   const polRes = applyOps(ledger, [
-    { op: 'establish', type: 'policy', text: 'Hold Burst Lightning', kind: 'hold', cards: ['p3'], scope: { decisions: ['priority'] }, when: ['early_game'], bind: 'game' },
-    { op: 'establish', type: 'policy', text: 'Hold Burst Lightning', kind: 'hold', cards: ['p3'], scope: { decisions: ['priority'] }, when: ['early_game'], bind: 'game' },
-    { op: 'establish', type: 'policy', text: 'Hold Burst Lightning this turn', kind: 'hold', cards: ['p3'], scope: { decisions: ['priority'] }, when: ['early_game'], bind: 'turn' },
+    { op: 'establish', type: 'policy', text: 'Hold Burst Lightning', kind: 'hold', release: { mana: 20 }, cards: ['p3'], scope: { decisions: ['priority'] }, when: ['early_game'], bind: 'game' },
+    { op: 'establish', type: 'policy', text: 'Hold Burst Lightning', kind: 'hold', release: { mana: 20 }, cards: ['p3'], scope: { decisions: ['priority'] }, when: ['early_game'], bind: 'game' },
+    { op: 'establish', type: 'policy', text: 'Hold Burst Lightning this turn', kind: 'hold', release: { mana: 20 }, cards: ['p3'], scope: { decisions: ['priority'] }, when: ['early_game'], bind: 'turn' },
     { op: 'establish', type: 'policy', text: 'Cast Burst Lightning now', kind: 'use', cards: ['p3'], scope: { decisions: ['priority'] }, when: ['early_game'], bind: 'game' },
   ], { turn: 2, board: cmdBoard, planning: 5 });
-  assert.equal(polRes.rejected.length, 1);
-  assert.equal(polRes.rejected[0].admission, 'conflicted');
-  assert.deepEqual(polRes.rejected[0].conflicts_with, ['policy1']);
-  assert.deepEqual(polRes.rejected[0].conflicting_scopes, ['priority']);
+  // Environment 66: a second hold on a card already held is refused (revise the first); an exact repeat still dedupes.
+  assert.equal(polRes.rejected.length, 2);
+  assert.match(polRes.rejected[0].error, /p3 Burst Lightning is already held by policy1/u);
+  const conflict = polRes.rejected.find(r => r.admission === 'conflicted');
+  assert.deepEqual(conflict.conflicts_with, ['policy1']);
+  assert.deepEqual(conflict.conflicting_scopes, ['priority']);
   assert.equal(polRes.applied[1].admission, 'deduplicated');
   assert.equal(polRes.applied[1].id, 'policy1');
-  assert.equal(polRes.applied[2].id, 'policy2', 'differing lifetime creates a separate policy');
   ledger = polRes.ledger;
 
   // 7 & 8. Future task lacking current mana is blocked (not rejected); valid-but-poor plan is admitted.
@@ -656,7 +657,7 @@ test('a kind put in strength is named as a kind, and defend keeps a creature hom
   assert.match(copied.rejected[0].error, /"strength" is how firmly the policy binds: forbid, require, or prefer\. "protect" is a kind; it belongs in "kind"\./u);
 
   const held = applyOps(createLedger({ commander: true }), [strategy,
-    { op: 'establish', type: 'policy', text: 'Keep Challenger to block', strength: 'prefer', kind: 'hold', cards: ['p10'], scope, when: ['behind_on_board'] },
+    { op: 'establish', type: 'policy', text: 'Keep Challenger to block', strength: 'prefer', kind: 'hold', release: { mana: 20 }, cards: ['p10'], scope, when: ['behind_on_board'] },
   ], { turn: 1, board: board(), planning: 1 });
   assert.match(held.rejected[0].error, /is on the battlefield \(protect keeps a creature out of combat; defend keeps it home to block\)/u);
 

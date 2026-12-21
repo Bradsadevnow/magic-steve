@@ -84,3 +84,11 @@ test('choosing whom to attack gets the history and the glance, without the mana 
   assert.doesNotMatch(text, /=== MANA AVAILABLE ===/u);
   assert.equal(decodeEntities('a &bull b &amp; c &#8212;'), 'a • b & c —');
 });
+
+test('a spell\'s target pick gets the glance, so the threat is in view when choosing what to remove', () => {
+  const text = renderDecision({
+    action_type: 'GAME_TARGET', context: 'T5 Main', message: 'Select a nonland permanent an opponent controls', response_type: 'select', board,
+    choices: [{ id: 'p12', name: 'Rampaging Baloths', target_type: 'permanent', controller: 'AesiMage1' }],
+  }, { hits: combatHits(history) });
+  assert.match(text, /=== TABLE AT A GLANCE ===\n[\s\S]*AesiMage1: .*attacks dealt this game: PerrieMage3 9, you 2/u);
+});

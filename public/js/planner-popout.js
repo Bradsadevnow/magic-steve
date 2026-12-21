@@ -325,7 +325,86 @@ function renderOverview() {
   if (entries.length) overview.append(grid);
   else overview.append(sub(ledger ? 'No active or proposed entries.' : live ? 'Waiting for the first plan.' : 'No recorded plan to summarize.'));
   if (state.tasks && state.loadedGame === selected) overview.append(taskStrip(state.tasks));
-  overviewHost.replaceChildren(overview);
+  const read = observed?.table_read;
+  overviewHost.replaceChildren(overview, ...(read ? [tableReadView(read, { scope: `Latest snapshot, frozen before decision #${read.at}`, history: observed.table_history })] : []));
+}
+
+/**
+ * The Table read (Brad, 2026-12-21): pressure, then each opponent's facts, his belief and his intent, then the checks.
+ * In a decision frame it is the snapshot frozen before that decision; in the overview, the latest one plus every read
+ * he wrote. Checks are kinds to look into, not errors.
+ */
+const THREAT_ICON = { high: '🔥', medium: '⚡', low: '🌙' };
+const INTENT_ICON = { attack: '⚔️', disrupt: '🛡️', avoid: '🕊️', ignore: '💤' };
+function tableReadView(model, { scope, history = null } = {}) {
+  const pr = model.pressure;
+  const box = panel('Table read', 'pp-table-read' + (pr?.danger ? ' is-danger' : ''));
+  if (scope) box.append(sub(scope));
+  if (pr) {
+    const strip = el('div', 'pp-pressure' + (pr.danger ? ' is-danger' : ''));
+    const gauge = el('div', 'pp-pressure-gauge');
+    const ratio = pr.life > 0 ? Math.min(pr.incoming / pr.life, 1) : 1;
+    const meter = el('div', 'pp-pressure-meter' + (pr.immediate ? ' is-lethal' : ''));
+    const fill = el('span', 'pp-pressure-fill');
+    fill.style.setProperty('--fill', `${Math.round(ratio * 100)}%`);
+    meter.append(fill);
+    gauge.append(el('span', 'pp-pressure-label', 'Could reach you before your next turn'), meter,
+      el('span', 'pp-pressure-value', `${pr.incoming} of ${pr.life} life${pr.immediate ? ' · lethal possible' : ''}`));
+    const pills = el('div', 'pp-pressure-pills');
+    pills.append(el('span', 'pp-pressure-pill' + (pr.sustained ? ' is-hot' : ''), pr.rounds != null ? `≈${pr.rounds} round${pr.rounds === 1 ? '' : 's'} left at ${pr.rate}/round` : 'No combat damage to you lately'));
+    pills.append(el('span', 'pp-pressure-pill' + (pr.blockers?.length ? '' : ' is-hot'), pr.blockers?.length
+      ? `🛡️ ${pr.blockers.length} untapped: ${pr.blockers.map(b => `${b.id} ${b.name}`).join(', ')}` : '🛡️ No untapped blockers'));
+    if (pr.danger) pills.append(el('span', 'pp-pressure-pill is-danger', '⚠ In danger'));
+    strip.append(gauge, pills, el('span', 'pp-pressure-note', 'Estimates from the board and the turn history, not certainties.'));
+    box.append(strip);
+  }
+  if (model.checks.length) {
+    const checks = el('div', 'pp-checks');
+    for (const c of model.checks) {
+      const row = el('div', `pp-check tone-${c.tone}`);
+      row.append(el('span', 'pp-check-kind', c.label), el('span', 'pp-check-text', c.text));
+      checks.append(row);
+    }
+    box.append(checks);
+  }
+  const grid = el('div', 'pp-opps');
+  for (const o of model.opponents) {
+    const card = el('article', 'pp-opp' + (o.out ? ' is-out' : '') + (o.assessment?.threat ? ` threat-${o.assessment.threat}` : ''));
+    const head = el('header', 'pp-opp-head');
+    head.append(el('strong', null, o.name));
+    if (o.out) head.append(el('span', 'pp-opp-chip is-out', 'Out'));
+    else if (o.unread) head.append(el('span', 'pp-opp-chip is-unread', 'Not read yet'));
+    card.append(head);
+    if (!o.out) {
+      const f = o.facts;
+      const facts = el('div', 'pp-opp-col');
+      facts.append(el('span', 'pp-opp-label', 'Facts'),
+        el('span', null, `❤️ ${f.life} · ${f.creatures} creature${f.creatures === 1 ? '' : 's'}, ${f.power} power (${f.ready_power} untapped) · ✋ ${f.hand}`),
+        el('span', 'pp-opp-sub', `Hit you for ${f.dealt_you_game} this game · ${f.dealt_you_last_round} last round`));
+      const belief = el('div', 'pp-opp-col');
+      belief.append(el('span', 'pp-opp-label', 'Belief'));
+      if (o.assessment) belief.append(el('span', `pp-opp-chip threat-${o.assessment.threat}`, `${THREAT_ICON[o.assessment.threat] ?? ''} ${o.assessment.threat} threat`),
+        el('span', 'pp-opp-sub', `T${o.assessment.turn ?? '?'} · ${o.assessment.why}`));
+      else belief.append(el('span', 'pp-opp-sub', 'No assessment'));
+      const intent = el('div', 'pp-opp-col');
+      intent.append(el('span', 'pp-opp-label', 'Intent'));
+      if (o.intent) intent.append(el('span', `pp-opp-chip intent-${o.intent.intent}`, `${INTENT_ICON[o.intent.intent] ?? ''} ${o.intent.intent}`),
+        el('span', 'pp-opp-sub', `T${o.intent.turn ?? '?'} · ${o.intent.why}`));
+      else intent.append(el('span', 'pp-opp-sub', 'No intent'));
+      card.append(facts, belief, intent);
+    }
+    grid.append(card);
+  }
+  box.append(grid);
+  if (history?.length) {
+    const past = fold(`Every read he wrote (${history.length})`);
+    for (const h of [...history].sort((a, b) => (a.turn ?? 0) - (b.turn ?? 0) || (a.planning ?? 0) - (b.planning ?? 0))) {
+      const what = h.op === 'assess' ? `${THREAT_ICON[h.threat] ?? ''} ${h.threat} threat` : `${INTENT_ICON[h.intent] ?? ''} ${h.intent}`;
+      past.append(sub(`T${h.turn ?? '?'}${h.planning != null ? ` · P${h.planning}` : ''} · ${h.player} · ${what} — ${h.why}`));
+    }
+    box.append(past);
+  }
+  return box;
 }
 
 function ledgerView(frame) {
@@ -776,7 +855,8 @@ function frameView(frame) {
     if (update) box.append(sub(update.error ?? update.line?.goal ?? 'Steve abandoned the line.'));
     body.append(box);
   }
-  body.append(reasoningView(frame), ...[trackerView(frame)].filter(Boolean), ledgerView(frame), observations(frame), executionView(frame), changesView(frame));
+  body.append(reasoningView(frame), ...[frame.tableRead && tableReadView(frame.tableRead, { scope: `Frozen before decision #${frame.n}: what he knew, believed and intended then` })].filter(Boolean),
+    ...[trackerView(frame)].filter(Boolean), ledgerView(frame), observations(frame), executionView(frame), changesView(frame));
   if (frame.trace || frame.payments.length || frame.activations?.length) {
     const policies = renderWireSteve(document, { ...frame.trace, delegated_payments: frame.payments, activation_transactions: frame.activations },
       { decisionN: frame.n, turn: frame.turn });
@@ -813,6 +893,7 @@ function timelineView() {
     if (row.execution) button.append(el('span', `pp-timeline-task is-attempt${row.execution.credited ? '' : ' is-off'}`, `⏳ ${row.execution.id} · ${row.execution.step}${row.execution.credited ? '' : ' · not credited'}`));
     for (const a of row.closed ?? []) button.append(el('span', `pp-timeline-task is-closed`, `◆ ${a.id} ${String(a.result).replace('_', ' ')}`));
     if (row.flags.length) button.append(el('span', 'pp-timeline-flags', row.flags.join(' · ')));
+    for (const c of row.table_checks ?? []) button.append(el('span', `pp-timeline-check tone-${c.tone}`, c.label));
     return button;
   };
   for (const [turn, rows] of groups) {

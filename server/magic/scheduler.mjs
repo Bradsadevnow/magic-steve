@@ -225,7 +225,7 @@ export function scheduleTasks(ledger, p, { inProgress = null, usedAt = null } = 
   return { tasks: out, ready: count('ready'), blocked: count('blocked'), pursuing: count('pursuing'), in_progress: count('in_progress') };
 }
 
-export const DEFER_REASONS = ['threat', 'better', 'save', 'changed'];
+export const DEFER_REASONS = ['threat', 'better', 'save', 'changed', 'survival'];
 
 /** His optional "defer" field, normalized: one of DEFER_REASONS, or null. */
 export function deferReason(value) {
@@ -251,7 +251,7 @@ export function scheduleOutcome(schedule, move, serves = null, defer = null) {
     ...(reason && { defer: reason }), ...(defer != null && !reason && { defer_raw: String(defer).slice(0, 60) }), ...(serves && { serves }), ...violation };
 }
 
-const DEFER_WORDS = { threat: 'an immediate threat', better: 'a better opportunity', save: 'preserving resources', changed: 'circumstances changed' };
+const DEFER_WORDS = { threat: 'an immediate threat', better: 'a better opportunity', save: 'preserving resources', changed: 'circumstances changed', survival: 'it would weaken your defence while you are in danger' };
 
 /**
  * The TASK TRACKER block (environment 33): where each of his tasks stands at this decision, from the scheduler that ran
@@ -430,6 +430,22 @@ function observeTurn(p, situationCurrent = null) {
  * Tri-state evaluation ('true' | 'false' | 'unknown') of a single situationTag from authoritative visible state.
  * Unknown is NEVER collapsed to false.
  */
+/** Environment 66: why a hold's release holds now, or null. {"mana": N} counts his untapped lands; {"tags": [...]}
+ * is released while any tag holds. */
+export function releaseState(release, p, situationCurrent = null) {
+  if (!release) return null;
+  const board = Array.isArray(p?.board) ? p.board : (Array.isArray(situationCurrent?.board) ? situationCurrent.board : null);
+  const me = board?.find(s => s?.is_you);
+  if (release.mana != null && Array.isArray(me?.battlefield)) {
+    const untapped = me.battlefield.filter(c => isLandCard(c) && !c.tapped).length;
+    if (untapped >= release.mana) return `${untapped} lands untapped (release at ${release.mana})`;
+  }
+  for (const tag of release.tags ?? []) {
+    if (evaluateConditionTag(tag, p, situationCurrent) === 'true') return `"${tag}" holds`;
+  }
+  return null;
+}
+
 export function evaluateConditionTag(tag, p, situationCurrent = null) {
   const board = Array.isArray(p?.board) ? p.board : (Array.isArray(situationCurrent?.board) ? situationCurrent.board : null);
   const me = board?.find(s => s?.is_you) ?? null;
@@ -659,6 +675,10 @@ export function resolvePolicies(ledger, p, {
       else if (state === 'false') checks.push({ dimension: `condition:${tag}`, outcome: 'SKIP', reason: `condition "${tag}" false` });
       else checks.push({ dimension: `condition:${tag}`, outcome: 'UNKNOWN', reason: `condition "${tag}" unverified (missing state)` });
     }
+
+    // Environment 66: a hold's release. Once it holds, the hold no longer binds this decision.
+    const released = releaseState(v.release, p, situationCurrent);
+    if (released) checks.push({ dimension: 'release', outcome: 'SKIP', reason: `released: ${released}` });
 
     let outcome = 'MATCH';
     if (checks.some(c => c.outcome === 'SKIP')) outcome = 'SKIP';

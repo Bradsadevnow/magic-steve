@@ -133,7 +133,7 @@ export function createMagicRuntime({
         id: game.steven.id, status: game.steven.status, error: game.steven.error, result: game.steven.result,
         turn: game.steven.seatState?.turn ?? null, phase: game.steven.seatState?.phase ?? null, pending: game.steven.pending,
         decisions: game.steven.decisions.map(brief), totals: game.steven.totals,
-        ledger: game.steven.ledger ? { revision: game.steven.ledger.revision ?? 1, text: renderLedger(game.steven.ledger), entries: game.steven.ledger.entries, flags: openFlags(game.steven.ledger) } : null,
+        ledger: game.steven.ledger ? { revision: game.steven.ledger.revision ?? 1, text: renderLedger(game.steven.ledger), entries: game.steven.ledger.entries, flags: openFlags(game.steven.ledger), table: game.steven.ledger.table ?? null } : null,
       } }),
       controls: { paused: game.paused, paused_at: game.paused_at ?? null,
         can_pause: game.status === 'running' && game.opts.run_mode !== 'benchmark' && !game.stop_requested,
@@ -149,7 +149,7 @@ export function createMagicRuntime({
       situation: game.situation ?? null,
       seat_board: game.seatBoard ?? null,
       seat_state: game.seatState ?? null,
-      ledger: game.ledger ? { revision: game.ledger.revision ?? 1, text: renderLedger(game.ledger), entries: game.ledger.entries, flags: openFlags(game.ledger) } : null,
+      ledger: game.ledger ? { revision: game.ledger.revision ?? 1, text: renderLedger(game.ledger), entries: game.ledger.entries, flags: openFlags(game.ledger), table: game.ledger.table ?? null } : null,
       decisions: game.decisions.map(brief),
       plans: game.plans.slice(-6).map((r) => ({
         n: r.n, at_decision: r.at_decision, turn: r.turn, outcome: r.outcome, applied: r.applied, rejected: r.rejected,

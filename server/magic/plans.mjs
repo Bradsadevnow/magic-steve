@@ -23,7 +23,7 @@
  */
 
 import { assessPremise } from './premise.mjs';
-import { recentNote } from './table-view.mjs';
+import { recentNote, pressureLines } from './table-view.mjs';
 import { combatRestriction } from './static-facts.mjs';
 import { cardByName, loadCatalog } from './catalog.mjs';
 import { HOLD_ACTIONS, choiceActionKind } from './action-kinds.mjs';
@@ -44,7 +44,13 @@ export const POLICY_TAGS = [
 export const POLICY_TRIGGERS = ['card_left', 'low_life', 'opponent_raw_lethal_pressure', 'behind_on_board', 'opponent_low_life', 'facing_attack'];
 export const STATUSES = ['active', 'proposed', 'achieved', 'completed', 'failed', 'abandoned', 'invalidated'];
 const CLOSERS = { achieve: 'achieved', complete: 'completed', fail: 'failed', abandon: 'abandoned', invalidate: 'invalidated' };
-const OPS = ['establish', 'keep', 'revise', ...Object.keys(CLOSERS)];
+const OPS = ['establish', 'keep', 'revise', ...Object.keys(CLOSERS), 'assess', 'intend'];
+// Environment 66 (Brad, 2026-12-21): the table read. Facts come from the game (TABLE AT A GLANCE); an assessment is
+// his belief about how dangerous one opponent is; an intent is what he means to do about them. Threat and target are
+// separate: the biggest threat need not be the best attack.
+export const THREAT_LEVELS = ['high', 'medium', 'low'];
+export const INTENTS = ['attack', 'disrupt', 'avoid', 'ignore'];
+const INTENT_WORDS = { attack: 'send attacks at them', disrupt: 'answer their board with removal or blockers', avoid: "don't provoke them", ignore: 'no special treatment' };
 const ENTRY_ID = /^(goal|strategy|objective|plan|task|policy)[1-9][0-9]*$/u;
 const ENTRY_TYPES = ['strategy', 'objective', 'plan', 'task', 'policy'];
 const OP_ALIASES = { update: 'revise', remove: 'abandon' };
@@ -341,6 +347,7 @@ export function createLedger({ commander = false } = {}) {
     entries: [{ id: 'goal1', type: 'goal', status: 'active', established_turn: null, closed_turn: null,
       versions: [{ v: 1, text: 'Win the current game' }], history: [] }],
     next: { strategy: 1, objective: 1, plan: 1, task: 1, policy: 1 }, flags: [], nextFlag: 1,
+    table: {},
   };
   return { revision: 1, entries: [], next: { goal: 1, plan: 1 }, flags: [], nextFlag: 1 };
 }
@@ -1079,7 +1086,7 @@ function findPolicyConflict(ledger, spec, parentId = null) {
  *   scope (where), condition (when), constraint (what), authority (stamped by runtime),
  *   priority (within tier), exception, lifetime, and provenance.
  */
-export function normalizePolicySpec(ledger, op, board, { issuer = 'steve', previous = null } = {}) {
+export function normalizePolicySpec(ledger, op, board, { issuer = 'steve', previous = null, selfId = null } = {}) {
   const policyText = words(op.text ?? previous?.text ?? '');
   if (ledger?.commander && VACUOUS_POLICY_TEXT.test(policyText)) {
     return {
@@ -1284,6 +1291,34 @@ export function normalizePolicySpec(ledger, op, board, { issuer = 'steve', previ
     }
   }
 
+  // Environment 66 (Brad): a hold says when it lets go, or it becomes a permanent excuse for inaction. "release" is
+  // {"mana": N} (released once N lands are untapped) and/or {"tags": [...]} (released while any tag holds). A card
+  // already held by another active hold is refused: revise that hold instead (10 holds in 2026-12-21_22-03-20, three
+  // of them on Sylvan Messenger).
+  let release = previous?.release ?? null;
+  if (op.release !== undefined) {
+    const raw = op.release && typeof op.release === 'object' ? op.release : null;
+    const mana = raw?.mana != null ? Number(raw.mana) : null;
+    const tags = raw?.tags != null ? [...new Set(asStringList(raw.tags).map(t => t.toLowerCase()))] : [];
+    if (!raw || (mana == null && !tags.length)) return { error: '"release" is {"mana": <lands untapped>} and/or {"tags": [<tags>]}: when the hold stops binding.', fields: ['release'] };
+    if (mana != null && (!Number.isInteger(mana) || mana < 1 || mana > 20)) return { error: '"release.mana" is a whole number of untapped lands, 1 to 20.', fields: ['release.mana'] };
+    if (tags.length > 3 || tags.some(t => !POLICY_TAGS.includes(t))) return { error: `"release.tags" takes up to 3 tags from: ${POLICY_TAGS.join(', ')}.`, fields: ['release.tags'] };
+    release = { ...(mana != null && { mana }), ...(tags.length && { tags }) };
+  }
+  if (ledger?.commander && kind === 'hold') {
+    if (!release) return { error: 'A hold needs "release": when it stops binding, like {"mana": 4} for "until four lands are untapped" or {"tags": ["facing_attack", "low_life"]} for "until it is needed to survive". A hold with no release is an excuse never to play the card.', fields: ['release'] };
+    const held = new Set(checkedCards.cards.map(c => String(c.id)));
+    // An exact repeat of an existing hold falls through to deduplication, which reuses it.
+    const other = (ledger.entries ?? []).find(e => e.type === 'policy' && e.status === 'active' && e.id !== selfId
+      && normText(current(e).text) !== normText(policyText)
+      && (current(e).constraint?.kind ?? current(e).kind) === 'hold'
+      && (current(e).constraint?.cards ?? current(e).cards ?? []).some(c => held.has(String(c.id))));
+    if (other) {
+      const card = (current(other).constraint?.cards ?? current(other).cards).find(c => held.has(String(c.id)));
+      return { error: `${card.id} ${card.name} is already held by ${other.id} ("${current(other).text}"). Revise ${other.id} instead of adding another hold.`, fields: ['cards'] };
+    }
+  }
+
   const grounding = {
     subject: checkedCards.cards.length ? checkedCards.cards.map((c) => c.id) : (scopeCards.length ? scopeCards : decisions),
     scope: decisions,
@@ -1305,6 +1340,7 @@ export function normalizePolicySpec(ledger, op, board, { issuer = 'steve', previ
       constraint: { strength, kind, cards: checkedCards.cards, ...(actions && { actions, actions_source: actionsSource }) },
       exception: { overridable, unless_tags, ...(unless_text && { unless_text }) },
       lifetime: { bind, review_on },
+      ...(release && { release }),
       ...(defendCondition && { defend_condition: defendCondition }),
       provenance: { by, sources },
     },
@@ -1667,6 +1703,72 @@ function validateCommanderHierarchy(ledger) {
  * was applied and refused; the caller decides whether to keep it. Each op stands alone: a
  * refused op doesn't stop the rest.
  */
+/** One assess or intend op on ledger.table (mutates ledger). The player must be an opponent still in the game. */
+function tableRead(ledger, kind, op, { board, turn, planning, why }) {
+  const name = words(String(op.player ?? ''));
+  const opponents = (board ?? []).filter(s => !s.is_you);
+  const seat = opponents.find(s => s.name === name) ?? opponents.find(s => s.name.toLowerCase() === name.toLowerCase());
+  if (!seat) return { error: `"player": "${name}" is not an opponent at this table${opponents.length ? `. Name one of ${opponents.map(s => `"${s.name}"`).join(', ')}` : ''}.`, fields: ['player'] };
+  if (Number(seat.life) <= 0 || seat.has_left) return { error: `${seat.name} is out of the game; there is nothing to read.`, fields: ['player'] };
+  if (!why) return { error: `"${kind}" needs "why": for assess, the facts it rests on; for intend, what it should achieve.`, fields: ['why'] };
+  const row = ((ledger.table ??= {})[seat.name] ??= { history: [] });
+  // What the board showed when he wrote it, so the Planner can tell a stale read from a current one.
+  const creatures = (seat.battlefield ?? []).filter(c => c?.power != null && c?.toughness != null && !c?.is_land);
+  const seen = { life: Number(seat.life), power: creatures.reduce((t, c) => t + (Number(c.power) || 0), 0),
+    out: opponents.filter(s => Number(s.life) <= 0 || s.has_left).length };
+  if (kind === 'assess') {
+    const threat = words(String(op.threat ?? '')).toLowerCase();
+    if (!THREAT_LEVELS.includes(threat)) return { error: `"threat" is one of ${THREAT_LEVELS.join(', ')}: how dangerous ${seat.name} is to you.`, fields: ['threat'] };
+    row.assessment = { threat, why, turn, planning, seen };
+    row.history.push({ op: 'assess', threat, why, turn, planning, seen });
+    return { change: { op: 'assess', player: seat.name, threat, why } };
+  }
+  const intent = words(String(op.intent ?? '')).toLowerCase();
+  if (!INTENTS.includes(intent)) return { error: `"intent" is one of ${INTENTS.map(i => `${i} (${INTENT_WORDS[i]})`).join(', ')}.`, fields: ['intent'] };
+  row.intent = { intent, why, turn, planning, seen };
+  row.history.push({ op: 'intend', intent, why, turn, planning, seen });
+  return { change: { op: 'intend', player: seat.name, intent, why } };
+}
+
+/** Active tasks whose text or "uses" names one of his untapped creatures with a tap, crew, station or sacrifice. */
+export function blockerSpendingWork(ledger, pressure) {
+  const ids = new Set((pressure?.blockers ?? []).map(b => String(b.id)));
+  if (!ids.size) return [];
+  const out = [];
+  for (const e of ledger?.entries ?? []) {
+    if (e.type !== 'task' || e.status !== 'active') continue;
+    const v = current(e);
+    const text = `${v.text ?? ''} ${JSON.stringify(v.uses ?? '')}`;
+    if (!/\b(tap|crew|station|sacrific)/iu.test(text)) continue;
+    const hit = [...ids].find(id => new RegExp(`\\b${id}\\b`, 'u').test(text))
+      ?? (pressure.blockers.find(b => text.includes(b.name))?.id);
+    if (hit) out.push(`${e.id} "${v.text}" spends ${hit} ${pressure.blockers.find(b => String(b.id) === String(hit))?.name ?? ''}`.trim());
+  }
+  return out;
+}
+
+/** Marks a player who left as out in the table read; their read stays in the record. */
+export function tableReadOut(ledger, player) {
+  if (ledger?.table?.[player]) ledger.table[player].out = true;
+}
+
+/** The table read for a prompt: his beliefs and intents per opponent, kept apart from the game's facts. */
+export function tableReadText(ledger, board = null) {
+  if (!ledger?.commander) return '';
+  const opponents = (board ?? []).filter(s => !s.is_you && !(Number(s.life) <= 0 || s.has_left)).map(s => s.name);
+  const names = [...new Set([...opponents, ...Object.keys(ledger.table ?? {})])];
+  if (!names.length) return '';
+  const lines = ['Your table read (your beliefs and intentions; the facts are in TABLE AT A GLANCE):'];
+  for (const name of names) {
+    const row = ledger.table?.[name] ?? {};
+    if (row.out || (board && !opponents.includes(name))) continue;
+    const a = row.assessment ? `threat ${row.assessment.threat} (round ${row.assessment.turn ?? '?'}: ${row.assessment.why})` : 'threat not assessed yet';
+    const i = row.intent ? `intent ${row.intent.intent} (round ${row.intent.turn ?? '?'}: ${row.intent.why})` : 'no intent yet';
+    lines.push(`  ${name}: ${a}; ${i}`);
+  }
+  return lines.length > 1 ? lines.join('\n') : '';
+}
+
 export function applyOps(ledger, ops, { turn = null, board = null, planning = null, decision = null, issuer = 'steve', rulesData = null } = {}) {
   const next = clone(ledger);
   const by = issuer === 'operator' ? 'operator' : 'steve';
@@ -1812,6 +1914,14 @@ export function applyOps(ledger, ops, { turn = null, board = null, planning = nu
       continue;
     }
 
+    if (kind === 'assess' || kind === 'intend') {
+      if (!next.commander) { refuse(op, `"${kind}" belongs to Commander planning.`, { fields: ['op'] }); continue; }
+      const result = tableRead(next, kind, op, { board, turn, planning, why });
+      if (result.error) { refuse(op, result.error, { fields: result.fields }); continue; }
+      applied.push(result.change);
+      continue;
+    }
+
     const id = String(op.id || '').trim();
     const entry = ENTRY_ID.test(id) ? find(next, id) : null;
     if (!entry) { refuse(op, `"${op.id ?? ''}" is not one of your goals or plans`, { fields: ['id'] }); continue; }
@@ -1832,6 +1942,13 @@ export function applyOps(ledger, ops, { turn = null, board = null, planning = nu
     }
 
     if (kind === 'keep') {
+      // Environment 66: entries he doesn't mention stay as they are, so a keep only answers a flag. Any other keep
+      // is accepted and recorded as a no-op, not refused: a refusal would cost a retry for nothing.
+      if (next.commander && !openFlags(next).some(f => f.plan === id)) {
+        touched.add(id);
+        applied.push({ op: 'keep', id, why, noop: 'not flagged: entries you leave out stay as they are' });
+        continue;
+      }
       entry.history.push({ op: 'keep', turn, why, by, planning });
       touched.add(id);
       applied.push({ op: 'keep', id, why });
@@ -1913,7 +2030,7 @@ export function applyOps(ledger, ops, { turn = null, board = null, planning = nu
         }
         version = { ...version, kind: planKind, cards };
       } else if (entry.type === 'policy') {
-        const normalized = normalizePolicySpec(next, op, board, { issuer, previous: before });
+        const normalized = normalizePolicySpec(next, op, board, { issuer, previous: before, selfId: id });
         if (normalized.error) { refuse(op, normalized.error, normalized); continue; }
         const conflict = findPolicyConflict({ ...next, entries: next.entries.filter((e) => e.id !== id) }, normalized.spec, entry.parent ?? null);
         if (conflict) {
@@ -2511,6 +2628,7 @@ function policyBracket(v, traceOutcome = null) {
   if (unlessList.length) parts.push(`unless ${unlessList.join('; ')}`);
   if (v.exception?.overridable === false) parts.push('locked');
   if (v.lifetime?.bind && v.lifetime.bind !== 'game') parts.push(`bind ${v.lifetime.bind}`);
+  if (v.release) parts.push(`released when ${[v.release.mana != null && `${v.release.mana}+ lands untapped`, v.release.tags?.length && v.release.tags.join(' or ')].filter(Boolean).join(' or ')}`);
   if (v.provenance?.sources?.length) parts.push(`src ${v.provenance.sources.join(',')}`);
   if (traceOutcome === 'UNKNOWN') parts.push('applicability unverified');
   return parts.length ? ` [${parts.join(' · ').replace(/[\[\]]/gu, '')}]` : '';
@@ -2669,12 +2787,18 @@ export function openFlags(ledger) {
 }
 
 /** The user message for a planning call. */
-export function renderPlanning({ ledger, boardText, feasibilityText = '', recent, turn, digest = '', review = '', players = 2, glance = '' }) {
+export function renderPlanning({ ledger, boardText, feasibilityText = '', recent, turn, digest = '', review = '', players = 2, glance = '', pressure = null, board = null }) {
   // turn is XMage's round; its history counts each player's turn (see whenLine in decide.mjs).
   const out = [ledger.commander ? `Round ${turn ?? '?'}: update your approach for the current board.`
     : `Round ${turn ?? '?'}: your turn is starting. Update your goals and plans.`];
   // Environment 65: who is where at a glance, and whose attacks hit whom, before the full board.
   if (glance?.trim()) out.push('', glance.trim());
+  // Environment 66: pressure on him, and the work that would spend his blockers while he is in danger.
+  if (pressure) {
+    out.push('', ...pressureLines(pressure));
+    const spending = pressure.danger ? blockerSpendingWork(ledger, pressure) : [];
+    if (spending.length) out.push(`Active work that spends the creatures you need to block: ${spending.join('; ')}. Revise, defer or abandon it unless it saves you this round.`);
+  }
   out.push('', boardText || 'Board: unknown.');
   if (feasibilityText?.trim()) out.push('', '=== TURN FEASIBILITY ===', feasibilityText.trim());
   if (recent?.trim()) out.push('', `Recent turns ${recentNote(players)}:`, recent.trim());
@@ -2684,6 +2808,14 @@ export function renderPlanning({ ledger, boardText, feasibilityText = '', recent
     'Your own moves since your last planning. "Your reasoning" is what you believed when you chose; "Observed outcome" is what the game showed afterwards. Use them to judge what this deck can do; the reasoning may be wrong.',
     digest.trim());
   out.push('', renderLedger(ledger));
+  // Environment 66: his table read, and the opponents he has not read yet.
+  if (ledger.commander && board) {
+    const read = tableReadText(ledger, board);
+    if (read) out.push(read);
+    const missing = board.filter(s => !s.is_you && !(Number(s.life) <= 0 || s.has_left)).map(s => s.name)
+      .filter(name => !ledger.table?.[name]?.assessment || !ledger.table?.[name]?.intent);
+    if (missing.length) out.push(`No full read yet for: ${missing.join(', ')}. Give each an "assess" and an "intend" op.`);
+  }
   const open = openFlags(ledger);
   if (open.length) out.push(ledger.commander ? 'Answer each flagged entry with an operation.'
     : 'Answer each flagged plan with any op (keep, revise, achieve, abandon or invalidate).');

@@ -316,7 +316,7 @@ test('scoped three-lane knowledge recall preserves board reality, weights planne
     { op: 'establish', type: 'strategy', for: 'goal1', text: 'Aggressive elf swarm racing' },
     { op: 'establish', type: 'objective', for: 'strategy1', text: 'Deploy four creatures', criteria: [{ kind: 'control', type: 'creature', count: 4 }] },
     { op: 'establish', type: 'plan', for: 'objective1', text: 'Ramp and deploy bodies' },
-    { op: 'establish', type: 'policy', text: 'Reserve Tower Defense for blockers', kind: 'hold', cards: ['p3'], scope: { decisions: ['declare_blockers'] }, when: ['behind_on_board'] },
+    { op: 'establish', type: 'policy', text: 'Reserve Tower Defense for blockers', kind: 'hold', release: { mana: 20 }, cards: ['p3'], scope: { decisions: ['declare_blockers'] }, when: ['behind_on_board'] },
   ], { turn: 5, board }).ledger;
 
   const p = { action_type: 'GAME_SELECT', context: 'T5 Declare Blockers (Steve)', message: 'Select blockers', board, choices: [{ id: 'p10', name: 'Elvish Mystic', choice_type: 'blocker' }] };

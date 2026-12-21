@@ -28,12 +28,12 @@
  * text (read-only observation; it makes no move, so it doesn't go through the
  * Warden).
  */
-import { combatHits, lastTurns, readableHistory, tableGlance } from './table-view.mjs';
+import { combatHits, lastTurns, pressure, readableHistory, seatFacts, tableGlance } from './table-view.mjs';
 import { castChoice, commandZoneCast, describeSources, floatingMana, hasPayment, paymentFields, planFromSources, strictSources } from './mana-payment.mjs';
 import { acceptSequence, observeSequence, tacticalIncludes, tacticalMode } from './tactical-sequence.mjs';
 import { reviewTactics, tacticalPrompt } from './tactical-review.mjs';
 import { activationDependencies, activationRegression, createActivationTransactions } from './activation-transactions.mjs';
-import { auditPolicyCompliance, clearViabilityReview, createViabilityLatch, detectReactiveOpportunities, evaluatePlanHealth, reactiveOpportunityLines, recordReactiveResponse, resolvePolicies, scheduleOutcome, scheduleTasks, taskMetrics, trackerLines, updatePlanHealth, verifyExceptionRequest, windowStatus } from './scheduler.mjs';
+import { auditPolicyCompliance, clearViabilityReview, createViabilityLatch, detectReactiveOpportunities, evaluatePlanHealth, reactiveOpportunityLines, recordReactiveResponse, resolvePolicies, deferReason, scheduleOutcome, scheduleTasks, taskMetrics, trackerLines, updatePlanHealth, verifyExceptionRequest, windowStatus } from './scheduler.mjs';
 import { cardManaValue, defendRecheck } from './static-facts.mjs';
 import { manaValueTargetNote } from './mode-choice.mjs';
 import { settleSuspend, suspendRecord, watchSuspend, withSuspends } from './suspends.mjs';
@@ -55,6 +55,7 @@ import { lessonLine } from './lessons.mjs';
 import {
   MODES, PLANNING_MODES, MEMORY_MODES, KNOWLEDGE_MODES, RECALL_SHOWN, renderRecall, systemPrompt, planningSystemPrompt, assembleDecisionSystemPrompt, renderBoard, renderDecision, landEntryChoice, renderTurnFeasibility, protectedManaGuidance, parseReply, repairJson, validateReply,
   fallbackMove, onlyPass, passIsLegal, isPriority, isLandCard, isNumericDecision, exileCast, paymentLines, noteManaChoice, altCostCheck, requiredManaPickerChoice, planningStack, seatOut,
+  SPENDS_CREATURES,
 } from './decide.mjs';
 import { createInvestigationService, MAX_INVESTIGATION_HOPS, parseInvestigationRequest } from './investigate.mjs';
 import { createDeckIntel } from './deck-intel.mjs';
@@ -241,7 +242,7 @@ function startedCasting(p, move, why, by, n) {
       initialMana: floatingMana(you), ...(costUncertain && { costUncertain }) }) };
 }
 import {
-  createLedger, applyOps, raiseFlags, raisePolicyReviewFlags, raiseContradictionFlag, assessStrategyAssumptions, raiseMissedWindowFlag, expireTurnPolicies,
+  createLedger, applyOps, tableReadOut, tableReadText, raiseFlags, raisePolicyReviewFlags, raiseContradictionFlag, assessStrategyAssumptions, raiseMissedWindowFlag, expireTurnPolicies,
   renderLedger, renderFilteredLedger, renderPlanning, openFlags, checkAdherence, checkServes,
   observeCommander, reconcileCommander, finishCommanderGoal, estimateTokens as ledgerTokens,
   duplicateTasks,
@@ -927,7 +928,8 @@ async function playGameLoop({
     const reviewText = opportunityText(trigger?.opportunities ?? opportunities?.pending() ?? []);
     const boardText = [renderBoard(p.board, { choices: p.choices }), planningStack(p)].filter(Boolean).join('\n\n');
     let prompt = renderPlanning({ ledger, boardText, feasibilityText, recent: readableHistory(recentText, { you: p.board?.find(s => s.is_you)?.name }), turn, digest: digestText, review: reviewText,
-      players, glance: tableGlance(p.board, evidence.hits, { players }).join('\n') });
+      players, glance: tableGlance(p.board, evidence.hits, { players }).join('\n'),
+      pressure: commander ? pressure(p.board, evidence.hits, { players }) : null, board: p.board });
     if (trigger?.transaction_regressions?.length) {
       prompt = ['=== BLOCKED EXECUTION ===', JSON.stringify(trigger.transaction_regressions),
         'The board below and current stack are authoritative. Review the affected work using the observed result. Costs already paid remain spent.',
@@ -1147,6 +1149,7 @@ async function playGameLoop({
         const entry = { ...out, turn: turnOf(p.context), decision: totals.decisions + 1 };
         eliminated.push(entry);
         pendingEliminations.push(entry);
+        if (ledger?.commander) tableReadOut(ledger, out.player);
         log(`${out.player} is out of the game (${out.how === 'left' ? 'lost' : `life ${out.life}`}).`);
         emit('elimination', entry);
       }
@@ -1367,6 +1370,18 @@ async function playGameLoop({
       ...(p.items ? { items: p.items, total_min: p.total_min ?? null, total_max: p.total_max ?? null } : {}),
     };
     if (sequenceTransition) row.sequence_transition = sequenceTransition;
+    // The Planner's Table read (Brad, 2026-12-21): what he knew, believed and intended before this decision, frozen
+    // here as a copy. Later reads never rewrite it, so a postgame look at #138 shows #138's own mind.
+    if (commander && p.board?.length) {
+      const seats = p.board.length;
+      row.table_read = structuredClone({
+        turn, seats: seatFacts(p.board, evidence.hits, { players: seats }),
+        pressure: pressure(p.board, evidence.hits, { players: seats }),
+        // Choices whose cost taps or sacrifices his creatures (Station, crew), read from this decision's own options.
+        spends: (p.choices ?? []).filter(c => SPENDS_CREATURES.test([c.description, ...(c.playable_abilities ?? [])].filter(Boolean).join(' '))).map(c => String(c.id ?? c.index)),
+        read: Object.fromEntries(Object.entries(ledger?.table ?? {}).map(([name, r]) => [name, { assessment: r.assessment ?? null, intent: r.intent ?? null, out: Boolean(r.out) }])),
+      });
+    }
     // Keep the actual decision context. A reconsideration may replace it with a newly observed position.
     function captureAuditBefore() {
       row.audit ??= { execution: [] };
@@ -1508,12 +1523,14 @@ async function playGameLoop({
           row.policy_trace = activeTrace;
           row.diagnostic_timing = { ...row.diagnostic_timing, policy_ms: clock() - startPolicy };
         }
+        // Environment 66: his table read rides with the ledger, so the executor sees his beliefs and intents.
         const ledgerText = planningOn
-          ? (policyMode === 'filtered' && activeTrace ? renderFilteredLedger(ledger, activeTrace) : renderLedger(ledger))
+          ? [policyMode === 'filtered' && activeTrace ? renderFilteredLedger(ledger, activeTrace) : renderLedger(ledger),
+            commander ? tableReadText(ledger, p.board) : ''].filter(Boolean).join('\n')
           : '';
         const paymentGuidance = commander ? protectedManaGuidance(p, activeTrace) : null;
         const landHolds = planningOn ? landDropHolds(ledger, (p.choices ?? []).filter(c => c.action === 'land').map(c => c.id)) : [];
-        let prompt = renderDecision(withSuspends(p, suspended), { recent: decisionRecent(p), hits: evidence.hits, feasibility: commander, paymentGuidance, landHolds, cancelledChoices: cancelledThisTurn(row.turn) });
+        let prompt = renderDecision(withSuspends(p, suspended), { recent: decisionRecent(p), hits: evidence.hits, pressure: commander ? pressure(p.board, evidence.hits, { players: p.board?.length }) : null, feasibility: commander, paymentGuidance, landHolds, cancelledChoices: cancelledThisTurn(row.turn) });
         const pendingActivations = activations?.guidance(p);
         if (pendingActivations) prompt = `=== PENDING ACTIVATIONS ===\n${pendingActivations}\n\n${prompt}`;
         if (activations?.isTargeting(p) && planningOn) {
@@ -1960,6 +1977,8 @@ async function playGameLoop({
           Object.assign(row, checkServes(ledger, ok.parsed?.serves, row.plan_check, ok.move));
         }
         if (schedule) row.schedule.outcome = scheduleOutcome(schedule, ok.move, ok.parsed?.serves ?? null, ok.parsed?.defer ?? null);
+        // His defer, kept even when no task was ready (the schedule only records it beside ready tasks).
+        if (deferReason(ok.parsed?.defer)) row.defer = deferReason(ok.parsed.defer);
       } else if (superseded) {
         row.outcome = 'situation_superseded';
         row.decided_by = null;

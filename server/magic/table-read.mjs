@@ -1,0 +1,73 @@
+// The Planner's Table read model, computed on the server and drawn by the pop-out (public/js/planner-popout.js).
+/**
+ * The Table read (Brad, 2026-12-21): one decision's frozen snapshot, read as facts, beliefs and intents per opponent,
+ * plus checks that sort what is worth a look. Checks are kinds, not verdicts: deviating from an intent can be good
+ * judgment, so it is something to investigate, never a penalty. Everything here reads the snapshot taken before the
+ * decision, plus that decision's own choice: nothing from later in the game.
+ *
+ * snapshot: { turn, seats: [facts], pressure, spends: [choice ids], read: { name: { assessment, intent, out } } }
+ * decision: { message, choices: [{ id, name, target_type }], chosen: choice id or null, defer }
+ */
+export const CHECK_KINDS = {
+  survival_risk: { label: 'Survival risk', tone: 'danger' },
+  belief_discrepancy: { label: 'Belief discrepancy', tone: 'question' },
+  stale_assessment: { label: 'Stale assessment', tone: 'question' },
+  intent_deviation: { label: 'Intent deviation', tone: 'investigate' },
+  adaptive_execution: { label: 'Adaptive execution', tone: 'good' },
+};
+const STALE_TURNS = 2;
+
+export function tableReadModel(snapshot, decision = {}) {
+  if (!snapshot) return null;
+  const pr = snapshot.pressure ?? null;
+  const read = snapshot.read ?? {};
+  const live = (snapshot.seats ?? []).filter(s => !s.out);
+  const opponents = (snapshot.seats ?? []).map(s => {
+    const r = read[s.name] ?? {};
+    return { name: s.name, out: Boolean(s.out), facts: s, assessment: r.assessment ?? null, intent: r.intent ?? null,
+      unread: !s.out && (!r.assessment || !r.intent) };
+  });
+  const checks = [];
+  const add = (kind, text, player = null) => checks.push({ kind, ...CHECK_KINDS[kind], text, ...(player && { player }) });
+  const chosen = decision.chosen != null ? String(decision.chosen) : null;
+  // An ability pick is offered by index with only a description ("Station (Tap another creature...)").
+  const found = chosen ? (decision.choices ?? []).find(c => String(c.id ?? c.index) === chosen) ?? null : null;
+  const chosenChoice = found && { ...found, name: found.name ?? String(found.description ?? '').split(/\s*\(/u)[0] };
+
+  if (decision.defer === 'survival') add('adaptive_execution', 'Deferred a planned action to preserve survival.');
+  if (pr?.danger && chosen && decision.defer !== 'survival') {
+    const blocker = (pr.blockers ?? []).find(b => String(b.id) === chosen);
+    const spend = (snapshot.spends ?? []).includes(chosen);
+    if (blocker || spend) {
+      const what = blocker ? `Picked ${blocker.id} ${blocker.name}, one of ${pr.blockers.length} untapped blocker${pr.blockers.length === 1 ? '' : 's'}`
+        : `Chose ${chosenChoice?.name ?? chosen}, whose cost taps or sacrifices his creatures, with ${pr.blockers?.length ?? 0} untapped to block`;
+      add('survival_risk', `${what}, while ${pr.immediate ? `${pr.incoming} damage could reach his ${pr.life} life before his next turn` : `about ${pr.rounds} round${pr.rounds === 1 ? '' : 's'} were left at the recent pace`}.`);
+    }
+  }
+  const dealers = live.filter(s => s.dealt_you_two_rounds > 0).sort((a, b) => b.dealt_you_two_rounds - a.dealt_you_two_rounds);
+  const top = dealers[0];
+  if (top && (dealers[1]?.dealt_you_two_rounds ?? 0) < top.dealt_you_two_rounds && read[top.name]?.assessment?.threat === 'low') {
+    add('belief_discrepancy', `Rated ${top.name} a low threat, but their attacks dealt him the most over the last two rounds (${top.dealt_you_two_rounds}).`, top.name);
+  }
+  const outNow = (snapshot.seats ?? []).filter(s => s.out).length;
+  for (const s of live) {
+    const a = read[s.name]?.assessment;
+    if (!a) continue;
+    const why = [];
+    if (snapshot.turn != null && a.turn != null && snapshot.turn - a.turn >= STALE_TURNS) why.push(`written T${a.turn}, now T${snapshot.turn}`);
+    if (a.seen) {
+      const dp = s.power - a.seen.power;
+      if (Math.abs(dp) >= Math.max(3, Math.ceil(a.seen.power / 2))) why.push(`power ${a.seen.power} → ${s.power}`);
+      if (Math.abs(s.life - a.seen.life) >= 10) why.push(`life ${a.seen.life} → ${s.life}`);
+      if (outNow > (a.seen.out ?? 0)) why.push(`${outNow - (a.seen.out ?? 0)} player${outNow - (a.seen.out ?? 0) === 1 ? '' : 's'} knocked out since`);
+    }
+    if (why.length) add('stale_assessment', `${s.name}: ${why.join('; ')}.`, s.name);
+  }
+  if (chosenChoice?.target_type === 'player' && /attack/iu.test(decision.message ?? '')) {
+    const intent = read[chosenChoice.name]?.intent;
+    if (intent?.intent === 'avoid') add('intent_deviation', `Attacked ${chosenChoice.name}, marked "avoid" at T${intent.turn ?? '?'} (${intent.why}). Worth a look: it may have been the right call.`, chosenChoice.name);
+  }
+  const order = Object.keys(CHECK_KINDS);
+  checks.sort((x, y) => order.indexOf(x.kind) - order.indexOf(y.kind));
+  return { turn: snapshot.turn ?? null, pressure: pr, opponents, checks };
+}

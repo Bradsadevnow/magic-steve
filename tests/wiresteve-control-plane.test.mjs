@@ -248,7 +248,7 @@ test('lifetime cascades bound policies and expires turn policies, incrementing l
     { op: 'establish', type: 'strategy', for: 'goal1', text: 'Elf board' },
     { op: 'establish', type: 'objective', for: 'strategy1', text: 'Three creatures', criteria: [{ kind: 'control', type: 'creature', count: 3 }] },
     { op: 'establish', type: 'plan', for: 'objective1', text: 'Play Elves onto the board' },
-    { op: 'establish', type: 'policy', text: 'Hold Poison while building board', kind: 'hold', cards: ['p25'], bind: 'objective1', scope: { decisions: ['priority'] }, when: ['early_game'] },
+    { op: 'establish', type: 'policy', text: 'Hold Poison while building board', kind: 'hold', release: { mana: 20 }, cards: ['p25'], bind: 'objective1', scope: { decisions: ['priority'] }, when: ['early_game'] },
     { op: 'establish', type: 'policy', text: 'Hold mana this turn only', kind: 'open', bind: 'turn', scope: { decisions: ['mana'] }, when: ['early_game'] },
   ], { turn: 2, board: baseBoard() }).ledger;
 
@@ -301,7 +301,7 @@ test('playGame routes domain knowledge exclusively to Planner when knowledgeRout
         { op: 'establish', type: 'strategy', for: 'goal1', text: 'Build Elf board' },
         {
           op: 'establish', type: 'policy', text: 'Hold Poison the Cup for a real threat',
-          kind: 'hold', cards: ['p25'], priority: 2,
+          kind: 'hold', release: { mana: 20 }, cards: ['p25'], priority: 2,
           scope: { decisions: ['priority'], phases: ['precombat_main'] },
           when: ['early_game'],
           sources: ['k_hold@r3'],

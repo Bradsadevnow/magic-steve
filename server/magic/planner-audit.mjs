@@ -1,4 +1,15 @@
 import { taskMetrics } from './scheduler.mjs';
+import { tableReadModel } from './table-read.mjs';
+
+/** One decision as the Table read's checks see it: its own options, what he chose, and any defer. */
+function tableDecision(row) {
+  const ok = [...(row.attempts ?? [])].reverse().find(a => ['ok', 'reconsider', 'overridden'].includes(a.result));
+  return { message: row.message, choices: row.choices ?? [], defer: ok?.parsed?.defer ?? row.defer ?? null,
+    chosen: ok?.move?.args?.choice ?? ok?.parsed?.choice ?? null };
+}
+export function tableReadAt(row) {
+  return row?.table_read ? tableReadModel(row.table_read, tableDecision(row)) : null;
+}
 import { describeMove } from './file-game.mjs';
 import { reviewTactics } from './tactical-review.mjs';
 
@@ -37,6 +48,13 @@ export function plannerAudit(history, selectedN = null, { tactical = null } = {}
     : lastDecision && lastDecision.n >= (lastPlan?.at_decision ?? 0)
       ? { source: 'decision', at: lastDecision.n, ledger: lastDecision.audit.before.ledger }
       : lastPlan ? { source: 'planning', at: lastPlan.n, ledger: lastPlan.ledger_after } : null;
+  // The Table read (Brad, 2026-12-21): the latest frozen snapshot, and every read he wrote, from the newest ledger.
+  if (overview) {
+    const latest = decisions.findLast(row => row.table_read);
+    if (latest) overview.table_read = { at: latest.n, ...tableReadModel(latest.table_read) };
+    const table = overview.ledger?.table ?? plans.findLast(plan => plan.ledger_after?.table)?.ledger_after?.table ?? null;
+    if (table) overview.table_history = Object.entries(table).flatMap(([player, r]) => (r.history ?? []).map(h => ({ player, ...h })));
+  }
   const plansAt = new Map();
   for (const plan of plans) {
     if (!Number.isSafeInteger(plan.at_decision)) continue;
@@ -75,6 +93,7 @@ export function plannerAudit(history, selectedN = null, { tactical = null } = {}
     if (turnChanges > 1) flags.push(`Strategy churn (${turnChanges} this turn)`);
     return {
       n: row.n, turn: row.turn, message: row.message, move: describeMove(row), flags,
+      table_checks: (tableReadAt(row)?.checks ?? []).map(({ kind, label, tone }) => ({ kind, label, tone })),
       task: row.schedule?.outcome && row.schedule.outcome.kind !== 'none_ready'
         ? { kind: row.schedule.outcome.kind, task: row.schedule.outcome.task ?? null, defer: row.schedule.outcome.defer ?? null } : null,
       // Environment 34: which execution attempt this decision belongs to, and attempts that closed here.
@@ -117,6 +136,7 @@ export function plannerAudit(history, selectedN = null, { tactical = null } = {}
       id: ch?.id ?? ch?.index ?? null,
       name: ch?.name || ch?.description || String(ch),
       action: ch?.action || ch?.choice_type || null,
+      ...(ch?.target_type && { target_type: ch.target_type }),
     })),
     reasoning: {
       is_automatic: ['auto', 'runtime'].includes(row.decided_by),
@@ -154,6 +174,8 @@ export function plannerAudit(history, selectedN = null, { tactical = null } = {}
     ledgerText: promptLedger(lastPrompt),
     trace: row.policy_trace ?? null,
     schedule: row.schedule ?? null, planCheck: row.plan_check ?? null,
+    // Frozen before this decision: what he knew, believed and intended then. Never rebuilt from later evidence.
+    tableRead: tableReadAt(row), defer: okAttempt?.parsed?.defer ?? row.defer ?? null,
     // Environment 33: the exact TASK TRACKER lines in his prompt; null before it existed, [] when there was nothing to show.
     tracker: Array.isArray(row.schedule?.tracker) ? row.schedule.tracker : null,
     attempt: row.execution ?? null, attemptsClosed: row.execution_closed ?? [],
