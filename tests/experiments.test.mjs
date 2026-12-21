@@ -88,7 +88,9 @@ test('a swap is an experiment: unsaved, then waiting, then tested by the games o
   s.game('2026-12-19_10-00-03_d', { version: 'draft', winner: 'steve', list: 'no-such-list', hand: ['Burn Example'], events: [['SPELL_CAST', 'Burn Example']] });
   const x = s.x('c1');
   assert.equal(x.status, 'testing');
+  // Opportunity (Workshop 10): only the game with events counts; no battlefield was recorded, so it was never affordable.
   assert.deepEqual(x.incoming, [{ name: 'Burn Example', zone: 'main', included: 2, read: 2, seen: 2, used: 1,
+    opportunity: { games: 1, affordable: 0, cast: 1, waited: 0, quality: 'estimated' },
     heldNote: 'seen in 1 game without being used: held, unaffordable or no target; the record can\'t tell which' }]);
   assert.deepEqual([x.record.wins, x.record.losses, x.record.enough], [1, 1, false]);
   assert.equal(x.record.note, '2 games: too few to tell');

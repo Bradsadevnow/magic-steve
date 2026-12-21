@@ -160,7 +160,7 @@ export class Workshop {
     this.considering = { tab: 'pending', seen: new Set(), deckId: null };
     for (const tab of this.document.querySelectorAll('[data-considering-tab]')) {
       tab.addEventListener('click', () => {
-        this.considering.tab = ['decided', 'experiments'].includes(tab.dataset.consideringTab) ? tab.dataset.consideringTab : 'pending';
+        this.considering.tab = ['decided', 'experiments', 'playtests'].includes(tab.dataset.consideringTab) ? tab.dataset.consideringTab : 'pending';
         for (const btn of this.document.querySelectorAll('[data-considering-tab]')) {
           const active = btn.dataset.consideringTab === this.considering.tab;
           btn.classList.toggle('active', active);
@@ -190,6 +190,17 @@ export class Workshop {
       btn.setAttribute('aria-pressed', String(active));
     }
     const list = this.get('considering-list');
+    const tests = deck?.playtests?.list ?? [];
+    const waiting = tests.filter(t => t.status === 'proposed').length;
+    const testTab = this.document.querySelector('[data-considering-tab="playtests"]');
+    if (testTab) testTab.textContent = '🔬 Playtests' + (waiting ? ' · ' + waiting + ' new' : '');
+    if (this.considering.tab === 'playtests') {
+      const order = { proposed: 0, tracking: 1, paused: 2, dismissed: 3 };
+      const cards = [...tests].sort((a, b) => order[a.status] - order[b.status] || b.id.localeCompare(a.id, undefined, { numeric: true })).map(t => this.playtestCard(t));
+      list.replaceChildren(this.everyGameCard(deck?.playtests?.every), ...(cards.length ? cards
+        : [this.node('p', 'No playtest questions yet. Ask Steve in Brew what to test (or to turn a pilot’s guide’s open questions into playtests), and they land here for you to track.', 'table-status')]));
+      return;
+    }
     if (this.considering.tab === 'experiments') {
       const found = deck?.experiments?.list ?? [];
       const cards = [...found].reverse().map(x => this.experimentCard(x, board.find(entry => entry.id === x.id)));
@@ -306,11 +317,17 @@ export class Workshop {
       const ladder = this.node('div', '', 'workshop-ladder');
       ladder.append(this.node('span', c.name, 'workshop-ladder-name'));
       for (const [key, name] of LADDER) {
-        const measured = Object.hasOwn(c, key);
-        const step = this.node('span', '', 'workshop-ladder-step' + (measured ? '' : ' is-unmeasured'));
-        step.style.setProperty('--p', measured ? String(c[key] / Math.max(1, c.included)) : '0');
-        step.append(this.node('b', measured ? c[key] + '/' + c.included : '—'), this.node('small', name));
-        step.title = measured ? `${name}: ${c[key]} of ${c.included} games` : `${name}: not measured yet`;
+        // Opportunity (Workshop 10) is an estimate: games it was affordable, of the games with events to read.
+        const opp = key === 'opportunity' ? c.opportunity : null;
+        const value = opp ? opp.affordable : c[key];
+        const of = opp ? opp.games : c.included;
+        const measured = opp ? value != null : key !== 'opportunity' && Object.hasOwn(c, key);
+        const step = this.node('span', '', 'workshop-ladder-step' + (measured ? '' : ' is-unmeasured') + (opp ? ' is-estimate' : ''));
+        step.style.setProperty('--p', measured ? String(value / Math.max(1, of)) : '0');
+        step.append(this.node('b', measured ? (opp ? '≈' : '') + value + '/' + of : '—'), this.node('small', opp ? 'Affordable' : name));
+        step.title = !measured ? `${name}: not measured yet`
+          : opp ? `Affordable in ${value} of ${of} games (an estimate: lands and permanents whose text says "Add"). It waited ${opp.waited} affordable turn${opp.waited === 1 ? '' : 's'} in hand.`
+            : `${name}: ${c[key]} of ${c.included} games`;
         ladder.append(step);
       }
       card.append(ladder);
@@ -365,6 +382,148 @@ export class Workshop {
       actions.append(note, this.button('✓ Keep', () => judge('keep'), 'btn sm workshop-swap-accept'), this.button('⏳ Keep testing', () => judge('testing'), 'btn sm quiet'), revert);
       card.append(actions);
     }
+    return card;
+  }
+
+  // ── Playtests (Workshop 10, 2026-12-20) ──────────────────────────────────────────────────────────────────────
+  // Every value wears its evidence: a recorded event, a snapshot, an estimate, or something the record can't tell.
+  static QUALITY = {
+    observed: ['👁', 'recorded event', 'is-observed'], last_seen: ['📸', 'last recorded snapshot', 'is-snapshot'],
+    estimated: ['≈', 'estimate', 'is-estimate'], unresolved: ['❓', 'the record can’t tell', 'is-unresolved'], link: ['📖', 'decisions to read', 'is-link'],
+  };
+  static FIELDS = {
+    drawn: 'Drawn', cast: 'Cast on his turn', casts: 'Casts', left: 'Left the battlefield', how_left: 'How it left', activations: 'Activations',
+    turns_in_hand: 'Turns in hand', affordable: 'Affordable', waited: 'Affordable turns it waited', instead: 'Cast instead while it waited',
+    hand_before: 'Hand size before casting', mana: 'Mana available', drawn_after: 'Cards drawn after, that turn', my_board: 'His permanents',
+    their_board: 'Their permanents', from_hand: 'Cast from hand', from_command: 'Cast from command zone', not_seen: 'Cast from an unseen zone',
+    uses: 'Casts and activations', mine_change: 'His permanents ±', their_change: 'Their permanents ±', decisions: 'Decisions',
+    lands: 'Lands', no_land_drop: 'Turns without a land drop (first 6)', six_mana_turn: 'First turn with 6 mana', life: 'Life',
+    first_cast: 'First cast on his turn', taken: 'Mulligans', turns: 'His turns', won: 'Won', cards: 'Stuck in hand',
+  };
+
+  qualityBadge(q) {
+    const [icon, label, cls] = Workshop.QUALITY[q] ?? ['·', q, ''];
+    const badge = this.node('span', icon, 'playtest-quality ' + cls);
+    badge.title = label;
+    badge.setAttribute('aria-label', label);
+    return badge;
+  }
+
+  /** One summarized field as a row: its name, its value drawn for its kind, and its evidence badge. */
+  probeRow(field, s) {
+    const row = this.node('div', '', 'playtest-row ' + (Workshop.QUALITY[s.q]?.[2] ?? ''));
+    row.append(this.node('span', Workshop.FIELDS[field] ?? field.replace(/_/gu, ' '), 'playtest-field'));
+    const value = this.node('div', '', 'playtest-value');
+    if (s.kind === 'count') {
+      const meter = this.node('span', '', 'playtest-meter');
+      meter.style.setProperty('--p', String(s.of ? s.yes / s.of : 0));
+      value.append(this.node('b', s.yes + ' / ' + s.of), this.node('small', ' games'), meter);
+    } else if (s.kind === 'number') {
+      value.append(s.n ? this.node('b', String(s.median)) : this.node('b', '—'),
+        this.node('small', s.n ? (s.min !== s.max ? ` median · ${s.min}–${s.max}` : ' median') + ` · ${s.n} of ${s.games} games` : ` none in ${s.games} games`));
+    } else if (s.kind === 'curve') {
+      const bars = this.node('span', '', 'playtest-curve');
+      const top = Math.max(1, ...s.curve.filter(Number.isFinite));
+      s.curve.forEach((v, i) => {
+        const bar = this.node('span', '', 'playtest-bar');
+        bar.style.setProperty('--h', String(Number.isFinite(v) ? v / top : 0));
+        bar.title = `His turn ${i + 1}: ${v ?? '—'}`;
+        bar.append(this.node('i', v ?? '–'), this.node('small', String(i + 1)));
+        bars.append(bar);
+      });
+      value.append(bars, this.node('small', ` median of ${s.n} games, by his turn`));
+    } else if (s.kind === 'names') {
+      if (!s.top.length) value.append(this.node('small', 'none'));
+      for (const [name, n] of s.top) value.append(this.node('span', `${name} ×${n}`, 'playtest-name'));
+    } else if (s.kind === 'links') {
+      const more = this.node('details', '', 'playtest-links');
+      more.append(this.node('summary', `${s.links.length} decision${s.links.length === 1 ? '' : 's'} to read`));
+      const ul = this.node('ul');
+      for (const link of s.links.slice(0, 30)) ul.append(this.node('li', `${link.game.slice(0, 16)} · #${link.n} ${link.message}`));
+      more.append(ul);
+      value.append(more);
+    }
+    row.append(value, this.qualityBadge(s.q));
+    return row;
+  }
+
+  probeBlock(p) {
+    const box = this.node('section', '', 'playtest-probe');
+    const title = this.node('h5', '', 'playtest-probe-title');
+    if (p.card) title.append(this.node('span', '🃏 ' + p.card, 'playtest-card'), this.node('span', ' · '));
+    title.append(this.node('span', p.label));
+    box.append(title);
+    const fields = Object.entries(p.summary ?? {});
+    if (!fields.length) box.append(this.node('small', 'No games to read yet.', 'table-status'));
+    for (const [field, s] of fields) box.append(this.probeRow(field, s));
+    return box;
+  }
+
+  everyGameCard(every) {
+    const card = this.node('article', '', 'playtest is-every');
+    const head = this.node('header', '', 'workshop-swap-head');
+    head.append(this.node('strong', '📊 Every game', 'playtest-every-title'),
+      this.node('span', every?.games ? `${every.games} game${every.games === 1 ? '' : 's'}${every.enough ? '' : ' · too few to tell'}` : 'no games yet', 'playtest-status'));
+    card.append(head);
+    if (!every?.games) { card.append(this.node('p', 'Play this deck and every game adds its mana curve, commander timing, mulligans and stuck cards here.', 'table-status')); return card; }
+    const grid = this.node('div', '', 'playtest-every-grid');
+    for (const p of every.probes) if (Object.keys(p.summary).length) grid.append(this.probeBlock(p));
+    card.append(grid, this.legend());
+    return card;
+  }
+
+  legend() {
+    const legend = this.node('p', '', 'playtest-legend');
+    for (const q of ['observed', 'last_seen', 'estimated', 'unresolved']) legend.append(this.qualityBadge(q), this.node('small', Workshop.QUALITY[q][1]));
+    return legend;
+  }
+
+  playtestCard(t) {
+    const STATUS = { proposed: '💡 Proposed', tracking: '🔬 Tracking', paused: '⏸ Paused', dismissed: '🗑 Dismissed' };
+    const card = this.node('article', '', 'playtest is-' + t.status);
+    card.id = 'workshop-playtest-' + t.id;
+    const head = this.node('header', '', 'workshop-swap-head');
+    const on = t.asked.on?.version === 'draft' || t.asked.on?.version == null ? 'the draft' : 'v' + t.asked.on.version;
+    head.append(this.node('strong', t.id, 'workshop-research-id'), this.node('span', STATUS[t.status] ?? t.status, 'playtest-status'),
+      this.node('small', `${t.asked.by === 'steve' ? 'Steve' : 'You'} · asked on ${on} · ${String(t.asked.at).slice(0, 10)}`, 'workshop-research-when'));
+    card.append(head, this.node('p', t.question, 'playtest-question'));
+    if (t.cards.length) {
+      const chips = this.node('div', '', 'playtest-cards');
+      for (const name of t.cards) chips.append(this.node('span', name, 'playtest-name'));
+      card.append(chips);
+    }
+    const criteria = this.node('div', '', 'playtest-criteria');
+    const crit = (label, text, cls) => { const box = this.node('div', '', 'playtest-criterion ' + cls); box.append(this.node('b', label), this.node('span', text)); return box; };
+    criteria.append(crit('✅ Supports it if', t.supports_if, 'is-supports'), crit('⚠️ Weakens it if', t.weakens_if, 'is-weakens'));
+    card.append(criteria);
+    if (t.revised) {
+      const orig = this.node('details', '', 'playtest-original');
+      orig.append(this.node('summary', `↺ Revised ${t.revised.times === 1 ? 'once' : t.revised.times + ' times'}, last after ${t.revised.after_games} game${t.revised.after_games === 1 ? '' : 's'} · original criteria`));
+      orig.append(this.node('p', '“' + t.revised.original.question + '”'), this.node('p', 'Supported if: ' + t.revised.original.supports_if), this.node('p', 'Weakened if: ' + t.revised.original.weakens_if));
+      card.append(orig);
+    }
+    if (t.paused) card.append(this.node('p', '⏸ ' + t.paused, 'workshop-swap-reason'));
+    const scope = [`${t.games} game${t.games === 1 ? '' : 's'} counted`, t.before && `${t.before} played before it was asked`,
+      t.without && `${t.without} without its cards`, t.unknown && `${t.unknown} with an unknown list`].filter(Boolean).join(' · ');
+    const scopeLine = this.node('p', scope, 'playtest-scope');
+    if (!t.enough) scopeLine.append(this.node('span', 'too few to tell', 'playtest-few'));
+    card.append(scopeLine);
+    if (t.games) for (const p of t.probes) card.append(this.probeBlock(p));
+    for (const a of t.reads.slice(-2)) {
+      const read = this.node('p', '', 'workshop-experiment-belief is-' + (a.read === 'weakened' ? 'not-supported' : a.read));
+      read.append(this.node('b', '🐾 Steve reads it as ' + a.read + ': '), this.node('span', a.why || ''), this.node('small', ' · his belief, ' + String(a.at).slice(0, 10)));
+      card.append(read);
+    }
+    if (t.note) card.append(this.node('p', 'Your note: ' + t.note, 'workshop-swap-note'));
+    const actions = this.node('div', '', 'workshop-swap-actions');
+    const decide = decision => void this.run(async () => {
+      await this.apply('playtest', { playtest: t.id, decision });
+      this.say(`${t.id} ${decision === 'track' ? 'is being tracked' : decision === 'dismiss' ? 'dismissed' : 'reopened'}.`);
+    });
+    if (t.status === 'proposed') actions.append(this.button('🔬 Track', () => decide('track'), 'btn sm workshop-swap-accept'), this.button('🗑 Dismiss', () => decide('dismiss'), 'btn sm quiet workshop-swap-reject'));
+    else if (t.status === 'dismissed') actions.append(this.button('↺ Reopen', () => decide('reopen'), 'btn sm quiet'));
+    else actions.append(this.button('🗑 Dismiss', () => decide('dismiss'), 'btn sm quiet workshop-swap-reject'));
+    card.append(actions);
     return card;
   }
 

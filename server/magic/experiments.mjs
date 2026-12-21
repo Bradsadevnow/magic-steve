@@ -93,26 +93,39 @@ function record(games) {
     enough: finished.length >= MIN_GAMES, note: finished.length >= MIN_GAMES ? '' : `${finished.length} game${finished.length === 1 ? '' : 's'}: too few to tell` };
 }
 
-function exposure(items, games, read) {
+// Opportunity (Workshop 10, 2026-12-20): with a probe reader, each card also says in how many games it was affordable
+// (an estimate) and how many of its affordable turns it waited in hand, so a card cast rarely is judged by its chances.
+function opportunityOf(item, games, probe) {
+  if (!probe) return null;
+  const rows = games.map(g => probe(g, item.name)).filter(Boolean);
+  if (!rows.length) return null;
+  // A card whose mana value the catalog doesn't know has no affordability, rather than "never affordable".
+  const known = rows.every(r => r.affordable.v != null);
+  return { games: rows.length, affordable: known ? rows.filter(r => r.affordable.v).length : null, cast: rows.filter(r => r.cast.v).length,
+    waited: known ? rows.reduce((sum, r) => sum + (r.waited.v ?? 0), 0) : null, quality: 'estimated' };
+}
+
+function exposure(items, games, read, probe) {
   return items.filter(item => item.zone !== 'commander').map(item => {
     const rows = games.map(g => read(g)).filter(Boolean);
     const seen = rows.filter(r => r.seen.has(key(item.name))).length;
     const used = rows.filter(r => r.used.has(key(item.name))).length;
-    return { name: item.name, zone: item.zone, included: games.length, read: rows.length, seen, used,
+    const opportunity = opportunityOf(item, games, probe);
+    return { name: item.name, zone: item.zone, included: games.length, read: rows.length, seen, used, ...(opportunity && { opportunity }),
       ...(seen > used && { heldNote: `seen in ${seen - used} game${seen - used === 1 ? '' : 's'} without being used: held, unaffordable or no target; the record can't tell which` }) };
   });
 }
 
 /** The experiment for one accepted swap: which versions test it, what the games show, and who has said what. */
-export function experimentFor(entry, deck, games, read = g => (g.folder ? gameExposure(g.folder) : null)) {
+export function experimentFor(entry, deck, games, read = g => (g.folder ? gameExposure(g.folder) : null), probe = null) {
   const revisedIn = (deck.considering ?? []).filter(other => other.revises === entry.id && other.status === 'accepted' && other.version != null)
     .map(other => other.version).sort((a, b) => a - b)[0] ?? Infinity;
   const testing = entry.version == null ? [] : deck.versions.map(v => v.version).filter(v => v >= entry.version && v < revisedIn);
   const baselineVersion = entry.version == null ? null : deck.versions.map(v => v.version).filter(v => v < entry.version).at(-1) ?? null;
   const tested = games.filter(g => testing.includes(g.credited));
   const baseline = baselineVersion == null ? [] : games.filter(g => g.credited === baselineVersion);
-  const incoming = exposure(entry.in, tested, read);
-  const outgoing = exposure(entry.out, baseline, read);
+  const incoming = exposure(entry.in, tested, read, probe);
+  const outgoing = exposure(entry.out, baseline, read, probe);
   const status = entry.version == null ? 'unsaved'
     : !tested.length ? 'waiting'
       : incoming.length && incoming.every(c => !c.seen) ? 'unexposed' : 'testing';
@@ -135,7 +148,7 @@ export function experimentFor(entry, deck, games, read = g => (g.folder ? gameEx
 export function experiments(deck, games, options = {}) {
   const credited = creditGames(games, deck.versions ?? [], options.listHash);
   return {
-    list: (deck.considering ?? []).filter(entry => entry.status === 'accepted').map(entry => experimentFor(entry, deck, credited, options.read)),
+    list: (deck.considering ?? []).filter(entry => entry.status === 'accepted').map(entry => experimentFor(entry, deck, credited, options.read, options.probe)),
     unversioned: credited.filter(g => g.credited == null).length,
   };
 }
@@ -148,7 +161,7 @@ export function experimentLines(found, shown = 10) {
     const r = x.record;
     const rec = r.games ? `${r.wins}-${r.losses} in ${r.games} games${r.range ? ` (range ${pct(r.range[0])}-${pct(r.range[1])})` : ''}${r.enough ? '' : ', too few to tell'}` : 'no games';
     const base = x.baseline?.games ? `; v${x.baselineVersion} before it: ${x.baseline.wins}-${x.baseline.losses}` : '';
-    const cards = x.incoming.map(c => `${c.name} seen in ${c.seen}/${c.included}, used in ${c.used}/${c.included}`).join('; ');
+    const cards = x.incoming.map(c => `${c.name} seen in ${c.seen}/${c.included}, used in ${c.used}/${c.included}${c.opportunity?.affordable != null ? `, affordable in ${c.opportunity.affordable}/${c.opportunity.games} and waited ${c.opportunity.waited} affordable turn${c.opportunity.waited === 1 ? '' : 's'} [estimate]` : ''}`).join('; ');
     const verdict = x.evaluation ? `; Brad's verdict: ${x.evaluation.verdict}${x.evaluation.note ? ` ("${x.evaluation.note}")` : ''}` : '';
     const mine = x.assessments.at(-1) ? `; your last read: ${x.assessments.at(-1).read}` : '';
     return `${x.id} [${x.status}] expected: ${x.improvement} | ${x.said || `${rec}${base}; ${cards || 'no incoming cards'}`}${verdict}${mine}`;

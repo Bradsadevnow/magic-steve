@@ -139,3 +139,48 @@ test('on a large-context brain the whole deck is read up front, so a reply namin
   assert.equal(after.turns.at(-1).grounding.wholeDeck, true);
   assert.deepEqual(after.turns.at(-1).grounding.checked, []);
 });
+
+test('on the local brain Brew is extracted one exchange at a time; repeats merge and a broken exchange is skipped', async () => {
+  const { brewExchanges, extractBrewByTurn } = await import('../server/memory-extraction.mjs');
+  const turns = [
+    { id: 1, role: 'user', timestamp: '2026-12-20T00:00:01Z', text: 'What does the deck do?' },
+    { id: 2, role: 'assistant', timestamp: '2026-12-20T00:00:02Z', text: 'Darksteel Monolith lets us cast Eldrazi for free once a turn.' },
+    { id: 3, role: 'user', timestamp: '2026-12-20T00:00:03Z', text: 'Mulligans?' },
+    { id: 4, role: 'assistant', timestamp: '2026-12-20T00:00:04Z', text: 'Keep three lands and a rock.' },
+    { id: 5, role: 'user', timestamp: '2026-12-20T00:00:05Z', text: 'Pilot guide?' },
+    { id: 6, role: 'assistant', timestamp: '2026-12-20T00:00:06Z', text: 'Monolith cheats Eldrazi out for free. Keep three lands and a rock.' },
+  ];
+  assert.deepEqual(brewExchanges(turns).map(g => g.map(t => t.id)), [[1, 2], [3, 4], [5, 6]]);
+  const seen = [];
+  const replies = [
+    { proposals: [{ about: 'steve', key: 'monolith_free_cast', fact: 'Steve believes Darksteel Monolith lets him cast Eldrazi for free once a turn.', category: 'synergy', action: 'new', targetId: null, reason: 'r', evidence: [{ turnId: 2, quote: 'Darksteel Monolith lets us cast Eldrazi for free once a turn.' }] }] },
+    'not json at all <|channel>thought',
+    { proposals: [{ about: 'steve', key: 'monolith_free_cast', fact: 'Steve believes Monolith cheats out Eldrazi.', category: 'synergy', action: 'new', targetId: null, reason: 'r', evidence: [{ turnId: 6, quote: 'Monolith cheats Eldrazi out for free.' }] }] },
+  ];
+  const dropped = [];
+  const { proposals } = await extractBrewByTurn(turns, { speakerOf: t => (t.role === 'user' ? 'Brad' : 'Steve'), config: { provider: 'local' }, dropped,
+    call: async ({ messages }) => { seen.push(JSON.parse(messages[1].content)); const r = replies[seen.length - 1]; return { model: 'gemma', content: typeof r === 'string' ? r : JSON.stringify(r) }; } });
+  assert.equal(seen.length, 3, 'one call per exchange');
+  assert.deepEqual(seen[0].turns.map(t => t.id), [1, 2], 'each call sees only its exchange');
+  assert.deepEqual(seen[2].alreadyExtracted, ['monolith_free_cast: Steve believes Darksteel Monolith lets him cast Eldrazi for free once a turn.'], 'later calls see what is already extracted, as plain lines');
+  assert.equal(proposals.length, 1, 'the restatement merges into the first belief');
+  assert.deepEqual(proposals[0].evidence.map(e => e.turnId ?? e.turn?.id), [2, 6], 'with both quotes');
+  assert.ok(dropped.some(d => /Exchange 2 of 3 could not be read/u.test(d.why ?? '')), 'the broken exchange is reported, not fatal');
+});
+
+test('the local short shape: a quote-first belief becomes a full proposal, its quote placed in the turn that holds it', async () => {
+  const { fromLocalShape } = await import('../server/memory-extraction.mjs');
+  const exchange = [
+    { id: 7, role: 'user', timestamp: 't', text: 'Always keep Sol Ring hands.' },
+    { id: 8, role: 'assistant', timestamp: 't', text: 'Thran Dynamo is the best four-drop because it adds three colorless.' },
+  ];
+  const out = JSON.parse(fromLocalShape({ content: JSON.stringify({ proposals: [
+    { quote: 'Thran Dynamo is the best four-drop', fact: 'Steve believes Thran Dynamo is his best four-drop.', category: 'tactics', key: 'dynamo_best_four' },
+    { quote: 'Always keep Sol Ring hands.', fact: 'Keep hands with Sol Ring.', category: 'instruction', key: 'keep_sol_ring', reason: 'Brad said so' },
+  ] }) }, exchange).content).proposals;
+  assert.deepEqual(out[0].evidence, [{ turnId: 8, quote: 'Thran Dynamo is the best four-drop' }]);
+  assert.equal(out[0].action, 'new');
+  assert.equal(out[0].about, 'steve');
+  assert.match(out[0].reason, /Brew exchange/u, 'a missing reason gets a plain default');
+  assert.deepEqual(out[1].evidence, [{ turnId: 7, quote: 'Always keep Sol Ring hands.' }], 'an instruction quotes Brad');
+});

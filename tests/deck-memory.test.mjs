@@ -498,7 +498,7 @@ test('a Brew extraction keeps Steve’s deck beliefs and Brad’s coaching, tags
       { ...base, key: 'chatty', category: 'opinion', fact: 'Steve likes Elves.', evidence: [{ turnId: steve, quote: STEVE }] },
     ] };
   };
-  const { exchange, dropped } = await extraction.extractMemoryExchange(filed.exchangeId);
+  const { exchange, dropped } = await extraction.extractMemoryExchange(filed.exchangeId, { byTurn: false });
   assert.match(seen.at(-1), /Workshop conversation where Brad/u, 'the Brew prompt, not the chat prompt');
   assert.equal(dropped.length, 4, 'the fact about Brad, the belief quoted from Brad (its quote and then the suggestion), the chat category');
   assert.deepEqual(exchange.proposals.map(item => [item.key, item.category, item.action]),
@@ -567,16 +567,16 @@ test('a Brew reply that runs long or is cut off keeps its finished suggestions i
     turns: [{ id: `${deck}-a`, message: 'How do we play this?', reply: STEVE }] }).exchangeId;
 
   reply = turns => ({ content: JSON.stringify({ proposals: Array.from({ length: 18 }, (_, n) => belief(turns, n)) }), finish: 'stop' });
-  const long = await extraction.extractMemoryExchange(file('long'));
+  const long = await extraction.extractMemoryExchange(file('long'), { byTurn: false });
   assert.equal(long.exchange.proposals.length, 18, 'Brew has no limit on beliefs (2026-12-15)');
   assert.equal(long.dropped.filter(item => /Past the limit/u.test(item.why)).length, 0);
 
   // Extract again (2026-12-15): waiting suggestions are replaced, an approved one and its memory stay.
   const kept = long.exchange.proposals[0];
   memory.reviewProposal(kept.id, 'approved');
-  assert.equal((await extraction.extractMemoryExchange(long.exchange.id)).replayed, true, 'a plain extract still returns the finished run');
+  assert.equal((await extraction.extractMemoryExchange(long.exchange.id, { byTurn: false })).replayed, true, 'a plain extract still returns the finished run');
   reply = turns => ({ content: JSON.stringify({ proposals: [belief(turns, 40), belief(turns, 41)] }), finish: 'stop' });
-  const again = await extraction.extractMemoryExchange(long.exchange.id, { again: true });
+  const again = await extraction.extractMemoryExchange(long.exchange.id, { byTurn: false, again: true });
   assert.equal(again.cleared, 17);
   assert.deepEqual(again.exchange.proposals.filter(p => p.status === 'pending').map(p => p.key), ['belief_40', 'belief_41']);
   assert.deepEqual(again.exchange.proposals.filter(p => p.status === 'approved').map(p => p.id), [kept.id]);
@@ -586,11 +586,11 @@ test('a Brew reply that runs long or is cut off keeps its finished suggestions i
     const whole = JSON.stringify({ proposals: [belief(turns, 0), belief(turns, 1), belief(turns, 2)] });
     return { content: whole.slice(0, whole.lastIndexOf('{"about"') + 40), finish: 'length' };
   };
-  const cut = await extraction.extractMemoryExchange(file('cut'));
+  const cut = await extraction.extractMemoryExchange(file('cut'), { byTurn: false });
   assert.deepEqual(cut.exchange.proposals.map(item => item.key), ['belief_0', 'belief_1'], 'the unfinished third is left out');
 
   reply = () => ({ content: '{"proposals":[{"about":"steve","fact":"cut', finish: 'length' });
-  await assert.rejects(extraction.extractMemoryExchange(file('nothing')), /incomplete proposal list/u, 'nothing whole is still an error');
+  await assert.rejects(extraction.extractMemoryExchange(file('nothing'), { byTurn: false }), /incomplete proposal list/u, 'nothing whole is still an error');
 });
 
 test('a fully reviewed conversation gets a link pass, and memories of two different decks never link', async (t) => {

@@ -327,6 +327,9 @@ export function createMagicRuntime({
         deck_memory: deckMemoryMeta,
         ...(!baseline && { game_refs: workshop.deck.gameRefs }),
         ...(workshop.files && { list_sha256: workshop.files.deck.sha256 }),
+        // The list itself (2026-12-20), so playtests know which cards a draft game held without a saved version.
+        ...(workshop.deck.draft && { list: { commander: workshop.deck.draft.commander ?? null,
+          cards: (workshop.deck.draft.cards ?? []).filter(card => card.zone !== 'side').map(({ name, count }) => ({ name, count })) } }),
         opponent: { id: workshop.opponent.id, version: workshop.opponent.version,
           ...(workshop.files && { list_sha256: workshop.files.opponent.sha256 }) } } } : {}),
       system_prompt: system, system_prompt_sha: createHash('sha256').update(system).digest('hex').slice(0, 12),
