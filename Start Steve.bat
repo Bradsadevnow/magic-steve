@@ -7,7 +7,7 @@ rem Exit codes from the PowerShell step: 0 = fresh start, 10 = restarted, 1 = fa
 rem Only a fresh start opens the cockpit; an open tab reconnects on its own after a restart.
 rem He runs on port 3740, beside the main Steve on 3737, and thinks with GPT (STEVE_BRAIN=openai, since
 rem 2026-12-15: it played best in decision replays and its daily free tokens cover the games). His background
-rem jobs follow. Set STEVE_BRAIN=local before starting to use the model loaded in Unsloth Studio instead,
+rem jobs follow the cockpit's Chat brain choice (2026-12-20). Set STEVE_BRAIN=local before starting to use the model loaded in Unsloth Studio instead,
 rem or STEVE_JOBS_BRAIN=local to keep only the jobs there.
 rem The OpenAI key for pictures and web search comes from the main repo's .env.local, then this
 rem folder's own .env.local if there is one.

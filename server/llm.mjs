@@ -32,7 +32,8 @@ function brainConfig(choice) {
 
 // The Table's Local/OpenAI toggle also picks the chat's brain (2026-12-13, D-021) unless the Chat & memory panel pins
 // one (chatBrain 'local' or 'openai', 2026-12-20: flipping the Table to Gemma for a game used to move chat with it).
-// The background jobs keep theirs.
+// The background jobs follow the same choice (2026-12-20, Brad: extract and tune on Gemma without paying for tokens),
+// unless STEVE_JOBS_BRAIN is set on purpose.
 let tableBrain = null;
 /** The Table's brain, 'local' or 'openai'; null goes back to STEVE_BRAIN. Chat follows it unless pinned. */
 export function setChatBrain(choice) {
@@ -51,9 +52,12 @@ export function getChatConfig() {
   return brainConfig(chatBrainChoice());
 }
 
-/** The background jobs' brain, or null when they have none (no key, and not told to think locally). */
+/**
+ * The background jobs' brain (extraction, links, learning, sleep), or null when they have none (no key, and not told
+ * to think locally). STEVE_JOBS_BRAIN, when set, wins; otherwise the jobs think with the same brain as the chat.
+ */
 export function getJobsConfig() {
-  return brainConfig(brainChoice('STEVE_JOBS_BRAIN') ?? brainChoice('STEVE_BRAIN'));
+  return brainConfig(brainChoice('STEVE_JOBS_BRAIN') ?? chatBrainChoice());
 }
 
 /** One call for any job: the local model or GPT, whichever the config names. */

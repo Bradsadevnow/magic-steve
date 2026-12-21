@@ -98,3 +98,15 @@ test('the chat brain pin outlasts the Table button; "table" follows it (2026-12-
   noKey.pinChat('openai');
   assert.equal(noKey.getChatConfig().provider, 'local', 'an OpenAI pin without a key falls back instead of breaking chat');
 });
+
+test('the background jobs follow the chat brain choice unless STEVE_JOBS_BRAIN says otherwise (2026-12-20)', async (t) => {
+  const llm = await setup(t, { STEVE_BRAIN: 'openai', STEVE_OPENAI_API_KEY: 'fixture-key' });
+  llm.pinChat('local');
+  assert.equal(llm.getJobsConfig().provider, 'local', 'pinned to Gemma, extraction runs on Gemma too');
+  llm.pinChat('table');
+  llm.setChatBrain('local');
+  assert.equal(llm.getJobsConfig().provider, 'local', 'following the Table, the jobs follow it as well');
+  const fixed = await setup(t, { STEVE_BRAIN: 'openai', STEVE_JOBS_BRAIN: 'openai', STEVE_OPENAI_API_KEY: 'fixture-key' });
+  fixed.pinChat('local');
+  assert.equal(fixed.getJobsConfig().provider, 'openai', 'an explicit STEVE_JOBS_BRAIN still wins');
+});
