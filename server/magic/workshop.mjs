@@ -16,7 +16,7 @@ import { assessmentsFrom, experimentLines, experiments, VERDICTS } from './exper
 import { cleanDeckDisplayName, colorSortRank, commanderPrecons, deckSignatureCards, FACE_COMMANDERS, LAUNCHERS_DIR, listDecks, modernDecks, parseDeck, readDeckDetail, stockCommanderList, stockDeckText } from './decks.mjs';
 import { fileWorkshopBrewExchange } from '../deck-memory.mjs';
 import { interviewMessages } from './starter-interview.mjs';
-import { DECK_LOOKUP_NAMES, deckLookupText, deckSheet, groundingCheckNote, namedDeckCards, readCards, verifiedForPrompt } from './card-grounding.mjs';
+import { DECK_LOOKUP_NAMES, deckCardNames, deckLookupText, deckSheet, groundingCheckNote, namedDeckCards, readCards, verifiedForPrompt } from './card-grounding.mjs';
 import { lessonFor, lessonsFile, readLessons } from './lessons.mjs';
 
 export const COMMANDER_GAME = 'Commander Two Player Duel';
@@ -274,7 +274,7 @@ export function gameLine(game, { recaps = BREW_GAME_RECAPS } = {}) {
     (recaps && game.recap ? ': Steve’s postgame read: ' + game.recap : '');
 }
 
-export function createWorkshop({ db, callModel, load = loadCatalog, directory = gamesDir, shared = () => '', toolsOn = () => true, recall = async () => ({ memories: [] }) }) {
+export function createWorkshop({ db, callModel, load = loadCatalog, directory = gamesDir, shared = () => '', toolsOn = () => true, recall = async () => ({ memories: [] }), readWholeDeck = () => false }) {
   function store() {
     const conn = db();
     conn.exec('CREATE TABLE IF NOT EXISTS workshop_decks (id TEXT PRIMARY KEY, generation INTEGER NOT NULL, data TEXT NOT NULL, updated TEXT NOT NULL)');
@@ -763,8 +763,16 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
     if (draft.commander) readCards(deck, [draft.commander], readOpts);
     const asked = namedDeckCards(text, draft);
     grounding.before = readCards(deck, asked, readOpts).read.map(card => card.name);
+    // On a large-context brain (OpenAI, 2026-12-20) the whole deck is read up front: about 4,500 tokens of Oracle text
+    // instead of the check sending nearly every reply back (all 10 turns of the first OpenAI interview were written twice).
+    const wholeDeck = Boolean(readWholeDeck());
+    if (wholeDeck) {
+      const all = deckCardNames(draft);
+      readCards(deck, all, readOpts);
+      grounding.wholeDeck = true;
+    }
     const sheet = deckSheet(draft, catalog);
-    const verifiedCards = verifiedForPrompt(deck, draft, { also: asked }).map(({ name, cost, type, text: oracle, pt }) => ({ name, cost, type, text: oracle, ...(pt && { pt }) }));
+    const verifiedCards = verifiedForPrompt(deck, draft, wholeDeck ? { also: deckCardNames(draft), limit: Infinity } : { also: asked }).map(({ name, cost, type, text: oracle, pt }) => ({ name, cost, type, text: oracle, ...(pt && { pt }) }));
     const system = [
       magicIdentity('brew'),
       'A draft may be incomplete.',
@@ -873,7 +881,7 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
     const reply = label(answer.reply, BREW_REPLY_MAX);
     const turn = { id: turnId, message: text, reply, at, ...(lookup && { lookup }), ...(lookups.length > 1 && { lookups }), ...(saved && { version }),
       workshop: WORKSHOP_VERSION, catalog_revision: catalogRevision(catalog),
-      grounding: { before: grounding.before, looked: [...new Set(grounding.looked)], checked: grounding.checked, revised: grounding.revised, ...(grounding.checkError && { checkError: grounding.checkError }) } };
+      grounding: { ...(grounding.wholeDeck && { wholeDeck: true }), before: grounding.before, looked: [...new Set(grounding.looked)], checked: grounding.checked, revised: grounding.revised, ...(grounding.checkError && { checkError: grounding.checkError }) } };
     // Every card he recommends, checked against the deck's pool with its source (advice, so nothing is refused).
     if (enabled && catalog) {
       // A card his edit adds is put forward with the edit's source, so it isn't flagged as named without one.

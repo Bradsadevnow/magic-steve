@@ -40,6 +40,8 @@ export function verifiedEntry(card, { inDeck, catalogRevision = null, at = null,
     inDeck: Boolean(inDeck), catalog_revision: catalogRevision, at, ...(turn && { turn }) };
 }
 
+export const deckCardNames = draft => deckNames(draft);
+
 const deckNames = draft => [draft.commander, ...(draft.cards ?? []).map(c => c.name), ...(draft.sideboard ?? []).map(c => c.name)]
   .filter(Boolean).filter(name => !isBasic(name));
 

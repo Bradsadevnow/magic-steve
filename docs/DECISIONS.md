@@ -280,3 +280,27 @@ This is the Magic Steve fork. D-001 to D-014 were made for main Steve and came w
 **Decision.** Carry ordered lines checked against later observations. Separately, show combat survival, what capabilities a trade loses and the visible plays those capabilities enable. Life and permanents have contextual value. Compare the two arms independently and together in replay or any live run mode.
 
 **Consequence.** Both tracks start enabled in all live run modes and Planner Replay. The selector supports one track or Off for comparison. The first valuation comparison covers simple blocks. Other combat and hypothetical future turns require judgment. [Operator guide](MAGIC.md#tactical-review)
+
+## D-034 Deck design intent reaches strategy; experience still doesn't reach the planner (2026-12-20, status: accepted)
+
+**Context.** Brad's project-management reading separated the deck's charter (what it is built to do, what it leaves out, when to switch routes) from experience learned in play. The planner had neither the deck's intent nor any way to notice that a strategy's premise had broken.
+
+**Decision.** Keep four sources apart by role. The rules say what is legal, and the board says what is true. Deck design intent, meaning Brew beliefs in design, game_plan and threats from the pinned deck memory revision, gives direction on strategic formulation and reconsideration calls only. Experiential memory never reaches the planner (environment 22 still holds). The starter interview asks for exclusions and switch signals inside existing deck memory categories, with no new charter object. A strategy may state assumptions. One that stops holding raises a reconsideration, never an automatic close. Objectives gain temporal modes (environment 57).
+
+**Consequence.** Commander environment 58. A benchmark run with empty memory sees no intent. [Operator guide](MAGIC.md#deck-design-intent-and-strategy-assumptions)
+
+## D-035 Game interpretation stays out of Brew while lessons are held back (2026-12-20, status: accepted)
+
+**Context.** Game lessons are kept out of memory until the harness is clean. A Brew reply still leaned on a postgame recap and called Kozilek "the primary engine" in a matchup where Kozilek never appeared. Recaps reached Brew directly from the deck's game history.
+
+**Decision.** Brew shows each recent game's version, opponent and result, which come from the record, and leaves out the recap (`BREW_GAME_RECAPS = false`). Recaps are still written and shown to Brad.
+
+**Consequence.** Flip the switch when game lessons are let in. Any other route that carries game interpretation into a prompt falls under the same hold.
+
+## D-036 Brew card claims are grounded in Oracle text; opinions stay Steve's (2026-12-20, status: accepted)
+
+**Context.** Brew showed Steve card names only. Gemma described cards from its weights and believed itself. The Eldrazi Unbound interview called Darksteel Monolith, an 8-mana artifact with no mana ability, a mana engine. An instruction to look cards up couldn't fix this, because he only looks up what he knows he doesn't know. The extraction check passed the claim because Monolith's text contains the word "mana".
+
+**Decision.** Use three layers with separate authority: a deck sheet of names, costs and types from the catalog; exact Oracle text for what a card does; and the discussion as Steve's hypotheses. Reading is a prerequisite the app enforces. Named cards are read before the answer, and a reply naming an unread deck card goes back once with its text. Read cards are cached per deck and catalog revision. Card text was not put in the memory system: recall picks a few matches and memory holds beliefs, while card text is complete and authoritative. Extraction uses two standards. A mechanical claim is checked against the Oracle text of the card it is about and dropped if unsupported. A strategic judgment is kept as a hypothesis.
+
+**Consequence.** Workshop 9. A grounded turn on Gemma 12B took three model calls in the live check. On OpenAI the whole deck is read up front instead, because the check sent back all 10 replies of the first OpenAI interview; a turn then takes one call. Grounding fixes his card reading, not his judgment: he still called a two-land hand with Monolith keepable. [Operator guide](MAGIC.md#workshop)

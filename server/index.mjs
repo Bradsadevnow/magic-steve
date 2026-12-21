@@ -256,6 +256,8 @@ const workshop = createWorkshop({
   shared: () => renderKnowledgeBlock(listKnowledge({ domain: 'mtg' }).filter(node => node.standing === 'supported').slice(0, 8)),
   toolsOn: () => toolsEnabled() && !toolState('main').frozen,
   recall: recallMagicMemory,
+  // OpenAI Brew reads the whole deck's Oracle text up front; Gemma gets the cards named and read so far (card-grounding.mjs).
+  readWholeDeck: () => getChatConfig()?.provider === 'openai',
 });
 
 async function fileWorkshopGame(folder, id, deck, { recap: writeRecap = true, automatic = false } = {}) {

@@ -51,12 +51,12 @@ test('read cards are cached per deck, reused within a catalog revision and read 
   assert.deepEqual(verifiedForPrompt(deck, draft).map(c => c.name), ['Darksteel Monolith']);
 });
 
-const workshop = (t, answer) => {
+const workshop = (t, answer, options = {}) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'steve-grounding-'));
   const db = new DatabaseSync(path.join(dir, 'deck.sqlite'));
   t.after(() => { db.close(); fs.rmSync(dir, { recursive: true, force: true }); });
   const seen = [];
-  const home = createWorkshop({ db: () => db, load: () => catalog, directory: () => dir,
+  const home = createWorkshop({ db: () => db, load: () => catalog, directory: () => dir, ...options,
     callModel: async ({ messages }) => { seen.push(messages); return { content: answer(seen.length, messages) }; } });
   const deck = home.create('Eldrazi');
   return { home, seen, deck: home.change(deck.id, { generation: deck.generation, edits: [
@@ -127,4 +127,15 @@ test('extraction drops mechanical claims the Oracle text cannot support and keep
   assert.equal(by['Thran Dynamo taps'].claim, 'mechanical', 'each card judged on its own clause');
   assert.deepEqual(mechanicalClaims('Thran Dynamo and Darksteel Monolith both tap for mana.', [cards[3], cards[1]]).map(c => c.cards[0].name).sort(),
     ['Darksteel Monolith', 'Thran Dynamo'], 'a joint subject makes the claim about each card');
+});
+
+test('on a large-context brain the whole deck is read up front, so a reply naming its cards is not sent back', async t => {
+  const { home, seen, deck } = workshop(t, () => JSON.stringify({ reply: 'Darksteel Monolith, Thran Dynamo and Zhulodok carry the deck.' }),
+    { readWholeDeck: () => true });
+  const after = await home.chat(deck.id, { generation: deck.generation, message: 'What carries this deck?' });
+  assert.equal(seen.length, 1, 'one call: every card he names was already in front of him');
+  assert.deepEqual(system(seen[0]).verifiedCards.map(c => c.name).sort(),
+    ['Darksteel Monolith', 'Forsaken Monument', 'Kozilek, the Great Distortion', 'Thran Dynamo', 'Zhulodok, Void Gorger']);
+  assert.equal(after.turns.at(-1).grounding.wholeDeck, true);
+  assert.deepEqual(after.turns.at(-1).grounding.checked, []);
 });
