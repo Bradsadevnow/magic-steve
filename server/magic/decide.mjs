@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import { blockAttackers, blockerChoices, blockError } from './block-assignment.mjs';
 import { cardByName, loadCatalog } from './catalog.mjs';
 import { attachmentFacts, cardManaValue, combatRestriction, landLabel, landTypes, permanentFacts, RESTRICTION_ICON } from './static-facts.mjs';
-import { coverManaOptions, hasActivatedMana, liveMana, liveManaAbilities, manaOptions, pendingMana } from './mana-payment.mjs';
+import { commandZoneCast, coverManaOptions, hasActivatedMana, liveMana, liveManaAbilities, livePaymentPlan, manaOptions, pendingMana } from './mana-payment.mjs';
 
 /**
  * Contextual MDFC land-back info from the local catalog. Never changes isLandCard(): a card like
@@ -227,11 +227,11 @@ const PROMPTS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'prompts
  *      beliefs from play still never do. A strategy names up to three "assumptions" (text, optional criteria);
  *      a contradicted one raises a strategy-scope flag and a strategy_reconsideration call, never a close. The
  *      starter interview asks what the deck leaves out and why, filed as category design. */
-export const TABLE_ENV_VERSION = 37;
+export const TABLE_ENV_VERSION = 38;
 // ENV_VERSION is every format game's environment (Modern and Commander share it; Brad moved to Modern on 2026-12-17
 // for 2-player balance). It was COMMANDER_TABLE_ENV_VERSION, and the history above says "Commander only" for the
 // versions from before the move. TABLE_ENV_VERSION is the legacy Table's.
-export const ENV_VERSION = 61;
+export const ENV_VERSION = 62;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -825,11 +825,21 @@ export function noteManaChoice(casting, p, args = {}) {
 
 const isStorageAmount = p => /^Announce the value for \{X\} \(storage counters to remove\)/u.test(String(p?.message ?? ''));
 
-function describeLiveMana(mana) {
+function describeLiveMana(mana, { perSource = false } = {}) {
   const sources = mana.sources.filter(({ abilities }) => abilities.length).map(({ card, abilities }) =>
     `${card.id} ${card.name}: ${abilities.map(a => a.options ? `${a.cost} → ${describeProduction(a)}` : `${a.line} (unverified)`).join(' or ')}`);
-  return [mana.pool.length ? `Floating: ${manaText(mana.pool)}.` : '', sources.length ? `Other available sources: ${sources.join('; ')}.` : '',
-    mana.unknown ? 'Some mana production or activation constraints are unverified.' : ''].filter(Boolean).join(' ');
+  const inventory = perSource ? `Current mana abilities:\n${sources.map(line => `  - ${line}`).join('\n')}`
+    : `Other available sources: ${sources.join('; ')}.`;
+  return [mana.pool.length ? `Floating: ${manaText(mana.pool)}.` : '', sources.length ? inventory : '',
+    mana.unknown ? 'Some mana production or activation constraints are unverified.' : ''].filter(Boolean).join(perSource ? '\n' : ' ');
+}
+
+function paymentExample(cost, mana) {
+  const plan = cost && livePaymentPlan(cost, mana);
+  if (!plan) return '';
+  const sources = plan.map(({ id, name, production }) => `${id} ${name} ${manaText(production)}`);
+  if (mana.pool.length) sources.unshift(`floating ${manaText(mana.pool)}`);
+  return sources.join(' + ');
 }
 
 function describeProduction(ability) {
@@ -876,6 +886,26 @@ function optionPays(casting, state, options) {
   return state.mana.unknown ? 'unknown' : 'short';
 }
 
+function manaModeVerdict(casting, state, ability) {
+  if (!ability?.options && /^\{1\}, \{T\}: Add one mana of any color in your commander's color identity$/iu.test(ability?.line ?? '')
+    && state.owed && !state.unknown && !state.mana.unknown && !casting.costUncertain) {
+    // Filtering spends one mana to make one. Even with any color, it cannot close a deficit in total mana.
+    const total = manaOptions(state.mana.sources).reduce((sum, options) =>
+      sum + Math.max(...options.map(option => option.length)), 0);
+    if (total < state.owed.generic + state.owed.pips.length) return 'short';
+  }
+  return optionPays(casting, state, ability?.options);
+}
+
+export function requiredManaPickerChoice(p) {
+  const casting = p.casting;
+  const pending = pendingMana(p);
+  if (!pending?.picker || !pending.card) return null;
+  const state = paymentState(p, casting, pending);
+  if (optionPays(casting, state, [[]]) !== 'short') return null;
+  return pending.choices.find(({ ability }) => manaModeVerdict(casting, state, ability) === 'payable')?.key ?? null;
+}
+
 function storagePayment(p, casting) {
   if (!casting?.storageSource || !isStorageAmount(p)) return null;
   const seat = p.board?.find(pl => pl.is_you);
@@ -900,7 +930,8 @@ export function livePaymentError(reply, p, casting = p.casting) {
   if (pending?.card) {
     const ability = pending.choices.find(c => c.key === String(reply.choice))?.ability;
     if (ability?.options && !ability.options.length) return `${pending.name}'s selected mana ability is unavailable.`;
-    if (ability && optionPays(casting, paymentState(p, casting, pending), ability.options) === 'short') {
+    if (ability && manaModeVerdict(casting, paymentState(p, casting, pending), ability) === 'short') {
+      if (!ability.options) return `${pending.name}'s selected mode spends {1} to make one mana, leaving the cast short on total mana`;
       return `${pending.name}'s selected ability makes ${describeProduction(ability)}. The visible sources cannot finish paying ${casting.name} ${casting.cost} with that choice.`;
     }
   }
@@ -938,11 +969,14 @@ export function paymentLines(p, casting = p.casting) {
     if (state.owed) lines.push(`Still owed: ${state.unknown ? 'unverified' : owedText(state.owed)}.`);
     const other = describeLiveMana(state.mana);
     if (other) lines.push(other);
+    const payable = [];
     for (const { key, ability } of pending.choices) {
-      const verdict = optionPays(casting, state, ability?.options);
-      lines.push(`  "${key}"${ability?.options ? ` ${ability.cost} → ${describeProduction(ability)}` : ': production unverified'}.${
+      const verdict = manaModeVerdict(casting, state, ability);
+      if (verdict === 'payable') payable.push(key);
+      lines.push(`  "${key}"${ability?.options ? ` ${ability.cost} → ${describeProduction(ability)}` : ability ? ` ${ability.line} (production unverified)` : ': production unverified'}.${
         verdict === 'payable' ? ' The cost can be paid with this mode.' : verdict === 'short' ? ' This mode leaves the cost unpaid.' : ' Payment is unverified.'}`);
     }
+    if (pending.picker) lines.push(`This is a payment choice for the spell already being cast. Passing skips this mana choice and the game may ask again.${payable.length ? ` To continue paying, choose ${payable.map(key => `"${key}"`).join(' or ')}.` : ''}`);
     return lines;
   }
   const storage = storagePayment(p, casting);
@@ -1056,9 +1090,8 @@ export function turnFeasibility(p, { recent = '' } = {}) {
     const missing = COLORS.filter(col => !made.includes(col));
     return `makes ${made.length ? made.join('/') : 'nothing'}${missing.length ? `; no ${missing.join('/')}` : ''}`;
   };
-  const landLine = src => `${src.id} ${src.name} ${src.amount}${src.colors.length === 1 ? ` ${src.colors[0]}` : ` of ${src.colors.join('/')}`}${src.condition ? ` (${src.condition})` : ''}`;
   if (pool.sources.length) {
-    manaParts.push(`untapped lands make up to ${total} mana now (${pool.sources.map(landLine).join(', ')}; ${colorsOf(pool.sources)})${pool.unread ? `; ${pool.unread} land${pool.unread === 1 ? '' : 's'} with unread mana text` : ''}`);
+    manaParts.push(`untapped lands make up to ${total} mana now (${colorsOf(pool.sources)})${pool.unread ? `; ${pool.unread} land${pool.unread === 1 ? '' : 's'} with unread mana text` : ''}`);
   }
   const handById = new Map((hand ?? []).map(card => [card.id, card]));
   const afterDrops = legalLandChoices.map(choice => {
@@ -1073,7 +1106,9 @@ export function turnFeasibility(p, { recent = '' } = {}) {
       manaParts.push(`after playing ${drop.id} ${drop.name}: up to ${drop.total} (${colorsOf(drop.sources)})`);
     }
   }
-  const manaText = `Mana sources: ${manaParts.join('; ')}.`;
+  const visibleMana = liveMana(you);
+  const liveText = describeLiveMana(visibleMana, { perSource: true });
+  const manaText = `Mana sources: ${manaParts.join('; ')}.${liveText ? `\n${liveText}` : ''}`;
 
   const legalBasicLandDrops = legalLandChoices
     .filter(c => Object.hasOwn(basicMana, c.name))
@@ -1096,6 +1131,11 @@ export function turnFeasibility(p, { recent = '' } = {}) {
         id: card.id, name: card.name, cost, status: 'available_now', mana_plan: direct.plan,
         text: `${card.id} ${card.name} ${cost}: payable now with "mana_plan": "${direct.plan.join(',')}"${excessNote(direct)}${preserveNote}.`,
       };
+    }
+    const live = paymentExample(cost, visibleMana);
+    if (live) {
+      return { id: card.id, name: card.name, cost, status: 'available_now',
+        text: `${card.id} ${card.name} ${cost}: visible payment uses ${live}.` };
     }
     for (const drop of legalBasicLandDrops) {
       const played = { id: drop.id, name: drop.name, tapped: false, rules: [`{T}: Add {${drop.color}}.`] };
@@ -1158,7 +1198,20 @@ export function turnFeasibility(p, { recent = '' } = {}) {
     };
   });
 
-  return { landPlay, manaText, spellChecks, pressure, untappedBasics, untappedCreatureMana };
+  const commanderChecks = (p.choices ?? []).flatMap(choice => {
+    const cast = commandZoneCast(p, choice);
+    if (!cast) return [];
+    const example = paymentExample(cast.cost, visibleMana);
+    return [`  - ${cast.card.id} ${cast.card.name}: cast from the command zone${cast.cost ? ` for ${cast.cost}` : ''}.${example ? ` Visible payment uses ${example}.` : ' No payment verified from the visible sources.'}`];
+  });
+  const sourceRules = new Map(bf.map(card => [String(card.id), cleanRules(card.rules)]));
+  const activationCosts = (p.choices ?? []).filter(choice => choice.action === 'activate' && sourceRules.has(String(choice.id)))
+    .flatMap(choice => activeAbilities(choice, sourceRules).flatMap(text => {
+      const colon = text.indexOf(':');
+      if (colon < 0 || /^\s*Add\b/iu.test(text.slice(colon + 1))) return [];
+      return [`  - ${choice.id} ${choice.name}: pay ${text.slice(0, colon)} → ${text.slice(colon + 1).trim()}`];
+    })).slice(0, 6);
+  return { landPlay, manaText, spellChecks, commanderChecks, activationCosts, pressure, untappedBasics, untappedCreatureMana };
 }
 
 export function renderTurnFeasibility(p, opts = {}) {
@@ -1168,6 +1221,8 @@ export function renderTurnFeasibility(p, opts = {}) {
   if (f.spellChecks.length) {
     lines.push('Hand spell costs vs your lands:', ...f.spellChecks.map(s => `  - ${s.text}`));
   }
+  if (f.commanderChecks.length) lines.push('Commander casts offered:', ...f.commanderChecks);
+  if (f.activationCosts.length) lines.push('Activated abilities offered with their costs:', ...f.activationCosts);
   for (const pr of f.pressure) lines.push(pr.text);
   return lines.join('\n');
 }
@@ -1285,7 +1340,7 @@ export function commanderLines(p, { choices = null } = {}) {
         : 'not reported';
       let availability = '';
       if (p.is_you && Array.isArray(choices) && choices.length) {
-        const offered = choices.some(c => c.id === card.id && (c.playable_abilities || []).some(a => /^Cast\b/iu.test(a)));
+        const offered = choices.some(c => c.id === card.id && (c.action === 'cast' || (c.playable_abilities || []).some(a => /^Cast\b/iu.test(a))));
         availability = offered ? ' It can be cast right now (it is among the legal choices).' : ' It is not among the legal choices right now.';
       }
       lines.push(`    ${whose}, in the command zone; ${castsText}. Next cast costs ${cost}.${availability}`);
@@ -1444,8 +1499,13 @@ export function altCostCheck(choice, battlefield = []) {
   return m ? { cost: m[1], ...paymentCheck(battlefield)(m[1]) } : null;
 }
 
-function choiceLine(c, owners, exiled, rulesById, pay = null) {
+function choiceLine(c, owners, exiled, rulesById, pay = null, commander = null) {
   const key = c.id ?? String(c.index);
+  if (commander) {
+    const example = paymentExample(commander.cost, pay.mana);
+    const cost = commander.cost ? ` · mana cost ${commander.cost}` : (commander.printed ? ` · printed cost ${commander.printed}; commander tax unverified` : '');
+    return `  Cast ${commander.card.name} from the command zone${cost}${example ? ` · payment: ${example}` : ''} -> "${key}"`;
+  }
   if (exiled) {
     // XMage leaves the cost off a cast-from-exile option: Steve cast the Mage's Walking Ballista "for free" off a
     // Ragavan hit and had one Treasure for its {X}{X} (game 2026-12-17_23-15-39, decision 33). The catalog fills it in.
@@ -1512,6 +1572,34 @@ function stackLine(s, board) {
   const rules = cleanRules(s.rules);
   const text = rules.length ? rules.join(' / ') : String(catalogCard(s.name)?.text || '').replace(/\n/gu, ' / ');
   return `${name}${whose ? ` (${whose})` : ''}${aims}${text ? ` — ${text}` : ''}`;
+}
+
+export function planningStack(p) {
+  if (!p.stack?.length) return '';
+  return `=== STACK ===\n${p.stack.map(s => s.ability_text
+    ? stackLine(s, p.board) : `Spell: ${stackLine(s, p.board)}`).join('\n')}`;
+}
+
+function damageTargetLines(p, spell) {
+  const effect = spell?.ability_text ?? '';
+  const damage = /\bdeals? ([1-9]\d*) damage to (?:any target|target creature)\.?$/iu.exec(effect)?.[1];
+  if (!damage) return [];
+  const targets = new Set(p.choices.filter(choice => choice.target_type === 'permanent').map(choice => String(choice.id)));
+  const lines = (p.board ?? []).flatMap(seat => (seat.battlefield ?? []).flatMap(card => {
+    if (!targets.has(String(card.id)) || !isCreatureCard(card) || !Number.isFinite(Number(card.toughness))) return [];
+    const gap = Number(card.toughness) - Number(damage);
+    const marked = card.marked_damage ?? card.damage;
+    if (gap <= 0) return [];
+    return [`${card.id} ${card.name}: ${damage} damage alone is below ${card.toughness} toughness.${
+      Number.isFinite(marked) ? ` ${marked} damage already marked.` : ` It would need ${gap} damage already marked to reach lethal damage; marked damage is unreported.`}`];
+  })).slice(0, 8);
+  if (!lines.length) return lines;
+  const spells = (p.stack ?? []).filter(item => !item.ability_text && !item.targets?.length && (item.rules ?? []).some(rule =>
+    /^[^:]+: .*deals? [1-9]\d* damage to each creature/iu.test(rule)));
+  if (spells.length) lines.push(`${spells.map(item => item.name).join(', ')} on the stack is a spell being cast. Its printed activated damage ability is a separate action.`);
+  const cost = effect.indexOf(':');
+  if (cost >= 0) lines.unshift(`Ability cost: ${effect.slice(0, cost)}.`);
+  return lines;
 }
 
 /** Whose each permanent on the board is: "your" or "Mage's", by card id. */
@@ -1752,7 +1840,7 @@ export function renderDecision(position, { recent = '', feasibility = false, pay
   if (hasStackOrCombat) out.push('', '=== STACK & COMBAT ===');
   if (p.stack?.length) out.push(`Stack: ${p.stack.map((s) => stackLine(s, p.board)).join(' | ')}`);
   const mine = spellBeingTargeted(p);
-  if (mine) out.push(`You are choosing the target for your own ${mine.name || 'spell'}.`);
+  if (mine) out.push(`You are choosing the target for your own ${mine.name || 'spell'}.`, ...damageTargetLines(p, mine));
   if (p.combat?.length) out.push(`Combat: ${JSON.stringify(p.combat)}`);
   if (p.incoming_attackers?.length) out.push(`Attacking you: ${blockAttackers(p).map(a => `${a.id} ${a.name}${a.power != null ? ` ${a.power}/${a.toughness}` : ''}${[a.menace && 'menace', a.flying && 'flying', a.shadow && 'shadow'].filter(Boolean).map(k => ` (${k})`).join('')}`).join(', ')}`);
   if (p.choices?.length) {
@@ -1771,7 +1859,7 @@ export function renderDecision(position, { recent = '', feasibility = false, pay
       out.push(...modes.lines.map(line => `  ${line}`));
       for (const c of p.choices) out.push(`  ${modes.labels.get(c.index ?? c.id)} -> "${c.id ?? String(c.index)}"`);
     } else {
-      for (const c of p.choices) out.push(choiceLine(c, owners, exileCast(p, c), rulesById, pay) + cancelledMark(cancelledChoices, c));
+      for (const c of p.choices) out.push(choiceLine(c, owners, exileCast(p, c), rulesById, pay, commandZoneCast(p, c)) + cancelledMark(cancelledChoices, c));
     }
     const ownTargets = ownTargetsLine(p);
     if (ownTargets) out.push(ownTargets);
@@ -2058,8 +2146,11 @@ export function fallbackMove(p) {
     const move = reply && validateReply(reply, p);
     return move?.ok ? { verb: move.verb, args: move.args, label: 'runtime_forced' } : null;
   }
+  const choiceForPayment = requiredManaPickerChoice(p);
+  if (choiceForPayment != null) return { verb: 'mtg_choose', args: { choice: choiceForPayment }, label: 'runtime_forced' };
+  const pending = pendingMana(p);
   if (passIsLegal(p)) return { verb: 'mtg_pass', args: {}, label: 'invalid_fallback' };
-  if (pendingMana(p)) {
+  if (pending) {
     const choice = preferredKeys(p).find(key => !livePaymentError({ choice: key }, p));
     return choice != null ? { verb: 'mtg_choose', args: { choice }, label: 'runtime_forced' } : null;
   }

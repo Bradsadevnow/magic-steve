@@ -14,6 +14,8 @@ import { matchupChips, themeChips } from './archetype-chips.js';
 import { TABLE_CHANNEL, boardReplayRef, readBoardReplay, tableReplayHref } from './table-replay.js';
 import { blockAttackers, blockerChoices, blockError } from '../../server/magic/block-assignment.mjs';
 import { cardColors, faceWords, frameTint, manaPips, textSize } from './card-face.js';
+import { drawPodBoard } from './pod-board.js';
+import { podSample } from './pod-sample.js';
 
 const CARD_SIZE_KEY = 'magic-table-card-size';
 
@@ -227,9 +229,9 @@ const OUTCOME_LABEL = {
 export class MagicTable {
   /** hooks (2026-12-13, the Steve dock): onLive(running) when a game starts or stops running, onTalk(open) when a
    * talk-through opens or is put away, onTableLine() when the table chat gains a line. */
-  constructor(document, { onLive = null, onTalk = null, onTableLine = null, onFeedback = null, onWorkshop = async () => {} } = {}) {
+  constructor(document, { onLive = null, onTalk = null, onTableLine = null, onPlannerDock = null, onFeedback = null, onWorkshop = async () => {} } = {}) {
     doc = document;
-    this.hooks = { onLive, onTalk, onTableLine };
+    this.hooks = { onLive, onTalk, onTableLine, onPlannerDock };
     this.wasLive = false;
     this.chatLines = 0;
     const get = id => document.getElementById(id);
@@ -260,15 +262,25 @@ export class MagicTable {
       this.samplePinned = true;
       void this.loadSample('1');
     });
+    get('table-load-pod')?.addEventListener('click', () => {
+      this.samplePinned = true;
+      void this.loadSample('pod');
+    });
     this.them = get('table-them');
     this.me = get('table-me');
+    this.podRoot = get('table-pod-board');
     this.middle = get('table-middle');
     this.stackRail = get('table-stack-rail');
     this.tableGame = get('table-game');
     this.combatOverlay = get('table-combat-arrows');
     if (this.combatOverlay && globalThis.ResizeObserver) {
-      this.combatResize = new ResizeObserver(() => this.queueCombatArrows());
+      this.combatResize = new ResizeObserver(() => {
+        if (this.root.dataset.podPreview) this.sizePodPreview();
+        this.queueCombatArrows();
+      });
       this.combatResize.observe(this.combatOverlay.parentElement);
+      const header = this.root.querySelector('.table-head');
+      if (header) this.combatResize.observe(header);
     }
     this.turnBanner = get('table-turn-banner');
     this.topline = get('table-topline');
@@ -491,6 +503,7 @@ export class MagicTable {
     const frame = replay.frame;
     const before = frame?.before;
     this.root.dataset.boardReplay = 'true';
+    this.syncTableDock();
     this.replayBanner.hidden = false;
     this.emptyEl.hidden = true;
     this.gameEl.hidden = !Array.isArray(before?.board);
@@ -507,6 +520,10 @@ export class MagicTable {
   }
 
   async loadSample(sample) {
+    if (sample === 'pod' || sample === 'pod-crowded') {
+      this.render(podSample(sample), { fromSample: true });
+      return true;
+    }
     const [gameId, nStr] = sample === '1' ? ['2026-12-15_15-27-56_knowledge', '215'] : String(sample).split(':');
     if (!gameId || !nStr) return false;
     try {
@@ -585,12 +602,9 @@ export class MagicTable {
   }
 
   syncCoachHost() {
+    this.syncTableDock();
     if (!this.coachLeft || !this.coachRight || !this.dockChatCard) return;
     const isCoach = this.screen === 'coach';
-    // The dock is Steve's chat on every page: only the Table page, on its full-width screens, puts it away (2026-12-15:
-    // hiding it by the Table's screen alone left every other page without chat, since the Table opens on Game).
-    const tableShowing = !this.root?.hidden;
-    if (this.steveDock) this.steveDock.hidden = tableShowing && (isCoach || this.screen === 'game');
     if (this.root?.dataset) {
       if (isCoach) this.root.dataset.coachScreen = 'true';
       else delete this.root.dataset.coachScreen;
@@ -603,6 +617,14 @@ export class MagicTable {
         if (node && node.parentElement !== this.dockChatCard) this.dockChatCard.append(node);
       }
     }
+  }
+
+  syncTableDock() {
+    const tableShowing = Boolean(this.root && !this.root.hidden);
+    const gameScreen = tableShowing && this.screen === 'game';
+    const planner = gameScreen && !this.boardReplay && Boolean(this.table?.game);
+    this.hooks.onPlannerDock?.(planner);
+    if (this.steveDock) this.steveDock.hidden = tableShowing && (this.screen === 'coach' || (gameScreen && !planner));
   }
 
   async applySuggestion({ steve, opp, run } = {}) {
@@ -661,6 +683,7 @@ export class MagicTable {
     if (this.exitSampleBtn) this.exitSampleBtn.hidden = !this.samplePinned;
     if (this.table?.game?.id !== table.game?.id || this.table?.proposal?.n !== table.proposal?.n) this.picked.clear();
     this.table = table;
+    this.syncTableDock();
     this.memoryInspector?.update(table);
     const g = table.game;
     const live = table.active;
@@ -678,10 +701,12 @@ export class MagicTable {
     this.reviewWrap.hidden = !coaching;
     this.review.checked = Boolean(c.review);
     this.root.dataset.paused = String(Boolean(coaching && c.paused));
-    this.status.textContent = this.statusText(table);
+    this.status.textContent = table.podPreview === 'attack' ? 'Recorded position · turn 5'
+      : table.podPreview === 'crowded' ? 'Crowded sample position' : this.statusText(table);
     this.liveRecall?.update(g?.id, table.recalls, table.knowledge_recalls, table.decisions, table.plans);
     this.feedback?.update(g?.id, table.decisions || [], table.proposal || null, table.pending || null);
     if (!g) {
+      delete this.root.dataset.podPreview;
       this.combatArrows = [];
       this.queueCombatArrows();
       return;
@@ -858,12 +883,67 @@ export class MagicTable {
     const combatMap = buildCombatMap(observed);
     const stack = this.withCardText(observed?.stack);
     this.targets = stackTargets(stack, players);
-    this.drawSide(this.them, players.find(p => !p.is_you), false, workshop?.commanders?.opponent, combatMap);
-    this.drawSide(this.me, players.find(p => p.is_you), true, workshop?.commanders?.steve, combatMap);
+    const auras = this.groupAuras(players);
+    if (table.podPreview && this.podRoot) {
+      this.root.dataset.podPreview = table.podPreview;
+      this.podRoot.hidden = false;
+      this.setStackRail(false);
+      drawPodBoard(this.podRoot, table, {
+        combat: combatMap, auras, isLand, targets: this.targets,
+        renderCards: (cards, options) => this.stackCards(cards, new Set(), false, options),
+        renderCard: card => this.card(card),
+        highlight: (index, on) => this.lightTargets(index, on),
+        onSample: kind => void this.loadSample(kind === 'crowded' ? 'pod-crowded' : 'pod'),
+        onLayout: () => this.queueCombatArrows(),
+      });
+    } else {
+      if (this.podRoot) {
+        this.podRoot.hidden = true;
+        this.podRoot.dataset.focus = '';
+      }
+      if (this.root) delete this.root.dataset.podPreview;
+      this.drawSide(this.them, players.find(p => !p.is_you), false, workshop?.commanders?.opponent, combatMap, auras);
+      this.drawSide(this.me, players.find(p => p.is_you), true, workshop?.commanders?.steve, combatMap, auras);
+      this.drawMiddle(observed && stack ? { ...observed, stack } : observed);
+    }
     this.combatArrows = combatMap.arrows;
     this.queueCombatArrows();
     this.drawTurn(table);
-    this.drawMiddle(observed && stack ? { ...observed, stack } : observed);
+    if (table.podPreview) this.sizePodPreview();
+  }
+
+  sizePodPreview() {
+    if (!this.root || this.screen !== 'game' || this.root.hidden) return;
+    const available = Math.max(0, Math.floor(globalThis.innerHeight - this.root.getBoundingClientRect().top - 12));
+    this.root.style.setProperty('--pod-preview-height', `${available}px`);
+  }
+
+  groupAuras(players) {
+    const permanents = new Map();
+    for (const player of players) for (const card of player.battlefield ?? []) {
+      if (card.id != null) permanents.set(String(card.id), { card, controller: player.name });
+    }
+    const hostByAttachment = new Map();
+    for (const [id, { card }] of permanents) for (const attachment of card.attachments ?? []) {
+      if (attachment?.id != null) hostByAttachment.set(String(attachment.id), id);
+    }
+    const byHost = new Map();
+    const hosts = new Map();
+    for (const [id, entry] of permanents) {
+      const { card } = entry;
+      const types = [card.type, card.type_line, card.types, card.subtypes, card.sub_types, card.card_types, this.cardTypes?.get(card.name)].flat();
+      if (!types.some(type => /\bAura\b/iu.test(type ?? ''))
+        && !(card.rules ?? []).some(rule => /^Enchant\s/iu.test(rule))) continue;
+      const hostId = String(card.attached_to_id ?? card.attached_to?.id ?? hostByAttachment.get(id));
+      if (!permanents.has(hostId)) continue;
+      let ancestor = hostId;
+      while (ancestor !== id && hosts.has(ancestor)) ancestor = hosts.get(ancestor);
+      if (ancestor === id) continue;
+      hosts.set(id, hostId);
+      if (!byHost.has(hostId)) byHost.set(hostId, []);
+      byHost.get(hostId).push({ ...entry, host: permanents.get(hostId) });
+    }
+    return { byHost, hosts };
   }
 
   /**
@@ -969,20 +1049,28 @@ export class MagicTable {
   /** Hovering a full card shows it big beside itself, so long text boxes are easy to read. */
   showZoom(source, c, opts) {
     if (!doc?.body) return;
-    this.zoomEl ??= Object.assign(doc.body.appendChild(el('div', 'mtg-card-zoom')), { ariaHidden: 'true' });
+    if (!this.zoomEl) {
+      this.zoomEl = doc.body.appendChild(el('div', 'mtg-card-zoom'));
+      this.zoomEl.setAttribute('aria-hidden', 'true');
+      this.zoomEl.addEventListener('mouseenter', () => clearTimeout(this.zoomHideTimer));
+      this.zoomEl.addEventListener('mouseleave', () => this.hideZoom());
+    }
+    clearTimeout(this.zoomHideTimer);
     const big = this.card(c, { ...opts, choosable: false, zoom: true });
     this.zoomEl.replaceChildren(big);
     const r = source.getBoundingClientRect();
-    const w = 270, h = 378, pad = 12;
+    const pad = 8;
     const vw = globalThis.innerWidth || 1200, vh = globalThis.innerHeight || 800;
+    const w = big.offsetWidth, h = big.offsetHeight;
     const left = r.right + pad + w <= vw ? r.right + pad : Math.max(pad, r.left - pad - w);
-    const top = Math.min(Math.max(pad, r.top + r.height / 2 - h / 2), vh - h - pad);
+    const top = Math.max(pad, Math.min(r.top + r.height / 2 - h / 2, vh - h - pad));
     Object.assign(this.zoomEl.style, { left: `${left}px`, top: `${top}px` });
     this.zoomEl.classList.add('is-on');
   }
 
   hideZoom() {
-    this.zoomEl?.classList.remove('is-on');
+    clearTimeout(this.zoomHideTimer);
+    this.zoomHideTimer = setTimeout(() => this.zoomEl?.classList.remove('is-on'), 220);
   }
 
   card(c, { choosable = false, small = false, stackCount = 1, commanderZone = false, isCommander = false, combat = null, ability = null, zoom = false } = {}) {
@@ -1057,6 +1145,10 @@ export class MagicTable {
         const opts = { small, stackCount, commanderZone, isCommander, combat, ability };
         node.addEventListener('mouseenter', () => this.showZoom(node, c, opts));
         node.addEventListener('mouseleave', () => this.hideZoom());
+        node.addEventListener('focus', () => {
+          if (node.matches(':focus-visible')) this.showZoom(node, c, opts);
+        });
+        node.addEventListener('blur', () => this.hideZoom());
       }
     }
     node.dataset.id = c.id;
@@ -1065,7 +1157,7 @@ export class MagicTable {
     return node;
   }
 
-  stackCards(cards, choices, canPick, { small = false, forceStack = false, commander = null, combatMap = null } = {}) {
+  stackCards(cards, choices, canPick, { small = false, forceStack = false, commander = null, combatMap = null, auras = null } = {}) {
     const groups = [];
     const byKey = new Map();
     const combatFor = (c) => {
@@ -1077,7 +1169,8 @@ export class MagicTable {
       const isCmdr = Boolean(commander && c.name === commander);
       const combat = combatFor(c);
       const aimed = c.id != null && this.targets?.cards.has(String(c.id));
-      const stackable = !choosable && !isCmdr && !combat && !aimed && (forceStack || /\bToken\b/iu.test(String(c.name || '')));
+      const stackable = !choosable && !isCmdr && !combat && !aimed && !auras?.byHost.has(String(c.id))
+        && (forceStack || /\bToken\b/iu.test(String(c.name || '')));
       if (!stackable) {
         groups.push({ card: c, choosable, isCmdr, combat, count: 1 });
         continue;
@@ -1097,8 +1190,28 @@ export class MagicTable {
       });
       if (g.card.id) card.dataset.permanentId = String(g.card.id);
       if (g.count === 1) card.dataset.defender = g.card.name;
-      return card;
+      return this.drawAuraGroup(card, g.card, auras, choices, canPick);
     });
+  }
+
+  drawAuraGroup(node, host, auras, choices, canPick) {
+    const attachments = auras?.byHost.get(String(host.id));
+    if (!attachments?.length) return node;
+    const group = el('div', 'table-aura-group');
+    const row = el('div', 'table-auras');
+    row.setAttribute('aria-label', `Auras enchanting ${host.name}`);
+    for (const { card, controller, host: target } of attachments) {
+      const aura = this.card(card, { choosable: canPick && choices.has(String(card.id)) });
+      aura.dataset.permanentId = String(card.id);
+      if (!card.attached_to) aura.title += `\nAttached to: ${host.name}`;
+      if (controller !== target.controller) {
+        aura.append(el('span', 'table-aura-controller', controller));
+        aura.title += `\nControlled by ${controller}`;
+      }
+      row.append(this.drawAuraGroup(aura, card, auras, choices, canPick));
+    }
+    group.append(node, row);
+    return group;
   }
 
   choiceIds() {
@@ -1106,7 +1219,7 @@ export class MagicTable {
     return new Set((this.table?.pending?.choices || []).map(ch => String(ch.id ?? ch.index)));
   }
 
-  drawSide(root, player, mine, commander, combatMap = null) {
+  drawSide(root, player, mine, commander, combatMap = null, auras = null) {
     root.replaceChildren();
     if (!player) return;
     const allCards = player.battlefield || [];
@@ -1130,7 +1243,7 @@ export class MagicTable {
           }
         }).catch(() => {});
       }
-      grouped[classifyPermanent(c, cachedType)].push(c);
+      if (!auras?.hosts.has(String(c.id))) grouped[classifyPermanent(c, cachedType)].push(c);
     }
     const lands = grouped.land;
     const untappedLands = lands.filter(c => !c.tapped).length;
@@ -1206,7 +1319,7 @@ export class MagicTable {
       const group = el('section', `table-type-group table-type-group--${key}`);
       group.append(el('span', 'table-type-label', `${label} (${cards.length})`));
       const row = el('div', 'table-type-cards');
-      row.append(...this.stackCards(cards, choices, canPick, { commander, combatMap }));
+      row.append(...this.stackCards(cards, choices, canPick, { commander, combatMap, auras }));
       group.append(row);
       field.append(group);
     }
@@ -1223,7 +1336,7 @@ export class MagicTable {
       field.append(exile);
     }
     const landRow = el('div', 'table-row table-lands');
-    landRow.append(...this.stackCards(lands, choices, canPick, { small: false, forceStack: true, commander, combatMap }));
+    landRow.append(...this.stackCards(lands, choices, canPick, { small: false, forceStack: true, commander, combatMap, auras }));
     if (mine) {
       root.append(field, landRow);
       const handBand = el('div', 'table-anchor-band table-hand-band');

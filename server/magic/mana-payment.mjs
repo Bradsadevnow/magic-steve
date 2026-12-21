@@ -13,6 +13,21 @@ const own = board => board?.find(player => player.is_you === true);
 const lands = board => own(board)?.battlefield ?? [];
 const isUntapped = card => card?.tapped === false;
 
+export function commandZoneCast(p, choice) {
+  if (p?.action_type !== 'GAME_SELECT' || choice?.id == null) return null;
+  const abilities = choice.playable_abilities ?? [];
+  if (choice.action !== 'cast' && !(choice.action === 'activate' && abilities.length
+    && abilities.every(ability => /^cast\s/iu.test(ability)))) return null;
+  const seat = own(p.board);
+  const card = seat?.command_zone?.find(card => String(card.id) === String(choice.id));
+  if (!card) return null;
+  const printed = card.mana_cost ?? choice.mana_cost;
+  const castRule = (card.rules ?? []).map(rule => /^Commander (\d+) times? played from the command zone\.?$/iu.exec(rule)).find(Boolean);
+  const casts = castRule ? Number(castRule[1]) : (seat.commanders?.length ?? seat.command_zone.length) === 1 ? seat.commander_tax ?? 0 : null;
+  const tax = Number.isSafeInteger(casts) && casts >= 0 ? casts * 2 : null;
+  return { card, cost: printed && tax != null ? (tax ? `{${tax}}${printed}` : printed) : null, printed, tax };
+}
+
 /**
  * Environment 49 (Brad, 2026-12-19): a strict payment's sources are checked by the mana abilities they have, not by
  * being basic lands. In 2026-12-19_17-14-13 (#24) Steve paid Mind Stone {2} with Sea Gate Wreckage and Wastes, a
@@ -55,6 +70,10 @@ export function liveManaAbilities(card, battlefield = []) {
       if (!Number.isSafeInteger(count) || count < 0) return base;
       // When checking affordability, the most counters dominates the smaller amounts. The actual amount is a later choice.
       return { ...base, options: [Array(count).fill('C')], storage: count };
+    }
+    if (cost === '{T}' && /^\{G\} for each Elf you control$/iu.test(effect)) {
+      const count = (card.rules ?? []).map(rule => /^Elves you control: (\d+)$/iu.exec(rule)).find(Boolean);
+      if (count && Number(count[1]) <= battlefield.length) return { ...base, options: [Array(Number(count[1])).fill('G')] };
     }
     const sacrificeTarget = /^(?:\{T\}, )?Sacrifice (.+)$/u.exec(cost)?.[1];
     const sacrifice = sacrificeTarget === card.name || /^this (?:artifact|creature|permanent)$/u.test(sacrificeTarget ?? '');
@@ -110,7 +129,12 @@ export function manaOptions(sources) {
 
 const MANA_PROMPT = /^Choose which mana to produce from (.+?) \(/u;
 export function pendingMana(p) {
-  const name = MANA_PROMPT.exec(String(p?.message ?? ''))?.[1];
+  const message = String(p?.message ?? '');
+  const pickerName = /^Choose spell or ability to play: (.+)$/u.exec(message)?.[1];
+  // Older bridge formatting misses descriptions such as "Add one mana of any color".
+  const picker = Boolean(p.action_type === 'GAME_CHOOSE_ABILITY' && pickerName && p.casting?.action === 'cast'
+    && p.choices?.length && p.choices.every(choice => ACTIVATED_MANA.test(String(choice.description ?? ''))));
+  const name = MANA_PROMPT.exec(message)?.[1] ?? (picker ? pickerName : null);
   if (!name) return null;
   const seat = own(p.board);
   const field = seat?.battlefield ?? [];
@@ -129,7 +153,7 @@ export function pendingMana(p) {
       ability.options?.some(option => option.join() === produced.join()));
     return { key, ability: exact ?? (mode ? { ...mode, options: [produced] } : null) };
   });
-  return { name, seat, card, choices };
+  return { name, seat, card, choices, picker };
 }
 
 /** Cover a fixed cost with floating mana and at most one production option per permanent. */
@@ -159,6 +183,28 @@ export function coverManaOptions(cost, pool, sources) {
     return options[i].some(option => visit(i + 1, [...mana, ...option]));
   }
   return visit(0, guaranteed);
+}
+
+/** A payment the visible mana can cover, without assuming unknown production or activation costs. */
+export function livePaymentPlan(cost, mana) {
+  const sources = mana.sources.map(({ card, abilities }) => ({
+    card, options: abilities.flatMap(ability => ability.uncertain || ability.storage != null ? [] : ability.options ?? [])
+      .filter(option => option.length),
+  })).filter(source => source.options.length);
+  const covers = sources => coverManaOptions(cost, mana.pool, sources.map(source => source.options));
+  if (!covers(sources)) return null;
+  // Remove unnecessary sources, preferring to leave mana creatures available for combat.
+  const preferred = [...sources].sort((a, b) => Number(a.card.power != null) - Number(b.card.power != null));
+  for (let i = preferred.length - 1; i >= 0; i--) {
+    const rest = preferred.filter((_, index) => index !== i);
+    if (covers(rest)) preferred.splice(i, 1);
+  }
+  return preferred.map(source => {
+    const production = source.options.find(option => covers(preferred.map(other =>
+      other === source ? { ...source, options: [option] } : other)));
+    source.options = [production];
+    return { id: source.card.id, name: source.card.name, production };
+  });
 }
 export function manaAbilities(card) {
   const lines = (card?.rules ?? []).map(r => String(r ?? '').trim()).filter(r => !/^\(/u.test(r) && MANA_LINE.test(r));

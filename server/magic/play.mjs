@@ -28,7 +28,7 @@
  * text (read-only observation; it makes no move, so it doesn't go through the
  * Warden).
  */
-import { castChoice, describeSources, floatingMana, hasPayment, paymentFields, planFromSources, strictSources } from './mana-payment.mjs';
+import { castChoice, commandZoneCast, describeSources, floatingMana, hasPayment, paymentFields, planFromSources, strictSources } from './mana-payment.mjs';
 import { acceptSequence, observeSequence, tacticalIncludes, tacticalMode } from './tactical-sequence.mjs';
 import { reviewTactics, tacticalPrompt } from './tactical-review.mjs';
 import { activationDependencies, activationRegression, createActivationTransactions } from './activation-transactions.mjs';
@@ -53,7 +53,7 @@ import { boardFacts, inferDecisionType, renderKnowledgeBlock, situationTags } fr
 import { lessonLine } from './lessons.mjs';
 import {
   MODES, PLANNING_MODES, MEMORY_MODES, KNOWLEDGE_MODES, RECALL_SHOWN, renderRecall, systemPrompt, planningSystemPrompt, assembleDecisionSystemPrompt, renderBoard, renderDecision, landEntryChoice, renderTurnFeasibility, protectedManaGuidance, parseReply, repairJson, validateReply,
-  fallbackMove, onlyPass, passIsLegal, isPriority, isLandCard, isNumericDecision, exileCast, paymentLines, noteManaChoice, altCostCheck,
+  fallbackMove, onlyPass, passIsLegal, isPriority, isLandCard, isNumericDecision, exileCast, paymentLines, noteManaChoice, altCostCheck, requiredManaPickerChoice, planningStack,
 } from './decide.mjs';
 import { createInvestigationService, MAX_INVESTIGATION_HOPS, parseInvestigationRequest } from './investigate.mjs';
 import { createDeckIntel } from './deck-intel.mjs';
@@ -67,7 +67,8 @@ export function castingLine(casting) {
   if (!casting) return '';
   const verb = casting.action === 'activate' ? 'activating' : 'casting';
   const whose = casting.by === 'brad' ? 'Brad chose it for you' : 'your reason when you chose it';
-  const spell = casting.fromExile ? `${casting.name} from exile` : `your ${casting.name}`;
+  const spell = casting.fromExile ? `${casting.name} from exile`
+    : casting.zone === 'command_zone' && casting.action === 'cast' ? `${casting.name} from the command zone` : `your ${casting.name}`;
   return `You're in the middle of ${verb} ${spell}; ${whose}: "${casting.why || 'none given'}". This decision is part of it.`;
 }
 
@@ -223,6 +224,7 @@ function startedCasting(p, move, why, by, n) {
   const c = (p.choices || []).find((x) => String(x.id ?? x.index) === String(move.args.choice));
   if (!c || !['cast', 'activate'].includes(c.action)) return null;
   const fromExile = Boolean(exileCast(p, c));
+  const commander = commandZoneCast(p, c);
   // The cost and the lands untapped when it started let each payment step say what is paid and what is owed (environment 28).
   const you = (p.board ?? []).find((pl) => pl.is_you);
   const manaSources = you?.battlefield ?? [];
@@ -231,9 +233,10 @@ function startedCasting(p, move, why, by, n) {
   const card = zone ? you[zone].find(x => x.id === c.id) : null;
   const costUncertain = [card, ...(p.board ?? []).flatMap(seat => seat.battlefield ?? [])].some(permanent =>
     permanent?.rules?.some(rule => /costs? .*\b(?:less|more)\b|\b(?:affinity|convoke|delve|improvise|emerge|offering|kicker|escalate|bargain)\b/iu.test(rule)));
-  return { id: c.id != null ? String(c.id) : null, name: c.name || c.description || 'spell', action: fromExile ? 'cast' : c.action,
+  const cost = commander ? commander.cost : c.mana_cost;
+  return { id: c.id != null ? String(c.id) : null, name: c.name || c.description || 'spell', action: fromExile || commander ? 'cast' : c.action,
     ...(fromExile && { fromExile }), zone, started_at: n, why: String(why || '').slice(0, 200), by,
-    ...(c.mana_cost && { cost: c.mana_cost, untapped, manaSources: manaSources.filter(x => untapped.includes(String(x.id))),
+    ...(cost && { cost, untapped, manaSources: manaSources.filter(x => untapped.includes(String(x.id))),
       initialMana: floatingMana(you), ...(costUncertain && { costUncertain }) }) };
 }
 import {
@@ -866,7 +869,8 @@ async function playGameLoop({
     const digestText = digest?.take() ?? '';
     // Whatever the reason for this call, pending opportunities are shown once and then cleared.
     const reviewText = opportunityText(trigger?.opportunities ?? opportunities?.pending() ?? []);
-    let prompt = renderPlanning({ ledger, boardText: renderBoard(p.board, { choices: p.choices }), feasibilityText, recent: recentText, turn, digest: digestText, review: reviewText });
+    const boardText = [renderBoard(p.board, { choices: p.choices }), planningStack(p)].filter(Boolean).join('\n\n');
+    let prompt = renderPlanning({ ledger, boardText, feasibilityText, recent: recentText, turn, digest: digestText, review: reviewText });
     if (trigger?.transaction_regressions?.length) {
       prompt = ['=== BLOCKED EXECUTION ===', JSON.stringify(trigger.transaction_regressions),
         'The board below and current stack are authoritative. Review the affected work using the observed result. Costs already paid remain spent.',
@@ -1573,7 +1577,7 @@ async function playGameLoop({
         (row.delegated_payments ||= []).push({ ...payment, attempt: attempt.n ?? null, choice: reply.choice });
       }
 
-      function validateMove(reply) {
+      function validateMove(reply, { operator = false } = {}) {
         if (hasPayment(reply)) strictPaymentStop = paymentStop;
         const cast = strictPaymentStop && reply.auto_tap !== false ? castChoice(p, reply.choice) : null;
         if (cast) {
@@ -1588,6 +1592,10 @@ async function playGameLoop({
           }
         }
         const move = validateReply(reply, p);
+        if (!operator && move.ok && move.passed) {
+          const payment = requiredManaPickerChoice(p);
+          if (payment != null) return { ok: false, error: `Passing skips this mana source and leaves the spell unpaid. Choose "${payment}" to continue the cast` };
+        }
         const duplicate = move.ok && activations?.guard(p, move, row.n);
         return duplicate ? { ok: false, error: duplicate, duplicate: true } : move;
       }
@@ -1799,7 +1807,7 @@ async function playGameLoop({
       }
       if (brad) {
         // Brad's move goes through the same Warden, under his own name.
-        const v = validateMove(brad.reply);
+        const v = validateMove(brad.reply, { operator: true });
         if (v.ok) {
           const r = await warden.act('brad', v.verb, v.args, brad.why || 'Brad picked this move.');
           captureExecution('brad', r, null, v, brad.reply);

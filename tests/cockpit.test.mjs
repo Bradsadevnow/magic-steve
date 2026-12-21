@@ -18,6 +18,8 @@ import { describeSnapshot, snapshotCounts, snapshotTime, SnapshotsPanel } from '
 import { ToolsPanel } from '../public/js/tools-panel.js';
 import { MagicTable, buildCombatMap, classifyPermanent, readContext, settingPills, stackTargets } from '../public/js/magic-table.js';
 import { findOpenGameTable, plannerBoardPacket, readBoardReplay, tableReplayHref } from '../public/js/table-replay.js';
+import { drawPodBoard } from '../public/js/pod-board.js';
+import { podSample } from '../public/js/pod-sample.js';
 import { renderBoard } from '../server/magic/decide.mjs';
 import { LiveRecall } from '../public/js/live-recall.js';
 import { DecisionFeedback } from '../public/js/decision-feedback.js';
@@ -152,7 +154,8 @@ test('MagicTable Coach & Score screen hosts proposal, decision, and chat in two 
     querySelector: sel => (sel === '.dock-pane--table .table-chat' ? dockChatCard : null),
     createElement: tag => Object.assign(new Element(), { tag, setAttribute() {} }),
   };
-  const table = new MagicTable(doc);
+  const plannerModes = [];
+  const table = new MagicTable(doc, { onPlannerDock: available => plannerModes.push(available) });
   table.setScreen('coach');
   assert.equal(els.get('table-screen-coach').hidden, false);
   assert.equal(els.get('steve-dock').hidden, true);
@@ -178,6 +181,21 @@ test('MagicTable Coach & Score screen hosts proposal, decision, and chat in two 
   els.get('table-panel').hidden = false;
   table.syncCoachHost();
   assert.equal(els.get('steve-dock').hidden, true, 'and the Game Table puts it away again');
+  table.table = { active: true, game: { id: 'live' } };
+  table.syncTableDock();
+  assert.equal(els.get('steve-dock').hidden, false, 'an active Game Table can dock the Planner');
+  assert.equal(plannerModes.at(-1), true);
+  table.table.active = false;
+  table.syncTableDock();
+  assert.equal(plannerModes.at(-1), true, 'the finished board can keep the final plan beside it');
+  table.setScreen('coach');
+  assert.equal(plannerModes.at(-1), false);
+  table.table = { podPreview: 'attack', game: { id: 'sample' } };
+  table.setScreen('game');
+  assert.equal(plannerModes.at(-1), true, 'the sample can also dock the Planner');
+  table.boardReplay = {};
+  table.syncTableDock();
+  assert.equal(plannerModes.at(-1), false, 'archived board replay retains its full-width layout');
 });
 
 test('Mind & Scoring renders Commander endings with evidence and the associated decision', () => {
@@ -544,6 +562,85 @@ test('Table highlights combat attackers/blockers, card state flags, and exile/li
   const blockerCard = myField.children[0].children[1].children[0];
   assert.ok(blockerCard.className.includes('is-blocker'));
   assert.ok(blockerCard.children.some(n => n.className === 'mtg-card-combat is-blocker' && n.textContent === '🛡 Llanowar Tribe'));
+});
+
+test('Table groups a cross-controller Aura with its exact host and preserves both card IDs', () => {
+  const table = new MagicTable({ getElementById: () => null, createElement: () => new Element() });
+  table.table = { proposal: {}, pending: { choices: [{ id: 'p3' }, { id: 'p4' }, { id: 'p5' }] } };
+  table.picked = new Set();
+  const battlefield = [
+    { id: 'p2', name: 'Elf Token', power: 1, toughness: 1 },
+    { id: 'p3', name: 'Elf Token', power: 1, toughness: 1, attachments: [{ id: 'p4', name: 'Vow of Flight' }] },
+    { id: 'p6', name: 'Elf Token', power: 1, toughness: 1 },
+  ];
+  const aura = { id: 'p4', name: 'Vow of Flight', card_types: ['Enchantment'], rules: ['Enchant creature'] };
+  const unattached = { id: 'p5', name: 'Rancor', type: 'Enchantment — Aura', attached_to_id: 'p99' };
+  const steve = { name: 'Steve', is_you: true, life: 20, battlefield };
+  const mage = { name: 'Mage', life: 20, battlefield: [aura, unattached] };
+  const auras = table.groupAuras([steve, mage]);
+  const ours = new Element();
+  const theirs = new Element();
+  table.drawSide(ours, steve, true, null, null, auras);
+  table.drawSide(theirs, mage, false, null, null, auras);
+  const field = root => root.children.find(node => node.className === 'table-row table-battlefield');
+  const [otherElves, group] = field(ours).children[0].children[1].children;
+  assert.match(otherElves.className, /is-stacked/);
+  assert.equal(group.className, 'table-aura-group');
+  assert.equal(group.children[0].dataset.permanentId, 'p3');
+  const auraCard = group.children[1].children[0];
+  assert.equal(auraCard.dataset.permanentId, 'p4');
+  assert.match(auraCard.className, /is-choice/);
+  assert.match(auraCard.title, /Controlled by Mage/);
+  assert.deepEqual(field(theirs).children[0].children[1].children.map(node => node.dataset.permanentId), ['p5']);
+
+  const moved = { ...aura, attached_to_id: 'p2' };
+  assert.equal(table.groupAuras([steve, { ...mage, battlefield: [moved] }]).hosts.get('p4'), 'p2');
+});
+
+test('pod samples show three fixed opponent seats, focus in place and keep the stack order visible', async () => {
+  const recorded = podSample();
+  const crowded = podSample('pod-crowded');
+  assert.deepEqual(recorded.seat_board.map(seat => seat.name), ['GolgariMage', 'DemonMage', 'JundMage', 'Steve']);
+  assert.equal(recorded.seat_state.combat[0].defending, 'DemonMage');
+  assert.equal(recorded.seat_state.stack[0].source_id, 'p8');
+  assert.ok(crowded.seat_board.every(seat => seat.battlefield.length >= 15));
+  assert.ok(crowded.seat_board.filter(seat => !seat.is_you).every(seat => !seat.hand));
+
+  const table = new MagicTable({ getElementById: () => null, createElement: () => new Element() });
+  table.render = (sample, options) => {
+    assert.equal(sample.podPreview, 'attack');
+    assert.equal(options.fromSample, true);
+  };
+  assert.equal(await table.loadSample('pod'), true);
+  const root = new Element();
+  root.ownerDocument = { createElement: tag => Object.assign(new Element(), { tagName: tag.toUpperCase() }) };
+  const combat = buildCombatMap(crowded.seat_state);
+  let nextSample = null;
+  let redraws = 0;
+  drawPodBoard(root, crowded, {
+    combat, auras: table.groupAuras(crowded.seat_board), targets: stackTargets(crowded.seat_state.stack, crowded.seat_board),
+    isLand: card => card.card_types?.includes('Land'), renderCards: () => [], renderCard: () => new Element(),
+    highlight() {}, onSample: value => { nextSample = value; }, onLayout: () => { redraws++; },
+  });
+  const [toolbar, away, stack, home] = root.children;
+  const heads = away.children.slice(0, 3);
+  assert.deepEqual(heads.map(head => head.dataset.defender), ['GolgariMage', 'DemonMage', 'JundMage']);
+  assert.equal(home.children[0].dataset.defender, 'Steve');
+  assert.equal(heads[2].dataset.priority, 'true');
+  heads[0].listeners.click();
+  assert.equal(root.dataset.focus, 'GolgariMage');
+  assert.equal(heads[0]['aria-pressed'], 'true');
+  assert.equal(away.children[3].dataset.featured, 'true');
+  assert.equal(away.children[4].dataset.featured, 'false');
+  heads[0].listeners.click();
+  assert.equal(root.dataset.focus, '');
+  assert.equal(away.children[4].dataset.featured, 'true');
+  assert.equal(redraws, 3);
+  assert.match(stack.children[1].children[0].textContent, /Goblin Bombardment/);
+  assert.match(stack.children[1].children[1].textContent, /JundMage → Beast Whisperer/);
+  assert.equal(stack.children[2].children[1].children.length, 3);
+  toolbar.children[1].children[0].listeners.click();
+  assert.equal(nextSample, 'attack');
 });
 
 test('classifyPermanent assigns one primary display group from card types without duplicating', () => {

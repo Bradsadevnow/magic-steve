@@ -14,6 +14,17 @@ export class SteveDock {
     this.body = body;
     const get = (id) => document.getElementById(id);
     this.fold = get('dock-fold');
+    this.root = get('steve-dock');
+    this.plannerFrame = get('planner-dock-frame');
+    this.plannerToggle = get('table-dock-planner');
+    this.plannerMode = false;
+    this.plannerOpen = false;
+    this.plannerToggle?.addEventListener('click', () => this.setFolded(!this.folded));
+    get('table-popout-planner')?.addEventListener('click', event => {
+      if (this.plannerMode && !event.defaultPrevented && !event.ctrlKey && !event.shiftKey && !event.metaKey && !event.altKey) {
+        this.setFolded(true);
+      }
+    });
     this.unread = get('dock-unread');
     this.folds = [this.fold, get('rail-steve')].filter(Boolean);
     this.unreads = [this.unread, get('rail-unread')].filter(Boolean);
@@ -39,13 +50,39 @@ export class SteveDock {
 
   setFolded(folded) {
     this.body?.classList?.toggle('dock-folded', folded);
-    for (const fold of this.folds) {
-      fold.setAttribute('aria-expanded', String(!folded));
-      fold.title = folded ? 'Open Steve' : 'Fold Steve away';
-    }
     this.write('steve.dock.folded', folded ? '1' : '0');
     if (!folded) this.markRead(this.channel);
     this.showSize();
+    this.syncFold();
+  }
+
+  syncFold() {
+    const folded = this.folded;
+    const panel = this.plannerMode ? 'Planner' : 'Steve';
+    for (const fold of this.folds) {
+      fold.setAttribute('aria-expanded', String(!folded));
+      fold.title = folded ? `Open ${panel}` : `Fold ${panel} away`;
+      fold.setAttribute('aria-controls', this.plannerMode ? 'planner-dock-frame' : 'steve-dock-body');
+    }
+    if (!this.plannerFrame) return;
+    const open = this.plannerMode && !this.folded;
+    this.plannerToggle.hidden = !this.plannerMode;
+    this.plannerToggle.textContent = open ? 'Hide docked Planner' : 'Dock Planner';
+    this.plannerToggle.setAttribute('aria-expanded', String(open));
+    this.plannerFrame.hidden = !open;
+    if (this.plannerOpen !== open) {
+      this.plannerOpen = open;
+      this.plannerFrame.src = open ? '/planner.html?embed=1' : 'about:blank';
+    }
+  }
+
+  setPlannerMode(available) {
+    if (!this.plannerFrame || this.plannerMode === available) return;
+    this.plannerMode = available;
+    if (available) this.root.dataset.plannerDock = 'true';
+    else delete this.root.dataset.plannerDock;
+    this.root.setAttribute('aria-label', available ? 'Planner' : 'Steve');
+    this.syncFold();
   }
 
   /** The size he opens at: split or side. 'hidden' folds him and keeps the last open size. */
@@ -81,6 +118,7 @@ export class SteveDock {
       button.setAttribute('aria-pressed', String(active));
     }
     if (name !== 'talk') this.write('steve.dock.channel', name);
+    focus = focus && !this.plannerMode;
     if (this.folded && focus) this.setFolded(false);
     this.markRead(name);
     if (focus) this.document.getElementById(INPUTS[name])?.focus?.({ preventScroll: true });
@@ -110,7 +148,7 @@ export class SteveDock {
   talk(open) {
     const button = this.button('talk');
     if (button) button.hidden = !open;
-    if (open) { this.setChannel('talk', { focus: true }); if (this.folded) this.setFolded(false); }
+    if (open) this.setChannel('talk', { focus: !this.plannerMode });
     else if (this.channel === 'talk') this.setChannel(this.before === 'talk' ? 'chat' : this.before);
   }
 }

@@ -3393,6 +3393,10 @@ main#workspace[data-view="table"] { width: calc(100% - 24px); max-width: none; m
 .table-command-status { font-size: .74rem; color: #e9d7c0; padding: 4px 6px; border-radius: 6px; background: rgba(15, 10, 24, .55); border: 1px dashed rgba(247, 212, 160, .3); }
 .table-type-label { font-size: .66rem; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
 .table-type-cards { display: flex; flex-wrap: wrap; gap: 6px; }
+.table-aura-group, .table-auras { display: inline-flex; align-items: flex-start; gap: 5px; max-width: 100%; }
+.table-auras { flex-wrap: wrap; padding-left: 5px; border-left: 2px solid #e8a5ff99; border-radius: 5px; }
+.table-aura-controller { position: absolute; z-index: 2; top: 26px; right: 4px; padding: 1px 5px;
+  border-radius: 7px; background: #30194a; color: #ffe6ff; font-size: .62rem; }
 /* The stack rail: slides in from the board's left edge while anything is on the stack, and away when it empties. */
 .table-middle:empty { display: none; }
 .table-stack-rail {
@@ -3744,6 +3748,8 @@ main#workspace[data-view="knowledge"] { width: calc(100% - 24px); max-width: min
 @keyframes dock-glitter { from { transform: translateY(0); opacity: .35; } to { transform: translateY(-14px); opacity: .6; } }
 
 .steve-dock-body { display: flex; flex-direction: column; gap: 10px; flex: 1 1 auto; min-height: 0; padding: 10px 12px 12px; }
+[data-planner-dock] .steve-dock-body { display: none; }
+.planner-dock-frame:not([hidden]) { flex: 1 1 0; display: block; width: 100%; min-height: 0; border: 0; }
 
 /* The fold handle: a little Steve tab on the dock's edge. */
 .dock-fold {
@@ -5605,17 +5611,19 @@ body.pp-seat-steven .pp-app h2 { color: #cdb8ff; }
 /* The big preview beside a hovered card. */
 .mtg-card-zoom { position: fixed; z-index: 1000; pointer-events: none; opacity: 0; transform: scale(.94) translateY(4px);
   transition: opacity .14s ease, transform .18s cubic-bezier(.2, .9, .3, 1.2); }
-.mtg-card-zoom.is-on { opacity: 1; transform: none; }
-.table-page .mtg-card.is-full.is-zoom, .mtg-card.is-full.is-zoom { width: 270px; height: auto; border-radius: 16px; border-width: 2px;
+.mtg-card-zoom.is-on { opacity: 1; transform: none; pointer-events: auto; }
+.table-page .mtg-card.is-full.is-zoom, .mtg-card.is-full.is-zoom { width: min(270px, calc(100vw - 16px)); height: auto;
+  max-height: calc(100vh - 16px); display: block; border-radius: 16px; border-width: 2px;
   box-shadow: 0 18px 48px #05020dcc, 0 0 32px color-mix(in srgb, var(--tint) 40%, transparent); transform: none; opacity: 1; filter: none; margin: 0; }
 .mtg-card.is-zoom .mtg-face-top { left: 8px; right: 8px; top: 8px; padding: 6px 9px; border-radius: 10px; }
 .mtg-card.is-zoom .mtg-face-name { font-size: 1rem; }
 .mtg-card.is-zoom .mtg-pip { min-width: 20px; height: 20px; font-size: .78rem; padding: 0 4px; }
-.mtg-card.is-zoom .mtg-face-panel { left: 8px; right: 8px; bottom: 8px; max-height: 62%; padding: 8px 10px 10px; gap: 5px; border-radius: 12px; }
-.mtg-card.is-zoom .mtg-face-type { font-size: .8rem; }
+.mtg-card.is-zoom .mtg-face-panel { left: 8px; right: 8px; bottom: 8px; max-height: calc(100% - 84px); padding: 8px 10px 10px; gap: 5px;
+  border-radius: 12px; overflow-y: auto; overscroll-behavior: contain; user-select: text; }
+.mtg-card.is-zoom .mtg-face-type { font-size: .8rem; white-space: normal; }
 .mtg-card.is-zoom .mtg-face-text, .mtg-card.is-zoom.text-short .mtg-face-text { font-size: .82rem; line-height: 1.32; mask-image: none; }
-.mtg-card.is-zoom.text-long .mtg-face-text { font-size: .74rem; }
-.mtg-card.is-zoom.text-epic .mtg-face-text { font-size: .66rem; }
+.mtg-card.is-zoom.text-long .mtg-face-text, .mtg-card.is-zoom.text-epic .mtg-face-text { font-size: .82rem; }
+.mtg-card.is-zoom .mtg-face-text { overflow: visible; }
 .mtg-card.is-zoom .mtg-card-pt { font-size: 1.05rem; padding: 3px 11px; }
 .mtg-card.is-zoom:has(.mtg-card-pt) .mtg-face-panel { padding-bottom: 24px; }
 .mtg-card.is-zoom .mtg-card-stack, .mtg-card.is-zoom .mtg-card-cmdr, .mtg-card.is-zoom .mtg-card-flags { top: 44px; font-size: .8rem; }
@@ -5623,6 +5631,124 @@ body.pp-seat-steven .pp-app h2 { color: #cdb8ff; }
 @media (prefers-reduced-motion: reduce) {
   .mtg-card.is-full::after { display: none; }
   .mtg-card-zoom { transition: none; }
+}
+
+/* Four-player sample. The board owns the remaining space in the viewport. Overflow stays with its seat. */
+body:has(#table-panel:not([hidden])[data-pod-preview] #table-screen-game:not([hidden])) { overflow: hidden; }
+#table-panel[data-pod-preview]:has(#table-screen-game:not([hidden])) {
+  height: min(var(--pod-preview-height, 80dvh), 980px); min-height: 0; grid-template-rows: auto minmax(0, 1fr);
+}
+#table-panel[data-pod-preview] #table-screen-game,
+#table-panel[data-pod-preview] .table-game {
+  height: 100%; min-height: 0; grid-template-rows: minmax(0, 1fr);
+}
+#table-panel[data-pod-preview] .table-game { grid-template-columns: minmax(0, 1fr); align-items: stretch; zoom: 1; }
+#table-panel[data-pod-preview] .table-board {
+  min-height: 0; grid-column: 1; grid-template-rows: auto minmax(0, 1fr); padding: 10px; gap: 8px;
+  background: radial-gradient(ellipse at 50% 48%, #30234b 0%, #19172d 52%, #15111f 95%);
+}
+#table-panel[data-pod-preview] :is(#table-them, #table-me, #table-middle, #table-stack-rail, #table-card-size-wrap) { display: none; }
+#table-panel[data-pod-preview] .table-topline { justify-content: flex-end; }
+#table-panel[data-pod-preview] .table-turn-banner { gap: 4px; }
+
+.pod-board {
+  --pod-gutter: 8px;
+  container: pod / inline-size;
+  display: grid; grid-template-rows: auto minmax(0, 1fr) auto minmax(0, 1fr); gap: var(--pod-gutter); min-height: 0;
+}
+.pod-toolbar, .pod-presets, .pod-stack { display: flex; align-items: center; min-width: 0; gap: 8px; }
+.pod-toolbar { justify-content: space-between; flex-wrap: wrap; }
+.pod-preview-label { color: #f6d8ff; font: 750 .85rem/1.2 var(--heading-font); letter-spacing: .025em; }
+.pod-preset[aria-pressed="true"] { background: #663e78; border-color: #d591e8; color: #fff4fd; }
+.pod-opponents {
+  min-height: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: auto minmax(0, 1fr);
+  gap: 0 var(--pod-gutter);
+}
+.pod-opponents > .pod-seat-head { grid-column: var(--seat); grid-row: 1; }
+.pod-opponents > .pod-seat-body { grid-column: var(--seat); grid-row: 2; }
+.pod-board[data-focus]:not([data-focus=""]) .pod-opponents > .pod-seat-body[data-featured="false"] { display: none; }
+.pod-board[data-focus]:not([data-focus=""]) .pod-opponents > .pod-seat-body[data-featured="true"] { grid-column: 1 / -1; }
+.pod-opponents > :is(.pod-seat-head, .pod-seat-body):nth-child(3n+1) { --seat-color: #69d3b2; }
+.pod-opponents > :is(.pod-seat-head, .pod-seat-body):nth-child(3n+2) { --seat-color: #cba6fa; }
+.pod-opponents > :is(.pod-seat-head, .pod-seat-body):nth-child(3n+3) { --seat-color: #ffad88; }
+.pod-steve { --seat-color: #ff8fd6; min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
+.pod-seat-head {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 2px 5px; text-align: left;
+  padding: 6px 8px; min-width: 0; color: #fff6ff; background: color-mix(in srgb, var(--seat-color) 14%, #1b1428);
+  border: 1px solid color-mix(in srgb, var(--seat-color) 48%, #332349); border-radius: 12px 12px 0 0;
+}
+button.pod-seat-head { cursor: pointer; }
+button.pod-seat-head:hover, button.pod-seat-head[aria-pressed="true"] { background: color-mix(in srgb, var(--seat-color) 27%, #20132e); }
+.pod-seat-head[data-priority="true"] { box-shadow: inset 3px 0 #ffe0a7, 0 0 12px #ffe0a735; }
+.pod-seat-head[data-target-of], .pod-seat-head.is-hot { border-color: #ffce88; }
+.pod-seat-name, .pod-seat-commander, .pod-stack-name, .pod-stack-who {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.pod-seat-name { font: 800 .84rem/1.2 var(--heading-font); color: var(--seat-color); }
+.pod-seat-life { font-size: .94rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pod-seat-commander { font-size: .69rem; color: #e2d3e9; }
+.pod-seat-status { font-size: .59rem; color: #ffe0a7; justify-self: end; white-space: nowrap; }
+.pod-seat-body {
+  min-height: 0; min-width: 0; display: grid; grid-template-rows: minmax(0, 1fr) auto auto; gap: 3px;
+  padding: 5px; border: 1px solid color-mix(in srgb, var(--seat-color) 30%, #332349); border-top: 0;
+  border-radius: 0 0 12px 12px; background: linear-gradient(155deg, color-mix(in srgb, var(--seat-color) 9%, #191226), #191225);
+}
+.pod-field, .pod-lands, .pod-hand-cards {
+  display: flex; align-content: flex-start; align-items: flex-start; gap: 4px; min-width: 0; min-height: 0;
+  overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #a674b8 #22182e;
+}
+.pod-field { flex-wrap: wrap; overflow: auto; padding: 2px 2px 5px; }
+.pod-lands, .pod-hand-cards { overflow-x: auto; padding: 2px 2px 4px; }
+.pod-lands { flex-wrap: wrap; max-height: min(75px, 12dvh); }
+.pod-seat-facts { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 6px; color: #d7c4e1; font-size: .65rem; }
+.pod-zone { position: relative; }
+.pod-zone summary { color: #f3ccfa; cursor: pointer; }
+.pod-zone-list, .pod-stack-popover {
+  position: absolute; z-index: 12; margin: 4px 0; padding: 8px 12px; border: 1px solid #a37cb8;
+  border-radius: 10px; background: #251830; box-shadow: 0 7px 22px #110719bb; overscroll-behavior: contain; overflow: auto;
+}
+.pod-zone-list { width: min(230px, 52cqw); max-height: 110px; bottom: 100%; }
+.pod-stack {
+  position: relative; min-height: 36px; padding: 4px 7px; background: #321f40;
+  border: 1px solid #a770b778; border-radius: 10px; box-shadow: inset 0 0 18px #ff8cdd17;
+}
+.pod-stack-label { color: #ffe3aa; font-size: .73rem; white-space: nowrap; }
+.pod-stack-line { min-width: 0; flex: 1; display: flex; align-items: baseline; gap: 7px; font-size: .75rem; color: #fff1ff; }
+.pod-stack-who { color: #dbc0e4; }
+.pod-stack-details { flex: 0 0 auto; margin-left: auto; }
+.pod-stack-details summary { cursor: pointer; }
+.pod-stack-popover { right: 0; top: 100%; width: min(420px, 96cqw); max-height: min(34dvh, 290px); padding-left: 22px; }
+.pod-stack-popover li + li { margin-top: 7px; }
+.pod-stack-popover p { margin: 3px 0 0; font-size: .74rem; color: #e6d5eb; }
+.pod-hand { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 6px; padding-top: 3px; }
+.pod-hand-label { color: #f1c5e9; font-size: .71rem; }
+
+#table-panel .pod-board .mtg-card {
+  flex: 0 0 auto; position: relative; width: clamp(48px, 7.8cqw, 77px); height: auto; aspect-ratio: .79;
+  min-width: 0; border-radius: 8px; margin: 0; zoom: 1;
+}
+#table-panel .pod-board .mtg-face-top { inset: auto 2px 2px; padding: 3px 3px 13px; }
+#table-panel .pod-board .mtg-face-name {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  font-size: .62rem; line-height: 1.12; white-space: normal; overflow-wrap: normal;
+}
+.pod-board .mtg-face-cost, .pod-board .mtg-face-panel, .pod-board .mtg-card-cmdr { display: none; }
+.pod-board .mtg-card.is-full :is(.mtg-card-flags, .mtg-card-stack) { top: 3px; left: 3px; right: auto; font-size: .63rem; }
+.pod-board .mtg-card.is-full .mtg-card-pt { font-size: .67rem; padding: 1px 4px; }
+.pod-board .mtg-card-combat { top: 20%; bottom: auto; font-size: .57rem; }
+.pod-board .mtg-card.is-full.is-tapped { transform: none; }
+.pod-board .mtg-card.is-full.is-tapped.is-attacker { filter: none; opacity: 1; }
+.pod-board .mtg-card.is-full.is-tapped .mtg-face-top::after { content: '↷'; position: absolute; right: 1px; bottom: 1px; }
+#table-panel .pod-board .pod-lands .mtg-card { aspect-ratio: 1.9; }
+#table-panel .pod-board .pod-lands .mtg-face-top { padding: 2px 3px; }
+#table-panel .pod-board .pod-lands .mtg-card.is-tapped .mtg-face-top::after { bottom: auto; top: -12px; }
+#table-panel .pod-board .pod-lands .mtg-card-stack { top: 1px; left: 1px; }
+#table-panel .pod-board .pod-hand-cards .mtg-card { width: clamp(44px, 7cqw, 64px); aspect-ratio: .94; }
+
+@container pod (max-width: 760px) {
+  .pod-opponents > .pod-seat-body[data-featured="false"] { display: none; }
+  .pod-opponents > .pod-seat-body[data-featured="true"] { grid-column: 1 / -1; }
+  .pod-seat-status { display: none; }
 }
 
 /* ── Card pool browser (Workshop Stage 3, 2026-12-19). Quick to scroll through tens of thousands of cards: lazy art,

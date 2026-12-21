@@ -174,6 +174,7 @@ const magicStats = new MagicStats(document, {
 });
 const magicTable = new MagicTable(document, {
   onLive: running => steveDock.live(running),
+  onPlannerDock: available => steveDock.setPlannerMode(available),
   onTalk: open => steveDock.talk(open),
   onFeedback: () => { if (magicTable.screen !== 'coach') steveDock.setChannel('table', { focus: true }); },
   onTableLine: () => steveDock.notify('table'),

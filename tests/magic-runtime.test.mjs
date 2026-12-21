@@ -8,7 +8,7 @@ import path from 'node:path';
 
 import { createMagicRuntime } from '../server/magic/runtime.mjs';
 import { createHash } from 'node:crypto';
-import { paymentLines, planningSystemPrompt, systemPrompt } from '../server/magic/decide.mjs';
+import { paymentLines, planningStack, planningSystemPrompt, renderDecision, renderTurnFeasibility, systemPrompt } from '../server/magic/decide.mjs';
 import { readGames } from '../server/magic/record.mjs';
 import { summarize, conditionKey } from '../server/magic/summarize.mjs';
 
@@ -80,6 +80,48 @@ test('a benchmark game runs the plain loop: no pausing, no review, stamped bench
   assert.ok(updates.some((u) => u.pending?.choices?.length === 2), 'the Table saw the pending decision');
   assert.equal(runtime.snapshot().game.status, 'finished');
   await assert.rejects(runtime.start({ mode: 'affect' }), /mode must be one of planning, memory, knowledge/);
+});
+
+test('at the recorded Prossh payment, decline the filter and pass, then send the verified colorless mode', async (t) => {
+  // Game 2026-12-21_18-32-15_knowledge, stops 93–94. Harmless board objects omitted.
+  const commander = { id: 'p4', name: 'Prossh, Skyraider of Kher', mana_cost: '{3}{B}{R}{G}', rules: ['Commander'] };
+  const land = (id, name, rules) => ({ id, name, card_types: ['Land'], tapped: false, rules });
+  const palace = land('p28', 'Opal Palace', ['{T}: Add {C}.', "{1}, {T}: Add one mana of any color in your commander's color identity."]);
+  const reborn = land('p35', 'Llanowar Reborn', ['{T}: Add {G}.']);
+  const field = [land('p47', 'Golgari Rot Farm', ['{T}: Add {B}{G}.']),
+    land('p39', 'Kazandu Refuge', ['{T}: Add {R}.', '{T}: Add {G}.']), reborn, palace, land('p30', 'Swamp', [])];
+  const choice = { id: commander.id, name: commander.name, index: 1, action: 'activate', playable_abilities: [`Cast ${commander.name}`] };
+  const start = { ...decision(7), choices: [choice], board: [{ ...board[0], hand: [], battlefield: field, command_zone: [commander] }, board[1]] };
+  const paying = { ...start, action_type: 'GAME_CHOOSE_ABILITY', response_type: 'index', message: 'Choose spell or ability to play: Opal Palace',
+    board: [{ ...board[0], hand: [], battlefield: field.map(card => card === reborn ? { ...card, tapped: true } : card) }, board[1]],
+    stack: [{ name: commander.name, owner: 'Steve' }], choices: palace.rules.map((description, index) => ({ description, index })) };
+  const feasibility = renderTurnFeasibility(start);
+  assert.match(feasibility, /Current mana abilities:\n  - p47 Golgari Rot Farm: \{T\} → \{B\}\{G\}\n  - p39 Kazandu Refuge: \{T\} → \{R\} or \{T\} → \{G\}/);
+  assert.match(feasibility, /Commander casts offered:[\s\S]*Golgari Rot Farm \{B\}\{G\}.*Kazandu Refuge \{R\}.*Opal Palace \{C\}/);
+  assert.match(renderDecision(start), /Cast Prossh, Skyraider of Kher from the command zone · mana cost \{3\}\{B\}\{R\}\{G\}/);
+  const taxed = { ...start, board: [{ ...start.board[0], commander_tax: 1 }, board[1]] };
+  assert.match(renderDecision(taxed), /mana cost \{2\}\{3\}\{B\}\{R\}\{G\}/);
+  assert.doesNotMatch(renderDecision(taxed), /command zone · .* · payment:/);
+  const { runtime, bridge, seen } = setup(t, ['{"choice":"p4"}', '{"choice":"1"}', '{"choice":"no"}'], [start, paying, { game_over: true }]);
+  await runtime.start({ mode: 'planning', startRetryMs: 1 });
+  await runtime.current().done;
+  const transcript = seen.flat().map(message => message.content).join('\n');
+  assert.match(transcript, /in the middle of casting Prossh, Skyraider of Kher from the command zone/);
+  assert.match(transcript, /Still owed: \{3\}\{B\}\{R\}/);
+  assert.match(transcript, /spends \{1\} to make one mana/);
+  assert.deepEqual(bridge.moves, [{ choice: 'p4' }, { choice: '0' }]);
+});
+
+test('the Bombardment target prompt distinguishes a 5/5 from a one-damage effect and a spell from its ability', () => {
+  const demon = { id: 'p53', name: 'Demon Token', card_types: ['Creature'], power: 5, toughness: 5 };
+  const stop = { ...decision(7), action_type: 'GAME_TARGET', message: 'Select any target',
+    board: [board[0], { ...board[1], battlefield: [demon] }], choices: [{ ...demon, target_type: 'permanent' }],
+    stack: [{ name: 'Goblin Bombardment', owner: 'Steve', ability_text: 'Sacrifice a creature: Goblin Bombardment deals 1 damage to any target.' },
+      { name: 'Pestilence Demon', owner: 'Mage', rules: ['Flying', '{B}: {this} deals 1 damage to each creature and each player.'] }] };
+  assert.match(renderDecision(stop), /Ability cost: Sacrifice a creature/);
+  assert.match(renderDecision(stop), /Demon Token: 1 damage alone is below 5 toughness.*4 damage already marked/);
+  assert.match(renderDecision(stop), /Pestilence Demon on the stack is a spell being cast/);
+  assert.match(planningStack(stop), /Spell: Pestilence Demon/);
 });
 
 test('coached tactical review carries an approved line through observed resolution, haste, and combat', async (t) => {

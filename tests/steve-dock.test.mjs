@@ -11,7 +11,7 @@ function page() {
     return { hidden: false, dataset: {}, title: '', focused: false, ...extra,
       classList: { toggle: (c, on) => (on ?? !classes.has(c)) ? classes.add(c) : classes.delete(c), contains: c => classes.has(c), add: c => classes.add(c) },
       setAttribute: (k, v) => { attrs[k] = v; }, getAttribute: k => attrs[k],
-      addEventListener: (type, fn) => { listeners[type] = fn; }, click() { listeners.click?.(); },
+      addEventListener: (type, fn) => { listeners[type] = fn; }, click(event = {}) { listeners.click?.(event); },
       focus() { this.focused = true; } };
   };
   const channels = ['chat', 'table', 'talk'];
@@ -23,9 +23,42 @@ function page() {
   const store = new Map();
   const storage = { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)) };
   const body = make();
-  return { document, storage, body, buttons, panes, ids, store };
+  return { document, storage, body, buttons, panes, ids, store, make };
 }
 const shown = p => p.panes.find(pane => !pane.hidden).dataset.channelPane;
+
+test('the Table Planner uses the dock, yields to the pop-out and restores the regular chat channel', () => {
+  const p = page();
+  const root = p.ids['steve-dock'] = p.make();
+  const frame = p.ids['planner-dock-frame'] = p.make();
+  const toggle = p.ids['table-dock-planner'] = p.make();
+  const popout = p.ids['table-popout-planner'] = p.make();
+  const dock = new SteveDock(p.document, { storage: p.storage, body: p.body });
+  dock.setChannel('table');
+  dock.setPlannerMode(true);
+  assert.equal(root.dataset.plannerDock, 'true');
+  assert.equal(toggle.hidden, false);
+  assert.equal(toggle.getAttribute('aria-expanded'), 'true');
+  assert.equal(frame.src, '/planner.html?embed=1');
+  dock.setSize('split');
+  popout.click({ ctrlKey: true });
+  assert.equal(frame.hidden, false, 'a modified click can open a second Planner without folding');
+  popout.click();
+  assert.equal(toggle.getAttribute('aria-expanded'), 'false');
+  assert.equal(frame.hidden, true);
+  assert.equal(frame.src, 'about:blank', 'the folded frame stops polling');
+  dock.talk(true);
+  assert.equal(dock.folded, true, 'a talk-through leaves the popped-out layout alone');
+  dock.talk(false);
+  toggle.click();
+  assert.equal(dock.size, 'split');
+  assert.equal(frame.src, '/planner.html?embed=1');
+  dock.setPlannerMode(false);
+  assert.equal(root.dataset.plannerDock, undefined);
+  assert.equal(toggle.hidden, true);
+  assert.equal(frame.hidden, true);
+  assert.equal(shown(p), 'table');
+});
 
 test('the dock switches channels, lights dots for the ones you are not watching, and folds', () => {
   const p = page();

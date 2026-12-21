@@ -9,14 +9,13 @@ body.shell-enabled #workspace > section.settings {
   padding: 14px 18px 28px;
 }
 
-/* Give Play / Game Table full horizontal screen real estate: tuck the right chat dock away by default */
-body.shell-enabled:not(.shell-dock-open):has(#workspace[data-view="table"]) #steve-dock {
+/* Game Table uses the regular dock sizes when the Planner is available. */
+body.shell-enabled:not(.shell-dock-open):has(#workspace[data-view="table"]):not(:has(> #steve-dock[data-planner-dock])) #steve-dock {
   display: none !important;
 }
 
-body.shell-enabled:not(.shell-dock-open):has(#workspace[data-view="table"]),
-body.shell-enabled:not(.shell-dock-open):has(#workspace[data-view="table"]) #workspace,
-body.shell-enabled:not(.shell-dock-open):has(#workspace[data-view="table"]) header.masthead {
+body.shell-enabled:not(.shell-dock-open):has(#workspace[data-view="table"]):not(:has(> #steve-dock[data-planner-dock])),
+body.shell-enabled:not(.shell-dock-open):has(#workspace[data-view="table"]):not(:has(> #steve-dock[data-planner-dock])) :is(#workspace, header.masthead) {
   padding-right: 0 !important;
   margin-right: 0 !important;
   grid-template-columns: minmax(0, 1fr) !important;
