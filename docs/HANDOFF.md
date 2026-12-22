@@ -4,6 +4,13 @@ Updated December 21, 2026. Resume in the **Magic Steve** checkout on branch `mag
 
 ## Next session
 
+Environment 70, combat in context (December 22, Brad). In `2026-12-22_00-06-58_knowledge` (environment 69), Steve's attack at #48–#49 didn't match his reasoning.
+- **What happened.** He chose "All attack" with Stonecoil Serpent. Asked whom to attack, he wrote "I am choosing not to attack anyone yet" and had to pick LeinoreMage1.
+- **Why the prompt misled him.** It showed three players, nothing about the attack he had already declared (the bridge sends `combat: null` there), and not his table read. That read said IxhelMage3 "disrupt" and "ignore" for the other two, and Ixhel had no creatures.
+- **The fix.** The target pick now names the declared attackers and says not attacking is no longer an option. Both combat prompts list his intents.
+- **RECENT TURNS.** Empty step headers (a dozen "Precombat Main:" lines at #49) are gone, and repeated headers merge.
+- **Checked.** Re-rendering #48 and #49 from the record shows all three.
+
 Environment 69, a cost is not a target (December 21, Brad). `2026-12-21_23-34-54_knowledge` stalled at #352.
 - **The payment.** Every land was tapped, so casting Farhaven Elf at #344 went through Jaspera Sentinel ("{T}, Tap an untapped creature you control: Add one mana of any color").
 - **The misleading prompt.** XMage asked "Select an untapped creature you control". Our prompt called it "the target for your own Farhaven Elf" and said passing would cancel the spell, which was wrong (`required: false`).

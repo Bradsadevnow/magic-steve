@@ -69,7 +69,18 @@ export function readableHistory(text, { you = null } = {}) {
     out.push(line);
     i++;
   }
-  return out.join('\n');
+  // Environment 70: a step header with nothing under it says nothing (2026-12-22_00-06-58 #49 had a dozen
+  // "Precombat Main:" lines in a row). Keep a header only when an event line follows it.
+  // The same step header again within a turn, with only events between, merges into the first.
+  const kept = out.filter((line, k) => !(STEP.test(line) && (k + 1 >= out.length || STEP.test(out[k + 1]) || TURN.test(out[k + 1]))));
+  let lastStep = null;
+  return kept.filter(line => {
+    if (TURN.test(line)) { lastStep = null; return true; }
+    if (!STEP.test(line)) return true;
+    const same = line === lastStep;
+    lastStep = line;
+    return !same;
+  }).join('\n');
 }
 
 /** The last n turns of a history text, each with its own "Turn N (X):" line. */

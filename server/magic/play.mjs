@@ -888,6 +888,7 @@ async function playGameLoop({
   let strictPaymentStop = null;
   let ledger = planningOn ? createLedger({ commander }) : null;
   let passRun = { key: null, count: 0 };
+  let attackRun = { turn: null, attackers: new Map() };
   const tracksSituation = commander && typeof bridge.readObservation === 'function';
   const situation = tracksSituation ? createSituation(observation => {
     const updated = structuredClone(ledger);
@@ -1588,7 +1589,9 @@ async function playGameLoop({
           : '';
         const paymentGuidance = commander ? protectedManaGuidance(p, activeTrace) : null;
         const landHolds = planningOn ? landDropHolds(ledger, (p.choices ?? []).filter(c => c.action === 'land').map(c => c.id)) : [];
-        let prompt = renderDecision(withSuspends(p, suspended), { recent: decisionRecent(p), hits: evidence.hits, pressure: commander ? pressure(p.board, evidence.hits, { players: p.board?.length }) : null, feasibility: commander, paymentGuidance, landHolds, cancelledChoices: cancelledThisTurn(row.turn), repeatPasses: passRun.key === opportunityKey(p, false) ? passRun.count : 0 });
+        let prompt = renderDecision(withSuspends(p, suspended), { recent: decisionRecent(p), hits: evidence.hits, pressure: commander ? pressure(p.board, evidence.hits, { players: p.board?.length }) : null, feasibility: commander, paymentGuidance, landHolds, cancelledChoices: cancelledThisTurn(row.turn), repeatPasses: passRun.key === opportunityKey(p, false) ? passRun.count : 0,
+          declaredAttackers: attackRun.turn === row.turn ? [...attackRun.attackers.values()] : null,
+          intents: commander && ledger?.table ? Object.fromEntries(Object.entries(ledger.table).filter(([, r]) => r.intent && !r.out).map(([who, r]) => [who, r.intent.intent])) : null });
         const pendingActivations = activations?.guidance(p);
         if (pendingActivations) prompt = `=== PENDING ACTIVATIONS ===\n${pendingActivations}\n\n${prompt}`;
         if (activations?.isTargeting(p) && planningOn) {
@@ -2188,6 +2191,15 @@ async function playGameLoop({
     }
     // Environment 69: consecutive passes of the same prompt, so the next copy can say passing isn't ending it.
     { const key = opportunityKey(p, false); passRun = row.outcome === 'passed' ? { key, count: passRun.key === key ? passRun.count + 1 : 1 } : { key: null, count: 0 }; }
+    // Environment 70: the attackers he declared this turn, for the "whom to attack" prompt that follows.
+    {
+      const picked = row.outcome?.startsWith('chose') ? row.attempts?.findLast(x => x.move)?.move?.args?.choice : null;
+      const attackers = (row.choices ?? []).filter(c => c.choice_type === 'attacker');
+      if (attackers.length && picked != null) {
+        if (attackRun.turn !== row.turn) attackRun = { turn: row.turn, attackers: new Map() };
+        for (const c of String(picked) === 'all' ? attackers : attackers.filter(c => String(c.id) === String(picked))) attackRun.attackers.set(String(c.id), { id: c.id, name: c.name });
+      }
+    }
     record.decision(row);
     emit('decision', { row, totals, ledger });
     log(`#${row.n} ${row.context || ''} | ${row.message || row.action_type} -> ${row.outcome}${row.attempts.at(-1)?.move ? ` ${JSON.stringify(row.attempts.at(-1).move.args)}` : ''}`);

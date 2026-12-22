@@ -220,3 +220,41 @@ test('the game loop counts consecutive passes of the same prompt and tells him o
   assert.match(prompts[2], /passed this exact prompt 2 times in a row/u);
   assert.doesNotMatch(prompts[1], /passed this exact prompt/u);
 });
+
+// 2026-12-22_00-06-58 #48-#49: "All attack", then asked whom, he wrote "choosing not to attack anyone yet".
+test('whom to attack names the declared attackers, and combat prompts carry his intents', async (t) => {
+  const p = { action_pending: true, action_type: 'GAME_TARGET', response_type: 'select', message: 'Select a player, planeswalker, or battle to attack',
+    context: 'T3 Combat/Declare Attackers (Steve)', required: true, can_cancel: false, pass_legal: false,
+    board: [{ name: 'Steve', is_you: true, is_active: true, life: 40, hand: [], battlefield: [{ id: 'p34', name: 'Stonecoil Serpent', power: '2', toughness: '2' }] },
+      { name: 'IxhelMage3', life: 40, battlefield: [] }, { name: 'LeinoreMage1', life: 40, battlefield: [] }],
+    choices: [{ id: 'p2', name: 'IxhelMage3', target_type: 'player' }, { id: 'p3', name: 'LeinoreMage1', target_type: 'player' }] };
+  const text = renderDecision(p, { declaredAttackers: [{ id: 'p34', name: 'Stonecoil Serpent' }], intents: { IxhelMage3: 'disrupt', LeinoreMage1: 'ignore' } });
+  assert.match(text, /Your attack is already declared: p34 Stonecoil Serpent is attacking\. This only picks which player it attacks; not attacking is no longer an option here\./u);
+  assert.match(text, /Your intents from your table read: IxhelMage3 disrupt · LeinoreMage1 ignore\./u);
+
+  // The loop remembers what he declared this turn and hands it to the target pick.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'attack-run-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const record = createGameRecord({ mode: 'planning' }, { dir });
+  const select = { ...p, action_type: 'GAME_SELECT', message: 'Select attackers', required: false, can_cancel: true, pass_legal: true,
+    choices: [{ id: 'p34', name: 'Stonecoil Serpent', choice_type: 'attacker', index: 0 }, { id: 'all', name: 'All attack', choice_type: 'special', index: 1 }] };
+  const script = [select, p, { game_over: true }];
+  let i = 0;
+  const bridge = { async call(name) {
+    if (name === 'pass_priority') return script[i];
+    if (name === 'choose_action') { i++; return script[i]; }
+    if (name === 'get_game_history') return { history: '', cursor: 1, event_count: 0 };
+    if (name === 'get_game_log') return { log: '', cursor: 1 };
+    return {};
+  } };
+  let targetPrompt = null;
+  await playGame({ bridge, record, commander: true, callModel: async ({ messages }) => {
+    const all = messages.map(m => m.content).join('\n');
+    if (/"ops"/u.test(all)) return { content: '{"ops": []}' };
+    const last = messages.at(-1).content;
+    if (/to attack/u.test(last)) { targetPrompt = last; return { content: '{"choice": "p2", "why": "disrupt Ixhel"}' }; }
+    return { content: '{"choice": "all", "why": "pressure"}' };
+  } });
+  record.finish({ winner: null });
+  assert.match(targetPrompt, /Your attack is already declared: p34 Stonecoil Serpent is attacking/u);
+});

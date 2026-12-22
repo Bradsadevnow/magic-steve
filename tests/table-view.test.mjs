@@ -92,3 +92,11 @@ test('a spell\'s target pick gets the glance, so the threat is in view when choo
   }, { hits: combatHits(history) });
   assert.match(text, /=== TABLE AT A GLANCE ===\n[\s\S]*AesiMage1: .*attacks dealt this game: PerrieMage3 9, you 2/u);
 });
+
+// Environment 70 (2026-12-22_00-06-58 #49): a dozen empty "Precombat Main:" headers, and repeats of a step header.
+test('readable history drops step headers with nothing under them and merges a repeated header', async () => {
+  const { readableHistory } = await import('../server/magic/table-view.mjs');
+  const text = ['Turn 6 (Steve):', '  Precombat Main:', '  Precombat Main:', '  Precombat Main:', '    - Steve played Arch of Orazca',
+    '  Precombat Main:', '    - Steve cast Stonecoil Serpent', '  Combat Damage:', 'Turn 7 (Mage):', '  Draw:'].join('\n');
+  assert.equal(readableHistory(text), ['Turn 6 (Steve):', '  Precombat Main:', '    - Steve played Arch of Orazca', '    - Steve cast Stonecoil Serpent', 'Turn 7 (Mage):'].join('\n'));
+});

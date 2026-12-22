@@ -257,12 +257,15 @@ const PROMPTS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'prompts
  *      escalates to a whole retry from the original ledger; each committed op records its source.
  *  69  A cost is not a target (Brad, 2026-12-21, from 2026-12-21_23-34-54, which stalled): a creature picked to pay a
  *      mana ability's "tap an untapped creature you control" cost reads as that cost, not as a target of the spell
- *      being paid for, and a prompt he has passed twice in a row and got straight back says passing isn't ending it. */
+ *      being paid for, and a prompt he has passed twice in a row and got straight back says passing isn't ending it.
+ *  70  Combat in context (Brad, 2026-12-22, from 2026-12-22_00-06-58 #48-#49): whom to attack names the attackers he
+ *      already declared and that not attacking is no longer an option; both combat prompts list his table-read
+ *      intents; RECENT TURNS drops step headers with nothing under them and merges repeated ones. */
 export const TABLE_ENV_VERSION = 38;
 // ENV_VERSION is every format game's environment (Modern and Commander share it; Brad moved to Modern on 2026-12-17
 // for 2-player balance). It was COMMANDER_TABLE_ENV_VERSION, and the history above says "Commander only" for the
 // versions from before the move. TABLE_ENV_VERSION is the legacy Table's.
-export const ENV_VERSION = 69;
+export const ENV_VERSION = 70;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -1914,7 +1917,7 @@ export function landDropLine(p, holds = []) {
   return `Land drop: unused this turn. Playing ${lands.map(c => `${c.id} ${c.name}`).join(' or ')} costs no mana.${last}${held ? ` (${held}.)` : ''}`;
 }
 
-export function renderDecision(position, { recent = '', feasibility = false, paymentGuidance = null, landHolds = [], cancelledChoices = null, hits = null, pressure = null, repeatPasses = 0 } = {}) {
+export function renderDecision(position, { recent = '', feasibility = false, paymentGuidance = null, landHolds = [], cancelledChoices = null, hits = null, pressure = null, repeatPasses = 0, declaredAttackers = null, intents = null } = {}) {
   const blockers = blockerChoices(position);
   const isBlocker = blockers.length > 0;
   // The bridge can list playable spells and abilities alongside blockers.
@@ -2015,6 +2018,16 @@ export function renderDecision(position, { recent = '', feasibility = false, pay
     }
     const cannot = cannotAttackLine(p);
     if (cannot) out.push(cannot);
+    // Environment 70 (Brad, 2026-12-22, from 2026-12-22_00-06-58 #48-#49): whom to attack names what is already
+    // attacking, and both combat prompts carry his intents. He chose "All attack", then, asked whom, wrote "I am
+    // choosing not to attack anyone yet" and had to pick LeinoreMage1: the prompt showed three players and nothing else.
+    const isAttackerPick = (p.choices ?? []).some(c => c.choice_type === 'attacker');
+    if (isAttackTarget && declaredAttackers?.length) {
+      out.push(`Your attack is already declared: ${declaredAttackers.map(c => `${c.id} ${c.name}`).join(', ')} ${declaredAttackers.length === 1 ? 'is' : 'are'} attacking. This only picks which player ${declaredAttackers.length === 1 ? 'it attacks' : 'they attack'}; not attacking is no longer an option here.`);
+    }
+    if ((isAttackTarget || isAttackerPick) && intents && Object.keys(intents).length) {
+      out.push(`Your intents from your table read: ${Object.entries(intents).map(([who, i]) => `${who} ${i}`).join(' · ')}.`);
+    }
     const spend = blockerSpendLine(p, pressure, isCombat || isBlocker);
     if (spend) out.push(spend);
     const ownTargets = paying.length ? null : ownTargetsLine(p);
