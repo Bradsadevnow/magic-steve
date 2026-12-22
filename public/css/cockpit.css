@@ -5689,7 +5689,7 @@ button.pod-seat-head:hover, button.pod-seat-head[aria-pressed="true"] { backgrou
 .pod-seat-commander { font-size: .69rem; color: #e2d3e9; }
 .pod-seat-status { font-size: .59rem; color: #ffe0a7; justify-self: end; white-space: nowrap; }
 .pod-seat-body {
-  min-height: 0; min-width: 0; display: grid; grid-template-rows: minmax(0, 1fr) auto auto; gap: 3px;
+  min-height: 0; min-width: 0; display: grid; grid-template-rows: minmax(0, 1fr) auto; gap: 4px;
   padding: 5px; border: 1px solid color-mix(in srgb, var(--seat-color) 30%, #332349); border-top: 0;
   border-radius: 0 0 12px 12px; background: linear-gradient(155deg, color-mix(in srgb, var(--seat-color) 9%, #191226), #191225);
 }
@@ -5697,7 +5697,7 @@ button.pod-seat-head:hover, button.pod-seat-head[aria-pressed="true"] { backgrou
   display: flex; align-content: flex-start; align-items: flex-start; gap: 4px; min-width: 0; min-height: 0;
   overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #a674b8 #22182e;
 }
-.pod-field { flex-wrap: wrap; overflow: auto; padding: 2px 2px 5px; }
+.pod-field { flex-wrap: wrap; align-items: stretch; gap: 5px; overflow: auto; padding: 2px 2px 5px; }
 /* The command zone (2026-12-22): a crowned, softly glowing slot first in each seat's field. */
 .pod-command {
   position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px; flex: none;
@@ -5714,8 +5714,7 @@ button.pod-seat-head:hover, button.pod-seat-head[aria-pressed="true"] { backgrou
 @keyframes pod-command-glow { 50% { box-shadow: 0 0 16px #ffd27a66, inset 0 0 10px #ffe7b033; } }
 @keyframes pod-command-twinkle { 50% { opacity: .35; transform: scale(.8) rotate(20deg); } }
 @media (prefers-reduced-motion: reduce) { .pod-command, .pod-command::after { animation: none; } }
-.pod-lands, .pod-hand-cards { overflow-x: auto; padding: 2px 2px 4px; }
-.pod-lands { flex-wrap: wrap; max-height: min(75px, 12dvh); }
+.pod-hand-cards { overflow-x: auto; padding: 2px 2px 4px; }
 .pod-seat-facts { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 6px; color: #d7c4e1; font-size: .65rem; }
 .pod-zone { position: relative; }
 .pod-zone summary { color: #f3ccfa; cursor: pointer; }
@@ -5758,8 +5757,68 @@ button.pod-seat-head:hover, button.pod-seat-head[aria-pressed="true"] { backgrou
 #table-panel .pod-board .pod-lands .mtg-card { aspect-ratio: 1.9; }
 #table-panel .pod-board .pod-lands .mtg-face-top { padding: 2px 3px; }
 #table-panel .pod-board .pod-lands .mtg-card.is-tapped .mtg-face-top::after { bottom: auto; top: -12px; }
-#table-panel .pod-board .pod-lands .mtg-card-stack { top: 1px; left: 1px; }
 #table-panel .pod-board .pod-hand-cards .mtg-card { width: clamp(44px, 7cqw, 64px); aspect-ratio: .94; }
+
+/* ── Seat cleanup (Brad, 2026-12-22): small tiles bunched by type, geared creatures full size, zone drawers. ── */
+.pod-group {
+  display: flex; align-items: flex-start; gap: 3px; min-width: 0; padding: 3px 4px 3px 3px; border-radius: 9px;
+  background: color-mix(in srgb, var(--seat-color) 7%, #140e1e); border: 1px solid color-mix(in srgb, var(--seat-color) 22%, #2c2040);
+}
+.pod-group-label {
+  flex: none; display: grid; place-items: center; width: 17px; height: 17px; margin-top: 2px; border-radius: 50%;
+  font-size: .62rem; color: #fff4fb; background: color-mix(in srgb, var(--seat-color) 38%, #2a1b3b); cursor: default;
+  box-shadow: 0 0 6px color-mix(in srgb, var(--seat-color) 40%, transparent);
+}
+.pod-group-cards { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 3px; min-width: 0; }
+.pod-field-empty { align-self: center; color: #a891b4; font-size: .68rem; font-style: italic; }
+/* Every tile the size of a basic land: the command zone, groups, lands and zone trays. */
+#table-panel .pod-board :is(.pod-group:not(.pod-group--geared), .pod-command, .pod-lands, .pod-zone-cards) .mtg-card {
+  width: clamp(64px, 10cqw, 96px); aspect-ratio: 2.35; border-radius: 6px;
+}
+#table-panel .pod-board :is(.pod-group:not(.pod-group--geared), .pod-command, .pod-lands, .pod-zone-cards) .mtg-face-top { padding: 2px 3px; }
+#table-panel .pod-board :is(.pod-group:not(.pod-group--geared), .pod-command, .pod-lands, .pod-zone-cards) .mtg-face-name { -webkit-line-clamp: 1; font-size: .6rem; padding-right: 2px; }
+#table-panel .pod-board :is(.pod-group:not(.pod-group--geared), .pod-command, .pod-lands, .pod-zone-cards) .mtg-card-pt { bottom: auto; top: 2px; right: 2px; font-size: .58rem; padding: 0 3px; }
+#table-panel .pod-board :is(.pod-group:not(.pod-group--geared), .pod-command, .pod-lands, .pod-zone-cards) .mtg-card.is-tapped .mtg-face-top::after { bottom: auto; top: -12px; }
+.pod-command { flex-direction: row; align-items: center; padding: 3px 5px 3px 4px; }
+.pod-command-label { writing-mode: vertical-rl; transform: rotate(180deg); font-size: .52rem; }
+/* A creature wearing gear: full card, a gentle gold aura, its gear fanned behind it. */
+.pod-group--geared { background: linear-gradient(150deg, #3a2650cc, #21152ecc); border-color: #f5c5ff66; box-shadow: 0 0 12px #e7a6ff2a; }
+.pod-group--geared .table-aura-group { gap: 0; align-items: flex-end; }
+.pod-group--geared .table-aura-group > .mtg-card { z-index: 2; box-shadow: 0 0 0 1px #ffd98a88, 0 0 12px #ffcf7a66; }
+.pod-group--geared .table-auras { flex-direction: column; gap: 2px; margin-left: -6px; padding-left: 8px; }
+#table-panel .pod-board .pod-group--geared .table-auras .mtg-card { width: clamp(44px, 6cqw, 60px); aspect-ratio: 1.9; transform: rotate(4deg); opacity: .95; }
+#table-panel .pod-board .pod-group--geared .table-auras .mtg-face-name { -webkit-line-clamp: 1; font-size: .55rem; }
+/* Drawers: Lands, Graveyard, Exile. Closed they are chips; open, a tray of tiles across the seat. */
+.pod-drawers { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; }
+.pod-drawer { min-width: 0; }
+.pod-drawer-chip {
+  display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px 2px 6px; border-radius: 999px; cursor: pointer;
+  list-style: none; font-size: .64rem; color: #f3dcf8; background: #2a1c38; border: 1px solid #8d68a466; user-select: none;
+  transition: background .15s, border-color .15s, box-shadow .15s;
+}
+.pod-drawer-chip::-webkit-details-marker { display: none; }
+.pod-drawer-chip:hover, .pod-drawer[open] > .pod-drawer-chip { background: #3b2650; border-color: #e2a6f3aa; box-shadow: 0 0 8px #e9a4ff33; }
+.pod-drawer-count { color: #fff; font-variant-numeric: tabular-nums; }
+.pod-drawer[open] > :is(.pod-lands, .pod-zone-cards) {
+  position: absolute; z-index: 14; left: 0; right: 0; bottom: calc(100% + 5px);
+  display: flex; flex-wrap: wrap; align-content: flex-start; gap: 5px 3px; padding: 8px 6px 6px; max-height: min(150px, 24dvh); overflow: auto;
+  border-radius: 11px; background: linear-gradient(160deg, #2a1b3af2, #170f22f5); border: 1px solid #c495dc88;
+  box-shadow: 0 -6px 22px #0d0614cc, 0 0 14px #e9a4ff22; scrollbar-width: thin; scrollbar-color: #a674b8 #22182e;
+  animation: pod-tray-in .16s ease-out;
+}
+@keyframes pod-tray-in { from { opacity: 0; transform: translateY(6px); } }
+.pod-seat-facts { margin-left: auto; }
+/* The stack count: a bright pill that reads from across the room. */
+.pod-board .mtg-card.is-stacked .mtg-card-stack,
+#table-panel .pod-board :is(.pod-group, .pod-command, .pod-lands, .pod-zone-cards) .mtg-card-stack {
+  top: -5px; left: -4px; right: auto; z-index: 3; padding: 1px 6px; font: 900 .7rem/1.15 var(--heading-font);
+  color: #2b0d2e; background: linear-gradient(135deg, #ffd38a, #ff8fd6 60%, #c792ff);
+  border: 1px solid #fff3fbcc; border-radius: 999px; letter-spacing: .02em;
+  box-shadow: 0 0 0 2px #1b1226, 0 0 10px #ff9be6aa; animation: pod-stack-pulse 2.8s ease-in-out infinite;
+}
+.pod-board .mtg-card.is-stacked { overflow: visible; }
+@keyframes pod-stack-pulse { 50% { box-shadow: 0 0 0 2px #1b1226, 0 0 16px #ffc2ef; } }
+@media (prefers-reduced-motion: reduce) { .pod-board .mtg-card-stack { animation: none; } }
 
 @container pod (max-width: 760px) {
   .pod-opponents > .pod-seat-body[data-featured="false"] { display: none; }

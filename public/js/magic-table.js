@@ -893,7 +893,7 @@ export class MagicTable {
       const podTable = table.podPreview ? table : { ...table, seat_board: players, seat_state: { ...(observed ?? {}), stack: observed?.stack ?? [] },
         game: { ...(table.game ?? {}), workshop: { ...(table.game?.workshop ?? {}), podCommanders: table.game?.workshop?.podCommanders ?? table.podCommanders ?? {} } } };
       drawPodBoard(this.podRoot, podTable, {
-        combat: combatMap, auras, isLand, targets: this.targets,
+        combat: combatMap, auras: this.groupAuras(players, { equipment: true }), isLand, targets: this.targets,
         renderCards: (cards, options) => this.stackCards(cards, new Set(), false, options),
         renderCard: card => this.card(card),
         renderCommand: card => this.card(card, { commanderZone: true }),
@@ -923,7 +923,7 @@ export class MagicTable {
     this.root.style.setProperty('--pod-preview-height', `${available}px`);
   }
 
-  groupAuras(players) {
+  groupAuras(players, { equipment = false } = {}) {
     const permanents = new Map();
     for (const player of players) for (const card of player.battlefield ?? []) {
       if (card.id != null) permanents.set(String(card.id), { card, controller: player.name });
@@ -937,8 +937,11 @@ export class MagicTable {
     for (const [id, entry] of permanents) {
       const { card } = entry;
       const types = [card.type, card.type_line, card.types, card.subtypes, card.sub_types, card.card_types, this.cardTypes?.get(card.name)].flat();
-      if (!types.some(type => /\bAura\b/iu.test(type ?? ''))
-        && !(card.rules ?? []).some(rule => /^Enchant\s/iu.test(rule))) continue;
+      // The pod board (2026-12-22) also tucks attached Equipment behind its creature.
+      const aura = types.some(type => /\bAura\b/iu.test(type ?? '')) || (card.rules ?? []).some(rule => /^Enchant\s/iu.test(rule));
+      const gear = equipment && (card.attached_to_id != null || card.attached_to != null || hostByAttachment.has(id))
+        && (types.some(type => /\bEquipment\b/iu.test(type ?? '')) || (card.rules ?? []).some(rule => /^Equip\b|Living weapon/iu.test(rule)));
+      if (!aura && !gear) continue;
       const hostId = String(card.attached_to_id ?? card.attached_to?.id ?? hostByAttachment.get(id));
       if (!permanents.has(hostId)) continue;
       let ancestor = hostId;

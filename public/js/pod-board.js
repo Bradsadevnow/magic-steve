@@ -1,5 +1,3 @@
-const BASICS = /^(?:Snow-Covered )?(?:Plains|Island|Swamp|Mountain|Forest|Wastes)$/u;
-
 function make(doc, tag, className, text) {
   const node = doc.createElement(tag);
   node.className = className;
@@ -89,6 +87,38 @@ export function drawPodBoard(root, table, { combat, auras, isLand, renderCards, 
     return node;
   }
 
+  // The seat field (Brad, 2026-12-22): every permanent as a small tile, bunched by type with copies stacked, except a
+  // creature wearing gear or an aura, which keeps its full card with the gear fanned behind it. Lands, graveyard and
+  // exile live in drawer chips under the field.
+  const GROUPS = [
+    ['geared', '✨', 'Geared'], ['creature', '⚔', 'Creatures'], ['planeswalker', '✦', 'Planeswalkers'],
+    ['artifact', '⚙', 'Artifacts'], ['enchantment', '✿', 'Enchantments'], ['other', '◇', 'Other'],
+  ];
+  const typesOf = card => (card.card_types ?? []).map(type => String(type).toLowerCase());
+  function groupOf(card) {
+    if (auras.byHost?.has(String(card.id))) return 'geared';
+    const types = typesOf(card);
+    if (card.power != null || types.includes('creature')) return 'creature';
+    if (card.loyalty != null || types.includes('planeswalker')) return 'planeswalker';
+    if (types.includes('artifact')) return 'artifact';
+    if (types.includes('enchantment')) return 'enchantment';
+    return 'other';
+  }
+
+  function drawer(icon, label, count, body, { open = false } = {}) {
+    const details = el('details', 'pod-drawer');
+    if (open) details.open = true;
+    const summary = el('summary', 'pod-drawer-chip');
+    summary.append(el('span', 'pod-drawer-icon', icon), el('span', 'pod-drawer-label', label), el('strong', 'pod-drawer-count', count));
+    details.append(summary, body);
+    // One tray open per seat: opening a drawer closes its neighbours.
+    details.addEventListener('toggle', () => {
+      if (details.open) for (const other of details.parentElement?.querySelectorAll(':scope > .pod-drawer[open]') ?? []) if (other !== details) other.open = false;
+      onLayout();
+    });
+    return details;
+  }
+
   function field(seat, index) {
     const body = el('section', 'pod-seat-body');
     body.id = `pod-seat-${index}`;
@@ -98,10 +128,6 @@ export function drawPodBoard(root, table, { combat, auras, isLand, renderCards, 
     const permanents = (seat.battlefield ?? []).filter(card => !auras.hosts.has(String(card.id)));
     const field = el('div', 'pod-field');
     const options = { combatMap: combat, auras, commander: commanders[seat.name] };
-    const pieces = permanents.filter(card => !isLand(card));
-    // Keep attackers, blockers and stack targets in the first row of a crowded seat.
-    const attention = card => Number(combat.byId.has(String(card.id)) || targets.cards.has(String(card.id)));
-    pieces.sort((a, b) => attention(b) - attention(a));
     // The command zone (Brad, 2026-12-22): each seat's commander waiting there, crowned, first in the field.
     const waiting = (seat.command_zone ?? []).filter(card => card && typeof card === 'object' && card.name);
     if (waiting.length) {
@@ -111,22 +137,40 @@ export function drawPodBoard(root, table, { combat, auras, isLand, renderCards, 
       zone.append(el('span', 'pod-command-label', `👑 Command${tax}`), ...waiting.map(card => makeInspectable(renderCommand(card))));
       field.append(zone);
     }
-    field.append(...renderCards(pieces, options).map(makeInspectable));
+    // Keep attackers, blockers and stack targets first in their group.
+    const attention = card => Number(combat.byId.has(String(card.id)) || targets.cards.has(String(card.id)));
+    const pieces = permanents.filter(card => !isLand(card));
+    for (const [key, icon, label] of GROUPS) {
+      const cards = pieces.filter(card => groupOf(card) === key).sort((a, b) => attention(b) - attention(a));
+      if (!cards.length) continue;
+      const group = el('section', `pod-group pod-group--${key}`);
+      group.setAttribute('aria-label', `${seat.name} ${label.toLowerCase()}: ${cards.length}`);
+      const tag = el('span', 'pod-group-label', icon);
+      tag.title = `${label} · ${cards.length}`;
+      const row = el('div', 'pod-group-cards');
+      row.append(...renderCards(cards, { ...options, forceStack: key !== 'geared' }).map(makeInspectable));
+      group.append(tag, row);
+      field.append(group);
+    }
+    if (field.childElementCount === 0) field.append(el('span', 'pod-field-empty', 'No permanents'));
+
     const lands = permanents.filter(isLand);
-    const basics = lands.filter(card => BASICS.test(card.name));
-    const landRow = el('div', 'pod-lands');
-    landRow.setAttribute('aria-label', `${seat.name} lands`);
-    landRow.append(...renderCards(lands.filter(card => !BASICS.test(card.name)), options).map(makeInspectable),
-      ...renderCards(basics, { ...options, forceStack: true }).map(makeInspectable));
-    const facts = el('div', 'pod-seat-facts', `${lands.filter(card => !card.tapped).length}/${lands.length} lands untapped · ${seat.hand_size ?? seat.hand?.length ?? 0} in hand`);
-    for (const [zone, label] of [['graveyard', 'Graveyard'], ['exile', 'Exile']]) {
+    const drawers = el('div', 'pod-drawers');
+    if (lands.length) {
+      const landRow = el('div', 'pod-lands');
+      landRow.setAttribute('aria-label', `${seat.name} lands`);
+      landRow.append(...renderCards(lands, { ...options, forceStack: true }).map(makeInspectable));
+      drawers.append(drawer('🌲', 'Lands', `${lands.filter(card => !card.tapped).length}/${lands.length}`, landRow));
+    }
+    for (const [zone, icon, label] of [['graveyard', '🪦', 'Graveyard'], ['exile', '🌀', 'Exile']]) {
       const cards = seat[zone];
       if (!cards?.length) continue;
-      const details = el('details', 'pod-zone');
-      details.append(el('summary', '', `${label} ${cards.length}`), el('div', 'pod-zone-list', cards.map(card => card.name).join(' · ')));
-      facts.append(details);
+      const tray = el('div', 'pod-zone-cards');
+      tray.append(...renderCards(cards, { forceStack: true }).map(makeInspectable));
+      drawers.append(drawer(icon, label, String(cards.length), tray));
     }
-    body.append(field, landRow, facts);
+    drawers.append(el('span', 'pod-seat-facts', `✋ ${seat.hand_size ?? seat.hand?.length ?? 0} in hand`));
+    body.append(field, drawers);
     return body;
   }
 

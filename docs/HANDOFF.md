@@ -4,6 +4,12 @@ Updated December 21, 2026. Resume in the **Magic Steve** checkout on branch `mag
 
 ## Next session
 
+Pod seat cleanup (December 22, Brad). The four-player seats had three scroll boxes each and clipped cards.
+- **The new layout.** Each seat now shows its command zone, then small land-sized tiles bunched by type with copies stacked. The ×N count is a bright pink-gold pill.
+- **Geared creatures.** A creature wearing an aura or equipment keeps its full card, with the gear fanned behind it. Equipment is grouped for the pod board only, so the duel table is unchanged.
+- **Drawers.** Lands, Graveyard and Exile are drawer chips; open, each floats as a tray over the field, one per seat.
+- **Checked.** In the crowded preview, read-only: names readable, Steve's board on one row, trays not displacing the field. Not checked with a live game.
+
 Environment 74, two fixes (December 22, Brad). `2026-12-22_00-37-24_knowledge` (environment 72, GPT) was stopped with Steve at 9 life against YshtolaMage1 at 70.
 - **The repeated-pass note misfired.** It counted priority windows ("Play instants and activated abilities"), so it fired through YshtolaMage1's whole turn 8 (#250–#259). At #430, after it, he activated Tyrite Sanctum on Y'shtola herself and gave her commander a counter. Now it counts only a non-priority prompt back in the same step with the same stack, and asks him to choose only if an option is acceptable.
 - **The whom-to-attack line never fired.** He declared attackers as `{"attackers": "p6,p156"}`, which the tracker didn't read. Now it does.
