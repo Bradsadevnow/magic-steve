@@ -271,12 +271,16 @@ const PROMPTS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'prompts
  *      the same; copy activations already on the stack are counted by target, since only the last to resolve counts.
  *  73  A sweep counts both sides (Brad, 2026-12-22, from 2026-12-22_00-37-24 #375, Perilous Vault): a spell or
  *      ability that exiles, destroys or returns all or each permanent of a type lists how many of his it hits, the
- *      biggest first, and each live opponent's count; one limited to opponents' permanents says nothing. */
+ *      biggest first, and each live opponent's count; one limited to opponents' permanents says nothing.
+ *  74  Two fixes from 2026-12-22_00-37-24 (Brad, 2026-12-22): the repeated-pass note counts only a non-priority prompt
+ *      back in the same step with the same stack (it fired through a whole opponent's turn, and at #430 he grew
+ *      Y'shtola with Tyrite Sanctum after it); and attackers declared as {"attackers": "p6,p156"} reach the
+ *      whom-to-attack line, which never fired in that game. */
 export const TABLE_ENV_VERSION = 38;
 // ENV_VERSION is every format game's environment (Modern and Commander share it; Brad moved to Modern on 2026-12-17
 // for 2-player balance). It was COMMANDER_TABLE_ENV_VERSION, and the history above says "Commander only" for the
 // versions from before the move. TABLE_ENV_VERSION is the legacy Table's.
-export const ENV_VERSION = 73;
+export const ENV_VERSION = 74;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -2163,7 +2167,7 @@ export function renderDecision(position, { recent = '', feasibility = false, pay
     const ownTargets = paying.length ? null : ownTargetsLine(p);
     if (ownTargets) out.push(ownTargets);
     // Environment 69: he passed this exact prompt and it came straight back.
-    if (repeatPasses >= 2) out.push(`You have passed this exact prompt ${repeatPasses} times in a row and it came straight back each time: passing is not ending it. Choose one of the options.`);
+    if (repeatPasses >= 2) out.push(`You have passed this exact prompt ${repeatPasses} times in a row and it came straight back each time: passing is not ending it. If one of the options is acceptable, choose it.`);
     const landDrop = landDropLine(p, landHolds);
     if (landDrop) out.push(landDrop);
     const search = searchFit(p);

@@ -553,6 +553,12 @@ function retryText(error) {
   return `That didn't work: ${error}. Look at the legal choices again and reply with one JSON object.`;
 }
 
+/** Environment 74: the same non-priority prompt in the same step with the same stack, or null for a priority window. */
+export function repeatKey(p) {
+  if (!p || (p.action_type === 'GAME_SELECT' && /^Play (?:spells|instants)/iu.test(String(p.message ?? '')))) return null;
+  return JSON.stringify([p.context, (p.stack ?? []).map(s => [s.name, s.source_id, (s.targets ?? []).map(t => t.id)]), opportunityKey(p, false)]);
+}
+
 function opportunityKey(p, includeSequence = true) {
   return p && JSON.stringify([includeSequence ? p.game_seq : null, p.action_type, p.message, p.response_type, p.required, p.can_cancel,
     p.choices?.map(choice => [choice.id, choice.index]), p.min, p.max, p.items]);
@@ -1590,7 +1596,7 @@ async function playGameLoop({
           : '';
         const paymentGuidance = commander ? protectedManaGuidance(p, activeTrace) : null;
         const landHolds = planningOn ? landDropHolds(ledger, (p.choices ?? []).filter(c => c.action === 'land').map(c => c.id)) : [];
-        let prompt = renderDecision(withSuspends(p, suspended), { recent: decisionRecent(p), hits: evidence.hits, pressure: commander ? pressure(p.board, evidence.hits, { players: p.board?.length }) : null, feasibility: commander, paymentGuidance, landHolds, cancelledChoices: cancelledThisTurn(row.turn), repeatPasses: passRun.key === opportunityKey(p, false) ? passRun.count : 0,
+        let prompt = renderDecision(withSuspends(p, suspended), { recent: decisionRecent(p), hits: evidence.hits, pressure: commander ? pressure(p.board, evidence.hits, { players: p.board?.length }) : null, feasibility: commander, paymentGuidance, landHolds, cancelledChoices: cancelledThisTurn(row.turn), repeatPasses: passRun.key && passRun.key === repeatKey(p) ? passRun.count : 0,
           declaredAttackers: attackRun.turn === row.turn ? [...attackRun.attackers.values()] : null,
           intents: commander && ledger?.table ? Object.fromEntries(Object.entries(ledger.table).filter(([, r]) => r.intent && !r.out).map(([who, r]) => [who, r.intent.intent])) : null });
         const pendingActivations = activations?.guidance(p);
@@ -2191,14 +2197,20 @@ async function playGameLoop({
       for (const item of activationReceipts) record.receipt({ type: 'activation_transaction', ...item });
     }
     // Environment 69: consecutive passes of the same prompt, so the next copy can say passing isn't ending it.
-    { const key = opportunityKey(p, false); passRun = row.outcome === 'passed' ? { key, count: passRun.key === key ? passRun.count + 1 : 1 } : { key: null, count: 0 }; }
+    // Environment 74: only a prompt that comes straight back in the same step with the same stack, and never a
+    // priority window ("Play instants and activated abilities"), which recurs every step as the game moves on. In
+    // 2026-12-22_00-37-24 the note fired through Y'shtola's whole turn (#250-#259), and at #430 it pushed him into
+    // growing her commander with Tyrite Sanctum.
+    { const key = repeatKey(p); passRun = row.outcome === 'passed' && key ? { key, count: passRun.key === key ? passRun.count + 1 : 1 } : { key: null, count: 0 }; }
     // Environment 70: the attackers he declared this turn, for the "whom to attack" prompt that follows.
     {
-      const picked = row.outcome?.startsWith('chose') ? row.attempts?.findLast(x => x.move)?.move?.args?.choice : null;
+      // Environment 74: a multi-attacker answer comes as {"attackers": "p6,p156"}, not {"choice": ...}.
+      const args = row.outcome?.startsWith('chose') ? row.attempts?.findLast(x => x.move)?.move?.args : null;
+      const picked = args ? String(args.attackers ?? args.choice ?? '').split(/[,\s]+/u).filter(Boolean) : [];
       const attackers = (row.choices ?? []).filter(c => c.choice_type === 'attacker');
-      if (attackers.length && picked != null) {
+      if (attackers.length && picked.length) {
         if (attackRun.turn !== row.turn) attackRun = { turn: row.turn, attackers: new Map() };
-        for (const c of String(picked) === 'all' ? attackers : attackers.filter(c => String(c.id) === String(picked))) attackRun.attackers.set(String(c.id), { id: c.id, name: c.name });
+        for (const c of picked.includes('all') ? attackers : attackers.filter(c => picked.includes(String(c.id)))) attackRun.attackers.set(String(c.id), { id: c.id, name: c.name });
       }
     }
     record.decision(row);

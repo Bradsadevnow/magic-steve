@@ -4,6 +4,12 @@ Updated December 21, 2026. Resume in the **Magic Steve** checkout on branch `mag
 
 ## Next session
 
+Environment 74, two fixes (December 22, Brad). `2026-12-22_00-37-24_knowledge` (environment 72, GPT) was stopped with Steve at 9 life against YshtolaMage1 at 70.
+- **The repeated-pass note misfired.** It counted priority windows ("Play instants and activated abilities"), so it fired through YshtolaMage1's whole turn 8 (#250–#259). At #430, after it, he activated Tyrite Sanctum on Y'shtola herself and gave her commander a counter. Now it counts only a non-priority prompt back in the same step with the same stack, and asks him to choose only if an option is acceptable.
+- **The whom-to-attack line never fired.** He declared attackers as `{"attackers": "p6,p156"}`, which the tracker didn't read. Now it does.
+- **Worked.** The mulligan land line (a 3-land keep), and read checks in 14 of 63 planning calls, each answered with fresh assessments.
+- **Checked.** Both fixes against this game's records and the Jaspera loop from `2026-12-21_23-34-54`.
+
 Environment 73 and the pod command zone (December 22, Brad). In `2026-12-22_00-37-24_knowledge` (environment 72, GPT), Steve built a huge board after Calamity of the Titans.
 - **The Vault.** At #375 he activated Perilous Vault "to clear Y'shtola's board". It exiled all nonland permanents: his 11 (Zhulodok 9/6, a 5/5 with Kaldra Compleat, his engines) went with her 14, and his reasoning never mentioned his side.
 - **The fix.** A spell or ability that exiles, destroys or returns all or each permanent of a type now counts both sides: how many of his, the biggest first, and each live opponent's. One limited to opponents' permanents says nothing. Calamity's mana-value condition is stated but not resolved.

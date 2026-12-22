@@ -295,3 +295,44 @@ test('a sweep counts both sides; effects limited to opponents stay quiet', async
   const lines = sweepLines({ board: [{ ...board[0], hand: [calamity] }, board[1]], choices: [{ id: 'p52', name: 'Calamity of the Titans', action: 'cast' }] });
   assert.match(lines[0], /^p52 Calamity of the Titans exiles yours too: 1 of yours \(p7 Zhulodok, Void Gorger 9\/6\) and 0 of YshtolaMage1's\. Only those with mana value less than/u);
 });
+
+// Environment 74 (2026-12-22_00-37-24): priority windows never count as a repeat, and {"attackers": "a,b"} is tracked.
+test('a priority window is never a repeated prompt; a target prompt in the same step with the same stack is', async () => {
+  const { repeatKey } = await import('../server/magic/play.mjs');
+  const priority = { action_type: 'GAME_SELECT', message: 'Play instants and activated abilities', context: 'T8 Combat (YshtolaMage1)', choices: [{ id: 'p257' }] };
+  assert.equal(repeatKey(priority), null);
+  const target = costPrompt();
+  assert.equal(repeatKey(target), repeatKey(costPrompt()));
+  assert.notEqual(repeatKey(target), repeatKey({ ...costPrompt(), context: 'T12 Precombat Main (Steve)' }), 'another step is another prompt');
+});
+
+test('attackers declared as a list reach the whom-to-attack prompt', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'attack-list-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const record = createGameRecord({ mode: 'planning' }, { dir });
+  const board = [{ name: 'Steve', is_you: true, is_active: true, life: 40, hand: [], battlefield: [{ id: 'p6', name: 'Sliver Gravemother', power: '10', toughness: '10' }, { id: 'p156', name: 'Sliver Gravemother', power: '6', toughness: '6' }] },
+    { name: 'SliverMage3', life: 29, battlefield: [] }, { name: 'YshtolaMage1', life: 49, battlefield: [] }];
+  const base = { action_pending: true, board, context: 'T9 Combat/Declare Attackers (Steve)' };
+  const select = { ...base, action_type: 'GAME_SELECT', response_type: 'select', message: 'Select attackers', required: false, can_cancel: true, pass_legal: true,
+    choices: [{ id: 'p6', name: 'Sliver Gravemother', choice_type: 'attacker', index: 0 }, { id: 'p156', name: 'Sliver Gravemother', choice_type: 'attacker', index: 1 }, { id: 'all', name: 'All attack', choice_type: 'special', index: 2 }] };
+  const whom = { ...base, action_type: 'GAME_TARGET', response_type: 'select', message: 'Select a player, planeswalker, or battle to attack', required: true, can_cancel: false, pass_legal: false,
+    choices: [{ id: 'p2', name: 'SliverMage3', target_type: 'player' }, { id: 'p3', name: 'YshtolaMage1', target_type: 'player' }] };
+  const script = [select, whom, { game_over: true }];
+  let i = 0;
+  const bridge = { async call(name) {
+    if (name === 'pass_priority') return script[i];
+    if (name === 'choose_action') { i++; return script[i]; }
+    if (name === 'get_game_history') return { history: '', cursor: 1, event_count: 0 };
+    if (name === 'get_game_log') return { log: '', cursor: 1 };
+    return {};
+  } };
+  let targetPrompt = null;
+  await playGame({ bridge, record, commander: true, callModel: async ({ messages }) => {
+    if (/"ops"/u.test(messages.map(m => m.content).join('\n'))) return { content: '{"ops": []}' };
+    const last = messages.at(-1).content;
+    if (/to attack/u.test(last)) { targetPrompt = last; return { content: '{"choice": "p2", "why": "pressure"}' }; }
+    return { content: '{"attackers": "p6,p156", "why": "both"}' };
+  } });
+  record.finish({ winner: null });
+  assert.match(targetPrompt, /Your attack is already declared: p6 Sliver Gravemother, p156 Sliver Gravemother are attacking/u);
+});
