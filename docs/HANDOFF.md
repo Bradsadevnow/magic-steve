@@ -4,6 +4,13 @@ Updated December 21, 2026. Resume in the **Magic Steve** checkout on branch `mag
 
 ## Next session
 
+Environment 71, the hand and the read plainly (December 22, Brad). Steve died in `2026-12-22_00-06-58_knowledge` (environment 69).
+- **The keep.** At #1, on a free mulligan, he kept a one-land hand: Arch of Orazca and six spells costing 3 to 7. He wrote "a solid mana base", stayed on three lands into round 5, and lost his only blockers early.
+- **What the prompt showed.** The opening-hand section said "Lands in hand: 1", then listed all six spells as "unknown". It couldn't read Arch's {C}.
+- **The read.** From round 3 to round 7 he rated InspiritMage2 "low, small board" while their thopters dealt him the most. The pop-out's belief check flagged it; the planner never saw that.
+- **The fix.** The mulligan prompt now opens with the land count and what it means, and notes the free mulligan. A nonbasic land's "{T}: Add …" counts as mana. The planner gets the belief and staleness checks as questions to answer with a fresh assess.
+- **Checked.** Re-rendering #1 and the read checks at planning calls #92, #115, #143 and #174 from the record.
+
 Environment 70, combat in context (December 22, Brad). In `2026-12-22_00-06-58_knowledge` (environment 69), Steve's attack at #48–#49 didn't match his reasoning.
 - **What happened.** He chose "All attack" with Stonecoil Serpent. Asked whom to attack, he wrote "I am choosing not to attack anyone yet" and had to pick LeinoreMage1.
 - **Why the prompt misled him.** It showed three players, nothing about the attack he had already declared (the bridge sends `combat: null` there), and not his table read. That read said IxhelMage3 "disrupt" and "ignore" for the other two, and Ixhel had no creatures.

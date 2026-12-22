@@ -22,6 +22,7 @@
  * battlefield; the flag stays until he answers that plan with any operation.
  */
 
+import { readQuestions } from './table-read.mjs';
 import { assessPremise } from './premise.mjs';
 import { recentNote, pressureLines } from './table-view.mjs';
 import { combatRestriction } from './static-facts.mjs';
@@ -2826,7 +2827,7 @@ export function openFlags(ledger) {
 }
 
 /** The user message for a planning call. */
-export function renderPlanning({ ledger, boardText, feasibilityText = '', recent, turn, digest = '', review = '', players = 2, glance = '', pressure = null, board = null }) {
+export function renderPlanning({ ledger, boardText, feasibilityText = '', recent, turn, digest = '', review = '', players = 2, glance = '', pressure = null, board = null, seats = null }) {
   // turn is XMage's round; its history counts each player's turn (see whenLine in decide.mjs).
   const out = [ledger.commander ? `Round ${turn ?? '?'}: update your approach for the current board.`
     : `Round ${turn ?? '?'}: your turn is starting. Update your goals and plans.`];
@@ -2854,6 +2855,10 @@ export function renderPlanning({ ledger, boardText, feasibilityText = '', recent
     const missing = board.filter(s => !s.is_you && !(Number(s.life) <= 0 || s.has_left)).map(s => s.name)
       .filter(name => !ledger.table?.[name]?.assessment || !ledger.table?.[name]?.intent);
     if (missing.length) out.push(`No full read yet for: ${missing.join(', ')}. Give each an "assess" and an "intend" op.`);
+    // Environment 71: the pop-out's belief checks, asked of him while he plans.
+    const questions = seats ? readQuestions({ turn, seats, read: Object.fromEntries(Object.entries(ledger.table ?? {}).map(([name, r]) => [name, r])) }) : [];
+    if (questions.length) out.push('Check your read against the facts:', ...questions.map(q => `  ${q}`),
+      'Answer each with a fresh "assess" for that opponent (keeping the same rating is fine when the facts support it; say why).');
   }
   const open = openFlags(ledger);
   if (open.length) out.push(ledger.commander ? 'Answer each flagged entry with an operation.'

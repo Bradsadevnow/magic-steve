@@ -260,12 +260,17 @@ const PROMPTS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'prompts
  *      being paid for, and a prompt he has passed twice in a row and got straight back says passing isn't ending it.
  *  70  Combat in context (Brad, 2026-12-22, from 2026-12-22_00-06-58 #48-#49): whom to attack names the attackers he
  *      already declared and that not attacking is no longer an option; both combat prompts list his table-read
- *      intents; RECENT TURNS drops step headers with nothing under them and merges repeated ones. */
+ *      intents; RECENT TURNS drops step headers with nothing under them and merges repeated ones.
+ *  71  The hand and the read, plainly (Brad, 2026-12-22, from 2026-12-22_00-06-58, a one-land keep): the mulligan
+ *      prompt opens with the hand's land count, what fewer than 3 means, and that a free mulligan keeps all 7; a
+ *      nonbasic land's own "{T}: Add …" counts as first-drop mana; the planner is asked the pop-out's belief and
+ *      staleness checks ("You rated X a low threat, but their attacks dealt you the most…") and answers with a fresh
+ *      assess. */
 export const TABLE_ENV_VERSION = 38;
 // ENV_VERSION is every format game's environment (Modern and Commander share it; Brad moved to Modern on 2026-12-17
 // for 2-player balance). It was COMMANDER_TABLE_ENV_VERSION, and the history above says "Commander only" for the
 // versions from before the move. TABLE_ENV_VERSION is the legacy Table's.
-export const ENV_VERSION = 70;
+export const ENV_VERSION = 71;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -567,6 +572,36 @@ export const isLandCard = (c) => Boolean(c?.is_land) || /^(Plains|Island|Swamp|M
 
 const basicMana = { Plains: 'W', Island: 'U', Swamp: 'B', Mountain: 'R', Forest: 'G', Wastes: 'C' };
 
+/**
+ * Environment 71 (Brad, 2026-12-22, from 2026-12-22_00-06-58 #1): a nonbasic land's plain "{T}: Add {C}." or
+ * "{T}: Add {G} or {W}." from its own rules text, when it enters untapped with no condition. Arch of Orazca read as
+ * "nonbasic land mana… need evaluation", and every spell of a one-land hand came out "unknown".
+ */
+export function landRulesMana(card) {
+  const rules = (card?.rules?.length ? card.rules : [catalogCard(card?.name)?.text ?? '']).map(String);
+  if (rules.some(r => /enters(?: the battlefield)? tapped|unless|as .* enters/iu.test(r))) return null;
+  const colors = new Set();
+  for (const r of rules) {
+    const m = /^\{T\}: Add ((?:\{[WUBRGC]\})(?:,? (?:or )?\{[WUBRGC]\})*)\.?$/u.exec(r.trim());
+    if (m) for (const c of m[1].matchAll(/\{([WUBRGC])\}/gu)) colors.add(c[1]);
+  }
+  return colors.size ? [...colors].join('') : null;
+}
+
+/**
+ * Environment 71: the plain land count of an opening hand, said first. He kept Arch of Orazca and six spells costing
+ * 3 to 7 on a free mulligan ("a solid mana base"), stayed on three lands into round 5 and died.
+ */
+export function openingLandLine(hand, message = '') {
+  if (!Array.isArray(hand) || !hand.length) return null;
+  const lands = hand.filter(isLandCard).length;
+  const free = /for free/iu.test(String(message));
+  const count = `This hand has ${lands} land${lands === 1 ? '' : 's'} in ${hand.length} cards.`;
+  const usual = 'A Commander hand usually wants 3 or 4: with fewer, you need to draw a land on most of your first turns to cast anything.';
+  const freeLine = free ? ' This mulligan is free: you draw a new 7 and keep all of them.' : '';
+  return lands <= 2 ? `${count} ${usual}${freeLine}` : lands >= 6 ? `${count} That leaves ${hand.length - lands} spell${hand.length - lands === 1 ? '' : 's'}.${freeLine}` : `${count}${freeLine}`;
+}
+
 /** Mana payable on the first land drop from this visible hand alone. */
 export function openingHandFeasibility(hand, commanders = []) {
   if (!Array.isArray(hand)) return null;
@@ -581,7 +616,7 @@ export function openingHandFeasibility(hand, commanders = []) {
   const sources = lands.map(card => {
     if (Object.hasOwn(basicMana, card.name)) return basicMana[card.name];
     if (card.name === 'Command Tower') return tower;
-    return null;
+    return landRulesMana(card);
   });
   const known = new Set(sources.flatMap(colors => [...(colors ?? '')]));
   const cards = spells.map(card => {
@@ -1968,6 +2003,7 @@ export function renderDecision(position, { recent = '', feasibility = false, pay
         const payable = opening.cards.filter(card => card.status === 'payable').length;
         const unknown = opening.cards.filter(card => card.status === 'unknown').length;
         out.push('', '=== OPENING HAND MANA ===',
+          ...[openingLandLine(you.hand, p.message)].filter(Boolean),
           `Lands in hand: ${opening.lands.length}${opening.lands.length ? ` (${opening.lands.join(', ')})` : ''}`,
           ...(opening.mdfcLands?.length
             ? [

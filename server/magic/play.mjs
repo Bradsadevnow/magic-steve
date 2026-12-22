@@ -944,7 +944,8 @@ async function playGameLoop({
     const boardText = [renderBoard(p.board, { choices: p.choices }), planningStack(p)].filter(Boolean).join('\n\n');
     let prompt = renderPlanning({ ledger, boardText, feasibilityText, recent: readableHistory(recentText, { you: p.board?.find(s => s.is_you)?.name }), turn, digest: digestText, review: reviewText,
       players, glance: tableGlance(p.board, evidence.hits, { players }).join('\n'),
-      pressure: commander ? pressure(p.board, evidence.hits, { players }) : null, board: p.board });
+      pressure: commander ? pressure(p.board, evidence.hits, { players }) : null, board: p.board,
+      seats: commander ? seatFacts(p.board, evidence.hits, { players }) : null });
     if (trigger?.transaction_regressions?.length) {
       prompt = ['=== BLOCKED EXECUTION ===', JSON.stringify(trigger.transaction_regressions),
         'The board below and current stack are authoritative. Review the affected work using the observed result. Costs already paid remain spent.',

@@ -17,6 +17,46 @@ export const CHECK_KINDS = {
 };
 const STALE_TURNS = 2;
 
+/** The opponent whose attacks dealt him the most over the last two rounds, alone at the top, rated a low threat. */
+function lowRatedTopDealer(live, read) {
+  const dealers = live.filter(s => s.dealt_you_two_rounds > 0).sort((a, b) => b.dealt_you_two_rounds - a.dealt_you_two_rounds);
+  const top = dealers[0];
+  return top && (dealers[1]?.dealt_you_two_rounds ?? 0) < top.dealt_you_two_rounds && read[top.name]?.assessment?.threat === 'low' ? top : null;
+}
+
+/** What changed for one opponent since his assessment of them was written. */
+function staleReasons(s, a, turn, outNow, spoken = false) {
+  const why = [];
+  if (turn != null && a.turn != null && turn - a.turn >= STALE_TURNS) why.push(spoken ? `written round ${a.turn}, now round ${turn}` : `written T${a.turn}, now T${turn}`);
+  if (a.seen) {
+    const dp = s.power - a.seen.power;
+    if (Math.abs(dp) >= Math.max(3, Math.ceil(a.seen.power / 2))) why.push(`${spoken ? 'their ' : ''}power ${a.seen.power} → ${s.power}`);
+    if (Math.abs(s.life - a.seen.life) >= 10) why.push(`${spoken ? 'their ' : ''}life ${a.seen.life} → ${s.life}`);
+    if (outNow > (a.seen.out ?? 0)) why.push(`${outNow - (a.seen.out ?? 0)} player${outNow - (a.seen.out ?? 0) === 1 ? '' : 's'} knocked out since`);
+  }
+  return why;
+}
+
+/**
+ * Environment 71 (Brad, 2026-12-22, from 2026-12-22_00-06-58): the same belief and staleness checks, said to him
+ * when he plans. He rated InspiritMage2 "low, small board" from round 3 to 7 while their thopters dealt him the most;
+ * the check was in the pop-out only. These are questions to answer with a fresh assess, not verdicts.
+ */
+export function readQuestions({ turn = null, seats = [], read = {} } = {}) {
+  const live = seats.filter(s => !s.out);
+  const out = [];
+  const top = lowRatedTopDealer(live, read);
+  if (top) out.push(`You rated ${top.name} a low threat, but their attacks dealt you the most over the last two rounds (${top.dealt_you_two_rounds}${top.dealt_you_game > top.dealt_you_two_rounds ? `; ${top.dealt_you_game} this game` : ''}).`);
+  const outNow = seats.filter(s => s.out).length;
+  for (const s of live) {
+    const a = read[s.name]?.assessment;
+    if (!a) continue;
+    const why = staleReasons(s, a, turn, outNow, true);
+    if (why.length) out.push(`Your read of ${s.name} may be out of date: ${why.join('; ')}.`);
+  }
+  return out;
+}
+
 export function tableReadModel(snapshot, decision = {}) {
   if (!snapshot) return null;
   const pr = snapshot.pressure ?? null;
@@ -44,23 +84,15 @@ export function tableReadModel(snapshot, decision = {}) {
       add('survival_risk', `${what}, while ${pr.immediate ? `${pr.incoming} damage could reach his ${pr.life} life before his next turn` : `about ${pr.rounds} round${pr.rounds === 1 ? '' : 's'} were left at the recent pace`}.`);
     }
   }
-  const dealers = live.filter(s => s.dealt_you_two_rounds > 0).sort((a, b) => b.dealt_you_two_rounds - a.dealt_you_two_rounds);
-  const top = dealers[0];
-  if (top && (dealers[1]?.dealt_you_two_rounds ?? 0) < top.dealt_you_two_rounds && read[top.name]?.assessment?.threat === 'low') {
+  const top = lowRatedTopDealer(live, read);
+  if (top) {
     add('belief_discrepancy', `Rated ${top.name} a low threat, but their attacks dealt him the most over the last two rounds (${top.dealt_you_two_rounds}).`, top.name);
   }
   const outNow = (snapshot.seats ?? []).filter(s => s.out).length;
   for (const s of live) {
     const a = read[s.name]?.assessment;
     if (!a) continue;
-    const why = [];
-    if (snapshot.turn != null && a.turn != null && snapshot.turn - a.turn >= STALE_TURNS) why.push(`written T${a.turn}, now T${snapshot.turn}`);
-    if (a.seen) {
-      const dp = s.power - a.seen.power;
-      if (Math.abs(dp) >= Math.max(3, Math.ceil(a.seen.power / 2))) why.push(`power ${a.seen.power} → ${s.power}`);
-      if (Math.abs(s.life - a.seen.life) >= 10) why.push(`life ${a.seen.life} → ${s.life}`);
-      if (outNow > (a.seen.out ?? 0)) why.push(`${outNow - (a.seen.out ?? 0)} player${outNow - (a.seen.out ?? 0) === 1 ? '' : 's'} knocked out since`);
-    }
+    const why = staleReasons(s, a, snapshot.turn, outNow);
     if (why.length) add('stale_assessment', `${s.name}: ${why.join('; ')}.`, s.name);
   }
   if (chosenChoice?.target_type === 'player' && /attack/iu.test(decision.message ?? '')) {

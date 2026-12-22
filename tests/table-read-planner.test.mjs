@@ -68,3 +68,40 @@ test('the audit serves each decision its own frozen read, never a later one, and
   assert.equal(audit.frame.tableRead.pressure.immediate, true);
   assert.equal(audit.frame.tableRead.pressure.blockers[0].id, 'p138');
 });
+
+// Environment 71 (2026-12-22_00-06-58): the opening hand's land count, and the read checks asked of the planner.
+test('a one-land opening hand says so first, and a nonbasic land reads its own mana', async () => {
+  const { landRulesMana, openingLandLine } = await import('../server/magic/decide.mjs');
+  const arch = { name: 'Arch of Orazca', is_land: true, rules: ['Ascend (If you control ten or more permanents, you get the city\'s blessing for the rest of the game.)', '{T}: Add {C}.', '{5}, {T}: Draw a card. Activate only if you have the city\'s blessing.'] };
+  assert.equal(landRulesMana(arch), 'C');
+  assert.equal(landRulesMana({ name: 'Gate', is_land: true, rules: ['This land enters tapped.', '{T}: Add {B} or {G}.'] }), null, 'a tapped land is not first-drop mana');
+  assert.equal(landRulesMana({ name: 'Dual', is_land: true, rules: ['{T}: Add {G} or {W}.'] }), 'GW');
+  const hand = [arch, ...['Desecrate Reality', 'Duplicant', 'Palladium Myr', 'Thran Dynamo', 'Ugin, the Ineffable', 'Stonecoil Serpent'].map(name => ({ name, mana_cost: '{4}' }))];
+  assert.equal(openingLandLine(hand, 'Mulligan for free, draw another 7 cards?'),
+    'This hand has 1 land in 7 cards. A Commander hand usually wants 3 or 4: with fewer, you need to draw a land on most of your first turns to cast anything. This mulligan is free: you draw a new 7 and keep all of them.');
+  assert.equal(openingLandLine([arch, arch, arch, ...hand.slice(1, 5)], 'Mulligan?'), 'This hand has 3 lands in 7 cards.');
+});
+
+test('the planner is asked about a low-rated top attacker and a read the facts have moved past', async () => {
+  const { readQuestions } = await import('../server/magic/table-read.mjs');
+  const { createLedger, renderPlanning } = await import('../server/magic/plans.mjs');
+  const seats = [
+    { name: 'InspiritMage2', life: 40, power: 5, creatures: 5, out: false, dealt_you_two_rounds: 9, dealt_you_game: 9 },
+    { name: 'LeinoreMage1', life: 40, power: 6, creatures: 3, out: false, dealt_you_two_rounds: 3, dealt_you_game: 3 },
+  ];
+  const read = {
+    InspiritMage2: { assessment: { threat: 'low', why: 'Small board', turn: 5, seen: { life: 40, power: 5, out: 0 } } },
+    LeinoreMage1: { assessment: { threat: 'low', why: 'Small board', turn: 5, seen: { life: 40, power: 3, out: 0 } } },
+  };
+  assert.deepEqual(readQuestions({ turn: 6, seats, read }), [
+    'You rated InspiritMage2 a low threat, but their attacks dealt you the most over the last two rounds (9).',
+    'Your read of LeinoreMage1 may be out of date: their power 3 → 6.',
+  ]);
+  const ledger = createLedger({ commander: true });
+  ledger.table = { InspiritMage2: { ...read.InspiritMage2, intent: { intent: 'ignore', why: 'x', turn: 5 } }, LeinoreMage1: { ...read.LeinoreMage1, intent: { intent: 'ignore', why: 'x', turn: 5 } } };
+  const board = [{ name: 'Steve', is_you: true, life: 28, battlefield: [] }, { name: 'InspiritMage2', life: 40, battlefield: [] }, { name: 'LeinoreMage1', life: 40, battlefield: [] }];
+  const text = renderPlanning({ ledger, boardText: 'Board.', recent: '', turn: 6, players: 3, board, seats });
+  assert.match(text, /Check your read against the facts:\n {2}You rated InspiritMage2 a low threat/u);
+  assert.match(text, /Answer each with a fresh "assess" for that opponent/u);
+  assert.doesNotMatch(renderPlanning({ ledger, boardText: 'Board.', recent: '', turn: 6, players: 3, board }), /Check your read/u, 'no seats, no questions');
+});
