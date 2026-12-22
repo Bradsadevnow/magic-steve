@@ -280,7 +280,12 @@ async function fileWorkshopGame(folder, id, deck, { recap: writeRecap = true, au
   if (!archived) throw new Error('The game has no deck memory archive.');
   if (!archived.replayed) broadcastBrain();
   const filed = { ok: true, workshop: true, exchangeId: archived.exchangeId, alreadyFiled: archived.replayed };
-  if (!writeRecap || fsSync.existsSync(file)) return filed;
+  // A game is done when it has its reflections. An older note alone (from before 2026-12-22) doesn't stop a reflection:
+  // the note is kept beside it as workshop-recap.before-reflection.json and rewritten from the reflections.
+  if (!writeRecap || fsSync.existsSync(path.join(folder, 'reflections.json')) && fsSync.existsSync(file)) return filed;
+  if (fsSync.existsSync(file) && !fsSync.existsSync(path.join(folder, 'workshop-recap.before-reflection.json'))) {
+    fsSync.copyFileSync(file, path.join(folder, 'workshop-recap.before-reflection.json'));
+  }
   try {
     if (chatsInProgress) throw Object.assign(new Error('Wait for Steve to finish his current reply.'), { status: 409 });
     chatsInProgress++;

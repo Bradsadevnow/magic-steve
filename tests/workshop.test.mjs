@@ -212,6 +212,10 @@ test('A Workshop game pins deck memory and shared revisions, deals exported Comm
   unrelated.finish({ end_reason: 'game_over', winner: 'opponent' });
   const back = reopen();
   assert.deepEqual(back.detail(saved.id).games.map(entry => entry.id), [game.id]);
+  // An old-style note doesn't count as reflected: the reflect button still shows (2026-12-22).
+  assert.equal(back.detail(saved.id).games[0].reflected, false);
+  fs.writeFileSync(path.join(dir, game.id, 'reflections.json'), '{"kind":"interpretation","reflections":[]}');
+  assert.equal(reopen().detail(saved.id).games[0].reflected, true);
 
   moves = 0;
   seen.length = 0;

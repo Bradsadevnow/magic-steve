@@ -16,12 +16,12 @@ import { gameMoments } from './moments.mjs';
 export const REFLECTION_LIMIT = 8;
 
 // What comes first when there are more than the limit: openings and exposures, then what paid off, then the rest.
-const PRIORITY = ['offensive_window', 'exposure', 'quiet_turn', 'spell_effect', 'repeated_use', 'held_back', 'life_trend', 'plan_outcome', 'life_swing'];
+const PRIORITY = ['offensive_window', 'exposure', 'attack_lock', 'quiet_turn', 'spell_effect', 'repeated_use', 'held_back', 'life_trend', 'plan_outcome', 'life_swing'];
 const rank = m => { const i = PRIORITY.indexOf(m.kind); return i === -1 ? PRIORITY.length : i; };
 const LABEL = {
   offensive_window: 'Offensive window', exposure: 'Exposure after attacking', quiet_turn: 'Main phase passed', spell_effect: 'After your spell',
   repeated_use: 'Repeated use', held_back: 'Held back, then blocked', life_trend: 'Life across your turns', plan_outcome: 'A plan that closed',
-  life_swing: 'Life swing',
+  life_swing: 'Life swing', attack_lock: 'A card that stops attacks',
 };
 
 /**

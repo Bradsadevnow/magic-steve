@@ -326,8 +326,10 @@ export function createWorkshop({ db, callModel, beliefs = null, load = loadCatal
         if (result.end_reason === 'stopped') continue;
         const file = path.join(base, 'workshop-recap.json');
         const recap = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')).recap : '';
+        // A game with a note from before the moment-by-moment postgame (2026-12-22) can still be reflected on.
+        const reflected = fs.existsSync(path.join(base, 'reflections.json'));
         games.push({ id: folder.name, folder: base, list_sha256: meta.workshop.list_sha256 ?? null, list: meta.workshop.list ?? null, version: meta.workshop.version, opponent: meta.opponent === 'steven' ? `${meta.opponent_deck} (Steven)` : meta.opponent_deck, winner: result.winner,
-          end: result.end_reason, finishedAt: result.finished_at, recap });
+          end: result.end_reason, finishedAt: result.finished_at, recap, reflected });
       } catch { /* Incomplete game folders can still be written by the table. */ }
     }
     return games.sort((a, b) => b.id.localeCompare(a.id));

@@ -261,6 +261,48 @@ function lifeSwings(pos) {
   return out;
 }
 
+/**
+ * A permanent of his that stops creatures from attacking (Ensnaring Bridge and kin, 2026-12-22 from the Urza Tron grind):
+ * for each opponent turn it was in play, his hand size, which of that opponent's creatures could attack under it and which
+ * were held back, and the life he lost that turn. A hand-size rule is evaluated; any other "can't attack" text is quoted.
+ * One moment per lock card, its turns in order. The payoff here is damage that never happened, which no life swing shows.
+ */
+function attackLocks(pos) {
+  const HAND_RULE = /power greater than the number of cards in your hand can't attack/iu;
+  const turns = [];
+  for (const p of pos) {
+    const last = turns.at(-1);
+    if (last && last.turn === p.turn && last.active === p.active) continue;
+    turns.push(p);
+  }
+  const byCard = new Map();
+  turns.forEach((p, i) => {
+    if (!p.active || p.active === 'Steve') return;
+    const me = p.board.find(s => s.is_you);
+    const opp = p.board.find(s => seatName(s) === p.active);
+    if (!me || !opp) return;
+    const next = turns.slice(i + 1).find(t => !(t.turn === p.turn && t.active === p.active));
+    const lost = next ? num(me.life) - num(next.board.find(s => s.is_you)?.life) : null;
+    for (const lock of (me.battlefield ?? []).filter(c => (c.rules ?? []).some(r => /can't attack/iu.test(r)))) {
+      const text = lock.rules.find(r => /can't attack/iu.test(r));
+      const creatures = (opp.battlefield ?? []).filter(isCreature);
+      const hand = num(me.hand_size);
+      const evaluated = HAND_RULE.test(text);
+      const row = { turn: p.turn, n: p.n, opponent: p.active, hand: me.hand_size ?? null, life: num(me.life), lost,
+        could_attack: evaluated ? creatures.filter(c => num(c.power) <= hand).map(pt) : creatures.map(pt),
+        held_back: evaluated ? creatures.filter(c => num(c.power) > hand).map(pt) : [] };
+      const entry = byCard.get(lock.name) ?? { lock, text, evaluated, rows: [] };
+      entry.rows.push(row);
+      byCard.set(lock.name, entry);
+    }
+  });
+  return [...byCard.values()].map(({ lock, text, evaluated, rows }) => ({
+    kind: 'attack_lock', polarity: 'payoff', n: rows[0].n, turn: rows[0].turn, decisions: rows.map(r => r.n), cards: [lock.name],
+    summary: `${lock.name} ("${text}") was on your battlefield for ${rows.length} opponent turn${rows.length === 1 ? '' : 's'}. ${rows.map(r =>
+      `Turn ${r.turn}: your hand ${r.hand ?? '?'}, life ${r.life}; ${evaluated ? `could attack: ${r.could_attack.join(', ') || 'none'}; held back: ${r.held_back.join(', ') || 'none'}` : `their creatures: ${r.could_attack.join(', ') || 'none'}`}; life lost that turn: ${r.lost ?? '?'}.`).join(' ')}`,
+    facts: { card: lock.name, text, evaluated, turns: rows }, choice: null, reason: '', aftermath: null }));
+}
+
 /** Plan entries that closed (completed, achieved, failed, abandoned), with the decisions that said they served them. */
 function planOutcomes(plans, decisions) {
   const ledger = plans.at(-1)?.ledger_after?.entries ?? [];
@@ -356,7 +398,7 @@ export function momentsFromRecords({ meta = {}, result = {}, decisions = [], pla
   const terminal = result?.terminal;
   const found = [
     ...offenseWindows(pos, terminal), ...exposures(pos, terminal), ...quietTurns(pos, terminal), ...spellEffects(pos, terminal),
-    ...engines(pos), ...restraint(pos, terminal), ...lifeSwings(pos), ...planOutcomes(plans, decisions),
+    ...engines(pos), ...attackLocks(pos), ...restraint(pos, terminal), ...lifeSwings(pos), ...planOutcomes(plans, decisions),
   ].sort((a, b) => (a.turn ?? 0) - (b.turn ?? 0) || (a.n ?? 0) - (b.n ?? 0));
   const mk = marks({ meta, result, decisions, interventions });
   const moments = found.map((m, i) => markMoment({ id: `m${i + 1}`, ...m }, mk));

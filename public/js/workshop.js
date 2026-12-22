@@ -1877,7 +1877,7 @@ export class Workshop {
       const result = game.winner === 'steve' ? 'Won' : game.winner === 'opponent' ? 'Lost' : 'Played';
       details.append(this.node('summary', result + ' · v' + game.version + ' vs ' + game.opponent), this.node('small', game.id));
       if (game.recap) details.append(this.node('p', game.recap));
-      else details.append(this.button('Ask Steve to reflect on the game', () => void this.run(
+      if (!game.reflected) details.append(this.button('Ask Steve to reflect on the game', () => void this.run(
         () => this.apply('recap', { game: game.id }), 'Steve is going through the key moments…')));
       const record = this.node('div', '', 'workshop-game-record');
       details.append(this.button('Read game record', async () => {

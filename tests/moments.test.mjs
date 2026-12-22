@@ -126,3 +126,24 @@ test('summaries hold facts only: no judgment words outside his own quoted words'
   ];
   for (const m of momentsFromRecords({ result: finished, decisions }).moments) assert.doesNotMatch(ownWords(m.summary), JUDGMENT_WORDS, m.summary);
 });
+
+test('a card that stops attacks shows, each opponent turn, what could attack under it and what it held back', () => {
+  next = 1;
+  const bridge = { id: 'p47', name: 'Ensnaring Bridge', card_types: ['Artifact'], rules: ["Creatures with power greater than the number of cards in your hand can't attack."] };
+  const theirs = [{ id: 'o1', name: "Detective's Phoenix", power: '2', toughness: '2' }, { id: 'o2', name: "Death's Shadow", power: '5', toughness: '5' }];
+  const board = (life, hand) => [{ name: 'Steve', is_you: true, life, hand_size: hand, battlefield: [bridge] }, { name: 'Mage', life: 15, hand_size: 2, battlefield: theirs }];
+  const decisions = [
+    row(5, 'Mage', 'Play instants and activated abilities', board(12, 2), { context: 'T5 Combat (Mage)' }),
+    row(6, 'Steve', 'Play spells and abilities', board(10, 3)),
+    row(6, 'Mage', 'Play instants and activated abilities', board(10, 1), { context: 'T6 Combat (Mage)' }),
+    row(7, 'Steve', 'Play spells and abilities', board(10, 2)),
+  ];
+  const lock = momentsFromRecords({ result: finished, decisions }).moments.find(m => m.kind === 'attack_lock');
+  assert.equal(lock.facts.evaluated, true);
+  assert.deepEqual(lock.facts.turns.map(t => [t.turn, t.hand, t.could_attack, t.held_back, t.lost]), [
+    [5, 2, ["Detective's Phoenix 2/2"], ["Death's Shadow 5/5"], 2],
+    [6, 1, [], ["Detective's Phoenix 2/2", "Death's Shadow 5/5"], 0],
+  ]);
+  assert.match(lock.summary, /^Ensnaring Bridge \("Creatures with power greater/u);
+  assert.doesNotMatch(ownWords(lock.summary), JUDGMENT_WORDS);
+});

@@ -4,6 +4,21 @@ Updated December 21, 2026. Resume in the **Magic Steve** checkout on branch `mag
 
 ## Next session
 
+The Urza Tron Bridge grind, ready to reflect on (December 22, Brad). Game `2026-12-21_13-53-05` (GPT, environment 58) beat Death's Shadow on turn 20 at 2 life.
+- **What he did:**
+  - Karn wished for Ensnaring Bridge on turn 4, empty-handed at 17 life (#130–135).
+  - Kozilek's Command exiled the Phoenixes and their graveyard copies twice (#166, #191).
+  - Walking Ballista for X=6 took the opponent to 8 (#232).
+  - Death's Shadow's own fetches and shocks finished it.
+- **The misread.** From turn 6 he kept 2 cards in hand "for Bridge" (#178, #222), but the Bridge stops power greater than hand size. The 2/2 Phoenixes hit him on turns 4, 5, 14 and 15 (life 17 → 2). On every turn he held 0–1 cards, everything was held back.
+- **The old note.** It repeated the misread and credited it to Brad's coaching, though the game has no coaching record.
+- **Built:**
+  - A lock detector (`attack_lock` in moments.mjs) lays the turn-by-turn facts out for him.
+  - A game with an old note can now be reflected on.
+- **The game:** it was moved back from `data/magic/archive/2026-12-22-before-overnight/games/` into `data/magic/games/` with Brad's approval. It is listed under Urza Tron, unfiled.
+- **Next for Brad:** restart, then **Ask Steve to reflect on the game** in Urza Tron.
+- **Full suite:** 752/752.
+
 Postgame redesign, step 1: the evidence layer (December 22, Brad). Brad is unhappy with how games are saved and reflected on.
 - **The problem:**
   - A filed game keeps XMage's event lines and his moves but drops every board and life total.
