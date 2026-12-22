@@ -4,6 +4,36 @@ Updated December 21, 2026. Resume in the **Magic Steve** checkout on branch `mag
 
 ## Next session
 
+Postgame redesign, step 1: the evidence layer (December 22, Brad). Brad is unhappy with how games are saved and reflected on.
+- **The problem:**
+  - A filed game keeps XMage's event lines and his moves but drops every board and life total.
+  - The postgame is one open question.
+  - Extraction may only quote Steve's reasons, so his misreads are evidence and the board facts that disprove them aren't.
+- **The design (Brad's five points):**
+  - Detection surfaces evidence and never concludes. Offensive windows are graded `confirmed`, `apparent` or `investigate`, with their unknowns.
+  - Positive moments are found as well as failures.
+  - Related moments group into episodes.
+  - Contamination is marked per decision and nothing is dropped.
+  - Evidence stays apart from interpretation: facts in the evidence file, Steve's reflection stored separately and pointing at moment ids, and each lesson citing both.
+- **Built:** `server/magic/moments.mjs` with `tests/moments.test.mjs` (7 tests).
+- **Filing fixes:**
+  - Plans no longer render "assess undefined" (threat reads now say "read X as a low threat").
+  - A pod game's title and result name every opponent.
+- **Checked:**
+  - On the 11 games of December 22, every lesson in [the overnight lessons note](../notes/2026-12-22-overnight-lessons.md) surfaces as a moment: #286 "apparent", the crack-back deaths, the quiet turns, both Slaughters, Expel killing the Tree, the Tree and Assault Formation engines, and 22 → 71 → 152 and 40 → 64.
+  - Games `02-04-10` and `04-46-40` are marked as failed.
+  - The full suite passes, 745/745.
+- **Step 2 built the same day:** `server/magic/reflection.mjs` and `tests/reflection.test.mjs` (6 tests, one end to end in a sandbox database: file, reflect, append, extract, approve). In the Workshop, **Ask Steve to reflect on the game** writes `moments.json` and `reflections.json`, adds each moment and his reflection to the filed game, and writes the note from them. Extraction of a reflected game keeps only lessons citing an unmarked moment plus his reflection ([D-043](DECISIONS.md)).
+- **Tightened after a dry run on copies of games 4 and 6:**
+  - Attackers no longer tie moments into episodes; the commander attacks in most of them.
+  - Plans completed within a turn are left out.
+  - Game 6 reflects on the Tree episode first (the plan, then the swaps 28 → 22 → 71 with his reason).
+- **Not verified:**
+  - No real model reflection has run yet; the dry run used a stand-in model, to leave the local model to Brad's game.
+  - The renamed button hasn't been clicked.
+- **To try next:** last night's filed games (exchanges 136–146) are unextracted, so the button can reflect on them. Games `02-04-10` and `04-46-40` have only marked moments.
+- **Full suite:** 751/751.
+
 Environment 75, what each answer does (December 22, Brad). This builds the four harness fixes from the overnight batch below. Each new line states facts only, and a test guards each against advice wording ("should", "best", "choose N").
 - **The command-zone question** gives the recast cost and tax, and that a graveyard commander can't be cast.
 - **Slaughter the Strong** counts each player's creatures and total power on the cast. Its keep-pick says that unpicked creatures are sacrificed, and that finishing with none picked sacrifices all of his.

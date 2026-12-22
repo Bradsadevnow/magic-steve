@@ -11,6 +11,8 @@ import { latestScoresForGame, readScores, scoresFile } from './scores.mjs';
 // No import of memory.mjs: the game runner reads this module too and must never open Steve's database.
 // The postgame conversation that files a game is debrief.mjs, on the web server.
 
+import { savedReflectionTurns } from './reflection.mjs';
+
 export const MAGIC_ACTIVITY = 'magic_match';
 /** How Brad's words during a game open his turn in the postgame, so Steve and extraction can tell them from the Table's. */
 export const COACH_PREFIX = 'Brad (your coach, during the game):';
@@ -70,7 +72,11 @@ export function describePlanning(rows) {
   const lines = [];
   for (const row of rows) {
     for (const a of row.applied || []) {
-      const what = a.op === 'establish' ? `set ${a.id}: ${a.text}${a.kind && a.kind !== 'open' ? ` (${a.kind} ${(a.cards || []).map(c => c.name).join(', ')})` : ''}`
+      // Threat reads and intents name a player, not a ledger entry (2026-12-22: these rendered as "assess undefined").
+      const what = a.op === 'assess' ? `read ${a.player} as a ${a.threat} threat`
+        : a.op === 'intend' ? `chose to ${a.intent} ${a.player}`
+        : a.op === 'promote' ? `promoted ${a.id}`
+        : a.op === 'establish' ? `set ${a.id}: ${a.text}${a.kind && a.kind !== 'open' ? ` (${a.kind} ${(a.cards || []).map(c => c.name).join(', ')})` : ''}`
         : a.op === 'revise' ? `revised ${a.id}: ${a.text}`
         : `${{ keep: 'kept', achieve: 'achieved', complete: 'completed', fail: 'failed', abandon: 'abandoned', invalidate: a.ending ? 'invalidated' : 'gave up on' }[a.op] || a.op} ${a.id}`;
       lines.push(`- ${what}${a.why ? `, because ${a.why.replace(/\.$/u, '')}` : ''}`);
@@ -100,7 +106,14 @@ export function ratingLine(row, decision) {
 export function matchTitle(meta = {}, result = {}) {
   const head = result?.winner === 'steve' ? '🏆 Won' : result?.winner === 'opponent' ? '🥀 Lost' : '🃏 Played';
   const mode = meta?.run_mode && meta?.workshop ? ` · ${meta.run_mode}` : '';
-  return `${head} vs ${meta?.opponent_deck || 'the opponent'}${mode}`;
+  return `${head} vs ${opponentsOf(meta)}${mode}`;
+}
+
+/** Who he played against: every pod seat's commander or deck (2026-12-22: a pod game named only the first seat's deck). */
+export function opponentsOf(meta = {}) {
+  const seats = (meta?.pod?.seats ?? []).filter(seat => seat.player && seat.player !== 'Steve');
+  if (seats.length > 1) return seats.map(seat => seat.commander || seat.deck || seat.player).join(', ');
+  return meta?.opponent_deck || 'the opponent';
 }
 
 export function gameConversation(dir, { scores = readScores(scoresFile(path.dirname(dir))) } = {}) {
@@ -164,9 +177,13 @@ export function gameConversation(dir, { scores = readScores(scoresFile(path.dirn
     Number.isInteger(size) && `Recorded opening keep: ${size} card${size === 1 ? '' : 's'} (decision #${keep.n}).`,
   ].filter(Boolean);
   turns.push({ role: 'table', kind: 'result', content: [
-    `Game over: ${outcome} (${result.end_reason}) against ${meta.opponent} playing ${meta.opponent_deck}, with ${meta.deck}.`,
+    (meta?.pod?.seats ?? []).filter(seat => seat.player && seat.player !== 'Steve').length > 1
+      ? `Game over: ${outcome} (${result.end_reason}) in a ${meta.pod.players}-player pod against ${meta.pod.seats.filter(seat => seat.player !== 'Steve').map(seat => `${seat.player} (${seat.commander || seat.deck})`).join(', ')}, with ${meta.deck}.`
+      : `Game over: ${outcome} (${result.end_reason}) against ${meta.opponent} playing ${meta.opponent_deck}, with ${meta.deck}.`,
     ...recorded,
   ].join('\n') });
+  // The moment-by-moment postgame, once it has run (reflection.mjs): each key moment from the record, then his reflection.
+  turns.push(...savedReflectionTurns(dir).map(turn => ({ ...turn, role: turn.role === 'assistant' ? 'assistant' : 'table' })));
   if (recap) turns.push({ role: 'assistant', kind: 'recap', content: recap });
   const title = matchTitle(meta, result);
   return { meta, result, turns, title, summary: `Magic match: ${meta.deck} vs ${meta.opponent_deck} (${meta.mode}) — ${outcome.toLowerCase()}` };

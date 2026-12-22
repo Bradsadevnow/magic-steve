@@ -102,6 +102,30 @@ How a filed game reads:
 - **Brad's ratings** (`scores.jsonl`, the latest per move) join as his coaching, after the turn they rate: "Brad (your coach, rating a move): move #57 (…): 0/4, Blunder. Tags: … Better play: …". Every saved turn keeps `decisions`, the numbers it covers.
 - Extraction of a game is Steve-only: there's no user in a game, so every fact is about Steve (mistake, tendency, experience, opinion, preference), quoted from his own turns. For games, a quote that doesn't check out is dropped instead of failing the whole extraction.
 
+**Key moments** (`server/magic/moments.mjs`, 2026-12-22). This is the evidence layer for a moment-by-moment postgame. It reads the game folder and nothing else.
+- **What a moment holds:** a position from the decision records, with the board before, what Steve chose, his reason at the time, and each seat's life change up to his next turn.
+- **What it finds:**
+  - offensive windows, graded `confirmed`, `apparent` or `investigate`, with what the board can't show (cards in hand, untapped lands, text that stops damage)
+  - exposure after attacking
+  - quiet turns, when he passed his main phase with at most one creature and a creature spell castable
+  - what left the battlefield after his spell, on each side
+  - abilities he used three or more times
+  - holding creatures back and then blocking
+  - life swings within a turn, and climbs or falls across his turns
+  - multi-turn plans that closed
+- **Episodes:** moments sharing one of his cards or a plan, over two or more turns.
+- **Neutral wording:** summaries are facts in neutral words. A test holds our own wording to a list of judgment words ("missed", "mistake", "should", "good"…); his quoted plan text is exempt.
+- **Marks, never drops:** a known harness gap at one of a moment's decisions, a failed payment that round, or a game that failed. A loss is a failure only when the winner is unknown, or when he "died" above 0 life with no loss in the bridge's ending. Marked moments set `needs_review`.
+
+**The moment-by-moment postgame** (`server/magic/reflection.mjs`, [D-043](DECISIONS.md)). In the Workshop, **Ask Steve to reflect on the game** runs it for a filed game:
+1. **Evidence.** The game's moments are written once to `moments.json` in the game folder.
+2. **What he reflects on.** Episodes come first, then single moments by priority (openings, exposures, quiet turns, spell effects, engines, restraint, trends, plans, swings), up to 8. Marked moments are left out.
+3. **His reflection.** One call each, with his review identity: the moment as the record states it, and a JSON reply of reflection, stance (repeat, change or unsure) and applies-when. A reply that doesn't parse is recorded as skipped. Reflections go to `reflections.json`, kept apart from the evidence.
+4. **Filing.** Each unit is added to the filed game as a Table `moment` turn followed by his `reflection` turn, both carrying the moment ids and decisions. This only works while the game is unextracted; once extraction has started it refuses, because proposals point at turn ids. Running it twice adds nothing.
+5. **His note.** The postgame note (`workshop-recap.json`) is written from the moments, his reflections and the result, instead of the game's last 45 turns.
+
+Extraction of a reflected game uses a moment prompt. Every lesson names one moment in `learning.moment`, quotes his reflection on that moment, and gives when, decision effect and revise-if. The grounding keeps kind `game_premises` with `source: 'moment'` and its own review reason, so approval, recall and consolidation treat it like any checked game lesson. There is no model screen, because the moment is computed from the records. A game filed without reflection is extracted with the board-field checks as before.
+
 The recap is the first place memory touches a game. Recall can echo a memory back into a recap, and extraction can then quote it as new support. Watch recall chips and `recap.json` for that loop.
 
 ### Steve's game mind

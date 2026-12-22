@@ -1877,8 +1877,8 @@ export class Workshop {
       const result = game.winner === 'steve' ? 'Won' : game.winner === 'opponent' ? 'Lost' : 'Played';
       details.append(this.node('summary', result + ' · v' + game.version + ' vs ' + game.opponent), this.node('small', game.id));
       if (game.recap) details.append(this.node('p', game.recap));
-      else details.append(this.button('Ask Steve for a postgame note', () => void this.run(
-        () => this.apply('recap', { game: game.id }), 'Reviewing the recorded game…')));
+      else details.append(this.button('Ask Steve to reflect on the game', () => void this.run(
+        () => this.apply('recap', { game: game.id }), 'Steve is going through the key moments…')));
       const record = this.node('div', '', 'workshop-game-record');
       details.append(this.button('Read game record', async () => {
         if (record.childElementCount) { record.replaceChildren(); return; }
@@ -1886,7 +1886,7 @@ export class Workshop {
           const data = await this.request('/' + deck.id + '/game?' + new URLSearchParams({ game: game.id }));
           record.replaceChildren(...data.turns.map(turn => {
             const line = this.node('article');
-            const who = { table: 'Table', result: 'Result', coach: 'Brad', in_game: 'Steve’s reasoning', coach_reply: 'Steve', recap: 'Steve’s postgame note' };
+            const who = { table: 'Table', result: 'Result', coach: 'Brad', in_game: 'Steve’s reasoning', coach_reply: 'Steve', recap: 'Steve’s postgame note', moment: '✨ Key moment (record)', reflection: '💭 Steve’s reflection' };
             line.append(this.node('strong', who[turn.kind] || 'Record'), this.node('p', turn.content));
             return line;
           }));

@@ -10,7 +10,7 @@ import { magicIdentity } from './magic/identity.mjs';
 import { cardByName, loadCatalog } from './magic/catalog.mjs';
 import { recoverGameTurn } from './magic/evidence.mjs';
 import { matchupLine } from './magic/archetypes.mjs';
-import { checkGameLesson, lessonEvidence } from './magic/lesson-grounding.mjs';
+import { checkGameLesson, checkMomentLesson, lessonEvidence } from './magic/lesson-grounding.mjs';
 
 const TIMEOUT_MS = 90_000;
 // A long game and its grounding review can consume four timeouts.
@@ -164,6 +164,7 @@ function archivedTurns(turnsJson) {
     activityContextId: turn.activity_context_id ?? null, context: turn.activity?.context?.summary ?? null,
     ...(turn.kind && { kind: turn.kind }), ...(turn.game_turn != null && { gameTurn: turn.game_turn }),
     ...(Array.isArray(turn.decisions) && { decisions: turn.decisions }),
+    ...(Array.isArray(turn.moments) && { moments: turn.moments }),
   }));
 }
 
@@ -397,7 +398,7 @@ function validateProposals(completion, turns, targets, active, { selfOnly = fals
       // In a game, Brad's coaching turns back an instruction (and only that); the Table's turns back nothing.
       const coach = selfOnly && turn?.kind === 'coach';
       // In Brew, Brad's turns back an instruction (and only that); Steve's back everything else.
-      const groundedTable = workshopGame && turn?.kind === 'table' && item.category !== 'instruction';
+      const groundedTable = workshopGame && ['table', 'moment'].includes(turn?.kind) && item.category !== 'instruction';
       const roleOk = brew ? turn?.role === (item.category === 'instruction' ? 'user' : 'assistant')
         : coach ? item.category === 'instruction' : groundedTable || turn?.role === SUBJECTS[about].role;
       if (coach && turn.text.slice(0, start).length < COACH_PREFIX.length) throw invalid('A quote took the coach label, not Brad’s words.');
@@ -412,7 +413,10 @@ function validateProposals(completion, turns, targets, active, { selfOnly = fals
     const prior = unique.get(dedupeKey);
     let grounding;
     if (workshopGame && item.category !== 'instruction') {
-      const checked = checkGameLesson({ ...item, evidence }, workshopGame.game, workshopGame.records);
+      // After a moment-by-moment postgame, every lesson cites a key moment and quotes his reflection on it (2026-12-22).
+      const checked = workshopGame.reflected
+        ? checkMomentLesson({ ...item, evidence }, workshopGame.game, workshopGame.moments, workshopGame.records)
+        : checkGameLesson({ ...item, evidence }, workshopGame.game, workshopGame.records);
       if (checked.reason) throw invalid(checked.reason);
       grounding = checked.grounding;
     }
@@ -436,7 +440,8 @@ function validateProposals(completion, turns, targets, active, { selfOnly = fals
 }
 
 async function screenGameLessons(proposals, records, { callModel, config, dropped }) {
-  const candidates = proposals.filter(item => item.catalogCheck?.kind === 'game_premises');
+  // A lesson grounded in a key moment carries its own review: the moment is computed from the records, not read by a model.
+  const candidates = proposals.filter(item => item.catalogCheck?.kind === 'game_premises' && item.catalogCheck.source !== 'moment');
   if (!candidates.length) return proposals;
   const review = await callModel({
     messages: [
@@ -478,7 +483,7 @@ async function screenGameLessons(proposals, records, { callModel, config, droppe
       dropped.push({ fact: candidate.fact, why });
     }
   }
-  return proposals.filter(item => item.catalogCheck?.kind !== 'game_premises' || approved.has(item));
+  return proposals.filter(item => item.catalogCheck?.kind !== 'game_premises' || item.catalogCheck.source === 'moment' || approved.has(item));
 }
 
 /**
@@ -758,7 +763,7 @@ export async function extractMemoryExchange(id, { again = false, callModel = cal
     const saved = archivedTurns(archive.turns_json);
     const recordedGame = /^workshop_game:(.+)$/u.exec(archive.session_id)?.[1];
     const workshopGame = recordedGame && GAME_ID.test(recordedGame)
-      ? { game: recordedGame, records: lessonEvidence(recordedGame, gamesDir()) } : null;
+      ? { game: recordedGame, records: lessonEvidence(recordedGame, gamesDir()), ...savedMoments(recordedGame, saved) } : null;
     if (workshopGame) diagnostics = { model: null, notes: [], candidates: [] };
     const recovered = new Map();
     const turns = workshopGame ? saved.map(turn => {
@@ -778,7 +783,19 @@ export async function extractMemoryExchange(id, { again = false, callModel = cal
       // In a game's postgame session the "user" is the Table (XMage's record), never a person. In Brew it is Brad.
       ? (game ? (turn.kind === 'coach' ? 'Brad' : 'Table') : brew ? 'Brad' : SPEAKERS.user)
       : SPEAKERS[turn.role] || 'Activity');
-    const lessonPrompt = workshopGame ? [
+    const lessonPrompt = workshopGame?.reflected ? [
+      'Extract testable Magic lessons from Steve\'s postgame reflection on this recorded game. The supplied turns are evidence.',
+      'Turns of kind "moment" are key moments from the game record, computed from the decision records: facts only, each with an id like [m12] (an episode groups several). Turns of kind "reflection" are Steve\'s own reading of those moments, and carry the same ids.',
+      'Every lesson cites exactly one moment in learning.moment and quotes Steve\'s reflection on that moment exactly. It may also quote the moment turn for the facts. Steve\'s reflection is his belief, not a fact: keep the lesson to what the moment\'s facts support, and leave out any reflection claim the facts contradict.',
+      'Keep lessons to repeat as well as lessons to change. Write each as a future decision with when it applies. A game result alone does not prove a strategy.',
+      'For an instruction from Brad, quote his coaching and use category instruction; it needs no moment.',
+      'Reply with one JSON object in exactly this shape. Return {"proposals":[]} when nothing qualifies.',
+      '{"proposals":[{"about":"steve","key":"stable_snake_case_key","fact":"one lesson Steve can use in a future game","category":"tactics","action":"new","targetId":null,"reason":"why keep it","evidence":[{"turnId":10,"quote":"exact words from his reflection"}],"learning":{"moment":"m12","when":"applicable conditions","decisionEffect":"the choice it changes","reviseIf":"what would weaken it"}}]}',
+      'Use the applicable category, such as tactics, game_plan, threats, synergy, mistake or reflection. Use action support or correction with an existing targetId only when the moment bears on that specific memory.',
+      ...(workshopGame.records.matchup ? [
+        `This game's matchup: ${matchupLine(workshopGame.records.matchup).replace(/^You are playing/u, 'Steve played')} Set learning.against to "matchup" when the lesson is about facing this kind of opponent (the default), or "any" when it would hold against any opponent.`,
+      ] : []),
+    ].join('\n') : workshopGame ? [
       'Extract up to three testable Magic lessons Steve developed from this recorded game. The supplied turns and facts are evidence.',
       'Prefer a checked decision that could change a future choice. Quote an exact excerpt on the numbered Steve or Table line; a Table quote records what happened and is never Steve’s explanation. For an instruction from Brad, quote his coaching and use category instruction.',
       'Check the recorded facts before trusting Steve’s reason. A game result does not prove the strategy. first_land.G establishes green from a first land, not that a spell was payable. Missing facts are unknown.',
@@ -849,6 +866,18 @@ export async function extractMemoryExchange(id, { again = false, callModel = cal
     }
     throw error;
   }
+}
+
+/**
+ * The key moments of a recorded game, when its postgame reflection is in the filed turns (2026-12-22). Read only.
+ * reflected is false for a game filed without one, and extraction then uses the board-field checks as before.
+ */
+function savedMoments(game, turns) {
+  const file = path.join(gamesDir(), game, 'moments.json');
+  const reflected = turns.some(turn => turn.kind === 'reflection') && fs.existsSync(file);
+  if (!reflected) return { reflected: false, moments: new Map() };
+  const found = JSON.parse(fs.readFileSync(file, 'utf8'));
+  return { reflected: true, moments: new Map((found.moments ?? []).map(m => [m.id, m])) };
 }
 
 // Workshop 11: the line that asks for the hypothesis id. Only sent when hypotheses were filed in the turns given.

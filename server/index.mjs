@@ -39,6 +39,7 @@ import { getConsolidation, isLearning, learnFromReviewedGames, onRunStep, review
 import { deleteSnapshot, listSnapshots, restoreSnapshot, takeSnapshot } from './memory-snapshots.mjs';
 import { deleteMemoryExchange, extractMemoryExchange, getMemoryExchange, listMemoryExchanges } from './memory-extraction.mjs';
 import { debriefGame, talkAtTable } from './magic/debrief.mjs';
+import { reflectOnGame } from './magic/reflection.mjs';
 import net from 'node:net';
 import { gamesDir, readGames } from './magic/record.mjs';
 import { plannerAudit } from './magic/planner-audit.mjs';
@@ -72,7 +73,7 @@ import { keepEpisode, listGuestMemories, listMemoryLibrary, MEMORY_RECALL_WINDOW
 import { addMemoryLink, isSuggestingLinks, linkAfterReview, linkPassStatus, listMemoryLinks, listMemoryMerges, listReplacedMemories, removeMemoryLink, reviewMemoryLink, reviewMemoryMerge, startLinkPass } from './memory-links.mjs';
 import { listRetiredMemories, reviveMemory, sleepOnMemories } from './memory-sleep.mjs';
 import { applyKnowledgeOp, getDomainTree, getKnowledgeNode, listDomains, listKnowledge, recordApplication } from './knowledge.mjs';
-import { assertExchangeScope, assertFactScope, assertProposalScope, clearDeckMemory, listDeckBeliefs, setBeliefHypothesis, createDeckMemoryBranch, fileWorkshopGameExchange, getDeckMemoryRevision, listDeckBranches, listDeckMemoryRevisions, restoreDeckMemoryRevision, snapshotDeckMemory } from './deck-memory.mjs';
+import { assertExchangeScope, assertFactScope, assertProposalScope, clearDeckMemory, listDeckBeliefs, setBeliefHypothesis, createDeckMemoryBranch, fileWorkshopGameExchange, appendWorkshopGameTurns, getDeckMemoryRevision, listDeckBranches, listDeckMemoryRevisions, restoreDeckMemoryRevision, snapshotDeckMemory } from './deck-memory.mjs';
 import { ensureMtgDomain } from './knowledge-domains/mtg.mjs';
 import { admitKnowledgeFromEvidence } from './knowledge-admission.mjs';
 import { buildMtgKnowledgeQuery, recallKnowledge, renderKnowledgeBlock } from './knowledge-recall.mjs';
@@ -284,7 +285,13 @@ async function fileWorkshopGame(folder, id, deck, { recap: writeRecap = true, au
     if (chatsInProgress) throw Object.assign(new Error('Wait for Steve to finish his current reply.'), { status: 409 });
     chatsInProgress++;
     try {
-      return { ...filed, recap: await writeWorkshopGameRecap(file, id, deck, game) };
+      // The postgame, moment by moment (2026-12-22): key moments from the record, Steve's reflection on each, both added
+      // to the filed game, then his note written from them. Moments and reflections are kept in the game folder, so a
+      // retry after a failed note reuses them instead of asking again.
+      const reflected = await reflectOnGame(folder, { callModel: workshopModel, identity: magicIdentity('review') });
+      const appended = appendWorkshopGameTurns({ gameId: id, turns: reflected.turns });
+      if (appended?.added) broadcastBrain();
+      return { ...filed, reflections: reflected.reflections.filter(r => r.reflection).length, recap: await writeWorkshopGameRecap(file, id, deck, game, reflected) };
     } finally {
       chatsInProgress--;
     }
@@ -294,10 +301,14 @@ async function fileWorkshopGame(folder, id, deck, { recap: writeRecap = true, au
   }
 }
 
-async function writeWorkshopGameRecap(file, id, deck, game) {
-  const evidence = game.turns.map(({ kind, content }) => ({ kind, content })).slice(-45);
+async function writeWorkshopGameRecap(file, id, deck, game, reflected = null) {
+  // With a moment-by-moment postgame, the note is written from the key moments and his reflections on them, plus the
+  // result. Without one it falls back to the game's last 45 turns.
+  const evidence = reflected?.turns?.length
+    ? [...reflected.turns.map(({ kind, content }) => ({ kind, content })), ...game.turns.filter(t => t.kind === 'result').map(({ kind, content }) => ({ kind, content }))]
+    : game.turns.map(({ kind, content }) => ({ kind, content })).slice(-45);
   const result = await workshopModel({ messages: [
-    { role: 'system', content: magicIdentity('review') + "\nWrite a private postgame note for this deck version. Cite events or decisions, attribute Brad’s coaching, and give one next test. Keep the note scoped to this deck. Return JSON {\"recap\":\"...\"}." },
+    { role: 'system', content: magicIdentity('review') + "\nWrite a private postgame note for this deck version. Cite events or decisions, attribute Brad’s coaching, and give one next test. Keep the note scoped to this deck. When key moments and your reflections are given, write from them and keep the record's facts apart from your reads. Return JSON {\"recap\":\"...\"}." },
     { role: 'user', content: JSON.stringify({ deck: game.meta.deck, version: deck.version, evidence }) },
   ] });
   const parsed = extractJsonProposal(result?.content ?? '');

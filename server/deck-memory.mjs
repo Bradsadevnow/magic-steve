@@ -320,6 +320,7 @@ function insertScopedExchange({
         ...(item.kind && { kind: item.kind }),
         ...(item.gameTurn != null && { game_turn: item.gameTurn }),
         ...(Array.isArray(item.decisions) && { decisions: item.decisions }),
+        ...(Array.isArray(item.moments) && { moments: item.moments }),
       });
     }
     const activityRefs = [{
@@ -419,6 +420,7 @@ export function fileWorkshopGameExchange({
       kind: t.kind,
       gameTurn: t.game_turn,
       decisions: t.decisions,
+      moments: t.moments,
     }));
   if (!normalizedTurns.length) return null;
   const cleanVersion = Number.isInteger(deckVersion) ? deckVersion : null;
@@ -435,6 +437,47 @@ export function fileWorkshopGameExchange({
     sourceKey: `workshop_game:${gameId}:${cleanDeck}:${cleanBranch}`,
     normalizedTurns,
   });
+}
+
+/**
+ * Adds turns to a filed Workshop game that hasn't been extracted yet (the postgame's key moments and Steve's reflections,
+ * 2026-12-22). Turns already there with the same kind and content are skipped, so running it twice adds nothing.
+ * Refuses once extraction has started: proposals point at turn ids, and the record they cite must not change under them.
+ */
+export function appendWorkshopGameTurns({ gameId, turns = [], db = getDb() } = {}) {
+  const row = db.prepare('SELECT id, turns_json, source_turn_ids, activity_refs_json FROM training_exchanges WHERE session_id = ?').get(`workshop_game:${gameId}`);
+  if (!row) return null;
+  if (db.prepare('SELECT 1 FROM memory_extractions WHERE exchange_id = ?').get(row.id)) {
+    throw Object.assign(new Error('This game was already extracted. Clear its extraction before adding the reflection.'), { status: 409 });
+  }
+  const archive = JSON.parse(row.turns_json);
+  const have = new Set(archive.map(t => `${t.kind}\u0000${t.content}`));
+  const fresh = turns.filter(t => t?.content && !have.has(`${t.kind}\u0000${t.content}`));
+  if (!fresh.length) return { exchangeId: row.id, added: 0 };
+  const ref = JSON.parse(row.activity_refs_json || '[]')[0] ?? {};
+  const title = db.prepare('SELECT conversation_title FROM stm_turns WHERE id = ?').get(archive[0]?.id)?.conversation_title ?? null;
+  const now = new Date().toISOString();
+  const ids = JSON.parse(row.source_turn_ids || '[]');
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const insert = db.prepare(`INSERT INTO stm_turns
+      (session_id, role, content, created_at, consolidated, clear_disposition, activity_id, activity_run_id, activity_context_id, mode, conversation_title)
+      VALUES (?, ?, ?, ?, 1, 'saved_for_training', ?, ?, ?, 'text', ?)`);
+    for (const t of fresh) {
+      const role = t.role === 'assistant' ? 'assistant' : 'user';
+      const id = Number(insert.run(`workshop_game:${gameId}`, role, String(t.content), now, ref.activity_id ?? 'magic_play', ref.activity_run_id ?? gameId, ref.activity_context_id ?? null, title).lastInsertRowid);
+      ids.push(id);
+      archive.push({ id, role, content: String(t.content), created_at: now, activity_id: ref.activity_id ?? 'magic_play',
+        activity_run_id: ref.activity_run_id ?? gameId, activity_context_id: ref.activity_context_id ?? null, generation: 2,
+        ...(t.kind && { kind: t.kind }), ...(Array.isArray(t.decisions) && { decisions: t.decisions }), ...(Array.isArray(t.moments) && { moments: t.moments }) });
+    }
+    db.prepare('UPDATE training_exchanges SET turns_json = ?, source_turn_ids = ? WHERE id = ?').run(JSON.stringify(archive), JSON.stringify(ids), row.id);
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+  return { exchangeId: row.id, added: fresh.length };
 }
 
 function assertRowScope(row, { deckId = null, memoryBranch = 'main' } = {}, label = 'Record') {

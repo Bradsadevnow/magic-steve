@@ -370,3 +370,24 @@ This is the Magic Steve fork. D-001 to D-014 were made for main Steve and came w
 - **Provenance.** Each committed op records its source (`first_pass`, `syntax_repaired`, `targeted_repair`, or `engine` for lifecycle changes), along with the original refused ops and their reasons and how many were left unreplaced.
 
 **Consequence.** Environment 68. A reply with nothing valid, or one the engine rolled back, still gets the whole-answer retry. The planning outcome `planned_after_repair` is new. Duels are unchanged.
+
+## D-043 A game's evidence, Steve's reflection and the lessons stay in three layers (2026-12-22, status: accepted)
+
+**Context.** After the first overnight learning batch, Brad was unhappy with how games were saved and reflected on:
+- A filed game dropped every board and life total.
+- The postgame was one open question.
+- Extraction could quote only Steve's in-game reasons, which mixed his best reads with his worst misreads.
+
+A hand review of the batch found that every useful lesson came from setting the recorded board against what he chose and what happened next.
+
+**Decision.** Three layers, each pointing back to the one below:
+- **Evidence.** Key moments and episodes are computed by code from the decision records and written to `moments.json`.
+  - Facts are in neutral words, guarded by a test against judgment words.
+  - An offensive window is graded `confirmed`, `apparent` or `investigate`, with what the board can't show.
+  - Positive moments are found as well as failures.
+  - Contamination is marked per decision. A failed game keeps its moments, with its outcome excluded. Marked moments wait for Brad and are never dropped.
+- **Interpretation.** Steve reflects on each episode or moment in his own words. The reflections are kept in `reflections.json` and filed as his turns, carrying the moment ids.
+- **Lessons.** Each lesson cites one unmarked moment and quotes his reflection on it, plus when it applies.
+
+**Consequence.** `server/magic/moments.mjs` and `server/magic/reflection.mjs`. In the Workshop, **Ask Steve to reflect on the game** replaces the single postgame note. Games filed before reflection, or never reflected on, are extracted as before. [Operator guide](MAGIC.md#the-memory-rung)
+

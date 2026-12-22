@@ -100,3 +100,33 @@ export function checkGameLesson(item, game, records) {
         themes: records.matchup.opponent.actual.themes ?? [], reach: lesson.against === 'any' ? 'any' : 'matchup' } }) },
   };
 }
+
+/**
+ * A lesson from the moment-by-moment postgame (2026-12-22): it cites one key moment (computed from the decision records by
+ * moments.mjs) and quotes Steve's reflection on that moment. The moment is the checked premise, so there are no board
+ * field checks to run and no model screen: a moment marked for Brad's review (a harness gap or a failed game) can't be cited.
+ * The grounding keeps kind "game_premises", so approval, recall and consolidation treat it like any checked game lesson.
+ */
+export function checkMomentLesson(item, game, moments, records = null) {
+  const lesson = item.learning;
+  const fail = reason => ({ reason });
+  const meaningful = text => typeof text === 'string' && text.trim().length > 0 && text.length <= 500;
+  if (!lesson || ![lesson.when, lesson.decisionEffect, lesson.reviseIf].every(meaningful)) {
+    return fail('Supply an applicable situation, a decision implication, and evidence that would change the lesson.');
+  }
+  const id = String(lesson.moment ?? '').trim();
+  const moment = moments.get(id);
+  if (!moment) return fail(`Cite one key moment from this game in learning.moment; "${id || 'none'}" is not one.`);
+  if (moment.needs_review) return fail(`Moment ${id} is marked (${moment.flags.map(f => f.gap ?? f.kind).join(', ')}) and waits for Brad's review.`);
+  if (!item.evidence.some(({ turn }) => turn.kind === 'reflection' && (turn.moments ?? []).includes(id))) {
+    return fail(`A lesson from moment ${id} must quote Steve's reflection on it.`);
+  }
+  return {
+    grounding: { kind: 'game_premises', source: 'moment', game, checks: [], principles: [], decisionTypes: [],
+      moment: { id, kind: moment.kind, grade: moment.grade ?? null, summary: moment.summary, decisions: moment.decisions },
+      when: lesson.when.trim(), decisionEffect: lesson.decisionEffect.trim(), reviseIf: lesson.reviseIf.trim(),
+      review: { model: null, reason: `Grounded in key moment ${id} (${moment.kind}${moment.grade ? `, ${moment.grade}` : ''}), computed from the decision records, and Steve's reflection on it.` },
+      ...(records?.matchup?.opponent?.actual && { against: { archetype: records.matchup.opponent.actual.archetype ?? null,
+        themes: records.matchup.opponent.actual.themes ?? [], reach: lesson.against === 'any' ? 'any' : 'matchup' } }) },
+  };
+}
