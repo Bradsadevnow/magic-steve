@@ -1,7 +1,8 @@
 import { AFFECT_BASELINE, MIND_KEYS, feelingOf } from './affect.mjs';
 import { getDeckMemoryRevision } from './deck-memory.mjs';
 import { admitFact, estimateTokens, getDb, hasVectorSearch, listActiveFacts, memoryEvidence, memoryMoods, normalizedMemory } from './memory.mjs';
-import { EMBEDDING_VERSION, embedMemoryText } from './memory-embeddings.mjs';
+import { EMBEDDING_VERSION, embedMemoryText, embeddingModelPresent } from './memory-embeddings.mjs';
+import { checkApplicability } from './memory-applicability.mjs';
 import fs from 'node:fs';
 import { withLineage } from './provenance.mjs';
 import { REACTION_FAMILIES, currentReactionId } from './feelings.mjs';
@@ -191,12 +192,38 @@ function memoryText(row) {
 }
 
 let indexing = null;
+let indexError = null;
+let indexedAt = null;
 
 /** Index active memories that have no embedding yet. A call while indexing waits for that run. */
 export function refreshMemoryIndex() {
   if (!hasVectorSearch()) return Promise.resolve();
-  indexing ??= indexMissing().finally(() => { indexing = null; });
+  indexing ??= indexMissing()
+    .then(() => { indexedAt = new Date().toISOString(); })
+    .catch(error => { indexError = error.message; throw error; })
+    .finally(() => { indexing = null; });
   return indexing;
+}
+
+const missingCount = (d = getDb()) => d.prepare(`SELECT count(*) AS n FROM ltm_facts f LEFT JOIN memory_vectors v ON v.memory_id = f.id AND v.model = ?
+  WHERE f.generation = 2 AND f.status = 'active' AND v.memory_id IS NULL`).get(EMBEDDING_VERSION).n;
+
+/**
+ * Whether meaning search can run, and how much of the library it covers (2026-12-22: the fork ran for days with no model,
+ * every recall silently matching words only). `ready` means the model, the vector search and a full index.
+ */
+export function memoryIndexStatus() {
+  const d = getDb();
+  const vectorSearch = hasVectorSearch();
+  const model = embeddingModelPresent();
+  const active = d.prepare("SELECT count(*) AS n FROM ltm_facts WHERE generation = 2 AND status = 'active'").get().n;
+  const missing = vectorSearch ? missingCount(d) : active;
+  const reason = !vectorSearch ? 'Vector search is not available in this SQLite build.'
+    : !model ? 'The embedding model is not in data/embedding-model.'
+      : indexError ? `Indexing failed: ${indexError}`
+        : missing ? `${missing} memor${missing === 1 ? 'y is' : 'ies are'} not indexed yet.` : null;
+  return { ready: vectorSearch && model && !missing && !indexError, vectorSearch, model, active, indexed: active - missing, missing,
+    indexing: Boolean(indexing), indexedAt, reason, version: EMBEDDING_VERSION };
 }
 
 async function indexMissing() {
@@ -209,12 +236,15 @@ async function indexMissing() {
     const memory = missing.get(EMBEDDING_VERSION);
     if (!memory) return;
     const vector = await embedMemoryText(memoryText(memory));
-    if (!vector) return;
+    if (!vector) { indexError = embeddingModelPresent() ? 'the model returned no embedding' : null; return; }
     insert.run(memory.id, EMBEDDING_VERSION, vector);
+    indexError = null;
   }
 }
 
 export async function prepareMemoryQuery(queryText) {
+  // A memory approved, merged or revised anywhere gets indexed before the next search that could miss it.
+  if (hasVectorSearch() && !indexing && embeddingModelPresent() && missingCount()) refreshMemoryIndex().catch(() => {});
   if (!hasVectorSearch() || !getDb().prepare(`SELECT 1 FROM memory_vectors v JOIN ltm_facts f ON f.id = v.memory_id
       WHERE f.generation = 2 AND f.status = 'active' AND v.model = ? LIMIT 1`).get(EMBEDDING_VERSION)) return null;
   return embedMemoryText(queryText.slice(0, 1200));
@@ -388,6 +418,13 @@ function scoreSituatedMemory({ memory, cardNames, cardRelevant, wordPoints, mean
   return { score: roundTo(total, 4), factors };
 }
 
+function unindexedInScope(deckId, branch) {
+  if (!hasVectorSearch()) return null;
+  return getDb().prepare(`SELECT count(*) AS n FROM ltm_facts f LEFT JOIN memory_vectors v ON v.memory_id = f.id AND v.model = ?
+    WHERE f.generation = 2 AND f.status = 'active' AND f.deck_id IS ? AND (f.deck_id IS NULL OR f.memory_branch = ?) AND v.memory_id IS NULL`)
+    .get(EMBEDDING_VERSION, deckId, branch).n;
+}
+
 export function searchMemories(queryText, appraisal, vector = null, currentAffect = null, options = {}) {
   const {
     deckId = null,
@@ -398,6 +435,7 @@ export function searchMemories(queryText, appraisal, vector = null, currentAffec
     recallConfig = null,
     trackRecordFn = null,
     topicLimit = RECALL_SLOTS.topic,
+    vectorReason = null,
   } = options || {};
   const algorithm = situated && (recallConfig?.algorithm ?? 'situated') === 'situated' ? 'situated' : 'semantic';
   const decisionFirst = algorithm === 'situated' && situated.applicability === true;
@@ -431,8 +469,19 @@ export function searchMemories(queryText, appraisal, vector = null, currentAffec
   const candidates = [];
   const filteredOut = [];
   const eligible = new Map();
+  let unconditioned = 0;
   for (const memory of listMemoryLibrary({ deckId: scopeDeck, memoryBranch: scopeBranch, pinnedRevision })) {
     if (!memory.recallEligible) continue;
+    // Applicability first (2026-12-22): a memory whose conditions don't hold here is not a candidate, however well it
+    // matches. Meaning ranks the candidates; it never makes one eligible.
+    if (situated) {
+      const fits = checkApplicability(memory.applicability_json, { tags: situated.tags ?? null, decisionType: situated.decisionType ?? null });
+      if (!fits.ok) {
+        filteredOut.push({ id: memory.id, key: memory.key, category: memory.category, reason: fits.reason, detail: fits.detail });
+        continue;
+      }
+      if (fits.unconditioned) unconditioned += 1;
+    }
     if (situated?.decisionType && memory.gameGrounding?.decisionTypes?.length &&
         !memory.gameGrounding.decisionTypes.includes(situated.decisionType)) {
       filteredOut.push({ id: memory.id, key: memory.key, category: memory.category, reason: 'outside_grounded_decision_type' });
@@ -621,12 +670,17 @@ export function searchMemories(queryText, appraisal, vector = null, currentAffec
     candidates: candidates.length,
     algorithm,
     ...(algorithm === 'situated' ? { recallWeights: weights, filteredOut } : {}),
+    ...(situated ? { situationTags: situated.tags ?? null, unconditioned } : {}),
     ...(separateLanes ? { laneLimits } : {}),
     ...(scopeDeck ? { deckId: scopeDeck, branch: scopeBranch, revision: pinnedRevision } : {}),
     memories: selected.map(item => ({ ...item.memory, recallBucket: item.bucket,
       ...(feelingOf(item.memory.affect) ? { feeling: feelingOf(item.memory.affect) } : {}),
       ...(item.linkNote ? { linkNote: item.linkNote } : {}) })),
     strategy: distances.size ? 'hybrid' : 'keywords',
+    // Said out loud when meaning search could not run, and why (2026-12-22).
+    meaning: distances.size ? { used: true, unindexed: unindexedInScope(scopeDeck, scopeBranch) }
+      : { used: false, reason: !hasVectorSearch() ? 'vector search unavailable' : !vector ? (vectorReason || (embeddingModelPresent() ? 'no query embedding' : 'embedding model missing'))
+        : 'no memory in scope has an embedding', unindexed: unindexedInScope(scopeDeck, scopeBranch) },
     mood: { intensity: tint.intensity, tilt: tint.tilt, ...(feelingOf(currentAffect) ? { feeling: feelingOf(currentAffect) } : {}) },
     ...(delta ? { delta: { feeling: delta.feeling, strength: round(delta.strength) } } : {}),
     details: selected.map((item, index) => ({ ...explain(item), bucket: item.bucket, injected: true, ...(item.bucket === 'topic' ? { rank: index + 1 } : {}) })),

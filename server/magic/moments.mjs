@@ -23,7 +23,9 @@ const readLines = file => (fs.existsSync(file)
 /** Judgment words a fact must never carry: the guard tests hold every summary to this. */
 // The detectors' version (2026-12-22, Brad: version-aware processing). Bump it when a detector changes what it finds;
 // games learned from at an older version can then be reprocessed on purpose, never automatically.
-export const MOMENTS_VERSION = 1;
+// 2: defense (2026-12-22, from a pod where he took 33 in four rounds and no moment saw it): board gaps found when they
+// open, not at lethal; each block he made; and damage taken per round, kept apart from life gained.
+export const MOMENTS_VERSION = 2;
 
 export const JUDGMENT_WORDS = /\b(missed|mistake|blunder|should|shouldn't|good|bad|great|poor|wrong|correct|best|worse|better|error|misplay|wasted)\b/iu;
 /** A summary in our own words: quoted text (his plans, card names) is his, not ours, and the guard skips it. */
@@ -265,6 +267,127 @@ function lifeSwings(pos) {
   return out;
 }
 
+// ---- Defense (moments version 2). A threat is followed while it builds, not only once it can kill him.
+
+const creaturesOf = seat => (seat?.battlefield ?? []).filter(isCreature);
+const powerOf = list => list.reduce((s, c) => s + num(c.power), 0);
+/** Behind on board, by the knowledge library's own thresholds (knowledge-context.mjs situationTags): 4 power or 3 bodies. */
+const behind = (mine, theirs) => powerOf(theirs) - powerOf(mine) >= 4 || theirs.length - mine.length >= 3;
+const firstOfTurns = pos => {
+  const out = [];
+  for (const p of pos) if (p.active === 'Steve' && !out.some(o => o.turn === p.turn)) out.push(p);
+  return out;
+};
+
+/**
+ * At the start of each of his turns, his board against each opponent's. A run of his turns behind one opponent's board is
+ * one moment, from the turn the gap opened, with the counts turn by turn and the life he had. Lethal is a fact on a row
+ * ("their power reaches your life"), never the trigger.
+ */
+function boardGaps(pos) {
+  const starts = firstOfTurns(pos);
+  const runs = new Map();
+  const out = [];
+  const close = name => {
+    const rows = runs.get(name);
+    runs.delete(name);
+    if (!rows?.length) return;
+    const line = key => rows.map(r => r[key]).join(' → ');
+    out.push({ kind: 'board_gap', polarity: 'exposure', opponent: name, n: rows[0].n, turn: rows[0].turn, decisions: rows.map(r => r.n), cards: [],
+      summary: `Board gap with ${name} from turn ${rows[0].turn}${rows.length > 1 ? ` to ${rows.at(-1).turn}` : ''}: their creatures ${line('their_creatures')} (power ${line('their_power')}); yours ${line('your_creatures')} (power ${line('your_power')}). Your life ${line('your_life')}.`,
+      facts: { opponent: name, turns: rows.map(({ n, ...row }) => row) }, choice: null, reason: '', aftermath: null });
+  };
+  for (const at of starts) {
+    const me = at.board.find(s => s.is_you);
+    const mine = creaturesOf(me);
+    const open = new Set();
+    for (const opp of liveOpponents(at.board)) {
+      const theirs = creaturesOf(opp);
+      if (!behind(mine, theirs)) continue;
+      open.add(opp.name);
+      const rows = runs.get(opp.name) ?? [];
+      rows.push({ n: at.n, turn: at.turn, your_life: num(me?.life), your_creatures: mine.length, your_power: powerOf(mine),
+        their_creatures: theirs.length, their_power: powerOf(theirs), their_power_reaches_your_life: powerOf(theirs) >= num(me?.life) });
+      runs.set(opp.name, rows);
+    }
+    for (const name of [...runs.keys()]) if (!open.has(name)) close(name);
+  }
+  for (const name of [...runs.keys()]) close(name);
+  return out;
+}
+
+/** Life lines from the event deltas: who was active, in which step, and each "Steve lost/gained N life". */
+function lifeEvents(events) {
+  const out = [];
+  for (const e of events ?? []) {
+    let active = null; let step = null;
+    for (const line of String(e.history ?? '').split('\n')) {
+      const turn = /^Turn \d+ \(([^)]+)\):/u.exec(line);
+      if (turn) { active = turn[1]; continue; }
+      const head = /^ {2}(\S[^:]*):$/u.exec(line);
+      if (head) { step = head[1]; continue; }
+      const life = /- Steve (lost|gained) (\d+) life/u.exec(line);
+      if (life) out.push({ n: num(e.at_decision), active, step, delta: life[1] === 'lost' ? -num(life[2]) : num(life[2]) });
+    }
+  }
+  return out;
+}
+
+/**
+ * Each block he declared: the attackers in that combat, his life, the blockers he had, what blocked what, and the life he
+ * lost in that combat's damage. Attackers are those the engine listed for the combat; it does not say whom each attacked.
+ */
+function blocks(pos, events, terminal) {
+  const lines = lifeEvents(events);
+  const out = [];
+  for (const at of pos.filter(p => /Select blockers/iu.test(p.row.message ?? '') && p.row.decided_by === 'steve')) {
+    const me = at.board.find(s => s.is_you);
+    const attackers = (at.row.incoming_attackers ?? at.row.visible_state?.incoming_attackers ?? []).filter(isCreature);
+    const options = (at.row.choices ?? []).filter(c => c.choice_type === 'blocker');
+    const { args } = chosen(at.row);
+    const nameOf = id => [...options, ...attackers, ...creaturesOf(me)].find(c => String(c.id) === String(id))?.name ?? id;
+    const pairs = String(args.blockers ?? '').split(',').map(s => s.trim()).filter(Boolean)
+      .map(pair => pair.split(':')).map(([b, a]) => `${nameOf(b)} → ${nameOf(a)}`);
+    const next = pos.find(p => p.n > at.n && p.active !== at.active)?.n ?? Infinity;
+    const lost = -lines.filter(l => l.n > at.n && l.n <= next && l.active === at.active && /combat damage/iu.test(l.step ?? '') && l.delta < 0)
+      .reduce((s, l) => s + l.delta, 0);
+    out.push({ kind: 'under_attack', polarity: 'exposure', opponent: at.active, n: at.n, turn: at.turn, decisions: [at.n], cards: options.map(c => c.name),
+      summary: `Blocks on ${at.active}'s turn: ${attackers.length} attacker${attackers.length === 1 ? '' : 's'} in the combat (power ${powerOf(attackers)}), your life ${num(me?.life)}, ${options.length} possible blocker${options.length === 1 ? '' : 's'}. You declared ${pairs.length ? pairs.join(', ') : 'no blocks'}; you lost ${lost} life in that combat's damage.`,
+      facts: { attacking_player: at.active, attackers: attackers.map(pt), your_life: num(me?.life), blockers_available: options.map(c => c.name), blocks: pairs, combat_life_lost: lost },
+      ...choiceOf(at.row), aftermath: aftermath(pos, at, terminal) });
+  }
+  return out;
+}
+
+/**
+ * Damage he took in each round (his turn to his next), apart from life he gained, by the seat whose turn it was. A round
+ * is a moment when the damage taken reaches a quarter of his starting life (10 in Commander), whatever lifegain did.
+ */
+function roundDamage(pos, events) {
+  const lines = lifeEvents(events);
+  if (!lines.length) return [];
+  const starts = firstOfTurns(pos);
+  const startLife = num(starts[0]?.board.find(s => s.is_you)?.life) || 40;
+  const out = [];
+  starts.forEach((at, i) => {
+    const until = starts[i + 1]?.n ?? Infinity;
+    const round = lines.filter(l => l.n > at.n && l.n <= until);
+    const taken = -round.filter(l => l.delta < 0).reduce((s, l) => s + l.delta, 0);
+    if (taken < startLife / 4) return;
+    const gained = round.filter(l => l.delta > 0).reduce((s, l) => s + l.delta, 0);
+    const bySeat = {};
+    for (const l of round.filter(x => x.delta < 0)) {
+      const seat = bySeat[l.active ?? 'unknown'] ??= { combat: 0, other: 0 };
+      seat[/combat damage/iu.test(l.step ?? '') ? 'combat' : 'other'] -= l.delta;
+    }
+    const top = Object.entries(bySeat).sort((a, b) => (b[1].combat + b[1].other) - (a[1].combat + a[1].other));
+    out.push({ kind: 'damage_taken', polarity: 'exposure', opponent: top[0]?.[0] ?? null, n: at.n, turn: at.turn, decisions: [at.n], cards: [],
+      summary: `Round from your turn ${at.turn}: you took ${taken} damage and gained ${gained} life (net ${gained - taken}). By whose turn it was: ${top.map(([name, d]) => `${name} ${d.combat} in combat${d.other ? `, ${d.other} other` : ''}`).join('; ')}.`,
+      facts: { taken, gained, net: gained - taken, by_seat: bySeat, start_life: startLife }, choice: null, reason: '', aftermath: null });
+  });
+  return out;
+}
+
 /**
  * A permanent of his that stops creatures from attacking (Ensnaring Bridge and kin, 2026-12-22 from the Urza Tron grind):
  * for each opponent turn it was in play, his hand size, which of that opponent's creatures could attack under it and which
@@ -373,7 +496,9 @@ function episodes(moments, ownCards) {
   for (const m of moments) {
     // A moment belongs to a card's episode when it involves the card, or its plan text names it. Attackers in an attack
     // moment don't count: the commander attacks in most of them, and that ties unrelated moments together (2026-12-22).
-    if (m.kind === 'offensive_window' || m.kind === 'exposure') { if (m.plan) { const g = groups.get(`plan:${m.plan}`) ?? []; g.push(m); groups.set(`plan:${m.plan}`, g); } continue; }
+    if (['offensive_window', 'exposure', 'board_gap', 'under_attack', 'damage_taken'].includes(m.kind)) {
+      if (m.opponent && m.kind !== 'offensive_window' && m.kind !== 'exposure') { const g = groups.get(`seat:${m.opponent}`) ?? []; g.push(m); groups.set(`seat:${m.opponent}`, g); }
+      if (m.plan) { const g = groups.get(`plan:${m.plan}`) ?? []; g.push(m); groups.set(`plan:${m.plan}`, g); } continue; }
     const named = [...ownCards].filter(name => m.summary.includes(name));
     for (const card of new Set([...(m.cards ?? []), ...named])) { const g = groups.get(`card:${card}`) ?? []; g.push(m); groups.set(`card:${card}`, g); }
     if (m.plan) { const g = groups.get(`plan:${m.plan}`) ?? []; g.push(m); groups.set(`plan:${m.plan}`, g); }
@@ -383,7 +508,8 @@ function episodes(moments, ownCards) {
     const turns = [...new Set(list.map(m => m.turn).filter(t => t != null))].sort((a, b) => a - b);
     if (list.length < 2 || turns.length < 2) continue;
     const decisions = [...new Set(list.flatMap(m => m.decisions))].sort((a, b) => a - b);
-    const [kind, name] = key.split(/:(.*)/su);
+    const [kind, seatOrName] = key.split(/:(.*)/su);
+    const name = kind === 'seat' ? `${seatOrName}'s side of the table` : seatOrName;
     out.push({ id: `e${out.length + 1}`, by: kind, name, turns, moments: list.map(m => m.id), decisions,
       summary: `${name}: ${list.length} moments over turns ${turns.join(', ')} (${[...new Set(list.map(m => m.kind))].join(', ')}).` });
   }
@@ -397,12 +523,13 @@ function episodes(moments, ownCards) {
 }
 
 /** Moments and episodes from one game's records. Pure: give it the parsed files. */
-export function momentsFromRecords({ meta = {}, result = {}, decisions = [], plans = [], interventions = [] } = {}) {
+export function momentsFromRecords({ meta = {}, result = {}, decisions = [], plans = [], interventions = [], events = [] } = {}) {
   const pos = positions(decisions);
   const terminal = result?.terminal;
   const found = [
     ...offenseWindows(pos, terminal), ...exposures(pos, terminal), ...quietTurns(pos, terminal), ...spellEffects(pos, terminal),
     ...engines(pos), ...attackLocks(pos), ...restraint(pos, terminal), ...lifeSwings(pos), ...planOutcomes(plans, decisions),
+    ...boardGaps(pos), ...blocks(pos, events, terminal), ...roundDamage(pos, events),
   ].sort((a, b) => (a.turn ?? 0) - (b.turn ?? 0) || (a.n ?? 0) - (b.n ?? 0));
   const mk = marks({ meta, result, decisions, interventions });
   const moments = found.map((m, i) => markMoment({ id: `m${i + 1}`, ...m }, mk));
@@ -423,5 +550,6 @@ export function gameMoments(dir) {
     decisions: readLines(path.join(dir, 'decisions.jsonl')),
     plans: readLines(path.join(dir, 'plans.jsonl')),
     interventions: readJson(path.join(dir, 'bridge-interventions.json'), {}).interventions ?? [],
+    events: readLines(path.join(dir, 'events.jsonl')),
   });
 }

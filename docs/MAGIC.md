@@ -289,7 +289,7 @@ The summary adds a planning block: planning calls and their accuracy, extra toke
 
 Every finished game is learned from the same way ([D-044](DECISIONS.md#d-044-every-finished-game-goes-through-one-learning-lifecycle-and-belief-changes-wait-for-review)). The stages, in order:
 1. **Filed.** The game is copied into Deck Memory's queue, and any live table talk is binned.
-2. **Key moments.** Code finds them in the decision records (`moments.json`).
+2. **Key moments.** Code finds them in the decision records (`moments.json`), including defense: a board gap followed turn by turn, each block, and rounds of heavy damage with gained and net life beside it.
 3. **Reflected.** Steve reflects on each one in his own words (`reflections.json`) and writes his postgame note from them.
 4. **Lessons.** Plain-rule lessons, each citing one moment and quoting his reflection, wait for your review.
 5. **Reviewed.** You approve or reject them in Deck Memory.
@@ -310,6 +310,8 @@ Every finished game is learned from the same way ([D-044](DECISIONS.md#d-044-eve
 
 - **When he recalls.** Twice over: at each turn's planning call, searching with the cards in his hand and in play on both sides plus his active goals and plans (5 memories shown); and at every decision he's asked, searching with the question, the stack and the choices (3 shown).
 - **The search** is the chat's own (`searchMemories`: words and meaning, salience, the score breakdown), with no appraisal and no mood: feelings don't shade a game's recall. Only memories the search matched are shown; one joined only by a link to a match is left out. Nothing recalled is saved back, and game recalls don't count toward chat's repetition.
+- **Applicability first** ([D-045](DECISIONS.md#d-045-memories-carry-structured-applicability-meaning-ranks-applicability-decides-eligibility)). A memory may say when it applies: situation tags that must hold, tags that must not, and decision types. Recall checks them against the board before ranking; a memory that doesn't apply is listed as filtered (`not_applicable`, or `situation_unknown` when the board wasn't read). Review cards show 🎯 the conditions, or that a memory has none.
+- **Meaning search status.** **✨ Recall tuning** shows 🧠 how many memories are indexed, ⟳ while indexing, or ⚠ when recall matches words only and why. Each recall row records whether meaning was used. The model lives in `data/embedding-model`.
 - **What he reads.** "Things you remember from past games:", one line each: "Brad taught you: …" for an instruction (your teaching stays under your name, D-016), "your note (mistake): …" for his own. The primer gains a short section: use one when it fits the board, ignore it when it doesn't.
 - **Records.** Every recall is a line in `recall.jsonl` (query, candidates, the memories shown, and the full selected / skipped / displaced breakdown), and on its decision or planning row as `recall`. `result.json` totals count recalls, memories shown and how often each memory id came up. The Table keeps the last 20 for the mind screen.
 

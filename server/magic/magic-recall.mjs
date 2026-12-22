@@ -7,7 +7,11 @@ import { lessonFor, lessonsFile, readLessons, trackRecordScore } from './lessons
 import { latestScoresForGame, readScores } from './scores.mjs';
 
 export const recallMagicMemory = async (text, deckScope = {}, replayEvidence = null) => {
-  const vector = await Promise.race([prepareMemoryQuery(text).catch(() => null), new Promise(resolve => setTimeout(resolve, 1500, null))]);
+  // The query's embedding, or why there is none: the record says when recall fell back to words (2026-12-22).
+  const TIMED_OUT = Symbol('timeout');
+  const got = await Promise.race([prepareMemoryQuery(text).catch(error => ({ error })), new Promise(resolve => setTimeout(resolve, 1500, TIMED_OUT))]);
+  const vector = got instanceof Uint8Array ? got : null;
+  const vectorReason = got === TIMED_OUT ? 'query embedding timed out (1.5 s)' : got?.error ? `query embedding failed: ${got.error.message}` : null;
   // Each memory carries its standing as a lesson: source, check against the record, track record (lessons.mjs).
   const rows = replayEvidence?.lessons ?? readLessons(lessonsFile());
   // ...and Brad's latest rating of each move it came from: the decision records it indexes (evidence.mjs).
@@ -30,6 +34,7 @@ export const recallMagicMemory = async (text, deckScope = {}, replayEvidence = n
   };
   const found = searchMemories(text, null, vector, null, {
     ...deckScope,
+    vectorReason,
     recallConfig: deckScope.recallConfig || getMagicRecallConfig(),
     trackRecordFn,
   });

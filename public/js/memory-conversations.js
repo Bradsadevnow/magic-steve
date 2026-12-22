@@ -382,6 +382,8 @@ export class MemoryConversations {
       element(this.document, 'h3', proposal.fact), element(this.document, 'p', proposal.rationale, 'subtext'));
     if (proposal.action === 'correction') row.append(element(this.document, 'p', `Current memory · ${proposal.target}`, 'subtext'));
     if (proposal.cardNames?.length) row.append(element(this.document, 'p', `🃏 ${proposal.cardNames.join(' · ')}`, 'memory-card-names'));
+    // When it may come up in a game (2026-12-22): checked before recall ranks anything, so worth reading before approving.
+    if (deckKind || proposal.appliesText) row.append(element(this.document, 'p', proposal.appliesText ? `🎯 ${proposal.action === 'support' ? 'Approving sets it to come up' : 'Comes up'} ${proposal.appliesText}` : '🎯 No conditions: may come up in any situation', 'memory-applies' + (proposal.appliesText ? '' : ' is-open')));
     // Hypotheses (Workshop 11): the playtest this belief tests, or why extraction left it unlinked.
     if (proposal.grounding?.hypothesis) row.append(element(this.document, 'p', `🔬 Tests hypothesis ${proposal.grounding.hypothesis.id} (revision ${proposal.grounding.hypothesis.revision})`, 'memory-hypothesis-tag'));
     else if (proposal.grounding?.hypothesisNote) row.append(element(this.document, 'p', `🔬 ${proposal.grounding.hypothesisNote}`, 'memory-hypothesis-tag is-unlinked'));

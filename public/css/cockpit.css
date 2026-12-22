@@ -6371,3 +6371,16 @@ button.pod-seat-head:hover, button.pod-seat-head[aria-pressed="true"] { backgrou
 .knowledge-proposal-node { color: #6b5a78; font-size: 0.9em; }
 .knowledge-proposal-why, .knowledge-proposal-when { font-size: 0.9em; color: #5d4b6a; }
 .knowledge-proposal-actions { display: flex; gap: 6px; margin-top: 6px; }
+
+/* Meaning search status on the Table's Recall tuning (2026-12-22). */
+.meaning-status { margin: 0 0 8px; padding: 5px 11px; border-radius: 999px; font-size: 0.85em; font-weight: 600; width: fit-content; }
+.meaning-status--on { background: linear-gradient(135deg, #e8fff4, #f3e8ff); color: #2f8a62; border: 1px solid #a9e6c9; box-shadow: 0 0 10px #b6f0d466; }
+.meaning-status--indexing { background: linear-gradient(90deg, #ffe3f6, #e9dcff, #ffe3f6); background-size: 200% 100%; animation: learn-shimmer 1.6s linear infinite; color: #8a2e9e; }
+.meaning-status--off { background: #fff0f0; color: #b23a48; border: 1px solid #f2b8bf; }
+.meaning-status--unknown { background: #f4f0f7; color: #6b5a78; }
+@media (prefers-reduced-motion: reduce) { .meaning-status--indexing { animation: none; } }
+
+/* A memory's conditions on review cards (2026-12-22). */
+.memory-applies { margin: 4px 0; padding: 2px 10px; width: fit-content; border-radius: 999px; font-size: 0.85em; font-weight: 600;
+  background: linear-gradient(135deg, #f3e8ff, #e8f4ff); color: #6a3fa0; border: 1px solid #d9c2f2; box-shadow: 0 0 8px #e2c8ff55; }
+.memory-applies.is-open { background: #fff8e6; color: #9a6a10; border-color: #f1d18a; box-shadow: none; }

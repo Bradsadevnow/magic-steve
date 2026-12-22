@@ -4,6 +4,14 @@ Updated December 22, 2026. Resume in the **Magic Steve** checkout on branch `mag
 
 ## Next session
 
+Defense moments, visible meaning search, and memory applicability (December 22, Brad, [D-045](DECISIONS.md#d-045-memories-carry-structured-applicability-meaning-ranks-applicability-decides-eligibility)).
+- **Why.** In `2026-12-22_17-05-04_knowledge` (Gemma 4 12B, pod) EdgarMage2's board outgrew his from turn 3 and he died on turn 8. Recall showed the same 17 brew memories at all 34 decisions on words alone (no embedding model in the fork). The bridge also cancelled his turn-5 and turn-7 casts (`mana_no_source`).
+- **Built:** `board_gap`, `under_attack`, `damage_taken` moments; meaning status in Recall tuning and in every recall row; background indexing; `applicability_json` on proposals and memories, checked before ranking.
+- **Checked read-only on that game:** the gap opens on turn 3 (creatures 2→10, power 4→20, life 40→7); the turn-8 block lost 32 life; one episode for Edgar's side.
+- **Copied** `data/embedding-model` from the main Steve (git-ignored).
+- **Next:** snapshot, then re-extract the Abzan brew (exchange 135, 37 memories, extracted by GPT) so its memories get conditions; then Reprocess → Redo from key moments on the game.
+- **Full suite:** 765/765, including the real-model retrieval test.
+
 One learning lifecycle for every game (December 22, Brad, [D-044](DECISIONS.md#d-044-every-finished-game-goes-through-one-learning-lifecycle-and-belief-changes-wait-for-review)). Not committed.
 - **Why.** Game 1 of the overnight Felothar batch (`2026-12-22_01-39-31_knowledge`) was extracted without reflection. Gemma made 3 candidates, all rejected, too specific, in mixed first and third person. The audit ([notes](../notes/2026-12-22-game-to-memory-audit.md)) found seven-odd paths from a game to a memory.
 - **Built:**

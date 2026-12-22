@@ -1,3 +1,4 @@
+import { normalizeApplicability } from './memory-applicability.mjs';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -557,6 +558,10 @@ export function initMemoryStore() {
   // Where a lesson applies (environment 24, knowledge-scope.mjs): format, own and opponent archetypes and themes, deck,
   // phases, decision types. One JSON column so a new dimension needs no migration; '{}' means unscoped (older lessons).
   ensureCols('knowledge_nodes', [['scope_json', "TEXT NOT NULL DEFAULT '{}'"]]);
+  // When a memory may come up (memory-applicability.mjs, 2026-12-22): written at extraction, reviewed, kept on approval.
+  ensureCols('memory_proposals', [['applicability_json', 'TEXT']]);
+  ensureCols('ltm_facts', [['applicability_json', 'TEXT']]);
+  ensureCols('deck_memory_revision_items', [['applicability_json', 'TEXT']]);
   // Evidence attaching and a reviewed promotion are revisions too (2026-12-22): widen an older table's op list, rows kept.
   const revisionsSql = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'knowledge_revisions'").get()?.sql ?? '';
   if (!revisionsSql.includes("'attach'")) {
@@ -957,6 +962,7 @@ export function stageMemoryProposal({
   cardNames = [],
   evidenceStatus = null,
   catalogCheck = null,
+  applicability = null,
 }) {
   const cleanKey = String(key || '')
     .trim()
@@ -1020,10 +1026,13 @@ export function stageMemoryProposal({
       resolvedStatus,
       catalogJson,
     );
+  const conditions = normalizeApplicability(applicability);
+  if (conditions) d.prepare('UPDATE memory_proposals SET applicability_json = ? WHERE id = ?').run(JSON.stringify(conditions), Number(info.lastInsertRowid));
 
   return {
     ...lineage,
     id: Number(info.lastInsertRowid),
+    applicability: conditions,
     proposedKey: cleanKey,
     fact: cleanFact,
     category,
@@ -1139,6 +1148,12 @@ function approveExtractedMemory(d, proposal, options) {
     if (proposal.memory_action === 'correction' && target.id !== same.id) {
       d.prepare("UPDATE ltm_facts SET status = 'superseded', superseded_by = ? WHERE id = ?").run(same.id, target.id);
     }
+    // Support brings its conditions to the memory it supports (2026-12-22, Brad: "support adds them"), so re-reading a
+    // conversation can give older memories conditions. Another proposal that lands on the same words only fills a gap.
+    const conditions = normalizeApplicability(proposal.applicability_json);
+    if (conditions && (proposal.memory_action === 'support' || !same.applicability_json)) {
+      d.prepare('UPDATE ltm_facts SET applicability_json = ? WHERE id = ?').run(JSON.stringify(conditions), same.id);
+    }
     if (scopeDeck) commitDeckMemoryRevision(d, scopeDeck, scopeBranch, `proposal:${proposal.id}:${proposal.memory_action}`);
     return withLineage(d.prepare('SELECT * FROM ltm_facts WHERE id = ?').get(same.id));
   }
@@ -1156,6 +1171,8 @@ function approveExtractedMemory(d, proposal, options) {
     ...options,
     evidenceStatus: proposal.evidence_status ?? options.evidenceStatus ?? null,
     catalogCheck: proposal.catalog_check_json ? (() => { try { return JSON.parse(proposal.catalog_check_json); } catch { return null; } })() : (options.catalogCheck ?? null),
+    // A correction rewords a belief; without conditions of its own it keeps the ones its target had.
+    applicability: proposal.applicability_json ?? (proposal.memory_action === 'correction' ? target?.applicability_json : null) ?? options.applicability ?? null,
   });
 }
 
@@ -1180,6 +1197,7 @@ export function admitFact({
   cardNames = [],
   evidenceStatus = null,
   catalogCheck = null,
+  applicability = null,
 }) {
   const d = getDb();
   const cleanKey = String(key || '')
@@ -1250,6 +1268,8 @@ export function admitFact({
       );
 
     const newId = Number(info.lastInsertRowid);
+    const conditions = normalizeApplicability(applicability);
+    if (conditions) d.prepare('UPDATE ltm_facts SET applicability_json = ? WHERE id = ?').run(JSON.stringify(conditions), newId);
     if (priorActive.length > 0) {
       const upd = d.prepare(`UPDATE ltm_facts SET status = 'superseded', superseded_by = ? WHERE id = ?`);
       for (const row of priorActive) {
@@ -1347,6 +1367,10 @@ export function mergeMemoryRows(d, ids, fact) {
     throw new Error('Memories from different decks can’t merge.');
   }
   if (new Set(rows.map(row => row.evidence_status ?? null)).size > 1) throw new Error('Memories with different evidence status can’t merge: link them instead.');
+  // Different conditions mean they come up at different times: a merge would widen or narrow one of them.
+  if (new Set(rows.map(row => JSON.stringify(normalizeApplicability(row.applicability_json)))).size > 1) {
+    throw new Error('Memories that apply in different situations can’t merge: link them instead.');
+  }
   const groundings = rows.map(row => { try { return JSON.parse(row.catalog_check_json || 'null'); } catch { return null; } }).filter(Boolean);
   const catalogCheck = groundings.length ? { ...groundings[0], ...(groundings.length > 1 && { merged: groundings.slice(1) }) } : null;
   const cardNames = [...new Set(rows.flatMap(row => { try { return JSON.parse(row.card_names_json || '[]'); } catch { return []; } }))];
@@ -1364,6 +1388,7 @@ export function mergeMemoryRows(d, ids, fact) {
       evidenceStatus: rows[0].evidence_status ?? null,
       catalogCheck,
       cardNames,
+      applicability: rows[0].applicability_json ?? null,
     });
     if (!saved) throw new Error('The merged memory could not be saved.');
     // admitFact replaces every active memory sharing the key, and reuses one that already says the same thing.

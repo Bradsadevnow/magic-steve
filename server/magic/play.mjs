@@ -605,8 +605,11 @@ export function buildSituatedContext(p, { ledger, recent = '', kind = 'decision'
     const v = e.versions?.at(-1);
     if (v?.text) plannerScopes[t].push({ id: e.id, text: v.text, ...(v.scope?.decisions?.length && { decisions: v.scope.decisions }) });
   }
+  // The situation tags a memory's conditions are checked against (memory-applicability.mjs); null when no board was read.
+  const facts = boardFacts(p);
   return {
     decisionType: inferDecisionType(p, kind),
+    tags: facts ? situationTags(facts) : null,
     phase: p?.context || null,
     activeStrategy: strategyEntry?.versions?.at(-1)?.text || '',
     activeObjectives,
@@ -787,6 +790,8 @@ async function playGameLoop({
     for (const m of memories) recalledIds.set(m.id, (recalledIds.get(m.id) || 0) + 1);
     row.recall = {
       query: text, ms: Math.round(clock() - t0), candidates: found?.candidates ?? 0, strategy: found?.strategy ?? null,
+      ...(found?.meaning ? { meaning: found.meaning } : {}),
+      ...(found?.situationTags !== undefined ? { situation_tags: found.situationTags, unconditioned: found.unconditioned } : {}),
       ...(found?.algorithm != null ? { algorithm: found.algorithm } : {}),
       ...(found?.recallWeights != null ? { recall_weights: found.recallWeights } : {}),
       ...(situated?.stateRevision != null ? { state_revision: situated.stateRevision } : {}),
@@ -815,6 +820,11 @@ async function playGameLoop({
     };
     totals.memory.recalls += 1;
     totals.memory.shown += memories.length;
+    if (found?.meaning && !found.meaning.used) {
+      totals.memory.words_only = (totals.memory.words_only ?? 0) + 1;
+      const why = found.meaning.reason || 'unknown';
+      totals.memory.words_only_why = { ...(totals.memory.words_only_why ?? {}), [why]: (totals.memory.words_only_why?.[why] ?? 0) + 1 };
+    }
     emit('recall', { ...recallFrame(row), ...row.recall });
     return block;
   }

@@ -1,3 +1,4 @@
+import { APPLICABILITY_PROMPT, describeApplicability, normalizeApplicability } from './memory-applicability.mjs';
 import { hypothesesFiled, linkHypotheses, withHypothesisCheck } from './magic/playtests.mjs';
 import { randomUUID } from 'node:crypto';
 import { callChat, extractJsonProposal, getJobsConfig } from './llm.mjs';
@@ -72,7 +73,8 @@ const brewLines = [
   // 2026-12-14: the same interview gave anywhere from 7 to 16 beliefs a run; Brad wants the fuller set.
   'Cover the whole conversation: every topic Steve answered (the deck’s identity, its key cards and synergies, mulligans, each stage of the game, removal and threats, recovering from a board wipe, changing plans) should yield at least one belief when he stated something specific to this deck, and each deliberate exclusion he explains is its own design belief with its reason. Keep distinct ideas as separate beliefs, one idea each, rather than merging several answers into one broad fact. There is no limit on how many beliefs: return as many as the conversation supports, and no more.',
   `Reply with one JSON object. Return {"proposals": []} if there is nothing worth keeping. Otherwise return ${brewLimitText} in this shape:`,
-  '{"proposals":[{"about":"steve","key":"stable_snake_case_key","fact":"one plain English belief naming its cards","category":"design|synergy|mulligan|game_plan|tactics|threats|instruction","action":"new|support|correction","targetId":null,"reason":"why this helps him pilot the deck","evidence":[{"turnId":123,"quote":"exact continuous excerpt"}]}]}',
+  '{"proposals":[{"about":"steve","key":"stable_snake_case_key","fact":"one plain English belief naming its cards","category":"design|synergy|mulligan|game_plan|tactics|threats|instruction","action":"new|support|correction","targetId":null,"reason":"why this helps him pilot the deck","applies":{"all":["early_game"],"none":[],"decision_types":[]},"evidence":[{"turnId":123,"quote":"exact continuous excerpt"}]}]}',
+  APPLICABILITY_PROMPT,
   ...shared,
 ];
 const brewPrompt = brewLines.join('\n');
@@ -164,13 +166,14 @@ export function getMemoryExchange(id) {
   const archive = d.prepare('SELECT turns_json FROM training_exchanges WHERE id = ?').get(id);
   const report = d.prepare('SELECT diagnostics_json FROM memory_extractions WHERE exchange_id = ?').get(id);
   const proposals = d.prepare(`SELECT p.id, p.proposed_key AS key, p.fact, p.category, p.rationale, p.status, p.provenance,
-    p.memory_action AS action, target.fact AS target, p.card_names_json, p.catalog_check_json
+    p.memory_action AS action, target.fact AS target, p.card_names_json, p.catalog_check_json, p.applicability_json
     FROM memory_proposals p LEFT JOIN ltm_facts target ON target.id = p.target_memory_id
     WHERE p.extraction_id = ? ORDER BY p.id`).all(id);
   return {
     ...describeExchange(row), turns: archivedTurns(archive.turns_json),
     ...(report?.diagnostics_json && { extractionDiagnostics: JSON.parse(report.diagnostics_json) }),
-    proposals: proposals.map(({ card_names_json: cards, catalog_check_json: check, ...proposal }) => ({ ...proposal,
+    proposals: proposals.map(({ card_names_json: cards, catalog_check_json: check, applicability_json: applies, ...proposal }) => ({ ...proposal,
+      applicability: normalizeApplicability(applies), appliesText: describeApplicability(applies) || null,
       ...(check && { grounding: (() => { try { return JSON.parse(check); } catch { return null; } })() }),
       cardNames: (() => { try { return JSON.parse(cards || '[]'); } catch { return []; } })(),
       evidence: memoryEvidence('proposal', proposal.id) })),
@@ -420,6 +423,13 @@ function validateProposals(completion, turns, targets, active, { selfOnly = fals
       prior.evidence.push(...evidence);
     } else unique.set(dedupeKey, { about, key, fact, action, targetId: target?.id ?? null, targetFact: target?.fact ?? null, category: item.category,
       rationale: item.reason.trim(), evidence, ...(grounding && { catalogCheck: grounding }),
+      // When it may come up (memory-applicability.mjs): unknown words are dropped and listed, never guessed.
+      ...(() => {
+        const unknown = [];
+        const applicability = normalizeApplicability(item.applies, unknown);
+        if (unknown.length && diagnostic) diagnostic.reasons = [...(diagnostic.reasons ?? []), `Dropped unknown condition words: ${unknown.join(', ')}.`];
+        return applicability ? { applicability } : {};
+      })(),
       // The hypothesis Steve says this belief is (Workshop 11), checked after card tagging by linkHypotheses.
       ...(brew && typeof item.hypothesis === 'string' && item.hypothesis.trim() && { hypothesis: item.hypothesis.trim() }),
       ...(diagnostic && { diagnostics: [diagnostic] }) });
@@ -749,7 +759,8 @@ export async function extractMemoryExchange(id, { again = false, callModel = cal
       'Keep lessons to repeat as well as lessons to change. A game result alone does not prove a strategy.',
       'For an instruction from Brad, quote his coaching and use category instruction; it needs no moment.',
       'Reply with one JSON object in exactly this shape. Return {"proposals":[]} when nothing qualifies.',
-      '{"proposals":[{"about":"steve","key":"stable_snake_case_key","fact":"When a seat is at or below the damage on board and has no untapped blockers, attack that seat, because removing a player ends their threats.","category":"tactics","action":"new","targetId":null,"reason":"why keep it","evidence":[{"turnId":10,"quote":"exact words from the reflection"}],"learning":{"moment":"m12","when":"applicable conditions","decisionEffect":"the choice it changes","reviseIf":"what would weaken it"}}]}',
+      '{"proposals":[{"about":"steve","key":"stable_snake_case_key","fact":"When a seat is at or below the damage on board and has no untapped blockers, attack that seat, because removing a player ends their threats.","category":"tactics","action":"new","targetId":null,"reason":"why keep it","evidence":[{"turnId":10,"quote":"exact words from the reflection"}],"learning":{"moment":"m12","when":"applicable conditions","decisionEffect":"the choice it changes","reviseIf":"what would weaken it"},"applies":{"all":["opponent_low_life"],"none":[],"decision_types":["declare_attackers"]}}]}',
+      APPLICABILITY_PROMPT,
       'Use the applicable category, such as tactics, game_plan, threats, synergy, mistake or reflection. Use action support or correction with an existing targetId only when the moment bears on that specific memory. "about" is always "steve": the lesson is his to use.',
       ...(workshopGame.records.matchup ? [
         `This game's matchup: ${matchupLine(workshopGame.records.matchup).replace(/^You are playing/u, 'The player played')} Set learning.against to "matchup" when the lesson is about facing this kind of opponent (the default), or "any" when it would hold against any opponent.`,
@@ -836,7 +847,7 @@ function readWorkshopDeck(d, id) {
 
 // The local shape (2026-12-20): Gemma left "evidence" out of 104 of 150 proposals when asked for the full shape, so each
 // belief leads with a plain quote and the app fills in the turn, the action and the rest.
-const LOCAL_SHAPE = '{"proposals":[{"quote":"exact words copied from Steve\'s answer","fact":"Steve believes … (naming the cards)","category":"design|synergy|mulligan|game_plan|tactics|threats|instruction","key":"stable_snake_case_key","reason":"why this helps him pilot the deck"}]}';
+const LOCAL_SHAPE = '{"proposals":[{"quote":"exact words copied from Steve\'s answer","fact":"Steve believes … (naming the cards)","category":"design|synergy|mulligan|game_plan|tactics|threats|instruction","key":"stable_snake_case_key","reason":"why this helps him pilot the deck","applies":{"all":["early_game"],"none":[],"decision_types":[]}}]}';
 const localBrewPrompt = brewLines.map(line => (line.startsWith('{"proposals":[{"about"') ? LOCAL_SHAPE : line))
   .join('\n') + '\nStart every proposal with "quote": copy one continuous passage from Steve\'s answer, word for word, that states the belief. For an instruction, copy Brad\'s words instead.';
 

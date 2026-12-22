@@ -69,6 +69,9 @@ export function commitDeckMemoryRevision(d, deckId, branch = 'main', reason = 'm
       f.created_at || now,
     );
   }
+  // Each memory's conditions travel with the snapshot a game pins (2026-12-22).
+  d.prepare(`UPDATE deck_memory_revision_items SET applicability_json = (SELECT f.applicability_json FROM ltm_facts f WHERE f.id = fact_id)
+    WHERE deck_id = ? AND branch = ? AND revision = ?`).run(cleanDeck, cleanBranch, nextRev);
   return nextRev;
 }
 
@@ -137,7 +140,7 @@ export function createDeckMemoryBranch({ deckId, newBranch, fromBranch = 'main',
       VALUES (?, ?, ?, ?, ?, 'active', NULL, ?, ?, ?, ?, ?, ?, ?, ?, 2, ?, ?, ?, ?, ?, ?)`);
 
     for (const item of snapshot.items) {
-      insertFact.run(
+      const copied = insertFact.run(
         item.key,
         item.fact,
         item.category,
@@ -158,6 +161,7 @@ export function createDeckMemoryBranch({ deckId, newBranch, fromBranch = 'main',
         item.evidence_status || 'untested_hypothesis',
         item.catalog_check_json ?? null,
       );
+      if (item.applicability_json) db.prepare('UPDATE ltm_facts SET applicability_json = ? WHERE id = ?').run(item.applicability_json, Number(copied.lastInsertRowid));
     }
 
     const rev = commitDeckMemoryRevision(db, cleanDeck, cleanNew, `branch_from:${cleanParent}@${parentRev}`);
@@ -236,7 +240,7 @@ export function restoreDeckMemoryRevision({ deckId, branch = 'main', revision, d
       (key, fact, category, provenance, confidence, status, proposal_id, digest, created_at, source_turn_ids, activity_refs_json, source_scope, kind, affect_json, moods_json, generation, deck_id, memory_branch, deck_version, card_names_json, evidence_status, catalog_check_json)
       VALUES (?, ?, ?, ?, ?, 'active', NULL, ?, ?, ?, ?, ?, ?, ?, ?, 2, ?, ?, ?, ?, ?, ?)`);
     for (const item of snapshot.items) {
-      insertFact.run(
+      const copied = insertFact.run(
         item.key,
         item.fact,
         item.category,
@@ -257,6 +261,7 @@ export function restoreDeckMemoryRevision({ deckId, branch = 'main', revision, d
         item.evidence_status || 'untested_hypothesis',
         item.catalog_check_json ?? null,
       );
+      if (item.applicability_json) db.prepare('UPDATE ltm_facts SET applicability_json = ? WHERE id = ?').run(item.applicability_json, Number(copied.lastInsertRowid));
     }
     const rev = commitDeckMemoryRevision(db, cleanDeck, cleanBranch, `restore:r${targetRev}`);
     db.exec('COMMIT');

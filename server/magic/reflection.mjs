@@ -20,7 +20,7 @@ export const REFLECTION_VERSION = 1;
 export const REFLECTION_LIMIT = 8;
 
 // What comes first when there are more than the limit: openings and exposures, then what paid off, then the rest.
-const PRIORITY = ['offensive_window', 'exposure', 'attack_lock', 'quiet_turn', 'spell_effect', 'repeated_use', 'held_back', 'life_trend', 'plan_outcome', 'life_swing'];
+const PRIORITY = ['offensive_window', 'board_gap', 'under_attack', 'exposure', 'damage_taken', 'attack_lock', 'quiet_turn', 'spell_effect', 'repeated_use', 'held_back', 'life_trend', 'plan_outcome', 'life_swing'];
 const rank = m => { const i = PRIORITY.indexOf(m.kind); return i === -1 ? PRIORITY.length : i; };
 const LABEL = {
   offensive_window: 'Offensive window', exposure: 'Exposure after attacking', quiet_turn: 'Main phase passed', spell_effect: 'After your spell',

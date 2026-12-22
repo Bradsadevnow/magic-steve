@@ -391,7 +391,7 @@ function rewordRow(d, id, fact) {
   if (!row) throw new Error('The memory changed before it could be reworded.');
   const lastId = d.prepare('SELECT max(id) AS id FROM ltm_facts').get().id;
   const saved = admitFact({ key: row.key, fact, category: row.category, provenance: row.provenance, confidence: row.confidence,
-    sourceTurnIds: turnsOf(row), sourceScope: row.source_scope, kind: row.kind, affect: null });
+    sourceTurnIds: turnsOf(row), sourceScope: row.source_scope, kind: row.kind, affect: null, applicability: row.applicability_json ?? null });
   if (!saved || saved.id <= lastId) throw new Error('The new wording matches a memory he already has.');
   if (saved.supersededIds.some(other => other !== id)) throw new Error('The new wording would replace another memory too.');
   d.prepare('UPDATE ltm_facts SET affect_json = ?, moods_json = ?, activity_refs_json = ? WHERE id = ?')
@@ -417,7 +417,7 @@ function correctRow(d, entry, now) {
   if (rejected) throw new Error('This correction was already dismissed in Memory.');
   const saved = admitFact({ key: row.key, fact: entry.fact, category: row.category, provenance: row.provenance,
     confidence: row.confidence, sourceTurnIds: [turnId], sourceScope: 'turns',
-    kind: row.kind, affect: null });
+    kind: row.kind, affect: null, applicability: row.applicability_json ?? null });
   if (saved?.supersededIds.length !== 1 || saved.supersededIds[0] !== id) {
     throw new Error('The correction would also affect another memory.');
   }

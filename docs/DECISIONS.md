@@ -429,3 +429,19 @@ A hand review of the batch found that every useful lesson came from setting the 
 - A game not filed by the lifecycle can't be extracted. Learn files it first.
 - [Operator guide](MAGIC.md#learning-from-a-game)
 
+## D-045 Memories carry structured applicability; meaning ranks, applicability decides eligibility (2026-12-22, status: accepted)
+
+**Context.** In the Felothar pod game (`2026-12-22_17-05-04_knowledge`, Gemma 4 12B) Steve was overrun by EdgarMage2's board from turn 3 and died on turn 8. Recall showed the same 17 brew memories at all 34 decisions, matched on words only: the fork had no embedding model, and nothing said so. The moment finder had no defense detectors, so the reflection only saw a life trend. Brad (December 22): defense moments must follow a threat while it builds, and separate damage taken from net life; meaning search must show its status, index new memories, say when it falls back, and be proven by a test; and turn ranges must not be read out of prose — "develop mana in turns 1–3" and "if you failed to develop mana in turns 1–3" name the same turns and apply at different times.
+
+**Decision.**
+- **Defense moments** (`MOMENTS_VERSION` 2): `board_gap` follows an opponent's board turn by turn once it is 4 power or 3 creatures ahead; `under_attack` is each block he declares, with attackers, pairings and combat damage; `damage_taken` is a round where gross damage reached a quarter of his starting life, with gained and net beside it and split by seat. Defense moments group into one episode per opposing seat. Lethal is a fact on a row, never the trigger.
+- **Applicability** (`server/memory-applicability.mjs`): a memory may carry `{all, none, decision_types}` built only from the situation tags (`SITUATION_TAGS`) and decision types. Extraction writes it; unknown words are dropped and listed; review shows it; approval, merge, reword, correction, deck snapshots, branches and restores keep it. Memories with different conditions don't merge. An approved **support** writes its conditions onto the memory it supports (Brad, December 22), so re-reading a conversation can condition older memories; an approved correction without conditions keeps its target's.
+- **Recall checks conditions before ranking.** A memory whose conditions don't hold is filtered out with reason `not_applicable`; if the board couldn't be read it is `situation_unknown` (unknown never means any). Planning ignores decision types (it covers the turn) but not tags. Unconditioned memories stay eligible and are counted in each recall row.
+- **Meaning search is visible.** `GET /api/magic/meaning-status` and the Recall tuning panel show model, indexed/total and the reason it is off. Every recall row records `meaning: {used, reason, unindexed}`; the game's totals count words-only recalls. Approved memories are indexed in the background. A query embedding has 1.5 s before recall falls back to words, saying so.
+
+**Consequence.**
+- `memory_proposals`, `ltm_facts` and `deck_memory_revision_items` gain `applicability_json`.
+- A test embeds with the real model and requires a memory sharing no words with the question to rank first; it skips loudly when the model is absent.
+- Old memories have no conditions until re-extracted.
+- [Operator guide](MAGIC.md#the-memory-rung)
+

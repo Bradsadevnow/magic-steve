@@ -72,7 +72,7 @@ import { getConversationPrompt, getLastPrompt, runGovernedTurn } from './turn.mj
 import { getConversationActivity, getCurrentActivity, changeActivity, listActivities } from './activities.mjs';
 import { getBehaviorDetail, getToolReceipt, latestCommittedBehaviorTurn, listBehaviorTurns, listToolReceipts, recordBehaviorEvent, recoverBehaviorTurns, saveBehaviorFeedback } from './behavior.mjs';
 import { setToolFrozen, toolsEnabled, toolState } from './tools/runtime.mjs';
-import { keepEpisode, listGuestMemories, listMemoryLibrary, MEMORY_RECALL_WINDOW, prepareMemoryQuery, refreshMemoryIndex, searchMemories } from './memory-recall.mjs';
+import { keepEpisode, listGuestMemories, listMemoryLibrary, MEMORY_RECALL_WINDOW, memoryIndexStatus, prepareMemoryQuery, refreshMemoryIndex, searchMemories } from './memory-recall.mjs';
 import { addMemoryLink, isSuggestingLinks, linkAfterReview, linkPassStatus, listMemoryLinks, listMemoryMerges, listReplacedMemories, removeMemoryLink, reviewMemoryLink, reviewMemoryMerge, startLinkPass } from './memory-links.mjs';
 import { listRetiredMemories, reviveMemory } from './memory-sleep.mjs';
 import { applyKnowledgeOp, getDomainTree, getKnowledgeNode, listDomains, listKnowledge, recordApplication } from './knowledge.mjs';
@@ -225,7 +225,11 @@ const workshop = createWorkshop({
 const gameLearning = createGameLearning({
   callModel: workshopModel,
   paused: () => commanderRuns.isCalibrating(),
-  onChange: (game, learning) => broadcast({ type: 'game_learning', game, learning }),
+  onChange: (game, learning) => {
+    broadcast({ type: 'game_learning', game, learning });
+    // Memories it admitted, merged or revised are indexed for meaning search right away.
+    if (learning?.status !== 'running') refreshMemoryIndex().catch(error => console.warn('Memory indexing:', error.message));
+  },
 });
 
 const magic = createMagicRuntime({
@@ -933,6 +937,12 @@ const server = http.createServer(async (req, res) => {
     } catch (error) {
       return sendJson(res, 400, { ok: false, error: error.message });
     }
+  }
+  // Whether meaning search can run and how much of the library it covers; asking also indexes what is missing (2026-12-22).
+  if (pathname === '/api/magic/meaning-status' && req.method === 'GET') {
+    const status = memoryIndexStatus();
+    if (status.missing && status.model && !status.indexing) refreshMemoryIndex().catch(error => console.warn('Memory indexing:', error.message));
+    return sendJson(res, 200, { ok: true, status });
   }
   if (pathname === '/api/magic/recall-config') {
     if (!isLocalRequest(req) || (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`)) {

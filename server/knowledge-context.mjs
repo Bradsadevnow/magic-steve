@@ -83,6 +83,11 @@ export function boardFacts(p = {}) {
   };
 }
 
+/** Every tag situationTags can produce: the vocabulary of a memory's conditions too (memory-applicability.mjs). */
+export const SITUATION_TAGS = Object.freeze(['early_game', 'mid_game', 'late_game', 'opponent_low_life', 'low_life',
+  'opponent_raw_lethal_pressure', 'ahead_on_board', 'behind_on_board', 'wide_board', 'opponent_wide', 'opponent_open',
+  'empty_hand', 'full_hand', 'mana_short', 'mana_rich', 'facing_attack', 'stack_active']);
+
 /**
  * Situation tags: the facts a principle's conditions talk about. Thresholds are for Commander at 40 life and are
  * deliberately coarse; a tag is a hint for ranking, never a rule.

@@ -186,7 +186,8 @@ test('a game goes through the whole lifecycle once: reflect, persona-free lesson
       const { turns } = JSON.parse(messages[1].content);
       const refl = turns.find(turn => turn.kind === 'reflection');
       const lesson = (key, fact) => ({ about: 'steve', key, category: 'tactics', action: 'new', reason: 'It cost the game.', fact,
-        evidence: [{ turnId: refl.id, quote }], learning: { moment: refl.moments[0], when: 'a seat is at or below the damage on board', decisionEffect: 'attack that seat', reviseIf: 'a fog stops it' } });
+        evidence: [{ turnId: refl.id, quote }], learning: { moment: refl.moments[0], when: 'a seat is at or below the damage on board', decisionEffect: 'attack that seat', reviseIf: 'a fog stops it' },
+        applies: { all: ['opponent_low_life', 'feeling_lucky'], decision_types: ['declare_attackers'] } });
       return reply({ proposals: [
         lesson('take_the_kill', 'When a seat is at or below the damage on board and has no untapped blockers, attack that seat.'),
         lesson('first_person', 'I should attack when my board is bigger.'),
@@ -216,7 +217,11 @@ test('a game goes through the whole lifecycle once: reflect, persona-free lesson
   assert.equal((await learning.learn(game)).status, 'waiting');
   assert.equal(steveCalls, asked, 'Learn again while waiting asks nothing');
 
+  assert.deepEqual(exchange.proposals[0].applicability, { all: ['opponent_low_life'], none: [], decision_types: ['declare_attackers'] }, 'unknown condition words are dropped');
+  assert.equal(exchange.proposals[0].appliesText, 'when opponent low life · at declare attackers', 'review shows when it comes up');
   assert.equal(memory.reviewProposal(exchange.proposals[0].id, 'approved').ok, true);
+  const admitted = memory.getDb().prepare("SELECT applicability_json FROM ltm_facts WHERE status = 'active' AND deck_id = 'workshop:abzan'").get();
+  assert.deepEqual(JSON.parse(admitted.applicability_json).all, ['opponent_low_life'], 'approval keeps the conditions');
   status = await learning.learn(game);
   assert.equal(status.status, 'done', status.failed?.error);
   assert.ok(jobs.includes('sleep') && jobs.includes('knowledge'));

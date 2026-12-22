@@ -5,6 +5,8 @@ import { DATA_DIR } from './memory.mjs';
 const MODEL = 'Xenova/all-MiniLM-L6-v2';
 const CACHE = path.join(DATA_DIR, 'embedding-model');
 export const EMBEDDING_VERSION = `${MODEL}:q8:mean:v1`;
+/** Whether the model is on disk (data/embedding-model). Without it every embedding is null and recall matches words only. */
+export const embeddingModelPresent = () => fs.existsSync(CACHE);
 let extractor;
 
 export async function embedMemoryText(text, { download = false } = {}) {

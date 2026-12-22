@@ -235,6 +235,7 @@ export class RecallTuning {
     this.capInputs = [...(document.getElementById('table-context-caps')?.querySelectorAll('[data-context-cap]') ?? [])];
     this.resetBtn = document.getElementById('table-recall-reset');
     this.statusEl = document.getElementById('table-recall-status');
+    this.meaningEl = document.getElementById('table-meaning-status');
     this.saveTimer = null;
     this.algorithmEl?.addEventListener('change', () => {
       this.syncMode();
@@ -334,6 +335,22 @@ export class RecallTuning {
       const res = await this.request('/api/magic/recall-config');
       if (res?.config) this.apply(res.config);
     } catch { /* server may not be ready during static tests */ }
+    void this.loadMeaning();
+  }
+
+  /** Meaning search on or off, and how much of the library is indexed; rechecked while indexing runs (2026-12-22). */
+  async loadMeaning() {
+    if (!this.meaningEl) return;
+    let status = null;
+    try { status = (await this.request('/api/magic/meaning-status'))?.status; } catch { /* shown as unknown */ }
+    const el = this.meaningEl;
+    el.className = 'meaning-status meaning-status--' + (!status ? 'unknown' : status.ready ? 'on' : status.indexing ? 'indexing' : 'off');
+    el.textContent = !status ? 'Meaning search: status unknown'
+      : status.ready ? `🧠 Meaning search on · ${status.indexed}/${status.active} memories indexed`
+        : status.indexing ? `⟳ Indexing for meaning search · ${status.indexed}/${status.active}`
+          : `⚠ Meaning search off — recall matches words only. ${status.reason ?? ''}`;
+    clearTimeout(this.meaningTimer);
+    if (status && !status.ready && status.model) this.meaningTimer = setTimeout(() => void this.loadMeaning(), 4000);
   }
 
   async save() {
