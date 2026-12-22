@@ -265,12 +265,15 @@ const PROMPTS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'prompts
  *      prompt opens with the hand's land count, what fewer than 3 means, and that a free mulligan keeps all 7; a
  *      nonbasic land's own "{T}: Add …" counts as first-drop mana; the planner is asked the pop-out's belief and
  *      staleness checks ("You rated X a low threat, but their attacks dealt you the most…") and answers with a fresh
- *      assess. */
+ *      assess.
+ *  72  Becoming a copy (Brad, 2026-12-22, from 2026-12-22_00-20-39 #162-#196, Mirage Mirror): an ability that makes
+ *      its own permanent "become a copy" says it changes that permanent and makes nothing new; its target pick says
+ *      the same; copy activations already on the stack are counted by target, since only the last to resolve counts. */
 export const TABLE_ENV_VERSION = 38;
 // ENV_VERSION is every format game's environment (Modern and Commander share it; Brad moved to Modern on 2026-12-17
 // for 2-player balance). It was COMMANDER_TABLE_ENV_VERSION, and the history above says "Commander only" for the
 // versions from before the move. TABLE_ENV_VERSION is the legacy Table's.
-export const ENV_VERSION = 71;
+export const ENV_VERSION = 72;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -1771,6 +1774,42 @@ export function costBeingPaid(p) {
   return { source, ability: source.rules.find(r => TAP_CREATURE_COST.test(r)), paying: [...(p.stack ?? [])].reverse().find(s => s.owner === me.name)?.name ?? null };
 }
 
+/**
+ * Environment 72 (Brad, 2026-12-22, from 2026-12-22_00-20-39 #162-#196): "becomes a copy" changes the permanent
+ * itself. He read Mirage Mirror ("{2}: {this} becomes a copy of target artifact, creature, enchantment, or land until
+ * end of turn") as making a second artifact, stacked three activations on Forge of Heroes for 6 mana, failed a fourth,
+ * and spent two more on opponents' turns. Notes what activating does and which copy effects already wait on the stack.
+ */
+const BECOMES_COPY = name => new RegExp(`(?:\\{this\\}|${String(name).replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')}) becomes a copy of`, 'iu');
+export function copyAbilityLines(p) {
+  const me = (p?.board ?? []).find(s => s?.is_you);
+  if (!me) return [];
+  const byId = new Map((me.battlefield ?? []).map(c => [String(c.id), c]));
+  const out = [];
+  for (const c of p.choices ?? []) {
+    if (c.action !== 'activate') continue;
+    const card = byId.get(String(c.id));
+    if (!card || !(card.rules ?? []).some(r => BECOMES_COPY(card.name).test(r))) continue;
+    const artifact = (card.card_types ?? []).some(t => /artifact/iu.test(t));
+    out.push(`${card.id} ${card.name}: activating turns ${card.name} itself into a copy of the target until end of turn. It makes no new permanent${artifact ? `, and while it copies a non-artifact it is not an artifact` : ''}.`);
+  }
+  const groups = new Map();
+  for (const s of p.stack ?? []) {
+    if (s.owner !== me.name || !s.source_id || !BECOMES_COPY(s.source_card ?? s.name).test(String(s.ability_text ?? ''))) continue;
+    const target = s.targets?.[0];
+    // The activation still choosing its target: say what the pick does.
+    if (!target) { out.push(`You are picking what ${s.source_id} ${s.source_card ?? s.name} becomes a copy of until end of turn. It changes into that permanent; no new permanent is made.`); continue; }
+    const key = `${s.source_id}|${target.id}`;
+    const g = groups.get(key) ?? { n: 0, source: `${s.source_id} ${s.source_card ?? s.name}`, target: `${target.id} ${String(target.name ?? '').replace(/\s*\[.*$|\s*\(.*$/u, '')}` };
+    g.n++;
+    groups.set(key, g);
+  }
+  for (const g of groups.values()) {
+    out.push(`Already on the stack: ${g.n} activation${g.n === 1 ? '' : 's'} of ${g.source} targeting ${g.target}. Each one only turns it into a copy again; the last to resolve decides what it is until end of turn.`);
+  }
+  return out;
+}
+
 /** The lines for a cost being paid: what it is, that it is not a target, and what passing does. */
 export function costPaymentLines(p) {
   const cost = costBeingPaid(p);
@@ -2066,6 +2105,7 @@ export function renderDecision(position, { recent = '', feasibility = false, pay
     }
     const spend = blockerSpendLine(p, pressure, isCombat || isBlocker);
     if (spend) out.push(spend);
+    out.push(...copyAbilityLines(p));
     const ownTargets = paying.length ? null : ownTargetsLine(p);
     if (ownTargets) out.push(ownTargets);
     // Environment 69: he passed this exact prompt and it came straight back.

@@ -258,3 +258,22 @@ test('whom to attack names the declared attackers, and combat prompts carry his 
   record.finish({ winner: null });
   assert.match(targetPrompt, /Your attack is already declared: p34 Stonecoil Serpent is attacking/u);
 });
+
+// 2026-12-22_00-20-39 #162-#196: Mirage Mirror read as making a second artifact; three activations stacked on one land.
+test('a "becomes a copy" ability says it changes the permanent itself, and names copies already on the stack', async () => {
+  const { copyAbilityLines } = await import('../server/magic/decide.mjs');
+  const mirror = { id: 'p66', name: 'Mirage Mirror', card_types: ['Artifact'], rules: ['{2}: {this} becomes a copy of target artifact, creature, enchantment, or land until end of turn.'] };
+  const ability = { owner: 'Steve', source_id: 'p66', source_card: 'Mirage Mirror', name: 'Mirage Mirror', ability_text: '{2}: Mirage Mirror becomes a copy of target artifact, creature, enchantment, or land until end of turn.' };
+  const board = [{ name: 'Steve', is_you: true, battlefield: [mirror, { id: 'p76', name: 'Forge of Heroes', is_land: true }] }];
+  const activate = { board, choices: [{ id: 'p66', name: 'Mirage Mirror', action: 'activate' }],
+    stack: [1, 2].map(() => ({ ...ability, targets: [{ id: 'p76', name: 'Forge of Heroes [tapped] (yours)' }] })) };
+  assert.deepEqual(copyAbilityLines(activate), [
+    'p66 Mirage Mirror: activating turns Mirage Mirror itself into a copy of the target until end of turn. It makes no new permanent, and while it copies a non-artifact it is not an artifact.',
+    'Already on the stack: 2 activations of p66 Mirage Mirror targeting p76 Forge of Heroes. Each one only turns it into a copy again; the last to resolve decides what it is until end of turn.',
+  ]);
+  const picking = { board, choices: [{ id: 'p76', name: 'Forge of Heroes', target_type: 'permanent' }], stack: [ability] };
+  assert.deepEqual(copyAbilityLines(picking), ['You are picking what p66 Mirage Mirror becomes a copy of until end of turn. It changes into that permanent; no new permanent is made.']);
+  const pump = { board: [{ name: 'Steve', is_you: true, battlefield: [{ id: 'p9', name: 'Shade', rules: ['{B}: {this} gets +1/+1 until end of turn.'] }] }],
+    choices: [{ id: 'p9', action: 'activate' }], stack: [{ owner: 'Steve', source_id: 'p9', source_card: 'Shade', ability_text: '{B}: Shade gets +1/+1 until end of turn.', targets: [] }] };
+  assert.deepEqual(copyAbilityLines(pump), [], 'stacking a pump adds up; no note');
+});

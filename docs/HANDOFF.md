@@ -4,6 +4,11 @@ Updated December 21, 2026. Resume in the **Magic Steve** checkout on branch `mag
 
 ## Next session
 
+Environment 72, becoming a copy (December 22, Brad). In `2026-12-22_00-20-39_knowledge` (environment 69), Steve misread Mirage Mirror ("{2}: {this} becomes a copy of target … until end of turn").
+- **What he did.** He read it as making "a second artifact" for Metalwork Colossus. At #166–#173 he stacked three activations on Forge of Heroes for 6 mana, and a fourth failed for lack of mana. At #185 and #196 he spent two more on opponents' turns.
+- **The fix.** The activation now says it changes the Mirror itself and makes nothing new; while it copies a non-artifact, it isn't an artifact. The target pick says the same, and copy activations already on the stack are counted by target.
+- **Checked.** Re-rendering #166, #167, #169, #172 and #186 from the record.
+
 Environment 71, the hand and the read plainly (December 22, Brad). Steve died in `2026-12-22_00-06-58_knowledge` (environment 69).
 - **The keep.** At #1, on a free mulligan, he kept a one-land hand: Arch of Orazca and six spells costing 3 to 7. He wrote "a solid mana base", stayed on three lands into round 5, and lost his only blockers early.
 - **What the prompt showed.** The opening-hand section said "Lands in hand: 1", then listed all six spells as "unknown". It couldn't read Arch's {C}.
