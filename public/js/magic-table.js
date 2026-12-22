@@ -1011,7 +1011,7 @@ export class MagicTable {
     if (g.status === 'finished') {
       const r = g.result || {};
       const who = r.winner === 'steve' ? 'Steve won! 🎉' : r.winner === 'opponent' ? 'Steve lost.' : 'Game over.';
-      const filed = g.filed?.workshop && g.filed.ok ? ' Saved to Workshop.' : g.filed ? (g.filed.ok === false ? ` Not filed: ${g.filed.error}` : ` Filed as conversation #${g.filed.archiveId}.`) : '';
+      const filed = g.filed ? (g.filed.ok === false ? ` Not filed: ${g.filed.error}` : ` Filed for learning (conversation #${g.filed.exchangeId}).`) : '';
       return `${who} (${r.end_reason}) · ${how}.${filed}`;
     }
     const paused = table.controls?.paused

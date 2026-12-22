@@ -152,7 +152,7 @@ test('Phase 3-5: evidence admission, domain-aware recall, and sleep consolidatio
   const { closeMemoryStore, initMemoryStore } = await load('memory.mjs');
   const { getKnowledgeNode, listKnowledge } = await load('knowledge.mjs');
   const { ensureMtgDomain } = await load('knowledge-domains/mtg.mjs');
-  const { admitKnowledgeFromEvidence } = await load('knowledge-admission.mjs');
+  const { listKnowledgeProposals, reviewKnowledgeProposal } = await load('knowledge-proposals.mjs');
   const { buildMtgKnowledgeQuery, recallKnowledge } = await load('knowledge-recall.mjs');
   const { consolidateDomainKnowledge } = await load('knowledge-sleep.mjs');
   const db = initMemoryStore();
@@ -187,14 +187,19 @@ test('Phase 3-5: evidence admission, domain-aware recall, and sleep consolidatio
     }),
   });
 
-  const adm = await admitKnowledgeFromEvidence({
+  const adm = await consolidateDomainKnowledge({
     domain: 'mtg',
     evidence: [{ ref: 'score:g1:d4', summary: 'Brad scored 1 Weak: saved Hired Claw instead of suiciding', stance: 'supporting' }],
     callModel: fakeEstablish,
     db,
   });
-  assert.equal(adm.applied.length, 1);
+  assert.equal(adm.proposed.length, 1);
   assert.equal(adm.rejected.length, 1, 'ungrounded op rejected');
+  assert.equal(listKnowledge({ domain: 'mtg' }, { db }).length, 0, 'a new principle waits for Brad');
+  const [establish] = listKnowledgeProposals({ domain: 'mtg' }, { db });
+  const approved = reviewKnowledgeProposal(establish.id, 'approved', { db });
+  assert.equal(approved.status, 'approved');
+  assert.equal(getKnowledgeNode(approved.node_id, { db }).standing, 'hypothesis', 'born a hypothesis even when proposed as supported');
 
   const q = buildMtgKnowledgeQuery({
     p: {
@@ -216,7 +221,7 @@ test('Phase 3-5: evidence admission, domain-aware recall, and sleep consolidatio
   assert.match(rec.rendered, /Threat preservation/);
   assert.match(rec.rendered, /Exceptions: Lethal damage/);
 
-  const nodeId = adm.applied[0].node.id;
+  const nodeId = approved.node_id;
   const sleepOut = await consolidateDomainKnowledge({
     domain: 'mtg',
     evidence: [{ ref: 'game:2:d7', summary: 'Favorable combat trick made the attack worth it', stance: 'supporting' }],
@@ -227,9 +232,14 @@ test('Phase 3-5: evidence admission, domain-aware recall, and sleep consolidatio
     }),
     db,
   });
-  assert.equal(sleepOut.applied.length, 1);
+  assert.deepEqual([sleepOut.attached.length, sleepOut.proposed.length], [1, 1], 'the evidence attaches; the exception is proposed');
+  const attached = getKnowledgeNode(nodeId, { db });
+  assert.deepEqual(attached.exceptions, ['Lethal damage'], 'an exception changes where it applies, so it waits for review');
+  assert.equal(attached.evidence_refs.find(r => r.ref === 'game:2:d7').stance, 'contradictory');
+  const [exception] = listKnowledgeProposals({ domain: 'mtg' }, { db });
+  assert.equal(reviewKnowledgeProposal(exception.id, 'approved', { db }).status, 'approved');
   const updated = getKnowledgeNode(nodeId, { db });
-  assert.equal(updated.revision, 2);
+  assert.equal(updated.revision, attached.revision + 1);
   assert.deepEqual(updated.exceptions, ['Lethal damage', 'Favorable combat tricks']);
   assert.equal(listKnowledge({ domain: 'mtg' }, { db }).length, 1);
 });
@@ -283,8 +293,8 @@ test('unified consolidation: incremental processing, failure isolation, and unsc
     db,
   });
   assert.equal(calls, 1);
-  assert.equal(r1.applied.length, 1);
-  assert.equal(r1.applied[0].node.standing, 'hypothesis');
+  assert.equal(r1.proposed.length, 1);
+  assert.equal(listKnowledge({ domain: 'mtg' }, { db }).length, 0, 'proposed, not applied');
 
   // Re-running with the same evidence skips it completely (no duplicate reinforcement).
   const r2 = await consolidateDomainKnowledge({
@@ -310,6 +320,7 @@ test('evidence is consumed only when a knowledge update commits', async (t) => {
     { ref: 'exchange:1:record:0', authority: 'authoritative_record', summary: 'Game 1: Steve won racing with fliers.' },
     { ref: 'exchange:1:steve:1', authority: 'steve_interpretation', summary: 'I raced instead of blocking.' },
   ];
+  (await load('knowledge-proposals.mjs')).ensureKnowledgeProposals(db);
   const processed = () => db.prepare('SELECT count(*) n FROM knowledge_processed_evidence').get().n;
   const establish = (refs = ['exchange:1:record:0']) => ({ op: 'establish', buckets: ['aggro'], topic: 'reach', title: 'Race with fliers',
     principle: 'Race in the air when the ground is stalled.', standing: 'hypothesis', reason: 'Game 1', evidence_refs: refs });
@@ -324,12 +335,13 @@ test('evidence is consumed only when a knowledge update commits', async (t) => {
   // A crash after the changes apply but before the marks land rolls the whole update back.
   db.exec("CREATE TRIGGER fail_mark BEFORE INSERT ON knowledge_processed_evidence BEGIN SELECT RAISE(ABORT, 'disk hiccup'); END");
   await assert.rejects(consolidateDomainKnowledge({ evidence, callModel: reply(JSON.stringify({ ops: [establish()] })), db }), /disk hiccup/u);
-  assert.equal(listKnowledge({ domain: 'mtg' }, { db }).length, 0, 'the applied change rolled back with the failed mark');
+  assert.equal(db.prepare('SELECT count(*) n FROM knowledge_proposals').get().n, 0, 'the staged proposal rolled back with the failed mark');
+  assert.equal(listKnowledge({ domain: 'mtg' }, { db }).length, 0);
   assert.equal(processed(), 0);
   db.exec('DROP TRIGGER fail_mark');
 
   const ok = await consolidateDomainKnowledge({ evidence, maxEvidence: 1, callModel: reply(JSON.stringify({ ops: [establish()] })), db });
-  assert.deepEqual([ok.applied.length, ok.processedCount, ok.remaining], [1, 1, 1], 'one item a call here; the other waits');
+  assert.deepEqual([ok.proposed.length, ok.processedCount, ok.remaining], [1, 1, 1], 'one item a call here; the other waits');
   const quiet = await consolidateDomainKnowledge({ evidence, callModel: reply('{"ops":[]}'), db });
   assert.equal(quiet.processedCount, 1, 'a clean "nothing to learn" consumes its evidence');
   assert.equal(processed(), 2);
@@ -341,6 +353,8 @@ test('a disagreeing game contests a settled principle instead of rewriting it, a
   const { applyKnowledgeOp, getKnowledgeNode, listKnowledge } = await load('knowledge.mjs');
   const { ensureMtgDomain } = await load('knowledge-domains/mtg.mjs');
   const { consolidateDomainKnowledge } = await load('knowledge-sleep.mjs');
+  const { listKnowledgeProposals, reviewKnowledgeProposal } = await load('knowledge-proposals.mjs');
+  const approveAll = () => listKnowledgeProposals({ domain: 'mtg' }, { db }).map(p => reviewKnowledgeProposal(p.id, 'approved', { db }).status);
   const { renderKnowledgeBlock } = await load('knowledge-recall.mjs');
   const db = initMemoryStore();
   setCleanup(() => closeMemoryStore());
@@ -355,6 +369,8 @@ test('a disagreeing game contests a settled principle instead of rewriting it, a
   assert.equal(getKnowledgeNode(node.id, { db }).principle, 'Hold removal for the real threat.');
 
   await run([{ op: 'contest', node_id: node.id, reason: 'Held removal and lost to a flier', evidence_refs: ['g3'] }], loss);
+  assert.equal(getKnowledgeNode(node.id, { db }).standing, 'supported', 'the losing game attaches against it; the contest waits for Brad');
+  assert.deepEqual(approveAll(), ['approved']);
   await run([{ op: 'reinforce', node_id: node.id, reason: 'Held removal and won', evidence_refs: ['g4'] }],
     [{ ref: 'g4', authority: 'authoritative_record', summary: 'Held removal for the bomb and won.' }]);
   const [kept] = listKnowledge({ domain: 'mtg' }, { db });
@@ -365,5 +381,6 @@ test('a disagreeing game contests a settled principle instead of rewriting it, a
 
   const coaching = [{ ref: 'coach:1', authority: 'human_coaching', summary: 'Brad: hold it unless a flier is racing you.' }];
   await run([{ op: 'refine', node_id: node.id, conditions: 'Unless a flier is racing you.', reason: 'Brad settled it', evidence_refs: ['coach:1'] }], coaching);
+  assert.deepEqual(approveAll(), ['approved']);
   assert.equal(getKnowledgeNode(node.id, { db }).conditions, 'Unless a flier is racing you.', 'Brad’s coaching can refine it');
 });

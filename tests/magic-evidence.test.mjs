@@ -85,18 +85,14 @@ test('memories index decision records; bedtime reads the records with Brad\'s ra
   memory.initMemoryStore();
   const evidence = await load('magic/evidence');
   const consolidation = await load('consolidation');
-  const debrief = await load('magic/debrief');
+  const { fileGameExchange } = await load('deck-memory');
+  const { gameConversation } = await load('magic/file-game');
   const games = path.join(root, 'data', 'magic', 'games');
   const folder = writeGame(games);   // no ratings yet: the game is filed first
 
-  // File the game the way the server does; the postgame turn is faked.
-  const runTurn = async ({ message, sessionId }) => {
-    const userTurn = memory.appendStmTurn({ sessionId, role: 'user', content: message });
-    const assistantTurn = memory.appendStmTurn({ sessionId, role: 'assistant', content: 'I pushed too hard on turn 5.' });
-    return { ok: true, userTurn, assistantTurn, response: 'I pushed too hard on turn 5.' };
-  };
-  const filed = await debrief.debriefGame(folder, { runTurn });
-  const turns = JSON.parse(memory.getDb().prepare('SELECT turns_json FROM training_exchanges WHERE id = ?').get(filed.archiveId).turns_json);
+  // File the game the way the lifecycle's first stage does.
+  const filed = fileGameExchange({ gameId: GAME, turns: gameConversation(folder).turns });
+  const turns = JSON.parse(memory.getDb().prepare('SELECT turns_json FROM training_exchanges WHERE id = ?').get(filed.exchangeId).turns_json);
   const inGame = turns.find((x) => x.kind === 'in_game');
   assert.deepEqual(inGame.decisions, [54, 57], 'the saved turns keep their decisions');
 

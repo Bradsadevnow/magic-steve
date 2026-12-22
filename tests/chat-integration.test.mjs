@@ -433,7 +433,7 @@ test('cockpit API streams drafts, commits once, persists thinking, and aborts cl
   assert.equal(imageOnly.ok, false);
   assert.match(imageOnly.error, /empty/);
 
-  // A finished Workshop loss is available for extraction even when Steve's recap reply is invalid.
+  // Filing a finished Workshop game files it once, learns nothing yet, and a second File finds it already filed.
   const gameId = '2026-12-17_12-00-00_knowledge';
   const gameDir = path.join(root, 'data', 'magic', 'games', gameId);
   fs.mkdirSync(gameDir, { recursive: true });
@@ -444,8 +444,10 @@ test('cockpit API streams drafts, commits once, persists thinking, and aborts cl
   }));
   fs.writeFileSync(path.join(gameDir, 'result.json'), JSON.stringify({ end_reason: 'player_dead', winner: 'opponent', events: 1 }));
   const fileGame = () => post(`/api/magic/games/${gameId}/file`, {});
-  assert.match((await (await fileGame()).json()).error, /saved in Deck Memory/);
-  assert.match((await (await fileGame()).json()).error, /saved in Deck Memory/);
+  const filed = await (await fileGame()).json();
+  assert.equal(filed.ok, true, filed.error);
+  assert.equal(filed.learning.stage, 'filed');
+  assert.equal((await (await fileGame()).json()).exchangeId, filed.exchangeId, 'filing twice files once');
   const scope = '?deckId=' + encodeURIComponent(deckId);
   const memoryResponse = await (await fetch(base + '/api/memory/exchanges' + scope)).json();
   assert.equal(memoryResponse.exchanges.length, 1);
@@ -453,4 +455,5 @@ test('cockpit API streams drafts, commits once, persists thinking, and aborts cl
   assert.match(archivedGame.exchange.turns.at(-1).text, /Steve lost/);
   assert.deepEqual(archivedGame.exchange.proposals, []);
   assert.equal(fs.existsSync(path.join(gameDir, 'workshop-recap.json')), false);
+  assert.equal(fs.existsSync(path.join(gameDir, 'learning.json')), true);
 });

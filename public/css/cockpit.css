@@ -4016,6 +4016,22 @@ body.dock-folded .dock-unread { top: 12px; right: 12px; }
 .workshop-game { padding: 8px 0; border-bottom: 1px solid #9e6da638; }
 .workshop-game p { margin-top: 6px; }
 .workshop-game-record { max-height: 380px; overflow: auto; }
+/* The learning lifecycle on each game card (2026-12-22): one chip that glows while Steve works. */
+.learn-chip { display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; padding: 1px 9px; border-radius: 999px; font-size: 0.78em; font-weight: 600;
+  background: #f6e8ff; color: #7a3d96; border: 1px solid #d9b3ef; vertical-align: 1px; }
+.learn-chip--running { background: linear-gradient(90deg, #ffe3f6, #e9dcff, #ffe3f6); background-size: 200% 100%; animation: learn-shimmer 1.6s linear infinite;
+  box-shadow: 0 0 10px #f3a6ff88; color: #8a2e9e; }
+.learn-chip--failed { background: #fff0f0; color: #b23a48; border-color: #f2b8bf; }
+.learn-chip--waiting { background: #fff8e6; color: #9a6a10; border-color: #f1d18a; }
+.learn-chip--done { background: linear-gradient(135deg, #e8fff4, #f3e8ff); color: #2f8a62; border-color: #a9e6c9; box-shadow: 0 0 8px #b6f0d455; }
+@keyframes learn-shimmer { to { background-position: -200% 0; } }
+@media (prefers-reduced-motion: reduce) { .learn-chip--running { animation: none; } }
+.learn-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0; }
+.learn-from { font-size: 0.85em; }
+.learn-error { color: #b23a48; }
+.learn-waiting { color: #9a6a10; }
+.learn-all { display: flex; justify-content: flex-end; padding: 4px 0 8px; }
+.btn.glow { box-shadow: 0 0 10px #f3a6ff99; }
 .workshop-game-record article { padding: 8px 0; border-bottom: 1px solid #9e6da638; }
 .workshop-chat-log { max-height: min(54vh, 560px); padding: 3px 0; }
 .workshop-chat-log li { margin-bottom: 14px; }
@@ -6340,3 +6356,18 @@ button.pod-seat-head:hover, button.pod-seat-head[aria-pressed="true"] { backgrou
 .pp-repair-op.is-first_pass { border-color: #6effa866; color: #b7ffcf; }
 .pp-repair-op.is-syntax_repaired { border-color: #8fb4ff66; color: #c2d6ff; }
 .pp-repair-op.is-targeted_repair { border-color: #ff9be866; color: #ffd0f4; background: #ff74c814; }
+
+/* Proposed knowledge changes (2026-12-22): what Steve wants to believe, waiting for Brad. */
+.knowledge-proposals { margin: 10px 0 14px; padding: 12px 14px; border-radius: 16px; border: 1px solid #e3c2f5;
+  background: radial-gradient(circle at 12% 0%, #fff4fd, #f6eeff 60%, #eef6ff); box-shadow: 0 0 18px #e7b8ff55; }
+.knowledge-proposals-title { margin: 0 0 8px; font-size: 1rem; color: #7a3d96; }
+.knowledge-proposals-title::after { content: ' ✦'; color: #f39bd7; animation: learn-twinkle 2.4s ease-in-out infinite; }
+@keyframes learn-twinkle { 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .knowledge-proposals-title::after { animation: none; } }
+.knowledge-proposal-list { display: grid; gap: 8px; }
+.knowledge-proposal { padding: 9px 11px; border-radius: 12px; background: #ffffffcc; border: 1px solid #ead6f7; }
+.knowledge-proposal p { margin: 4px 0; overflow-wrap: anywhere; }
+.knowledge-proposal-verb { color: #8a2e9e; }
+.knowledge-proposal-node { color: #6b5a78; font-size: 0.9em; }
+.knowledge-proposal-why, .knowledge-proposal-when { font-size: 0.9em; color: #5d4b6a; }
+.knowledge-proposal-actions { display: flex; gap: 6px; margin-top: 6px; }

@@ -5,10 +5,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
-import { pickForReflection, momentText, reflectOnUnits, reflectOnGame, savedReflectionTurns } from '../server/magic/reflection.mjs';
+import { pickForReflection, momentText, reflectOnUnits, reflectOnMoments, readReflectionTurns } from '../server/magic/reflection.mjs';
 import { checkMomentLesson } from '../server/magic/lesson-grounding.mjs';
-import { JUDGMENT_WORDS, ownWords } from '../server/magic/moments.mjs';
+import { JUDGMENT_WORDS, MOMENTS_VERSION, ownWords } from '../server/magic/moments.mjs';
 
 const moment = (id, kind, extra = {}) => ({ id, kind, turn: 5, n: 10, decisions: [10], cards: [], summary: `${kind} facts.`, facts: {}, flags: [], needs_review: false, ...extra });
 
@@ -77,17 +76,18 @@ function writeGame(folder) {
     terminal: { final_life: { life: [{ seat: 'Steve', life: -2 }] }, ending: { events: ['Steve lost the game due life is 0 or less'] } } }));
 }
 
-test('reflecting on a game writes evidence and interpretation apart, once, and the filed view shows both', async t => {
+test('reflecting on a game writes evidence and interpretation apart, and a second run reuses what is unchanged', async t => {
   const folder = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'reflect-')), '2026-12-22_09-00-00_knowledge');
   t.after(() => fs.rmSync(path.dirname(folder), { recursive: true, force: true }));
   writeGame(folder);
   let calls = 0;
   const callModel = async () => { calls++; return { model: 'fixture', content: '{"reflection":"Ezuri was at 3 and Felothar deals 5. I held back and took 10.","stance":"change","applies_when":"a seat is at or below my damage with no blockers"}' }; };
-  const first = await reflectOnGame(folder, { callModel });
+  const first = await reflectOnMoments(folder, { callModel });
   assert.equal(calls, 1);
   const evidence = JSON.parse(fs.readFileSync(path.join(folder, 'moments.json'), 'utf8'));
   const interpretation = JSON.parse(fs.readFileSync(path.join(folder, 'reflections.json'), 'utf8'));
   assert.equal(evidence.kind, 'evidence');
+  assert.equal(evidence.version, MOMENTS_VERSION);
   assert.equal(interpretation.kind, 'interpretation');
   assert.ok(!JSON.stringify(evidence).includes('I held back and took 10'), 'his words never enter the evidence file');
   const window = evidence.moments.find(m => m.kind === 'offensive_window');
@@ -95,72 +95,20 @@ test('reflecting on a game writes evidence and interpretation apart, once, and t
   assert.deepEqual(interpretation.reflections[0].moments, [window.id]);
   assert.deepEqual(first.turns.map(turn => turn.kind), ['moment', 'reflection']);
   assert.match(first.turns[1].content, /^\(m\d+\) Ezuri was at 3/u);
-  await reflectOnGame(folder, { callModel });
-  assert.equal(calls, 1, 'a second run reuses what was written');
-  assert.deepEqual(savedReflectionTurns(folder).map(turn => turn.content), first.turns.map(turn => turn.content));
+  await reflectOnMoments(folder, { callModel });
+  assert.equal(calls, 1, 'a second run reuses the reflection on the same evidence');
+  assert.deepEqual(readReflectionTurns(folder).map(turn => turn.content), first.turns.map(turn => turn.content));
 });
 
-test('a filed game takes the reflection once, then extraction keeps only lessons citing a moment and his reflection', async t => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'steve-reflect-db-'));
-  fs.cpSync(path.resolve('server'), path.join(root, 'server'), { recursive: true });
-  fs.mkdirSync(path.join(root, 'public', 'js'), { recursive: true });
-  for (const f of ['sse.js', 'card-mentions.js']) fs.copyFileSync(path.resolve('public/js', f), path.join(root, 'public/js', f));
-  fs.mkdirSync(path.join(root, 'data', 'cards'), { recursive: true });
-  fs.writeFileSync(path.join(root, 'data', 'cards', 'catalog.json'), JSON.stringify({ cards: [{ name: 'Felothar the Steadfast', identity: 'WBG' }] }));
-  const load = rel => import(pathToFileURL(path.join(root, 'server', rel)).href);
-  const memory = await load('memory.mjs');
-  const { fileWorkshopGameExchange, appendWorkshopGameTurns } = await load('deck-memory.mjs');
-  const { extractMemoryExchange, getMemoryExchange } = await load('memory-extraction.mjs');
-  const { gamesDir } = await load('magic/record.mjs');
-  const reflection = await load('magic/reflection.mjs');
-  const env = { STEVE_JOBS_BRAIN: 'openai', STEVE_OPENAI_API_KEY: 'fixture-key' };
-  const previous = Object.fromEntries(Object.keys(env).map(k => [k, process.env[k]]));
-  Object.assign(process.env, env);
-  memory.initMemoryStore();
-  t.after(() => {
-    memory.closeMemoryStore();
-    for (const [k, v] of Object.entries(previous)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
-    fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
-  });
-  const game = '2026-12-22_09-00-00_knowledge';
-  const deckId = 'workshop:abzan';
-  const folder = path.join(gamesDir(), game);
+test('a reflection that failed is asked again on the next run, and only that one', async t => {
+  const folder = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'reflect-')), '2026-12-22_09-00-00_knowledge');
+  t.after(() => fs.rmSync(path.dirname(folder), { recursive: true, force: true }));
   writeGame(folder);
-  const filed = fileWorkshopGameExchange({ gameId: game, deckId, turns: [
-    { role: 'user', kind: 'table', game_turn: 12, decisions: [1], content: 'Turn 12 (Steve):\nSteve was asked, in order:\n1. #1 Select attackers -> passed' },
-    { role: 'assistant', kind: 'in_game', game_turn: 12, decisions: [1], content: '1. (#1) I keep Felothar back to block.' },
-  ] });
-  const quote = 'Ezuri was at 3 and Felothar deals 5.';
-  const reflected = await reflection.reflectOnGame(folder, { callModel: async () => ({ content: `{"reflection":"${quote} I held back and took 10.","stance":"change","applies_when":"a seat is at or below my damage"}` }) });
-  assert.equal(appendWorkshopGameTurns({ gameId: game, turns: reflected.turns }).added, 2);
-  assert.equal(appendWorkshopGameTurns({ gameId: game, turns: reflected.turns }).added, 0, 'twice adds nothing');
-  const windowId = reflected.turns[0].moments[0];
-
-  t.mock.method(globalThis, 'fetch', async (url, options) => {
-    const { messages } = JSON.parse(options.body);
-    assert.match(messages[0].content, /Every lesson cites exactly one moment/u);
-    const { turns } = JSON.parse(messages[1].content);
-    const refl = turns.find(turn => turn.kind === 'reflection');
-    assert.deepEqual(refl.moments, [windowId]);
-    const lesson = (key, extra) => ({ about: 'steve', key, category: 'tactics', action: 'new', reason: 'It cost the game.',
-      fact: 'When a seat is at or below Steve\'s attack damage with no untapped creatures, Steve attacks it.',
-      evidence: [{ turnId: refl.id, quote }],
-      learning: { moment: windowId, when: 'a seat is at or below my damage with no untapped creatures', decisionEffect: 'attack that seat', reviseIf: 'a fog or a flash blocker stops it' }, ...extra });
-    const inGame = turns.find(turn => turn.kind === 'in_game');
-    const content = JSON.stringify({ proposals: [
-      lesson('take_the_kill'),
-      lesson('no_reflection', { evidence: [{ turnId: inGame.id, quote: 'I keep Felothar back to block.' }] }),
-      lesson('no_moment', { learning: { when: 'x', decisionEffect: 'y', reviseIf: 'z' } }),
-    ] });
-    return Response.json({ model: 'fixture', choices: [{ message: { content }, finish_reason: 'stop' }] });
-  });
-  const { exchange, dropped } = await extractMemoryExchange(filed.exchangeId);
-  assert.deepEqual(exchange.proposals.map(p => p.key ?? p.proposedKey ?? p.proposed_key).filter(Boolean).length, 1);
-  assert.equal(exchange.proposals[0].grounding.source, 'moment');
-  assert.equal(exchange.proposals[0].grounding.moment.id, windowId);
-  assert.match(dropped.map(d => d.why).join('\n'), /must quote Steve's reflection/u);
-  assert.match(dropped.map(d => d.why).join('\n'), /Cite one key moment/u);
-  assert.equal(memory.reviewProposal(exchange.proposals[0].id, 'approved').ok, true, 'a moment lesson is approvable like any checked game lesson');
-  assert.throws(() => appendWorkshopGameTurns({ gameId: game, turns: [{ role: 'user', kind: 'moment', content: 'late' }] }), /already extracted/u);
-  assert.ok(getMemoryExchange(filed.exchangeId));
+  let calls = 0;
+  const broken = await reflectOnMoments(folder, { callModel: async () => { calls++; return { content: 'not json' }; } });
+  assert.equal(broken.reflections[0].skipped, 'reply did not parse');
+  assert.deepEqual(broken.turns.map(turn => turn.kind), ['moment']);
+  const fixed = await reflectOnMoments(folder, { callModel: async () => { calls++; return { content: '{"reflection":"Ezuri was at 3.","stance":"change","applies_when":"x"}' }; } });
+  assert.equal(calls, 2, 'the failed unit was asked once more');
+  assert.equal(fixed.reflections[0].reflection, 'Ezuri was at 3.');
 });

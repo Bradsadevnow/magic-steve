@@ -397,19 +397,26 @@ export function fileWorkshopBrewExchange({
  * Idempotently archives a completed Workshop/Commander game into training_exchanges
  * scoped to the game's deckId and memory branch so Deck Memory can extract from it.
  */
-export function fileWorkshopGameExchange({
+/**
+ * Files a finished game for review (the lifecycle's filed stage, game-learning.mjs). A Workshop game is scoped to its
+ * deck's memory; any other game is filed unscoped, into Steve's general memory. Filing the same game and revision twice
+ * returns the first. A reprocess that changes the filed turns files a new revision, so the turns approved lessons point
+ * at never change.
+ */
+export function fileGameExchange({
   gameId,
-  deckId,
+  deckId = null,
   deckName = 'Commander Deck',
   branch = 'main',
   deckVersion = null,
   turns = [],
   title = null,
+  revision = 1,
   db = getDb(),
 } = {}) {
-  if (!gameId || !deckId) return null;
-  const cleanDeck = String(deckId);
-  const cleanBranch = String(branch || 'main');
+  if (!gameId) return null;
+  const cleanDeck = deckId ? String(deckId) : null;
+  const cleanBranch = cleanDeck ? String(branch || 'main') : null;
   const now = new Date().toISOString();
   const normalizedTurns = (Array.isArray(turns) ? turns : [])
     .filter(t => t?.content)
@@ -424,6 +431,7 @@ export function fileWorkshopGameExchange({
     }));
   if (!normalizedTurns.length) return null;
   const cleanVersion = Number.isInteger(deckVersion) ? deckVersion : null;
+  const rev = Number.isInteger(revision) && revision > 1 ? `:r${revision}` : '';
   return insertScopedExchange({
     db,
     sessionId: `workshop_game:${gameId}`,
@@ -434,27 +442,28 @@ export function fileWorkshopGameExchange({
     deckId: cleanDeck,
     branch: cleanBranch,
     deckVersion: cleanVersion,
-    sourceKey: `workshop_game:${gameId}:${cleanDeck}:${cleanBranch}`,
+    sourceKey: `workshop_game:${gameId}:${cleanDeck ?? 'general'}:${cleanBranch ?? 'main'}${rev}`,
     normalizedTurns,
   });
 }
 
 /**
- * Adds turns to a filed Workshop game that hasn't been extracted yet (the postgame's key moments and Steve's reflections,
- * 2026-12-22). Turns already there with the same kind and content are skipped, so running it twice adds nothing.
- * Refuses once extraction has started: proposals point at turn ids, and the record they cite must not change under them.
+ * Adds turns to a filed game that hasn't been extracted yet (its key moments and Steve's reflections). Turns already
+ * there with the same kind and content are skipped, so running it twice adds nothing. Refuses once extraction has
+ * started: proposals point at turn ids, and the record they cite must not change under them.
  */
-export function appendWorkshopGameTurns({ gameId, turns = [], db = getDb() } = {}) {
-  const row = db.prepare('SELECT id, turns_json, source_turn_ids, activity_refs_json FROM training_exchanges WHERE session_id = ?').get(`workshop_game:${gameId}`);
+export function appendGameTurns({ exchangeId, turns = [], db = getDb() } = {}) {
+  const row = db.prepare('SELECT id, session_id, turns_json, source_turn_ids, activity_refs_json FROM training_exchanges WHERE id = ?').get(Number(exchangeId));
   if (!row) return null;
   if (db.prepare('SELECT 1 FROM memory_extractions WHERE exchange_id = ?').get(row.id)) {
-    throw Object.assign(new Error('This game was already extracted. Clear its extraction before adding the reflection.'), { status: 409 });
+    throw Object.assign(new Error('This game was already extracted. Reprocess it to add a new reflection.'), { status: 409 });
   }
   const archive = JSON.parse(row.turns_json);
   const have = new Set(archive.map(t => `${t.kind}\u0000${t.content}`));
   const fresh = turns.filter(t => t?.content && !have.has(`${t.kind}\u0000${t.content}`));
   if (!fresh.length) return { exchangeId: row.id, added: 0 };
   const ref = JSON.parse(row.activity_refs_json || '[]')[0] ?? {};
+  const gameId = ref.activity_run_id ?? String(row.session_id).replace(/^workshop_game:/u, '');
   const title = db.prepare('SELECT conversation_title FROM stm_turns WHERE id = ?').get(archive[0]?.id)?.conversation_title ?? null;
   const now = new Date().toISOString();
   const ids = JSON.parse(row.source_turn_ids || '[]');
@@ -465,10 +474,10 @@ export function appendWorkshopGameTurns({ gameId, turns = [], db = getDb() } = {
       VALUES (?, ?, ?, ?, 1, 'saved_for_training', ?, ?, ?, 'text', ?)`);
     for (const t of fresh) {
       const role = t.role === 'assistant' ? 'assistant' : 'user';
-      const id = Number(insert.run(`workshop_game:${gameId}`, role, String(t.content), now, ref.activity_id ?? 'magic_play', ref.activity_run_id ?? gameId, ref.activity_context_id ?? null, title).lastInsertRowid);
+      const id = Number(insert.run(row.session_id, role, String(t.content), now, ref.activity_id ?? 'magic_play', gameId, ref.activity_context_id ?? null, title).lastInsertRowid);
       ids.push(id);
       archive.push({ id, role, content: String(t.content), created_at: now, activity_id: ref.activity_id ?? 'magic_play',
-        activity_run_id: ref.activity_run_id ?? gameId, activity_context_id: ref.activity_context_id ?? null, generation: 2,
+        activity_run_id: gameId, activity_context_id: ref.activity_context_id ?? null, generation: 2,
         ...(t.kind && { kind: t.kind }), ...(Array.isArray(t.decisions) && { decisions: t.decisions }), ...(Array.isArray(t.moments) && { moments: t.moments }) });
     }
     db.prepare('UPDATE training_exchanges SET turns_json = ?, source_turn_ids = ? WHERE id = ?').run(JSON.stringify(archive), JSON.stringify(ids), row.id);

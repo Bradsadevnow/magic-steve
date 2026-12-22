@@ -1,7 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { openingHandFeasibility } from './decide.mjs';
-import { refsInTurn } from './evidence.mjs';
 import { describeMove, GAME_ID } from './file-game.mjs';
 import { inferDecisionType } from '../knowledge-context.mjs';
 import { gameMatchup } from './archetypes.mjs';
@@ -57,48 +56,19 @@ export function lessonEvidence(game, directory) {
   return records;
 }
 
-/** A verified premise supports an experiment. It never proves the resulting strategy. */
-export function checkGameLesson(item, game, records) {
-  const lesson = item.learning;
-  const fail = reason => ({ reason });
-  const meaningful = text => typeof text === 'string' && text.trim().length > 0 && text.length <= 500;
-  if (!lesson || ![lesson.when, lesson.decisionEffect, lesson.reviseIf].every(meaningful)) {
-    return fail('Supply an applicable situation, a decision implication, and evidence that would change the lesson.');
+/**
+ * How a lesson is worded (2026-12-22, Brad: candidates came back "far too specific, and in a mix of first and third
+ * person"). A lesson is a plain rule for a future game: no speaker (no "I", "my", "we", and no "Steve"), and no turn or
+ * decision numbers, which stay in its citation. Returns why it fails, or null.
+ */
+export function lessonWording(fact) {
+  const text = String(fact ?? '').replace(/"[^"]*"|“[^”]*”/gu, '""');
+  if (/\b(?:I['’](?:m|ve|d|ll)|I|me|my|mine|myself|we|our|ours|us)\b/iu.test(text)) {
+    return 'Write the lesson as a plain rule, without "I", "my" or "we".';
   }
-  if (!Array.isArray(lesson.checks) || !lesson.checks.length || lesson.checks.length > 4) {
-    return fail('Supply one to four verifiable board premises.');
-  }
-  const cited = new Set(item.evidence.flatMap(({ turn, quote }) =>
-    refsInTurn({ content: turn.text, decisions: turn.kind === 'coach' ? turn.decisions : [] }, quote)));
-  const checks = [];
-  for (const claim of lesson.checks) {
-    if (!claim || !Number.isSafeInteger(claim.decision) || !cited.has(claim.decision)) {
-      return fail('The checked decision must be anchored in a cited decision line or coaching turn.');
-    }
-    const record = records.get(claim.decision);
-    if (typeof claim.field !== 'string' || !Object.hasOwn(record?.facts ?? {}, claim.field)) {
-      return fail(`Decision #${claim.decision} did not establish the requested board fact.`);
-    }
-    const observed = record.facts[claim.field];
-    if (observed !== claim.expected) {
-      return fail(`Decision #${record.n} contradicts ${claim.field}: recorded ${observed}, claimed ${claim.expected}.`);
-    }
-    checks.push({ decision: record.n, observation: record.observation, field: claim.field, observed });
-  }
-  const principles = lesson.principles ?? [];
-  const shownPrinciples = new Set(checks.flatMap(check => records.get(check.decision).principles));
-  if (!Array.isArray(principles) || principles.length > 4 || principles.some(ref => !shownPrinciples.has(ref))) {
-    return fail('A principle reference must identify a revision shown at a checked decision.');
-  }
-  return {
-    grounding: { kind: 'game_premises', game, checks, principles: [...new Set(principles)],
-      decisionTypes: [...new Set(checks.map(check => records.get(check.decision).decisionType))], when: lesson.when.trim(),
-      decisionEffect: lesson.decisionEffect.trim(), reviseIf: lesson.reviseIf.trim(),
-      // Against whom it was learned, from the record (the actual deck), and how far Steve says it reaches: "matchup"
-      // (this opponent archetype only, the default) or "any". Recall gates on it against what Steve is told.
-      ...(records.matchup?.opponent?.actual && { against: { archetype: records.matchup.opponent.actual.archetype ?? null,
-        themes: records.matchup.opponent.actual.themes ?? [], reach: lesson.against === 'any' ? 'any' : 'matchup' } }) },
-  };
+  if (/\bSteve(?:['’]s)?\b/u.test(text)) return 'Write the lesson as a plain rule, without naming Steve.';
+  if (/#\d+|\b(?:turn|decision|round)\s+\d+\b|\bT\d+\b/iu.test(text)) return 'Keep turn and decision numbers in the citation, not in the lesson.';
+  return null;
 }
 
 /**
@@ -114,6 +84,8 @@ export function checkMomentLesson(item, game, moments, records = null) {
   if (!lesson || ![lesson.when, lesson.decisionEffect, lesson.reviseIf].every(meaningful)) {
     return fail('Supply an applicable situation, a decision implication, and evidence that would change the lesson.');
   }
+  const worded = lessonWording(item.fact);
+  if (worded) return fail(worded);
   const id = String(lesson.moment ?? '').trim();
   const moment = moments.get(id);
   if (!moment) return fail(`Cite one key moment from this game in learning.moment; "${id || 'none'}" is not one.`);

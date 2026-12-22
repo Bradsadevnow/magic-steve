@@ -21,8 +21,8 @@ const make = (t, callModel = async () => ({ content: '{"playbook":"Make tokens a
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'steve-workshop-'));
   let db = new DatabaseSync(path.join(dir, 'deck.sqlite'));
   t.after(() => { db.close(); fs.rmSync(dir, { recursive: true, force: true }); });
-  const create = () => createWorkshop({ db: () => db, callModel, load: () => catalog, directory: () => dir });
-  return { dir, home: create(), reopen() { db.close(); db = new DatabaseSync(path.join(dir, 'deck.sqlite')); return create(); } };
+  const create = extra => createWorkshop({ db: () => db, callModel, load: () => catalog, directory: () => dir, ...extra });
+  return { dir, home: create(), reopen(extra) { db.close(); db = new DatabaseSync(path.join(dir, 'deck.sqlite')); return create(extra); } };
 };
 
 function brew(home, name) {
@@ -212,10 +212,10 @@ test('A Workshop game pins deck memory and shared revisions, deals exported Comm
   unrelated.finish({ end_reason: 'game_over', winner: 'opponent' });
   const back = reopen();
   assert.deepEqual(back.detail(saved.id).games.map(entry => entry.id), [game.id]);
-  // An old-style note doesn't count as reflected: the reflect button still shows (2026-12-22).
-  assert.equal(back.detail(saved.id).games[0].reflected, false);
-  fs.writeFileSync(path.join(dir, game.id, 'reflections.json'), '{"kind":"interpretation","reflections":[]}');
-  assert.equal(reopen().detail(saved.id).games[0].reflected, true);
+  // Each game carries its learning lifecycle, as the server reports it (2026-12-22).
+  assert.equal(back.detail(saved.id).games[0].learning, null, 'no lifecycle wired in: nothing to show');
+  const learning = reopen({ learning: id => ({ status: 'new', game: id }) });
+  assert.deepEqual(learning.detail(saved.id).games[0].learning, { status: 'new', game: game.id });
 
   moves = 0;
   seen.length = 0;

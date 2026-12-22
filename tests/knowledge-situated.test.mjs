@@ -181,7 +181,7 @@ test('reviewed Commander memories teach shared knowledge with deck and situation
   writeWorkshopGame(games, bench, { runMode: 'benchmark' });
 
   // Verify new archives, then emulate an old row to exercise decision recovery as well.
-  const filed = deckMemory.fileWorkshopGameExchange({ gameId: practice, deckId: 'workshop:elves', deckName: 'Elven Empire (BG)', turns: gameConversation(folder).turns });
+  const filed = deckMemory.fileGameExchange({ gameId: practice, deckId: 'workshop:elves', deckName: 'Elven Empire (BG)', turns: gameConversation(folder).turns });
   const brew = deckMemory.fileWorkshopBrewExchange
     ? null
     : memory.getDb().prepare(`INSERT INTO training_exchanges (session_id, source_turn_ids, activity_refs_json, turns_json, created_at, deck_id, memory_branch, source_key)
@@ -227,7 +227,8 @@ test('a principle\'s evidence keeps its deck and situation, and one deck\'s "sup
   t.after(() => { memory.getDb().close(); fs.rmSync(root, { recursive: true, force: true }); });
   const db = memory.initMemoryStore();
   (await load('knowledge-domains/mtg')).ensureMtgDomain({ db });
-  const { admitKnowledgeFromEvidence } = await load('knowledge-admission');
+  const { proposeKnowledgeOps } = await load('knowledge-admission');
+  const { splitKnowledgeOps } = await load('knowledge-proposals');
   const situation = { decision_type: 'declare_attackers', turn: 7, tags: ['ahead_on_board'] };
   const evidence = [
     { ref: 'decision:g1:40', authority: 'authoritative_record', summary: 'Swung into an open board and won.', deck: 'workshop:elves', situation },
@@ -240,11 +241,13 @@ test('a principle\'s evidence keeps its deck and situation, and one deck\'s "sup
       principle: 'Attack when the opponent has no blockers.', conditions: 'when you are ahead on board', standing: 'supported',
       reason: 'won by it', evidence_refs: ['decision:g1:40', 'memory:9'] }] }) };
   };
-  const out = await admitKnowledgeFromEvidence({ domain: 'mtg', evidence, callModel, db });
+  const out = await proposeKnowledgeOps({ domain: 'mtg', evidence, callModel, db });
   assert.match(seenPrompt, /deck=workshop:elves \[at declare_attackers, turn 7: ahead_on_board\]/u, 'the model sees deck and situation');
   assert.match(seenPrompt, /Three layers stay separate/u);
   assert.match(seenPrompt, /Casualties of War/u);
-  const made = out.applied[0].node;
+  const { attach, propose: [made] } = splitKnowledgeOps(out.ops, new Map());
+  assert.deepEqual(attach, []);
+  assert.equal(made.op, 'establish', 'a new principle waits for Brad');
   assert.equal(made.standing, 'hypothesis', 'one deck alone can\'t make it supported');
   assert.equal(out.held.length, 1);
   assert.deepEqual(made.evidence_refs.map((r) => [r.ref, r.deck, r.situation?.decision_type ?? null]),

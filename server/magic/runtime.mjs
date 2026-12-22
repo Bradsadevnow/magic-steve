@@ -96,7 +96,7 @@ export function brief(row) {
  *   recall               the Memory rung's memory search: async (text) -> searchMemories' result. Each recall is
  *                        kept for the Table (last 20) and in recall.jsonl; the rows record it too.
  *   talk                 async ({ id, game, message, table }) -> { reply, reaction }: one chat turn through the
- *                        governed pipeline (debrief.mjs talkAtTable). Chat never acts and never touches the ledger.
+ *                        governed pipeline (table-talk.mjs talkAtTable). Chat never acts and never touches the ledger.
  */
 export function createMagicRuntime({
   onUpdate = () => {}, fileGame = null, callModel, resolveModel = async () => 'unknown', bridgeFactory = (url) => createBridge({ url }),

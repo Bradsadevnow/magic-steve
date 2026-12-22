@@ -10,7 +10,11 @@
 // Brad to read, and is left out of reflection and extraction until he clears it.
 import fs from 'node:fs';
 import path from 'node:path';
-import { gameMoments } from './moments.mjs';
+import { createHash } from 'node:crypto';
+import { MOMENTS_VERSION, gameMoments } from './moments.mjs';
+
+// How Steve is asked to reflect. Bump it when REFLECTION_SYSTEM or the unit text changes.
+export const REFLECTION_VERSION = 1;
 
 /** How many episodes and moments one game's postgame reflects on: enough for the story, short enough for Gemma's evening. */
 export const REFLECTION_LIMIT = 8;
@@ -120,32 +124,60 @@ export function reflectionTurns(units, reflections) {
   });
 }
 
+/** The fingerprint of what one unit shows Steve. A reflection is reused only for the very same evidence. */
+export const unitPrint = unit => createHash('sha256').update(`${REFLECTION_VERSION}\n${unitText(unit)}`).digest('hex').slice(0, 16);
+
+const readJsonFile = file => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } };
+const writeJsonFile = (file, value) => {
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`);
+  fs.renameSync(tmp, file);
+};
+
 /**
- * The whole step for one game folder: moments (written once), reflections (written once), and the turns to file.
- * Writes only the game folder's moments.json and reflections.json, never Steve's database.
+ * The game's key moments at the current detector version. A moments.json written at this version is reused; one
+ * from an older version is replaced only when `refresh` is set (a deliberate reprocess). Writes only the game folder.
  */
-export async function reflectOnGame(dir, { callModel, identity = '', limit = REFLECTION_LIMIT } = {}) {
-  const momentsFile = path.join(dir, 'moments.json');
-  const reflectionsFile = path.join(dir, 'reflections.json');
-  const found = fs.existsSync(momentsFile) ? JSON.parse(fs.readFileSync(momentsFile, 'utf8')) : gameMoments(dir);
-  if (!fs.existsSync(momentsFile)) fs.writeFileSync(momentsFile, `${JSON.stringify({ kind: 'evidence', written_at: new Date().toISOString(), ...found }, null, 2)}\n`);
+export function writeMoments(dir, { refresh = false } = {}) {
+  const file = path.join(dir, 'moments.json');
+  const saved = readJsonFile(file);
+  if (saved && (!refresh || (saved.version ?? 0) === MOMENTS_VERSION)) return saved;
+  const found = { kind: 'evidence', written_at: new Date().toISOString(), ...gameMoments(dir) };
+  writeJsonFile(file, found);
+  return found;
+}
+
+/**
+ * Steve's reflections for a game's moments, resumable (2026-12-22): a unit he already reflected on, on the very same
+ * evidence, keeps its reflection; a unit that failed or changed is asked again; nothing else is. reflections.json is
+ * written after every unit, so a crash loses at most one answer. Returns the units, the reflections and the turns to file.
+ */
+export async function reflectOnMoments(dir, { callModel, identity = '', limit = REFLECTION_LIMIT } = {}) {
+  const found = writeMoments(dir);
   const units = pickForReflection(found, limit);
-  let reflections;
-  if (fs.existsSync(reflectionsFile)) reflections = JSON.parse(fs.readFileSync(reflectionsFile, 'utf8')).reflections ?? [];
-  else {
-    reflections = await reflectOnUnits(units, { callModel, identity });
-    fs.writeFileSync(reflectionsFile, `${JSON.stringify({ kind: 'interpretation', game: path.basename(dir), reflections }, null, 2)}\n`);
+  const file = path.join(dir, 'reflections.json');
+  const saved = readJsonFile(file)?.reflections ?? [];
+  const reuse = new Map(saved.filter(r => r.reflection && r.print).map(r => [r.print, r]));
+  const reflections = [];
+  const save = () => writeJsonFile(file, { kind: 'interpretation', game: path.basename(dir), version: REFLECTION_VERSION,
+    moments_version: found.version ?? null, reflections: [...reflections] });
+  for (const unit of units) {
+    const print = unitPrint(unit);
+    const kept = reuse.get(print);
+    if (kept) { reflections.push({ ...kept, unit: unit.id, moments: unit.moments.map(m => m.id) }); continue; }
+    const [fresh] = await reflectOnUnits([unit], { callModel, identity });
+    reflections.push({ ...fresh, print });
+    save();
   }
+  save();
   return { moments: found, units, reflections, turns: reflectionTurns(units, reflections) };
 }
 
-/** The filed turns from a game folder's saved moments and reflections, without asking anything. Empty before reflection. */
-export function savedReflectionTurns(dir) {
-  const momentsFile = path.join(dir, 'moments.json');
-  const reflectionsFile = path.join(dir, 'reflections.json');
-  if (!fs.existsSync(momentsFile) || !fs.existsSync(reflectionsFile)) return [];
-  const found = JSON.parse(fs.readFileSync(momentsFile, 'utf8'));
-  const reflections = JSON.parse(fs.readFileSync(reflectionsFile, 'utf8')).reflections ?? [];
-  const units = pickForReflection(found, Math.max(REFLECTION_LIMIT, reflections.length));
-  return reflectionTurns(units.filter(u => reflections.some(r => r.unit === u.id)), reflections);
+/** The postgame as saved in a game folder (key moments and his reflections), to read. Asks nothing, writes nothing. */
+export function readReflectionTurns(dir) {
+  const found = readJsonFile(path.join(dir, 'moments.json'));
+  const reflections = readJsonFile(path.join(dir, 'reflections.json'))?.reflections ?? [];
+  if (!found || !reflections.length) return [];
+  const units = pickForReflection(found, Math.max(REFLECTION_LIMIT, reflections.length)).filter(unit => reflections.some(r => r.unit === unit.id));
+  return reflectionTurns(units, reflections);
 }

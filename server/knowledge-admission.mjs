@@ -1,11 +1,10 @@
 /**
- * Phase 3: Evidence admission and coaching extraction into Domain Knowledge.
+ * Phase 3: proposing Domain Knowledge changes from evidence.
  * Domain-agnostic: takes a domain tree, existing active nodes, and raw evidence
- * (coaching transcripts, human 0-4 scores, game decisions) and validates/applies
- * strictly evidenced knowledge operations.
+ * (human 0-4 scores, game decisions, reviewed memories) and checks strictly evidenced knowledge operations.
+ * Nothing here writes: knowledge-sleep.mjs commits them, and knowledge-proposals.mjs holds belief changes for review.
  */
-import { applyKnowledgeOp, getDomainTree, listKnowledge, runInTx, tensionOf } from './knowledge.mjs';
-import { getDb } from './memory.mjs';
+import { getDomainTree, listKnowledge, tensionOf } from './knowledge.mjs';
 import { magicIdentity } from './magic/identity.mjs';
 import { DECISION_TYPES, PHASES, REACHES, describeScope, scopeFromEvidence, widerThanEvidence } from './knowledge-scope.mjs';
 import { ARCHETYPE_LABELS, THEMES } from './magic/archetypes.mjs';
@@ -216,31 +215,4 @@ export async function proposeKnowledgeOps({
     ops.push(wide.op);
   }
   return { ops, rejected, held, rawOutput, proposed: rawOps.length };
-}
-
-/**
- * Apply checked operations. Call inside a transaction (see consolidateDomainKnowledge): when the model proposed
- * changes and none could be applied, it throws, so the caller rolls back and the evidence stays unconsumed.
- */
-export function applyKnowledgeOps({ domain, proposal, source = 'coaching', db } = {}) {
-  const applied = [];
-  const rejected = [...proposal.rejected];
-  for (const op of proposal.ops) {
-    try {
-      const node = applyKnowledgeOp({ ...op, domain, source }, db ? { db } : {});
-      applied.push({ op: op.op, node });
-    } catch (err) {
-      rejected.push({ op, reason: err.message });
-    }
-  }
-  if (proposal.proposed && !applied.length) {
-    throw new Error(`None of the model’s ${proposal.proposed} knowledge change(s) could be applied (${rejected.map((r) => r.reason).join(' ')}), so no evidence was used.`);
-  }
-  return { applied, rejected, held: proposal.held ?? [], rawOutput: proposal.rawOutput };
-}
-
-/** Propose, then apply every change in one transaction. */
-export async function admitKnowledgeFromEvidence({ domain, evidence = [], summaryText = '', source = 'coaching', callModel, db } = {}) {
-  const proposal = await proposeKnowledgeOps({ domain, evidence, summaryText, callModel, db });
-  return runInTx(db ?? getDb(), () => applyKnowledgeOps({ domain, proposal, source, db }));
 }

@@ -1,8 +1,26 @@
 # Handoff
 
-Updated December 21, 2026. Resume in the **Magic Steve** checkout on branch `magic-steve`. Verify the Git root and preserve the working tree. Read [AGENTS.md](../AGENTS.md) and use the [documentation map](README.md) to find the owning guide.
+Updated December 22, 2026. Resume in the **Magic Steve** checkout on branch `magic-steve`. Verify the Git root and preserve the working tree. Read [AGENTS.md](../AGENTS.md) and use the [documentation map](README.md) to find the owning guide.
 
 ## Next session
+
+One learning lifecycle for every game (December 22, Brad, [D-044](DECISIONS.md#d-044-every-finished-game-goes-through-one-learning-lifecycle-and-belief-changes-wait-for-review)). Not committed.
+- **Why.** Game 1 of the overnight Felothar batch (`2026-12-22_01-39-31_knowledge`) was extracted without reflection. Gemma made 3 candidates, all rejected, too specific, in mixed first and third person. The audit ([notes](../notes/2026-12-22-game-to-memory-audit.md)) found seven-odd paths from a game to a memory.
+- **Built:**
+  - one runner with `learning.json` per game
+  - a commit gate (`committed_jobs`)
+  - persona-free plain-rule lessons
+  - sleep rules for reviewed lessons
+  - knowledge proposals with Approve/Reject in the Knowledge Library
+  - Learn, Resume, Reprocess and Learn from all on Workshop game cards
+- **Real bugs found by the new tests:**
+  - A learn result read "running" after it finished.
+  - The revision log refused the new `attach`/`promote` ops. Startup now widens the old table in place, keeping its rows.
+  - One evidence ref counted twice when two ops ordered its fields differently.
+  - Sleep treated every chat memory as a locked lesson, because evidence status defaults to `untested_hypothesis`.
+- **Not yet tried on real data or in the browser.** The UI was checked with `node --check` only.
+- **Next for Brad:** restart. In the Workshop, press **✨ Learn from this game** on the Felothar game. Then review its lessons, and any proposed changes in the Knowledge Library. The Urza Tron game (`2026-12-21_13-53-05`) stays pinned for later.
+- **Full suite:** 756/756.
 
 The Urza Tron Bridge grind, ready to reflect on (December 22, Brad). Game `2026-12-21_13-53-05` (GPT, environment 58) beat Death's Shadow on turn 20 at 2 life.
 - **What he did:**

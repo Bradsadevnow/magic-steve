@@ -1772,6 +1772,100 @@ export class Workshop {
     if (!rendered.childElementCount) rendered.append(this.node('p', saved ? 'This list is empty.' : filterText ? 'No cards match that filter.' : 'Ask Steve for cards in Brew, then drag them here.'));
   }
 
+  // One lifecycle per game (2026-12-22): a status chip, one Learn button that resumes wherever the game stopped, the
+  // failure in plain words when a stage failed, and Reprocess for a deliberate redo from a chosen stage.
+  learningChip(learning) {
+    const state = learning?.status ?? 'new';
+    const icon = { new: '✧', partial: '✦', running: '⟳', failed: '⚠', waiting: '✉', done: '✓' }[state] ?? '✧';
+    const chip = this.node('span', icon + ' ' + (learning?.label ?? 'Not learned yet'), 'learn-chip learn-chip--' + state);
+    if (learning?.outdated?.length) chip.title = 'Made with an older version: ' + learning.outdated.join(', ');
+    return chip;
+  }
+
+  learnable(game) {
+    const state = game.learning?.status ?? 'new';
+    return state === 'new' || state === 'partial' || state === 'failed';
+  }
+
+  renderGames(deck = this.deck, selected = deck?.versions.find(item => item.version === this.version)) {
+    const games = this.get('games');
+    if (!games || !deck) return;
+    const shown = deck.games.filter(game => !selected || game.version === selected.version);
+    const todo = shown.filter(game => this.learnable(game));
+    const header = this.node('div', '', 'learn-all');
+    if (todo.length) {
+      header.append(this.button('✨ Learn from all (' + todo.length + ')', () => void this.run(async () => {
+        await this.apply('learn_all', { games: todo.map(game => game.id) });
+      }, 'Steve is learning from ' + todo.length + ' game' + (todo.length === 1 ? '' : 's') + '…'), 'btn sm glow'));
+    }
+    games.replaceChildren(...(todo.length ? [header] : []), ...shown.map(game => {
+      const details = this.node('details', '', 'workshop-game');
+      details.dataset.game = game.id;
+      const result = game.winner === 'steve' ? 'Won' : game.winner === 'opponent' ? 'Lost' : 'Played';
+      const summary = this.node('summary', result + ' · v' + game.version + ' vs ' + game.opponent + ' ');
+      summary.append(this.learningChip(game.learning));
+      details.append(summary, this.node('small', game.id));
+      const learning = game.learning;
+      if (learning?.failed) details.append(this.node('p', '⚠ ' + learning.failed.error, 'learn-error'));
+      if (learning?.waiting) details.append(this.node('p', '✉ ' + learning.waiting.why + ' in Deck Memory.', 'learn-waiting'));
+      if (game.recap) details.append(this.node('p', game.recap));
+      const actions = this.node('div', '', 'learn-actions');
+      if (this.learnable(game)) {
+        actions.append(this.button(learning?.status === 'failed' ? '↻ Resume learning' : learning?.status === 'partial' ? '✨ Keep learning' : '✨ Learn from this game',
+          () => void this.run(() => this.apply('learn', { game: game.id }), 'Steve is learning from this game…'), 'btn sm glow'));
+      }
+      if (learning && learning.status !== 'new' && learning.status !== 'running') {
+        const from = this.node('select', '', 'learn-from');
+        from.append(...[['moments', 'Redo from key moments'], ['reflected', 'Redo from his reflection'], ['extracted', 'Redo the lessons'],
+          ['integrated', 'Redo deck memory placement'], ['generalized', 'Redo domain learning']].map(([value, text]) => this.option(value, text)));
+        actions.append(from, this.button('Reprocess', () => {
+          if (!this.document.defaultView.confirm('Redo this game from “' + from.selectedOptions[0].textContent.replace(/^Redo /u, '') + '”? Unreviewed lessons from before are superseded; approved ones stay.')) return;
+          void this.run(() => this.apply('reprocess', { game: game.id, from: from.value }), 'Reprocessing…');
+        }));
+      }
+      if (actions.childElementCount) details.append(actions);
+      const record = this.node('div', '', 'workshop-game-record');
+      details.append(this.button('Read game record', async () => {
+        if (record.childElementCount) { record.replaceChildren(); return; }
+        try {
+          const data = await this.request('/' + deck.id + '/game?' + new URLSearchParams({ game: game.id }));
+          record.replaceChildren(...data.turns.map(turn => {
+            const line = this.node('article');
+            const who = { table: 'Table', result: 'Result', coach: 'Brad', in_game: 'Steve’s reasoning', coach_reply: 'Steve', recap: 'Steve’s postgame note', moment: '✨ Key moment (record)', reflection: '💭 Steve’s reflection' };
+            line.append(this.node('strong', who[turn.kind] || 'Record'), this.node('p', turn.content));
+            return line;
+          }));
+        } catch (error) { this.say(error.message); }
+      }), record);
+      return details;
+    }));
+    if (!shown.length) games.append(this.node('p', 'No completed games for this view.', 'table-status'));
+  }
+
+  /** A game's lifecycle moved (server event game_learning): update its card in place, keeping open cards open. */
+  onLearning({ game, learning } = {}) {
+    const found = this.deck?.games?.find(item => item.id === game);
+    if (!found) return;
+    found.learning = learning;
+    const open = new Set([...(this.get('games')?.querySelectorAll('details[open]') ?? [])].map(node => node.dataset.game));
+    this.renderGames();
+    for (const node of this.get('games')?.querySelectorAll('details') ?? []) if (open.has(node.dataset.game)) node.open = true;
+    if (['done', 'waiting', 'failed'].includes(learning?.status)) void this.refreshGames();
+  }
+
+  /** Re-reads the deck's games (their notes and lifecycle) without touching the rest of the view. */
+  async refreshGames() {
+    if (!this.deck) return;
+    try {
+      const { deck } = await this.request('/' + this.deck.id);
+      if (deck?.id !== this.deck?.id) return;
+      this.deck.games = deck.games;
+      const open = new Set([...(this.get('games')?.querySelectorAll('details[open]') ?? [])].map(node => node.dataset.game));
+      this.renderGames();
+      for (const node of this.get('games')?.querySelectorAll('details') ?? []) if (open.has(node.dataset.game)) node.open = true;
+    } catch { /* the next update tries again */ }
+  }
+
   render() {
     const deck = this.deck;
     const selected = deck?.versions.find(item => item.version === this.version);
@@ -1871,30 +1965,7 @@ export class Workshop {
       log.append(entry);
     }
     log.scrollTop = log.scrollHeight;
-    const games = this.get('games');
-    games.replaceChildren(...deck.games.filter(game => !selected || game.version === selected.version).map(game => {
-      const details = this.node('details', '', 'workshop-game');
-      const result = game.winner === 'steve' ? 'Won' : game.winner === 'opponent' ? 'Lost' : 'Played';
-      details.append(this.node('summary', result + ' · v' + game.version + ' vs ' + game.opponent), this.node('small', game.id));
-      if (game.recap) details.append(this.node('p', game.recap));
-      if (!game.reflected) details.append(this.button('Ask Steve to reflect on the game', () => void this.run(
-        () => this.apply('recap', { game: game.id }), 'Steve is going through the key moments…')));
-      const record = this.node('div', '', 'workshop-game-record');
-      details.append(this.button('Read game record', async () => {
-        if (record.childElementCount) { record.replaceChildren(); return; }
-        try {
-          const data = await this.request('/' + deck.id + '/game?' + new URLSearchParams({ game: game.id }));
-          record.replaceChildren(...data.turns.map(turn => {
-            const line = this.node('article');
-            const who = { table: 'Table', result: 'Result', coach: 'Brad', in_game: 'Steve’s reasoning', coach_reply: 'Steve', recap: 'Steve’s postgame note', moment: '✨ Key moment (record)', reflection: '💭 Steve’s reflection' };
-            line.append(this.node('strong', who[turn.kind] || 'Record'), this.node('p', turn.content));
-            return line;
-          }));
-        } catch (error) { this.say(error.message); }
-      }), record);
-      return details;
-    }));
-    if (!games.childElementCount) games.append(this.node('p', 'No completed games for this view.', 'table-status'));
+    this.renderGames(deck, selected);
     this.renderVersion();
   }
 }

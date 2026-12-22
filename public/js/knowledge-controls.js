@@ -15,6 +15,7 @@ export class KnowledgeControls {
     this.summaryEl = document.getElementById('knowledge-summary');
     this.treeEl = document.getElementById('knowledge-tree');
     this.inspectorEl = document.getElementById('knowledge-inspector');
+    this.proposalsEl = document.getElementById('knowledge-proposals');
     this.domainId = 'mtg';
     this.tree = null;
     this.selectedId = null;
@@ -44,6 +45,60 @@ export class KnowledgeControls {
     this.renderTree();
     if (this.selectedId) void this.selectNode(this.selectedId);
     else this.renderEmptyInspector();
+    void this.refreshProposals();
+  }
+
+  /**
+   * Changes to what Steve believes, waiting at the admission boundary (2026-12-22): a new principle, a refinement, an
+   * exception, a contest, a promotion. Evidence attaches on its own; these wait for Brad.
+   */
+  async refreshProposals() {
+    if (!this.proposalsEl) return;
+    const res = await fetch(`/api/knowledge/proposals?domain=${encodeURIComponent(this.domainId)}`).catch(() => null);
+    const data = await res?.json().catch(() => null);
+    const proposals = data?.ok ? data.proposals : [];
+    this.proposalsEl.hidden = !proposals.length;
+    if (!proposals.length) { this.proposalsEl.replaceChildren(); return; }
+    const VERB = { establish: '✦ New principle', identify_gap: '◌ Something to learn', refine: '✎ Reword', add_exception: '⑂ Add an exception',
+      contest: '⚖ Contest', promote: '★ Promote to supported' };
+    const head = this.el('h3', 'knowledge-proposals-title', `Proposed changes · ${proposals.length} waiting for you`);
+    const list = this.el('div', 'knowledge-proposal-list');
+    for (const p of proposals) {
+      const card = this.el('article', `knowledge-proposal knowledge-proposal--${p.op}`);
+      card.append(this.el('strong', 'knowledge-proposal-verb', VERB[p.op] ?? p.op));
+      if (p.node) card.append(this.el('p', 'knowledge-proposal-node', `${p.node.title} (${p.node.standing}): ${p.node.principle}`));
+      const change = p.change ?? {};
+      const what = p.op === 'add_exception' ? change.exception : p.op === 'promote' || p.op === 'contest' ? null : [change.title, change.principle].filter(Boolean).join(': ');
+      if (what) card.append(this.el('p', 'knowledge-proposal-change', what));
+      if (change.conditions) card.append(this.el('p', 'knowledge-proposal-when', `When: ${change.conditions}`));
+      if (p.reason) card.append(this.el('p', 'knowledge-proposal-why', p.reason));
+      if (change.evidence?.length) {
+        const ev = this.el('details', 'knowledge-proposal-evidence');
+        ev.append(this.el('summary', null, `${change.evidence.length} piece${change.evidence.length === 1 ? '' : 's'} of evidence${p.game ? ` · ${p.game}` : ''}`));
+        for (const e of change.evidence) ev.append(this.el('p', null, `${e.ref}${e.authority ? ` [${e.authority}]` : ''}: ${e.summary}`));
+        card.append(ev);
+      }
+      const row = this.el('div', 'knowledge-proposal-actions');
+      const decide = (decision) => async (event) => {
+        const target = event.currentTarget;
+        row.querySelectorAll('button').forEach((b) => { b.disabled = true; });
+        const r = await fetch(`/api/knowledge/proposals/${p.id}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ decision }) }).catch(() => null);
+        const out = await r?.json().catch(() => null);
+        if (out?.ok && decision === 'approved' && out.result?.status === 'approved') burstFrom(target);
+        if (out?.ok && out.result?.status === 'stale') this.summaryEl.textContent = `Not applied: ${out.result.why}`;
+        else if (!out?.ok) this.summaryEl.textContent = out?.error ?? 'Could not save that decision.';
+        await this.refresh();
+      };
+      const yes = this.el('button', 'btn sm glow', 'Approve');
+      const no = this.el('button', 'btn sm quiet', 'Reject');
+      yes.type = 'button'; no.type = 'button';
+      yes.addEventListener('click', decide('approved'));
+      no.addEventListener('click', decide('rejected'));
+      row.append(yes, no);
+      card.append(row);
+      list.append(card);
+    }
+    this.proposalsEl.replaceChildren(head, list);
   }
 
   renderDomains(domains) {

@@ -832,7 +832,8 @@ test('consolidation searches for Steve, sleeps on his memory, updates domain kno
   assert.equal(run.steps.sleep.changes[0].op, 'link');
   // Domain knowledge reads the night's new memories as evidence, each with its authority; a reply with no ops changes nothing.
   assert.equal(run.steps.knowledge.processed, 2);
-  assert.equal(run.steps.knowledge.applied, 0);
+  assert.equal(run.steps.knowledge.attached, 0);
+  assert.equal(run.steps.knowledge.proposed, 0);
   assert.equal(run.steps.knowledge.summary, 'No knowledge changes.');
   assert.match(knowledgeRequests[0], /memory:\d+/u, 'evidence is cited by ref');
   assert.match(knowledgeRequests[0], /steve_interpretation/u, 'a memory that is not coaching or the record counts as his interpretation');

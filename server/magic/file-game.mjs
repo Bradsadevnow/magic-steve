@@ -1,17 +1,15 @@
 // A finished game, read back as a conversation: the Table's record of each game turn and Steve's
-// reasons at the time. debrief.mjs replays it into a chat session for the postgame.
+// reasons at the time. The learning lifecycle (game-learning.mjs) files it for review.
 //
 // Evidence and interpretation stay apart. "Table" turns are XMage's record of what happened,
 // written by the runtime. Steve's turns hold his own words: the reason he gave at each decision
-// (in_game), numbered to match the table's list of what he was asked, and his postgame recap
-// (recap). Extraction may quote Steve's turns only.
+// (in_game), numbered to match the table's list of what he was asked.
 import fs from 'node:fs';
 import path from 'node:path';
 import { latestScoresForGame, readScores, scoresFile } from './scores.mjs';
 // No import of memory.mjs: the game runner reads this module too and must never open Steve's database.
-// The postgame conversation that files a game is debrief.mjs, on the web server.
+// The learning lifecycle that files a game is game-learning.mjs, on the web server.
 
-import { savedReflectionTurns } from './reflection.mjs';
 
 export const MAGIC_ACTIVITY = 'magic_match';
 /** How Brad's words during a game open his turn in the postgame, so Steve and extraction can tell them from the Table's. */
@@ -88,7 +86,8 @@ export function describePlanning(rows) {
 const whyOf = row => [...(row.attempts || [])].reverse().find(attempt => attempt.result === 'ok')?.parsed?.why?.trim()
   || row.attempts?.at(-1)?.parsed?.why?.trim() || '';
 
-/** The game as a conversation: table and Steve turns, game turn by game turn, then the result and his recap. */
+/** The game as a conversation: table and Steve turns, game turn by game turn, then the result. The postgame (key
+ * moments and his reflections) is added by the learning lifecycle (game-learning.mjs), never here. */
 /** One of Brad's ratings as his words: the move (by its decision number), the score, the tags, the better play. */
 export function ratingLine(row, decision) {
   const what = decision ? ` (${decision.message} -> ${describeMove(decision)})` : '';
@@ -135,7 +134,6 @@ export function gameConversation(dir, { scores = readScores(scoresFile(path.dirn
   const ratings = Object.values(latestScoresForGame(scores, path.basename(dir)));
   const ratingTurns = n => ratings.filter(r => everyRow.find(row => row.n === r.n)?.turn === n).sort((a, b) => a.n - b.n)
     .map(r => ({ role: 'coach', kind: 'coach', game_turn: n, decisions: [r.n], content: ratingLine(r, everyRow.find(row => row.n === r.n)) }));
-  const recap = fs.existsSync(path.join(dir, 'recap.md')) ? fs.readFileSync(path.join(dir, 'recap.md'), 'utf8').trim() : '';
   const gameTurns = [...new Set([...history.keys(), ...asked.map(row => row.turn), ...plans.map(row => row.turn), ...talk.map(line => line.turn), ...ratings.map(r => everyRow.find(row => row.n === r.n)?.turn)])].filter(Number.isFinite).sort((a, b) => a - b);
   const turns = [...talkTurns(null)];
   for (const n of gameTurns) {
@@ -182,9 +180,6 @@ export function gameConversation(dir, { scores = readScores(scoresFile(path.dirn
       : `Game over: ${outcome} (${result.end_reason}) against ${meta.opponent} playing ${meta.opponent_deck}, with ${meta.deck}.`,
     ...recorded,
   ].join('\n') });
-  // The moment-by-moment postgame, once it has run (reflection.mjs): each key moment from the record, then his reflection.
-  turns.push(...savedReflectionTurns(dir).map(turn => ({ ...turn, role: turn.role === 'assistant' ? 'assistant' : 'table' })));
-  if (recap) turns.push({ role: 'assistant', kind: 'recap', content: recap });
   const title = matchTitle(meta, result);
   return { meta, result, turns, title, summary: `Magic match: ${meta.deck} vs ${meta.opponent_deck} (${meta.mode}) — ${outcome.toLowerCase()}` };
 }

@@ -13,7 +13,8 @@ import { callChat, extractJsonProposal, getJobsConfig } from './llm.mjs';
 import { getDb, hasVectorSearch, mergeMemories } from './memory.mjs';
 import { EMBEDDING_VERSION } from './memory-embeddings.mjs';
 
-export const LINK_RELATIONS = ['explains', 'context_for', 'related'];
+// contradicts (2026-12-22, Brad): two lessons that disagree stay side by side, linked, never merged or rested.
+export const LINK_RELATIONS = ['explains', 'context_for', 'related', 'contradicts'];
 const MAX_SUGGESTIONS = 12;
 const MAX_MERGES = 6;
 const MERGE_LENGTH = 400;
@@ -37,7 +38,7 @@ const prompt = [
   'sharedMood lists pairs that were saved while Steve felt much the same way. Treat it as a hint that may tip a real connection, never as a reason on its own.',
   'Give each link a strength: 3 when a friend would bring one up whenever the other comes up, 2 for a real but quieter connection. Leave out anything weaker.',
   'Also look for memories that should be merged: two to four memories that say the same thing, or where one is only a detail of another, so a friend would call them one memory. Two different ideas that belong together are a link, not a merge. Merge only memories with the same "about", and do not also link memories you merge. Write the merged memory as one plain sentence (two at most) that keeps every detail, in the same style: memories about the user start with "The user", memories about Steve start with "Steve".',
-  `Reply with one JSON object: {"links":[{"from":12,"to":13,"relation":"explains|context_for|related","strength":3,"reason":"one short plain sentence"}],"merges":[{"ids":[14,15],"fact":"the merged memory","reason":"one short plain sentence"}]}. Up to ${MAX_SUGGESTIONS} links and ${MAX_MERGES} merges. Use empty lists when nothing is worth linking or merging. Use only the supplied memory IDs.`,
+  `Reply with one JSON object: {"links":[{"from":12,"to":13,"relation":"explains|context_for|related|contradicts","strength":3,"reason":"one short plain sentence"}],"merges":[{"ids":[14,15],"fact":"the merged memory","reason":"one short plain sentence"}]}. Up to ${MAX_SUGGESTIONS} links and ${MAX_MERGES} merges. Use empty lists when nothing is worth linking or merging. Use only the supplied memory IDs.`,
 ].join('\n');
 const focusRule = `Every link and merge must include at least one memory listed in focus: connect what is new to the rest. Fewer, stronger links are better here: up to ${FOCUS_SUGGESTIONS}.`;
 

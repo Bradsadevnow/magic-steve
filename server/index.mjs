@@ -35,11 +35,14 @@ import {
 import { AFFECT_BASELINE, getAffectMoodLabel, getAffectState, initAffect } from './affect.mjs';
 import { fetchUnslothModels, getChatConfig, setChatBrain } from './llm.mjs';
 import { isSleepRunning, runSleepCycle } from './sleep.mjs';
-import { getConsolidation, isLearning, learnFromReviewedGames, onRunStep, reviewIdentityProposal, startConsolidation } from './consolidation.mjs';
+import { getConsolidation, onRunStep, reviewIdentityProposal, startConsolidation } from './consolidation.mjs';
 import { deleteSnapshot, listSnapshots, restoreSnapshot, takeSnapshot } from './memory-snapshots.mjs';
 import { deleteMemoryExchange, extractMemoryExchange, getMemoryExchange, listMemoryExchanges } from './memory-extraction.mjs';
-import { debriefGame, talkAtTable } from './magic/debrief.mjs';
-import { reflectOnGame } from './magic/reflection.mjs';
+import { talkAtTable } from './magic/table-talk.mjs';
+import { createGameLearning, gameOfExchange } from './game-learning.mjs';
+import { readLearning } from './magic/learn.mjs';
+import { readReflectionTurns } from './magic/reflection.mjs';
+import { listKnowledgeProposals, reviewKnowledgeProposal } from './knowledge-proposals.mjs';
 import net from 'node:net';
 import { gamesDir, readGames } from './magic/record.mjs';
 import { plannerAudit } from './magic/planner-audit.mjs';
@@ -71,11 +74,10 @@ import { getBehaviorDetail, getToolReceipt, latestCommittedBehaviorTurn, listBeh
 import { setToolFrozen, toolsEnabled, toolState } from './tools/runtime.mjs';
 import { keepEpisode, listGuestMemories, listMemoryLibrary, MEMORY_RECALL_WINDOW, prepareMemoryQuery, refreshMemoryIndex, searchMemories } from './memory-recall.mjs';
 import { addMemoryLink, isSuggestingLinks, linkAfterReview, linkPassStatus, listMemoryLinks, listMemoryMerges, listReplacedMemories, removeMemoryLink, reviewMemoryLink, reviewMemoryMerge, startLinkPass } from './memory-links.mjs';
-import { listRetiredMemories, reviveMemory, sleepOnMemories } from './memory-sleep.mjs';
+import { listRetiredMemories, reviveMemory } from './memory-sleep.mjs';
 import { applyKnowledgeOp, getDomainTree, getKnowledgeNode, listDomains, listKnowledge, recordApplication } from './knowledge.mjs';
-import { assertExchangeScope, assertFactScope, assertProposalScope, clearDeckMemory, listDeckBeliefs, setBeliefHypothesis, createDeckMemoryBranch, fileWorkshopGameExchange, appendWorkshopGameTurns, getDeckMemoryRevision, listDeckBranches, listDeckMemoryRevisions, restoreDeckMemoryRevision, snapshotDeckMemory } from './deck-memory.mjs';
+import { assertExchangeScope, assertFactScope, assertProposalScope, clearDeckMemory, listDeckBeliefs, setBeliefHypothesis, createDeckMemoryBranch, getDeckMemoryRevision, listDeckBranches, listDeckMemoryRevisions, restoreDeckMemoryRevision, snapshotDeckMemory } from './deck-memory.mjs';
 import { ensureMtgDomain } from './knowledge-domains/mtg.mjs';
-import { admitKnowledgeFromEvidence } from './knowledge-admission.mjs';
 import { buildMtgKnowledgeQuery, recallKnowledge, renderKnowledgeBlock } from './knowledge-recall.mjs';
 import { knowledgeSituation } from './knowledge-context.mjs';
 
@@ -85,60 +87,19 @@ initAffect();
 recoverBehaviorTurns();
 
 /**
- * After a review, once a conversation has no suggestions left to decide, two jobs run in the background on the jobs'
- * brain (2026-12-14): for a game, Steve learns from it (domain knowledge, the learning part of bedtime); then his new
- * memories get a link pass, whose suggestions wait for review.
+ * After a review, once a conversation has no suggestions left to decide (2026-12-22): a game's lifecycle goes on past
+ * review (its lessons are placed in deck memory, then become evidence for domain knowledge, game-learning.mjs); any
+ * other conversation gets its link suggestions, which wait for review. A conversation still holding suggestions waits.
  */
-async function learnFromReviewedGame(proposalId) {
-  if (commanderRuns.isCalibrating()) return;
+function afterReview(proposalId, indexed) {
   const d = getDb();
-  const row = d.prepare(`SELECT p.extraction_id AS id, x.deck_id, x.source_key FROM memory_proposals p
-    JOIN training_exchanges x ON x.id = p.extraction_id WHERE p.id = ?`).get(Number(proposalId));
-  // A Commander game teaches shared knowledge too (M-17); a brew conversation stays with its deck.
-  if (!row || (String(row.deck_id || '').startsWith('workshop:') && !String(row.source_key || '').startsWith('workshop_game:'))) return;
-  if (d.prepare("SELECT 1 FROM memory_proposals WHERE extraction_id = ? AND status = 'pending' LIMIT 1").get(row.id)) return;
-  try {
-    const result = await learnFromReviewedGames();
-    if (!result || result.busy || !result.processedCount) return;
-    console.log(`Learned from reviewed games (conversation #${row.id}): ${result.summary} ${result.processedCount} evidence item(s)${result.remaining ? `, ${result.remaining} wait for the next pass` : ''}.`);
-    if (result.applied.length) broadcastBrain();
-  } catch (error) {
-    console.warn('Learning after review (evidence kept for the next pass):', error.message);
-  }
-}
-
-let reviewSleepRunning = false;
-async function sleepAfterReview(proposalId) {
-  if (reviewSleepRunning || commanderRuns.isCalibrating()) return;
-  const config = getJobsConfig();
-  if (!config) return;
-  const d = getDb();
-  const row = d.prepare(`SELECT p.extraction_id AS id, x.deck_id, x.memory_branch FROM memory_proposals p
-    JOIN training_exchanges x ON x.id = p.extraction_id WHERE p.id = ?`).get(Number(proposalId));
-  if (!row) return;
-  if (d.prepare("SELECT 1 FROM memory_proposals WHERE extraction_id = ? AND status = 'pending' LIMIT 1").get(row.id)) return;
-  reviewSleepRunning = true;
-  try {
-    const result = await sleepOnMemories({
-      exchangeIds: [row.id],
-      deckId: row.deck_id ?? null,
-      memoryBranch: row.memory_branch || 'main',
-      config,
-    });
-    if (result && !result.skipped) {
-      await refreshMemoryIndex().catch(() => {});
-      broadcastBrain();
-      console.log(`Post-review sleep (conversation #${row.id}): ${result.summary}`);
-    }
-  } catch (error) {
-    console.warn('Post-review sleep:', error.message);
-  } finally {
-    reviewSleepRunning = false;
-  }
-}
-
-function linkReviewedConversation(proposalId, indexed) {
-  learnFromReviewedGame(proposalId)
+  const row = d.prepare('SELECT extraction_id AS id FROM memory_proposals WHERE id = ?').get(Number(proposalId));
+  if (!row?.id || d.prepare("SELECT 1 FROM memory_proposals WHERE extraction_id = ? AND status = 'pending' LIMIT 1").get(row.id)) return;
+  const game = gameOfExchange(row.id, d);
+  const next = game
+    ? gameLearning.learn(game).then(status => { if (status.failed) console.warn(`Learning from ${game}: ${status.failed.stage} failed: ${status.failed.error}`); })
+    : Promise.resolve();
+  next
     .then(() => commanderRuns.isCalibrating() ? null : linkAfterReview(proposalId, { prepare: () => indexed }))
     .then(result => {
       if (!result) return;
@@ -146,16 +107,15 @@ function linkReviewedConversation(proposalId, indexed) {
       else console.log(`Linked conversation #${result.conversation}: ${result.added} link and ${result.merges ?? 0} merge suggestion(s) for ${result.memories} new memories.`);
       if (result.added || result.merges) broadcastBrain();
     })
-    .then(() => sleepAfterReview(proposalId))
-    .catch(error => console.warn('Linking after review:', error.message));
+    .catch(error => console.warn('After review:', error.message));
 }
 
 /** Why memory can't be swapped out right now, or '' if it can. */
 function memoryBusyReason() {
   if (getConsolidation().running) return 'Steve is consolidating.';
   if (isSuggestingLinks()) return 'Steve is finding links.';
-  if (isSleepRunning() || reviewSleepRunning) return 'Steve is sleeping on his notes.';
-  if (isLearning()) return 'Steve is learning from his games.';
+  if (isSleepRunning()) return 'Steve is sleeping on his notes.';
+  if (gameLearning.runningCount()) return 'Steve is learning from his games.';
   return '';
 }
 
@@ -205,22 +165,18 @@ const clients = new Set();
 onRunStep(() => broadcastBrain());
 let chatsInProgress = 0;
 
-/** Files a finished game: its postgame runs as a real turn and the conversation is saved for review.
- * Only this server writes Steve's database. Bedtime and one-reply-at-a-time apply as in chat. */
-async function fileMagicGame(id, options) {
+/**
+ * Files a finished game (2026-12-22): every game, Workshop or not, goes through the one learning lifecycle
+ * (game-learning.mjs). Filing waits; with `recap` the rest of the pre-review stages (moments, reflection, lessons) then
+ * run in the background, and a failure shows on the game's card. A batch files only: Learn from all runs the rest.
+ */
+async function fileMagicGame(id, { recap = false } = {}) {
   if (!GAME_ID.test(id)) throw new Error('That is not a game record.');
-  const folder = path.join(gamesDir(), id);
-  const meta = JSON.parse(fsSync.readFileSync(path.join(folder, 'meta.json'), 'utf8'));
-  if (meta.workshop) return fileWorkshopGame(folder, id, meta.workshop, options);
-  if (chatsInProgress) throw Object.assign(new Error('Wait for Steve to finish his current reply.'), { status: 409 });
-  chatsInProgress++;
-  try {
-    const filed = await debriefGame(folder, { runTurn: runGovernedTurn, onBrainUpdate: broadcastBrain });
-    if (!filed.alreadyFiled) broadcastBrain();
-    return { ok: true, ...filed };
-  } finally {
-    chatsInProgress--;
-  }
+  const status = await gameLearning.learn(id, { through: 'filed' });
+  if (status.failed) throw Object.assign(new Error(status.failed.error), { status: 400 });
+  if (recap) gameLearning.learn(id, { through: 'extracted' }).catch(error => console.warn(`Learning from ${id}:`, error.message));
+  const exchangeId = readLearning(path.join(gamesDir(), id)).stages.filed?.exchangeId ?? null;
+  return { ok: true, exchangeId, learning: gameLearning.status(id) };
 }
 
 // The Magic table's runtime: one live game, its controls and its records (server/magic/runtime.mjs).
@@ -254,6 +210,7 @@ async function buildWorkshopReferences() {
 const workshopModel = ({ messages }) => callChat({ messages, maxTokens: 8192, timeoutMs: 300000, enableThinking: false }, getChatConfig());
 const workshop = createWorkshop({
   db: getDb, callModel: workshopModel,
+  learning: game => gameLearning.status(game),
   // Hypotheses (Workshop 11): beliefs in Deck Memory that playtests link to, and Brad's verdicts on them.
   beliefs: { list: listDeckBeliefs, set: setBeliefHypothesis },
   shared: () => renderKnowledgeBlock(listKnowledge({ domain: 'mtg' }).filter(node => node.standing === 'supported').slice(0, 8)),
@@ -263,77 +220,19 @@ const workshop = createWorkshop({
   readWholeDeck: () => getChatConfig()?.provider === 'openai',
 });
 
-async function fileWorkshopGame(folder, id, deck, { recap: writeRecap = true, automatic = false } = {}) {
-  const file = path.join(folder, 'workshop-recap.json');
-  const game = gameConversation(folder);
-  if (!['game_over', 'player_dead'].includes(game.result.end_reason)) throw new Error('That game did not finish.');
-  const deckId = deck?.deck_memory?.deck_id || (deck?.id ? `workshop:${deck.id}` : null);
-  const archived = fileWorkshopGameExchange({
-    gameId: id,
-    deckId,
-    deckName: game.meta.deck || 'Commander Deck',
-    branch: deck?.deck_memory?.branch || 'main',
-    deckVersion: Number.isInteger(deck?.version) ? deck.version : null,
-    turns: game.turns,
-    title: game.title,
-  });
-  if (!archived) throw new Error('The game has no deck memory archive.');
-  if (!archived.replayed) broadcastBrain();
-  const filed = { ok: true, workshop: true, exchangeId: archived.exchangeId, alreadyFiled: archived.replayed };
-  // A game is done when it has its reflections. An older note alone (from before 2026-12-22) doesn't stop a reflection:
-  // the note is kept beside it as workshop-recap.before-reflection.json and rewritten from the reflections.
-  if (!writeRecap || fsSync.existsSync(path.join(folder, 'reflections.json')) && fsSync.existsSync(file)) return filed;
-  if (fsSync.existsSync(file) && !fsSync.existsSync(path.join(folder, 'workshop-recap.before-reflection.json'))) {
-    fsSync.copyFileSync(file, path.join(folder, 'workshop-recap.before-reflection.json'));
-  }
-  try {
-    if (chatsInProgress) throw Object.assign(new Error('Wait for Steve to finish his current reply.'), { status: 409 });
-    chatsInProgress++;
-    try {
-      // The postgame, moment by moment (2026-12-22): key moments from the record, Steve's reflection on each, both added
-      // to the filed game, then his note written from them. Moments and reflections are kept in the game folder, so a
-      // retry after a failed note reuses them instead of asking again.
-      const reflected = await reflectOnGame(folder, { callModel: workshopModel, identity: magicIdentity('review') });
-      const appended = appendWorkshopGameTurns({ gameId: id, turns: reflected.turns });
-      if (appended?.added) broadcastBrain();
-      return { ...filed, reflections: reflected.reflections.filter(r => r.reflection).length, recap: await writeWorkshopGameRecap(file, id, deck, game, reflected) };
-    } finally {
-      chatsInProgress--;
-    }
-  } catch (error) {
-    if (!automatic) throw error;
-    return { ...filed, recapError: error.message };
-  }
-}
-
-async function writeWorkshopGameRecap(file, id, deck, game, reflected = null) {
-  // With a moment-by-moment postgame, the note is written from the key moments and his reflections on them, plus the
-  // result. Without one it falls back to the game's last 45 turns.
-  const evidence = reflected?.turns?.length
-    ? [...reflected.turns.map(({ kind, content }) => ({ kind, content })), ...game.turns.filter(t => t.kind === 'result').map(({ kind, content }) => ({ kind, content }))]
-    : game.turns.map(({ kind, content }) => ({ kind, content })).slice(-45);
-  const result = await workshopModel({ messages: [
-    { role: 'system', content: magicIdentity('review') + "\nWrite a private postgame note for this deck version. Cite events or decisions, attribute Brad’s coaching, and give one next test. Keep the note scoped to this deck. When key moments and your reflections are given, write from them and keep the record's facts apart from your reads. Return JSON {\"recap\":\"...\"}." },
-    { role: 'user', content: JSON.stringify({ deck: game.meta.deck, version: deck.version, evidence }) },
-  ] });
-  const parsed = extractJsonProposal(result?.content ?? '');
-  const recap = typeof parsed.parsed?.recap === 'string' ? parsed.parsed.recap.trim().slice(0, 2600) : '';
-  if (!recap) throw new Error('Steve could not write a recap. The game is saved in Deck Memory.');
-  const startingMemoryRevision = Number.isInteger(deck?.deck_memory?.revision) ? deck.deck_memory.revision : null;
-  const memoryMode = deck?.deck_memory?.mode ?? null;
-  fsSync.writeFileSync(file, JSON.stringify({
-    recap, game: id, version: deck.version, source: 'game record', interpretation: true,
-    ...(startingMemoryRevision != null && { starting_memory_revision: startingMemoryRevision }),
-    ...(memoryMode && { memory_mode: memoryMode }),
-  }));
-  return recap;
-}
+// The learning lifecycle for finished games (game-learning.mjs). Reflection and the note run on Steve's own brain;
+// lessons, sleep and knowledge on the jobs brain. Every change of a game's stage reaches the cockpit.
+const gameLearning = createGameLearning({
+  callModel: workshopModel,
+  paused: () => commanderRuns.isCalibrating(),
+  onChange: (game, learning) => broadcast({ type: 'game_learning', game, learning }),
+});
 
 const magic = createMagicRuntime({
   onUpdate: table => broadcast({ type: 'magic_update', table }),
   // Environment 58: the pinned revision's items, read-only, for the planner's deck design intent (design-intent.mjs).
   deckMemoryItems: ({ deckId, branch, revision }) => getDeckMemoryRevision({ deckId, branch, revision })?.items ?? [],
-  fileGame: fileMagicGame,
+  fileGame: (id, { recap = false } = {}) => fileMagicGame(id, { recap }),
   resolveModel: () => (magicBrain === 'openai' ? (getOpenAiConfig()?.chatModel || 'gpt-5.6-terra') : resolveActiveModel()),
   callModel: ({ messages, temperature, maxTokens }) => {
     const budget = Math.max(Number(maxTokens) || 0, magicMinTokens());
@@ -758,6 +657,28 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 400, { ok: false, error: error.message });
     }
   }
+  // Belief changes waiting at the admission boundary (2026-12-22): Brad approves or rejects each one.
+  if (pathname === '/api/knowledge/proposals' || pathname.startsWith('/api/knowledge/proposals/')) {
+    if (!isLocalRequest(req) || (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`)) {
+      return sendJson(res, 403, { ok: false, error: 'Knowledge is local only.' });
+    }
+    try {
+      if (req.method === 'GET' && pathname === '/api/knowledge/proposals') {
+        const status = reqUrl.searchParams.get('status') || 'pending';
+        return sendJson(res, 200, { ok: true, proposals: listKnowledgeProposals({ domain: reqUrl.searchParams.get('domain') || null, status: status === 'all' ? null : status }) });
+      }
+      const match = pathname.match(/^\/api\/knowledge\/proposals\/(\d+)$/u);
+      if (req.method === 'POST' && match) {
+        const body = await readJsonBody(req, 4096);
+        const result = reviewKnowledgeProposal(Number(match[1]), body.decision);
+        broadcast({ type: 'knowledge_update', domain: null });
+        return sendJson(res, 200, { ok: true, result, proposals: listKnowledgeProposals() });
+      }
+      return sendJson(res, 405, { ok: false, error: 'Method unavailable.' });
+    } catch (error) {
+      return sendJson(res, error.status || 400, { ok: false, error: error.message });
+    }
+  }
   if (pathname === '/api/knowledge' || pathname === '/api/knowledge/domains' || pathname === '/api/knowledge/op' || pathname.startsWith('/api/knowledge/nodes/')) {
     if (!isLocalRequest(req)) return sendJson(res, 403, { ok: false, error: 'Knowledge is local only.' });
     try {
@@ -920,8 +841,9 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'GET' && action === 'game') {
         const game = reqUrl.searchParams.get('game');
         if (!workshop.history(id).some(entry => entry.id === game)) throw new Error('That game does not belong to this deck.');
-        const record = gameConversation(path.join(gamesDir(), game));
-        return answer({ turns: record.turns });
+        const folder = path.join(gamesDir(), game);
+        const record = gameConversation(folder);
+        return answer({ turns: [...record.turns, ...readReflectionTurns(folder)] });
       }
       if (req.method !== 'POST' || !workshopRoute) return sendJson(res, 405, { ok: false, error: 'Method unavailable.' });
       const body = await readJsonBody(req, 24 * 1024);
@@ -952,10 +874,21 @@ const server = http.createServer(async (req, res) => {
           tactical_review: body.tactical_review,
           ...(body.opponent_pilot === 'steven' && { opponent: 'steven' }) }, { deck, opponent }) });
       }
-      if (action === 'recap') {
-        if (!workshop.history(id).some(game => game.id === body.game)) throw new Error('That game does not belong to this deck.');
-        await fileMagicGame(body.game);
-        return answer({ deck: workshop.detail(id) });
+      // Learn from this game (2026-12-22): the whole lifecycle, resuming where it stopped. It runs in the background;
+      // the card follows it through game_learning updates. reprocess redoes it from a chosen stage, on purpose.
+      if (action === 'learn' || action === 'reprocess' || action === 'learn_all') {
+        const games = workshop.history(id).map(game => game.id);
+        const chosen = action === 'learn_all' ? games.filter(game => (body.games ?? games).includes(game)) : [body.game];
+        if (!chosen.length || chosen.some(game => !games.includes(game))) throw new Error('That game does not belong to this deck.');
+        const start = game => (action === 'reprocess' ? gameLearning.reprocess(game, String(body.from || 'moments')) : gameLearning.learn(game))
+          .catch(error => console.warn(`Learning from ${game}:`, error.message));
+        if (action === 'learn_all') {
+          // Two at a time: inference runs side by side; shared memory commits one at a time (commit-gate.mjs).
+          const queue = [...chosen];
+          const worker = async () => { while (queue.length) await start(queue.shift()); };
+          Promise.all([worker(), worker()]).catch(() => {});
+        } else start(chosen[0]);
+        return answer({ deck: workshop.detail(id), started: chosen });
       }
       if (action === 'train') {
         const archived = workshop.archiveBrew(id, { branch: body.branch || 'main' });
@@ -1311,6 +1244,14 @@ const server = http.createServer(async (req, res) => {
           const body = await readJsonBody(req, 4096).catch(() => ({}));
           const exScope = { deckId: body.deckId ?? scope.deckId, memoryBranch: body.branch || scope.memoryBranch };
           assertExchangeScope(getDb(), Number(id), exScope);
+          // A game's lessons come from its lifecycle: Extract runs it (resuming where it stopped), and Extract again
+          // reprocesses its lessons. It runs in the background; the conversation shows as extracting until it is done.
+          const game = gameOfExchange(Number(id));
+          if (game) {
+            (body.again === true ? gameLearning.reprocess(game, 'extracted', { through: 'extracted' }) : gameLearning.learn(game, { through: 'extracted' }))
+              .then(() => broadcastBrain()).catch(error => console.warn(`Learning from ${game}:`, error.message));
+            return sendJson(res, 202, { ok: true, exchange: { ...getMemoryExchange(Number(id)), status: 'processing' }, learning: gameLearning.status(game) });
+          }
           const result = await extractMemoryExchange(Number(id), { again: body.again === true });
           if (!result.replayed) broadcastBrain();
           return sendJson(res, result.exchange.status === 'processing' ? 202 : 200, { ok: true, ...result });
@@ -1445,7 +1386,7 @@ const server = http.createServer(async (req, res) => {
       if (result.forbidden) return sendJson(res, 403, { ok: false, error: result.error });
       const indexed = result.admittedFact ? refreshMemoryIndex().catch(error => console.warn('Memory indexing:', error.message)) : null;
       broadcastBrain();
-      if (result.ok && !result.replayed) linkReviewedConversation(result.proposalId, indexed);
+      if (result.ok && !result.replayed) afterReview(result.proposalId, indexed);
       return sendJson(res, result.ok ? 200 : 400, {
         ...result,
         proposals: listProposals('pending', 50, scope),

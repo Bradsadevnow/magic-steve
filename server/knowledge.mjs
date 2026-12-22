@@ -18,6 +18,10 @@ export const KNOWLEDGE_OPS = [
   'supersede',
   'identify_gap',
   'revert',
+  // Evidence admission without a belief change (2026-12-22, Brad): attach adds a supporting or contradictory evidence
+  // ref and changes nothing else. promote moves a hypothesis to supported, and only a reviewed proposal applies it.
+  'attach',
+  'promote',
 ];
 
 export const STANDINGS = ['hypothesis', 'supported', 'contested', 'gap', 'superseded'];
@@ -86,11 +90,14 @@ function hydrateNode(row) {
   };
 }
 
+// One piece of evidence counts once per stance, however its fields were ordered or summarized (2026-12-22).
+const refKey = (r) => (r && typeof r === 'object' ? `${r.ref}\u0000${r.stance ?? ''}` : String(r));
+
 function mergeRefs(existing, incoming) {
-  const seen = new Set(existing.map((r) => JSON.stringify(r)));
+  const seen = new Set(existing.map(refKey));
   const out = [...existing];
   for (const r of incoming) {
-    const key = JSON.stringify(r);
+    const key = refKey(r);
     if (!seen.has(key)) {
       seen.add(key);
       out.push(r);
@@ -331,7 +338,16 @@ export function applyKnowledgeOp(input, { db = getDb() } = {}) {
     const nextRev = before.revision + 1;
     let after = { ...before, revision: nextRev, updated_at: now };
 
-    if (op === 'reinforce') {
+    if (op === 'attach') {
+      const stance = input?.stance === 'contradictory' ? 'contradictory' : 'supporting';
+      const tagged = evidenceRefs.map((r) => (typeof r === 'object' ? { ...r, stance } : { ref: r, stance }));
+      after.evidence_refs = mergeRefs(before.evidence_refs, tagged);
+    } else if (op === 'promote') {
+      if (before.standing !== 'hypothesis') throw new Error(`Only a hypothesis can be promoted; this one is ${before.standing}.`);
+      after.standing = 'supported';
+      const tagged = evidenceRefs.map((r) => (typeof r === 'object' ? { stance: 'supporting', ...r } : { ref: r, stance: 'supporting' }));
+      after.evidence_refs = mergeRefs(before.evidence_refs, tagged);
+    } else if (op === 'reinforce') {
       // Reinforcing evidence is marked supporting, so a contested principle keeps both sides on record.
       const tagged = evidenceRefs.map((r) => (typeof r === 'object' ? { stance: 'supporting', ...r } : { ref: r, stance: 'supporting' }));
       after.evidence_refs = mergeRefs(before.evidence_refs, tagged);
@@ -375,6 +391,12 @@ export function applyKnowledgeOp(input, { db = getDb() } = {}) {
     insertRev.run(nodeId, nextRev, op, reason, JSON.stringify(evidenceRefs), JSON.stringify(before), JSON.stringify(after), source, now);
     return after;
   });
+}
+
+/** The fingerprint of a domain's library as a plan reads it: every node's id and revision (commit-gate.mjs). */
+export function knowledgeRevisions(domain, { db = getDb() } = {}) {
+  return db.prepare('SELECT id, revision FROM knowledge_nodes WHERE domain = ? ORDER BY id').all(domain)
+    .map((row) => [row.id, row.revision]);
 }
 
 /** Record revision-specific retrieval, application, adherence, and observed outcome. */

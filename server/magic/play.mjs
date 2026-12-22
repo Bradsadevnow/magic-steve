@@ -2308,8 +2308,7 @@ async function api(server, route, body) {
 /** Asks Magic Steve's web server to run the postgame and save the game for review. */
 async function fileGame(server, id) {
   const body = await api(server, `/api/magic/games/${id}/file`, {});
-  return body.alreadyFiled ? `already filed as conversation #${body.archiveId}`
-    : `postgame ${body.reaction ? `(${body.reaction}) ` : ''}with ${body.recalled} recalled, filed as conversation #${body.archiveId}`;
+  return `filed as conversation #${body.exchangeId} (${body.learning?.label ?? 'filed'})`;
 }
 
 /** The command line is a client of the server's table runtime: every game, batch or coached, runs the same code there. */
@@ -2341,7 +2340,7 @@ async function main() {
     if (g.status !== 'finished' || (opts.fileTo && !g.filed)) continue;
     const t = table.totals || {};
     const after = !opts.fileTo ? '' : g.filed.ok === false ? ` not filed (${g.filed.error}); later: play.mjs --file-only ${id}.`
-      : ` ${g.filed.alreadyFiled ? `already filed as conversation #${g.filed.archiveId}` : `postgame ${g.filed.reaction ? `(${g.filed.reaction}) ` : ''}with ${g.filed.recalled} recalled, filed as conversation #${g.filed.archiveId}`}.`;
+      : ` filed as conversation #${g.filed.exchangeId}.`;
     console.log(`Game over (${g.result.end_reason}): winner ${g.result.winner}. ${t.decisions} decisions, ${t.model_calls} model calls, ${g.result.events} history events.${after} Saved to ${path.join('data', 'magic', 'games', id)}`);
     return;
   }

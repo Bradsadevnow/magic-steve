@@ -210,7 +210,7 @@ test('admission writes the scope itself and holds a lesson wider than its games 
 });
 
 test('a deck-memory lesson records which opponent archetype it was learned against, and how far it reaches', async () => {
-  const { checkGameLesson, lessonEvidence } = await import('../server/magic/lesson-grounding.mjs');
+  const { checkMomentLesson, lessonEvidence } = await import('../server/magic/lesson-grounding.mjs');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'steve-lesson-'));
   const game = '2026-12-17_18-00-00_knowledge';
   fs.mkdirSync(path.join(dir, game));
@@ -218,10 +218,11 @@ test('a deck-memory lesson records which opponent archetype it was learned again
   fs.writeFileSync(path.join(dir, game, 'decisions.jsonl'), `${JSON.stringify({ n: 4, message: 'Select blockers', visible_state: { board: [seat({ life: 9 })] } })}\n`);
   try {
     const records = lessonEvidence(game, dir);
-    const item = (against) => ({ evidence: [{ turn: { text: '#4 blocked the Ajani token', kind: 'table' }, quote: 'blocked the Ajani token' }],
-      learning: { when: 'facing early tokens', decisionEffect: 'block', reviseIf: 'they have reach', checks: [{ decision: 4, field: 'own_life', expected: 9 }], ...(against && { against }) } });
-    assert.deepEqual(checkGameLesson(item(), game, records).grounding.against, { archetype: 'aggro', themes: ['energy', 'tokens'], reach: 'matchup' });
-    assert.equal(checkGameLesson(item('any'), game, records).grounding.against.reach, 'any');
+    const moments = new Map([['m1', { id: 'm1', kind: 'exposure', grade: 'apparent', decisions: [4], needs_review: false, flags: [] }]]);
+    const item = (against) => ({ evidence: [{ turn: { kind: 'reflection', moments: ['m1'] }, quote: 'blocked the Ajani token' }],
+      learning: { moment: 'm1', when: 'facing early tokens', decisionEffect: 'block', reviseIf: 'they have reach', ...(against && { against }) } });
+    assert.deepEqual(checkMomentLesson(item(), game, moments, records).grounding.against, { archetype: 'aggro', themes: ['energy', 'tokens'], reach: 'matchup' });
+    assert.equal(checkMomentLesson(item('any'), game, moments, records).grounding.against.reach, 'any');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

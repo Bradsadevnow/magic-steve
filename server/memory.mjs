@@ -476,7 +476,7 @@ export function initMemoryStore() {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       node_id TEXT NOT NULL REFERENCES knowledge_nodes(id),
       revision INTEGER NOT NULL,
-      op TEXT NOT NULL CHECK (op IN ('establish', 'reinforce', 'refine', 'add_exception', 'contest', 'merge', 'supersede', 'identify_gap', 'revert')),
+      op TEXT NOT NULL CHECK (op IN ('establish', 'reinforce', 'refine', 'add_exception', 'contest', 'merge', 'supersede', 'identify_gap', 'revert', 'attach', 'promote')),
       reason TEXT NOT NULL,
       evidence_refs_json TEXT NOT NULL DEFAULT '[]',
       before_json TEXT,
@@ -557,6 +557,19 @@ export function initMemoryStore() {
   // Where a lesson applies (environment 24, knowledge-scope.mjs): format, own and opponent archetypes and themes, deck,
   // phases, decision types. One JSON column so a new dimension needs no migration; '{}' means unscoped (older lessons).
   ensureCols('knowledge_nodes', [['scope_json', "TEXT NOT NULL DEFAULT '{}'"]]);
+  // Evidence attaching and a reviewed promotion are revisions too (2026-12-22): widen an older table's op list, rows kept.
+  const revisionsSql = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'knowledge_revisions'").get()?.sql ?? '';
+  if (!revisionsSql.includes("'attach'")) {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      db.exec(`ALTER TABLE knowledge_revisions RENAME TO knowledge_revisions_old;
+        ${revisionsSql.replace("'identify_gap', 'revert')", "'identify_gap', 'revert', 'attach', 'promote')")};
+        INSERT INTO knowledge_revisions SELECT * FROM knowledge_revisions_old;
+        DROP TABLE knowledge_revisions_old;
+        CREATE INDEX IF NOT EXISTS knowledge_revisions_node_idx ON knowledge_revisions(node_id, revision);`);
+      db.exec('COMMIT');
+    } catch (error) { db.exec('ROLLBACK'); throw error; }
+  }
   ensureCols('ltm_facts', [
     ['deck_id', 'TEXT'],
     ['memory_branch', 'TEXT'],
@@ -1327,6 +1340,16 @@ export function mergeMemoryRows(d, ids, fact) {
   const categories = rows.map(row => row.category);
   const category = categories.reduce((best, item) => (categories.filter(c => c === item).length > categories.filter(c => c === best).length ? item : best), categories[0]);
   const same = values => (new Set(values).size === 1 ? values[0] : null);
+  // A merge keeps what each source was (2026-12-22, Brad: sleep "shouldn't erase provenance, discard contradictory
+  // evidence, or turn an untested hypothesis into established knowledge"): its deck and branch, its evidence status,
+  // every source's grounding, and every card it names. Sources that differ in deck or evidence status never merge.
+  if (new Set(rows.map(row => `${row.deck_id ?? ''}|${row.deck_id ? row.memory_branch || 'main' : ''}`)).size > 1) {
+    throw new Error('Memories from different decks can’t merge.');
+  }
+  if (new Set(rows.map(row => row.evidence_status ?? null)).size > 1) throw new Error('Memories with different evidence status can’t merge: link them instead.');
+  const groundings = rows.map(row => { try { return JSON.parse(row.catalog_check_json || 'null'); } catch { return null; } }).filter(Boolean);
+  const catalogCheck = groundings.length ? { ...groundings[0], ...(groundings.length > 1 && { merged: groundings.slice(1) }) } : null;
+  const cardNames = [...new Set(rows.flatMap(row => { try { return JSON.parse(row.card_names_json || '[]'); } catch { return []; } }))];
   {
     const lastId = d.prepare('SELECT max(id) AS id FROM ltm_facts').get().id;
     const saved = admitFact({
@@ -1335,6 +1358,12 @@ export function mergeMemoryRows(d, ids, fact) {
       confidence: Math.max(...rows.map(row => Number(row.confidence) || 0)),
       sourceTurnIds: turnIds, sourceScope: same(rows.map(row => row.source_scope)) || 'mixed_sources',
       affect: null,
+      deckId: rows[0].deck_id ?? null,
+      memoryBranch: rows[0].deck_id ? rows[0].memory_branch || 'main' : null,
+      deckVersion: same(rows.map(row => row.deck_version ?? null)),
+      evidenceStatus: rows[0].evidence_status ?? null,
+      catalogCheck,
+      cardNames,
     });
     if (!saved) throw new Error('The merged memory could not be saved.');
     // admitFact replaces every active memory sharing the key, and reuses one that already says the same thing.

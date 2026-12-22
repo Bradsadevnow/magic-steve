@@ -21,6 +21,10 @@ const readLines = file => (fs.existsSync(file)
   ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line)) : []);
 
 /** Judgment words a fact must never carry: the guard tests hold every summary to this. */
+// The detectors' version (2026-12-22, Brad: version-aware processing). Bump it when a detector changes what it finds;
+// games learned from at an older version can then be reprocessed on purpose, never automatically.
+export const MOMENTS_VERSION = 1;
+
 export const JUDGMENT_WORDS = /\b(missed|mistake|blunder|should|shouldn't|good|bad|great|poor|wrong|correct|best|worse|better|error|misplay|wasted)\b/iu;
 /** A summary in our own words: quoted text (his plans, card names) is his, not ours, and the guard skips it. */
 export const ownWords = summary => String(summary).replace(/"[^"]*"/gu, '""');
@@ -404,7 +408,7 @@ export function momentsFromRecords({ meta = {}, result = {}, decisions = [], pla
   const moments = found.map((m, i) => markMoment({ id: `m${i + 1}`, ...m }, mk));
   const ownCards = new Set(pos.flatMap(p => (p.board.find(s => s.is_you)?.battlefield ?? []).filter(c => !c.is_land && !(c.card_types ?? []).includes('Land')).map(c => c.name)));
   return {
-    game: meta.id ?? null, env_version: meta.env_version ?? null,
+    game: meta.id ?? null, env_version: meta.env_version ?? null, version: MOMENTS_VERSION,
     game_failure: mk.game,
     outcome: mk.game ? null : result?.winner ?? null,
     moments, episodes: episodes(moments, ownCards),

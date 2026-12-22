@@ -391,3 +391,41 @@ A hand review of the batch found that every useful lesson came from setting the 
 
 **Consequence.** `server/magic/moments.mjs` and `server/magic/reflection.mjs`. In the Workshop, **Ask Steve to reflect on the game** replaces the single postgame note. Games filed before reflection, or never reflected on, are extracted as before. [Operator guide](MAGIC.md#the-memory-rung)
 
+## D-044 Every finished game goes through one learning lifecycle, and belief changes wait for review (2026-12-22, status: accepted)
+
+**Context.** An audit ([notes](../notes/2026-12-22-game-to-memory-audit.md)) found four filing triggers, two filing routes, four postgame versions, six extraction prompts behind one Extract button, and duplicated stores. Busy flags skipped jobs instead of queueing them. Domain learning applied the model's promotions with no review. Merging two lessons dropped their deck, grounding and evidence status. Brad set six requirements: one lifecycle, one implementation per operation, idempotent, explicit failure and recovery, version-aware reprocessing, and actual retirement. He then added four refinements:
+- Evidence admission and belief modification are different operations.
+- Knowledge mutations are transactional and effectively once.
+- Serialize commits, not inference.
+- Operational completion stays separate from epistemic approval.
+
+**Decision.**
+- **One lifecycle.** Every game goes filed → moments → reflected → extracted → reviewed → integrated → generalized (`server/game-learning.mjs`, runner `server/magic/learn.mjs`).
+  - Its state lives in the game folder's `learning.json`: per stage, a status, version, time, error and ids.
+  - Learn resumes at the first stage not done. A stage that fails stops the run with its error. Review is a waiting state, not a running worker.
+  - Every entry point (end of game, Workshop, Extract, `POST /api/magic/games/<id>/file`) calls the same runner.
+- **Lessons are written as plain rules.** The lesson prompt is an analyst, not Steve, and `lessonWording` refuses first person, Steve's name, and turn or decision numbers outside quotes. Reflection stays in his voice.
+- **The commit gate** (`server/commit-gate.mjs`). Inference runs outside any transaction. A shared write then runs in one `BEGIN IMMEDIATE` transaction that checks what was read (a fingerprint), applies, and records the job key in `committed_jobs`. A retried job replays its result. A stale read is planned again, up to three times.
+- **Evidence attaches; beliefs wait for Brad.** From a game's reviewed lessons, attaching supporting or contradictory evidence to a principle happens on its own. Every belief change goes to `knowledge_proposals` for Brad to approve in the Knowledge Library:
+  - a new principle, always born a hypothesis
+  - a refinement
+  - an exception
+  - a contest
+  - a promotion
+
+  A proposal whose principle changed since it was made is marked stale, not applied.
+- **Sleep keeps reviewed lessons as they were reviewed.** Sleep never rewords, corrects or rests a lesson. It merges lessons only with the same deck, branch and evidence status, and keeps every source's grounding. A `contradicts` link keeps disagreeing lessons side by side.
+- **Versions.** Each stage records its version. Reprocess is deliberate, from a chosen stage. A redo that changes the filed turns files a new revision (`:r<n>`) and supersedes the older revision's unreviewed proposals. Approved knowledge is never duplicated or removed.
+
+**Consequence.**
+- Retired:
+  - `server/magic/debrief.mjs` (its table talk moved to `table-talk.mjs`)
+  - the board-field extraction prompt and `checkGameLesson`
+  - `fileWorkshopGameExchange`
+  - the Workshop's `recap` action
+  - `learnFromReviewedGames`
+  - `admitKnowledgeFromEvidence` and `applyKnowledgeOps`
+  - `data/magic/workshop.sqlite`
+- A game not filed by the lifecycle can't be extracted. Learn files it first.
+- [Operator guide](MAGIC.md#learning-from-a-game)
+

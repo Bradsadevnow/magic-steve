@@ -184,35 +184,6 @@ export function gatherKnowledgeEvidence(d, scope) {
   return evidence;
 }
 
-/**
- * The learning part of bedtime, on its own (2026-12-14, Brad): after a game's conversation is fully reviewed, Steve
- * updates his domain knowledge from every reviewed memory he hasn't learned from yet, with the decision records it
- * indexes and Brad's ratings. Transcripts are not re-read. Commander (Workshop) games count since M-17; brew memories
- * and benchmark decisions stay out (D-024, D-028). Up to `maxEvidence` items a call, oldest first; evidence is consumed only when
- * the update commits (consolidateDomainKnowledge), so a failed pass is retried by the next one.
- */
-let learning = false;
-export const isLearning = () => learning;
-
-export async function learnFromReviewedGames({ config = getJobsConfig(), maxEvidence = 40, callModel } = {}) {
-  if (learning) return { busy: true };
-  if (!config && !callModel) return null;
-  const d = getDb();
-  learning = true;
-  try {
-    // Reviewed memories carry what a game taught (transcripts were read once, to make them). Commander games teach too
-    // (M-17); memories drawn from brew conversations stay with their deck.
-    const memories = d.prepare(`SELECT id FROM ltm_facts WHERE generation = 2 AND status = 'active'
-      AND (deck_id IS NULL OR deck_id NOT LIKE 'workshop:%' OR activity_refs_json LIKE '%"magic_play"%') ORDER BY id`).all().map(row => row.id);
-    const evidence = gatherKnowledgeEvidence(d, { memories });
-    if (!evidence.length) return { domain: null, applied: [], rejected: [], processedCount: 0, remaining: 0, summary: 'No evidence to learn from.' };
-    const ask = callModel ?? (({ messages, maxTokens }) => callChat({ messages, maxTokens, timeoutMs: JOB_TIMEOUT_MS, enableThinking: false }, config));
-    return await consolidateDomainKnowledge({ evidence, callModel: ask, maxEvidence, db: d });
-  } finally {
-    learning = false;
-  }
-}
-
 async function execute(runId, config, snapshot, trigger) {
   const d = getDb();
   const steps = { snapshot, trigger };
@@ -242,10 +213,10 @@ async function execute(runId, config, snapshot, trigger) {
       return {
         domain: res.domain,
         processed: res.processedCount,
-        applied: res.applied.length,
+        attached: res.attached.length,
+        proposed: res.proposed.length,
         rejected: res.rejected.length,
         summary: res.summary,
-        ops: res.applied.map((a) => ({ op: a.op, id: a.node.id, title: a.node.title, revision: a.node.revision, standing: a.node.standing })),
       };
     });
     await step(steps, 'identity', () => proposeIdentity(runId, config));

@@ -1336,6 +1336,12 @@ function connectWebSocket() {
       return;
     }
 
+    if (msg.type === 'game_learning') {
+      workshop?.onLearning?.(msg);
+      if (msg.learning?.status === 'done') void knowledgeControls.refresh?.();
+      return;
+    }
+
     if (msg.type === 'magic_update') {
       magicTable.render(msg.table);
       return;

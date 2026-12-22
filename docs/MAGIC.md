@@ -285,6 +285,25 @@ In coaching with Review enabled, assign each creature under the attacker it shou
 
 The summary adds a planning block: planning calls and their accuracy, extra tokens, goals and plans per game with their statuses, plan life in turns, revisions per plan, adherence (runtime verdicts), claims (his `serves`), flags answered, drift (plans kept through two or more planning calls that never showed in his play), and the ledger's size in the first and second halves of games. Closed plans are split by who closed them: Steve on his own, Steve answering a flag (a card the plan named had left play first), or the cascade from its goal. Planning latency is the median and 90th percentile time of a planning call. The runtime only measures; it never corrects his strategy.
 
+## Learning from a game
+
+Every finished game is learned from the same way ([D-044](DECISIONS.md#d-044-every-finished-game-goes-through-one-learning-lifecycle-and-belief-changes-wait-for-review)). The stages, in order:
+1. **Filed.** The game is copied into Deck Memory's queue, and any live table talk is binned.
+2. **Key moments.** Code finds them in the decision records (`moments.json`).
+3. **Reflected.** Steve reflects on each one in his own words (`reflections.json`) and writes his postgame note from them.
+4. **Lessons.** Plain-rule lessons, each citing one moment and quoting his reflection, wait for your review.
+5. **Reviewed.** You approve or reject them in Deck Memory.
+6. **Deck memory.** Sleep places the approved lessons beside the deck's other memories.
+7. **Domain learning.** Their evidence attaches to shared principles. Anything that would change a principle is proposed in the Knowledge Library.
+
+- **In the Workshop,** each game card under **Play & history** shows a chip with its stage, which glows while Steve works.
+  - **✨ Learn from this game** runs it as far as it can go.
+  - A failed stage shows its error and **↻ Resume learning**, which starts again at that stage. Reflections that already worked are reused.
+  - **Reprocess** redoes a game from a stage you choose. Approved lessons and principles stay. Unreviewed lessons from before are superseded.
+  - **✨ Learn from all** learns from every game in view, two at a time.
+- **The state** lives in the game folder's `learning.json`, so learning twice does nothing new.
+- **In the Knowledge Library,** **Proposed changes** lists each belief change with its evidence. **Approve** applies it in one transaction. If the principle changed after the proposal was made, it is marked stale instead.
+
 ## The Memory rung
 
 `mode memory` adds recall of reviewed memories to Planning. The Table defaults to `knowledge`, which also retrieves shared domain knowledge. Both run through the web server.
