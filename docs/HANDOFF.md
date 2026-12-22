@@ -4,6 +4,32 @@ Updated December 21, 2026. Resume in the **Magic Steve** checkout on branch `mag
 
 ## Next session
 
+Environment 75, what each answer does (December 22, Brad). This builds the four harness fixes from the overnight batch below. Each new line states facts only, and a test guards each against advice wording ("should", "best", "choose N").
+- **The command-zone question** gives the recast cost and tax, and that a graveyard commander can't be cast.
+- **Slaughter the Strong** counts each player's creatures and total power on the cast. Its keep-pick says that unpicked creatures are sacrificed, and that finishing with none picked sacrifices all of his.
+- **Expel the Interlopers** lists, for each range of numbers, what it destroys on every side.
+- **A spell payable only through a filter land** (Sungrass Prairie) says the harness can't pay that way yet. The line stays quiet if any other mana source is untapped, since payment can't be judged then. Paying through filter lands remains a separate mana-engine item.
+- **Checked:**
+  - Replayed against `02-04-10` #155, `01-39-31` #242/#244/#246, `04-07-27` #397 and `03-44-54` #121/#160; every count was checked against the recorded board.
+  - In the `03-44-54` replay, Betor and Seedborn Muse get the filter-land line too: neither is payable without Sungrass Prairie.
+  - The full suite passes, 738/738.
+  - Not seen in a live game yet.
+- **Next:** environment 76, knowledge delivery. The planner gets deck beliefs, card-less beliefs can be recalled, and opening-game beliefs expire. Acceptance: m249 surfaces when relevant, m232 drops out after the early turns, and the beliefs are checked in the planner's actual prompt text.
+
+First learning loop, overnight batch (December 22, Brad). The run was Abzan Armor (Felothar) on Gemma 4 12B, Autonomous, against the same pod each game (EzuriMage1, AnjeMage2, KalamaxMage3), with deck memory revision 37 (37 beliefs from a GPT starter interview, 9 tracked hypotheses). Before it, game history was archived to `data/magic/archive/2026-12-22-before-overnight/` and filed games, proposals and chat were cleared; the snapshot is `2026-12-22T01-20-01-378Z-before-overnight-reset`. Result: 1 win, 7 losses, 2 harness failures. Filed games are exchanges 136–145.
+- **Harness failures, keep out of lessons.** Game `02-04-10` (exchange 137): XMage sent nothing for exactly an hour after KalamaxMage3 cast Ravenous Gigantotherium, then reported Steve dead at 34 life and "Steve has reconnected". Game `04-46-40` (exchange 143): the bridge's client stopped mid-turn (`clientRunning=false`, nobody dead) without XMage's GAME_OVER, and game 9's launch had to restart the XMage server.
+- **Fixed in environment 75: the command-zone question.** At #155 of `02-04-10` he answered no to "Move Felothar the Steadfast to the command zone…?", believing a commander moves there only when cast, and lost his commander for the game.
+- **Fix: the command-zone question, again.** At #246 of `01-39-31` he kept Felothar in the graveyard a second time ("moving it to the command zone increases its casting cost").
+- **Fix: "up to … total power 4 or less" selection.** At #244 of `01-39-31` (Slaughter the Strong, at 74 life) he answered no, meaning to keep all four creatures, and lost Felothar. He also misread the card as wiping only EzuriMage1.
+- **Fix: a white double-pip cast that fell apart.** In `03-44-54` (#121–123, #160–162) he chose Indomitable Ancients ({2}{W}{W}) on two turns, and each time the cast died at "Choose which mana to produce from Woodland Cemetery"; he died with it, Seedborn Muse and Betor in hand on 7 lands.
+- **Close losses, his decisions.** `03-26-49` #286: EzuriMage1 at 3 life with every creature tapped, and he held back Felothar (5 damage) "to block". `03-12-33` #240: at 13 life he attacked with everything (claiming Felothar gives his Insects flying) and died to KalamaxMage3's 16 tokens. `04-55-49` T7: at 7 life he spent {G} letting Wall of Roots attack instead of casting Sylvan Caryatid.
+- **The win (`04-07-27`).** The winning line was Tree of Redemption, which no belief or hypothesis names. From his turn 10 he swapped life with its toughness each turn (26 → 82 → 152), while Canopy Gargantuan and Indulging Patrician under Assault Formation finished EzuriMage1 and KalamaxMage3. AnjeMage2 died to the others. Misplays inside it: the Tree's swap taps it, so the "201 damage" Tree never attacked (at #340–352 he activated Assault Formation five times after attackers were declared). Expel the Interlopers (#397) on 9 destroyed only his own 733/804 Tree, with every KalamaxMage3 creature at power 4 or less.
+- **Hypotheses can't be judged yet.** The probes count all 10 games, the two harness failures included. Most cards were drawn in 1–3 games: Tower Defense cast once, Overgrown Battlement twice, Axebane Guardian, Wingmantle Chaplain, Will of the Abzan and Colfenor's Urn once each, Reunion of the House never. Felothar was cast in 7 games, median turn 5.
+- **Fix: the Commander planner gets no deck memory.** `play.mjs` skips memory recall for Commander planning (the environment 22 boundary: "never experiential deck memories"). The library is empty, so the 37 beliefs reached only single decisions. Brad means to revoke that boundary.
+- **Fix: beliefs that can't be recalled.** 6 of 37 were never shown. m249 (the four-player threat read), m250 and m222/224/225/227 sit in the entity lane, which needs a named card on the board, and they name none (`no_visible_entity_match`).
+- **Fix: one belief shown everywhere.** m232 ("turns 1–3 should prioritize land drops…") was shown in all 1,117 recalls, 482 of them at his turn 9 or later. In 916 of 1,117 recalls the set was identical to the previous decision's.
+- **Fix: the header.** The block reads "Things you remember from past games:" while every belief is from the brew interview, untested in play.
+
 Pod seat cleanup (December 22, Brad). The four-player seats had three scroll boxes each and clipped cards.
 - **The new layout.** Each seat now shows its command zone, then small land-sized tiles bunched by type with copies stacked. The ×N count is a bright pink-gold pill.
 - **Geared creatures.** A creature wearing an aura or equipment keeps its full card, with the gear fanned behind it. Equipment is grouped for the pod board only, so the duel table is unchanged.

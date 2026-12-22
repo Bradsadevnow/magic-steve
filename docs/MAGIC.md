@@ -75,6 +75,11 @@ Since 2026-12-21 (environment 63, Brad's greenlight), Commander in Setup deals a
   - **In danger.** The planner is told which tasks tap or spend his blockers. A decision that would tap or sacrifice them says so. He may decline a planned action with `"defer": "survival"`.
   - **In the Planner.** Each decision record carries `table_read`: per-seat facts, pressure, the choices that spend his creatures, and his read. It is a copy taken before the decision. The Planner pop-out draws it (`tableReadModel` in `server/magic/table-read.mjs`, served by `planner-audit.mjs`) with checks sorted by kind: survival risk, belief discrepancy, stale assessment, intent deviation and adaptive execution. A deviation is something to investigate, not a fault.
   - **Sweeps count both sides** (environment 73). A spell or ability that exiles, destroys or returns all or each permanent of a type lists how many of his it hits and each opponent's count.
+  - **What each answer does** (environment 75). Each line states facts and never which answer to give:
+    - **The command-zone question** gives the recast cost and commander tax, and says a commander left in the graveyard or exile can't be cast.
+    - **A keep-total-power sweep** (Slaughter the Strong) counts every player's creatures on the cast. Its keep-pick says that every creature not picked is sacrificed, and that finishing with none picked sacrifices all of his.
+    - **A choose-a-number sweep** (Expel the Interlopers) lists, for each range of numbers, what it destroys on every side.
+    - **A spell payable only through a filter land's** "{1}, {T}: Add …" says the harness can't pay that way yet.
   - **Becoming a copy** (environment 72). An ability that makes its own permanent "become a copy" says it changes that permanent and makes nothing new. Copy activations already on the stack are counted by target.
   - **Mulligan facts and read checks** (environment 71). The mulligan prompt opens with the hand's land count and what fewer than three means. In Commander, the planner is asked the Table read's belief and staleness checks and answers each with a fresh assess.
   - **Combat in context** (environment 70). Choosing whom to attack names the attackers already declared this turn and says not attacking is no longer an option. Both the attacker and attack-target prompts list his table-read intents.

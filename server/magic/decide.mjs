@@ -275,12 +275,17 @@ const PROMPTS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'prompts
  *  74  Two fixes from 2026-12-22_00-37-24 (Brad, 2026-12-22): the repeated-pass note counts only a non-priority prompt
  *      back in the same step with the same stack (it fired through a whole opponent's turn, and at #430 he grew
  *      Y'shtola with Tyrite Sanctum after it); and attackers declared as {"attackers": "p6,p156"} reach the
- *      whom-to-attack line, which never fired in that game. */
+ *      whom-to-attack line, which never fired in that game.
+ *  75  What each answer does, from the overnight Abzan Armor batch (Brad, 2026-12-22): the command-zone question
+ *      states the recast cost and tax and that a graveyard commander can't be cast; a keep-total-power sweep
+ *      (Slaughter the Strong) counts every player's creatures, and its keep-pick says unpicked creatures are
+ *      sacrificed; a choose-a-number sweep (Expel the Interlopers) lists each range's victims on every side; a spell
+ *      payable only through a filter land's "{1}, {T}: Add …" says the harness can't pay that way yet. */
 export const TABLE_ENV_VERSION = 38;
 // ENV_VERSION is every format game's environment (Modern and Commander share it; Brad moved to Modern on 2026-12-17
 // for 2-player balance). It was COMMANDER_TABLE_ENV_VERSION, and the history above says "Commander only" for the
 // versions from before the move. TABLE_ENV_VERSION is the legacy Table's.
-export const ENV_VERSION = 74;
+export const ENV_VERSION = 75;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -1854,6 +1859,8 @@ export function sweepLines(p) {
     if (c.action !== 'cast' && c.action !== 'activate') continue;
     const card = (c.action === 'cast' ? me.hand : me.battlefield)?.find(x => String(x.id) === String(c.id));
     const rules = card?.rules?.length ? card.rules : [catalogCard(c.name)?.text ?? ''];
+    const keep = keepPowerRule(rules);
+    if (keep) { out.push(keepPowerCastLine(c, keep, board)); continue; }
     const sweep = sweepRule(rules);
     if (!sweep) continue;
     const mine = (me.battlefield ?? []).filter(x => String(x.id) !== String(c.id) && sweptBy(sweep, x));
@@ -1864,6 +1871,147 @@ export function sweepLines(p) {
       .map(x => `${x.id} ${x.name}${x.power != null ? ` ${x.power}/${x.toughness}` : ''}`);
     const condition = sweep.tail && /mana value|power|toughness|less than|greater than|or less|or greater/iu.test(sweep.tail) ? ` Only those ${sweep.tail.replace(/^with /iu, 'with ')} are hit.` : '';
     out.push(`${c.id} ${c.name} ${sweep.verb === 'return' ? 'returns' : `${sweep.verb}s`} yours too: ${mine.length} of yours (${show.join(', ')}${mine.length > show.length ? ', …' : ''}) and ${theirs.map(t => `${t.n} of ${t.name}'s`).join(', ') || 'none of theirs'}.${condition}`);
+  }
+  return out;
+}
+
+/**
+ * Environment 75 (Brad, 2026-12-22, from the overnight Abzan Armor batch): the prompts that tripped him up say what
+ * each answer does. Facts only, every line: counts, names and costs from the board, never which answer to give.
+ */
+const creatureOf = c => c && (c.power != null || (c.card_types ?? []).some(t => /creature/iu.test(String(t))));
+const liveSeats = board => (board ?? []).filter(s => !(Number(s.life) <= 0 || s.has_left));
+const numberOf = v => (Number.isFinite(Number(v)) ? Number(v) : 0);
+
+/** "Each player chooses any number of creatures they control with total power N or less, then sacrifices all other
+ * creatures" (Slaughter the Strong). At 2026-12-22_01-39-31 #242 he cast it at 74 life to "clear EzuriMage1's board
+ * while leaving my high-toughness creatures intact" and lost Felothar. */
+const KEEP_POWER = /each player chooses any number of creatures they control with total power (\d+) or less,? then sacrifices all other creatures/iu;
+export function keepPowerRule(rules) {
+  for (const r of rules ?? []) { const m = KEEP_POWER.exec(String(r)); if (m) return { limit: Number(m[1]) }; }
+  return null;
+}
+/** The most creatures a player can keep under the limit (smallest power first), and how many must go. */
+function keptUnder(creatures, limit) {
+  let total = 0, kept = 0;
+  for (const power of creatures.map(c => numberOf(c.power)).sort((a, b) => a - b)) { if (total + power > limit) break; total += power; kept += 1; }
+  return { count: creatures.length, power: creatures.reduce((n, c) => n + numberOf(c.power), 0), lose: creatures.length - kept };
+}
+function keepPowerCastLine(c, keep, board) {
+  const side = seat => {
+    const k = keptUnder((seat.battlefield ?? []).filter(creatureOf), keep.limit);
+    return `${seat.is_you ? 'You' : seat.name}: ${k.count} creature${k.count === 1 ? '' : 's'}, total power ${k.power}${k.count ? (k.lose ? `, at least ${k.lose} sacrificed` : ', all can stay') : ''}`;
+  };
+  const seats = liveSeats(board).sort((a, b) => Number(Boolean(b.is_you)) - Number(Boolean(a.is_you)));
+  return `${c.id} ${c.name} hits every player, you too: each keeps creatures with total power ${keep.limit} or less and sacrifices the rest. ${seats.map(side).join('; ')}.`;
+}
+
+/** The keep-pick that follows it, one creature at a time. At #244 he answered "no", reasoning that his four creatures
+ * (total power 4) all stayed by passing; finishing with none picked sacrificed all four. */
+export function keepPowerLines(p) {
+  const m = /creatures you control with total power (\d+) or less \(already selected total power (\d+)\)/iu.exec(String(p?.message ?? ''));
+  if (!m) return [];
+  const me = (p.board ?? []).find(s => s?.is_you);
+  const mine = (me?.battlefield ?? []).filter(creatureOf);
+  const lines = [`You are picking the creatures you keep, one at a time (total power ${m[1]} or less; picked so far: total power ${m[2]}). Each creature you pick stays; when you finish, every creature you control that you didn't pick is sacrificed. Answering "no" finishes picking now.`];
+  if (Number(m[2]) === 0 && mine.length) lines.push(`Nothing is picked yet: finishing now sacrifices all ${mine.length} of your creatures (${mine.map(c => `${c.id} ${c.name}, power ${numberOf(c.power)}`).join('; ')}).`);
+  return lines;
+}
+
+/** "Choose a number" for a sweep by power, toughness or mana value (Expel the Interlopers). At 2026-12-22_04-07-27
+ * #397 he chose 9 "to keep my board intact" and destroyed only his own 733/804 Tree of Redemption. */
+const NUMBER_SWEEP = /destroy all creatures with (power|toughness|mana value) (greater than or equal to|less than or equal to) the chosen number/iu;
+export function numberSweepLines(p) {
+  const source = /\(source: (.+?)\)\s*$/u.exec(String(p?.message ?? ''))?.[1];
+  if (!source || !/^Choose a number/iu.test(String(p.message))) return [];
+  const m = NUMBER_SWEEP.exec(catalogCard(source)?.text ?? '');
+  if (!m) return [];
+  const lo = Number.isFinite(Number(p.min)) ? Number(p.min) : 0;
+  const hi = Number.isFinite(Number(p.max)) ? Number(p.max) : 10;
+  if (hi < lo || hi - lo > 40) return [];
+  const value = c => (m[1].toLowerCase() === 'mana value' ? numberOf(cardManaValue(c)) : numberOf(c[m[1].toLowerCase()]));
+  const hit = (c, n) => (/greater/iu.test(m[2]) ? value(c) >= n : value(c) <= n);
+  const seats = liveSeats(p.board).sort((a, b) => Number(Boolean(b.is_you)) - Number(Boolean(a.is_you)));
+  const ranges = [];
+  for (let n = lo; n <= hi; n++) {
+    const per = seats.map(s => (s.battlefield ?? []).filter(c => creatureOf(c) && hit(c, n)));
+    const key = per.map(list => list.map(c => c.id).join(',')).join('|');
+    if (ranges.at(-1)?.key === key) ranges.at(-1).to = n;
+    else ranges.push({ from: n, to: n, key, per });
+  }
+  const text = r => seats.map((s, i) => {
+    const list = r.per[i];
+    const names = list.length && list.length <= 3 ? ` (${list.map(c => `${c.name} ${c.power}/${c.toughness}`).join(', ')})` : '';
+    return `${list.length} of ${s.is_you ? 'yours' : `${s.name}'s`}${names}`;
+  }).join(', ');
+  return [`${source} destroys every creature with ${m[1].toLowerCase()} ${/greater/iu.test(m[2]) ? 'at or above' : 'at or below'} the number you choose, yours included:`,
+    ...ranges.map(r => `  ${r.from === r.to ? r.from : `${r.from}–${r.to}`} → ${text(r)}`)];
+}
+
+/** "Move X to the command zone or leave it in current zone (GRAVEYARD)?" At 2026-12-22_02-04-10 #155 he said no
+ * ("it cannot be moved to the command zone unless it is being cast") and at 2026-12-22_01-39-31 #246 no again
+ * ("moving it increases its casting cost"); both times Felothar stayed in the graveyard for the rest of the game. */
+export function commandZoneMeaning(p) {
+  const m = /^Move (.+?) to the command zone or leave it in current zone \((\w+)\)\??$/iu.exec(String(p?.message ?? '').trim());
+  if (!m) return null;
+  const me = (p.board ?? []).find(s => s?.is_you);
+  const casts = Number.isInteger(me?.commander_tax) ? me.commander_tax : null;
+  const cost = catalogCard(m[1])?.cost;
+  const zone = m[2].toLowerCase();
+  const tax = casts == null ? 'plus {2} commander tax for each earlier cast from the command zone'
+    : casts ? `plus {${casts * 2}} commander tax (cast ${casts} time${casts === 1 ? '' : 's'} from the command zone so far)` : 'with no commander tax yet';
+  const stay = /graveyard|exile/u.test(zone) ? `, where it can't be cast` : '';
+  return `"yes" = ${m[1]} goes to the command zone, where you can cast it again for ${cost ?? 'its mana cost'} ${tax}. "no" = it stays in your ${zone}${stay}.`;
+}
+
+/** A spell whose colored cost needs a filter land's "{1}, {T}: Add {G}{W}". The harness can't pay through that
+ * ability: at 2026-12-22_03-44-54 #121 and #160 he cast Indomitable Ancients ({2}{W}{W}) with Sungrass Prairie as
+ * the second {W}, both casts died at the payment step, and he died with it in hand on 7 lands. */
+const FILTER = /^\{1\},\s*\{T\}:\s*Add ((?:\{[WUBRGC]\}){2,})\.?$/u;
+const DIRECT = /^\{T\}:\s*Add \{([WUBRGC])\}(?:(?:,| or|, or) \{([WUBRGC])\})?(?:(?:,| or|, or) \{([WUBRGC])\})?\.?$/u;
+export function filterOnlyLines(p) {
+  const me = (p?.board ?? []).find(s => s?.is_you);
+  if (!me) return [];
+  const untapped = (me.battlefield ?? []).filter(c => !c.tapped);
+  const direct = [], filters = [];
+  for (const c of untapped) {
+    const rules = (c.rules ?? []).map(String);
+    const f = rules.map(r => FILTER.exec(r)).find(Boolean);
+    if (f && isLandCard(c)) { filters.push({ card: c, colors: [...f[1].matchAll(/\{(\w)\}/gu)].map(x => x[1]) }); continue; }
+    const colors = new Set(rules.flatMap(r => { const d = DIRECT.exec(r); return d ? d.slice(1).filter(Boolean) : []; }));
+    if (colors.size && isLandCard(c)) direct.push(colors);
+    else if (rules.some(r => /:\s*Add\b/u.test(r))) return [];   // another mana source (any color, a dork, a rock): payment can't be judged here
+  }
+  if (!filters.length) return [];
+  const out = [];
+  for (const c of p.choices ?? []) {
+    if (c.action !== 'cast' || !c.mana_cost || /[/X]|\{P\}/u.test(c.mana_cost)) continue;
+    const syms = [...String(c.mana_cost).matchAll(/\{([^}]+)\}/gu)].map(x => x[1]);
+    const pips = syms.filter(x => /^[WUBRG]$/u.test(x));
+    const generic = syms.filter(x => /^\d+$/u.test(x)).reduce((n, x) => n + Number(x), 0) + syms.filter(x => x === 'C').length;
+    if (!pips.length) continue;
+    const payable = used => {
+      const units = [...direct.map(set => ({ set, land: true })), ...filters.slice(0, used).flatMap(f => f.colors.map(col => ({ set: new Set([col]), land: false })))];
+      const taken = new Array(units.length).fill(false);
+      const fill = i => {
+        if (i === pips.length) {
+          const freeLands = units.filter((u, k) => !taken[k] && u.land).length;
+          const free = units.filter((u, k) => !taken[k]).length;
+          return freeLands >= used && free - used >= generic;
+        }
+        for (let k = 0; k < units.length; k++) {
+          if (taken[k] || !units[k].set.has(pips[i])) continue;
+          taken[k] = true; if (fill(i + 1)) return true; taken[k] = false;
+        }
+        return false;
+      };
+      return fill(0);
+    };
+    if (payable(0)) continue;
+    const need = [1, 2, 3].find(n => n <= filters.length && payable(n));
+    if (!need) continue;
+    const via = filters.slice(0, need).map(f => `${f.card.name}'s "{1}, {T}: Add ${f.colors.map(x => `{${x}}`).join('')}"`).join(' and ');
+    out.push(`${c.id} ${c.name} (${c.mana_cost}) can only be paid with ${via}; the harness can't pay through that ability yet, so casting it now fails at the payment step.`);
   }
   return out;
 }
@@ -1898,6 +2046,8 @@ function yesNoMeaning(p) {
   if (p.response_type !== 'boolean' || isPriority(p)) return null;
   const q = String(p.message || '').trim();
   if (!q) return null;
+  const zone = commandZoneMeaning(p);
+  if (zone) return zone;
   const m = q.match(/^(.*?)\s*\?\s*\(otherwise,?\s*(.*?)\)\s*$/i);
   if (m) return `"yes" = ${m[1]}. "no" = don't, and ${m[2]}.`;
   // Environment 47: Steven's task was "Cast Life from the Loam from the graveyard"; dredge only returns it to hand.
@@ -2163,7 +2313,7 @@ export function renderDecision(position, { recent = '', feasibility = false, pay
     }
     const spend = blockerSpendLine(p, pressure, isCombat || isBlocker);
     if (spend) out.push(spend);
-    out.push(...copyAbilityLines(p), ...sweepLines(p));
+    out.push(...copyAbilityLines(p), ...sweepLines(p), ...keepPowerLines(p), ...filterOnlyLines(p));
     const ownTargets = paying.length ? null : ownTargetsLine(p);
     if (ownTargets) out.push(ownTargets);
     // Environment 69: he passed this exact prompt and it came straight back.
@@ -2179,7 +2329,7 @@ export function renderDecision(position, { recent = '', feasibility = false, pay
   } else if (isNumericDecision(p)) {
     out.push('', p.response_type === 'multi_amount'
       ? 'Submit an amounts list for this decision.' : 'Submit a whole number in the JSON field "amount".');
-    out.push(...xCostLines(p));
+    out.push(...xCostLines(p), ...numberSweepLines(p));
   } else {
     out.push('', '=== LEGAL CHOICES ===', 'None besides passing.');
   }

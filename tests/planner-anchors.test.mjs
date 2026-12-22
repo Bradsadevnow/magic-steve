@@ -336,3 +336,71 @@ test('attackers declared as a list reach the whom-to-attack prompt', async (t) =
   record.finish({ winner: null });
   assert.match(targetPrompt, /Your attack is already declared: p6 Sliver Gravemother, p156 Sliver Gravemother are attacking/u);
 });
+
+// Environment 75 (Brad, 2026-12-22, from the overnight Abzan Armor batch): what each answer does, never which to give.
+const PRESCRIBES = /\b(should|best|recommend|you must|choose "?\d|pick "?p\d)/iu;
+
+test('the command-zone question says what yes and no each do', () => {
+  const seat = { name: 'Steve', is_you: true, life: 34, commander_tax: 1, battlefield: [], graveyard: [{ id: 'p8', name: 'Felothar the Steadfast' }] };
+  const p = { action_pending: true, action_type: 'GAME_ASK', response_type: 'boolean', pass_legal: true, choices: [], context: 'T7 Combat/Combat Damage (KalamaxMage3)',
+    message: 'Move Felothar the Steadfast to the command zone or leave it in current zone (GRAVEYARD)?', board: [seat, { name: 'KalamaxMage3', life: 34, battlefield: [] }] };
+  const text = renderDecision(p);
+  assert.match(text, /"yes" = Felothar the Steadfast goes to the command zone, where you can cast it again for \{1\}\{W\}\{B\}\{G\} plus \{2\} commander tax \(cast 1 time/u);
+  assert.match(text, /"no" = it stays in your graveyard, where it can't be cast\./u);
+  assert.doesNotMatch(text, /"no" = don't\./u);
+  const line = text.split('\n').find(l => /command zone, where/u.test(l));
+  assert.doesNotMatch(line, PRESCRIBES);
+});
+
+test('a keep-total-power sweep counts every player, and its keep-pick says unpicked creatures are sacrificed', () => {
+  const mine = [{ id: 'p8', name: 'Felothar the Steadfast', power: '0', toughness: '5' }, { id: 'p120', name: 'Rhox Faithmender', power: '1', toughness: '5' },
+    { id: 'p128', name: 'Sidar Kondo of Jamuraa', power: '2', toughness: '5' }, { id: 'p151', name: 'Wall of Limbs', power: '1', toughness: '4' }];
+  const board = [{ name: 'Steve', is_you: true, life: 74, battlefield: mine, hand: [{ id: 'p134', name: 'Slaughter the Strong', rules: ['Each player chooses any number of creatures they control with total power 4 or less, then sacrifices all other creatures they control.'] }] },
+    { name: 'EzuriMage1', life: 36, battlefield: [{ id: 'p40', name: 'Experiment One', power: '2', toughness: '2' }, { id: 'p41', name: 'Snake Token', power: '2', toughness: '2' }, { id: 'p42', name: 'Snake Token', power: '1', toughness: '1' }, { id: 'p43', name: 'Snake Token', power: '1', toughness: '1' }] },
+    { name: 'AnjeMage2', life: -10, battlefield: [{ id: 'p50', name: 'Gone', power: '9', toughness: '9' }] }];
+  const cast = renderDecision({ action_pending: true, action_type: 'GAME_SELECT', response_type: 'select', message: 'Play spells and abilities', context: 'T10 Postcombat Main/Postcombat Main (Steve) YOUR_MAIN', pass_legal: true,
+    choices: [{ id: 'p134', name: 'Slaughter the Strong', action: 'cast', mana_cost: '{1}{R}{W}' }], board });
+  assert.match(cast, /p134 Slaughter the Strong hits every player, you too: each keeps creatures with total power 4 or less and sacrifices the rest\. You: 4 creatures, total power 4, all can stay; EzuriMage1: 4 creatures, total power 6, at least 1 sacrificed\./u);
+  assert.doesNotMatch(cast, /AnjeMage2: /u);
+  const pick = renderDecision({ action_pending: true, action_type: 'GAME_TARGET', response_type: 'index', pass_legal: true, context: 'T10 Postcombat Main/Postcombat Main (Steve) YOUR_MAIN',
+    message: 'Select up to one any number of creatures you control with total power 4 or less (already selected total power 0)',
+    choices: mine.map((c, index) => ({ ...c, index, target_type: 'permanent' })), board });
+  assert.match(pick, /every creature you control that you didn't pick is sacrificed\. Answering "no" finishes picking now\./u);
+  assert.match(pick, /Nothing is picked yet: finishing now sacrifices all 4 of your creatures \(p8 Felothar the Steadfast, power 0;/u);
+  const later = renderDecision({ action_pending: true, action_type: 'GAME_TARGET', response_type: 'index', pass_legal: true, context: 'T10 Postcombat Main/Postcombat Main (Steve) YOUR_MAIN',
+    message: 'Select up to one any number of creatures you control with total power 4 or less (already selected total power 3)', choices: [{ ...mine[3], index: 0, target_type: 'permanent' }], board });
+  assert.doesNotMatch(later, /Nothing is picked yet/u);
+  for (const line of [...cast.split('\n'), ...pick.split('\n')].filter(l => /hits every player|picking the creatures|Nothing is picked/u.test(l))) assert.doesNotMatch(line, PRESCRIBES);
+});
+
+test('a choose-a-number sweep lists what each range destroys on every side', () => {
+  const board = [{ name: 'Steve', is_you: true, life: 144, battlefield: [{ id: 'p1', name: 'Canopy Gargantuan', power: '7', toughness: '7' }, { id: 'p2', name: 'Indulging Patrician', power: '5', toughness: '8' }, { id: 'p3', name: 'Tree of Redemption', power: '733', toughness: '804' }] },
+    { name: 'KalamaxMage3', life: 21, battlefield: [{ id: 'p10', name: 'Goblin Dark-Dwellers', power: '4', toughness: '4' }, { id: 'p11', name: 'Glademuse', power: '2', toughness: '4' }] },
+    { name: 'EzuriMage1', life: -3, battlefield: [] }];
+  const text = renderDecision({ action_pending: true, action_type: 'GAME_GET_AMOUNT', response_type: 'amount', pass_legal: false, choices: [], min: 0, max: 10,
+    context: 'T14 Precombat Main/Precombat Main (Steve) YOUR_MAIN', message: 'Choose a number between 0 and 10 (source: Expel the Interlopers)', board, stack: [{ owner: 'Steve', name: 'Expel the Interlopers' }] });
+  assert.match(text, /Expel the Interlopers destroys every creature with power at or above the number you choose, yours included:/u);
+  assert.match(text, /  0–2 → 3 of yours .*, 2 of KalamaxMage3's/u);
+  assert.match(text, /  8–10 → 1 of yours \(Tree of Redemption 733\/804\), 0 of KalamaxMage3's/u);
+  assert.doesNotMatch(text, /EzuriMage1's/u);
+  for (const line of text.split('\n').filter(l => /→|destroys every creature/u.test(l))) assert.doesNotMatch(line, PRESCRIBES);
+  // An amount prompt from another source says nothing.
+  assert.doesNotMatch(renderDecision({ action_pending: true, action_type: 'GAME_GET_AMOUNT', response_type: 'amount', choices: [], min: 0, max: 5, context: 'T3 Precombat Main', message: 'Choose a number between 0 and 5 (source: Lightning Bolt)', board }), /destroys every creature/u);
+});
+
+test('a spell payable only through a filter land says the harness cannot pay that way yet', () => {
+  const lands = [{ id: 'p30', name: 'Access Tunnel', card_types: ['Land'], rules: ['{T}: Add {C}.'] }, { id: 'p112', name: 'Forest', card_types: ['Land'], rules: ['{T}: Add {G}.'] },
+    { id: 'p81', name: 'Sungrass Prairie', card_types: ['Land'], rules: ['{1}, {T}: Add {G}{W}.'] }, { id: 'p79', name: 'Temple of Silence', card_types: ['Land'], rules: ['{T}: Add {W}.', '{T}: Add {B}.'] },
+    { id: 'p78', name: 'Woodland Cemetery', card_types: ['Land'], rules: ['{T}: Add {B}.', '{T}: Add {G}.'] }];
+  const board = [{ name: 'Steve', is_you: true, life: 30, battlefield: lands, hand: [] }, { name: 'EzuriMage1', life: 34, battlefield: [] }];
+  const base = { action_pending: true, action_type: 'GAME_SELECT', response_type: 'select', pass_legal: true, message: 'Play spells and abilities', context: 'T6 Precombat Main/Precombat Main (Steve) YOUR_MAIN', board };
+  const text = renderDecision({ ...base, choices: [{ id: 'p33', name: 'Indomitable Ancients', action: 'cast', mana_cost: '{2}{W}{W}' }, { id: 'p34', name: 'Indulging Patrician', action: 'cast', mana_cost: '{1}{W}{B}' }] });
+  assert.match(text, /p33 Indomitable Ancients \(\{2\}\{W\}\{W\}\) can only be paid with Sungrass Prairie's "\{1\}, \{T\}: Add \{G\}\{W\}"; the harness can't pay through that ability yet/u);
+  assert.doesNotMatch(text, /p34 Indulging Patrician \(/u);
+  // A second plain {W} source makes it payable directly, and the line goes away.
+  const plains = { id: 'p90', name: 'Plains', card_types: ['Land'], rules: ['{T}: Add {W}.'] };
+  assert.doesNotMatch(renderDecision({ ...base, board: [{ ...board[0], battlefield: [...lands, plains] }, board[1]], choices: [{ id: 'p33', name: 'Indomitable Ancients', action: 'cast', mana_cost: '{2}{W}{W}' }] }), /can only be paid with/u);
+  // Another mana source (a dork or rock) means payment can't be judged here: no line.
+  const dork = { id: 'p91', name: 'Sylvan Caryatid', power: '0', toughness: '3', rules: ['{T}: Add one mana of any color.'] };
+  assert.doesNotMatch(renderDecision({ ...base, board: [{ ...board[0], battlefield: [...lands, dork] }, board[1]], choices: [{ id: 'p33', name: 'Indomitable Ancients', action: 'cast', mana_cost: '{2}{W}{W}' }] }), /can only be paid with/u);
+});
