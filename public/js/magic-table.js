@@ -644,22 +644,43 @@ export class MagicTable {
     } catch (error) { setup.say(error.message); }
   }
 
-  applyBrainUpdate({ brain, hasOpenAi } = {}) {
+  applyBrainUpdate({ brain, hasOpenAi, openai_model, local_model } = {}) {
     if (brain) this.brain = brain;
     if (hasOpenAi !== undefined) this.hasOpenAi = Boolean(hasOpenAi);
+    if (openai_model) this.brainModels = { ...this.brainModels, openai: openai_model };
+    if (local_model) this.brainModels = { ...this.brainModels, local: local_model };
+    this.renderBrain();
+  }
+
+  /**
+   * The brain button names the model actually playing (2026-12-22: it read "✨ OpenAI" while a batch played on
+   * Gemma, because a batch pins its own pilot from Setup). During a game it shows that game's model; between games,
+   * the model the toggle will deal with next. Clicking still flips the toggle, which only affects the next game.
+   */
+  renderBrain() {
     if (!this.brainBtn) return;
     const isOpenAi = this.brain === 'openai';
-    this.brainBtn.textContent = isOpenAi ? '✨ OpenAI' : '🏠 Local';
-    this.brainBtn.classList.toggle('active', isOpenAi);
+    const short = name => String(name || '').split('/').pop().replace(/-GGUF$/iu, '');
+    const g = this.table?.active ? this.table.game : null;
+    const playing = g?.model || null;
+    const playingOpenAi = playing ? (g.provider ? g.provider === 'openai' : /\bgpt|terra/iu.test(playing)) : isOpenAi;
+    const next = short(this.brainModels?.[isOpenAi ? 'openai' : 'local']) || (isOpenAi ? 'OpenAI' : 'Local');
+    const shown = playing ? short(playing) : next;
+    this.brainBtn.textContent = `${playingOpenAi ? '✨' : '🏠'} ${shown}`;
+    this.brainBtn.classList.toggle('active', playingOpenAi);
     this.brainBtn.disabled = !this.hasOpenAi && !isOpenAi;
+    const toggle = `The Table's toggle: ${isOpenAi ? 'OpenAI' : 'Local'} (${next}) — click to switch; it applies to the next game you deal.`;
     this.brainBtn.title = !this.hasOpenAi
       ? 'Set STEVE_OPENAI_API_KEY in .env.local to use OpenAI'
-      : `Magic brain: ${isOpenAi ? 'OpenAI (GPT)' : 'Local (Unsloth)'} — click to switch`;
+      : playing ? `Playing this game: ${playing}.\n${toggle}` : toggle;
   }
 
   async loadBrain() {
-    const data = await this.api('/api/magic/brain').catch(() => null);
-    if (data?.ok) this.applyBrainUpdate(data);
+    const [data, ready] = await Promise.all([
+      this.api('/api/magic/brain').catch(() => null),
+      this.api('/api/magic/setup-status').catch(() => null),
+    ]);
+    if (data?.ok) this.applyBrainUpdate({ ...data, ...(ready?.ok && { openai_model: ready.openai_model, local_model: ready.local_default ?? ready.local_model }) });
   }
 
   async toggleBrain() {
@@ -683,6 +704,7 @@ export class MagicTable {
     if (this.exitSampleBtn) this.exitSampleBtn.hidden = !this.samplePinned;
     if (this.table?.game?.id !== table.game?.id || this.table?.proposal?.n !== table.proposal?.n) this.picked.clear();
     this.table = table;
+    this.renderBrain();
     this.syncTableDock();
     this.memoryInspector?.update(table);
     const g = table.game;
