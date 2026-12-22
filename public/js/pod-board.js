@@ -14,7 +14,7 @@ function button(doc, className, text, action) {
   return node;
 }
 
-export function drawPodBoard(root, table, { combat, auras, isLand, renderCards, renderCard, targets, highlight, onSample, onLayout }) {
+export function drawPodBoard(root, table, { combat, auras, isLand, renderCards, renderCard, renderCommand = renderCard, targets, highlight, onSample, onLayout }) {
   const doc = root.ownerDocument;
   const el = (tag, cls, text) => make(doc, tag, cls, text);
   const buttonFor = (cls, text, action) => button(doc, cls, text, action);
@@ -102,6 +102,15 @@ export function drawPodBoard(root, table, { combat, auras, isLand, renderCards, 
     // Keep attackers, blockers and stack targets in the first row of a crowded seat.
     const attention = card => Number(combat.byId.has(String(card.id)) || targets.cards.has(String(card.id)));
     pieces.sort((a, b) => attention(b) - attention(a));
+    // The command zone (Brad, 2026-12-22): each seat's commander waiting there, crowned, first in the field.
+    const waiting = (seat.command_zone ?? []).filter(card => card && typeof card === 'object' && card.name);
+    if (waiting.length) {
+      const zone = el('div', 'pod-command');
+      zone.setAttribute('aria-label', `${seat.name} command zone`);
+      const tax = Number.isInteger(seat.commander_tax) && seat.commander_tax > 0 ? ` · tax +${seat.commander_tax * 2}` : '';
+      zone.append(el('span', 'pod-command-label', `👑 Command${tax}`), ...waiting.map(card => makeInspectable(renderCommand(card))));
+      field.append(zone);
+    }
     field.append(...renderCards(pieces, options).map(makeInspectable));
     const lands = permanents.filter(isLand);
     const basics = lands.filter(card => BASICS.test(card.name));

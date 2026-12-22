@@ -5698,6 +5698,22 @@ button.pod-seat-head:hover, button.pod-seat-head[aria-pressed="true"] { backgrou
   overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #a674b8 #22182e;
 }
 .pod-field { flex-wrap: wrap; overflow: auto; padding: 2px 2px 5px; }
+/* The command zone (2026-12-22): a crowned, softly glowing slot first in each seat's field. */
+.pod-command {
+  position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px; flex: none;
+  padding: 3px 4px 4px; border: 1px solid #ffd98a99; border-radius: 10px;
+  background: linear-gradient(160deg, #3b2a14d9, #2a1838d9);
+  box-shadow: 0 0 10px #ffd27a3d, inset 0 0 8px #ffe7b022;
+  animation: pod-command-glow 3.2s ease-in-out infinite;
+}
+.pod-command::after {
+  content: '✦'; position: absolute; top: -6px; right: -4px; color: #fff1c9; font-size: .62rem;
+  text-shadow: 0 0 6px #ffd27a; animation: pod-command-twinkle 2.4s ease-in-out infinite;
+}
+.pod-command-label { font: 800 .58rem/1 var(--heading-font); color: #ffe3a3; letter-spacing: .02em; white-space: nowrap; }
+@keyframes pod-command-glow { 50% { box-shadow: 0 0 16px #ffd27a66, inset 0 0 10px #ffe7b033; } }
+@keyframes pod-command-twinkle { 50% { opacity: .35; transform: scale(.8) rotate(20deg); } }
+@media (prefers-reduced-motion: reduce) { .pod-command, .pod-command::after { animation: none; } }
 .pod-lands, .pod-hand-cards { overflow-x: auto; padding: 2px 2px 4px; }
 .pod-lands { flex-wrap: wrap; max-height: min(75px, 12dvh); }
 .pod-seat-facts { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 6px; color: #d7c4e1; font-size: .65rem; }

@@ -896,6 +896,7 @@ export class MagicTable {
         combat: combatMap, auras, isLand, targets: this.targets,
         renderCards: (cards, options) => this.stackCards(cards, new Set(), false, options),
         renderCard: card => this.card(card),
+        renderCommand: card => this.card(card, { commanderZone: true }),
         highlight: (index, on) => this.lightTargets(index, on),
         onSample: kind => void this.loadSample(kind === 'crowded' ? 'pod-crowded' : 'pod'),
         onLayout: () => this.queueCombatArrows(),

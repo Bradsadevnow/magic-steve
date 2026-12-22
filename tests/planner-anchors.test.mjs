@@ -277,3 +277,21 @@ test('a "becomes a copy" ability says it changes the permanent itself, and names
     choices: [{ id: 'p9', action: 'activate' }], stack: [{ owner: 'Steve', source_id: 'p9', source_card: 'Shade', ability_text: '{B}: Shade gets +1/+1 until end of turn.', targets: [] }] };
   assert.deepEqual(copyAbilityLines(pump), [], 'stacking a pump adds up; no note');
 });
+
+// 2026-12-22_00-37-24 #375: Perilous Vault exiled his 11 with her 14; his reasoning named only hers.
+test('a sweep counts both sides; effects limited to opponents stay quiet', async () => {
+  const { sweepLines } = await import('../server/magic/decide.mjs');
+  const vault = { id: 'p250', name: 'Perilous Vault', card_types: ['Artifact'], rules: ['{5}, {T}, Exile {this}: Exile all nonland permanents.'] };
+  const board = [
+    { name: 'Steve', is_you: true, life: 38, hand: [], battlefield: [vault, { id: 'p7', name: 'Zhulodok, Void Gorger', power: '9', toughness: '6' }, { id: 'p220', name: 'Kaldra Compleat', card_types: ['Artifact'] }, { id: 'p1', name: 'Wastes', is_land: true }] },
+    { name: 'YshtolaMage1', life: 50, battlefield: [{ id: 'p156', name: 'Propaganda', card_types: ['Enchantment'] }, { id: 'p2', name: 'Island', is_land: true }] },
+    { name: 'SliverMage3', life: -8, battlefield: [] },
+  ];
+  assert.deepEqual(sweepLines({ board, choices: [{ id: 'p250', name: 'Perilous Vault', action: 'activate' }] }),
+    ['p250 Perilous Vault exiles yours too: 2 of yours (p7 Zhulodok, Void Gorger 9/6, p220 Kaldra Compleat) and 1 of YshtolaMage1\'s.']);
+  const theirsOnly = { ...board[0], battlefield: [...board[0].battlefield, { id: 'p9', name: 'Rod', rules: ['{T}: Destroy all creatures you don\'t control.'] }] };
+  assert.deepEqual(sweepLines({ board: [theirsOnly, board[1]], choices: [{ id: 'p9', name: 'Rod', action: 'activate' }] }), []);
+  const calamity = { id: 'p52', name: 'Calamity of the Titans', rules: ['Exile each creature and planeswalker with mana value less than the revealed card\'s mana value.'] };
+  const lines = sweepLines({ board: [{ ...board[0], hand: [calamity] }, board[1]], choices: [{ id: 'p52', name: 'Calamity of the Titans', action: 'cast' }] });
+  assert.match(lines[0], /^p52 Calamity of the Titans exiles yours too: 1 of yours \(p7 Zhulodok, Void Gorger 9\/6\) and 0 of YshtolaMage1's\. Only those with mana value less than/u);
+});

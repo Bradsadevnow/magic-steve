@@ -268,12 +268,15 @@ const PROMPTS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'prompts
  *      assess.
  *  72  Becoming a copy (Brad, 2026-12-22, from 2026-12-22_00-20-39 #162-#196, Mirage Mirror): an ability that makes
  *      its own permanent "become a copy" says it changes that permanent and makes nothing new; its target pick says
- *      the same; copy activations already on the stack are counted by target, since only the last to resolve counts. */
+ *      the same; copy activations already on the stack are counted by target, since only the last to resolve counts.
+ *  73  A sweep counts both sides (Brad, 2026-12-22, from 2026-12-22_00-37-24 #375, Perilous Vault): a spell or
+ *      ability that exiles, destroys or returns all or each permanent of a type lists how many of his it hits, the
+ *      biggest first, and each live opponent's count; one limited to opponents' permanents says nothing. */
 export const TABLE_ENV_VERSION = 38;
 // ENV_VERSION is every format game's environment (Modern and Commander share it; Brad moved to Modern on 2026-12-17
 // for 2-player balance). It was COMMANDER_TABLE_ENV_VERSION, and the history above says "Commander only" for the
 // versions from before the move. TABLE_ENV_VERSION is the legacy Table's.
-export const ENV_VERSION = 72;
+export const ENV_VERSION = 73;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -1810,6 +1813,57 @@ export function copyAbilityLines(p) {
   return out;
 }
 
+/**
+ * Environment 73 (Brad, 2026-12-22, from 2026-12-22_00-37-24 #375): a sweep counts both sides. He activated Perilous
+ * Vault ("Exile all nonland permanents") to "clear Y'shtola's board", and his own 11 went with her 14: a 9/6
+ * commander, a 5/5 wearing Kaldra Compleat, and his engines. His reasoning named only her side. Effects limited to
+ * opponents ("your opponents control", "you don't control") are left alone; a mana-value condition is stated, not
+ * resolved.
+ */
+const SWEEP = /\b(exile|destroy|return)s? (?:all|each) (?:other )?((?:nonland |nontoken |nonartifact |noncreature )?(?:permanents?|creatures?|artifacts?|enchantments?|planeswalkers?)(?:(?:,| and| or|, and|, or) (?:nonland |nontoken )?(?:permanents?|creatures?|artifacts?|enchantments?|planeswalkers?))*)([^.]*)/iu;
+const ONLY_THEIRS = /\b(?:your opponents control|an opponent controls|you don['’]t control|target (?:player|opponent) controls|that player controls)\b/iu;
+function sweepRule(rules) {
+  for (const r of rules ?? []) {
+    const m = SWEEP.exec(String(r));
+    if (m && !ONLY_THEIRS.test(m[3])) return { verb: m[1].toLowerCase(), types: m[2].toLowerCase(), tail: m[3].trim(), text: String(r) };
+  }
+  return null;
+}
+function sweptBy(sweep, c) {
+  const types = (c.card_types ?? []).map(t => String(t).toLowerCase());
+  const land = isLandCard(c);
+  const creature = c.power != null || types.includes('creature');
+  const is = word => word.startsWith('permanent') ? (!/nonland/u.test(sweep.types) || !land)
+    : word.startsWith('creature') ? creature
+      : word.startsWith('artifact') ? types.includes('artifact')
+        : word.startsWith('enchantment') ? types.includes('enchantment')
+          : word.startsWith('planeswalker') ? types.includes('planeswalker') : false;
+  if (/nontoken/u.test(sweep.types) && /token/iu.test(c.name ?? '')) return false;
+  return [...sweep.types.matchAll(/(permanents?|creatures?|artifacts?|enchantments?|planeswalkers?)/gu)].some(m => is(m[1]));
+}
+export function sweepLines(p) {
+  const board = p?.board ?? [];
+  const me = board.find(s => s?.is_you);
+  if (!me) return [];
+  const out = [];
+  for (const c of p.choices ?? []) {
+    if (c.action !== 'cast' && c.action !== 'activate') continue;
+    const card = (c.action === 'cast' ? me.hand : me.battlefield)?.find(x => String(x.id) === String(c.id));
+    const rules = card?.rules?.length ? card.rules : [catalogCard(c.name)?.text ?? ''];
+    const sweep = sweepRule(rules);
+    if (!sweep) continue;
+    const mine = (me.battlefield ?? []).filter(x => String(x.id) !== String(c.id) && sweptBy(sweep, x));
+    if (!mine.length) continue;
+    const theirs = board.filter(s => !s.is_you && !(Number(s.life) <= 0 || s.has_left))
+      .map(s => ({ name: s.name, n: (s.battlefield ?? []).filter(x => sweptBy(sweep, x)).length }));
+    const show = [...mine].sort((a, b) => Number(b.power ?? -1) - Number(a.power ?? -1)).slice(0, 6)
+      .map(x => `${x.id} ${x.name}${x.power != null ? ` ${x.power}/${x.toughness}` : ''}`);
+    const condition = sweep.tail && /mana value|power|toughness|less than|greater than|or less|or greater/iu.test(sweep.tail) ? ` Only those ${sweep.tail.replace(/^with /iu, 'with ')} are hit.` : '';
+    out.push(`${c.id} ${c.name} ${sweep.verb === 'return' ? 'returns' : `${sweep.verb}s`} yours too: ${mine.length} of yours (${show.join(', ')}${mine.length > show.length ? ', …' : ''}) and ${theirs.map(t => `${t.n} of ${t.name}'s`).join(', ') || 'none of theirs'}.${condition}`);
+  }
+  return out;
+}
+
 /** The lines for a cost being paid: what it is, that it is not a target, and what passing does. */
 export function costPaymentLines(p) {
   const cost = costBeingPaid(p);
@@ -2105,7 +2159,7 @@ export function renderDecision(position, { recent = '', feasibility = false, pay
     }
     const spend = blockerSpendLine(p, pressure, isCombat || isBlocker);
     if (spend) out.push(spend);
-    out.push(...copyAbilityLines(p));
+    out.push(...copyAbilityLines(p), ...sweepLines(p));
     const ownTargets = paying.length ? null : ownTargetsLine(p);
     if (ownTargets) out.push(ownTargets);
     // Environment 69: he passed this exact prompt and it came straight back.

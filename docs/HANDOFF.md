@@ -4,6 +4,12 @@ Updated December 21, 2026. Resume in the **Magic Steve** checkout on branch `mag
 
 ## Next session
 
+Environment 73 and the pod command zone (December 22, Brad). In `2026-12-22_00-37-24_knowledge` (environment 72, GPT), Steve built a huge board after Calamity of the Titans.
+- **The Vault.** At #375 he activated Perilous Vault "to clear Y'shtola's board". It exiled all nonland permanents: his 11 (Zhulodok 9/6, a 5/5 with Kaldra Compleat, his engines) went with her 14, and his reasoning never mentioned his side.
+- **The fix.** A spell or ability that exiles, destroys or returns all or each permanent of a type now counts both sides: how many of his, the biggest first, and each live opponent's. One limited to opponents' permanents says nothing. Calamity's mana-value condition is stated but not resolved.
+- **The command zone.** The cockpit's pod board never drew the command zone. Each seat now shows a crowned, glowing Command slot first in its field, with the tax.
+- **Checked.** Re-rendering #375 and #188 from the record, and the pod sample in the browser.
+
 Environment 72, becoming a copy (December 22, Brad). In `2026-12-22_00-20-39_knowledge` (environment 69), Steve misread Mirage Mirror ("{2}: {this} becomes a copy of target … until end of turn").
 - **What he did.** He read it as making "a second artifact" for Metalwork Colossus. At #166–#173 he stacked three activations on Forge of Heroes for 6 mana, and a fourth failed for lack of mana. At #185 and #196 he spent two more on opponents' turns.
 - **The fix.** The activation now says it changes the Mirror itself and makes nothing new; while it copies a non-artifact, it isn't an artifact. The target pick says the same, and copy activations already on the stack are counted by target.
