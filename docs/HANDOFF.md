@@ -4,6 +4,13 @@ Updated December 21, 2026. Resume in the **Magic Steve** checkout on branch `mag
 
 ## Next session
 
+Environment 69, a cost is not a target (December 21, Brad). `2026-12-21_23-34-54_knowledge` stalled at #352.
+- **The payment.** Every land was tapped, so casting Farhaven Elf at #344 went through Jaspera Sentinel ("{T}, Tap an untapped creature you control: Add one mana of any color").
+- **The misleading prompt.** XMage asked "Select an untapped creature you control". Our prompt called it "the target for your own Farhaven Elf" and said passing would cancel the spell, which was wrong (`required: false`).
+- **The loop.** Steve reasoned that Farhaven targets nothing and passed. The payment asked again, eight times, until the bridge called the game stalled.
+- **The fix.** `costBeingPaid` recognises the cost from the tapped source's rules text and names it. A prompt passed twice in a row and returned unchanged now says passing isn't ending it.
+- **Checked.** Re-rendering #345 and #352 from the record shows both. Untested: what XMage does after he picks a creature there.
+
 Environment 68, targeted planner repair (December 21, Brad, [D-042](DECISIONS.md)). The replay eval took 40 of the 145 Gemma first-pass failures that current code can still repair (of 230: 33 are now valid outright, 52 had nothing valid to keep). It gave Gemma 4 12B the same first reply, ledger and board, and compared the two recovery prompts:
 
 | | Whole retry | Targeted repair |

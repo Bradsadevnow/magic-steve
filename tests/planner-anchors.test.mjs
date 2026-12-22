@@ -168,3 +168,55 @@ test('a release that names its own "when" tag is refused: the hold would never b
     scope: { decisions: ['priority'] }, when: ['opponent_raw_lethal_pressure'], release: { tags: ['opponent_raw_lethal_pressure'] } }], { turn: 6, board: b });
   assert.match(r.rejected[0].error, /"release" and "when" both name opponent_raw_lethal_pressure: the hold would let go the moment it applies/u);
 });
+
+// 2026-12-21_23-34-54 #345-#352: paying for Farhaven Elf through Jaspera Sentinel's tap-a-creature cost read as a
+// target for Farhaven; he passed eight times and the game stalled.
+import { costBeingPaid } from '../server/magic/decide.mjs';
+import { createGameRecord, readGames } from '../server/magic/record.mjs';
+import { playGame } from '../server/magic/play.mjs';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const jaspera = { id: 'p175', name: 'Jaspera Sentinel', tapped: true, power: '1', toughness: '2', card_types: ['Creature'], rules: ['Reach', '{T}, Tap an untapped creature you control: Add one mana of any color.'] };
+const costPrompt = () => ({
+  action_pending: true, action_type: 'GAME_TARGET', response_type: 'select', message: 'Select an untapped creature you control', context: 'T11 Precombat Main (Steve)',
+  required: false, can_cancel: true, pass_legal: true, stack: [{ owner: 'Steve', name: 'Farhaven Elf' }],
+  board: [{ name: 'Steve', is_you: true, is_active: true, life: 30, hand: [], battlefield: [jaspera, { id: 'p38', name: 'Cultivator of Blades', power: '3', toughness: '3' }] },
+    { name: 'GaleaMage2', life: 17, battlefield: [] }],
+  choices: [{ id: 'p38', name: 'Cultivator of Blades', target_type: 'permanent', index: 0 }],
+});
+
+test('a creature tapped for a mana ability\'s cost reads as a cost, not a target of the spell', () => {
+  const p = costPrompt();
+  assert.equal(costBeingPaid(p).source.id, 'p175');
+  const text = renderDecision(p, {});
+  assert.match(text, /You are paying a cost, not choosing a target: p175 Jaspera Sentinel \(now tapped\) is activating "\{T\}, Tap an untapped creature you control: Add one mana of any color\." to pay for Farhaven Elf/u);
+  assert.doesNotMatch(text, /choosing the target for your own Farhaven Elf|This target is required/u);
+  assert.match(renderDecision(p, { repeatPasses: 3 }), /passed this exact prompt 3 times in a row/u);
+  assert.equal(costBeingPaid({ ...p, board: [{ ...p.board[0], battlefield: [{ ...jaspera, tapped: false }, p.board[0].battlefield[1]] }, p.board[1]] }), null, 'no source mid-activation');
+});
+
+test('the game loop counts consecutive passes of the same prompt and tells him on the next copy', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'repeat-pass-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const record = createGameRecord({ mode: 'planning' }, { dir });
+  const script = [costPrompt(), costPrompt(), costPrompt(), { game_over: true }];
+  let i = 0;
+  const bridge = { async call(name) {
+    if (name === 'pass_priority') return script[i];
+    if (name === 'choose_action') { i++; return script[i]; }
+    if (name === 'get_game_history') return { history: '', cursor: 1, event_count: 0 };
+    if (name === 'get_game_log') return { log: '', cursor: 1 };
+    return {};
+  } };
+  const prompts = [];
+  await playGame({ bridge, record, commander: true, callModel: async ({ messages }) => {
+    const last = messages.at(-1).content;
+    if (/Select an untapped creature you control/u.test(last)) prompts.push(last);
+    return { content: /"ops"/u.test(messages.map(m => m.content).join('\n')) ? '{"ops": []}' : '{"choice": "no", "why": "not a target"}' };
+  } });
+  record.finish({ winner: null });
+  assert.match(prompts[2], /passed this exact prompt 2 times in a row/u);
+  assert.doesNotMatch(prompts[1], /passed this exact prompt/u);
+});

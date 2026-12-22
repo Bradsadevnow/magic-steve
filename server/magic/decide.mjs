@@ -254,12 +254,15 @@ const PROMPTS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'prompts
  *  68  Targeted planner repair (Brad, 2026-12-21; Gemma 12B: 64% of ops valid first time, 33% of replies, 546 valid
  *      ops thrown away by whole retries): a Commander first reply's valid ops are staged and only the refused ops
  *      (with ops hanging off them, as a group) go back; accepted ops are frozen, and a repair that would change one
- *      escalates to a whole retry from the original ledger; each committed op records its source. */
+ *      escalates to a whole retry from the original ledger; each committed op records its source.
+ *  69  A cost is not a target (Brad, 2026-12-21, from 2026-12-21_23-34-54, which stalled): a creature picked to pay a
+ *      mana ability's "tap an untapped creature you control" cost reads as that cost, not as a target of the spell
+ *      being paid for, and a prompt he has passed twice in a row and got straight back says passing isn't ending it. */
 export const TABLE_ENV_VERSION = 38;
 // ENV_VERSION is every format game's environment (Modern and Commander share it; Brad moved to Modern on 2026-12-17
 // for 2-player balance). It was COMMANDER_TABLE_ENV_VERSION, and the history above says "Commander only" for the
 // versions from before the move. TABLE_ENV_VERSION is the legacy Table's.
-export const ENV_VERSION = 68;
+export const ENV_VERSION = 69;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -1708,6 +1711,38 @@ function permanentOwners(board) {
 }
 
 /** His own spell or ability on the stack that has no targets yet: the one a target question is for. */
+/**
+ * Environment 69 (Brad, 2026-12-21, from 2026-12-21_23-34-54): a prompt that is paying a cost, not choosing a target.
+ * Casting Farhaven Elf with every land tapped, XMage paid through Jaspera Sentinel ("{T}, Tap an untapped creature you
+ * control: Add one mana of any color") and asked "Select an untapped creature you control". The prompt said "You are
+ * choosing the target for your own Farhaven Elf"; he reasoned, rightly, that Farhaven targets nothing, passed, and
+ * the payment asked again, eight times, until the bridge called the game stalled. Returns the permanent whose cost
+ * this is: his own tapped permanent whose ability taps untapped creatures he controls, while the choices are his
+ * untapped creatures.
+ */
+const TAP_CREATURE_COST = /\btap (an|another|(?:one|two|three|x|\d+)) untapped creatures? you control\b/iu;
+export function costBeingPaid(p) {
+  if (!/untapped creatures? you control/iu.test(String(p?.message ?? ''))) return null;
+  const me = (p.board ?? []).find(s => s?.is_you);
+  if (!me) return null;
+  const mine = new Set((me.battlefield ?? []).filter(c => !c.tapped).map(c => String(c.id)));
+  if (!(p.choices ?? []).length || !(p.choices ?? []).every(c => mine.has(String(c.id)))) return null;
+  const sources = (me.battlefield ?? []).filter(c => c.tapped && (c.rules ?? []).some(r => TAP_CREATURE_COST.test(r)));
+  if (!sources.length) return null;
+  const source = sources[0];
+  return { source, ability: source.rules.find(r => TAP_CREATURE_COST.test(r)), paying: [...(p.stack ?? [])].reverse().find(s => s.owner === me.name)?.name ?? null };
+}
+
+/** The lines for a cost being paid: what it is, that it is not a target, and what passing does. */
+export function costPaymentLines(p) {
+  const cost = costBeingPaid(p);
+  if (!cost) return [];
+  return [
+    `You are paying a cost, not choosing a target: ${cost.source.id} ${cost.source.name} (now tapped) is activating "${cost.ability}"${cost.paying ? ` to pay for ${cost.paying}` : ''}. Pick which untapped creature to tap for it. The creature is only tapped; it isn't harmed or targeted.`,
+    `Passing backs out of paying with ${cost.source.name}; XMage may ask again while ${cost.paying ?? 'the spell'} still needs that mana.`,
+  ];
+}
+
 export function spellBeingTargeted(p) {
   if (!(p.choices || []).some((c) => c.target_type)) return null;
   const me = yourName(p.board);
@@ -1879,7 +1914,7 @@ export function landDropLine(p, holds = []) {
   return `Land drop: unused this turn. Playing ${lands.map(c => `${c.id} ${c.name}`).join(' or ')} costs no mana.${last}${held ? ` (${held}.)` : ''}`;
 }
 
-export function renderDecision(position, { recent = '', feasibility = false, paymentGuidance = null, landHolds = [], cancelledChoices = null, hits = null, pressure = null } = {}) {
+export function renderDecision(position, { recent = '', feasibility = false, paymentGuidance = null, landHolds = [], cancelledChoices = null, hits = null, pressure = null, repeatPasses = 0 } = {}) {
   const blockers = blockerChoices(position);
   const isBlocker = blockers.length > 0;
   // The bridge can list playable spells and abilities alongside blockers.
@@ -1954,7 +1989,9 @@ export function renderDecision(position, { recent = '', feasibility = false, pay
   const hasStackOrCombat = p.stack?.length || p.combat?.length || p.incoming_attackers?.length;
   if (hasStackOrCombat) out.push('', '=== STACK & COMBAT ===');
   if (p.stack?.length) out.push(`Stack: ${p.stack.map((s) => stackLine(s, p.board)).join(' | ')}`);
-  const mine = spellBeingTargeted(p);
+  const paying = costPaymentLines(p);
+  const mine = paying.length ? null : spellBeingTargeted(p);
+  if (paying.length) out.push(...paying);
   if (mine) out.push(`You are choosing the target for your own ${mine.name || 'spell'}.`, ...damageTargetLines(p, mine));
   if (p.combat?.length) out.push(`Combat: ${JSON.stringify(p.combat)}`);
   if (p.incoming_attackers?.length) out.push(`Attacking you: ${blockAttackers(p).map(a => `${a.id} ${a.name}${a.power != null ? ` ${a.power}/${a.toughness}` : ''}${[a.menace && 'menace', a.flying && 'flying', a.shadow && 'shadow'].filter(Boolean).map(k => ` (${k})`).join('')}`).join(', ')}`);
@@ -1980,8 +2017,10 @@ export function renderDecision(position, { recent = '', feasibility = false, pay
     if (cannot) out.push(cannot);
     const spend = blockerSpendLine(p, pressure, isCombat || isBlocker);
     if (spend) out.push(spend);
-    const ownTargets = ownTargetsLine(p);
+    const ownTargets = paying.length ? null : ownTargetsLine(p);
     if (ownTargets) out.push(ownTargets);
+    // Environment 69: he passed this exact prompt and it came straight back.
+    if (repeatPasses >= 2) out.push(`You have passed this exact prompt ${repeatPasses} times in a row and it came straight back each time: passing is not ending it. Choose one of the options.`);
     const landDrop = landDropLine(p, landHolds);
     if (landDrop) out.push(landDrop);
     const search = searchFit(p);
