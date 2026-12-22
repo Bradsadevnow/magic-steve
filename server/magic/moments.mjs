@@ -25,7 +25,7 @@ const readLines = file => (fs.existsSync(file)
 // games learned from at an older version can then be reprocessed on purpose, never automatically.
 // 2: defense (2026-12-22, from a pod where he took 33 in four rounds and no moment saw it): board gaps found when they
 // open, not at lethal; each block he made; and damage taken per round, kept apart from life gained.
-export const MOMENTS_VERSION = 2;
+export const MOMENTS_VERSION = 3;
 
 export const JUDGMENT_WORDS = /\b(missed|mistake|blunder|should|shouldn't|good|bad|great|poor|wrong|correct|best|worse|better|error|misplay|wasted)\b/iu;
 /** A summary in our own words: quoted text (his plans, card names) is his, not ours, and the guard skips it. */
@@ -279,12 +279,101 @@ const firstOfTurns = pos => {
   return out;
 };
 
+
+// ---- What he had and did (2026-12-22, Brad: "Include hand, available mana, legal opportunities, active plans and
+// executed decisions. GPT correctly refused to speculate about alternatives without that information.")
+
+const cardName = card => card?.name ?? null;
+const cancelledName = i => /<font[^>]*>([^<]+)<\/font>/u.exec(String(i?.message ?? ''))?.[1] ?? null;
+
+/** His side at one decision: the cards in hand (castable ones marked by the bridge's own playable flag) and untapped lands. */
+function yoursAt(p) {
+  const me = p?.board?.find(s => s.is_you);
+  const hand = Array.isArray(me?.hand) ? me.hand : [];
+  const lands = (me?.battlefield ?? []).filter(c => c.is_land || (c.card_types ?? []).includes('Land'));
+  return {
+    hand: hand.map(cardName).filter(Boolean),
+    castable: hand.filter(c => c.playable).map(cardName).filter(Boolean),
+    untapped_lands: lands.filter(c => !c.tapped).length,
+    lands: lands.length,
+  };
+}
+
+// The bridge's own words for a play. A commander in the command zone is offered as action "activate" with the ability
+// "Cast Felothar the Steadfast": calling that "activated Felothar" made GPT judge his commander cast a low-impact
+// activation (2026-12-22).
+const playLabel = c => {
+  const ability = (c.playable_abilities ?? []).find(a => typeof a === 'string' && a.trim());
+  if (c.action === 'activate' && ability) return /^cast /iu.test(ability) ? `cast ${c.name} from the command zone` : `activate ${c.name}: ${ability}`;
+  return `${c.action === 'land' ? 'play' : c.action ?? 'choose'} ${c.name}`;
+};
+const pastTense = label => label.replace(/^play /u, 'played ').replace(/^activate /u, 'activated ').replace(/^choose /u, 'chose ');
+
+/** What he chose at one decision, in words: "played Command Tower", "cast Orzhov Signet", "passed". */
+function chosenAt(row) {
+  const args = row.attempts?.at(-1)?.move?.args ?? {};
+  const id = args.choice ?? args.id ?? null;
+  if (id == null || id === 'pass' || id === 'no' || id === false) return 'passed';
+  const choice = (row.choices ?? []).find(c => c.id === id || String(c.index) === String(id));
+  if (!choice?.name) return null;  // a payment or target step inside a cast, not a play of its own
+  return `${pastTense(playLabel(choice))}`;
+}
+
+/** His active strategy, plans and tasks as of a turn, from the planner's ledger. */
+function plansAt(plans, turn) {
+  const row = [...(plans ?? [])].filter(r => num(r.turn) <= turn && r.ledger_after).at(-1);
+  return (row?.ledger_after?.entries ?? []).filter(e => e.status === 'active' && ['strategy', 'plan', 'task'].includes(e.type ?? e.kind))
+    .map(e => `${e.type ?? e.kind}: ${e.versions?.at(-1)?.text ?? ''}`).filter(line => !line.endsWith(': '));
+}
+
+/**
+ * One of his turns: what he held and could do at its first main-phase decision, every play he was offered across his
+ * own decisions that turn, what he did at each, casts the bridge cancelled, and his active plans.
+ */
+function turnRecord(pos, turn, { plans = [], interventions = [], seats = 1 } = {}) {
+  const own = pos.filter(p => p.turn === turn && p.active === 'Steve' && p.row.decided_by === 'steve');
+  const first = own.find(p => (p.row.choices ?? []).some(c => ['land', 'cast'].includes(c.action))) ?? own[0];
+  const offered = [...new Set(own.flatMap(p => (p.row.choices ?? []).filter(c => ['land', 'cast', 'activate'].includes(c.action))
+    .map(playLabel)))];
+  const did = own.map(p => chosenAt(p.row)).filter(Boolean);
+  const cancelled = (interventions ?? []).filter(i => /mana/iu.test(i.reason_code ?? '') && Math.ceil(num(i.turn) / seats) === turn)
+    .map(cancelledName).filter(Boolean);
+  return { ...(first ? yoursAt(first.board ? { board: first.board } : null) : {}), offered, did, ...(cancelled.length && { cancelled }), plans: plansAt(plans, turn) };
+}
+
+/** The table at the start of one of his turns, in a few words: his life and creatures, and each opponent's creatures. */
+function tableAt(pos, turn) {
+  const at = firstOfTurns(pos).find(p => p.turn === turn);
+  if (!at) return null;
+  const me = at.board.find(s => s.is_you);
+  const mine = creaturesOf(me);
+  const them = liveOpponents(at.board).map(s => `${s.name} ${creaturesOf(s).length} (power ${powerOf(creaturesOf(s))})`);
+  return `life ${num(me?.life)}; your creatures ${mine.length} (power ${powerOf(mine)}); theirs: ${them.join(', ') || 'none'}`;
+}
+
+/**
+ * Plans and the life trend carry the same turn records as a board gap (2026-12-22): without them Steve said he "would
+ * repeat" passing to build mana, because nothing in the moment showed the board or his hand.
+ */
+function withTurns(m, pos, context) {
+  const own = new Set(firstOfTurns(pos).map(p => p.turn));
+  let turns = [];
+  if (m.kind === 'plan_outcome' && m.facts?.set != null) {
+    const last = m.facts.closed ?? Math.max(...own);
+    turns = [...own].filter(t => t >= m.facts.set && t <= last);
+  } else if (m.kind === 'life_trend') {
+    turns = [...new Set(m.decisions.map(n => pos.find(p => p.n === n)?.turn).filter(t => own.has(t)))];
+  } else return m;
+  if (!turns.length) return m;
+  return { ...m, facts: { ...m.facts, turns: turns.sort((a, b) => a - b).map(turn => ({ turn, table: tableAt(pos, turn), your_turn: turnRecord(pos, turn, context) })) } };
+}
+
 /**
  * At the start of each of his turns, his board against each opponent's. A run of his turns behind one opponent's board is
  * one moment, from the turn the gap opened, with the counts turn by turn and the life he had. Lethal is a fact on a row
  * ("their power reaches your life"), never the trigger.
  */
-function boardGaps(pos) {
+function boardGaps(pos, context = {}) {
   const starts = firstOfTurns(pos);
   const runs = new Map();
   const out = [];
@@ -307,7 +396,8 @@ function boardGaps(pos) {
       open.add(opp.name);
       const rows = runs.get(opp.name) ?? [];
       rows.push({ n: at.n, turn: at.turn, your_life: num(me?.life), your_creatures: mine.length, your_power: powerOf(mine),
-        their_creatures: theirs.length, their_power: powerOf(theirs), their_power_reaches_your_life: powerOf(theirs) >= num(me?.life) });
+        their_creatures: theirs.length, their_power: powerOf(theirs), their_power_reaches_your_life: powerOf(theirs) >= num(me?.life),
+        your_turn: turnRecord(pos, at.turn, context) });
       runs.set(opp.name, rows);
     }
     for (const name of [...runs.keys()]) if (!open.has(name)) close(name);
@@ -484,9 +574,12 @@ function marks({ meta, result, decisions, interventions }) {
 function markMoment(m, mk) {
   const flags = [];
   for (const n of m.decisions) if (mk.gapAt.has(n)) flags.push({ kind: 'harness_gap', gap: mk.gapAt.get(n), n });
-  if (mk.paymentTurns.has(m.turn)) flags.push({ kind: 'harness_gap', gap: 'payment_failed_this_turn', turn: m.turn });
+  // A cancelled cast is a note, not a reason to skip the moment (2026-12-22): moments v3 state which casts the bridge
+  // cancelled, so a reflection can set them apart from his own choices. Six of eleven moments in the Felothar pod game,
+  // his plans and his turn-7 blocks among them, were never reflected on because one cast that round failed.
+  if (mk.paymentTurns.has(m.turn)) flags.push({ kind: 'harness_gap', gap: 'payment_failed_this_turn', turn: m.turn, note: true });
   if (mk.game) flags.push({ kind: 'game_failure', reason: mk.game.reason, at: mk.game.at, outcome_excluded: true });
-  return { ...m, flags, needs_review: flags.length > 0 };
+  return { ...m, flags, needs_review: flags.some(f => !f.note) };
 }
 
 // ---- Episodes: moments sharing one of his cards or a plan, across two or more turns.
@@ -526,11 +619,15 @@ function episodes(moments, ownCards) {
 export function momentsFromRecords({ meta = {}, result = {}, decisions = [], plans = [], interventions = [], events = [] } = {}) {
   const pos = positions(decisions);
   const terminal = result?.terminal;
+  const turnContext = { plans, interventions, seats: decisions.find(row => row.visible_state?.board?.length)?.visible_state.board.length || 1 };
   const found = [
     ...offenseWindows(pos, terminal), ...exposures(pos, terminal), ...quietTurns(pos, terminal), ...spellEffects(pos, terminal),
     ...engines(pos), ...attackLocks(pos), ...restraint(pos, terminal), ...lifeSwings(pos), ...planOutcomes(plans, decisions),
-    ...boardGaps(pos), ...blocks(pos, events, terminal), ...roundDamage(pos, events),
-  ].sort((a, b) => (a.turn ?? 0) - (b.turn ?? 0) || (a.n ?? 0) - (b.n ?? 0));
+    ...boardGaps(pos, turnContext),
+    ...blocks(pos, events, terminal), ...roundDamage(pos, events),
+  ].map(m => withTurns(m, pos, turnContext)).map(m => (['under_attack', 'damage_taken'].includes(m.kind) && m.n != null
+    ? { ...m, facts: { ...m.facts, yours: yoursAt(pos.find(p => p.n === m.n)) } } : m))
+   .sort((a, b) => (a.turn ?? 0) - (b.turn ?? 0) || (a.n ?? 0) - (b.n ?? 0));
   const mk = marks({ meta, result, decisions, interventions });
   const moments = found.map((m, i) => markMoment({ id: `m${i + 1}`, ...m }, mk));
   const ownCards = new Set(pos.flatMap(p => (p.board.find(s => s.is_you)?.battlefield ?? []).filter(c => !c.is_land && !(c.card_types ?? []).includes('Land')).map(c => c.name)));

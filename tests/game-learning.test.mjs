@@ -168,6 +168,9 @@ test('a game goes through the whole lifecycle once: reflect, persona-free lesson
   });
   const game = '2026-12-22_09-00-00_knowledge';
   writeGame(path.join(gamesDir(), game));
+  // A brew belief the lesson writer will try to "correct": a game lesson must become its own memory instead.
+  const brewBelief = memory.admitFact({ key: 'attack_the_open_seat', fact: 'Steve believes Felothar attacks a seat at or below the damage on board.', category: 'tactics',
+    provenance: 'steve_self', deckId: 'workshop:abzan', memoryBranch: 'main' });
   const quote = 'Ezuri was at 3 and Felothar deals 5.';
   let steveCalls = 0;
   const callModel = async ({ messages }) => {
@@ -189,7 +192,7 @@ test('a game goes through the whole lifecycle once: reflect, persona-free lesson
         evidence: [{ turnId: refl.id, quote }], learning: { moment: refl.moments[0], when: 'a seat is at or below the damage on board', decisionEffect: 'attack that seat', reviseIf: 'a fog stops it' },
         applies: { all: ['opponent_low_life', 'feeling_lucky'], decision_types: ['declare_attackers'] } });
       return reply({ proposals: [
-        lesson('take_the_kill', 'When a seat is at or below the damage on board and has no untapped blockers, attack that seat.'),
+        { ...lesson('take_the_kill', 'When a seat is at or below the damage on board and has no untapped blockers, attack that seat.'), action: 'correction', targetId: brewBelief.id },
         lesson('first_person', 'I should attack when my board is bigger.'),
       ] });
     }
@@ -217,10 +220,13 @@ test('a game goes through the whole lifecycle once: reflect, persona-free lesson
   assert.equal((await learning.learn(game)).status, 'waiting');
   assert.equal(steveCalls, asked, 'Learn again while waiting asks nothing');
 
+  assert.equal(exchange.proposals[0].action, 'new', 'a game lesson offered as a correction is saved as its own memory');
+  assert.match(exchange.proposals[0].rationale, new RegExp(`Offered as a correction of memory #${brewBelief.id}`, 'u'));
   assert.deepEqual(exchange.proposals[0].applicability, { all: ['opponent_low_life'], none: [], decision_types: ['declare_attackers'] }, 'unknown condition words are dropped');
   assert.equal(exchange.proposals[0].appliesText, 'when opponent low life · at declare attackers', 'review shows when it comes up');
   assert.equal(memory.reviewProposal(exchange.proposals[0].id, 'approved').ok, true);
-  const admitted = memory.getDb().prepare("SELECT applicability_json FROM ltm_facts WHERE status = 'active' AND deck_id = 'workshop:abzan'").get();
+  const admitted = memory.getDb().prepare("SELECT applicability_json FROM ltm_facts WHERE status = 'active' AND deck_id = 'workshop:abzan' AND id != ?").get(brewBelief.id);
+  assert.equal(memory.getDb().prepare('SELECT status FROM ltm_facts WHERE id = ?').get(brewBelief.id).status, 'active', 'the brew belief is untouched');
   assert.deepEqual(JSON.parse(admitted.applicability_json).all, ['opponent_low_life'], 'approval keeps the conditions');
   status = await learning.learn(game);
   assert.equal(status.status, 'done', status.failed?.error);

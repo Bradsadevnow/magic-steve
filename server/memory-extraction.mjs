@@ -166,14 +166,15 @@ export function getMemoryExchange(id) {
   const archive = d.prepare('SELECT turns_json FROM training_exchanges WHERE id = ?').get(id);
   const report = d.prepare('SELECT diagnostics_json FROM memory_extractions WHERE exchange_id = ?').get(id);
   const proposals = d.prepare(`SELECT p.id, p.proposed_key AS key, p.fact, p.category, p.rationale, p.status, p.provenance,
-    p.memory_action AS action, target.fact AS target, p.card_names_json, p.catalog_check_json, p.applicability_json
+    p.memory_action AS action, target.fact AS target, target.applicability_json AS target_applies, p.card_names_json, p.catalog_check_json, p.applicability_json
     FROM memory_proposals p LEFT JOIN ltm_facts target ON target.id = p.target_memory_id
     WHERE p.extraction_id = ? ORDER BY p.id`).all(id);
   return {
     ...describeExchange(row), turns: archivedTurns(archive.turns_json),
     ...(report?.diagnostics_json && { extractionDiagnostics: JSON.parse(report.diagnostics_json) }),
-    proposals: proposals.map(({ card_names_json: cards, catalog_check_json: check, applicability_json: applies, ...proposal }) => ({ ...proposal,
+    proposals: proposals.map(({ card_names_json: cards, catalog_check_json: check, applicability_json: applies, target_applies: targetApplies, ...proposal }) => ({ ...proposal,
       applicability: normalizeApplicability(applies), appliesText: describeApplicability(applies) || null,
+      ...(proposal.action !== 'new' && { targetAppliesText: describeApplicability(targetApplies) || null }),
       ...(check && { grounding: (() => { try { return JSON.parse(check); } catch { return null; } })() }),
       cardNames: (() => { try { return JSON.parse(cards || '[]'); } catch { return []; } })(),
       evidence: memoryEvidence('proposal', proposal.id) })),
@@ -354,9 +355,18 @@ function validateProposals(completion, turns, targets, active, { selfOnly = fals
     const about = item.about ?? (selfOnly ? 'steve' : 'user');
     if (!Object.hasOwn(SUBJECTS, about) || (selfOnly && about !== 'steve')) throw invalid('A proposal did not say who it is about.');
     const categories = brew ? DECK_CATEGORIES : workshopGame ? [...SUBJECTS.steve.categories, ...DECK_CATEGORIES] : SUBJECTS[about].categories;
-    if (!categories.includes(item.category)) throw invalid('A proposal had the wrong kind for who it is about.');
+    if (!categories.includes(item.category)) throw invalid(`A proposal had the wrong kind for who it is about (“${String(item.category ?? 'none').slice(0, 40)}”).`);
     let target = item.action === 'new' ? undefined : byTarget.get(item.targetId);
     let action = item.action;
+    // A game lesson never rewrites another memory (2026-12-22, Brad): GPT filed new lessons from the Felothar game as
+    // "corrections" of the nearest brew belief, which approval would have replaced. It is saved as a new lesson with its
+    // own conditions, and says which memory it was offered against. Support stays: it only adds evidence.
+    let offeredAgainst = null;
+    if (workshopGame && action === 'correction') {
+      offeredAgainst = target ?? null;
+      action = 'new';
+      target = undefined;
+    }
     // Gemma often marks a fresh fact as support or correction of a memory id that doesn't exist (games #3–#5,
     // 2026-12-12: eight good suggestions lost). Leniently, that becomes a new suggestion; it still needs a quote and review.
     if (action !== 'new' && !target && lenient && !workshopGame) action = 'new';
@@ -422,7 +432,8 @@ function validateProposals(completion, turns, targets, active, { selfOnly = fals
       }
       prior.evidence.push(...evidence);
     } else unique.set(dedupeKey, { about, key, fact, action, targetId: target?.id ?? null, targetFact: target?.fact ?? null, category: item.category,
-      rationale: item.reason.trim(), evidence, ...(grounding && { catalogCheck: grounding }),
+      rationale: item.reason.trim() + (offeredAgainst ? ` (Offered as a correction of memory #${offeredAgainst.id}, “${String(offeredAgainst.fact).slice(0, 120)}”; a game lesson is saved as its own memory.)` : ''),
+      evidence, ...(grounding && { catalogCheck: grounding }),
       // When it may come up (memory-applicability.mjs): unknown words are dropped and listed, never guessed.
       ...(() => {
         const unknown = [];
@@ -600,8 +611,16 @@ export function stageProposals(d, id, proposals, deckScope = {}) {
         ? 'untested_hypothesis'
         : 'supported';
     const confidence = isScopedMagic ? 0.45 : undefined;
+    // Reinforcement never changes when a memory comes up (2026-12-22, Brad: "Supporting an existing belief should add
+    // evidence, not modify its applicability. Changing conditions should be a separate, reviewable operation."). A support
+    // or correction keeps its target's conditions; different ones become their own "conditions" suggestion below.
+    const target = ['support', 'correction'].includes(item.action) && item.targetId
+      ? d.prepare('SELECT id, key, fact, category, provenance, applicability_json FROM ltm_facts WHERE id = ?').get(item.targetId) : null;
+    const was = normalizeApplicability(target?.applicability_json);
+    const wanted = target ? item.applicability ?? null : null;
     const proposal = stageMemoryProposal({
       ...item,
+      ...(target && { applicability: null }),
       provenance,
       ...(confidence !== undefined && { confidence }),
       evidenceStatus,
@@ -618,6 +637,21 @@ export function stageProposals(d, id, proposals, deckScope = {}) {
     if (!proposal) throw new Error('Could not stage a memory proposal.');
     for (const { turn, quote, start } of item.evidence) {
       insert.run(proposal.id, turn.id, quote, start, turn.timestamp, turn.activityId, turn.activityRunId, turn.activityContextId);
+    }
+    if (target && wanted && JSON.stringify(normalizeApplicability(wanted)) !== JSON.stringify(was)) {
+      const change = stageMemoryProposal({
+        key: target.key, fact: target.fact, category: target.category, provenance: target.provenance,
+        rationale: `Suggested with ${item.action === 'support' ? 'more evidence' : 'a correction'} for this memory: “${item.fact}”`,
+        evidenceStatus, ...(confidence !== undefined && { confidence }),
+        // The conditions it would replace travel with it, so approving after they changed is refused as stale.
+        catalogCheck: { ...(item.catalogCheck ?? {}), conditionsFrom: was },
+        extractionId: id, memoryAction: 'conditions', targetMemoryId: target.id, applicability: wanted,
+        cardNames: item.cardNames ?? [], sourceTurnIds: [...new Set(item.evidence.map(({ turn }) => turn.id))],
+        deckId: deckScope.deckId ?? null, memoryBranch: deckScope.memoryBranch ?? null, deckVersion: deckScope.deckVersion ?? null,
+      });
+      if (change) for (const { turn, quote, start } of item.evidence) {
+        insert.run(change.id, turn.id, quote, start, turn.timestamp, turn.activityId, turn.activityRunId, turn.activityContextId);
+      }
     }
   }
 }
@@ -761,7 +795,8 @@ export async function extractMemoryExchange(id, { again = false, callModel = cal
       'Reply with one JSON object in exactly this shape. Return {"proposals":[]} when nothing qualifies.',
       '{"proposals":[{"about":"steve","key":"stable_snake_case_key","fact":"When a seat is at or below the damage on board and has no untapped blockers, attack that seat, because removing a player ends their threats.","category":"tactics","action":"new","targetId":null,"reason":"why keep it","evidence":[{"turnId":10,"quote":"exact words from the reflection"}],"learning":{"moment":"m12","when":"applicable conditions","decisionEffect":"the choice it changes","reviseIf":"what would weaken it"},"applies":{"all":["opponent_low_life"],"none":[],"decision_types":["declare_attackers"]}}]}',
       APPLICABILITY_PROMPT,
-      'Use the applicable category, such as tactics, game_plan, threats, synergy, mistake or reflection. Use action support or correction with an existing targetId only when the moment bears on that specific memory. "about" is always "steve": the lesson is his to use.',
+      // "such as" let GPT invent kinds: two of the Felothar game's best lessons were rejected for one (2026-12-22).
+      `Use exactly one of these categories: ${[...new Set([...DECK_CATEGORIES, ...SUBJECTS.steve.categories])].join(', ')}. A lesson about defending, blocking or tempo is tactics; about the deck's overall plan, game_plan. Use action new for every lesson. Use action support with an existing targetId only when the moment is more evidence for that exact belief; a lesson never corrects or replaces an existing memory. "about" is always "steve": the lesson is his to use.`,
       ...(workshopGame.records.matchup ? [
         `This game's matchup: ${matchupLine(workshopGame.records.matchup).replace(/^You are playing/u, 'The player played')} Set learning.against to "matchup" when the lesson is about facing this kind of opponent (the default), or "any" when it would hold against any opponent.`,
       ] : []),

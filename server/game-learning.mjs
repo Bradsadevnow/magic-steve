@@ -13,7 +13,7 @@
 // Inference runs concurrently across games. Shared writes commit through the commit gate (commit-gate.mjs).
 import fs from 'node:fs';
 import path from 'node:path';
-import { getDb } from './memory.mjs';
+import { getDb, getLlmConfig } from './memory.mjs';
 import { callChat, extractJsonProposal, getJobsConfig } from './llm.mjs';
 import { appendGameTurns, fileGameExchange } from './deck-memory.mjs';
 import { LESSONS_VERSION, extractMemoryExchange, finishEmptyExtraction, supersedePending } from './memory-extraction.mjs';
@@ -94,14 +94,17 @@ export function gameStages({ callModel, jobs = getJobsConfig, paused = () => fal
     async reflected({ id, dir, state }) {
       const exchangeId = exchangeOf(state);
       const meta = readJson(path.join(dir, 'meta.json'), {});
-      const reflected = await reflectOnMoments(dir, { callModel, identity: magicIdentity('review') });
+      const budget = Number(getLlmConfig().reflectionBudget);
+      const reflected = await reflectOnMoments(dir, { callModel, identity: magicIdentity('review'),
+        ...(Number.isInteger(budget) && budget > 0 && { limit: budget }) });
       const failed = reflected.reflections.filter(r => !r.reflection);
       if (failed.length) {
         throw new Error(`${failed.length} of ${reflected.units.length} reflections failed (${failed[0].skipped || 'no reply'}). Learn again to ask only those.`);
       }
       appendGameTurns({ exchangeId, turns: reflected.turns, db: db() });
       const note = reflected.units.length ? await writeNote(dir, id, meta, reflected) : null;
-      return { units: reflected.units.length, reflections: reflected.reflections.length, note: Boolean(note) };
+      return { units: reflected.units.length, reflections: reflected.reflections.length, note: Boolean(note),
+        ...(reflected.overBudget?.length && { over_budget: reflected.overBudget.length }) };
     },
 
     async extracted({ state }) {

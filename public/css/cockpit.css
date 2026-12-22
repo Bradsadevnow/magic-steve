@@ -6384,3 +6384,4 @@ button.pod-seat-head:hover, button.pod-seat-head[aria-pressed="true"] { backgrou
 .memory-applies { margin: 4px 0; padding: 2px 10px; width: fit-content; border-radius: 999px; font-size: 0.85em; font-weight: 600;
   background: linear-gradient(135deg, #f3e8ff, #e8f4ff); color: #6a3fa0; border: 1px solid #d9c2f2; box-shadow: 0 0 8px #e2c8ff55; }
 .memory-applies.is-open { background: #fff8e6; color: #9a6a10; border-color: #f1d18a; box-shadow: none; }
+.memory-applies.is-before { background: #f4f4f8; color: #6b6b80; border-color: #dcdce6; box-shadow: none; text-decoration: line-through 1px #b9b9c9; }

@@ -16,11 +16,16 @@ import { MOMENTS_VERSION, gameMoments } from './moments.mjs';
 // How Steve is asked to reflect. Bump it when REFLECTION_SYSTEM or the unit text changes.
 export const REFLECTION_VERSION = 1;
 
-/** How many episodes and moments one game's postgame reflects on: enough for the story, short enough for Gemma's evening. */
-export const REFLECTION_LIMIT = 8;
+/**
+ * The most units one game's postgame reflects on (2026-12-22, Brad: "Let the number of meaningful episodes determine the
+ * workload, within a configurable budget"). Every usable episode and moment is a unit; the budget only stops a runaway
+ * game, and units past it are listed as over budget. Set it with reflectionBudget in data/llm_config.json.
+ */
+export const REFLECTION_LIMIT = 12;
 
-// What comes first when there are more than the limit: openings and exposures, then what paid off, then the rest.
-const PRIORITY = ['offensive_window', 'board_gap', 'under_attack', 'exposure', 'damage_taken', 'attack_lock', 'quiet_turn', 'spell_effect', 'repeated_use', 'held_back', 'life_trend', 'plan_outcome', 'life_swing'];
+// What comes first when a game has more units than the budget: openings, what he planned, the board turning against
+// him, then the rest.
+const PRIORITY = ['offensive_window', 'plan_outcome', 'board_gap', 'under_attack', 'exposure', 'damage_taken', 'attack_lock', 'quiet_turn', 'spell_effect', 'repeated_use', 'held_back', 'life_trend', 'life_swing'];
 const rank = m => { const i = PRIORITY.indexOf(m.kind); return i === -1 ? PRIORITY.length : i; };
 const LABEL = {
   offensive_window: 'Offensive window', exposure: 'Exposure after attacking', quiet_turn: 'Main phase passed', spell_effect: 'After your spell',
@@ -48,10 +53,25 @@ export function pickForReflection({ moments = [], episodes = [] } = {}, limit = 
   return units.slice(0, limit).map(u => ({ ...u, decisions: [...new Set(u.moments.flatMap(m => m.decisions))].sort((a, b) => a - b) }));
 }
 
+/** The units past the budget, by id and name, so a skipped part of the game is visible rather than silently dropped. */
+export function overBudget(found, limit = REFLECTION_LIMIT) {
+  return pickForReflection(found, Infinity).slice(limit).map(u => ({ unit: u.id, name: u.name ?? u.moments[0]?.kind ?? null, moments: u.moments.map(m => m.id) }));
+}
+
+const list = items => (items?.length ? items.join(', ') : 'none');
+const handLine = y => `hand ${list(y.hand)}${y.castable?.length ? ` (castable: ${y.castable.join(', ')})` : ''}; ${y.untapped_lands ?? 0} of ${y.lands ?? 0} lands untapped`;
+const turnLine = t => [t.hand && handLine(t), `offered ${list(t.offered)}`, `you ${list(t.did)}`,
+  t.cancelled?.length && `the bridge cancelled ${t.cancelled.join(', ')} (no mana source)`, t.plans?.length && `your plans: ${t.plans.map(line => line.replace(/[.\s]+$/u, '')).join('; ')}`]
+  .filter(Boolean).join('. ') + '.';
+
 /** One moment as the record states it, for Steve and for the filed game. No verdicts: the summary, grade and unknowns. */
 export function momentText(m) {
   const lines = [`[${m.id}] Turn ${m.turn ?? '?'}${m.n ? `, decision #${m.n}` : ''}. ${LABEL[m.kind] ?? m.kind}${m.grade ? ` (${m.grade})` : ''}.`, m.summary];
   if (m.facts?.unknowns?.length) lines.push(`What the board couldn't show: ${m.facts.unknowns.join('; ')}.`);
+  // What he had and did each turn (moments v3): so a reflection can weigh what was possible, not guess.
+  for (const row of m.facts?.turns ?? []) if (row.your_turn) lines.push(`Your turn ${row.turn}${row.table ? ` (${row.table})` : ''}: ${turnLine(row.your_turn)}`);
+  if (m.facts?.yours) lines.push(`You had: ${handLine(m.facts.yours)}.`);
+  if (m.flags?.some(f => f.gap === 'payment_failed_this_turn')) lines.push('Harness note: the bridge cancelled at least one of your casts this round because no mana source could pay. That was not your choice; judge what you chose.');
   if (m.choice) lines.push(`You chose: ${m.choice}.${m.reason ? ` Your reason then: "${m.reason}"` : ''}`);
   else if (m.reason) lines.push(`Your reason then: "${m.reason}"`);
   if (m.aftermath?.life_change) {
@@ -155,12 +175,13 @@ export function writeMoments(dir, { refresh = false } = {}) {
 export async function reflectOnMoments(dir, { callModel, identity = '', limit = REFLECTION_LIMIT } = {}) {
   const found = writeMoments(dir);
   const units = pickForReflection(found, limit);
+  const skipped = overBudget(found, limit);
   const file = path.join(dir, 'reflections.json');
   const saved = readJsonFile(file)?.reflections ?? [];
   const reuse = new Map(saved.filter(r => r.reflection && r.print).map(r => [r.print, r]));
   const reflections = [];
   const save = () => writeJsonFile(file, { kind: 'interpretation', game: path.basename(dir), version: REFLECTION_VERSION,
-    moments_version: found.version ?? null, reflections: [...reflections] });
+    moments_version: found.version ?? null, budget: limit, over_budget: skipped, reflections: [...reflections] });
   for (const unit of units) {
     const print = unitPrint(unit);
     const kept = reuse.get(print);
@@ -170,7 +191,7 @@ export async function reflectOnMoments(dir, { callModel, identity = '', limit = 
     save();
   }
   save();
-  return { moments: found, units, reflections, turns: reflectionTurns(units, reflections) };
+  return { moments: found, units, reflections, overBudget: skipped, turns: reflectionTurns(units, reflections) };
 }
 
 /** The postgame as saved in a game folder (key moments and his reflections), to read. Asks nothing, writes nothing. */
@@ -178,6 +199,6 @@ export function readReflectionTurns(dir) {
   const found = readJsonFile(path.join(dir, 'moments.json'));
   const reflections = readJsonFile(path.join(dir, 'reflections.json'))?.reflections ?? [];
   if (!found || !reflections.length) return [];
-  const units = pickForReflection(found, Math.max(REFLECTION_LIMIT, reflections.length)).filter(unit => reflections.some(r => r.unit === unit.id));
+  const units = pickForReflection(found, Infinity).filter(unit => reflections.some(r => r.unit === unit.id));
   return reflectionTurns(units, reflections);
 }

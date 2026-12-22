@@ -813,7 +813,7 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 400, { ok: false, error: error.message });
     }
   }
-  const workshopRoute = pathname.match(/^\/api\/workshop(?:\/([0-9a-f-]{36})(?:\/(edit|chat|save|deal|recap|game|analysis|train|interview|clear|pool|research|consider|evaluate|playtest|belief|judge))?)?$/u);
+  const workshopRoute = pathname.match(/^\/api\/workshop(?:\/([0-9a-f-]{36})(?:\/(edit|chat|save|deal|recap|game|analysis|train|interview|clear|pool|research|consider|evaluate|playtest|belief|judge|learn|reprocess|learn_all))?)?$/u);
   if (workshopRoute || pathname === '/api/workshop/setup' || pathname === '/api/workshop/import') {
     if (!isLocalRequest(req) || (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`)) {
       return sendJson(res, 403, { ok: false, error: 'Workshop is local only.' });

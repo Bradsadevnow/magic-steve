@@ -4,6 +4,16 @@ Updated December 22, 2026. Resume in the **Magic Steve** checkout on branch `mag
 
 ## Next session
 
+Trajectory conditions, turn evidence, reflection budget (December 22, Brad, [D-046](DECISIONS.md#d-046-trajectory-conditions-complete-turn-evidence-and-reflection-by-budget)).
+- **Why.** On GPT the Felothar game's reflection named the snowball but couldn't judge alternatives; lesson #446 used `low_life`; support #445 would have narrowed brew memory #255; 6 of 11 moments were held out by a cancelled-cast flag (the limit was 8, not 3 as first reported).
+- **Also fixed:** the Workshop route never accepted `learn`, `reprocess` or `learn_all`, so those card buttons always failed.
+- **Real data so far:** brew re-extracted (166 memories, the original 37 retired with receipts, deck revision 206, snapshot `before-retiring-old-brew`); the chat brain is on GPT.
+- **Fixed while reprocessing:** a commander cast read as "activated Felothar"; GPT invented a lesson category, dropping the two snowball lessons; plan and life-trend moments had no turn records.
+- **Reprocess runs (GPT):** #445–447 and #448–450 superseded; #451–457 were waiting. Brad's read: support/conditions splits work, reject #452 and #454 (they'd narrow brew memories #255 and #301 to losing positions).
+- **Then:** with turn records everywhere, all 6 reflections judged the passive opening a mistake, but GPT filed lessons #458 and #460 as corrections of brew memories #301 and #399. Game lessons can no longer correct; they are saved as new.
+- **Result:** the last reprocess gave 4 new lessons (#463–466), none correcting a memory; #463 is conditioned on `life_falling`. Waiting for review. The chat brain is on GPT.
+- **Full suite:** 770/770.
+
 Defense moments, visible meaning search, and memory applicability (December 22, Brad, [D-045](DECISIONS.md#d-045-memories-carry-structured-applicability-meaning-ranks-applicability-decides-eligibility)).
 - **Why.** In `2026-12-22_17-05-04_knowledge` (Gemma 4 12B, pod) EdgarMage2's board outgrew his from turn 3 and he died on turn 8. Recall showed the same 17 brew memories at all 34 decisions on words alone (no embedding model in the fork). The bridge also cancelled his turn-5 and turn-7 casts (`mana_no_source`).
 - **Built:** `board_gap`, `under_attack`, `damage_taken` moments; meaning status in Recall tuning and in every recall row; background indexing; `applicability_json` on proposals and memories, checked before ranking.

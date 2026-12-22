@@ -9,6 +9,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { JUDGMENT_WORDS, MOMENTS_VERSION, momentsFromRecords, ownWords } from '../server/magic/moments.mjs';
 import { checkApplicability, describeApplicability, normalizeApplicability } from '../server/memory-applicability.mjs';
+import { momentText, overBudget, pickForReflection } from '../server/magic/reflection.mjs';
 
 const creature = (name, power, toughness = power, extra = {}) => ({ id: `p${name}`, name, power: String(power), toughness: String(toughness), card_types: ['Creature'], ...extra });
 const seat = (name, life, battlefield = [], extra = {}) => ({ name, life, battlefield, hand_size: 2, ...extra });
@@ -185,24 +186,116 @@ test('meaning search reports itself: off without the model, then on and finding 
     `the defense memory is closest in meaning with no shared words (${sim(defend.id)} vs ${sim(ramp.id)}, ${sim(draw.id)})`);
 });
 
-test('an approved support gives the memory it supports its conditions; a correction without conditions keeps its target\'s', async t => {
+test('support only adds evidence; different conditions become their own suggestion, refused once stale', async t => {
   const { load, onCleanup } = sandbox(t);
   const memory = await load('memory.mjs');
+  const { stageProposals, getMemoryExchange } = await load('memory-extraction.mjs');
   memory.initMemoryStore();
   onCleanup(() => memory.closeMemoryStore());
+  const d = memory.getDb();
   const deckId = 'workshop:abzan';
-  const old = memory.admitFact({ key: 'develop_mana', fact: 'Steve believes developing mana comes first.', category: 'game_plan', provenance: 'steve_self', deckId, memoryBranch: 'main' });
-  const exchange = Number(memory.getDb().prepare(`INSERT INTO training_exchanges (session_id, source_turn_ids, activity_refs_json, turns_json, created_at, deck_id, memory_branch)
+  const plan = memory.admitFact({ key: 'develop_board', fact: 'Steve believes the plan is to develop a wall of defenders.', category: 'game_plan',
+    provenance: 'steve_self', deckId, memoryBranch: 'main', applicability: { all: ['early_game'], decision_types: ['planning'] } });
+  const exchange = Number(d.prepare(`INSERT INTO training_exchanges (session_id, source_turn_ids, activity_refs_json, turns_json, created_at, deck_id, memory_branch)
     VALUES ('workshop:abzan:main', '[]', '[]', '[]', ?, ?, 'main')`).run(new Date().toISOString(), deckId).lastInsertRowid);
-  memory.getDb().prepare("INSERT INTO memory_extractions (exchange_id, run_token, started_at) VALUES (?, 't', 0)").run(exchange);
-  const conditionsOf = id => JSON.parse(memory.getDb().prepare('SELECT applicability_json FROM ltm_facts WHERE id = ?').get(id).applicability_json ?? 'null');
-  const stage = (action, fact, applicability) => memory.stageMemoryProposal({ key: 'develop_mana', fact, category: 'game_plan', provenance: 'steve_self',
-    sourceTurnIds: [], deckId, memoryBranch: 'main', memoryAction: action, targetMemoryId: old.id, extractionId: exchange, applicability });
-  const support = stage('support', 'Steve believes developing mana comes first.', { all: ['early_game'] });
+  d.prepare("INSERT INTO memory_extractions (exchange_id, run_token, started_at) VALUES (?, 't', 0)").run(exchange);
+  const conditionsOf = id => JSON.parse(d.prepare('SELECT applicability_json FROM ltm_facts WHERE id = ?').get(id).applicability_json ?? 'null');
+  const early = { all: ['early_game'], none: [], decision_types: ['planning'] };
+  stageProposals(d, exchange, [{ about: 'steve', key: 'develop_board', fact: plan.fact, category: 'game_plan', action: 'support', targetId: plan.id,
+    applicability: { all: ['behind_on_board'], none: [], decision_types: ['planning'] }, evidence: [] }], { deckId, memoryBranch: 'main' });
+  const staged = getMemoryExchange(exchange).proposals;
+  assert.deepEqual(staged.map(p => p.action), ['support', 'conditions'], 'the condition change is split off');
+  const [support, change] = staged;
+  assert.equal(support.applicability, null, 'the support carries no conditions');
+  assert.equal(support.targetAppliesText, 'when early game · at planning');
+  assert.equal(change.appliesText, 'when behind on board · at planning');
   assert.equal(memory.reviewProposal(support.id, 'approved').ok, true);
-  assert.deepEqual(conditionsOf(old.id), { all: ['early_game'], none: [], decision_types: [] }, 'support added the conditions');
-  const correction = stage('correction', 'Steve believes developing mana comes first, ahead of card draw.', null);
-  const result = memory.reviewProposal(correction.id, 'approved');
-  assert.equal(result.ok, true);
-  assert.deepEqual(conditionsOf(result.admittedFact.id), { all: ['early_game'], none: [], decision_types: [] }, 'the correction kept them');
+  assert.deepEqual(conditionsOf(plan.id), early, 'approving support left the conditions alone');
+
+  // The conditions change while the suggestion waits: approving it is refused, not applied over the new ones.
+  d.prepare('UPDATE ltm_facts SET applicability_json = ? WHERE id = ?').run(JSON.stringify({ all: ['mid_game'], none: [], decision_types: [] }), plan.id);
+  assert.equal(memory.reviewProposal(change.id, 'approved').ok, false);
+  d.prepare('UPDATE ltm_facts SET applicability_json = ? WHERE id = ?').run(JSON.stringify(early), plan.id);
+  assert.equal(memory.reviewProposal(change.id, 'approved').ok, true);
+  assert.deepEqual(conditionsOf(plan.id), { all: ['behind_on_board'], none: [], decision_types: ['planning'] }, 'the reviewed change applied');
+
+  // A correction keeps its target's conditions, whatever it was suggested with.
+  stageProposals(d, exchange, [{ about: 'steve', key: 'develop_board', fact: 'Steve believes the plan is a wall of defenders that draws cards.', category: 'game_plan',
+    action: 'correction', targetId: plan.id, applicability: { all: ['behind_on_board'], none: [], decision_types: ['planning'] }, evidence: [] }], { deckId, memoryBranch: 'main' });
+  const correction = getMemoryExchange(exchange).proposals.find(p => p.action === 'correction');
+  const fixed = memory.reviewProposal(correction.id, 'approved');
+  assert.equal(fixed.ok, true);
+  assert.deepEqual(conditionsOf(fixed.admittedFact.id), { all: ['behind_on_board'], none: [], decision_types: ['planning'] });
+});
+
+test('trajectory tags fire on a falling life total long before low life, and are unknown without the game\'s history', async () => {
+  const { createTrajectory } = await import('../server/magic/trajectory.mjs');
+  const t = createTrajectory();
+  const seat = (name, life, power, you = false) => ({ name, life, is_you: you, battlefield: power ? [{ name: 'Body', power: String(power), card_types: ['Creature'] }] : [] });
+  const at = (turn, life, lead) => ({ context: `T${turn} Precombat Main (Steve)`, board: [seat('Steve', life, 0, true), seat('EdgarMage2', 40, lead)] });
+  const seen = [[1, 40, 0], [3, 36, 4], [5, 27, 9], [7, 18, 14]].map(([turn, life, lead]) => { t.observe(at(turn, life, lead)); return t.tags(at(turn, life, lead)); });
+  assert.deepEqual(seen, [[], [], ['life_falling', 'board_gap_growing'], ['life_falling', 'board_gap_growing']], '27 life is a warning; 12 is too late');
+  assert.equal(createTrajectory().tags(at(5, 27, 9)), null, 'no history is unknown, not "not falling"');
+  assert.equal(checkApplicability({ all: ['life_falling'] }, { tags: ['mid_game'], trajectoryKnown: false }).reason, 'situation_unknown');
+  assert.equal(checkApplicability({ all: ['life_falling'] }, { tags: ['mid_game', 'life_falling'], trajectoryKnown: true }).ok, true);
+  assert.deepEqual(normalizeApplicability({ all: ['life_falling', 'board_gap_growing'] }).all, ['life_falling', 'board_gap_growing']);
+});
+
+test('a board gap shows what he held, could cast, was offered and did each turn, his plans, and casts the bridge cancelled', () => {
+  const me = (life, hand) => seat('Steve', life, [{ name: 'Forest', card_types: ['Land'], is_land: true }, { name: 'Plains', card_types: ['Land'], is_land: true, tapped: true }],
+    { is_you: true, hand: hand.map(([name, playable]) => ({ name, playable })) });
+  const edgar = n => seat('EdgarMage2', 40, Array.from({ length: n }, (_, i) => creature(`Vampire${i}`, 2)));
+  const main = (n, turn, hand, choices, choice) => row(n, turn, 'Steve', 'Play spells and abilities', [me(40 - turn, hand), edgar(turn)],
+    { choices, attempts: [{ result: 'ok', parsed: {}, move: { args: { choice } } }] });
+  const decisions = [
+    main(1, 3, [['Arboreal Grazer', true], ['Zetalpa', false]], [{ id: 'g', name: 'Arboreal Grazer', action: 'cast' }], 'pass'),
+    main(2, 4, [['Arboreal Grazer', true]], [{ id: 'g', name: 'Arboreal Grazer', action: 'cast' }, { id: 'f', name: 'Forest', action: 'land' }], 'f'),
+    main(3, 4, [['Arboreal Grazer', true]], [{ id: 'g', name: 'Arboreal Grazer', action: 'cast' }, { id: 'x', action: 'cast' }], 'x'),
+    // A commander is offered as "activate" with the ability "Cast …": that is a cast from the command zone.
+    main(4, 4, [], [{ id: 'c', name: 'Felothar the Steadfast', action: 'activate', playable_abilities: ['Cast Felothar the Steadfast'] }], 'c'),
+  ];
+  const plans = [{ turn: 3, ledger_after: { entries: [{ type: 'plan', status: 'active', versions: [{ text: 'Wait for enough mana to cast Felothar.' }] }] } }];
+  const interventions = [{ turn: 8, reason_code: 'mana_no_source', message: "Pay {1}<font color='#B0C4DE'>Arboreal Grazer</font>" }];
+  const found = momentsFromRecords({ meta: { id: 'g' }, result: { winner: 'opponent', end_reason: 'player_dead', terminal: { ending: { events: ['Steve lost the game'] }, final_life: { life: [{ seat: 'Steve', life: 0 }] } } },
+    decisions, plans, interventions });
+  const gap = found.moments.find(m => m.kind === 'board_gap');
+  const [t3, t4] = gap.facts.turns.map(t => t.your_turn);
+  assert.deepEqual([t3.hand, t3.castable, t3.untapped_lands, t3.lands], [['Arboreal Grazer', 'Zetalpa'], ['Arboreal Grazer'], 1, 2]);
+  assert.deepEqual(t3.offered, ['cast Arboreal Grazer']);
+  assert.deepEqual(t3.did, ['passed'], 'he passed with a castable creature in hand');
+  assert.deepEqual(t3.plans, ['plan: Wait for enough mana to cast Felothar.']);
+  assert.deepEqual(t4.did, ['played Forest', 'cast Felothar the Steadfast from the command zone'], 'a payment step with no card name is not a play; a commander cast is a cast');
+  assert.deepEqual(t4.cancelled, ['Arboreal Grazer'], 'XMage turn 8 of a two-seat game is round 4');
+  const text = momentText(gap);
+  assert.match(text, /Your turn 3: hand Arboreal Grazer, Zetalpa \(castable: Arboreal Grazer\); 1 of 2 lands untapped\. offered cast Arboreal Grazer\. you passed\./u);
+  assert.match(text, /the bridge cancelled Arboreal Grazer \(no mana source\)/u);
+});
+
+test('a cancelled cast is a note on the moment, not a reason to leave it out of reflection', () => {
+  const marked = { moments: [{ id: 'm1', kind: 'board_gap', turn: 5, decisions: [1], summary: 'Board gap.', flags: [{ kind: 'harness_gap', gap: 'payment_failed_this_turn', turn: 5, note: true }], needs_review: false }], episodes: [] };
+  assert.deepEqual(pickForReflection(marked).map(u => u.id), ['m1']);
+  assert.match(momentText(marked.moments[0]), /Harness note: the bridge cancelled at least one of your casts/u);
+});
+
+test('reflection takes every usable unit within the budget and lists the rest as over budget, plans ahead of the life trend', () => {
+  const moments = Array.from({ length: 15 }, (_, i) => ({ id: `m${i + 1}`, kind: i === 14 ? 'plan_outcome' : 'life_trend', turn: i + 1, decisions: [i + 1], summary: '', flags: [], needs_review: false }));
+  const found = { moments, episodes: [] };
+  const units = pickForReflection(found);
+  assert.equal(units.length, 12, 'the default budget');
+  assert.equal(units[0].id, 'm15', 'his plan comes first');
+  assert.deepEqual(overBudget(found).map(u => u.unit), ['m12', 'm13', 'm14']);
+  assert.equal(pickForReflection(found, 20).length, 15);
+});
+
+test('a plan that ran across several turns shows the table and his turn on each of them', () => {
+  const me = life => seat('Steve', life, [], { is_you: true, hand: [{ name: 'Arboreal Grazer', playable: true }] });
+  const decisions = [3, 4, 5].map((turn, i) => row(i + 1, turn, 'Steve', 'Play spells and abilities', [me(40 - i * 9), seat('EdgarMage2', 40, [creature('Vampire', 2 + i * 3)])],
+    { choices: [{ id: 'g', name: 'Arboreal Grazer', action: 'cast' }], attempts: [{ result: 'ok', parsed: {}, move: { args: { choice: 'pass' } } }], serves: 'task1' }));
+  const task = status => ({ id: 'task1', type: 'task', status, established_turn: 3, closed_turn: status === 'active' ? null : 5, versions: [{ text: 'Pass turn to accumulate mana.' }] });
+  const plans = [{ turn: 3, ledger_after: { entries: [task('active')] } }, { turn: 6, ledger_after: { entries: [task('completed')] } }];
+  const found = momentsFromRecords({ meta: { id: 'g' }, result: { winner: 'opponent', end_reason: 'player_dead', terminal: { ending: { events: ['Steve lost the game'] }, final_life: { life: [{ seat: 'Steve', life: 0 }] } } }, decisions, plans });
+  const plan = found.moments.find(m => m.kind === 'plan_outcome');
+  assert.deepEqual(plan.facts.turns.map(t => t.turn), [3, 4, 5]);
+  assert.equal(plan.facts.turns[2].table, 'life 22; your creatures 0 (power 0); theirs: EdgarMage2 1 (power 8)');
+  assert.match(momentText(plan), /Your turn 5 \(life 22; .*\): hand Arboreal Grazer \(castable: Arboreal Grazer\).* you passed\. your plans: task: Pass turn to accumulate mana\./u);
 });

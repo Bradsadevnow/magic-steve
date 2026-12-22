@@ -1136,6 +1136,7 @@ function applyProposalDecision(d, proposalId, decision, allowExtraction) {
 function approveExtractedMemory(d, proposal, options) {
   const scopeDeck = options.deckId ? String(options.deckId) : null;
   const scopeBranch = scopeDeck ? String(options.memoryBranch || 'main') : null;
+  if (proposal.memory_action === 'conditions') return approveConditions(d, proposal, scopeDeck, scopeBranch);
   const active = d.prepare(`SELECT * FROM ltm_facts WHERE generation = 2 AND kind = 'fact' AND status = 'active'
     AND deck_id IS ? AND (deck_id IS NULL OR memory_branch = ?) ORDER BY id`).all(scopeDeck, scopeBranch).map(withLineage);
   const target = active.find(row => row.id === proposal.target_memory_id);
@@ -1147,12 +1148,6 @@ function approveExtractedMemory(d, proposal, options) {
       same.source_scope === options.sourceScope ? same.source_scope : 'mixed_sources');
     if (proposal.memory_action === 'correction' && target.id !== same.id) {
       d.prepare("UPDATE ltm_facts SET status = 'superseded', superseded_by = ? WHERE id = ?").run(same.id, target.id);
-    }
-    // Support brings its conditions to the memory it supports (2026-12-22, Brad: "support adds them"), so re-reading a
-    // conversation can give older memories conditions. Another proposal that lands on the same words only fills a gap.
-    const conditions = normalizeApplicability(proposal.applicability_json);
-    if (conditions && (proposal.memory_action === 'support' || !same.applicability_json)) {
-      d.prepare('UPDATE ltm_facts SET applicability_json = ? WHERE id = ?').run(JSON.stringify(conditions), same.id);
     }
     if (scopeDeck) commitDeckMemoryRevision(d, scopeDeck, scopeBranch, `proposal:${proposal.id}:${proposal.memory_action}`);
     return withLineage(d.prepare('SELECT * FROM ltm_facts WHERE id = ?').get(same.id));
@@ -1171,9 +1166,28 @@ function approveExtractedMemory(d, proposal, options) {
     ...options,
     evidenceStatus: proposal.evidence_status ?? options.evidenceStatus ?? null,
     catalogCheck: proposal.catalog_check_json ? (() => { try { return JSON.parse(proposal.catalog_check_json); } catch { return null; } })() : (options.catalogCheck ?? null),
-    // A correction rewords a belief; without conditions of its own it keeps the ones its target had.
-    applicability: proposal.applicability_json ?? (proposal.memory_action === 'correction' ? target?.applicability_json : null) ?? options.applicability ?? null,
+    // A correction rewords a belief and keeps when it comes up; a change to that is its own "conditions" suggestion.
+    applicability: (proposal.memory_action === 'correction' ? target?.applicability_json : proposal.applicability_json) ?? options.applicability ?? null,
   });
+}
+
+/**
+ * A reviewed change to when a memory comes up (2026-12-22): its own suggestion, never a side effect of support. It
+ * follows a replaced memory to the one that replaced it, and is refused when the conditions changed since it was made.
+ */
+function approveConditions(d, proposal, scopeDeck, scopeBranch) {
+  let row = d.prepare('SELECT * FROM ltm_facts WHERE id = ?').get(proposal.target_memory_id);
+  for (let hops = 0; row && row.status === 'superseded' && row.superseded_by && hops < 20; hops++) {
+    row = d.prepare('SELECT * FROM ltm_facts WHERE id = ?').get(row.superseded_by);
+  }
+  if (!row || row.status !== 'active') return null;
+  let expected = null;
+  try { expected = JSON.parse(proposal.catalog_check_json || '{}').conditionsFrom ?? null; } catch { /* treated as none */ }
+  if (JSON.stringify(normalizeApplicability(row.applicability_json)) !== JSON.stringify(normalizeApplicability(expected))) return null;
+  const conditions = normalizeApplicability(proposal.applicability_json);
+  d.prepare('UPDATE ltm_facts SET applicability_json = ? WHERE id = ?').run(conditions ? JSON.stringify(conditions) : null, row.id);
+  if (scopeDeck) commitDeckMemoryRevision(d, scopeDeck, scopeBranch, `proposal:${proposal.id}:conditions`);
+  return withLineage(d.prepare('SELECT * FROM ltm_facts WHERE id = ?').get(row.id));
 }
 
 /**

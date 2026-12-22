@@ -1,7 +1,7 @@
 import { sparkleOrigin } from './sparkle.js';
 
 const endpoint = '/api/memory/exchanges';
-const actionLabel = { new: 'New memory', support: 'More evidence', correction: 'Possible correction' };
+const actionLabel = { new: 'New memory', support: 'More evidence', correction: 'Possible correction', conditions: 'When it comes up' };
 const DECK_KINDS = { design: '📐 Design', synergy: '🔗 Synergy', mulligan: '🖐 Mulligan', game_plan: '🗺 Game plan', tactics: '⚔ Tactics', threats: '🎯 Threats' };
 const dateTime = timestamp => new Date(timestamp).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
@@ -383,7 +383,13 @@ export class MemoryConversations {
     if (proposal.action === 'correction') row.append(element(this.document, 'p', `Current memory · ${proposal.target}`, 'subtext'));
     if (proposal.cardNames?.length) row.append(element(this.document, 'p', `🃏 ${proposal.cardNames.join(' · ')}`, 'memory-card-names'));
     // When it may come up in a game (2026-12-22): checked before recall ranks anything, so worth reading before approving.
-    if (deckKind || proposal.appliesText) row.append(element(this.document, 'p', proposal.appliesText ? `🎯 ${proposal.action === 'support' ? 'Approving sets it to come up' : 'Comes up'} ${proposal.appliesText}` : '🎯 No conditions: may come up in any situation', 'memory-applies' + (proposal.appliesText ? '' : ' is-open')));
+    if (proposal.action === 'conditions') {
+      // A change of conditions shows both sides: support and corrections never change them (2026-12-22).
+      row.append(element(this.document, 'p', `🎯 Now: ${proposal.targetAppliesText ? `comes up ${proposal.targetAppliesText}` : 'no conditions, may come up anywhere'}`, 'memory-applies is-before'),
+        element(this.document, 'p', `✨ Proposed: ${proposal.appliesText ? `comes up ${proposal.appliesText}` : 'no conditions'}`, 'memory-applies'));
+    } else if (proposal.action === 'support' || proposal.action === 'correction') {
+      row.append(element(this.document, 'p', `🎯 Keeps its conditions${proposal.targetAppliesText ? `: comes up ${proposal.targetAppliesText}` : ' (none)'}`, 'memory-applies' + (proposal.targetAppliesText ? '' : ' is-open')));
+    } else if (deckKind || proposal.appliesText) row.append(element(this.document, 'p', proposal.appliesText ? `🎯 Comes up ${proposal.appliesText}` : '🎯 No conditions: may come up in any situation', 'memory-applies' + (proposal.appliesText ? '' : ' is-open')));
     // Hypotheses (Workshop 11): the playtest this belief tests, or why extraction left it unlinked.
     if (proposal.grounding?.hypothesis) row.append(element(this.document, 'p', `🔬 Tests hypothesis ${proposal.grounding.hypothesis.id} (revision ${proposal.grounding.hypothesis.revision})`, 'memory-hypothesis-tag'));
     else if (proposal.grounding?.hypothesisNote) row.append(element(this.document, 'p', `🔬 ${proposal.grounding.hypothesisNote}`, 'memory-hypothesis-tag is-unlinked'));

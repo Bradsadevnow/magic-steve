@@ -12,6 +12,10 @@
 // with no conditions stays a candidate as before and is counted as unconditioned in the recall record.
 import { SITUATION_TAGS } from './knowledge-context.mjs';
 import { DECISION_TYPES } from './knowledge-scope.mjs';
+import { TRAJECTORY_TAGS } from './magic/trajectory.mjs';
+
+// Where the game stands (SITUATION_TAGS) and how it is moving (TRAJECTORY_TAGS, from this game's history).
+export const CONDITION_TAGS = Object.freeze([...SITUATION_TAGS, ...TRAJECTORY_TAGS]);
 
 const pick = (value, allowed, dropped) => [...new Set((Array.isArray(value) ? value : value == null || value === '' ? [] : [value])
   .map(x => String(x).trim().toLowerCase().replace(/[\s-]+/gu, '_'))
@@ -22,8 +26,8 @@ export function normalizeApplicability(raw, dropped = []) {
   let value = raw;
   if (typeof value === 'string') { try { value = JSON.parse(value); } catch { return null; } }
   if (!value || typeof value !== 'object') return null;
-  const all = pick(value.all, SITUATION_TAGS, dropped);
-  const none = pick(value.none, SITUATION_TAGS, dropped).filter(tag => !all.includes(tag));
+  const all = pick(value.all, CONDITION_TAGS, dropped);
+  const none = pick(value.none, CONDITION_TAGS, dropped).filter(tag => !all.includes(tag));
   const decisionTypes = pick(value.decision_types, DECISION_TYPES, dropped);
   if (!all.length && !none.length && !decisionTypes.length) return null;
   return { all, none, decision_types: decisionTypes };
@@ -43,6 +47,9 @@ export function checkApplicability(conditions, situation) {
   }
   if (app.all.length || app.none.length) {
     if (!Array.isArray(situation?.tags)) return { ok: false, reason: 'situation_unknown', detail: 'board not read' };
+    if (situation.trajectoryKnown === false && [...app.all, ...app.none].some(tag => TRAJECTORY_TAGS.includes(tag))) {
+      return { ok: false, reason: 'situation_unknown', detail: 'game history not read' };
+    }
     const tags = new Set(situation.tags);
     const missing = app.all.filter(tag => !tags.has(tag));
     if (missing.length) return { ok: false, reason: 'not_applicable', detail: `needs ${missing.join(', ')}` };
@@ -68,6 +75,7 @@ export function describeApplicability(conditions) {
 export const APPLICABILITY_PROMPT = [
   'Give each proposal "applies": the situations where it should come up in a future game, built only from these words.',
   `Situation tags (computed from the board at each decision): ${SITUATION_TAGS.join(', ')}.`,
+  `Trajectory tags (how the game is moving): life_falling (life dropped by a fifth of starting life across the last two turns, long before low_life), board_gap_growing (an opponent's board lead grew two turns running). Use these for warnings about a developing threat; low_life means 12 or less.`,
   `Decision types: ${DECISION_TYPES.join(', ')}.`,
   '"applies":{"all":[tags that must all hold],"none":[tags that must not hold],"decision_types":[where it applies]}. Choose by meaning, not by the words in the fact: a rule for developing early is {"all":["early_game"]}; a rule for recovering from slow development is {"all":["mana_short"]}, even though both mention the same turns. Leave a list empty when it does not narrow the situation; use {} when the belief holds in any situation.',
 ].join(' ');

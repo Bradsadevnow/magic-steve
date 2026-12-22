@@ -28,6 +28,7 @@
  * text (read-only observation; it makes no move, so it doesn't go through the
  * Warden).
  */
+import { createTrajectory } from './trajectory.mjs';
 import { combatHits, lastTurns, pressure, readableHistory, seatFacts, tableGlance } from './table-view.mjs';
 import { castChoice, commandZoneCast, describeSources, floatingMana, hasPayment, paymentFields, planFromSources, strictSources } from './mana-payment.mjs';
 import { acceptSequence, observeSequence, tacticalIncludes, tacticalMode } from './tactical-sequence.mjs';
@@ -581,7 +582,7 @@ export async function playGame(options) {
 }
 
 /** Build the situated state projection passed to recall from the current prompt and ledger. */
-export function buildSituatedContext(p, { ledger, recent = '', kind = 'decision', stateRevision = null, applicability = false, triggerReason = null, format = null, matchup = null } = {}) {
+export function buildSituatedContext(p, { ledger, recent = '', kind = 'decision', stateRevision = null, applicability = false, triggerReason = null, format = null, matchup = null, trajectory = null } = {}) {
   const me = (p?.board || []).find((pl) => pl.is_you) || {};
   const them = (p?.board || []).filter((pl) => !pl.is_you);
   const visibleCards = [...new Set([
@@ -606,10 +607,14 @@ export function buildSituatedContext(p, { ledger, recent = '', kind = 'decision'
     if (v?.text) plannerScopes[t].push({ id: e.id, text: v.text, ...(v.scope?.decisions?.length && { decisions: v.scope.decisions }) });
   }
   // The situation tags a memory's conditions are checked against (memory-applicability.mjs); null when no board was read.
+  // Trajectory tags (life_falling, board_gap_growing) come from this game's history; without it they are unknown.
   const facts = boardFacts(p);
+  trajectory?.observe(p);
+  const moving = trajectory?.tags(p) ?? null;
   return {
     decisionType: inferDecisionType(p, kind),
-    tags: facts ? situationTags(facts) : null,
+    tags: facts ? [...situationTags(facts), ...(moving ?? [])] : null,
+    trajectoryKnown: moving !== null,
     phase: p?.context || null,
     activeStrategy: strategyEntry?.versions?.at(-1)?.text || '',
     activeObjectives,
@@ -903,6 +908,7 @@ async function playGameLoop({
   // The Planning rung's ledger (every built rung has one).
   let strictPaymentStop = null;
   let ledger = planningOn ? createLedger({ commander }) : null;
+  const trajectory = createTrajectory();
   let passRun = { key: null, count: 0 };
   let attackRun = { turn: null, attackers: new Map() };
   const tracksSituation = commander && typeof bridge.readObservation === 'function';
@@ -972,7 +978,7 @@ async function playGameLoop({
       ...(trigger && { trigger: { ...trigger } }),
       ...(situation && { state_revision: situation.current?.game_seq === p.game_seq ? situation.current.revision : null }),
       open_flags_before: openFlags(ledger).map((f) => f.id), attempts: [], calls: [] };
-    const situatedPlan = buildSituatedContext(p, { ledger, kind: 'planning', stateRevision: row.state_revision ?? null, applicability: commander, triggerReason: trigger?.reason ?? null, format, matchup });
+    const situatedPlan = buildSituatedContext(p, { ledger, kind: 'planning', stateRevision: row.state_revision ?? null, applicability: commander, triggerReason: trigger?.reason ?? null, format, matchup, trajectory });
     // Architectural boundary: Commander Planner receives observable state, authoritative rules, scope-aware
     // domain knowledge, and the existing intent ledger — never experiential deck memories.
     const recalledPlan = !commander && autoRetrieval ? await remember(row, planningQuery(p, ledger), caps.planningMemories, situatedPlan) : '';
@@ -1655,7 +1661,7 @@ async function playGameLoop({
         }
         let hasMemories = false;
         let hasKnowledge = false;
-        const situatedDec = buildSituatedContext(p, { ledger, recent: decisionRecent(p), kind: 'decision', stateRevision: row.state_revision ?? null, applicability: commander, format, matchup });
+        const situatedDec = buildSituatedContext(p, { ledger, recent: decisionRecent(p), kind: 'decision', stateRevision: row.state_revision ?? null, applicability: commander, format, matchup, trajectory });
         const recalledDec = autoRetrieval ? await remember(row, decisionQuery(p), caps.decisionMemories, situatedDec) : '';
         const injectDecisionKnowledge = autoRetrieval && knowledgeRouting !== 'planner_only';
         const knowledgeText = injectDecisionKnowledge ? await rememberKnowledge(row, p, situatedDec) : '';
@@ -1820,7 +1826,7 @@ async function playGameLoop({
           }
           if (decisionInvestigateHops < MAX_INVESTIGATION_HOPS) {
             decisionInvestigateHops += 1;
-            const situatedDec = buildSituatedContext(p, { ledger, recent: decisionRecent(p), kind: 'decision', stateRevision: basedOn?.revision ?? null, applicability: commander });
+            const situatedDec = buildSituatedContext(p, { ledger, recent: decisionRecent(p), kind: 'decision', stateRevision: basedOn?.revision ?? null, applicability: commander, trajectory });
             const inv = await investigator.investigate(queries, { stage: 'executor', stateRevision: originRev, situated: situatedDec });
             row.investigations.push({
               retrieval_mode: retrievalMode, stage: 'executor', state_revision: originRev,
