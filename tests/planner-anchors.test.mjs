@@ -133,3 +133,38 @@ test('an ability whose cost taps his creatures is named while he is in danger (H
     choices: [{ id: 'p8', name: 'Hearthhull, the Worldseed', action: 'activate', playable_abilities: ['Station <i>(Tap another creature you control: Put...'] }] }, { pressure: safe, hits: [] });
   assert.doesNotMatch(calm, /You are in danger/u);
 });
+
+// 2026-12-21_23-34-54: Binding the Old Gods was cast at #136; the planner kept its hold through the flag, and policy4
+// stayed active on a saga. Its "release" also named its own "when" tag, so it could never bind anyway.
+import { closeSpentHolds } from '../server/magic/plans.mjs';
+
+test('a hold made on a card in hand is closed by the engine once the card leaves hand', () => {
+  const b = board();
+  const ledger = applyOps(start(b), [{ op: 'establish', type: 'policy', text: 'Hold Putrefy for removal', kind: 'hold', cards: ['p50'],
+    scope: { decisions: ['priority'] }, when: ['mid_game'], release: { tags: ['low_life'] } }], { turn: 5, board: b }).ledger;
+  assert.equal(ledger.entries.find(e => e.id === 'policy1').versions.at(-1).held_from, 'hand');
+  assert.deepEqual(closeSpentHolds(ledger, b, { turn: 5 }), [], 'still in hand');
+  const cast = board({ mine: [{ id: 'p50', name: 'Putrefy' }] });
+  cast[0].hand = cast[0].hand.filter(c => c.id !== 'p50');
+  const [closed] = closeSpentHolds(ledger, cast, { turn: 6, decision: 137 });
+  assert.equal(closed.id, 'policy1');
+  assert.equal(closed.by, 'engine');
+  assert.match(closed.why, /Nothing left to hold: p50 Putrefy is on the battlefield/u);
+  assert.equal(ledger.entries.find(e => e.id === 'policy1').status, 'completed');
+  assert.ok(applyOps(ledger, [{ op: 'keep', id: 'policy1', why: 'still useful' }], { turn: 6, board: cast }).rejected.length, 'a closed hold cannot be kept');
+});
+
+test('a hold on a battlefield card (a fetchland crack) is not closed for being out of hand', () => {
+  const b = board({ mine: [{ id: 'p8', name: 'Verdant Catacombs', is_land: true }] });
+  const ledger = applyOps(start(b), [{ op: 'establish', type: 'policy', text: 'Hold the crack', kind: 'hold', cards: ['p8'], actions: ['activate'],
+    scope: { decisions: ['priority'] }, when: ['mid_game'], release: { mana: 6 } }], { turn: 5, board: b }).ledger;
+  assert.equal(ledger.entries.find(e => e.id === 'policy1').versions.at(-1).held_from, undefined);
+  assert.deepEqual(closeSpentHolds(ledger, b, { turn: 6 }), []);
+});
+
+test('a release that names its own "when" tag is refused: the hold would never bind', () => {
+  const b = board();
+  const r = applyOps(start(b), [{ op: 'establish', type: 'policy', text: 'Hold Binding for removal', kind: 'hold', cards: ['p50'],
+    scope: { decisions: ['priority'] }, when: ['opponent_raw_lethal_pressure'], release: { tags: ['opponent_raw_lethal_pressure'] } }], { turn: 6, board: b });
+  assert.match(r.rejected[0].error, /"release" and "when" both name opponent_raw_lethal_pressure: the hold would let go the moment it applies/u);
+});

@@ -136,7 +136,7 @@ test('a revision keeps the id and the history; a closed goal closes its plans; i
   // A revision that changes nothing is a keep, marked as such.
   let r = applyOps(ledger, [{ op: 'revise', id: 'plan1', text: 'Attack every turn' }], { turn: 3, board: board() });
   assert.deepEqual(r.rejected, []);
-  assert.deepEqual(r.applied, [{ op: 'keep', id: 'plan1', why: '', as: 'unchanged_revise' }]);
+  assert.deepEqual(r.applied, [{ op: 'keep', id: 'plan1', why: '', as: 'unchanged_revise', at: 0 }]);
   r = applyOps(ledger, [
     { op: 'revise', id: 'plan1', text: 'Attack unless they have a bigger blocker', why: 'they played a 3/3' },
     { op: 'keep', id: 'plan1' },

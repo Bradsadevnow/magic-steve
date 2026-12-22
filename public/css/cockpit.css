@@ -6256,3 +6256,12 @@ button.pod-seat-head:hover, button.pod-seat-head[aria-pressed="true"] { backgrou
 .pp-timeline-check.tone-investigate { color: #c2d6ff; border-color: #8fb4ff66; }
 .pp-timeline-check.tone-good { color: #b7ffcf; border-color: #6effa866; }
 @media (max-width: 760px) { .pp-check { grid-template-columns: 1fr; gap: 2px; } .pp-pressure-gauge { grid-template-columns: 1fr; } }
+
+/* Planner targeted repair (environment 68): where each committed op came from. */
+.pp-repair { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+.pp-repair-chip { padding: 2px 10px; border-radius: 999px; font-size: .76rem; font-weight: 700; color: #ffe7ff;
+  background: linear-gradient(90deg, #7a3fb8, #c43bd6); box-shadow: 0 0 10px #c43bd666; }
+.pp-repair-op { padding: 1px 8px; border-radius: 999px; font-size: .7rem; border: 1px solid #ffffff26; color: #e6d8f5; }
+.pp-repair-op.is-first_pass { border-color: #6effa866; color: #b7ffcf; }
+.pp-repair-op.is-syntax_repaired { border-color: #8fb4ff66; color: #c2d6ff; }
+.pp-repair-op.is-targeted_repair { border-color: #ff9be866; color: #ffd0f4; background: #ff74c814; }

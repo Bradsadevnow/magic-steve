@@ -247,12 +247,19 @@ const PROMPTS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'prompts
  *      "intend" attack/disrupt/avoid/ignore); PRESSURE estimates immediate danger and rounds left, shown to the
  *      planner and with decisions, and names work and abilities that spend his blockers; the executor may defer a
  *      planned action with "survival"; keep only answers a flag (otherwise a no-op); every hold has a release
- *      ({"mana": N} or tags) and a card already held can't be held twice. */
+ *      ({"mana": N} or tags) and a card already held can't be held twice.
+ *  67  Holds that end (Brad, 2026-12-21, from 2026-12-21_23-34-54): a hold made on cards in hand is closed by the engine
+ *      once none is in hand (Binding the Old Gods was cast and its hold kept through the flag, active on a saga);
+ *      a release naming its own "when" tag is refused, since the hold would let go the moment it applied.
+ *  68  Targeted planner repair (Brad, 2026-12-21; Gemma 12B: 64% of ops valid first time, 33% of replies, 546 valid
+ *      ops thrown away by whole retries): a Commander first reply's valid ops are staged and only the refused ops
+ *      (with ops hanging off them, as a group) go back; accepted ops are frozen, and a repair that would change one
+ *      escalates to a whole retry from the original ledger; each committed op records its source. */
 export const TABLE_ENV_VERSION = 38;
 // ENV_VERSION is every format game's environment (Modern and Commander share it; Brad moved to Modern on 2026-12-17
 // for 2-player balance). It was COMMANDER_TABLE_ENV_VERSION, and the history above says "Commander only" for the
 // versions from before the move. TABLE_ENV_VERSION is the legacy Table's.
-export const ENV_VERSION = 66;
+export const ENV_VERSION = 68;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who

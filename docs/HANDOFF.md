@@ -4,6 +4,29 @@ Updated December 21, 2026. Resume in the **Magic Steve** checkout on branch `mag
 
 ## Next session
 
+Environment 68, targeted planner repair (December 21, Brad, [D-042](DECISIONS.md)). The replay eval took 40 of the 145 Gemma first-pass failures that current code can still repair (of 230: 33 are now valid outright, 52 had nothing valid to keep). It gave Gemma 4 12B the same first reply, ledger and board, and compared the two recovery prompts:
+
+| | Whole retry | Targeted repair |
+| --- | --- | --- |
+| Valid first-pass ops lost | 30 | 0 |
+| Ops committed | 141 | 156 |
+| Calls with a refusal the first reply didn't have | 15 | 17 |
+| Calls ending with nothing refused | 16 | 18 |
+| Output tokens | 8,094 | 4,834 |
+| Model time | 249 s | 87 s |
+
+- **Escalations and rollbacks:** none in either arm.
+- **Per call:** the repair committed more ops in 11 calls, fewer in 7 and the same in 22.
+- **New errors didn't drop.** The repair's new errors fall only on the replacement ops, while the whole retry's can land anywhere, but the count is the same.
+- **Not checked in the eval:** the system prompt was today's, not the one each game had.
+- **Unexplained:** `2026-12-21_23-34-54_knowledge` (environment 66) ended `stalled` at 23:49.
+
+Environment 67 (December 21, Brad). In `2026-12-21_23-34-54_knowledge` (environment 66, still running at the time), Steve cast Binding the Old Gods at #136.
+- **The stale hold.** At #137 the engine flagged that the card had left his hand. The planner answered with keep, so policy4 stayed active on a saga on the battlefield.
+- **A hold that could never bind.** policy4 also named `opponent_raw_lethal_pressure` as both its `when` and its `release`.
+- **The fix.** `closeSpentHolds` now has the engine close a hold made on cards in hand once none of them is still in hand. A release that repeats its own `when` tag is refused.
+- **Replay.** Replaying P10 and #137 from the record gives the refusal and the closure ("Nothing left to hold: p47 Binding the Old Gods has left your hand").
+
 Environment 66, the planner anchored (December 21, Brad, [D-041](DECISIONS.md)). This change comes from the Saskia game below. In that game a task tapped Steve's only blocker for Hearthhull's Station at 15 life, and he died the next round.
 - **Table read.** The planner now keeps a per-opponent table read: `assess` threat and `intend` attack/disrupt/avoid/ignore, kept apart from the facts.
 - **PRESSURE.** A new block gives immediate danger and rounds left, as estimates, to the planner and with decisions. It names work and abilities that spend his blockers. The executor may decline a plan with `"defer": "survival"`.

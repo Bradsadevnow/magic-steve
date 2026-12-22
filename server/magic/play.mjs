@@ -57,6 +57,7 @@ import {
   fallbackMove, onlyPass, passIsLegal, isPriority, isLandCard, isNumericDecision, exileCast, paymentLines, noteManaChoice, altCostCheck, requiredManaPickerChoice, planningStack, seatOut,
   SPENDS_CREATURES,
 } from './decide.mjs';
+import { canRepair, ownOps, provenance, refusalGroups, repairPrompt, sortRepairOps } from './plan-repair.mjs';
 import { createInvestigationService, MAX_INVESTIGATION_HOPS, parseInvestigationRequest } from './investigate.mjs';
 import { createDeckIntel } from './deck-intel.mjs';
 
@@ -242,7 +243,7 @@ function startedCasting(p, move, why, by, n) {
       initialMana: floatingMana(you), ...(costUncertain && { costUncertain }) }) };
 }
 import {
-  createLedger, applyOps, tableReadOut, tableReadText, raiseFlags, raisePolicyReviewFlags, raiseContradictionFlag, assessStrategyAssumptions, raiseMissedWindowFlag, expireTurnPolicies,
+  createLedger, applyOps, closeSpentHolds, tableReadOut, tableReadText, raiseFlags, raisePolicyReviewFlags, raiseContradictionFlag, assessStrategyAssumptions, raiseMissedWindowFlag, expireTurnPolicies,
   renderLedger, renderFilteredLedger, renderPlanning, openFlags, checkAdherence, checkServes,
   observeCommander, reconcileCommander, finishCommanderGoal, estimateTokens as ledgerTokens,
   duplicateTasks,
@@ -521,7 +522,19 @@ function bareKey(text) {
   return null;
 }
 
-function planRetryText(error, rejected, { broken = [], repeat = false } = {}) {
+/** Environment 68: the numbers a repair is judged on. */
+function repairStats(stage, repair, attempt) {
+  const valid = ownOps(stage.r.applied).length;
+  return {
+    first_pass: { ops: valid + (stage.r.rejected ?? []).length, valid },
+    groups: refusalGroups(stage.r).map(g => g.length),
+    replaced: ownOps(repair?.applied).length,
+    echoes: attempt?.echoes ?? 0,
+    result: attempt?.result ?? null,
+  };
+}
+
+export function planRetryText(error, rejected, { broken = [], repeat = false } = {}) {
   const lines = [];
   if (repeat) lines.push('This is the same reply that failed before. Change the part named below.');
   for (const b of broken) lines.push(`Op ${b.index + 1} isn't valid JSON: ${b.fragment.length > 220 ? `${b.fragment.slice(0, 220)}…` : b.fragment}\n  ${brokenOpHint(b.fragment)}.`);
@@ -988,8 +1001,13 @@ async function playGameLoop({
     const messages = [{ role: 'system', content: planSystem }, { role: 'user', content: prompt }];
     let result = null;
     let planInvestigateHops = 0;
-    for (let attempt = 1; attempt <= 2 && !result; attempt++) {
-      const a = { n: attempt };
+    // Environment 68: targeted repair. stage is the first reply's applyOps result, kept uncommitted while only its
+    // refused ops go back to him; an escalation (a repair that touches an accepted op) adds a third, whole-answer call.
+    let stage = null;
+    let maxAttempts = 2;
+    const repairOn = commander;
+    for (let attempt = 1; attempt <= maxAttempts && !result; attempt++) {
+      const a = { n: attempt, ...(stage && { kind: 'repair' }) };
       const callStart = clock();
       let content = '';
       let lastCost = null;
@@ -1067,25 +1085,63 @@ async function playGameLoop({
         a.broken = broken;
         if (!parsed.ok) { a.result = 'unparseable'; a.error = parsed.error; }
         else if (!Array.isArray(parsed.reply.ops)) { a.result = 'unparseable'; a.error = 'the reply needs "ops": a list'; }
-        else {
+        else if (stage) {
+          // The repair reply: replacements go onto the staged ledger, with the first pass's labels still resolving.
+          a.parsed = parsed.reply;
+          a.kind = 'repair';
+          const board = commander ? p.board : situation?.current?.board ?? p.board;
+          const sorted = sortRepairOps(parsed.reply.ops, stage.ops, stage.r, stage.r.labels);
+          a.echoes = sorted.echoes.length;
+          if (sorted.touches.length) {
+            a.result = 'escalated';
+            a.touches = sorted.touches.map(t => ({ op: t.op, target: t.target }));
+          } else {
+            const r = applyOps(stage.r.ledger, sorted.replacements, { turn, board, planning, decision: row.at_decision, priorLabels: stage.r.labels });
+            a.applied = r.applied;
+            a.rejected = [...broken.map(b => ({ op: { fragment: b.fragment.slice(0, 220) }, error: `not valid JSON: ${brokenOpHint(b.fragment)}`, broken: true })), ...r.rejected];
+            a.result = a.rejected.length || ownOps(r.applied).length < stage.r.rejected.length ? 'partial' : 'ok';
+            // Commit the staged first pass plus whatever the repair added; a rolled-back repair adds nothing.
+            result = { ledger: r.rolled_back ? stage.r.ledger : r.ledger, applied: [...stage.r.applied, ...(r.rolled_back ? [] : r.applied)], rejected: a.rejected };
+            row.repair = { ...repairStats(stage, r, a), ...provenance({ first: stage.r, repair: r.rolled_back ? { applied: [], rejected: r.rejected } : r, syntaxRepaired: stage.syntaxRepaired }) };
+          }
+        } else {
           a.parsed = parsed.reply;
           const board = commander ? p.board : situation?.current?.board ?? p.board;
           const r = applyOps(ledger, parsed.reply.ops, { turn, board, planning, decision: row.at_decision });
           a.applied = r.applied;
           a.rejected = [...broken.map(b => ({ op: { fragment: b.fragment.slice(0, 220) }, error: `not valid JSON: ${brokenOpHint(b.fragment)}`, broken: true })), ...r.rejected];
           if (!a.rejected.length) { a.result = 'ok'; result = r; }
-          else if (attempt === 2 && r.applied.length && !r.rolled_back) { a.result = 'partial'; result = r; }
+          else if (attempt === maxAttempts && r.applied.length && !r.rolled_back) { a.result = 'partial'; result = r; }
           else a.result = 'rejected_ops';
+          if (attempt === 1 && repairOn && a.result === 'rejected_ops' && canRepair({ ...r, rejected: a.rejected })) {
+            stage = { r: { ...r, rejected: a.rejected }, ops: parsed.reply.ops, broken, syntaxRepaired: Boolean(a.repaired), content };
+          }
         }
       }
       row.attempts.push(a);
-      if (!result && attempt === 1) {
+      if (a.kind === 'repair' && !result && a.result !== 'escalated') {
+        // An unusable repair reply (unparseable, no ops list, a model error): the staged first pass still commits.
+        a.result = a.result ?? 'repair_failed';
+        result = { ledger: stage.r.ledger, applied: stage.r.applied, rejected: stage.r.rejected };
+        row.repair = { ...repairStats(stage, null, a), ...provenance({ first: stage.r, syntaxRepaired: stage.syntaxRepaired }) };
+      }
+      if (!result && attempt === 1 && stage) {
+        messages.push({ role: 'assistant', content: content || '(no reply)' }, { role: 'user', content: repairPrompt(stage.r, { broken: stage.broken }) });
+      } else if (!result && attempt === 1) {
         messages.push({ role: 'assistant', content: content || '(no reply)' }, { role: 'user', content: planRetryText(a.error, a.rejected || [], { broken: a.broken ?? [], repeat: a.repeat }) });
+      } else if (!result && a.result === 'escalated') {
+        // A repair that would change an accepted op: nothing staged commits; one whole-answer retry from the start.
+        row.repair = { ...repairStats(stage, null, a), escalated: true, touches: a.touches };
+        messages.push({ role: 'assistant', content: content || '(no reply)' }, { role: 'user', content: `That repair would change ops that were already accepted (${a.touches.map(t => t.target).join(', ')}). Instead, send your whole answer again, fixed, as one JSON object: {"ops": [...]}.\n${planRetryText(null, stage.r.rejected, { broken: stage.broken })}` });
+        stage = null;
+        maxAttempts = 3;
       }
     }
     const last = row.attempts.at(-1);
     if (!result) lastFailedPlanReply = String(last?.raw ?? '').trim() || lastFailedPlanReply;
-    row.outcome = !result ? 'plan_failed' : last.result === 'partial' ? 'partial' : row.attempts.length === 1 ? 'planned' : 'planned_after_retry';
+    row.outcome = !result ? 'plan_failed'
+      : row.repair && !row.repair.escalated ? (last.result === 'ok' ? 'planned_after_repair' : 'partial')
+        : last.result === 'partial' ? 'partial' : row.attempts.length === 1 ? 'planned' : 'planned_after_retry';
     if (result) ledger = result.ledger;
     // Environment 41: citations he put on single ops count with the reply's own.
     const parsedPlan = row.attempts.find(x => x.parsed)?.parsed;
@@ -1104,7 +1160,7 @@ async function playGameLoop({
     record.plan(row);
     emit('plan', { row, ledger });
     log(`plan ${planning} (turn ${turn}) -> ${row.outcome}: ${row.applied.map((x) => `${x.op} ${x.id}`).join(', ') || 'no changes'}`);
-    return { applied: row.applied, completed: row.outcome === 'planned' || row.outcome === 'planned_after_retry' };
+    return { applied: row.applied, completed: ['planned', 'planned_after_retry', 'planned_after_repair'].includes(row.outcome) };
   }
 
   // Wait for the game to start: before it does, the bridge answers with an error.
@@ -1267,6 +1323,7 @@ async function playGameLoop({
       const turnNow = turnOf(p.context);
       if (turnNow) observed.push(...expireTurnPolicies(ledger, turnNow));
       if (p.board) {
+        observed.push(...closeSpentHolds(ledger, p.board, { turn: turnNow, decision: totals.decisions + 1 }));
         raiseFlags(ledger, p.board, { turn: turnNow, decision: totals.decisions + 1 });
         raisePolicyReviewFlags(ledger, { tags: situationTags(boardFacts(p)), turn: turnNow, decision: totals.decisions + 1 });
         if (commander) {

@@ -1305,6 +1305,13 @@ export function normalizePolicySpec(ledger, op, board, { issuer = 'steve', previ
     if (tags.length > 3 || tags.some(t => !POLICY_TAGS.includes(t))) return { error: `"release.tags" takes up to 3 tags from: ${POLICY_TAGS.join(', ')}.`, fields: ['release.tags'] };
     release = { ...(mana != null && { mana }), ...(tags.length && { tags }) };
   }
+  // A release tag that is also a "when" tag cancels the hold the moment it applies: policy4 in 2026-12-21_23-34-54
+  // held Binding the Old Gods "when opponent_raw_lethal_pressure", released by the same tag, so it never bound.
+  const selfCancel = (release?.tags ?? []).filter(t => when.includes(t));
+  if (selfCancel.length) return { error: `"release" and "when" both name ${selfCancel.join(', ')}: the hold would let go the moment it applies, so it would never bind. Release it on a different condition.`, fields: ['release.tags'] };
+  // Where the held cards are now: a hold on cards in hand is done once they leave it (closed by the engine).
+  const handIds = new Set(((board ?? []).find(s => s?.is_you)?.hand ?? []).map(c => String(c.id)));
+  const heldFrom = kind === 'hold' && checkedCards.cards.length && checkedCards.cards.every(c => handIds.has(String(c.id))) ? 'hand' : null;
   if (ledger?.commander && kind === 'hold') {
     if (!release) return { error: 'A hold needs "release": when it stops binding, like {"mana": 4} for "until four lands are untapped" or {"tags": ["facing_attack", "low_life"]} for "until it is needed to survive". A hold with no release is an excuse never to play the card.', fields: ['release'] };
     const held = new Set(checkedCards.cards.map(c => String(c.id)));
@@ -1341,6 +1348,7 @@ export function normalizePolicySpec(ledger, op, board, { issuer = 'steve', previ
       exception: { overridable, unless_tags, ...(unless_text && { unless_text }) },
       lifetime: { bind, review_on },
       ...(release && { release }),
+      ...(heldFrom && { held_from: heldFrom }),
       ...(defendCondition && { defend_condition: defendCondition }),
       provenance: { by, sources },
     },
@@ -1769,7 +1777,7 @@ export function tableReadText(ledger, board = null) {
   return lines.length > 1 ? lines.join('\n') : '';
 }
 
-export function applyOps(ledger, ops, { turn = null, board = null, planning = null, decision = null, issuer = 'steve', rulesData = null } = {}) {
+export function applyOps(ledger, ops, { turn = null, board = null, planning = null, decision = null, issuer = 'steve', rulesData = null, priorLabels = null } = {}) {
   const next = clone(ledger);
   const by = issuer === 'operator' ? 'operator' : 'steve';
   const applied = [];
@@ -1815,6 +1823,9 @@ export function applyOps(ledger, ops, { turn = null, board = null, planning = nu
     }
   }
   const labels = new Map(); // label -> { status: 'created' | 'failed', assigned }
+  // Environment 68: a targeted repair continues the first reply, so the labels its accepted ops created still resolve
+  // to the same entries. Only created labels carry over: a refused one is free to be established again.
+  for (const [label, known] of priorLabels ?? []) if (known?.status === 'created') labels.set(label, known);
   // Labels shadow only entries that existed before this reply: he can't know what the ledger numbered his new ones.
   const before = new Set((next.entries ?? []).map(e => e.id));
   const refusedTypes = new Set(); // environment 41: establish types refused in this reply
@@ -2152,6 +2163,9 @@ export function applyOps(ledger, ops, { turn = null, board = null, planning = nu
         for (const item of applied.slice(a0)) if (!item.cascade) item.normalization = normalization;
         for (const item of rejected.slice(r0)) item.normalization = normalization;
       }
+      // Environment 68: which op of the reply each outcome came from, for targeted repair.
+      for (const item of applied.slice(a0)) if (!item.cascade && item.at == null) item.at = index;
+      for (const item of rejected.slice(r0)) if (item.at == null) item.at = index;
     }
   }
 
@@ -2187,7 +2201,7 @@ export function applyOps(ledger, ops, { turn = null, board = null, planning = nu
     }
   }
   if (applied.length || flagResolved) next.revision = (next.revision ?? 1) + 1;
-  return { ledger: next, applied, rejected };
+  return { ledger: next, applied, rejected, labels };
 }
 
 /**
@@ -2579,6 +2593,31 @@ export function finishCommanderGoal(ledger, { winner, turn, decision, endReason 
   closeCommander(find(ledger, 'goal1'), winner === 'steve' ? 'completed' : 'failed',
     { turn, decision, by: 'engine', why: 'The recorded match ended.', evidence: [{ source: 'game_result', winner, end_reason: endReason }] });
   ledger.revision = (ledger.revision ?? 1) + 1;
+}
+
+/**
+ * A hold made on cards in his hand has nothing left to hold once none is in hand (cast, played, discarded). The engine
+ * closes it with what the board shows, rather than flag it: in 2026-12-21_23-34-54 the planner answered the flag on a
+ * cast Binding the Old Gods with keep, and the hold stayed active on a saga on the battlefield. Mutates; returns the
+ * closures, shaped like expireTurnPolicies'.
+ */
+export function closeSpentHolds(ledger, board, { turn = null, decision = null } = {}) {
+  if (!ledger?.commander) return [];
+  const { cards, me } = myCards(board);
+  if (!me) return [];
+  const closed = [];
+  const hand = new Set((me.hand ?? []).map(c => String(c.id)));
+  for (const plan of active(ledger, 'policy')) {
+    const v = current(plan);
+    if (v.held_from !== 'hand' || !(v.cards ?? []).length || v.cards.some(c => hand.has(String(c.id)))) continue;
+    const now = v.cards.map(c => `${c.id} ${c.name} ${cards[c.id] ? 'is on the battlefield' : (me.graveyard || []).some(g => g.name === c.name) ? 'is in your graveyard' : (me.exile || []).some(g => g.name === c.name) ? 'is in exile' : 'has left your hand'}`).join('; ');
+    closeCommander(plan, 'completed', { turn, decision, by: 'engine', why: `Nothing left to hold: ${now}.`,
+      evidence: [{ source: 'board', held_from: 'hand', cards: v.cards.map(c => c.id) }] });
+    for (const f of ledger.flags.filter(x => x.plan === plan.id && !x.resolved_at)) Object.assign(f, { resolved_at: decision, resolved_turn: turn, resolved_by: 'engine' });
+    closed.push({ id: plan.id, type: plan.type, text: v.text, ...plan.ending });
+  }
+  if (closed.length) ledger.revision = (ledger.revision ?? 1) + 1;
+  return closed;
 }
 
 /** Raise a flag for each tracked card that has left his hand and battlefield. Mutates. */

@@ -644,6 +644,15 @@ function changesView(frame) {
   if (!frame.planning.length && !frame.changes.length) box.append(sub('No changes recorded at this decision.'));
   for (const plan of frame.planning) {
     const section = fold('Planning call P' + plan.n + ' · ' + human(plan.outcome), true);
+    // Environment 68: where each committed op came from, and the refused originals with their reasons.
+    if (plan.repair) {
+      const rep = plan.repair;
+      const strip = el('div', 'pp-repair');
+      strip.append(el('span', 'pp-repair-chip', rep.escalated ? '↻ Repair escalated to a whole retry' : `🩹 Kept ${rep.first_pass.valid} of ${rep.first_pass.ops} · replaced ${rep.replaced}${rep.unreplaced ? ` · ${rep.unreplaced} dropped` : ''}${rep.echoes ? ` · ${rep.echoes} resent, ignored` : ''}`));
+      for (const c of (rep.committed ?? []).filter(c => c.source !== 'engine')) strip.append(el('span', `pp-repair-op is-${c.source}`, `${human(c.source)} · ${[c.op, c.id ?? c.player].filter(Boolean).join(' ')}`));
+      section.append(strip);
+      for (const r of rep.refused_first ?? []) section.append(el('pre', 'pp-record-text pp-alert', `Refused first: ${JSON.stringify(r.op)}\n${r.error}`));
+    }
     for (const change of plan.applied ?? []) section.append(sub([change.id, human(change.op), change.text, change.why].filter(Boolean).join(' · ')));
     for (const rejected of plan.rejected ?? []) section.append(el('pre', 'pp-record-text pp-alert', payload(rejected)));
     for (const attempt of plan.attempts ?? []) {

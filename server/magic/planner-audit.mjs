@@ -70,7 +70,10 @@ export function plannerAudit(history, selectedN = null, { tactical = null } = {}
   const timeline = decisions.map(row => {
     const planning = plansAt.get(row.n) ?? [];
     const flags = [];
-    if ((row.attempts?.length ?? 0) > 1 || planning.some(plan => (plan.attempts?.length ?? 0) > 1)) flags.push('Retry');
+    // Environment 68: a targeted repair is named as one, with how much of the first reply it kept.
+    const repaired = planning.find(plan => plan.repair && !plan.repair.escalated)?.repair;
+    if (repaired) flags.push(`Repaired: kept ${repaired.first_pass.valid} of ${repaired.first_pass.ops}, replaced ${repaired.replaced}`);
+    if ((row.attempts?.length ?? 0) > 1 || planning.some(plan => (plan.attempts?.length ?? 0) > 1 && !(plan.repair && !plan.repair.escalated))) flags.push(planning.some(plan => plan.repair?.escalated) ? 'Repair escalated to retry' : 'Retry');
     if (ATTENTION.test(row.outcome ?? '') || row.attempts?.some(attempt => attempt.error) || row.brad_move?.error) flags.push('Execution issue');
     if (conflict(row) || row.claim_mismatch) flags.push('Plan or policy conflict');
     if (row.premise_contradictions?.length || planning.some(plan =>
@@ -182,8 +185,8 @@ export function plannerAudit(history, selectedN = null, { tactical = null } = {}
     recall: row.recall?.state_revision != null && row.recall.state_revision !== revision
       ? matchingRecall ?? null : row.recall ?? matchingRecall ?? null,
     knowledge: row.knowledge_recall ?? null,
-    planning: (plansAt.get(row.n) ?? []).map(({ n, outcome, applied, rejected, attempts, knowledge_recall, recall }) =>
-      ({ n, outcome, applied, rejected, attempts: attempts?.map(({ result, error, rejected }) => ({ result, error, rejected })),
+    planning: (plansAt.get(row.n) ?? []).map(({ n, outcome, applied, rejected, attempts, knowledge_recall, recall, repair }) =>
+      ({ n, outcome, applied, rejected, repair: repair ?? null, attempts: attempts?.map(({ result, error, rejected, kind }) => ({ result, error, rejected, ...(kind && { kind }) })),
         knowledge: knowledge_recall ?? null, recall: recall ?? null })),
     changes: row.planning_evidence ?? [],
     attempts: (row.attempts ?? []).map(({ n, parsed, raw, move, error, result, observation, state_revision }) =>

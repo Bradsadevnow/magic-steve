@@ -356,4 +356,17 @@ This is the Magic Steve fork. D-001 to D-014 were made for main Steve and came w
   - Every hold needs a `release`: `{"mana": N}` (N lands untapped) and/or `{"tags": [...]}`. Once a release holds, the hold no longer binds.
   - A card already held by another active hold can't be held again; revise the first hold. An exact repeat still deduplicates.
 
-**Consequence.** Environment 66. Older ledgers' holds without a release keep binding until revised. The pressure rate counts combat damage only, inferred from whose turn it was. Replaying #137–138 of the Saskia game shows the danger and names Station as spending p138, his only blocker. Whether Gemma heeds it needs a live game.
+**Consequence.** Environment 66. Environment 67 adds two fixes. A hold made on cards in hand ends when they leave the hand: the engine closes it, and the planner can't keep it. A release that names its own `when` tag is refused. Both came from `2026-12-21_23-34-54_knowledge`, where policy4 held a cast Binding the Old Gods and could never have bound. Older ledgers' holds without a release keep binding until revised. The pressure rate counts combat damage only, inferred from whose turn it was. Replaying #137–138 of the Saskia game shows the danger and names Station as spending p138, his only blocker. Whether Gemma heeds it needs a live game.
+
+## D-042 A planner reply is repaired op by op, not resent whole (2026-12-21, status: accepted)
+
+**Context.** Over 16 Gemma 4 12B games, 64% of planner ops were valid on the first pass, but only 33% of whole replies were. The retry ("send your whole answer again") threw away 546 valid ops, and 87 of 230 retries brought errors that weren't in the first reply. ChatGPT proposed targeted repair, and Brad approved it with three safeguards: provenance, frozen accepted ops, and a replay eval.
+
+**Decision.** In Commander planning, a first reply that has both accepted and refused ops goes through repair. Its accepted ops are staged on a copy of the ledger.
+- **Groups.** The refused ops go back to Gemma. Any refused op that pointed at a refused establish's label goes back in that establish's group.
+- **Replies.** Gemma answers with replacements only. These are applied onto the staged ledger, with the first pass's labels still resolving, so applyOps' consistency checks run on the whole. Resent accepted ops are ignored.
+- **Escalation.** A repair op that would revise, keep, close or re-read an accepted entry escalates. Nothing staged commits, and one whole-answer retry runs from the original ledger.
+- **Fallback.** An unusable repair reply commits the staged pass.
+- **Provenance.** Each committed op records its source (`first_pass`, `syntax_repaired`, `targeted_repair`, or `engine` for lifecycle changes), along with the original refused ops and their reasons and how many were left unreplaced.
+
+**Consequence.** Environment 68. A reply with nothing valid, or one the engine rolled back, still gets the whole-answer retry. The planning outcome `planned_after_repair` is new. Duels are unchanged.
