@@ -1677,6 +1677,10 @@ textarea.mono { font: .8rem/1.55 ui-monospace, monospace; min-height: 100px; res
 @media (prefers-reduced-motion: reduce) { .snapshot-row[data-newest="true"]::after { animation: none; } }
 .convo-group-label--waiting { color: #fbcfe8; }
 .convo-reviewed { display: grid; gap: 8px; }
+/* What a deck's mulligan beliefs leave out (2026-12-23): a soft amber note above the suggestions. */
+.convo-coverage { margin: 0 0 8px; padding: 8px 12px; border-radius: 12px; font-size: 0.9em; color: #ffe6b0;
+  background: linear-gradient(135deg, rgba(255, 190, 90, 0.16), rgba(255, 140, 200, 0.10)); border: 1px solid rgba(255, 200, 120, 0.35);
+  box-shadow: 0 0 14px rgba(255, 190, 90, 0.18); }
 .convo-reviewed > summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 6px; padding: 6px 2px; }
 .convo-reviewed > summary::-webkit-details-marker { display: none; }
 .convo-reviewed > summary::before { content: "▸"; transition: transform .18s ease; }

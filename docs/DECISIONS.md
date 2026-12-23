@@ -469,3 +469,18 @@ A hand review of the batch found that every useful lesson came from setting the 
 
 **Consequence.** Replaying `2026-12-23_01-28-53` recalls: #419 comes up at 39 of 69. Brew memories that name no card but carry conditions can now come up too.
 
+## D-048 Mulligan economics live in the harness, and mulligan beliefs need a keep rule (2026-12-23, status: accepted)
+
+**Context.** In the overnight Abzan Armor batch Gemma kept 2, 3, 4 and 4 cards in four of five games. The prompt said only "Mulligan down to 5 cards?" (he read it holding 6 as a way back to 7), the opening-hand check counted no mana rocks and marked most spells uncertain, and the deck's mulligan beliefs, re-extracted on Gemma, kept the ideal hand and every reason to mulligan but no keep rule. The re-extraction ran while the old keep rules (#228, #229) were active and was told to skip beliefs it already had; retiring the old set then removed the only copies.
+
+**Decision.**
+- **The cost of a mulligan is stated, not learned** (environment 76): hand held, hand left, cards lost, the free first mulligan.
+- **Mana is assessed by turn**, guaranteed apart from conditional, from the hand's own cards (`opening-mana.mjs`).
+- **Mulligan thresholds are separate beliefs**: the Brew extraction prompt asks for the ideal hand, the weakest keep, what forces a mulligan and how the bar moves at six or five cards; a keep rule is never covered by an ideal-hand belief. The starter interview asks the last two outright.
+- **Gemma's turn-by-turn Brew extraction no longer sees existing memories.** Its short reply shape can't say "support", so a match could only make it leave a belief out. Exact repeats are still caught in code.
+- **A Brew conversation's review shows what the deck's mulligan beliefs leave out** (a word check, so a note, not a gate).
+- **#398 retired** ("mulligan hands containing Felothar": the commander is never in the opening hand), after a snapshot, deck revision 215.
+
+**Consequence.** Scored against a hand-written answer key (`magic-steve-experiments/mulligan-replay-2026-12-23/answer-key.json`), the recorded choices were right on 11 of 13 clear calls before the re-extraction and 9 of 19 after; every error was a hand that should have been kept. A four-way replay (original, harness, corrected beliefs, both) is set up in the same folder.
+
+**Follow-up (2026-12-23, environment 77).** After the replay on Gemma and Terra (harness without recall 93 and 95 of 96; with 5 consolidated beliefs 81 and 73), Brad turned recall off for the keep-or-mulligan question and set a 10-game Gemma batch to test it in play. The mulligan beliefs stay in memory; they just aren't shown at that question.

@@ -4,6 +4,15 @@ Updated December 22, 2026. Resume in the **Magic Steve** checkout on branch `mag
 
 ## Next session
 
+Mulligans (December 23, Brad, [D-048](DECISIONS.md#d-048-mulligan-economics-live-in-the-harness-and-mulligan-beliefs-need-a-keep-rule)).
+- **Why.** Overnight batch (`2026-12-23_01-54-14` to `13-37-19`, Gemma): kept hands of 3, 4, 4 and 3 cards; he sent back Plains + Overgrown Farmland + Sol Ring and 4 lands + Sol Ring + Felothar on turn 3. Batch game 3 (`01-59-59`) hung 11 hours at TevalMage3's begin combat (XMage AI) and was recorded as `player_dead` with Steve at 32.
+- **Built:** environment 76 (MULLIGAN section, turn-by-turn opening mana), the extraction fixes and coverage note, two starter-interview questions. #398 retired after snapshot `before retiring 398` (revision 215).
+- **Answer key** for all 43 recorded Abzan mulligans (K/M/E, my judgment, for Brad to check): recorded play 11/13 clear calls right before the re-extract, 9/19 after, 12 wrong mulligans and no wrong keeps.
+- **Not run yet:** the four-way replay (`magic-steve-experiments/mulligan-replay-2026-12-23/run.mjs`), which needs Gemma free. Recall rerun in the sandbox matches the recorded list in 33/43 decisions (all post-D-045 games; the older ones differ only in non-mulligan filler).
+- **Replay run (same 33 Gemma-extracted beliefs for both models, 3 repeats, clear calls right of 96):** Gemma original 56, harness 72, beliefs 15, both 53; Terra original 55, harness 76, beliefs 50, both 67. Always-keep scores 81 on this key. The extra beliefs hurt both models (Gemma far more), every model mulligans 1-land 3–4 card hands, and no configuration made a bad keep except Gemma's harness run (6). Further arms: harness with no recall, Gemma 93 and Terra 95 (all five bad hands mulliganed, no bad keeps); harness plus 5 consolidated beliefs from Steve's guide, Gemma 81 and Terra 73; no harness, no recall, Gemma 51 and Terra 69. Every belief set lowers both models; the 33-belief set hurts Gemma far more. The remaining misses are 1-land 3–4 card hands, the most debatable labels, and some disagreements are between the answer key and Steve's own guide (four lands with too little development). Files: `results-*.json` and `.prompts.json` in the replay folder. Architecture changes wait on Brad.
+- **Known limit:** the coverage note is a word check; the live set passes "weakest keep" only through #312's "acceptable".
+- **Full suite:** 779/779.
+
 Card tags from a lesson's own wording (December 22, Brad, [D-047](DECISIONS.md#d-047-a-memory-is-tagged-only-with-cards-its-wording-names)).
 - **Why.** In `2026-12-23_01-28-53_knowledge` (Gemma 4 12B, lost turn 8 to KaaliaMage2's flyers) lesson #463 (memory #419, "deploy the cheap blockers…") never came up although `behind_on_board` + `life_falling` held from decision #135: it was tagged Arboreal Grazer from its quote, and Grazer was never in view.
 - **Built:** extraction tags only cards named in the fact; the matcher knows legends' short names ("Felothar", "Baldin"); a no-card memory with conditions joins the procedure lane and is gated by its conditions.

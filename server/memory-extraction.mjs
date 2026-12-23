@@ -70,6 +70,9 @@ const brewLines = [
   'Write every other fact as Steve’s belief with "Steve" as the subject, for example "Steve believes Elvish Archdruid and Lathril are the core mana package, so he protects the Archdruid before adding more Elves." Name the specific cards. Set "about" to "steve".',
   'Keep general principles, not verdicts on one dealt hand: from a keep-or-mulligan answer, keep only a criterion Steve states as a rule. When a later summary restates an earlier answer, prefer the summary’s wording and quote both turns. Skip facts about Brad himself, generic Magic advice that fits any deck, and anything Steve marks as a guess he would not act on.',
   'Back every belief with exact quotes from Steve’s turns, and every instruction with exact quotes from Brad’s turns.',
+  // 2026-12-23 (Brad): the re-extracted Abzan brew kept the ideal hand and every reason to mulligan, and lost "three lands
+  // is the default keep"; Gemma mulliganed to three cards in four games. A keep rule is its own belief.
+  'Opening hands: keep each threshold Steve states as its own mulligan belief: the ideal hand; the weakest hand still worth keeping (its lands, mana pieces and early plays); what forces a mulligan; and how that bar changes at six or five cards. A rule for which hands to keep is never covered by a belief about the ideal hand or about when to mulligan, and the reverse.',
   // 2026-12-14: the same interview gave anywhere from 7 to 16 beliefs a run; Brad wants the fuller set.
   'Cover the whole conversation: every topic Steve answered (the deck’s identity, its key cards and synergies, mulligans, each stage of the game, removal and threats, recovering from a board wipe, changing plans) should yield at least one belief when he stated something specific to this deck, and each deliberate exclusion he explains is its own design belief with its reason. Keep distinct ideas as separate beliefs, one idea each, rather than merging several answers into one broad fact. There is no limit on how many beliefs: return as many as the conversation supports, and no more.',
   `Reply with one JSON object. Return {"proposals": []} if there is nothing worth keeping. Otherwise return ${brewLimitText} in this shape:`,
@@ -163,14 +166,20 @@ export function getMemoryExchange(id) {
   const d = getDb();
   const row = d.prepare(`${exchangeQuery} WHERE x.id = ?`).get(id);
   if (!row) return null;
-  const archive = d.prepare('SELECT turns_json FROM training_exchanges WHERE id = ?').get(id);
+  const archive = d.prepare('SELECT turns_json, deck_id, memory_branch FROM training_exchanges WHERE id = ?').get(id);
   const report = d.prepare('SELECT diagnostics_json FROM memory_extractions WHERE exchange_id = ?').get(id);
   const proposals = d.prepare(`SELECT p.id, p.proposed_key AS key, p.fact, p.category, p.rationale, p.status, p.provenance,
     p.memory_action AS action, target.fact AS target, target.applicability_json AS target_applies, p.card_names_json, p.catalog_check_json, p.applicability_json
     FROM memory_proposals p LEFT JOIN ltm_facts target ON target.id = p.target_memory_id
     WHERE p.extraction_id = ? ORDER BY p.id`).all(id);
+  const turns = archivedTurns(archive.turns_json);
+  // A Brew conversation says what the deck's mulligan beliefs, kept and suggested, leave out (2026-12-23).
+  const coverage = archive.deck_id && extractionMode(turns, archive.deck_id).brew ? mulliganCoverage([
+    ...listActiveFacts(-1, { deckId: archive.deck_id, memoryBranch: archive.memory_branch || 'main' }),
+    ...proposals.filter(p => p.status === 'pending')]).map(note => note.why) : [];
   return {
-    ...describeExchange(row), turns: archivedTurns(archive.turns_json),
+    ...describeExchange(row), turns,
+    ...(coverage.length && { mulliganCoverage: coverage }),
     ...(report?.diagnostics_json && { extractionDiagnostics: JSON.parse(report.diagnostics_json) }),
     proposals: proposals.map(({ card_names_json: cards, catalog_check_json: check, applicability_json: applies, target_applies: targetApplies, ...proposal }) => ({ ...proposal,
       applicability: normalizeApplicability(applies), appliesText: describeApplicability(applies) || null,
@@ -815,7 +824,7 @@ export async function extractMemoryExchange(id, { again = false, callModel = cal
     // cards; GPT keeps the single call.
     if (brew && (byTurn ?? config?.provider === 'local')) {
       const dropped = [];
-      const { model, proposals: byTurn } = await extractBrewByTurn(turns, { targets, active, speakerOf, config, dropped, call: callModel, filed });
+      const { model, proposals: byTurn } = await extractBrewByTurn(turns, { active, speakerOf, config, dropped, call: callModel, filed });
       let proposals = byTurn;
       await tagDeckCards(d, deckScope.deckId, proposals);
       proposals = linkFiled(groundBrewProposals(proposals, { dropped }), dropped);
@@ -928,11 +937,29 @@ export function brewExchanges(turns) {
 const normalizedKey = text => String(text || '').toLowerCase().replace(/[^a-z0-9]+/gu, ' ').trim();
 
 /**
+ * What a deck's mulligan beliefs leave out (2026-12-23, Brad: "a useful mulligan knowledge set should establish what an
+ * ideal hand looks like, what is sufficiently playable, what is unacceptable, and how those thresholds change as
+ * resources diminish"). A word check, so it only warns: it reads the beliefs' wording, not their meaning.
+ */
+export function mulliganCoverage(memories) {
+  const facts = memories.filter(m => String(m?.category ?? '').toLowerCase() === 'mulligan').map(m => String(m.fact ?? ''));
+  if (!facts.length) return [{ why: 'Mulligan coverage: no mulligan beliefs at all.' }];
+  const parts = [
+    ['the ideal hand', /\b(?:ideal|best|good) (?:opening )?hand\b/iu],
+    ['the weakest hand still worth keeping', /\b(?:keep|keeps|keepable|acceptable|default keep)\b/iu],
+    ['what forces a mulligan', /\bmulligan(?:ed)?\b(?! to\b)|\bavoid hands\b|\bpoor opening\b|\bnot (?:a )?keep\b/iu],
+    ['how the bar changes at six or five cards', /\b(?:six|five|6|5)[- ]cards?\b|\bfewer cards\b|\bafter (?:a|one) mulligan\b|\bsmaller hand\b/iu],
+  ];
+  const missing = parts.filter(([, test]) => !facts.some(fact => test.test(fact))).map(([name]) => name);
+  return missing.length ? [{ why: `Mulligan coverage: no belief states ${missing.join(', or ')}.` }] : [];
+}
+
+/**
  * Extract a Brew conversation one exchange at a time, for a small local model. Each call sees one question and Steve's
  * answer plus the keys already extracted, so it can skip repeats and reuse a key when a later answer restates a belief.
  * A failed exchange is skipped and reported; the run fails only when every exchange does.
  */
-export async function extractBrewByTurn(turns, { targets = [], active = [], speakerOf, config, dropped = [], call = callChat, filed = [] } = {}) {
+export async function extractBrewByTurn(turns, { active = [], speakerOf, config, dropped = [], call = callChat, filed = [] } = {}) {
   const exchanges = brewExchanges(turns);
   const kept = [];
   const seen = new Map();
@@ -950,7 +977,10 @@ export async function extractBrewByTurn(turns, { targets = [], active = [], spea
           { role: 'user', content: JSON.stringify({
             workshopExchange: index + 1,
             turns: exchange.map(turn => ({ ...turn, speaker: speakerOf(turn) })),
-            existingMemories: targets,
+            // No existingMemories here (2026-12-23): the local shape can't say "support", so Gemma could only leave a
+            // belief out when it matched one. Re-extracting the Abzan brew while the old 37 were active dropped the keep
+            // rules (#228, #229) that way, and retiring the old set then removed the only copies. Exact repeats of an
+            // active memory are still caught in code (validateProposals).
             // Plain lines, not objects: given {key, fact} objects, Gemma wrote its new proposals in that shape and left out
             // the evidence (2026-12-20).
             alreadyExtracted: kept.map(item => `${item.key}: ${item.fact}`),
@@ -960,7 +990,7 @@ export async function extractBrewByTurn(turns, { targets = [], active = [], spea
         maxTokens: 12000, timeoutMs: 3 * TIMEOUT_MS, enableThinking: false,
       }, config);
       model ??= completion.model ?? null;
-      const found = validateProposals(fromLocalShape(completion, exchange), exchange, targets, active, { selfOnly: true, lenient: true, brew: true, dropped });
+      const found = validateProposals(fromLocalShape(completion, exchange), exchange, [], active, { selfOnly: true, lenient: true, brew: true, dropped });
       for (const item of found) {
         const key = normalizedKey(item.key);
         const fact = normalizedKey(item.fact);

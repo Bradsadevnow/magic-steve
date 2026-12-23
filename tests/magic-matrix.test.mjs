@@ -63,7 +63,8 @@ const SCENARIOS = [
     reply: '{"choice":"no","why":"Keep Elvish Archdruid and Forest."}',
     expectedModules: ['core', 'commander', 'mulligan'],
     forbiddenModules: ['declare_blockers', 'declare_attackers', 'mana'],
-    expectFilteredReason: 'non_mulligan_tactics',
+    // Environment 77: the keep-or-mulligan question recalls nothing, so there is no situated filter to see.
+    expectRecallSkipped: 'mulligan_question',
   },
   {
     name: 'priority',
@@ -273,6 +274,10 @@ test('situational matrix exercises all decision types, modular composition, safe
         `${s.name} modular system prompt is smaller than monolithic`);
     }
 
+    if (s.expectRecallSkipped) {
+      assert.equal(modRow.recall_skipped, s.expectRecallSkipped, `${s.name} recalls no lessons`);
+      assert.equal(modRow.recall, undefined, `${s.name} ran no recall`);
+    }
     if (s.expectFilteredReason) {
       assert.ok(modRow.recall?.filtered_out?.some(f => f.reason === s.expectFilteredReason),
         `${s.name} situated recall filtered ${s.expectFilteredReason}`);

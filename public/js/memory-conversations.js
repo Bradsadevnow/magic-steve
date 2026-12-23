@@ -278,6 +278,10 @@ export class MemoryConversations {
     this.proposalsBox.hidden = !detail?.proposals?.length && !detail?.extractionDiagnostics;
     if (detail) {
       this.renderProposals(detail.proposals);
+      // What the deck's mulligan beliefs leave out (2026-12-23): a word check on the kept and suggested beliefs.
+      for (const note of detail.mulliganCoverage ?? []) {
+        this.proposals.prepend(element(this.document, 'p', `🖐 ${note.replace(/^Mulligan coverage: /u, 'Mulligan beliefs: ')}`, 'convo-coverage'));
+      }
       if (detail.extractionDiagnostics) this.renderExtractionDiagnostics(detail.extractionDiagnostics);
     }
     this.renderTranscript();

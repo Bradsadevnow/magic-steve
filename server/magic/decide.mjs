@@ -53,6 +53,7 @@ const handFacts = (c, board) => {
 import { lessonLine } from './lessons.mjs';
 import { hasPayment, paymentError, paymentFields, planFromSources } from './mana-payment.mjs';
 import { magicIdentity } from './identity.mjs';
+import { mulliganLines, openingManaLines } from './opening-mana.mjs';
 import { graveyardCast, spellText } from './action-kinds.mjs';
 import { manaValueTargetNote, manaValueTargets, modeChoice, ownTargetsLine, printedModes } from './mode-choice.mjs';
 import path from 'node:path';
@@ -280,12 +281,18 @@ const PROMPTS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'prompts
  *      states the recast cost and tax and that a graveyard commander can't be cast; a keep-total-power sweep
  *      (Slaughter the Strong) counts every player's creatures, and its keep-pick says unpicked creatures are
  *      sacrificed; a choose-a-number sweep (Expel the Interlopers) lists each range's victims on every side; a spell
- *      payable only through a filter land's "{1}, {T}: Add …" says the harness can't pay that way yet. */
+ *      payable only through a filter land's "{1}, {T}: Add …" says the harness can't pay that way yet.
+ *  76  Mulligans (Brad, 2026-12-23, from the overnight Abzan Armor batch: four games kept 2 to 4 cards): a MULLIGAN
+ *      section states the hand he holds, the hand a mulligan leaves, and the cost, and that the first one is free; the
+ *      opening hand's mana is played forward by turn (rocks, mana creatures, lands that enter tapped, Signet taxes),
+ *      guaranteed or conditional, instead of the first land drop alone (opening-mana.mjs).
+ * 77 — the keep-or-mulligan question recalls no lessons (Brad, 2026-12-23): in the four-way replay the harness alone was right
+ *      on 93/96 clear calls on Gemma and 95/96 on Terra, and every belief set lowered both. Bottoming cards still recalls. */
 export const TABLE_ENV_VERSION = 38;
 // ENV_VERSION is every format game's environment (Modern and Commander share it; Brad moved to Modern on 2026-12-17
 // for 2-player balance). It was COMMANDER_TABLE_ENV_VERSION, and the history above says "Commander only" for the
 // versions from before the move. TABLE_ENV_VERSION is the legacy Table's.
-export const ENV_VERSION = 75;
+export const ENV_VERSION = 77;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -2245,22 +2252,18 @@ export function renderDecision(position, { recent = '', feasibility = false, pay
       if (commander.length) out.push('', '=== YOUR COMMANDER ===', ...commander);
     }
     if (you && (isMulligan || isPriority(p))) {
+      const economics = isMulligan ? mulliganLines(p.message, you.hand?.length) : [];
+      if (economics.length) out.push('', '=== MULLIGAN ===', ...economics);
       const opening = feasibility && isMulligan ? openingHandFeasibility(you.hand, you.commanders ?? you.command_zone) : null;
       if (opening) {
-        const payable = opening.cards.filter(card => card.status === 'payable').length;
-        const unknown = opening.cards.filter(card => card.status === 'unknown').length;
-        out.push('', '=== OPENING HAND MANA ===',
-          ...[openingLandLine(you.hand, p.message)].filter(Boolean),
-          `Lands in hand: ${opening.lands.length}${opening.lands.length ? ` (${opening.lands.join(', ')})` : ''}`,
+        // Environment 76: the hand's mana by turn, guaranteed or conditional (opening-mana.mjs). The MDFC land faces the
+        // older check reads stay; the planner doesn't play them yet.
+        out.push('', '=== OPENING HAND MANA ===', ...openingManaLines(you.hand, you.commanders ?? you.command_zone),
           ...(opening.mdfcLands?.length
             ? [
               `MDFC land plays in hand (nonland cards outside the battlefield): ${opening.mdfcLands.length} (${opening.mdfcLands.map(m => `${m.name} // ${m.backName}: ${m.entryNote}${m.colors.length ? `, adds ${m.colors.map(c => `{${c}}`).join(' or ')}` : ''}`).join('; ')})`,
             ]
-            : []),
-          `Known first land-drop mana: ${opening.knownMana.join(' or ') || 'none established'}${opening.mdfcUntappedMana?.length ? ` (MDFC untapped option: ${opening.mdfcUntappedMana.join(' or ')})` : ''}`,
-          `Printed spell costs covered: ${payable} of ${opening.cards.length}; ${unknown} uncertain.`,
-          'This checks printed mana costs from the opening hand’s first land drop. Casting restrictions, alternate sources and future draws require separate evaluation.',
-          ...opening.cards.map(card => `  ${card.name}: ${card.status} — ${card.reason}`));
+            : []));
       }
       out.push('', `=== YOUR HAND (${you.hand?.length ?? you.hand_size ?? 0}) ===`);
       if (you.hand?.length) {

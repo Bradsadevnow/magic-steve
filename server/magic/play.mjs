@@ -1662,7 +1662,12 @@ async function playGameLoop({
         let hasMemories = false;
         let hasKnowledge = false;
         const situatedDec = buildSituatedContext(p, { ledger, recent: decisionRecent(p), kind: 'decision', stateRevision: row.state_revision ?? null, applicability: commander, format, matchup, trajectory });
-        const recalledDec = autoRetrieval ? await remember(row, decisionQuery(p), caps.decisionMemories, situatedDec) : '';
+        // Environment 77 (Brad, 2026-12-23): the keep-or-mulligan question gets no recalled lessons. In the replay of 43
+        // recorded mulligans, the harness alone was right on 93/96 (Gemma) and 95/96 (Terra); every belief set lowered both.
+        // Bottoming cards after a mulligan still recalls.
+        const mulliganAsk = /\bmulligan\b/iu.test(String(p.message ?? '')) && !/bottom of your library/iu.test(String(p.message ?? ''));
+        if (mulliganAsk && autoRetrieval) row.recall_skipped = 'mulligan_question';
+        const recalledDec = autoRetrieval && !mulliganAsk ? await remember(row, decisionQuery(p), caps.decisionMemories, situatedDec) : '';
         const injectDecisionKnowledge = autoRetrieval && knowledgeRouting !== 'planner_only';
         const knowledgeText = injectDecisionKnowledge ? await rememberKnowledge(row, p, situatedDec) : '';
         const remembered = absorbRecalled(row, recalledDec);
