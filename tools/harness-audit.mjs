@@ -42,10 +42,19 @@ export const MOVE_RULES = [
   { rule: 'attacker-not-legal', category: 'reasoning', re: /attackers must be ids from the legal choices/u,
     note: 'He named an attacker XMage did not offer (summoning sick, or haste that had not applied).' },
   { rule: 'menace', category: 'reasoning', re: /has menace/u, note: 'Caught by the harness before the bridge.' },
+  // 2026-12-23 (harness report): Gemma answered with his own plan task id ("task9") instead of a choice id.
+  { rule: 'plan-id-as-choice', category: 'expression', re: /"task\d+" is not one of the legal choices/u, note: 'He answered with a plan task id instead of a choice id.' },
+  // 2026-12-23: Ragavan's dash ("You may choose an alternative cost") was refused by XMage every time: the answer reached
+  // the bridge without the index or text a GAME_CHOOSE_CHOICE needs.
+  { rule: 'choose-choice-shape', category: 'execution', re: /Integer 'index' or string 'text' required for GAME_CHOOSE_CHOICE/u, note: 'The harness sent a choose-choice answer without the index or text XMage needs.' },
   { rule: 'not-a-legal-choice', category: 'reasoning', re: /is not one of the legal choices/u, note: 'He picked an id outside the offered list.' },
   { rule: 'unclosed-string-before-key', category: 'expression', re: /the JSON didn't parse/u, raw: /\. (?:depends_on|serves)"\s*:/u,
     note: 'The "why" string was left open before the next key ("... depends_on": [...]).' },
   { rule: 'json-unparseable', category: 'expression', re: /the JSON didn't parse/u, note: 'The reply was not JSON.' },
+  // 2026-12-23 (harness report, Jund gauntlet, environment 79): errors newer than the first audit.
+  { rule: 'illegal-block-flying', category: 'reasoning', re: /has flying: only a creature with flying or reach can block it/u, note: 'A block the harness refused before the bridge: the attacker flies.' },
+  { rule: 'json-unclosed', category: 'expression', re: /the JSON object never closed/u, note: 'The reply was cut off or never closed its object.' },
+  { rule: 'visible-mana-refused', category: 'validation', re: /^Visible mana cannot pay/u, note: 'The harness refused a cast XMage offered: either its mana count is wrong or the cast really was unpayable.' },
   { rule: 'illegal-block-evasion', category: 'reasoning', re: /is not a valid block target/u,
     note: 'Flying or intimidate was on the attacker\'s line in the prompt; the harness did not pre-check evasion, so the bridge refused it.' },
   { rule: 'mana-mode-cannot-finish', category: 'validation', re: /selected ability makes .* cannot finish paying/u,
@@ -87,6 +96,16 @@ export const PLAN_RULES = [
   { rule: 'policy-shape', category: 'expression', re: /names 1 to 3|needs its text|Policy lifetime "bind"|names no cards/u },
   { rule: 'strategy-replace', category: 'expression', re: /Close an active strategy first|give "why" saying what changed/u },
   { rule: 'two-ops-one-entry', category: 'expression', re: /already has an op in this answer/u },
+  // 2026-12-23 (harness report, Jund gauntlet, environment 79).
+  { rule: 'plan-replace', category: 'expression', re: /^Close an active plan first/u, note: 'A new plan while one is active, instead of revising or closing it.' },
+  { rule: 'policy-release-shape', category: 'expression', re: /"release\.(?:mana|tags)"|"release" and "when" both name|mode "until" needs "until"/u, note: 'A policy release written in a shape the contract does not take.' },
+  { rule: 'policy-strength-kind', category: 'expression', re: /"strength" is how firmly the policy binds/u, note: 'A kind written in "strength".' },
+  { rule: 'objective-criteria-shape', category: 'expression', re: /An objective needs "criteria"/u, note: 'An objective without valid criteria.' },
+  { rule: 'id-with-name', category: 'expression', re: /"p\d+ [^"]+" is not a card id/u, note: 'A card id written with its name ("p11 Haywire Mite").' },
+  { rule: 'forward-reference', category: 'expression', re: /is established later in this reply/u, note: 'An op pointing at an entry established later in the same reply.' },
+  { rule: 'task-opponent-card', category: 'reasoning', re: /Cannot establish a cast task for opposing card/u, note: 'A cast task for a card the opponent owns.' },
+  { rule: 'duplicate-policy', category: 'continuity', re: /is already held by policy\d+/u, note: 'A second hold on a card a policy already holds.' },
+  { rule: 'contradicted-assumption', category: 'reasoning', re: /is already contradicted by the board/u, note: 'A strategy resting on an assumption the board already contradicts.' },
 ];
 
 const CASCADE = /names the entry this reply tried to establish as ([^,]+?), which was refused|establish earlier in this reply was refused/u;
