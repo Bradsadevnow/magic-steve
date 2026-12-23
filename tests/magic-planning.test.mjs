@@ -63,7 +63,8 @@ function tempDir(t) {
 
 test('Planning builds on the versioned decision primer and Baseline stays retired', () => {
   // Environment 53 distinguishes starting a cast from paying the selected mana cost.
-  assert.equal(sha(primer()), '5bdd8e2ea629');
+  // Environment 80: the reply writes "why" before "choice".
+  assert.equal(sha(primer()), '3a0810a09c97');
   const planning = systemPrompt('planning');
   assert.ok(planning.startsWith(primer()));
   assert.match(planning, /"serves"/);
@@ -78,7 +79,8 @@ test('Planning builds on the versioned decision primer and Baseline stays retire
       { name: 'Mage', is_you: false, life: 20, library_size: 53, hand_size: 7, battlefield: [] }],
     choices: [{ id: 'p8', index: 0, name: 'Rockface Village', action: 'land' }] };
   // Check the current renderer separately from the original primer hash.
-  assert.equal(renderDecision(land), '=== DECISION ===\nDecision: Play spells and abilities\nWhen: Round 1 Precombat Main (Steve) YOUR_MAIN\nLife: Steve (you) 20 | Mage 20\n\n=== BOARD ===\n══ YOUR SIDE: Steve (you) ══ life 20, library 53, hand 2\n══ OPPONENT: Mage ══ life 20, library 53, hand 7\n\n=== MANA AVAILABLE ===\nUntapped lands (0): none\n\n=== YOUR HAND (2) ===\n  [playable] p3 Burst Lightning {R} — {this} deals 2 damage to any target.\n  p8 Rockface Village land — {T}: Add {C}.\n\n=== LEGAL CHOICES (answer with the quoted id after the arrow) ===\n  Rockface Village (play land) -> "p8"\nLand drop: unused this turn. Playing p8 Rockface Village costs no mana.\nYou may pass with choice "no".');
+  // Environment 80: the decision sits right above its legal choices, without the "Life:" line the board repeats.
+  assert.equal(renderDecision(land), '=== BOARD ===\n══ YOUR SIDE: Steve (you) ══ life 20, library 53, hand 2\n══ OPPONENT: Mage ══ life 20, library 53, hand 7\n\n=== MANA AVAILABLE ===\nUntapped lands (0): none\n\n=== YOUR HAND (2) ===\n  [playable] p3 Burst Lightning {R} — {this} deals 2 damage to any target.\n  p8 Rockface Village land — {T}: Add {C}.\n\n=== DECISION ===\nDecision: Play spells and abilities\nWhen: Round 1 Precombat Main (Steve) YOUR_MAIN\n\n=== LEGAL CHOICES (answer with the quoted id after the arrow) ===\n  Rockface Village (play land) -> "p8"\nLand drop: unused this turn. Playing p8 Rockface Village costs no mana.\nYou may pass with choice "no".');
 });
 
 // ---- the ledger -----------------------------------------------------------------------------
@@ -350,12 +352,12 @@ test('a planning game plans once per turn, retries bad ops, checks moves, and re
   // The planning call has its own primer and token budget, and was told what went wrong.
   assert.match(seen[0].messages[0].content, /this is your moment to plan/);
   assert.equal(seen[0].maxTokens, 600);
-  assert.match(seen[0].messages[1].content, /Recent turns \(Here each player.s turn counts: round N is turns 2N-1 and 2N\.\):\nTurn 1 \(Mage\):/);
+  assert.match(seen[0].messages[1].content, /=== RECENT TURNS ===\n\(Here each player.s turn counts: round N is turns 2N-1 and 2N\.\)\nTurn 1 \(Mage\):/);
   assert.match(seen[1].messages.at(-1).content, /a hold plan keeps cards in hand/);
   // Decisions carry the active ledger first; the full history never goes in.
   assert.match(seen[2].messages[1].content, /^=== GOALS & PLANS ===\nYour goals and plans:\n {2}goal1: Race them\n {4}plan1 \[hold p3 Burst Lightning\]/);
   assert.match(seen[6].messages[1].content, /Flags:\n {2}plan1: p3 Burst Lightning is in your graveyard/);
-  assert.match(seen[7].messages[1].content, /^=== GOALS & PLANS ===\nYour goals and plans:\n {2}goal1: Race them\n\n=== DECISION ===/);
+  assert.match(seen[7].messages[1].content, /^=== GOALS & PLANS ===\nYour goals and plans:\n {2}goal1: Race them\n\n=== TABLE AT A GLANCE ===[\s\S]*\n\n=== DECISION ===\n[\s\S]*\n\n=== LEGAL CHOICES/);
 
   const [game] = readGames(dir);
   assert.deepEqual(game.plans.map((r) => [r.turn, r.outcome]), [[2, 'planned_after_retry'], [3, 'planned'], [4, 'planned']]);

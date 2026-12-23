@@ -133,7 +133,7 @@ function altQuestion(lands = [crypt]) {
 
 test('the alternative-cost question says which cost his lands pay', () => {
   const text = renderDecision(altQuestion(), { feasibility: true });
-  assert.match(text, /Cast with Dash alternative cost: \{1\}\{R\} — not payable from your untapped lands \(they make 1\) \(source: Ragavan, Nimble Pilferer\) -> "0"/u);
+  assert.match(text, /Cast with Dash alternative cost: \{1\}\{R\} — not payable from your untapped lands \(they make 1; missing more mana\) \(source: Ragavan, Nimble Pilferer\) -> "0"/u);
   assert.match(text, /Cast with no alternative cost: \{R\} — payable from your untapped lands -> "1"/u);
   assert.equal(altCostCheck({ description: 'Cast with Overload alternative cost: {X}{R}{R}' }, [crypt]).state, 'unchecked');
 });

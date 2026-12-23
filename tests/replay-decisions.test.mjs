@@ -143,11 +143,13 @@ test('tactical replays can compare independent valuation and sequence arms again
     conditions: ['off', 'sequence', 'valuation', 'both'].map(tactical => ({ memory: 'recorded', recall: 'situated', prompt: 'recorded', exact: true, tactical })),
     gamesDir: games, callModel: async () => ({ content: '{"blockers":"p1:p2"}' }), deckCards: () => [] });
   assert.equal(results[0].user_prompt, prompt);
-  assert.match(results[1].user_prompt, /=== SEQUENCING ===/);
+  // Environment 80: the sequencing how-to shows only while a line is set; this decision has none.
+  assert.doesNotMatch(results[1].user_prompt, /=== SEQUENCING ===/);
   assert.doesNotMatch(results[1].user_prompt, /=== RESOURCE TRADEOFFS ===/);
   assert.match(results[2].user_prompt, /=== RESOURCE TRADEOFFS ===[\s\S]*0?4 life/);
   assert.doesNotMatch(results[2].user_prompt, /=== SEQUENCING ===/);
-  assert.match(results[3].user_prompt, /=== RESOURCE TRADEOFFS ===[\s\S]*=== SEQUENCING ===/);
+  assert.match(results[3].user_prompt, /=== RESOURCE TRADEOFFS ===/);
+  assert.doesNotMatch(results[3].user_prompt, /=== SEQUENCING ===/);
   assert.ok(results.every(result => result.score === 'right'));
 });
 

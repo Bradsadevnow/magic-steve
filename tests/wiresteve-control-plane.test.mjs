@@ -349,7 +349,8 @@ test('playGame routes domain knowledge exclusively to Planner when knowledgeRout
   assert.equal(rows.plans[0].recall, undefined, 'Commander planning row records no deck memory recall');
   const [plannerUserPrompt, executorUserPrompt] = seenPrompts;
   assert.match(plannerUserPrompt, /=== SIDEBOARD \/ WISHBOARD ===[\s\S]*1× Ensnaring Bridge/, 'Planner sees sideboard wishboard targets');
-  assert.match(executorUserPrompt, /=== SIDEBOARD \/ WISHBOARD ===[\s\S]*1× Ensnaring Bridge/, 'Executor sees sideboard wishboard targets');
+  // Environment 80: a decision lists the sideboard only when a card in view reaches outside the game.
+  assert.doesNotMatch(executorUserPrompt, /=== SIDEBOARD \/ WISHBOARD ===/, 'Executor has no card that reaches the sideboard');
   assert.match(plannerUserPrompt, /=== DOMAIN KNOWLEDGE ===/, 'Planner receives domain knowledge');
   assert.ok(!executorUserPrompt.includes('=== DOMAIN KNOWLEDGE ==='), 'Executor does NOT receive raw domain knowledge in planner_only mode');
   assert.match(executorUserPrompt, /policy1 \[T2 P2 forbid .*src k_hold@r3\]: Hold Poison the Cup/, 'MATCHed policy1 routed to Executor');

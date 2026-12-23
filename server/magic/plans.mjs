@@ -2841,15 +2841,17 @@ export function renderPlanning({ ledger, boardText, feasibilityText = '', recent
     const spending = pressure.danger ? blockerSpendingWork(ledger, pressure) : [];
     if (spending.length) out.push(`Active work that spends the creatures you need to block: ${spending.join('; ')}. Revise, defer or abandon it unless it saves you this round.`);
   }
-  out.push('', boardText || 'Board: unknown.');
+  // Environment 80 (Brad, 2026-12-23): every part of the planning prompt under the same "=== NAME ===" header as the
+  // decision prompt's; the board, the recent turns, the ledger and the reply were bare labels ("Board:", "Recent turns").
+  out.push('', '=== BOARD ===', String(boardText || 'unknown.').replace(/^Board:\n/u, ''));
   if (feasibilityText?.trim()) out.push('', '=== TURN FEASIBILITY ===', feasibilityText.trim());
-  if (recent?.trim()) out.push('', `Recent turns ${recentNote(players)}:`, recent.trim());
+  if (recent?.trim()) out.push('', '=== RECENT TURNS ===', recentNote(players), recent.trim());
   if (review?.trim()) out.push('', '=== WHY THIS REVIEW ===', review.trim());
   // Environment 52 (planner-digest.mjs): his own moves, his reasoning kept apart from what was observed.
   if (digest?.trim()) out.push('', '=== WHAT YOUR MOVES DID ===',
     'Your own moves since your last planning. "Your reasoning" is what you believed when you chose; "Observed outcome" is what the game showed afterwards. Use them to judge what this deck can do; the reasoning may be wrong.',
     digest.trim());
-  out.push('', renderLedger(ledger));
+  out.push('', '=== GOALS & PLANS ===', renderLedger(ledger));
   // Environment 66: his table read, and the opponents he has not read yet.
   if (ledger.commander && board) {
     const read = tableReadText(ledger, board);
@@ -2866,9 +2868,13 @@ export function renderPlanning({ ledger, boardText, feasibilityText = '', recent
   if (open.length) out.push(ledger.commander ? 'Answer each flagged entry with an operation.'
     : 'Answer each flagged plan with any op (keep, revise, achieve, abandon or invalidate).');
   // Environment 41: no "Next free ids". New entries are numbered by the ledger; within a reply he points at them by label.
-  out.push('', ledger.commander ? 'To point at an entry you add in this reply, give it a label of your own in "id" and use that label; the ledger numbers it.'
+  out.push('', '=== YOUR REPLY ===', ledger.commander ? 'To point at an entry you add in this reply, give it a label of your own in "id" and use that label; the ledger numbers it.'
     : `New ids, in order: goal${ledger.next.goal}, goal${ledger.next.goal + 1}...; plan${ledger.next.plan}, plan${ledger.next.plan + 1}...`);
-  out.push('Reply with one JSON object: {"ops": [...]}. An empty list keeps everything as it is.');
+  // Environment 80: room to think before the ops. In the gauntlet every reply went straight into ops; all 56 of his
+  // policies were holds, several of them for spells TURN FEASIBILITY had called unpayable before his land drop.
+  out.push(ledger.commander
+    ? 'Reply with one JSON object: {"think": "<1-3 sentences: what this round needs, and what you can pay for after your land drop>", "ops": [...]}. Write "think" first. An empty ops list keeps everything as it is.'
+    : 'Reply with one JSON object: {"ops": [...]}. An empty list keeps everything as it is.');
   return out.join('\n');
 }
 

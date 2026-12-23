@@ -568,6 +568,14 @@ function opportunityKey(p, includeSequence = true) {
     p.choices?.map(choice => [choice.id, choice.index]), p.min, p.max, p.items]);
 }
 
+/** Whether any card in view can fetch from outside the game: a wish, Karn's -2, a Lesson. */
+export function reachesSideboard(p) {
+  const texts = [];
+  for (const pl of p?.board || []) for (const c of [...(pl.battlefield || []), ...(pl.hand || [])]) texts.push(...[].concat(c?.rules || []));
+  for (const s of p?.stack || []) texts.push(...[].concat(s?.rules || []));
+  return /outside the game|from your sideboard|\blearn\b/iu.test(texts.join(' '));
+}
+
 /**
  * Play one game to its end. Everything external is injected so tests can run
  * it against a fake bridge and a fake model.
@@ -1695,12 +1703,14 @@ async function playGameLoop({
           if (tactics) prompt = `${tactics}\n\n${prompt}`;
           if (sequenceTransition) row.sequence_transition = sequenceTransition;
         }
-        const rulesFound = rules ? (() => { try { return rules(p); } catch { return null; } })() : null;
+        // Environment 80: a decision explains only the keywords it can act on or face (rules.mjs actionTexts).
+        const rulesFound = rules ? (() => { try { return rules(p, { scope: 'action' }); } catch { return null; } })() : null;
         if (rulesFound?.text) {
           row.rules = rulesFound.ids;
           prompt = `=== RULES ===\nThe official rules for keywords in view:\n${rulesFound.text}\n\n${prompt}`;
         }
-        if (Array.isArray(sideboard) && sideboard.length) {
+        // Environment 80: a decision lists the sideboard only when a card in view can reach it ("outside the game").
+        if (Array.isArray(sideboard) && sideboard.length && reachesSideboard(p)) {
           const sbTotal = sideboard.reduce((s, c) => s + (c.count || 1), 0);
           prompt = `=== SIDEBOARD / WISHBOARD ===\nSideboard (${sbTotal}): ${sideboard.map(c => `${c.count || 1}× ${c.name}`).join(', ')}\n\n${prompt}`;
         }

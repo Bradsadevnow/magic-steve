@@ -45,12 +45,14 @@ test('env 37 replay: two uncracked fetchlands read as no direct mana and two ava
   const p = { action_type: 'GAME_SELECT', message: 'Play spells and abilities', context: 'T2 Precombat Main (Steve)', board: seat([DRC], [MESA, MIRE]), choices: [] };
   const text = renderDecision(p);
   assert.match(text, /Untapped lands \(2\): p10 Arid Mesa, p25 Bloodstained Mire/);
-  assert.match(text, /Immediately producible mana from untapped lands: 0/);
+  assert.match(text, /Mana your untapped lands make now: 0/);
   assert.match(text, /Available fetch activations \(2\):/);
   assert.match(text, /p10 Arid Mesa: direct mana none\. Available action: tap, pay 1 life, sacrifice to search for a Mountain or Plains card\. Potential mana: depends on the land fetched and how it enters\./);
   assert.doesNotMatch(text, /enters untapped/, 'what enters untapped is not promised');
   const mixed = renderDecision({ ...p, board: seat([DRC], [MESA, RING]) });
-  assert.match(mixed, /Immediately producible mana from untapped lands: 1/);
+  assert.match(mixed, /Mana your untapped lands make now: 1 \(/);
   const plain = renderDecision({ ...p, board: seat([DRC], [RING]) });
-  assert.doesNotMatch(plain, /Immediately producible/, 'no extra lines when every land taps for mana');
+  // Environment 80: the line is there whenever a land is untapped, naming what each one makes; no fetch lines.
+  assert.match(plain, /Mana your untapped lands make now: 1 \(/);
+  assert.doesNotMatch(plain, /Available fetch activations/, 'no fetch lines when every land taps for mana');
 });

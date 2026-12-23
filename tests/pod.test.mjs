@@ -97,7 +97,8 @@ test('Steve is told every opponent at the table, and an out seat reads as out', 
   board[0].hand = [];
   const text = renderDecision({ board, context: 'T3 Steve PRECOMBAT_MAIN', message: 'Select action', action_type: 'GAME_SELECT', choices: [] });
   assert.match(text, /══ OPPONENT: ObMage2 ══ OUT OF THE GAME \(lost at 0 life\)/u);
-  assert.match(text, /Life: Steve \(you\) 40 \| LathrilMage1 40 \| ObMage2 out \| ProsshMage3 40/u);
+  // Environment 80: the DECISION block's "Life:" line went; each seat's board line says it.
+  assert.match(text, /══ OPPONENT: LathrilMage1 ══ life 40[\s\S]*══ OPPONENT: ProsshMage3 ══ life 40/u);
 });
 
 test('the launcher passes the other bots to the bridge only for a pod; bot names are XMage-safe and unique by seat', () => {

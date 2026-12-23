@@ -83,5 +83,5 @@ test('env 38: options name the other ways a card can be cast', () => {
     choices: [{ id: 'p14', name: 'Rift Bolt', action: 'cast', mana_cost: '{2}{R}' }],
   };
   // Environment 45: each cost also says whether his untapped lands pay it.
-  assert.match(renderDecision(p), /Rift Bolt \(cast, \{2\}\{R\} — not payable from your untapped lands \(they make 1\), or suspend 1 for \{R\} — payable from your untapped lands: cast free at your next upkeep, not now\) -> "p14"/);
+  assert.match(renderDecision(p), /Rift Bolt \(cast, \{2\}\{R\} — not payable from your untapped lands \(they make 1; missing more mana\), or suspend 1 for \{R\} — payable from your untapped lands: cast free at your next upkeep, not now\) -> "p14"/);
 });

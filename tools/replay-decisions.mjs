@@ -40,6 +40,9 @@ import { backup, DatabaseSync } from 'node:sqlite';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SECTION = /^=== (.+?) ===$/u;
+// The sections renderDecision writes; any other section in a recorded prompt was put in front of it by the game loop.
+const RENDERED = ['DECISION', 'TABLE AT A GLANCE', 'PRESSURE', 'RECENT TURNS', 'BOARD', 'MANA AVAILABLE', 'YOUR COMMANDER', 'MULLIGAN',
+  'OPENING HAND MANA', 'YOUR HAND', 'STACK & COMBAT', 'LEGAL CHOICES', 'AVAILABLE BLOCKERS'];
 
 export function parseArgs(argv) {
   const out = { memory: ['empty', 'recorded'], recall: ['situated', 'semantic'], prompt: ['modular', 'monolithic'], repeats: 1 };
@@ -92,7 +95,8 @@ export function rebuildPrompt(recorded, lessons = '') {
  */
 export function rerenderDecision(recorded, p, renderDecision) {
   const sections = splitSections(recorded);
-  const at = sections.findIndex(s => s.name === 'DECISION');
+  // Environment 80 moved DECISION down to just above the legal choices: the renderer's part starts at its first section.
+  const at = sections.findIndex(s => RENDERED.some(name => s.name === name || s.name.startsWith(`${name} (`)));
   if (at < 0) return recorded;
   const recentSection = sections.find(s => s.name === 'RECENT TURNS');
   const recent = (recentSection?.lines.slice(1) || []).filter(l => !/^\(Here each player/u.test(l)).join('\n')

@@ -143,12 +143,31 @@ export function decisionTexts(p) {
 }
 
 /**
+ * A decision's texts without the hand cards it can't act with (environment 80, Brad, 2026-12-23): the battlefield,
+ * the stack, and the legal choices, with a hand card only when it is one of the choices. In the Jund gauntlet the
+ * RULES block was 14% of every decision prompt, mostly keywords of hand cards he couldn't cast yet (Retrace from a
+ * Wrenn and Six with no RG). The planner still sees the whole hand's keywords.
+ */
+export function actionTexts(p) {
+  const chosen = new Set((p?.choices || []).map(ch => (typeof ch === 'string' ? null : ch.id)).filter(Boolean).map(String));
+  const out = [];
+  const card = c => { if (!c) return; out.push(c.name || '', ...[].concat(c.rules || []), c.type || c.type_line || ''); };
+  for (const pl of p?.board || []) {
+    for (const c of pl.battlefield || []) card(c);
+    for (const c of pl.hand || []) if (chosen.has(String(c.id))) card(c);
+  }
+  for (const s of p?.stack || []) card(s);
+  for (const ch of p?.choices || []) { if (typeof ch === 'string') out.push(ch); else { out.push(ch.label || ch.text || ''); card(ch.card); } }
+  return out.filter(Boolean);
+}
+
+/**
  * The RULES block for one decision (2026-12-13, D-023): the definition of each keyword on the cards in view (its
  * first sub-rule), plus Target/Any Target when they apply. Exact lookups only. Returns { text, ids } or null.
  */
-export function rulesBlock(data, p, { maxKeywords = 8, maxChars = 1800 } = {}) {
+export function rulesBlock(data, p, { maxKeywords = 8, maxChars = 1800, scope = 'all' } = {}) {
   if (!data) return null;
-  const texts = decisionTexts(p);
+  const texts = scope === 'action' ? actionTexts(p) : decisionTexts(p);
   const lines = [];
   const ids = [];
   for (const k of keywordsIn(data, texts).slice(0, maxKeywords)) {

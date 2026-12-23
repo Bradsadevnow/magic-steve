@@ -190,7 +190,7 @@ test('a legal move with a stale life premise is reconsidered before execution', 
       view = { ...snapshot(2, board(true, 42)), game_seq: 1 };
       return { content: '{"choice":"p3","depends_on":["life"]}' };
     }
-    assert.match(messages[1].content, /Mage 42/);
+    assert.match(messages[1].content, /Mage ══ life 42/);
     return { content: '{"choice":"no"}' };
   } });
   assert.deepEqual(played, [{ choice: 'no' }]);

@@ -75,7 +75,8 @@ test('a benchmark game runs the plain loop: no pausing, no review, stamped bench
   assert.equal(game.meta.system_prompt_sha, createHash('sha256').update(systemPrompt('planning')).digest('hex').slice(0, 12));
   assert.deepEqual(game.decisions.map((d) => d.outcome), ['chose']);
   assert.equal(game.decisions[0].coaching, undefined);
-  assert.match(game.decisions[0].prompt, /=== SEQUENCING ===/);
+  // Environment 80: the sequencing how-to shows only while a line is set.
+  assert.doesNotMatch(game.decisions[0].prompt, /=== SEQUENCING ===/);
   assert.notEqual(conditionKey(game.meta), conditionKey({ ...game.meta, tactical_review: 'off' }));
   assert.ok(updates.some((u) => u.pending?.choices?.length === 2), 'the Table saw the pending decision');
   assert.equal(runtime.snapshot().game.status, 'finished');
@@ -188,7 +189,7 @@ test('an Autonomous game gets both tactical tracks without a Setup parameter', a
   assert.equal(runtime.snapshot().game.tactical_review, 'both');
   assert.equal(readGames(dir)[0].meta.tactical_review, 'both');
   assert.match(seen[0][1].content, /=== RESOURCE TRADEOFFS ===[\s\S]*p8:p10 → take 5, 9 → 4 life/);
-  assert.match(seen[0][1].content, /=== SEQUENCING ===/);
+  assert.doesNotMatch(seen[0][1].content, /=== SEQUENCING ===/, 'environment 80: no how-to without a line');
 });
 
 test('Autonomous pause lets an in-flight move finish and holds the next actual choice until Resume', async t => {
@@ -279,7 +280,7 @@ test('coaching: paused at the start, one step at a time, and only real moves rev
   const first = await until(() => runtime.snapshot().proposal, 'the first proposal');
   assert.equal(first.attempt, 1);
   assert.match(first.raw, /burn face/);
-  assert.match(first.prompt, /^=== COACHING ===\nCoaching conversation this game:\n- Brad: Lands before spells when you can\.\n\n=== GOALS & PLANS ===\nYour goals and plans: none yet\.\n\n=== SEQUENCING ===[\s\S]*?\n\n=== DECISION ===/);
+  assert.match(first.prompt, /^=== COACHING ===\nCoaching conversation this game:\n- Brad: Lands before spells when you can\.\n\n=== GOALS & PLANS ===\nYour goals and plans: none yet\.\n\n=== [\s\S]*?\n\n=== DECISION ===/);
   assert.throws(() => runtime.decide({ action: 'override', reply: { choice: 'p99' } }), /not one of the legal choices/);
   runtime.decide({ action: 'reconsider', note: 'is face the right target?' });
   const second = await until(() => runtime.snapshot().proposal?.raw?.includes('the elf') && runtime.snapshot().proposal, 'the reconsidered proposal');
@@ -387,7 +388,7 @@ test('chat at the table: refused in benchmark, recorded with its turn, and heard
   const target = { game_id: runtime.snapshot().game.id, decision_n: 1, attempt_n: null };
   await assert.rejects(runtime.chat('Wrong decision', { ...target, decision_n: 0 }), /decision has moved on/);
   await runtime.chat('Play your land before you cast anything.', target);
-  assert.match(talked[0].table, /^=== DECISION ===\nDecision: Play spells and abilities\nWhen: Round 3 Precombat Main \(Steve\)\nLife: Steve \(you\) 20 \| Mage 20/, 'Steve hears the full decision, life totals, and recent turns');
+  assert.match(talked[0].table, /^=== RECENT TURNS ===[\s\S]*Steve \(you\) ══ life 20[\s\S]*Mage ══ life 20[\s\S]*=== DECISION ===\nDecision: Play spells and abilities\nWhen: Round 3 Precombat Main \(Steve\)/, 'Steve hears the full decision, life totals, and recent turns');
   assert.deepEqual(runtime.snapshot().chat.map((c) => [c.who, c.turn]), [['brad', 3], ['steve', 3]]);
   runtime.resume();
   await runtime.current().done;

@@ -1,8 +1,14 @@
 # Handoff
 
-Updated December 22, 2026. Resume in the **Magic Steve** checkout on branch `magic-steve`. Verify the Git root and preserve the working tree. Read [AGENTS.md](../AGENTS.md) and use the [documentation map](README.md) to find the owning guide.
+Updated December 23, 2026. Resume in the **Magic Steve** checkout on branch `magic-steve`. Verify the Git root and preserve the working tree. Read [AGENTS.md](../AGENTS.md) and use the [documentation map](README.md) to find the owning guide.
 
 ## Next session
+
+Prompts for a small model (December 23, Brad, environment 80). From the Jund gauntlet (run `23ecb5ca`, Gemma, 6 of 17 games won, 2 of 7 matches): 77 main-phase passes with a castable sorcery-speed spell, 21 of them "one untapped land, no mana" with a Swamp, Blood Crypt or Urza's Saga untapped; all 56 policies he wrote were holds (49 hold, 5 protect, 2 defend), several made at turn-1 planning before his land drop, when TURN FEASIBILITY called everything unpayable (it ignores what a fetchland in hand finds); 8 missed land drops; mulliganed hands read as turn-1 draws.
+- **Built:** reason-first replies (`why` before `choice`, `think` before `ops`), a payability note on every cast option and a line naming what each untapped land makes, DECISION moved above the legal choices without its Life line, RULES scoped to the battlefield, stack and choices, SEQUENCING only while a line is set, the sideboard only when a card reaches outside the game, opening hands out of the history, planning headers and bullets ([MAGIC.md](MAGIC.md)). Full suite 793/793.
+- **Found:** Magic calls hard-code thinking off (`server/index.mjs`), so the cockpit's Thinking setting never reached him. Thinking on, replayed: every call spent the 4,096-token cap and returned no answer.
+- **Replay (scratch, `prompt-replay.mjs`, the 77 bad passes and 24 right passes):** recorded prompts as they were, Gemma passed again on 75 of 77 (16 "no mana") and on all 24 controls. The think-first, trimmed and environment-80 arms were still running at commit.
+- **Not done:** the TURN FEASIBILITY fix for fetchlands at turn-1 planning (a separate cause of the holds); a live environment-80 game.
 
 Gauntlet (December 23, Brad). Back to two-player Modern: Gemma on Jund against Hardened Scales, Izzet Tempo, Mardu Energy, Hammer Time, Red Deck Wins / Burn, Esper Control, Dredge and Eldrazi Ramp, two out of three, memory ignored (Benchmark, Deck memory Empty) while the harness still exposes issues. Clean games may be extracted from later.
 - **Built:** the gauntlet in Setup and the batch runner ([MAGIC.md](MAGIC.md#commander-setup)). Tests 789/789.

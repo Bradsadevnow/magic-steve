@@ -62,6 +62,17 @@ test('the RULES block explains the keywords in view and what a target is, and is
   assert.equal(rulesBlock(null, p), null);
 });
 
+test('environment 80: a decision explains the keywords it can act on or face, not those of hand cards it can\'t play', () => {
+  const d = parseRules(RULES_TXT);
+  const board = [{ is_you: true, battlefield: [], hand: [{ id: 'p1', name: 'Bonesplitter', rules: ['Equip {1}'] }, { id: 'p2', name: 'Wind Drake', rules: ['Flying'] }] },
+    { battlefield: [] }];
+  const p = { message: 'Play spells', board, choices: [{ id: 'p2', name: 'Wind Drake', action: 'cast' }] };
+  assert.deepEqual(rulesBlock(d, p).ids, ['702.6', '702.9'], 'the planner\'s view still covers the whole hand');
+  assert.deepEqual(rulesBlock(d, p, { scope: 'action' }).ids, ['702.9'], 'Equip on a hand card that is not a choice is left out');
+  const theirs = { ...p, choices: [], board: [board[0], { battlefield: [{ id: 'p9', name: 'Bonesplitter', rules: ['Equip {1}'] }] }] };
+  assert.deepEqual(rulesBlock(d, theirs, { scope: 'action' }).ids, ['702.6'], 'what is on the battlefield is in view');
+});
+
 const RAW = [
   { object: 'card', name: 'Puresteel Paladin', oracle_id: 'o1', layout: 'normal', mana_cost: '{W}{W}', cmc: 2, colors: ['W'], color_identity: ['W'], type_line: 'Creature — Human Knight',
     oracle_text: 'Whenever an Equipment you control enters, you may draw a card.', keywords: ['Metalcraft'], power: '2', toughness: '2', rarity: 'rare',

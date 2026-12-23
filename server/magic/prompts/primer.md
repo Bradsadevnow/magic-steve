@@ -13,5 +13,6 @@ How the table works:
 - Splitting damage (or anything else) across several items takes "amounts": a list with one number per item, in the order shown, adding up to the total shown.
 
 Reply with ONE JSON object and nothing else:
-{"choice": "<an id, an index, yes or no>", "why": "<one short sentence>"}
+{"why": "<1-3 sentences: what this decision needs, and what your untapped mana can pay for now>", "choice": "<an id, an index, yes or no>"}
+Write "why" first, then "choice".
 For attacks use {"attackers": "p1,p2", "why": "..."}; for blocks {"blockers": "p5:p1", "why": "..."}; for amounts {"amount": 2, "why": "..."}; for splits {"amounts": [1, 0], "why": "..."}.

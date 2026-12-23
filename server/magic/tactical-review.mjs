@@ -13,7 +13,9 @@ export function tacticalPrompt(review, mode, p) {
   const parts = [];
   if (review?.valuation) parts.push(`=== RESOURCE TRADEOFFS ===\n${review.valuation.join('\n')}`);
   if (review?.sequence) parts.push(`=== CURRENT SEQUENCE ===\n${review.sequence.join('\n')}`);
-  if (tacticalIncludes(mode, 'sequence') && (p.action_type === 'GAME_SELECT' || review?.sequence)) {
+  // Environment 80 (Brad, 2026-12-23): the how-to is shown only while a line is set. Every open priority stop carried
+  // it (7% of a decision prompt), and in 2,954 showings across 60 games neither Gemma nor GPT ever sent a line.
+  if (tacticalIncludes(mode, 'sequence') && review?.sequence) {
     parts.push(`=== SEQUENCING ===\n${sequenceInstructions}`);
   }
   return parts.join('\n\n');

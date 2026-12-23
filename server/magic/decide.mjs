@@ -301,12 +301,20 @@ const PROMPTS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'prompts
  *      bridge now sends XMage's own yes/no button labels and second line ("Creature selection": yes = End the selection,
  *      no = Continue), and the prompt shows them. A keep-pick states every creature's power and whether all fit, marks
  *      what is kept (picking one again un-picks it), and takes one answer, {"keep": [...]}: the table sends the picks one
- *      at a time, finishes, and ends the selection. */
+ *      at a time, finishes, and ends the selection.
+ * 80 — prompts for a small model (Brad, 2026-12-23, from the Jund gauntlet: 77 main-phase passes with a castable spell, 21
+ *      of them "one untapped land, no mana"). Replies write "why" (1-3 sentences) before "choice", and planning writes
+ *      "think" before "ops". Every cast option says whether his lands pay it, and MANA AVAILABLE names what each untapped
+ *      land makes. The DECISION block sits right above the legal choices, without its "Life:" line. RULES explains only
+ *      keywords on the battlefield, the stack and the choices; the sequencing how-to shows only while a line is set
+ *      (never used in 2,954 showings); the sideboard only when a card reaches outside the game. Opening hands and
+ *      mulligans no longer read as turn-1 draws. The planning prompt uses the same section headers, and its four
+ *      longest rules are bullets. */
 export const TABLE_ENV_VERSION = 38;
 // ENV_VERSION is every format game's environment (Modern and Commander share it; Brad moved to Modern on 2026-12-17
 // for 2-player balance). It was COMMANDER_TABLE_ENV_VERSION, and the history above says "Commander only" for the
 // versions from before the move. TABLE_ENV_VERSION is the legacy Table's.
-export const ENV_VERSION = 79;
+export const ENV_VERSION = 80;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -1364,6 +1372,12 @@ function fetchAbility(card) {
  * p25 Bloodstained Mire" as two mana and never cracked them, so Dragon's Rage Channeler waited until turn 3. A fetch
  * makes no mana; it is an action. What it fetches, and whether that enters untapped, is not promised.
  */
+/** "{B} or {R}", "{C}", "{C}{C}": one land's mana in symbols. */
+function manaWords(m) {
+  if (m.options?.length) return m.options.map(o => o.map(col => `{${col}}`).join('')).filter((v, i, a) => a.indexOf(v) === i).join(' or ');
+  return m.colors.map(col => `{${col}}`.repeat(m.amount)).join(' or ');
+}
+
 function directManaLines(untapped, battlefield) {
   let direct = 0;
   let unread = 0;
@@ -1374,8 +1388,12 @@ function directManaLines(untapped, battlefield) {
     const f = fetchAbility(c);
     if (f) fetches.push({ c, f }); else unread += 1;
   }
-  if (!fetches.length && !unread) return [];
-  const out = [`Immediately producible mana from untapped lands: ${direct}${unread ? ` (plus ${unread} land${unread === 1 ? '' : 's'} whose mana isn't read)` : ''}`];
+  if (!untapped.length) return [];
+  // Environment 80 (Brad, 2026-12-23): what each land makes, in so many words. In the Jund gauntlet 21 passes said
+  // "only one untapped land and no mana" with a Swamp, Blood Crypt or Urza's Saga untapped; a Saga's line said only
+  // "p20 Urza's Saga [counters …]".
+  const each = untapped.map(c => { const m = landMana(c, battlefield); return m ? `${c.id} ${c.name} ${manaWords(m)}` : null; }).filter(Boolean);
+  const out = [`Mana your untapped lands make now: ${direct}${each.length ? ` (${each.join('; ')})` : ''}${unread ? `, plus ${unread} land${unread === 1 ? '' : 's'} whose mana isn't read` : ''}`];
   if (fetches.length) {
     out.push(`Available fetch activations (${fetches.length}):`);
     for (const { c, f } of fetches) {
@@ -1618,8 +1636,9 @@ export function paymentCheck(battlefield = []) {
     if (!pips.length || pips.some(p => /[X/]|P\}/u.test(p) || !/^\{(\d+|[WUBRGC])\}$/u.test(p))) {
       return { state: 'unchecked', note: ' — not checked: the cost has X, hybrid or Phyrexian mana', uncounted };
     }
-    return landPaymentGap(cost, pool.sources).length
-      ? { state: 'not_payable', note: ` — not payable from your untapped lands (they make ${lands})${caveat}`, uncounted }
+    const gap = landPaymentGap(cost, pool.sources);
+    return gap.length
+      ? { state: 'not_payable', note: ` — not payable from your untapped lands (they make ${lands}; missing ${gap.map(col => (col === 'generic' ? 'more mana' : `{${col}}`)).join(', ')})${caveat}`, uncounted }
       : { state: 'payable', note: ' — payable from your untapped lands', uncounted };
   };
 }
@@ -1677,7 +1696,8 @@ function choiceLine(c, owners, exiled, rulesById, pay = null, commander = null, 
   else if (c.action && !c.description) detail.push(ACTION_WORDS[c.action] || c.action);
   // Environment 45: with another way to cast it, each cost says whether his lands pay it.
   const modes = c.action === 'cast' ? castModes(rulesById?.get(String(c.id)) ?? [], pay) : [];
-  if (c.mana_cost) detail.push(`${c.mana_cost}${modes.length && pay ? pay(c.mana_cost) : ''}${c.action === 'cast' ? xChoiceNote(c.mana_cost, pay.mana) : ''}`);
+  // Environment 80: every cast says whether his lands pay it, not only a card with a second way to cast (env 45).
+  if (c.mana_cost) detail.push(`${c.mana_cost}${(modes.length || c.action === 'cast') && pay ? pay(c.mana_cost) : ''}${c.action === 'cast' ? xChoiceNote(c.mana_cost, pay.mana) : ''}`);
   detail.push(...modes);
   if (c.power != null && c.toughness != null) detail.push(`${c.power}/${c.toughness}`);
   if (c.is_you) detail.push('you');
@@ -2265,14 +2285,15 @@ export function renderDecision(position, { recent = '', feasibility = false, pay
   const players = p.board?.length ?? 2;
   const you = yourName(p.board);
 
-  const out = [
+  // Environment 80 (Brad, 2026-12-23): the question sits right above its legal choices, after the board, mana and hand
+  // it is about. It opened the prompt, a third of the way down once goals, rules and matchup were put in front of it.
+  // Its "Life:" line went: TABLE AT A GLANCE and each seat's BOARD line already say it (13 life mentions a prompt).
+  const head = [
     '=== DECISION ===',
     `Decision: ${p.message || p.action_type}`,
     `When: ${whenLine(p.context)}`,
   ];
-  if (!isMulligan && p.board?.length) {
-    out.push(`Life: ${p.board.map((pl) => `${pl.is_you ? `${pl.name} (you)` : pl.name} ${seatOut(pl) && !pl.is_you ? 'out' : pl.life}`).join(' | ')}`);
-  }
+  const out = [];
   // A target pick (GAME_TARGET: "Select a nonland permanent an opponent controls") is where "who is the threat"
   // decides the answer, so it gets the glance too (2026-12-21_22-33-51 #105 had none).
   const isTargetPick = p.action_type === 'GAME_TARGET' || (p.choices || []).some(c => c.target_type);
@@ -2326,6 +2347,7 @@ export function renderDecision(position, { recent = '', feasibility = false, pay
   if (mine) out.push(`You are choosing the target for your own ${mine.name || 'spell'}.`, ...damageTargetLines(p, mine));
   if (p.combat?.length) out.push(`Combat: ${JSON.stringify(p.combat)}`);
   if (p.incoming_attackers?.length) out.push(`Attacking you: ${blockAttackers(p).map(a => `${a.id} ${a.name}${a.power != null ? ` ${a.power}/${a.toughness}` : ''}${[a.menace && 'menace', a.flying && 'flying', a.shadow && 'shadow'].filter(Boolean).map(k => ` (${k})`).join('')}`).join(', ')}`);
+  out.push('', ...head);
   if (p.choices?.length) {
     out.push('', isBlocker ? '=== AVAILABLE BLOCKERS (use these IDs before the colon in each pair) ==='
       : '=== LEGAL CHOICES (answer with the quoted id after the arrow) ===');
@@ -2402,6 +2424,7 @@ export function renderDecision(position, { recent = '', feasibility = false, pay
     const guidance = typeof paymentGuidance === 'string' ? paymentGuidance : null;
     if (guidance) out.push(guidance);
   }
+  while (out[0] === '') out.shift();
   return out.join('\n');
 }
 

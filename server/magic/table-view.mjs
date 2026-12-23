@@ -15,6 +15,16 @@ export function recentNote(players = 2) {
 const TURN = /^Turn (\d+) \(([^)]*)\):$/u;
 const STEP = /^ {2}(\S[^:]*):$/u;
 const LOST = /^ {4}- (.+?) lost (\d+) life$/u;
+const BARE_TURN = /^Turn \d+:$/u;
+const PREGAME_DRAW = /^ {4}- .+ drew .+$/u;
+
+/** Whether a pre-game "Turn N:" block, from line `from`, holds anything but opening-hand draws. */
+function hasEventBefore(lines, from) {
+  for (let k = from; k < lines.length && !BARE_TURN.test(lines[k]) && !TURN.test(lines[k]); k++) {
+    if (!PREGAME_DRAW.test(lines[k]) && lines[k].trim()) return true;
+  }
+  return false;
+}
 
 /** Every combat hit in a history text: { turn, from (the active player), to, amount }. In Magic only the player
  * whose turn it is attacks, so life lost in a combat damage step on X's turn is X's attack. */
@@ -47,6 +57,11 @@ export function readableHistory(text, { you = null } = {}) {
     const line = lines[i];
     const t = TURN.exec(line);
     if (t) { active = t[2]; step = ''; out.push(line); i++; continue; }
+    // Environment 80 (Brad, 2026-12-23): before the first turn, draws are opening hands, every mulligan's included.
+    // They read as "Steve drew Ragavan" three times on turn 1 (2026-12-23_20-13-45: fourteen draws for a kept six),
+    // and YOUR HAND already shows the hand he kept. A "Turn 1:" header left with nothing under it goes too.
+    if (!active && PREGAME_DRAW.test(line)) { i++; continue; }
+    if (!active && BARE_TURN.test(line) && !hasEventBefore(lines, i + 1)) { i++; continue; }
     const s = STEP.exec(line);
     if (s) { step = s[1]; out.push(line); i++; continue; }
     if (active && /combat damage/iu.test(step) && LOST.test(line)) {

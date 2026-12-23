@@ -28,14 +28,14 @@ function priority({ lands = [mountain('p13'), mountain('p64')], hand = [bolt], e
 
 test('each cost of a card with another casting mode says whether his untapped lands pay it', () => {
   const text = renderDecision(priority(), { feasibility: true });
-  assert.match(text, /Rift Bolt \(cast, \{2\}\{R\} — not payable from your untapped lands \(they make 2\), or suspend 1 for \{R\} — payable from your untapped lands: cast free at your next upkeep, not now\)/u);
+  assert.match(text, /Rift Bolt \(cast, \{2\}\{R\} — not payable from your untapped lands \(they make 2; missing more mana\), or suspend 1 for \{R\} — payable from your untapped lands: cast free at your next upkeep, not now\)/u);
   const three = renderDecision(priority({ lands: [mountain('a'), mountain('b'), mountain('c')] }), { feasibility: true });
   assert.match(three, /\{2\}\{R\} — payable from your untapped lands, or suspend/u);
 });
 
 test('a plain spell is labelled as before, and costs that cannot be checked get no note', () => {
   const shock = { id: 'p9', name: 'Shock', mana_cost: '{R}', rules: ['{this} deals 2 damage to any target.'] };
-  assert.match(renderDecision(priority({ hand: [shock] }), { feasibility: true }), /Shock \(cast, \{R\}\) -> "p9"/u);
+  assert.match(renderDecision(priority({ hand: [shock] }), { feasibility: true }), /Shock \(cast, \{R\} — payable from your untapped lands\) -> "p9"/u);
   const pay = paymentNote([mountain('a')]);
   assert.equal(pay('{X}{R}'), '');
   assert.equal(pay('{R/W}'), '');
@@ -44,7 +44,7 @@ test('a plain spell is labelled as before, and costs that cannot be checked get 
 
 test('other mana sources are named as not counted, never assumed', () => {
   const pay = paymentNote([mountain('a'), { id: 'e', name: 'Elvish Mystic', card_types: ['Creature'], rules: ['{T}: Add {G}.'] }]);
-  assert.match(pay('{2}{R}'), /not payable from your untapped lands \(they make 1\); Elvish Mystic not counted/u);
+  assert.match(pay('{2}{R}'), /not payable from your untapped lands \(they make 1; missing more mana\); Elvish Mystic not counted/u);
 });
 
 test('a suspend card he chose that lands in his exile is recorded as suspended and marked there', () => {

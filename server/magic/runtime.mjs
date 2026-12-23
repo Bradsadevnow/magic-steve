@@ -565,7 +565,7 @@ export function createMagicRuntime({
           context: recallConfig?.context ?? null, scheduler: workshop ? 'shadow' : 'off',
           pinnedPrompts: workshop?.pinnedPrompts, calibration: opts.calibration === true, matchup,
           recallKnowledge: recallKnowledge ? (args) => recallKnowledge({ ...args, gameId: g.id, library, weights: recallConfig?.knowledgeWeights ?? null }) : null,
-          rules: rulesData ? (p) => rulesBlock(rulesData, p) : null,
+          rules: rulesData ? (p, options) => rulesBlock(rulesData, p, options) : null,
         };
         if (versusSteven) { await playPair({ shared, table }); return; }
         const res = await playGame(shared);
