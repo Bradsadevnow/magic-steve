@@ -58,8 +58,8 @@ for (const entry of JSON.parse(fs.readFileSync(file, 'utf8'))) {
   const { main, side } = parseList(entry.list);
   const draft = { name: entry.name, format: 'modern', commander: '', cards: main, sideboard: side };
   const { count, issues } = checkDraft(draft, catalog);
-  const sideIssues = checkDraft({ ...draft, cards: side }, catalog).issues.filter(issue => !/at least 60/u.test(issue));
-  const problems = [...issues, ...sideIssues.map(issue => `sideboard: ${issue}`)];
+  // checkDraft already checks the sideboard and combined copy limits.
+  const problems = issues;
   const skip = existing.has(entry.name.toLowerCase()) || seededIds.has(String(entry.d));
   console.log(`${skip ? 'SKIP' : problems.length ? 'FAIL' : 'ok  '} ${entry.name} [${entry.strategy}] ${count} main, ${side.reduce((n, c) => n + c.count, 0)} side`);
   for (const problem of problems) console.log(`       ${problem}`);
