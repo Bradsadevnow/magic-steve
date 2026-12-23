@@ -7,22 +7,32 @@ Magic Steve plays Magic: The Gathering through [XMage](https://github.com/magefr
 | Piece | Where | Role |
 | --- | --- | --- |
 | XMage server | `C:\Users\bradl\dev\mage-bench\Mage.Server`, port 17171 | Rules engine. |
-| Headless table & bridge | `run-steve-bridge.sh` (MCP on port 19000, cached classpath in `bridge-cp.txt`) | Launches a single headless `BridgeClient` JVM that creates the `Two Player Duel` table, seats Steve (`HUMAN`) and Mage (`COMPUTER_MAD`), starts the match, and serves MCP tools. Exits when the game ends. |
+| Headless table & bridge | `scripts/run-workshop-bridge.sh` (MCP on port 19000, the jar in `.bridge-build/current`, cached classpath in `bridge-cp.txt`) | Launches a single headless `BridgeClient` JVM that creates the table (a `Two Player Duel` unless the game names another type), seats Steve (`HUMAN`) and Mage (`COMPUTER_MAD`), starts the match, and serves MCP tools. Exits when the game ends. |
 | Steve's brain | [play.mjs](../server/magic/play.mjs) `playGame`, run by [runtime.mjs](../server/magic/runtime.mjs) inside Magic Steve's web server | Asks the local model for each decision and sends the move. One game at a time; the cockpit's Table tab and `play.mjs` on the command line are both clients of it. |
 
 The launchers live in `C:\Users\bradl\dev`, outside the repo. All Java processes need `--add-opens=java.base/java.io=ALL-UNNAMED` on Java 21; without it, the client reports a misleading "wrong java version". The shared settings are in `xmage-env.sh`.
 
 ## Bridge build
 
-The `vendor/mage-bench` submodule pins headless CPU match commit `82733b26e817d7a930be0735aed95c1ebf41d034`. The client also has a source patch for that exact commit covering seat telemetry and the ordered transition buffer. The patch captures the eight changed Java files from the separate bridge working tree. [Seat telemetry patch](patches/mage-bench-seat-telemetry.patch)
+Magic Steve's bridge has one source: the `magic-steve` branch of the mage-bench fork ([Bradsadevnow/mage-bench](https://github.com/Bradsadevnow/mage-bench/tree/magic-steve)), checked out at `C:/Users/bradl/dev/mage-bench` (`$MAGIC_LAUNCHERS/mage-bench`). Every change is a commit there, on top of the headless CPU match commit `82733b26`. The `vendor/mage-bench` submodule pins the commit Magic Steve expects. [D-051](DECISIONS.md#d-051-the-bridge-is-one-branch-of-the-fork-not-an-overlay)
 
-The Commander build includes [mana auto-tap](patches/mage-bench-mana-auto-tap.patch), [triggered ability choices](patches/mage-bench-trigger-choices.patch), and [terminal evidence](patches/mage-bench-terminal-evidence.patch). The payment patch checks for a second untapped creature before auto-tapping a source with that cost. The choice patch forwards source and rules from a pending ability. The result patch records final life from XMage’s `END_GAME_INFO` callback in the game directory.
+| Commit | What it adds |
+| --- | --- |
+| Seat telemetry | `get_game_state` with `include_transitions`: every state since a `snapshot_id`, each with its XMage events |
+| Mana auto-tap | A source whose cost taps another creature is auto-tapped only with a second untapped creature |
+| Ability choice cancel | "no" to an ability choice cancels it |
+| Trigger choices, stack source | Pending and stacked abilities carry their source's rules and stable id (`source_id`) |
+| Terminal evidence | Final life from XMage's `END_GAME_INFO`, written to the game folder |
+| Bridge host | Steve vs. Steven: a table with two human seats for two bridges (inert without `opponentType=bridge`) |
+| Pod, seat left | Four-player Commander seats from `podDecks`/`podNames`; `has_left` for a player who is out (both inert in a duel) |
+| Loop guard | A progress-aware guard in place of the per-turn cap, with every bridge answer recorded (below) |
+| Ask labels | Yes/no questions carry XMage's button labels and second line (`yes_label`, `no_label`, `detail`) |
 
-Four-player Commander adds two patches, both inert in a duel. [Pod seating](patches/mage-bench-pod.patch) seats the extra XMage bots named by `-Dxmage.bridge.podDecks` and `podNames` (pipe-separated) at a multiplayer table; `run-workshop-bridge.sh` passes them from `MAGIC_BRIDGE_POD_DECKS`, `MAGIC_BRIDGE_POD_NAMES` and `MAGIC_BRIDGE_OPPONENT_NAME`. [Seat left](patches/mage-bench-seat-left.patch) reports `has_left` on a player who lost or left, since XMage keeps them on the board. The main XMage server already offers Commander Free For All; the smoke's separate server on 17181 was for isolation only.
+To change the bridge, commit on that branch, then run `python scripts/build-bridge.py` from Magic Steve. It refuses uncommitted changes, builds the bridge module with Maven (its Java tests run unless `--skip-tests`), copies the jar into `.bridge-build/` as `mage-bench-bridge-<commit>-<hash>.jar` with a `.json` record of commit, branch and SHA-256, and points `.bridge-build/current` at it. Every table (duel, Commander duel, four-player pod, Steve vs. Steven) launches through `scripts/run-workshop-bridge.sh` with that jar and `bridge-cp.txt`, and nothing else from the checkout. Each record stamps `bridge_jar`, `bridge_commit`, `bridge_branch` and the SHA-256 of the jar file as it launched (`bridge_jar_sha256`), with `bridge_jar_verified` false if the file no longer matches its build record.
 
-### Bridge loop guard
+Until 2026-12-23 the bridge was the checkout's own classes plus an overlay jar built from `docs/patches` and `scripts/bridge-src`; records from then stamp `bridge_overlay`. The overlay shadowed classes of the same name, so a change compiled into the checkout met an older class from the overlay and killed the bridge at the first yes/no question (game `2026-12-23_16-41-00`). The binaries that ran then are kept in `C:/Users/bradl/dev/bridge-rollback-2026-12-23` with checksums and a rollback note.
 
-Until 2026-12-19 the bridge answered every prompt after the 25th of a turn with its default. In game 2026-12-19_23-42-03 that declared no attackers on two of Steve's Eldrazi turns, and his record showed nothing. [The loop guard patch](patches/mage-bench-loop-guard.patch) replaces the cap with [BridgeLoopGuard](../scripts/bridge-src/mage/client/bridge/processor/BridgeLoopGuard.java), which watches for prompts that come back with nothing changed.
+Until 2026-12-19 the bridge answered every prompt after the 25th of a turn with its default. In game 2026-12-19_23-42-03 that declared no attackers on two of Steve's Eldrazi turns, and his record showed nothing. The loop guard commit replaces the cap with [BridgeLoopGuard](https://github.com/Bradsadevnow/mage-bench/blob/magic-steve/Mage.Client.Bridge/src/main/java/mage/client/bridge/processor/BridgeLoopGuard.java), which watches for prompts that come back with nothing changed.
 
 - **Fingerprint.** Each prompt is fingerprinted from its text, the offered ids (playable objects, legal targets, ability and choice keys), its min/max/required, the stack ids, combat assignments, each player's life, mana pool, hand, library, graveyard, exile and counters, and each permanent's tapped state, damage, counters and attachments ([BridgeLoopFingerprint](../scripts/bridge-src/mage/client/bridge/processor/BridgeLoopFingerprint.java)).
 - **Loop.** A fingerprint seen 8 times in the last 32 prompts of one step is a loop, whether it repeats or cycles (A→B→A→B). A new step clears the window. Any number of different prompts is fine: every 50 in a turn only adds a `interaction_volume` diagnostic.
@@ -31,7 +41,7 @@ Until 2026-12-19 the bridge answered every prompt after the 25th of a turn with 
 - **Records.** Each answer is a record: `id`, `actor: "bridge"`, turn, step, prompt and message, `reason_code`, `trigger_fingerprint` and evidence, `response_sent`, and an `outcome` that becomes `advanced`, `no_progress`, `stalled` or `game_over`. The bridge's other forced answers are recorded too: `optional_target_no_legal_target`, `mana_plan_unusable`, `mana_pool_no_progress` and `mana_no_source`. Records ride on the next bridge result (`bridge_interventions`) and go to the bridge log as `BRIDGE_INTERVENTION` lines as they happen, so one right before the game ends is read back at the end.
 - **Steve.** His next prompt opens with `=== THE BRIDGE ACTED FOR YOU ===`, naming what the bridge did as a change to his game, not his choice (environment 51). The row keeps them as `bridge_acted`, Mind & Decisions shows them as 🛠 on the Observe and WireSteve stages, and a choose_action the guard answered instead of his move is `decided_by: "bridge"`, outcome `bridge_intervened`, which the stats never count as his.
 
-Build the installed mage-bench bridge with the seat telemetry patch and its cached `bridge-cp.txt`. Then run `python scripts/build-bridge-overlay.py` from Magic Steve. It builds the additional source patches against the installed bridge and publishes a versioned JAR in `.bridge-build/`. New Commander games load the selected JAR first. Existing games keep the JAR they started with. `MAGIC_LAUNCHERS` can point the build at another installed checkout. The Commander launcher prints its loaded overlay path at startup. See the [live fixtures](TESTING.md#launcher-and-loss-audit-fixtures).
+Live launch checks for each table type are in the [testing guide](TESTING.md#launcher-and-loss-audit-fixtures).
 
 ## Running games
 
@@ -43,7 +53,7 @@ In Table Setup, **Pilot** is **Local · Unsloth** or **OpenAI**; there is no mod
 4. Play a batch: `bash /c/Users/bradl/dev/run-steve-vs-cpu.sh 10 planning 0.2`. Arguments are the game count, the mode and the temperature. It ends by printing the summary.
 5. Summarize at any time: `node server/magic/summarize.mjs` (add `--json` for the raw numbers).
 
-To play Steve yourself, host a Two Player Duel (Constructed - Standard) in the XMage client and leave a Human seat open. Then run `run-steve-bridge.sh` and `play.mjs --opponent brad`. Those games are stamped and pooled apart from the controlled ones.
+To play Steve yourself, host a Two Player Duel (Constructed - Standard) in the XMage client and leave a Human seat open. Then run `C:/Users/bradl/dev/run-steve-bridge.sh` (it joins an open table, using the checkout's own build) and `play.mjs --opponent brad`. Those games are stamped and pooled apart from the controlled ones.
 
 From the idle **Game Table**, use **Preview 4-player board** or open `/controls?view=table&sample=pod`. **Lathril attack** comes from the recorded four-player smoke, and **Crowded table** fills the same seats with a synthetic late-game board. Click an opponent to expand that battlefield across the row, while the other life totals stay visible. On smaller board widths an opponent is focused automatically. Inspect the full stack from the stack strip. This preview reads the browser fixture and works independently of the duel launcher.
 
@@ -230,7 +240,7 @@ Environment 56 (2026-12-20) fixes what the [harness audit](../notes/harness-audi
 | The atomic-task check reads the commanded action | 10 refusals | 6 pass (purpose, payment, trigger, timing); 4 two-decision tasks still refused |
 | A policy revise that leaves `cards` out | refused for a card that left | drops cards that left and records them as `dropped_cards` |
 
-Each record also stamps `bridge_overlay` (the patched jar the launch loaded) in `meta.json`, and `tools/harness-audit.mjs` counts stack abilities that carry `source_id`. Intimidate still relies on XMage for block legality.
+Each record also stamps its bridge (`bridge_jar` and `bridge_commit`; `bridge_overlay` before 2026-12-23) in `meta.json`, and `tools/harness-audit.mjs` counts stack abilities that carry `source_id`. Intimidate still relies on XMage for block legality.
 
 Environment 61 filters Steve's `Select blockers` prompt to the bridge's blocker choices. XMage handles those selections as block assignments. In game `2026-12-20_01-21-54` decision 102, the bridge also included Blast Zone's activation, so Steve picked it and the validator refused it. The replay now verifies that Blast Zone appears as a choice at a priority prompt and that the blockers prompt offers the blocker and allows declining blocks.
 
@@ -724,7 +734,7 @@ Replayed on GPT against that game's records, plan 1 set "Ramp through land sacri
 
 Steven is a second instance of Steve's loop, not a second architecture. He gives Steve a steadier opponent than XMage's AI and doubles the records each game produces. In **Commander Setup**, set **Opponent pilot** to **Steven ✦**. Steven plays the opponent deck with the same model, temperature, environment and prompts as Steve. It works for Workshop deals (Modern or Commander) only.
 
-**Seating.** Steve's bridge hosts an XMage table with two human seats and prints its id. Steven's bridge joins that table by id on port 19001, and the host starts the match once both seats are filled. This is the same pattern mage-bench uses for its pilots. The host mode is a local patch to the bridge, [mage-bench-bridge-host.patch](patches/mage-bench-bridge-host.patch), built into the overlay jar by `scripts/build-bridge-overlay.py`. The launcher is `seatPair` / `openPair` in [launch.mjs](../server/magic/launch.mjs). Bridge logs are `steve-bridge.log` and `steven-bridge.log` in the launchers folder, and the ending of each seat is read from that seat's own `steve-bridge-game-<port>.log`.
+**Seating.** Steve's bridge hosts an XMage table with two human seats and prints its id. Steven's bridge joins that table by id on port 19001, and the host starts the match once both seats are filled. This is the same pattern mage-bench uses for its pilots. The host mode is the bridge host commit on the fork's `magic-steve` branch ([Bridge build](#bridge-build)). The launcher is `seatPair` / `openPair` in [launch.mjs](../server/magic/launch.mjs). Bridge logs are `steve-bridge.log` and `steven-bridge.log` in the launchers folder, and the ending of each seat is read from that seat's own `steve-bridge-game-<port>.log`.
 
 **Seat isolation.** Each seat has its own bridge JVM, its own game record, ledger, Warden, receipts, terminal evidence and loop. The only thing the two seats share is the pair watch in [pair.mjs](../server/magic/pair.mjs), which knows whether the match is still healthy and nothing about either seat's state. Steven's record has the same files as Steve's (symmetrical instrumentation). His meta carries `seat: "steven"` and `match: {id, seat, opponent_seat}`, where `id` is Steve's game id, and Steve's meta has the same block with `opponent: "steven"`.
 

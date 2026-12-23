@@ -505,3 +505,15 @@ A hand review of the batch found that every useful lesson came from setting the 
 - **A keep-pick is one answer** (Brad: "Fix both"). The harness states the facts (each creature's power, the total, whether all fit, what is kept) and takes `{"keep": [...]}`; the table feeds XMage the picks and ends the selection. A single-id answer still works and is tracked.
 
 **Consequence.** Any card with a labelled yes/no question gains the labels, not just Slaughter. The bridge change lives in `mage-bench`, outside this repo.
+
+## D-051 The bridge is one branch of the fork, not an overlay (2026-12-23, status: accepted)
+
+**Context.** The bridge Magic Steve ran was three layers: a commit on the fork (`82733b26`), uncommitted changes in the mage-bench checkout compiled into its `target/classes`, and an overlay jar built from ten patch files and two copied classes that shadowed classes of the same name. A change compiled into the checkout met the overlay's older `ActionResult` and the bridge died at the first yes/no question. Plain duels ran a fourth thing: the checkout's classes with no overlay.
+
+**Decision** (Brad: "establish a single authoritative bridge implementation on the fork").
+- **Every bridge change is a commit on `magic-steve` of Bradsadevnow/mage-bench**, reconciled where changes overlap rather than applied blindly, and built with Maven so the bridge's tests and lint run.
+- **Games load one jar**, copied out of the build with its commit and SHA-256, and **every record stamps the jar, the commit and the hash of the file it ran**.
+- **The running binaries were preserved first** for rollback.
+
+**Consequence.** One copy of every class; a mismatch is a compile error, not a dead game. Pulling upstream is a merge on the branch. The fork's `magic-steve` branch must be pushed for the submodule pin to resolve.
+

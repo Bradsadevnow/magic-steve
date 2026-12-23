@@ -6,6 +6,7 @@
  * already running. The bridge exits when its game ends; the match client is closed after the game.
  */
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -100,9 +101,26 @@ export async function openTable(opts = {}) {
   }
 }
 
-/** The patched bridge jar a workshop launch loaded, from the launcher's "Commander bridge overlay: <path>" line. */
-export function overlayFromLog(text) {
-  return /Commander bridge overlay: .*?(mage-steve-bridge-[a-f0-9]{16}\.jar)/u.exec(String(text ?? ''))?.[1] ?? null;
+/** The bridge jar a launch loaded, from the launcher's "Magic Steve bridge: <path>" line (2026-12-23). */
+export function bridgeFromLog(text) {
+  return /Magic Steve bridge: .*?(mage-bench-bridge-[a-f0-9]{12}-[a-f0-9]{16}\.jar)/u.exec(String(text ?? ''))?.[1] ?? null;
+}
+
+const BRIDGE_BUILD = fileURLToPath(new URL('../../.bridge-build/', import.meta.url));
+
+/**
+ * What a game record stamps about its bridge: the jar, the mage-bench commit it was built from (scripts/build-bridge.py
+ * writes <jar>.json beside it), and the SHA-256 of the jar file itself, hashed now. `bridge_jar_verified` is false when
+ * the file no longer matches the hash recorded at build time. Null when the log names no jar.
+ */
+export function bridgeStamp(jar, dir = BRIDGE_BUILD) {
+  if (!jar) return null;
+  let built = {};
+  try { built = JSON.parse(fs.readFileSync(path.join(dir, `${jar}.json`), 'utf8')); } catch { /* no build record */ }
+  let sha = null;
+  try { sha = createHash('sha256').update(fs.readFileSync(path.join(dir, jar))).digest('hex'); } catch { /* jar missing */ }
+  return { bridge_jar: jar, bridge_commit: built.commit ?? null, bridge_branch: built.branch ?? null, bridge_jar_sha256: sha,
+    bridge_jar_verified: Boolean(sha && built.jar_sha256 && sha === built.jar_sha256) };
 }
 
 /** The bridge's environment for a four-player pod (the other bots' deck files and names); the plain environment otherwise. */
@@ -119,7 +137,7 @@ async function seatSteve({ deck = 'boros-aggro', opponentDeck = 'selesnya-landfa
   const dir = LAUNCHERS();
   const deckFile = (preparedDeck || resolveDeckPath(deck) || path.join(dir, 'steve-decks', `${deck}.dck`)).replaceAll('\\', '/');
   const oppFile = (preparedOpponent || resolveDeckPath(opponentDeck) || path.join(dir, 'steve-decks', `${opponentDeck}.dck`)).replaceAll('\\', '/');
-  if (!fs.existsSync(path.join(dir, 'run-steve-bridge.sh'))) throw new Error(`No launchers in ${dir} (set MAGIC_LAUNCHERS).`);
+  if (!fs.existsSync(path.join(dir, 'xmage-env.sh'))) throw new Error(`No launchers in ${dir} (set MAGIC_LAUNCHERS).`);
   await closeMatchClients();
   await stopBridge(port);   // a bridge left from an earlier game would answer for this one
   const bridgeLog = path.join(dir, 'steve-bridge.log');
@@ -128,12 +146,14 @@ async function seatSteve({ deck = 'boros-aggro', opponentDeck = 'selesnya-landfa
   const bridge = spawn(
     BASH(),
     [
-      (gameType ? fileURLToPath(new URL('../../scripts/run-workshop-bridge.sh', import.meta.url)) : path.join(dir, 'run-steve-bridge.sh')).replaceAll('\\', '/'),
+      // One launcher and one bridge jar for every table (2026-12-23); a plain table is a Two Player Duel.
+      fileURLToPath(new URL('../../scripts/run-workshop-bridge.sh', import.meta.url)).replaceAll('\\', '/'),
       deckFile,
       String(port),
       oppFile,
       String(deckType || '').trim() || 'Constructed - Freeform',
-      ...(gameType ? [gameType, terminalFile.replaceAll('\\', '/')] : []),
+      gameType || 'Two Player Duel',
+      String(terminalFile || '').replaceAll('\\', '/'),
     ],
     { cwd: dir, windowsHide: true, env: podEnv({ pod, opponentName }) }
   );
@@ -149,7 +169,7 @@ async function seatSteve({ deck = 'boros-aggro', opponentDeck = 'selesnya-landfa
     await close();
     throw Object.assign(new Error('The bridge joined an older game that never finished, even after restarting the XMage server.'), { staleGame: true });
   }
-  return { url: `http://localhost:${port}/mcp`, close, overlay: overlayFromLog(seen), ...(gameType && terminalFile && { terminalFile }) };
+  return { url: `http://localhost:${port}/mcp`, close, bridge: bridgeStamp(bridgeFromLog(seen)), ...(gameType && terminalFile && { terminalFile }) };
 }
 
 export const STEVEN_PORT = 19001;
@@ -222,7 +242,7 @@ export async function seatPair({ deckFile, opponentFile, deckType = '', gameType
     const started = await waitForLog(hostLog, [/STEVE_BRIDGE_MATCH_(STARTED|FAILED|TIMEOUT)/u], { timeoutMs: 660000 });
     if (!/STEVE_BRIDGE_MATCH_STARTED/u.test(started.text)) throw new Error(`The match on table ${tableId} didn't start (see ${path.basename(hostLog)}).`);
     log('both seats are in; the match has started');
-    return { url: `http://localhost:${port}/mcp`, stevenUrl: `http://localhost:${STEVEN_PORT}/mcp`, tableId, close, terminalFile, stevenTerminalFile, overlay: overlayFromLog(hosted.text) };
+    return { url: `http://localhost:${port}/mcp`, stevenUrl: `http://localhost:${STEVEN_PORT}/mcp`, tableId, close, terminalFile, stevenTerminalFile, bridge: bridgeStamp(bridgeFromLog(hosted.text)) };
   } catch (error) {
     await close();
     throw error;

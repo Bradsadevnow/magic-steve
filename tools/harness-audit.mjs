@@ -139,7 +139,8 @@ export function auditGame(dir) {
   const game = { id: meta.id ?? path.basename(dir), model: meta.model ?? null, provider: meta.provider ?? null,
     deck: meta.deck ?? null, opponent_deck: meta.opponent_deck ?? null, run_mode: meta.run_mode ?? null,
     env: meta.env_version ?? null, winner: result?.winner ?? null, turns: result?.totals?.turns ?? null,
-    bridge_overlay: meta.bridge_overlay ?? null, source_id: sourceIdCoverage(readJsonl(path.join(dir, 'observations.jsonl'))) };
+    // bridge_jar since 2026-12-23 (one jar from the fork branch); older games stamped the overlay jar.
+    bridge_overlay: meta.bridge_jar ?? meta.bridge_overlay ?? null, bridge_commit: meta.bridge_commit ?? null, source_id: sourceIdCoverage(readJsonl(path.join(dir, 'observations.jsonl'))) };
   const incidents = [];
   const base = row => ({ game: game.id, n: row.n, turn: row.turn ?? null, context: row.context ?? null });
 

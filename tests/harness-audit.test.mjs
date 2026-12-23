@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -178,8 +179,19 @@ test('source_id coverage counts only stack abilities, and is verified only when 
   assert.deepEqual(sourceIdCoverage([{ stack: [{ ...ability, source_id: 'p4' }] }, { stack: [] }]), { abilities: 1, with_source_id: 1, verified: true });
 });
 
-test('the launch reads which patched bridge jar it loaded from the launcher\'s line', async () => {
-  const { overlayFromLog } = await import('../server/magic/launch.mjs');
-  assert.equal(overlayFromLog('x\nCommander bridge overlay: C:/x/.bridge-build/mage-steve-bridge-6e69a2f98369383b.jar\nMCP HTTP server started'), 'mage-steve-bridge-6e69a2f98369383b.jar');
-  assert.equal(overlayFromLog('MCP HTTP server started on port 19000'), null);
+test('the launch reads which bridge jar it loaded and stamps its commit and the file\'s hash', async (t) => {
+  const { bridgeFromLog, bridgeStamp } = await import('../server/magic/launch.mjs');
+  const jar = 'mage-bench-bridge-1b694f93abcd-0123456789abcdef.jar';
+  assert.equal(bridgeFromLog(`x\nMagic Steve bridge: C:/x/.bridge-build/${jar}\nMCP HTTP server started`), jar);
+  assert.equal(bridgeFromLog('Commander bridge overlay: C:/x/.bridge-build/mage-steve-bridge-6e69a2f98369383b.jar'), null);
+  assert.equal(bridgeFromLog('MCP HTTP server started on port 19000'), null);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bridge-stamp-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(dir, jar), 'jar bytes');
+  const sha = createHash('sha256').update('jar bytes').digest('hex');
+  fs.writeFileSync(path.join(dir, `${jar}.json`), JSON.stringify({ jar, commit: '1b694f93abcdef', branch: 'magic-steve', jar_sha256: sha }));
+  assert.deepEqual(bridgeStamp(jar, dir), { bridge_jar: jar, bridge_commit: '1b694f93abcdef', bridge_branch: 'magic-steve', bridge_jar_sha256: sha, bridge_jar_verified: true });
+  fs.writeFileSync(path.join(dir, jar), 'changed since the build');
+  assert.equal(bridgeStamp(jar, dir).bridge_jar_verified, false, 'a jar that changed after its build is flagged');
+  assert.equal(bridgeStamp(null, dir), null);
 });

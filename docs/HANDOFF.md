@@ -4,10 +4,19 @@ Updated December 22, 2026. Resume in the **Magic Steve** checkout on branch `mag
 
 ## Next session
 
+One bridge (December 23, Brad, [D-051](DECISIONS.md#d-051-the-bridge-is-one-branch-of-the-fork-not-an-overlay)).
+- **Built:** branch `magic-steve` on Bradsadevnow/mage-bench (13 commits on `82733b26`, head `1b694f93`), `scripts/build-bridge.py`, one launcher for every table, records stamped with jar, commit and SHA-256. The overlay builder, `docs/patches` and `scripts/bridge-src` are gone.
+- **Reconciled:** no patch conflicted in intent; the bridge's own test stand-in lacked the loop guard's `guardPrompt`, and two methods were dead (`snapshotGameStateForRead`, `logLoopDetected`). The overlay never compiled the bridge's tests or ran its lint, so none of that showed. Plain two-player tables had been running the checkout's stock classes without any patch; they now run the same jar.
+- **Proved:** disassembled, all 123 bridge classes match the old runtime (stock classes plus overlay `0e465ad7`) except the two dead methods. Bridge tests 108/108, PMD clean, Magic Steve 786/786.
+- **Live launches (benchmark, stopped early):** plain duel `17-15-56` (Terra), four-player pods `17-11-58` and `17-18-06`, Commander duel `17-19-58`, Steve vs. Steven `17-25-54` (+`-1`). Each stamped `mage-bench-bridge-1b694f93d0d1-74f6b6629f9b7e2f.jar`, verified, no bridge errors; the mulligan showed `"yes" = Mulligan. "no" = Keep.`. Failed starts `17-11-20` (a `\r` in `current`, fixed) and `17-21-57` (Steve's bridge was handed the stopped duel; see below).
+- **Rollback:** `C:/Users/bradl/dev/bridge-rollback-2026-12-23` (ROLLBACK.md there).
+- **Found, not fixed:** stopping a game leaves XMage's CPU seats playing it, and a quick re-deal can hand the new bridge that game (`17-21-57`); enough of them ran XMage out of heap (12:23:51). Stop does not end a Steve vs. Steven game while one seat waits on the other; its bridges had to be stopped.
+
 Slaughter the Strong (December 23, Brad, [D-050](DECISIONS.md#d-050-xmages-own-button-labels-reach-steve-and-a-keep-pick-is-one-answer)).
 - **Why.** Env-78 batch game 2 (`2026-12-23_16-16-50`), round 7: his own Slaughter (his six creatures were total power 4, all keepable) sacrificed all six. He answered "no" at the first pick, then "yes" to a bare "Creature selection", which in XMage means End the selection. All 5 recorded Slaughters lost his board (3 by "no", 2 by picking one creature 15 times, which toggles it).
-- **Built (environment 79):** bridge fields `yes_label`/`no_label`/`detail` (`BridgePublishedQueryBuilder.buildAskChoices`, `ActionResult`; compiled into `target/classes` with javac, old classes backed up in the session scratchpad), the labels in the prompt, keep-pick facts and the `{"keep": [...]}` answer run by the table. Full suite 786/786.
-- **Not verified in play yet:** a live Slaughter; the bridge change is not committed in `mage-bench` (it shares the working tree with others' uncommitted bridge changes).
+- **Built (environment 79):** bridge fields `yes_label`/`no_label`/`detail`, the labels in the prompt, keep-pick facts and the `{"keep": [...]}` answer run by the table. Full suite 786/786.
+- **Bridge lesson.** The first build compiled the two files into mage-bench's `target/classes`; the overlay jar's older `ActionResult` shadowed the new one, `NoSuchFieldError` killed `bridge-processor-Steve` at the first mulligan, and game `2026-12-23_16-41-00` hung at seating. That led to D-051.
+- **Not verified in play yet:** a live Slaughter.
 
 Combat facts and a current read (December 23, Brad, [D-049](DECISIONS.md#d-049-combat-is-stated-as-facts-and-requests-are-classified-by-structure)).
 - **Why.** Env-77 batch game 1 (`15-19-45`), turn 10: Felothar chump-blocked a 5/6. The env-77 batch was stopped after it: the replay had already shown the mulligan gain.

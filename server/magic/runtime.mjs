@@ -507,7 +507,7 @@ export function createMagicRuntime({
             log: (m) => { g.starting = m; changed(); },
           });
           opts.bridge = table.url;
-          if (table.overlay) { record.amend?.({ bridge_overlay: table.overlay }); stevenRecord?.amend?.({ bridge_overlay: table.overlay }); }
+          if (table.bridge) { record.amend?.(table.bridge); stevenRecord?.amend?.(table.bridge); }
           g.status = 'running';
           g.steven.status = 'running';
           changed();
@@ -525,7 +525,7 @@ export function createMagicRuntime({
             log: (m) => { g.starting = m; changed(); },
           });
           opts.bridge = table.url;
-          if (table.overlay) record.amend?.({ bridge_overlay: table.overlay });
+          if (table.bridge) record.amend?.(table.bridge);
           g.status = 'running';
           changed();
         }

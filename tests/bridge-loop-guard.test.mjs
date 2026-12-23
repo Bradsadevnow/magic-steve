@@ -1,4 +1,5 @@
-// The bridge's loop guard (2026-12-19): compiles scripts/bridge-src's guard and fingerprint with the JDK and runs
+// The bridge's loop guard (2026-12-19): compiles the guard and fingerprint from the mage-bench fork's magic-steve branch
+// ($MAGIC_LAUNCHERS/mage-bench; they were scripts/bridge-src until 2026-12-23) with the JDK and runs
 // tests/bridge/BridgeLoopGuardTest.java, including the Eldrazi busy turns of game 2026-12-19_23-42-03 as a trace.
 // Skips when no JDK is found (JAVA_HOME, PATH, or the Adoptium JDK the XMage launchers use).
 import { test } from 'node:test';
@@ -10,7 +11,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const SOURCES = path.join(ROOT, 'scripts', 'bridge-src', 'mage', 'client', 'bridge', 'processor');
+const SOURCES = path.join(process.env.MAGIC_LAUNCHERS || 'C:/Users/bradl/dev', 'mage-bench', 'Mage.Client.Bridge', 'src', 'main', 'java', 'mage', 'client', 'bridge', 'processor');
 
 function jdkTool(name) {
   const exe = process.platform === 'win32' ? `${name}.exe` : name;
@@ -41,7 +42,7 @@ export function traceLines(fixture) {
 const javac = jdkTool('javac');
 const java = jdkTool('java');
 
-test('the bridge loop guard passes its regression suite', { skip: !(javac && java) && 'no JDK found' }, () => {
+test('the bridge loop guard passes its regression suite', { skip: (!(javac && java) && 'no JDK found') || (!fs.existsSync(SOURCES) && 'no mage-bench checkout') }, () => {
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'loop-guard-'));
   try {
     const fixture = JSON.parse(fs.readFileSync(path.join(ROOT, 'tests', 'fixtures', 'eldrazi-busy-turns.json'), 'utf8'));
