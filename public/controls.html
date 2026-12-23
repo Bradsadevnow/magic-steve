@@ -555,8 +555,17 @@
               <label class="table-toggle" id="commander-calibration-wrap" hidden><input id="commander-calibration" type="checkbox"> Calibrate retrieval (paused, memory held)</label>
               <label>Tactical review <select id="commander-tactical"><option value="both" selected>Sequencing and valuation</option><option value="sequence">Sequencing</option><option value="valuation">Resource valuation</option><option value="off">Off</option></select></label>
             </fieldset>
+            <fieldset class="commander-gauntlet" id="commander-gauntlet" hidden>
+              <legend>✦ Gauntlet</legend>
+              <div class="gauntlet-head">
+                <p class="subtext">Pick opponents to rotate through. The run plays each in turn and ends a match once a side has the majority; an interrupted game is replayed and doesn't count.</p>
+                <label>Match <select id="commander-best-of"><option value="1">Best of 1</option><option value="3" selected>Best of 3</option><option value="5">Best of 5</option><option value="7">Best of 7</option></select></label>
+                <button id="commander-gauntlet-clear" class="btn sm quiet" type="button">Clear</button>
+              </div>
+              <div id="commander-gauntlet-chips" class="gauntlet-chips" role="group" aria-label="Gauntlet opponents"></div>
+            </fieldset>
             <footer class="commander-actions">
-              <span class="subtext">Batch uses these settings for every game.</span>
+              <span class="subtext" id="commander-batch-note">Batch uses these settings for every game.</span>
               <div>
                 <button class="btn" id="commander-deal" type="submit" disabled>Deal One</button>
                 <button class="btn primary" id="commander-batch" type="button" disabled>Run Batch</button>

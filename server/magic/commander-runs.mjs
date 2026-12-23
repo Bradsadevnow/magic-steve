@@ -19,7 +19,7 @@ export function botName(deck, seatNumber) {
 }
 
 export function createCommanderRuns({ magic, workshop, directory, pinPilot, snapshotKnowledge, random = Math.random,
-  prepare = workshopDeckFile, readDeckMemory = getDeckMemoryRevision, getRecallConfig = getMagicRecallConfig }) {
+  prepare = workshopDeckFile, readDeckMemory = getDeckMemoryRevision, getRecallConfig = getMagicRecallConfig, pause = delay }) {
   let active = null;
   let opening = false;
   let openingCalibration = false;
@@ -156,28 +156,34 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
     } finally { openingCalibration = false; opening = false; }
   }
 
-  async function playBatch(run, match) {
+  const INCOMPLETE_ENDS = ['stopped', 'decision_cap', 'bridge_errors', 'numeric_recovery_stopped', 'stalled'];
+
+  /** One game of a run: plays it, records it in run.games, and returns the record plus whether the run must halt. */
+  async function playOne(run, match, extra = {}) {
+    await magic.start(match.input, { ...match.table, batchId: run.id });
+    const game = magic.current();
+    run.current = game.id;
+    write(run);
+    await game.done;
+    const end = game.result?.end_reason;
+    const completed = game.status === 'finished' && Boolean(game.result?.winner) && Boolean(game.result?.events) &&
+      !INCOMPLETE_ENDS.includes(end);
+    const usage = totals => (totals?.prompt_tokens ?? 0) + (totals?.completion_tokens ?? 0);
+    const record = { id: game.id, ...extra, status: completed ? 'completed' : 'interrupted',
+      winner: completed ? game.result.winner : null, end: end ?? null, error: game.error,
+      ...(game.filed && { filed: game.filed }),
+      decisions: game.totals?.decisions ?? null, decision_tokens: usage(game.totals), planning_tokens: usage(game.totals?.planning) };
+    run.games.push(record);
+    run.current = null;
+    write(run);
+    // A launch failure usually affects every remaining game. Keep the trace and let the operator retry.
+    const halt = game.status === 'failed' || end === 'numeric_recovery_stopped';
+    return { record, halt };
+  }
+
+  async function finishRun(run, work) {
     try {
-      for (let i = 0; i < run.setup.count && run.status === 'running'; i++) {
-        await magic.start(match.input, { ...match.table, batchId: run.id });
-        const game = magic.current();
-        run.current = game.id;
-        write(run);
-        await game.done;
-        const end = game.result?.end_reason;
-        const completed = game.status === 'finished' && Boolean(game.result?.winner) && Boolean(game.result?.events) &&
-          !['stopped', 'decision_cap', 'bridge_errors', 'numeric_recovery_stopped', 'stalled'].includes(end);
-        const usage = totals => (totals?.prompt_tokens ?? 0) + (totals?.completion_tokens ?? 0);
-        run.games.push({ id: game.id, status: completed ? 'completed' : 'interrupted',
-          winner: completed ? game.result.winner : null, end: end ?? null, error: game.error,
-          ...(game.filed && { filed: game.filed }),
-          decisions: game.totals?.decisions ?? null, decision_tokens: usage(game.totals), planning_tokens: usage(game.totals?.planning) });
-        run.current = null;
-        write(run);
-        // A launch failure usually affects every remaining game. Keep the trace and let the operator retry.
-        if (game.status === 'failed' || end === 'numeric_recovery_stopped') { run.status = 'interrupted'; break; }
-        if (i + 1 < run.setup.count && run.status === 'running') await delay(1100);
-      }
+      await work();
       if (['running', 'stopping'].includes(run.status)) run.status = run.status === 'stopping' ? 'stopped' : 'finished';
     } catch (err) {
       run.status = 'interrupted';
@@ -188,10 +194,49 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
     }
   }
 
+  function playBatch(run, match) {
+    return finishRun(run, async () => {
+      for (let i = 0; i < run.setup.count && run.status === 'running'; i++) {
+        const { halt } = await playOne(run, match);
+        if (halt) { run.status = 'interrupted'; break; }
+        if (i + 1 < run.setup.count && run.status === 'running') await pause(1100);
+      }
+    });
+  }
+
+  /**
+   * A gauntlet (2026-12-23, Brad): Steve's deck against each opponent in turn, best of N. A match ends once either side
+   * has a majority of N. Only completed games count; an interrupted one is replayed, up to 2N games a match, after
+   * which the match is left undecided and the gauntlet moves on.
+   */
+  function playGauntlet(run, matches) {
+    const need = Math.floor(run.setup.best_of / 2) + 1;
+    return finishRun(run, async () => {
+      for (const [index, { match }] of matches.entries()) {
+        const score = run.matches[index];
+        if (run.status !== 'running') break;
+        score.status = 'playing';
+        write(run);
+        while (run.status === 'running' && score.steve < need && score.opponent < need && score.games.length < 2 * run.setup.best_of) {
+          if (run.games.length) await pause(1100);
+          const { record, halt } = await playOne(run, match, { opponent: score.ref, match: index + 1 });
+          score.games.push(record.id);
+          if (record.winner === 'steve') score.steve++;
+          else if (record.winner === 'opponent') score.opponent++;
+          write(run);
+          if (halt) { run.status = 'interrupted'; break; }
+        }
+        score.status = score.steve >= need ? 'won' : score.opponent >= need ? 'lost' : 'undecided';
+        write(run);
+      }
+    });
+  }
+
   async function start(input) {
     if (busy()) throw new Error('The Table is busy.');
     opening = true;
     try {
+      if (Array.isArray(input.opponents) && input.opponents.length) return await startGauntlet(input);
       const match = await pin(input, true);
       const run = { id: randomUUID(), status: 'running', started_at: new Date().toISOString(), current: null,
         setup: match.setup, settings: match.settings, games: [] };
@@ -200,6 +245,28 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
       void playBatch(run, match).catch(console.error);
       return run;
     } finally { opening = false; }
+  }
+
+  async function startGauntlet(input) {
+    const refs = [...new Set(input.opponents.filter(ref => typeof ref === 'string' && ref))];
+    const bestOf = Number(input.best_of ?? 3);
+    if (!refs.length || refs.length > 30) throw new Error('Choose from 1 to 30 gauntlet opponents.');
+    if (![1, 3, 5, 7].includes(bestOf)) throw new Error('A gauntlet match is best of 1, 3, 5 or 7.');
+    if (input.pod === true && input.format !== 'modern') throw new Error('A gauntlet plays duels, not four-player pods.');
+    if (refs.includes('mirror')) throw new Error('Leave the mirror out of a gauntlet.');
+    // Every match is pinned up front (decks, model, prompts, knowledge), so the run is one fixed experiment.
+    const matches = [];
+    for (const ref of refs) matches.push({ ref, match: await pin({ ...input, pod: false, opponent: ref, count: bestOf }, true) });
+    const first = matches[0].match;
+    const run = { id: randomUUID(), status: 'running', started_at: new Date().toISOString(), current: null,
+      setup: { ...first.setup, opponent: null, opponents: refs, best_of: bestOf, count: bestOf * refs.length },
+      settings: { ...first.settings, seats: { steve: first.settings.seats.steve, opponents: matches.map(m => m.match.settings.seats.opponent) } },
+      matches: matches.map(({ ref, match }) => ({ ref, name: match.settings.seats.opponent.name, steve: 0, opponent: 0, games: [], status: 'pending' })),
+      games: [] };
+    write(run);
+    active = run;
+    void playGauntlet(run, matches).catch(console.error);
+    return run;
   }
 
   function stop() {

@@ -171,3 +171,65 @@ test('a four-player pod pins two more stock decks, never Steve\'s or the chosen 
   await runs.deal({ steve: 'elves', opponent: 'prossh', provider: 'local' });
   assert.equal(seated.table.pod, undefined, 'a duel is still a duel');
 });
+
+// Gauntlet (2026-12-23, Brad: Jund against eight Modern decks, two out of three): each opponent in turn, a match ends
+// at a majority, interrupted games are replayed but don't score, and every match is pinned before the first game.
+function gauntletDeps(root, script) {
+  const decks = Object.fromEntries(['jund', 'scales', 'tempo', 'burn'].map(id =>
+    [id, { id, deckId: `workshop:${id}`, name: id[0].toUpperCase() + id.slice(1), version: 1, draft: { commander: '', format: 'modern' } }]));
+  const played = [];
+  let game = null;
+  return { played, deps: {
+    directory: () => root, pause: async () => {},
+    workshop: { deckChoices: () => [], resolveDeck: ref => decks[ref] },
+    pinPilot: async provider => ({ provider, model: 'Test Gemma', thinking: false, maxTokens: 4096 }),
+    snapshotKnowledge: () => [],
+    readDeckMemory: () => ({ revision: 7 }),
+    prepare: deck => { const file = path.join(root, deck.id + '.dck'); fs.writeFileSync(file, deck.id); return file; },
+    magic: {
+      current: () => game,
+      async start(input, table) {
+        assert.equal(input.file, false, 'benchmark games are never filed');
+        assert.equal(table.emptyMemory, true, 'deck memory empty');
+        const outcome = script.shift();
+        played.push(`${table.opponent.id}:${outcome}`);
+        const result = outcome === 'stalled' ? { end_reason: 'stalled', winner: 'unknown', events: 1 }
+          : { end_reason: outcome === 'win' ? 'game_over' : 'player_dead', winner: outcome === 'win' ? 'steve' : 'opponent', events: 1 };
+        game = { id: `g${played.length}`, busy: false, status: 'finished', result, totals: { decisions: 3 }, done: Promise.resolve() };
+      },
+    },
+  } };
+}
+
+test('a gauntlet plays each opponent best of three, stops a match at two wins, and replays an interrupted game', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'steve-gauntlet-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  // scales: win, win (2-0, no third game). tempo: loss, stalled (replayed), win, loss (1-2). burn: win, loss, win (2-1).
+  const { played, deps } = gauntletDeps(root, ['win', 'win', 'loss', 'stalled', 'win', 'loss', 'win', 'loss', 'win']);
+  const runs = createCommanderRuns(deps);
+  const run = await runs.start({ format: 'modern', steve: 'jund', opponents: ['scales', 'tempo', 'burn'], best_of: 3,
+    run: 'benchmark', deck_memory: 'empty', provider: 'local', temperature: 0.2, count: 10 });
+  assert.equal(run.setup.best_of, 3);
+  assert.deepEqual(run.setup.opponents, ['scales', 'tempo', 'burn']);
+  for (let i = 0; i < 100 && runs.busy(); i++) await delay(50);
+  assert.deepEqual(played, ['scales:win', 'scales:win', 'tempo:loss', 'tempo:stalled', 'tempo:win', 'tempo:loss', 'burn:win', 'burn:loss', 'burn:win']);
+  const [stored] = createCommanderRuns(deps).list();
+  assert.equal(stored.status, 'finished');
+  assert.deepEqual(stored.matches.map(m => [m.ref, m.steve, m.opponent, m.status, m.games.length]),
+    [['scales', 2, 0, 'won', 2], ['tempo', 1, 2, 'lost', 4], ['burn', 2, 1, 'won', 3]]);
+  assert.equal(stored.games[3].status, 'interrupted');
+  assert.equal(stored.games[3].opponent, 'tempo');
+  assert.deepEqual(stored.settings.seats.opponents.map(s => s.name), ['Scales', 'Tempo', 'Burn']);
+  assert.equal(stored.settings.deck_memory.mode, 'empty');
+});
+
+test('a gauntlet refuses an even match length, a pod and the mirror', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'steve-gauntlet-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const runs = createCommanderRuns(gauntletDeps(root, []).deps);
+  const base = { format: 'modern', steve: 'jund', opponents: ['scales'], run: 'benchmark', provider: 'local', temperature: 0.2, count: 1 };
+  await assert.rejects(runs.start({ ...base, best_of: 2 }), /best of 1, 3, 5 or 7/);
+  await assert.rejects(runs.start({ ...base, format: 'commander', pod: true }), /pods/);
+  await assert.rejects(runs.start({ ...base, opponents: ['mirror'] }), /mirror/);
+  assert.equal(runs.busy(), false);
+});

@@ -37,7 +37,7 @@ export class CommanderSetup {
     this.get('mode').addEventListener('change', () => this.renderPilot());
     this.get('calibration')?.addEventListener('change', () => this.available());
     for (const seat of SEATS) {
-      this.get(seat).addEventListener('change', () => this.renderSeats());
+      this.get(seat).addEventListener('change', () => { this.renderSeats(); if (seat === 'steve') this.renderGauntlet(); });
       this.get(seat + '-workshop').addEventListener('click', () => void this.openWorkshop(seat));
       this.get(seat + '-fav')?.addEventListener('click', () => this.toggleFavoriteForSeat(seat));
       this.get(seat + '-rand')?.addEventListener('click', () => this.pickRandomForSeat(seat));
@@ -50,6 +50,10 @@ export class CommanderSetup {
       this.get(seat + '-art')?.addEventListener('mouseleave', () => this.hideCardHover());
     }
     this.get('opponent-pilot')?.addEventListener('change', () => this.renderTable());
+    // Gauntlet (2026-12-23): Modern opponents to rotate through, best of N each. Kept between visits.
+    this.gauntlet = new Set(this.readList('magic-gauntlet-modern'));
+    this.get('gauntlet-clear')?.addEventListener('click', () => { this.gauntlet.clear(); this.saveGauntlet(); });
+    this.get('best-of')?.addEventListener('change', () => this.renderGauntlet());
     this.initGallery();
     this.renderTable();
   }
@@ -71,6 +75,62 @@ export class CommanderSetup {
     const sub = this.get('setup-sub');
     if (sub && this.format !== 'modern') sub.textContent = pod ? 'Four seats · 40 life · free-for-all' : 'Two seats · 40 life';
     if (!pod && POD_SEATS.includes(this.gallerySeat)) this.setGallerySeat('opponent');
+    this.renderGauntlet();
+  }
+
+  readList(key) {
+    try { const list = JSON.parse(globalThis.localStorage?.getItem(key) ?? '[]'); return Array.isArray(list) ? list : []; } catch { return []; }
+  }
+
+  /** The gauntlet's opponents in pick order, never Steve's own deck. */
+  gauntletRefs() { const steve = this.get('steve')?.value; return [...(this.gauntlet ?? [])].filter(ref => ref !== steve); }
+
+  gauntletActive() { return this.format === 'modern' && this.gauntletRefs().length > 0; }
+
+  saveGauntlet() {
+    try { globalThis.localStorage?.setItem('magic-gauntlet-modern', JSON.stringify([...this.gauntlet])); } catch { /* ignore */ }
+    this.renderGauntlet();
+    this.available();
+  }
+
+  renderGauntlet() {
+    const box = this.get('gauntlet');
+    if (!box || !this.gauntlet) return;
+    box.hidden = this.format !== 'modern';
+    const known = new Set(this.choices.map(c => c.ref));
+    for (const ref of this.gauntlet) if (this.choices.length && !known.has(ref)) this.gauntlet.delete(ref);
+    const steve = this.get('steve')?.value;
+    const decks = this.format === 'modern' ? this.choices.filter(c => c.ref !== steve) : [];
+    const chips = decks.map(deck => {
+      const on = this.gauntlet.has(deck.ref);
+      const chip = this.el('button', '', 'gauntlet-chip' + (on ? ' is-on' : ''));
+      chip.type = 'button';
+      chip.setAttribute('aria-pressed', String(on));
+      chip.title = [deck.strategy, deck.subtitle].filter(Boolean).join(' · ');
+      const dots = this.el('span', '', 'gauntlet-dots');
+      for (const c of deck.colors?.length ? deck.colors : ['C']) {
+        const dot = this.el('i');
+        dot.style.background = tones[c] ?? tones.C;
+        dots.append(dot);
+      }
+      chip.append(dots, this.el('span', deck.name));
+      if (on) chip.append(this.el('b', String(this.gauntletRefs().indexOf(deck.ref) + 1), 'gauntlet-order'));
+      chip.addEventListener('click', () => {
+        if (this.gauntlet.has(deck.ref)) this.gauntlet.delete(deck.ref); else { this.gauntlet.add(deck.ref); burstFrom(chip); }
+        this.saveGauntlet();
+      });
+      return chip;
+    });
+    this.get('gauntlet-chips').replaceChildren(...chips);
+    const n = this.gauntletActive() ? this.gauntletRefs().length : 0;
+    const bestOf = Number(this.get('best-of')?.value ?? 3);
+    this.get('batch').textContent = n ? `Run Gauntlet · ${n}` : 'Run Batch';
+    const note = this.get('batch-note');
+    if (note) note.textContent = n
+      ? `Gauntlet: ${n} opponent${n === 1 ? '' : 's'}, best of ${bestOf}, up to ${n * bestOf} games (more if a game is replayed).`
+      : 'Batch uses these settings for every game.';
+    const count = this.get('count');
+    if (count) count.disabled = Boolean(n);
   }
 
   get(id) { return this.document.getElementById('commander-' + id); }
@@ -158,6 +218,7 @@ export class CommanderSetup {
       }
     }
     this.renderSeats();
+    this.renderGauntlet();
   }
 
   async loadReadiness() {
@@ -575,9 +636,11 @@ export class CommanderSetup {
 
   available() {
     const needsModel = this.get('provider').value === 'local' && this.ready?.unsloth && !this.ready?.local_default;
-    const disabled = this.live || this.busy || this.pending || needsModel || !this.selection('steve') || !this.selection('opponent');
+    const base = this.live || this.busy || this.pending || needsModel || !this.selection('steve');
+    const disabled = base || !this.selection('opponent');
     this.get('deal').disabled = disabled;
-    this.get('batch').disabled = disabled || this.calibrationSelected();
+    // A gauntlet names its own opponents, so the opponent seat doesn't need one.
+    this.get('batch').disabled = (this.gauntletActive() ? base : disabled) || this.calibrationSelected();
   }
 
   calibrationSelected() {
@@ -600,16 +663,22 @@ export class CommanderSetup {
     };
   }
 
+  batchInputs() {
+    const inputs = this.inputs();
+    if (!this.gauntletActive()) return inputs;
+    return { ...inputs, pod: false, opponents: this.gauntletRefs(), best_of: Number(this.get('best-of')?.value ?? 3) };
+  }
+
   async launch(batch) {
     const button = this.get(batch ? 'batch' : 'deal');
     if (button.disabled || !this.get('setup-form').reportValidity()) return;
     this.pending = true;
     this.available();
-    const formInputs = this.inputs();
+    const formInputs = batch ? this.batchInputs() : this.inputs();
     this.recordRecent('steve', formInputs.steve);
     this.recordRecent('opponent', formInputs.opponent);
     for (const seat of POD_SEATS) if (formInputs.pod) this.recordRecent(seat, this.get(seat).value);
-    this.say(batch ? 'Pinning the decks and starting the batch.' : 'Opening the Commander table.');
+    this.say(batch ? (formInputs.opponents ? 'Pinning every gauntlet deck and starting the first match.' : 'Pinning the decks and starting the batch.') : 'Opening the Commander table.');
     try {
       const response = await this.api(batch ? 'runs' : 'deal', formInputs);
       burstFrom(button);
@@ -663,12 +732,18 @@ export class CommanderSetup {
 
   duplicate(run) {
     const { setup } = run;
-    for (const seat of ['steve', 'opponent']) {
+    if (setup.opponents) {
+      if (this.format !== (setup.format ?? 'commander')) { this.say('Switch Setup to ' + setup.format + ' first, then duplicate.'); return; }
+      this.gauntlet = new Set(setup.opponents.filter(ref => this.choices.some(choice => choice.ref === ref)));
+      if (this.get('best-of')) this.get('best-of').value = String(setup.best_of ?? 3);
+      this.saveGauntlet();
+    }
+    for (const seat of setup.opponents ? ['steve'] : ['steve', 'opponent']) {
       if (setup[seat] === 'mirror' || this.choices.some(choice => choice.ref === setup[seat])) continue;
       this.say('A pinned deck from that run is unavailable in Setup.');
       return;
     }
-    for (const key of ['steve', 'opponent', 'provider', 'count', 'temperature']) this.get(key).value = setup[key];
+    for (const key of ['steve', 'opponent', 'provider', 'count', 'temperature']) if (setup[key] != null) this.get(key).value = setup[key];
     // A pod's other two seats, as that run pinned them (a run before pods leaves them to chance).
     POD_SEATS.forEach((seat, i) => { const ref = setup.pod_opponents?.[i]; this.get(seat).value = this.choices.some(c => c.ref === ref) ? ref : ''; });
     this.get('mode').value = setup.run;
@@ -693,13 +768,18 @@ export class CommanderSetup {
     stop.hidden = !running;
     stop.disabled = running?.status === 'stopping';
     watch.hidden = !running?.current;
+    const playing = running?.matches?.find(m => m.status === 'playing');
     this.get('progress-text').textContent = running
-      ? (running.status === 'stopping' ? 'Stopping after the current game. ' : '') +
-        running.games.length + ' of ' + running.setup.count + ' recorded' + (running.current ? ' · playing game ' + (running.games.length + 1) : '')
+      ? (running.status === 'stopping' ? 'Stopping after the current game. ' : '') + (running.matches
+        ? 'Match ' + (running.matches.filter(m => !['pending', 'playing'].includes(m.status)).length + 1) + ' of ' + running.matches.length +
+          (playing ? ' · ' + playing.name + ' · Steve ' + playing.steve + '–' + playing.opponent : '')
+        : running.games.length + ' of ' + running.setup.count + ' recorded') + (running.current ? ' · playing game ' + (running.games.length + 1) : '')
       : this.runs.length ? '' : 'Batches will appear here after you start one.';
-    if (running) { progress.max = running.setup.count; progress.value = running.games.length; }
+    if (running?.matches) { progress.max = running.matches.length; progress.value = running.matches.filter(m => !['pending', 'playing'].includes(m.status)).length; }
+    else if (running) { progress.max = running.setup.count; progress.value = running.games.length; }
     const list = this.runs.map(run => {
-      const { steve, opponent } = run.settings.seats;
+      const { steve } = run.settings.seats;
+      const opponent = run.settings.seats.opponent ?? { name: (run.matches?.length ?? 0) + ' opponents · best of ' + (run.setup.best_of ?? 3) };
       const current = ['running', 'stopping'].includes(run.status);
       const wins = run.games.filter(game => game.winner === 'steve').length;
       const finished = run.games.filter(game => game.status === 'completed').length;
@@ -717,6 +797,18 @@ export class CommanderSetup {
       if (saved) body.append(this.el('span', saved + ' saved to Deck Memory', 'subtext'));
       for (const game of run.games.filter(game => game.filed?.ok === false)) {
         body.append(this.el('span', `Deck Memory filing failed for ${game.id}. ${game.filed.error}`, 'subtext'));
+      }
+      if (run.matches) {
+        const won = run.matches.filter(m => m.status === 'won').length;
+        const lost = run.matches.filter(m => m.status === 'lost').length;
+        body.append(this.el('span', 'Matches: ' + won + ' won / ' + lost + ' lost', 'subtext'));
+        const strip = this.el('div', '', 'gauntlet-results');
+        for (const m of run.matches) {
+          const pill = this.el('span', m.name + ' ' + m.steve + '–' + m.opponent, 'gauntlet-result is-' + m.status);
+          pill.title = m.status === 'undecided' ? 'Too many interrupted games; left undecided.' : m.status;
+          strip.append(pill);
+        }
+        body.append(strip);
       }
       row.append(body);
       if (!current) {

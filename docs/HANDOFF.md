@@ -4,6 +4,10 @@ Updated December 22, 2026. Resume in the **Magic Steve** checkout on branch `mag
 
 ## Next session
 
+Gauntlet (December 23, Brad). Back to two-player Modern: Gemma on Jund against Hardened Scales, Izzet Tempo, Mardu Energy, Hammer Time, Red Deck Wins / Burn, Esper Control, Dredge and Eldrazi Ramp, two out of three, memory ignored (Benchmark, Deck memory Empty) while the harness still exposes issues. Clean games may be extracted from later.
+- **Built:** the gauntlet in Setup and the batch runner ([MAGIC.md](MAGIC.md#commander-setup)). Tests 789/789.
+- **Live check:** run `79ccc3b3` (Jund vs. Hardened Scales and Izzet Tempo, best of 1, Gemma, benchmark, memory empty) seated game `18-49-59` with the right decks, then was stopped: the match recorded `undecided` with one interrupted game, the second `pending`. No gauntlet has played to the end live.
+
 One bridge (December 23, Brad, [D-051](DECISIONS.md#d-051-the-bridge-is-one-branch-of-the-fork-not-an-overlay)).
 - **Built:** branch `magic-steve` on Bradsadevnow/mage-bench (13 commits on `82733b26`, head `1b694f93`), `scripts/build-bridge.py`, one launcher for every table, records stamped with jar, commit and SHA-256. The overlay builder, `docs/patches` and `scripts/bridge-src` are gone.
 - **Reconciled:** no patch conflicted in intent; the bridge's own test stand-in lacked the loop guard's `guardPrompt`, and two methods were dead (`snapshotGameStateForRead`, `logLoopDetected`). The overlay never compiled the bridge's tests or ran its lint, so none of that showed. Plain two-player tables had been running the checkout's stock classes without any patch; they now run the same jar.
