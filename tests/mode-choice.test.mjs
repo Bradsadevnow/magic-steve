@@ -62,12 +62,18 @@ test('the first pick asks for the mode he wants most; an unknown card still says
 });
 
 test('a required target that is only his own says passing cancels the spell', () => {
-  const p = { message: 'Select an artifact', action_type: 'GAME_TARGET', board,
+  const p = { message: 'Select an artifact', action_type: 'GAME_TARGET', required: true, can_cancel: false, board,
     choices: [{ id: 'p71', name: 'Food Token', target_type: 'permanent', controller: 'Steve' }] };
   assert.match(ownTargetsLine(p), /passing cancels the whole spell/u);
   const onStack = { ...p, stack: [{ owner: 'Steve', name: 'Casualties of War' }] };
   assert.match(ownTargetsLine(onStack), /passing cancels your Casualties of War entirely, so none of its modes happen/u);
   assert.match(renderDecision(onStack), /Weigh losing this permanent against losing the spell/u);
-  assert.equal(ownTargetsLine({ ...p, message: 'Select up to one artifact' }), null);
+  // A record without XMage's flags falls back to the wording.
+  assert.equal(ownTargetsLine({ ...p, message: 'Select up to one artifact', required: undefined, can_cancel: undefined }), null);
   assert.equal(ownTargetsLine({ ...p, choices: [{ id: 'p72', name: 'Abomination of Llanowar', controller: 'Mage' }] }), null);
+  // Environment 78: XMage's flag decides, and a block is never a spell target though both messages say "Select".
+  assert.equal(ownTargetsLine({ ...p, required: false, can_cancel: true }), null);
+  const block = { message: 'Select blockers', action_type: 'GAME_SELECT', response_type: 'select', board,
+    choices: [{ id: 'p71', name: 'Food Token', choice_type: 'blocker' }] };
+  assert.equal(ownTargetsLine(block), null);
 });

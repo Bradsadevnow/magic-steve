@@ -1,3 +1,4 @@
+import { requiredTarget } from './request-kind.mjs';
 // Environment 50 (2026-12-19): "choose one or more" spells. XMage asks for the modes one at a time: each pick leaves
 // the list, the rest are renumbered, its own labels keep stray numbers ("3. Destroy target enchantment."), and "Done"
 // appears. Nothing said what was already chosen. In 2026-12-19_23-17-34 (decisions 130-143) Steve picked "Destroy
@@ -118,8 +119,8 @@ export function modeChoice(p, cardText, { mvOf = null } = {}) {
  * spell (decision 140 of 2026-12-19_23-17-34: Casualties of War went back to his hand).
  */
 export function ownTargetsLine(p) {
-  const message = String(p?.message ?? '');
-  if (!/^Select /u.test(message) || /\bup to\b/iu.test(message)) return null;
+  // A target pick XMage marks required (environment 78: by its flags, not the word "Select", which blocks share).
+  if (!requiredTarget(p)) return null;
   const choices = (p.choices ?? []).filter(c => c.id != null);
   if (!choices.length) return null;
   const yours = new Set((p.board ?? []).filter(pl => pl.is_you).flatMap(pl => pl.battlefield ?? []).map(c => String(c.id)));

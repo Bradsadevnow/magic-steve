@@ -105,3 +105,32 @@ test('the planner is asked about a low-rated top attacker and a read the facts h
   assert.match(text, /Answer each with a fresh "assess" for that opponent/u);
   assert.doesNotMatch(renderPlanning({ ledger, boardText: 'Board.', recent: '', turn: 6, players: 3, board }), /Check your read/u, 'no seats, no questions');
 });
+
+// Environment 78 (Brad, 2026-12-23): decision 302 of 2026-12-23_15-19-45. His read of Satya saw 6 power; Satya attacked
+// him with 14. The drift sits beside the read in every prompt, and one shift triggers one re-read.
+test('a read whose opponent moved past it says so beside the read, and triggers one re-read', async () => {
+  const { readShift } = await import('../server/magic/table-read.mjs');
+  const { tableReadText } = await import('../server/magic/plans.mjs');
+  const { commanderPlanningTrigger } = await import('../server/magic/play.mjs');
+  const wagon = { id: 'p41', name: 'Bespoke Battlewagon', power: 5, toughness: 6 };
+  const satya = { id: 'p6', name: 'Satya', power: 3, toughness: 5 };
+  const strider = { id: 'p49', name: 'Woe Strider', power: 3, toughness: 2 };
+  const miner = { id: 'p189', name: 'Aethergeode Miner', power: 3, toughness: 1 };
+  const board = [{ is_you: true, name: 'Steve', life: 37, battlefield: [] },
+    { name: 'SatyaMage2', life: 17, battlefield: [wagon, satya, strider, miner] },
+    { name: 'TevalMage3', life: 32, battlefield: [{ id: 'p147', name: 'Consuming Aberration', power: 15, toughness: 15 }] }];
+  const ledger = createLedger({ commander: true });
+  ledger.table = {
+    SatyaMage2: { assessment: { threat: 'medium', why: 'many are currently tapped', turn: 10, planning: 23, seen: { life: 17, power: 6, out: 0 } }, history: [] },
+    TevalMage3: { assessment: { threat: 'high', why: 'a 15/15', turn: 10, planning: 23, seen: { life: 32, power: 15, out: 0 } }, history: [] },
+  };
+  const shifts = readShift(board, ledger.table);
+  assert.deepEqual(shifts.map(s => s.name), ['SatyaMage2']);
+  assert.match(tableReadText(ledger, board), /SatyaMage2: threat medium \(round 10: many are currently tapped\); no intent yet · since this read: their power 6 → 14/u);
+  assert.doesNotMatch(tableReadText(ledger, board), /TevalMage3[^\n]*since this read/u);
+  const p = { action_type: 'GAME_SELECT', message: 'Select blockers', context: 'T10 Combat/Declare Blockers (SatyaMage2)', board: board.map(s => s.is_you ? { ...s, hand: [] } : s) };
+  const trig = commanderPlanningTrigger(p, { ready: true, lastReview: 10, readShifts: shifts });
+  assert.equal(trig.reason, 'table_read_stale');
+  assert.deepEqual(trig.read_shifts, [{ name: 'SatyaMage2', why: ['their power 6 → 14'] }]);
+  assert.equal(commanderPlanningTrigger(p, { ready: true, lastReview: 10, readShifts: [] }).reason, 'no_review_due');
+});

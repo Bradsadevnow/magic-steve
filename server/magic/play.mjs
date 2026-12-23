@@ -28,6 +28,8 @@
  * text (read-only observation; it makes no move, so it doesn't go through the
  * Warden).
  */
+import { readShift } from './table-read.mjs';
+import { requestKind } from './request-kind.mjs';
 import { createTrajectory } from './trajectory.mjs';
 import { combatHits, lastTurns, pressure, readableHistory, seatFacts, tableGlance } from './table-view.mjs';
 import { castChoice, commandZoneCast, describeSources, floatingMana, hasPayment, paymentFields, planFromSources, strictSources } from './mana-payment.mjs';
@@ -648,7 +650,7 @@ export function isActionableCoaching(text) {
 }
 
 /** Play cannot start substantive planning until setup has reached the normal game. */
-export function commanderPlanningTrigger(p, { ready = false, lastReview = 0, flags = [], changed = [], viabilityReview = null, opportunities = [], coachMessages = [], eliminations = [] } = {}) {
+export function commanderPlanningTrigger(p, { ready = false, lastReview = 0, flags = [], changed = [], viabilityReview = null, opportunities = [], coachMessages = [], eliminations = [], readShifts = [] } = {}) {
   const player = p.board?.find(seat => seat.is_you);
   const turn = turnOf(p.context);
   const operational = Array.isArray(player?.hand) && turn > 0 &&
@@ -661,6 +663,8 @@ export function commanderPlanningTrigger(p, { ready = false, lastReview = 0, fla
   }
   // Four-player Commander (2026-12-21): an opponent leaving changes every plan aimed at the table.
   if (eliminations.length) return { status: 'triggered', reason: 'pod_changed', eliminations: eliminations.slice() };
+  // Environment 78: an opponent's board moved well past what his read of them saw (power, life, a player out).
+  if (readShifts.length) return { status: 'triggered', reason: 'table_read_stale', read_shifts: readShifts.map(({ name, why }) => ({ name, why })) };
   if (changed.some(item => item.status === 'invalidated')) return { status: 'triggered', reason: 'material_state_change' };
   if (viabilityReview) return { status: 'triggered', reason: 'plan_invalidated', viability_review: viabilityReview };
   // Environment 58: a broken strategy assumption calls a reconsideration, which also shows the deck's design intent.
@@ -938,6 +942,7 @@ async function playGameLoop({
   let lastPlannedTurn = 0;
   let planningReady = false;
   let lastPlanningAttempt;
+  const refreshedReads = new Set(); // environment 78: each read triggers at most one refresh
   // A planning call that failed waits for a new turn or a new planning change before trying again. Keyed on the board
   // revision alone, it re-ran at nearly every decision: 51 failed calls (102 model calls) in game 2026-12-17_15-26-42.
   let failedPlanning = null;
@@ -1379,7 +1384,9 @@ async function playGameLoop({
         ready: planningReady, lastReview: lastPlannedTurn, flags, changed: pendingPlanningChanges,
         viabilityReview: viabilityLatch.pending, opportunities: opportunities?.due(turnNow) ?? [],
         coachMessages: pendingCoach, eliminations: pendingEliminations,
+        readShifts: planningReady ? readShift(p.board, ledger.table ?? {}).filter(shift => !refreshedReads.has(shift.key)) : [],
       }) : undefined;
+      if (planningTrigger?.reason === 'table_read_stale') for (const shift of readShift(p.board, ledger.table ?? {})) refreshedReads.add(shift.key);
       if (planningTrigger?.reason === 'pod_changed') pendingEliminations.length = 0;
       if (regressions.length && isPriority(p)) {
         planningTrigger = { ...planningTrigger, status: 'triggered', reason: 'transaction_regression',
@@ -1665,7 +1672,7 @@ async function playGameLoop({
         // Environment 77 (Brad, 2026-12-23): the keep-or-mulligan question gets no recalled lessons. In the replay of 43
         // recorded mulligans, the harness alone was right on 93/96 (Gemma) and 95/96 (Terra); every belief set lowered both.
         // Bottoming cards after a mulligan still recalls.
-        const mulliganAsk = /\bmulligan\b/iu.test(String(p.message ?? '')) && !/bottom of your library/iu.test(String(p.message ?? ''));
+        const mulliganAsk = requestKind(p).kind === 'mulligan';
         if (mulliganAsk && autoRetrieval) row.recall_skipped = 'mulligan_question';
         const recalledDec = autoRetrieval && !mulliganAsk ? await remember(row, decisionQuery(p), caps.decisionMemories, situatedDec) : '';
         const injectDecisionKnowledge = autoRetrieval && knowledgeRouting !== 'planner_only';

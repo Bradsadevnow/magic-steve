@@ -22,7 +22,7 @@
  * battlefield; the flag stays until he answers that plan with any operation.
  */
 
-import { readQuestions } from './table-read.mjs';
+import { readQuestions, readShift } from './table-read.mjs';
 import { assessPremise } from './premise.mjs';
 import { recentNote, pressureLines } from './table-view.mjs';
 import { combatRestriction } from './static-facts.mjs';
@@ -1773,7 +1773,9 @@ export function tableReadText(ledger, board = null) {
     if (row.out || (board && !opponents.includes(name))) continue;
     const a = row.assessment ? `threat ${row.assessment.threat} (round ${row.assessment.turn ?? '?'}: ${row.assessment.why})` : 'threat not assessed yet';
     const i = row.intent ? `intent ${row.intent.intent} (round ${row.intent.turn ?? '?'}: ${row.intent.why})` : 'no intent yet';
-    lines.push(`  ${name}: ${a}; ${i}`);
+    // Environment 78: what moved since the read was written, beside it, so a stale belief reads as one.
+    const moved = board ? readShift(board, { [name]: row })[0] : null;
+    lines.push(`  ${name}: ${a}; ${i}${moved ? ` · since this read: ${moved.why.join('; ')}` : ''}`);
   }
   return lines.length > 1 ? lines.join('\n') : '';
 }

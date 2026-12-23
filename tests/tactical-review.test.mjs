@@ -52,8 +52,41 @@ test('the final block separates a surviving block from a fatal one', () => {
   assert.equal(option(value, 'p97:p81').life, 3);
   assert.equal(option(value, 'p97:p3').life, -1);
   assert.match(value.lines.find(line => line.startsWith('p97:p81')), /enough for lethal if they get through again/);
-  const unknown = combatValuation(block([solemn], [{ ...mortivore, rules: ['Trample'] }], 9));
-  assert.deepEqual(unknown.options, [], 'unsupported combat is held as unverified');
+  const trample = combatValuation(block([solemn], [{ ...mortivore, rules: ['Trample'] }], 9));
+  assert.equal(option(trample, 'p97:p81').damage, 3, 'trample: 2 to kill Solemn, 3 over');
+  const unknown = combatValuation(block([solemn], [{ ...mortivore, rules: ['Infect'] }], 9));
+  assert.match(unknown.lines.join('\n'), /Not modelled: Mortivore \(p81\) has Infect\. Rows involving it may be wrong\./u);
+  assert.ok(option(unknown, '').unverified.length, 'a row with an unmodelled card says so');
+});
+
+// The turn-10 block of 2026-12-23_15-19-45 (decision 302): four players, Felothar makes his creatures deal damage by
+// toughness, Satya has menace. The estimate used to skip every multiplayer combat.
+test('a four-player block states each outcome as facts, by toughness, and names the commander cost', () => {
+  const felothar = creature('p7', 'Felothar the Steadfast', 0, 5, ['Each creature you control assigns combat damage equal to its toughness rather than its power.', 'Commander 1 time played from the command zone.']);
+  const wagon = creature('p41', 'Bespoke Battlewagon', 5, 6);
+  const strider = creature('p49', 'Woe Strider', 3, 2);
+  const satya = creature('p6', 'Satya, Aetherflux Genius', 3, 5, ['Menace', 'Haste', 'Commander 2 times played from the command zone.', 'Commander did 6 combat damage to player Steve.']);
+  const p = { action_type: 'GAME_SELECT', message: 'Select blockers', choices: [{ ...felothar, choice_type: 'blocker' }],
+    board: [{ is_you: true, name: 'Steve', life: 37, battlefield: [felothar] }, { name: 'Satya', life: 17, battlefield: [wagon, strider, satya] },
+      { name: 'Teval', life: 32, battlefield: [] }, { name: 'Guff', life: 38, battlefield: [] }],
+    incoming_attackers: [wagon, strider, satya] };
+  const value = combatValuation(p);
+  assert.equal(option(value, '').life, 26);
+  const wagonBlock = value.lines.find(line => line.startsWith('p7:p41'));
+  assert.match(wagonBlock, /37 → 31 life\. Felothar the Steadfast takes 5 \(toughness 5\) and dies \(your commander[^)]*\{2\} more commander tax\); Bespoke Battlewagon takes 5 \(toughness 6\) and survives/u);
+  assert.match(value.lines.find(line => line.startsWith('p7:p49')), /Felothar the Steadfast takes 3 \(toughness 5\) and survives; Woe Strider takes 5 \(toughness 2\) and dies/u);
+  assert.equal(value.options.some(row => row.pairs.includes('p7:p6')), false, 'menace: one blocker cannot block Satya');
+  assert.match(value.lines.join('\n'), /Satya, Aetherflux Genius is a commander: it has dealt you 6 combat damage this game; unblocked it adds 3/u);
+  assert.doesNotMatch(value.lines.join('\n'), /\b(should|best|recommend)\b/iu, 'facts, not advice');
+});
+
+test('first strike and double strike resolve in two damage steps', () => {
+  const knight = creature('p1', 'Knight', 2, 2, ['First strike']);
+  const bear = creature('p2', 'Bear', 2, 2);
+  const value = combatValuation(block([knight], [bear], 20));
+  assert.match(value.lines.find(line => line.startsWith('p1:p2')), /Knight takes 0 \(toughness 2\) and survives; Bear takes 2 \(toughness 2\) and dies/u);
+  const twin = creature('p3', 'Twin', 2, 2, ['Double strike']);
+  assert.equal(option(combatValuation(block([bear], [twin], 20)), '').damage, 4);
 });
 
 test('sequence checkpoints wait for observations, preserve order, and drop a line that loses a required permanent', () => {

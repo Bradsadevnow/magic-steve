@@ -187,7 +187,7 @@ test('an Autonomous game gets both tactical tracks without a Setup parameter', a
   await runtime.current().done;
   assert.equal(runtime.snapshot().game.tactical_review, 'both');
   assert.equal(readGames(dir)[0].meta.tactical_review, 'both');
-  assert.match(seen[0][1].content, /=== RESOURCE TRADEOFFS ===[\s\S]*p8:p10 → take 5, 4 life/);
+  assert.match(seen[0][1].content, /=== RESOURCE TRADEOFFS ===[\s\S]*p8:p10 → take 5, 9 → 4 life/);
   assert.match(seen[0][1].content, /=== SEQUENCING ===/);
 });
 

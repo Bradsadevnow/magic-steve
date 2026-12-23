@@ -4,6 +4,11 @@ Updated December 22, 2026. Resume in the **Magic Steve** checkout on branch `mag
 
 ## Next session
 
+Combat facts and a current read (December 23, Brad, [D-049](DECISIONS.md#d-049-combat-is-stated-as-facts-and-requests-are-classified-by-structure)).
+- **Why.** Env-77 batch game 1 (`15-19-45`), turn 10: Felothar chump-blocked a 5/6. The env-77 batch was stopped after it: the replay had already shown the mulligan gain.
+- **Built (environment 78):** multiplayer block facts, `request-kind.mjs`, the commander tax fix, drift beside each read and the `table_read_stale` trigger. Full suite 782/782.
+- **Not verified in play yet:** how often `table_read_stale` fires and what it costs in planning time; whether Gemma uses the block facts.
+
 Mulligans (December 23, Brad, [D-048](DECISIONS.md#d-048-mulligan-economics-live-in-the-harness-and-mulligan-beliefs-need-a-keep-rule)).
 - **Why.** Overnight batch (`2026-12-23_01-54-14` to `13-37-19`, Gemma): kept hands of 3, 4, 4 and 3 cards; he sent back Plains + Overgrown Farmland + Sol Ring and 4 lands + Sol Ring + Felothar on turn 3. Batch game 3 (`01-59-59`) hung 11 hours at TevalMage3's begin combat (XMage AI) and was recorded as `player_dead` with Steve at 32.
 - **Built:** environment 76 (MULLIGAN section, turn-by-turn opening mana), the extraction fixes and coverage note, two starter-interview questions. #398 retired after snapshot `before retiring 398` (revision 215).

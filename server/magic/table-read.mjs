@@ -42,6 +42,25 @@ function staleReasons(s, a, turn, outNow, spoken = false) {
  * when he plans. He rated InspiritMage2 "low, small board" from round 3 to 7 while their thopters dealt him the most;
  * the check was in the pop-out only. These are questions to answer with a fresh assess, not verdicts.
  */
+/**
+ * Environment 78 (Brad, 2026-12-23): how far the live board has moved from what each read saw, from the prompt's own
+ * board. At decision 302 of 2026-12-23_15-19-45 his read of Satya ("medium, many are currently tapped") saw 6 power
+ * while Satya attacked him with 14. Turns alone don't count here: the scheduled review covers those.
+ * Returns [{ name, why: [...], key }]; key names the read, so one read triggers one refresh.
+ */
+export function readShift(board, read = {}) {
+  const opponents = (board ?? []).filter(seat => !seat.is_you);
+  const outNow = opponents.filter(seat => Number(seat.life) <= 0 || seat.has_left).length;
+  return opponents.filter(seat => !(Number(seat.life) <= 0 || seat.has_left)).flatMap(seat => {
+    const a = read[seat.name]?.assessment;
+    if (!a?.seen) return [];
+    const creatures = (seat.battlefield ?? []).filter(c => c?.power != null && c?.toughness != null && !c?.is_land);
+    const facts = { power: creatures.reduce((t, c) => t + (Number(c.power) || 0), 0), life: Number(seat.life) };
+    const why = staleReasons(facts, a, null, outNow, true);
+    return why.length ? [{ name: seat.name, why, key: `${seat.name}:${a.turn}:${a.planning}` }] : [];
+  });
+}
+
 export function readQuestions({ turn = null, seats = [], read = {} } = {}) {
   const live = seats.filter(s => !s.out);
   const out = [];

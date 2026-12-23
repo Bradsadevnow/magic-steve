@@ -54,6 +54,7 @@ import { lessonLine } from './lessons.mjs';
 import { hasPayment, paymentError, paymentFields, planFromSources } from './mana-payment.mjs';
 import { magicIdentity } from './identity.mjs';
 import { mulliganLines, openingManaLines } from './opening-mana.mjs';
+import { requestKind } from './request-kind.mjs';
 import { graveyardCast, spellText } from './action-kinds.mjs';
 import { manaValueTargetNote, manaValueTargets, modeChoice, ownTargetsLine, printedModes } from './mode-choice.mjs';
 import path from 'node:path';
@@ -287,12 +288,20 @@ const PROMPTS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'prompts
  *      opening hand's mana is played forward by turn (rocks, mana creatures, lands that enter tapped, Signet taxes),
  *      guaranteed or conditional, instead of the first land drop alone (opening-mana.mjs).
  * 77 — the keep-or-mulligan question recalls no lessons (Brad, 2026-12-23): in the four-way replay the harness alone was right
- *      on 93/96 clear calls on Gemma and 95/96 on Terra, and every belief set lowered both. Bottoming cards still recalls. */
+ *      on 93/96 clear calls on Gemma and 95/96 on Terra, and every belief set lowered both. Bottoming cards still recalls.
+ * 78 — combat as facts in every game (Brad, 2026-12-23, from decision 302 of 2026-12-23_15-19-45: Felothar 0/5 chump-blocked
+ *      a 5/6, "toughness 5 is enough"). The block estimate now runs in four-player games: per block, damage taken, life
+ *      left, what each creature takes and whether it dies, by toughness where a permanent says so, first and double
+ *      strike, trample, deathtouch, lifelink, marked damage; anything else is named as not modelled; a dying commander
+ *      says its tax. What is asked comes from XMage's request structure (request-kind.mjs): blocks no longer carry the
+ *      required-spell-target warning, a "mana value" target is no longer a mana decision. The commander line's tax after a
+ *      return is {2} per earlier cast (it said {2} more). Each table read shows what moved since it was written, and a
+ *      big move (power, life, a player out) triggers one re-read. */
 export const TABLE_ENV_VERSION = 38;
 // ENV_VERSION is every format game's environment (Modern and Commander share it; Brad moved to Modern on 2026-12-17
 // for 2-player balance). It was COMMANDER_TABLE_ENV_VERSION, and the history above says "Commander only" for the
 // versions from before the move. TABLE_ENV_VERSION is the legacy Table's.
-export const ENV_VERSION = 77;
+export const ENV_VERSION = 78;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -380,7 +389,7 @@ export function selectDecisionModules(p, { mode = 'knowledge', commander = false
   };
 
   if (at === 'GAME_MULLIGAN') addSit('mulligan', 'action_type=GAME_MULLIGAN');
-  else if (/\bmulligan\b/u.test(msg)) addSit('mulligan', 'fallback message match: mulligan');
+  else if (requestKind(p).kind === 'mulligan') addSit('mulligan', `request kind: mulligan (${requestKind(p).source})`);
 
   if (at === 'GAME_DECLARE_BLOCKERS' || blockerChoices(p).length > 0) {
     addSit('declare_blockers', at === 'GAME_DECLARE_BLOCKERS' ? 'action_type=GAME_DECLARE_BLOCKERS' : 'blocker choice_type present');
@@ -389,7 +398,7 @@ export function selectDecisionModules(p, { mode = 'knowledge', commander = false
     addSit('declare_attackers', at === 'GAME_DECLARE_ATTACKERS' ? 'action_type=GAME_DECLARE_ATTACKERS' : 'attacker choice_type present');
   }
   if (at === 'GAME_PLAY_MANA') addSit('mana', 'action_type=GAME_PLAY_MANA');
-  else if (/\bmana\b/u.test(msg) && !isPriority(p)) addSit('mana', 'fallback message match: mana');
+  else if (requestKind(p).kind === 'mana_choice') addSit('mana', `request kind: mana_choice (${requestKind(p).source})`);
 
   if (rt === 'multi_amount' || at === 'GAME_GET_MULTI_AMOUNT') addSit('multi_amount', 'response_type=multi_amount');
   else if (rt === 'amount' || rt === 'number' || at === 'GAME_GET_AMOUNT') addSit('amount', `response_type=${rt || at}`);
@@ -1451,7 +1460,8 @@ export function commanderLines(p, { choices = null } = {}) {
       }
       lines.push(`    ${whose}, in the command zone; ${castsText}. Next cast costs ${cost}.${availability}`);
     } else {
-      const after = `if it goes back to the command zone, its next cast costs {${tax + 2}} more than printed`;
+      // Tax is {2} per earlier cast from the command zone (rule 903.8): cast once so far, the next cast costs {2} more.
+      const after = `if it goes back to the command zone, its next cast costs {${tax}} more than printed`;
       lines.push(`  ${name}: ${whose}, ${zone ? `on the ${zone === 'battlefield' ? 'battlefield' : `${zone}`}` : 'not in view'}; ${castsText}; ${after}.`);
     }
   }
@@ -2213,12 +2223,15 @@ export function renderDecision(position, { recent = '', feasibility = false, pay
   // XMage's blocker callback only handles block selections and confirmation.
   const p = isBlocker ? { ...position, choices: blockers } : position;
   const msg = String(p.message || p.action_type || '').toLowerCase();
-  const isMulligan = msg.includes('mulligan');
-  const isMana = p.action_type === 'GAME_PLAY_MANA' || /\bmana\b/u.test(msg) && !isPriority(p);
+  // Environment 78: what is asked comes from XMage's request structure (request-kind.mjs), not the message alone. "mana"
+  // in "a permanent with mana value 3 or greater" made a target pick a mana decision.
+  const kind = requestKind(p).kind;
+  const isMulligan = kind === 'mulligan';
+  const isMana = kind === 'mana_choice';
   const isCombat = (p.choices || []).some((c) => c.choice_type === 'attacker' || c.choice_type === 'blocker');
   // Environment 65: choosing whom to attack ("Select a player, planeswalker, or battle to attack") is a combat
   // decision too. It had no history at all: 4 of 4 target picks in 2026-12-21_22-03-20 saw life totals only.
-  const isAttackTarget = /\bto attack\b/iu.test(String(p.message || ''));
+  const isAttackTarget = kind === 'attack_target';
   const fullContext = isPriority(p) || (isCombat && !isBlocker) || isAttackTarget;
   const players = p.board?.length ?? 2;
   const you = yourName(p.board);

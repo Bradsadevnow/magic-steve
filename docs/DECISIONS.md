@@ -484,3 +484,15 @@ A hand review of the batch found that every useful lesson came from setting the 
 **Consequence.** Scored against a hand-written answer key (`magic-steve-experiments/mulligan-replay-2026-12-23/answer-key.json`), the recorded choices were right on 11 of 13 clear calls before the re-extraction and 9 of 19 after; every error was a hand that should have been kept. A four-way replay (original, harness, corrected beliefs, both) is set up in the same folder.
 
 **Follow-up (2026-12-23, environment 77).** After the replay on Gemma and Terra (harness without recall 93 and 95 of 96; with 5 consolidated beliefs 81 and 73), Brad turned recall off for the keep-or-mulligan question and set a 10-game Gemma batch to test it in play. The mulligan beliefs stay in memory; they just aren't shown at that question.
+
+## D-049 Combat is stated as facts, and requests are classified by structure (2026-12-23, status: accepted)
+
+**Context.** Turn 10 of `2026-12-23_15-19-45` (decision 302): Gemma blocked Bespoke Battlewagon (5/6) with Felothar (0/5), "toughness 5 is enough", and lost his commander to save 5 life. The block estimate skipped every game with more than two players, and every block prompt carried a warning written for required spell targets ("passing cancels the whole spell"), because both messages start with "Select". His read of Satya ("many are currently tapped", seen at 6 power) was formed before Satya attacked him with 14; over the game 36% of opponent reads were behind the board.
+
+**Decision.**
+- **Combat consequences are facts the harness computes; the choice is Steve's** (Brad). No ranking or advice. The supported mechanics are modelled; anything else is named, never guessed.
+- **Classify requests by what XMage sends** (action type, choice types, required/can_cancel, step); wording only where nothing else exists, and the classifier says which it used.
+- **A read carries its drift**, and a big drift triggers one re-read, so instant-speed and combat decisions see a current belief.
+
+**Consequence.** Replayed on decision 302, the estimate shows Felothar dies blocking the Battlewagon (37 → 28) and survives while killing Woe Strider or Aethergeode Miner (37 → 26). The commander tax line was also wrong by {2} and is fixed. Message-based classification remains in the scheduler and stats (analytics, both prefer action type) and in attempt kinds; they don't speak to Steve.
+

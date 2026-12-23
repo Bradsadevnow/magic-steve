@@ -30,7 +30,7 @@ test('his commander shows rules, zone, cost with tax, and whether it can be cast
 test('a commander on the battlefield is still named, from its Commander rules line', () => {
   const p = me({ commander_tax: 1, battlefield: [{ id: 'p4', name: 'Hearthhull, the Worldseed', rules: HEARTHHULL_RULES }] });
   const text = renderBoard([p]);
-  assert.match(text, /Hearthhull, the Worldseed: your commander, on the battlefield; cast from the command zone 1 time so far; if it goes back to the command zone, its next cast costs \{4\} more/);
+  assert.match(text, /Hearthhull, the Worldseed: your commander, on the battlefield; cast from the command zone 1 time so far; if it goes back to the command zone, its next cast costs \{2\} more/);
 });
 
 test('the opponent\'s commander is shown too, without a castability claim', () => {
