@@ -2,7 +2,7 @@ import { AFFECT_BASELINE, MIND_KEYS, feelingOf } from './affect.mjs';
 import { getDeckMemoryRevision } from './deck-memory.mjs';
 import { admitFact, estimateTokens, getDb, hasVectorSearch, listActiveFacts, memoryEvidence, memoryMoods, normalizedMemory } from './memory.mjs';
 import { EMBEDDING_VERSION, embedMemoryText, embeddingModelPresent } from './memory-embeddings.mjs';
-import { checkApplicability } from './memory-applicability.mjs';
+import { checkApplicability, normalizeApplicability } from './memory-applicability.mjs';
 import fs from 'node:fs';
 import { withLineage } from './provenance.mjs';
 import { REACTION_FAMILIES, currentReactionId } from './feelings.mjs';
@@ -341,7 +341,11 @@ function isSituatedEligible(memory, situated) {
 
 function decisionApplicability(memory, cardNames, situated) {
   const category = String(memory.category || '').toLowerCase();
-  const procedure = ['mulligan', 'instruction'].includes(category) || (category === 'game_plan' && !cardNames.length)
+  // A memory that names no card and says when it applies is a rule for a situation, not about a card: it is gated by
+  // its conditions (checked before this) instead of by cards in view (2026-12-22). Without conditions it stays card-gated,
+  // as before: unknown never means any.
+  const situational = !cardNames.length && Boolean(normalizeApplicability(memory.applicability_json));
+  const procedure = ['mulligan', 'instruction'].includes(category) || (category === 'game_plan' && !cardNames.length) || situational
     || memory.gameGrounding?.decisionTypes?.includes('mulligan');
   const lane = procedure ? 'procedure' : 'entity';
   const normalize = name => String(name).trim().toLowerCase();
@@ -475,7 +479,7 @@ export function searchMemories(queryText, appraisal, vector = null, currentAffec
     // Applicability first (2026-12-22): a memory whose conditions don't hold here is not a candidate, however well it
     // matches. Meaning ranks the candidates; it never makes one eligible.
     if (situated) {
-      const fits = checkApplicability(memory.applicability_json, { tags: situated.tags ?? null, decisionType: situated.decisionType ?? null });
+      const fits = checkApplicability(memory.applicability_json, { tags: situated.tags ?? null, decisionType: situated.decisionType ?? null, trajectoryKnown: situated.trajectoryKnown });
       if (!fits.ok) {
         filteredOut.push({ id: memory.id, key: memory.key, category: memory.category, reason: fits.reason, detail: fits.detail });
         continue;

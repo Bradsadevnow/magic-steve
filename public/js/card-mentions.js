@@ -17,6 +17,20 @@ export function cardMatcher(cardNames) {
       if (form.length >= 3 && !byKey.has(key)) byKey.set(key, name);
     }
   }
+  // The short names legends go by (2026-12-22): "Felothar" for Felothar the Steadfast, "Baldin" for Baldin, Century
+  // Herdmaster. Only the part before a comma, or a single word before "the"; never a name another card already uses,
+  // and never one two cards share.
+  const shortCounts = new Map();
+  const shorts = [];
+  for (const raw of cardNames || []) {
+    const name = String(raw ?? '').trim();
+    const short = /^([^,]{4,}?),\s/u.exec(name)?.[1] ?? /^(\p{Lu}[\p{L}'-]{3,}) the \p{Lu}/u.exec(name)?.[1];
+    if (!short) continue;
+    const key = plain(short).toLowerCase();
+    shortCounts.set(key, (shortCounts.get(key) ?? 0) + 1);
+    shorts.push([key, name]);
+  }
+  for (const [key, name] of shorts) if (shortCounts.get(key) === 1 && !byKey.has(key)) byKey.set(key, name);
   const keys = [...byKey.keys()].sort((a, b) => b.length - a.length);
   const pattern = keys.length
     ? new RegExp(`(?<![\\p{L}\\p{N}])(?:${keys.map(escape).join('|')})(?![\\p{L}\\p{N}])`, 'giu')

@@ -457,3 +457,15 @@ A hand review of the batch found that every useful lesson came from setting the 
 
 **Consequence.** On the Felothar game the units go from 3 to 6 (both opponents' sides, both plans, Saheeli's gap, the life trend). Older games need Reprocess → Redo from key moments to get v3 evidence.
 
+## D-047 A memory is tagged only with cards its wording names (2026-12-22, status: accepted)
+
+**Context.** A card tag gates recall: a tactic comes up only while one of its cards is in view. Extraction tagged cards from the lesson and its quotes, so lesson #463 ("deploy the cheap blockers…", conditioned on `behind_on_board` + `life_falling`) was tagged Arboreal Grazer and stayed hidden through a whole losing game. A tactic that named no card was also always held out (`no_visible_entity_match`), conditions or not.
+
+**Decision.**
+- **Tags come from the fact only.** Quotes are evidence, not subject.
+- **Short names count.** "Felothar" matches Felothar the Steadfast: the part of a legend's name before a comma, or one word before "the"; never a name another card uses or two cards share.
+- **A no-card memory with conditions is a rule for a situation.** It joins the procedure lane and its conditions decide it. Without conditions it stays card-gated: unknown never means any.
+- **Existing memories repaired** after a snapshot, with a deck revision (214).
+
+**Consequence.** Replaying `2026-12-23_01-28-53` recalls: #419 comes up at 39 of 69. Brew memories that name no card but carry conditions can now come up too.
+

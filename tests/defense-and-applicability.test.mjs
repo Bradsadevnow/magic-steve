@@ -149,6 +149,37 @@ test('recall filters by conditions before ranking, records why, and keeps condit
   assert.ok(open.id);
 });
 
+test('a tactic that names no card comes up wherever its conditions hold; one that names a card still needs that card in view', async t => {
+  const { load, onCleanup } = sandbox(t);
+  const memory = await load('memory.mjs');
+  const { searchMemories } = await load('memory-recall.mjs');
+  memory.initMemoryStore();
+  onCleanup(() => memory.closeMemoryStore());
+  const deckId = 'workshop:abzan';
+  const admit = (key, fact, applicability, cardNames = []) => memory.admitFact({ key, fact, category: 'tactics', provenance: 'steve_self', deckId, memoryBranch: 'main', applicability, cardNames });
+  // The Felothar lesson #463 as it should have been saved: no card in its wording, so no card tag.
+  const snowball = admit('cheap_blockers', 'When life is falling and opponents go wide, deploy the cheap blockers first.', { all: ['behind_on_board', 'life_falling'] });
+  const grazer = admit('grazer_early', 'Steve believes Arboreal Grazer is a fine early blocker.', { all: ['behind_on_board'] }, ['Arboreal Grazer']);
+  const bare = admit('bare_tactic', 'Steve believes holding blockers back is usually right.', null);
+  const recall = tags => searchMemories('blockers', null, null, null, { deckId, memoryBranch: 'main', situated: { decisionType: 'priority', tags, visibleCards: ['Felothar the Steadfast'], applicability: true }, recallConfig: { algorithm: 'situated' } });
+  const falling = recall(['behind_on_board', 'life_falling']);
+  const out = id => falling.filteredOut.find(f => f.id === id)?.reason;
+  assert.equal(out(snowball.id), undefined, 'the situation alone brings it up');
+  assert.equal(out(grazer.id), 'no_visible_entity_match', 'a card lesson still waits for its card');
+  assert.equal(out(bare.id), 'no_visible_entity_match', 'with no conditions and no card, unknown never means any');
+  assert.equal(recall(['behind_on_board']).filteredOut.find(f => f.id === snowball.id)?.reason, 'not_applicable', 'its conditions still gate it');
+});
+
+test('legends are found by the short names they go by, and only their own wording tags a lesson', async () => {
+  const { cardMatcher } = await import('../public/js/card-mentions.js');
+  const m = cardMatcher(['Felothar the Steadfast', 'Baldin, Century Herdmaster', 'Wall of Limbs', 'Kaalia of the Vast', 'Ob Nixilis, the Hate-Twisted', 'Ob Nixilis, Unshackled']);
+  assert.deepEqual(m.names("Felothar's sacrifice ability and Baldin's attack"), ['Felothar the Steadfast', 'Baldin, Century Herdmaster']);
+  assert.deepEqual(m.names('Kaalia swings'), [], '"X of the Y" is not a title');
+  assert.deepEqual(m.names('Ob Nixilis arrives'), [], 'a short name two cards share names neither');
+  const src = fs.readFileSync(new URL('../server/memory-extraction.mjs', import.meta.url), 'utf8');
+  assert.match(src, /item\.cardNames = matcher\.names\(item\.fact\);/u, 'quotes never add card tags');
+});
+
 test('meaning search reports itself: off without the model, then on and finding a memory that shares no words with the question', async t => {
   const off = sandbox(t);
   const offMemory = await off.load('memory.mjs');

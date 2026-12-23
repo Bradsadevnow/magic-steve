@@ -448,7 +448,10 @@ function validateProposals(completion, turns, targets, active, { selfOnly = fals
 }
 
 /**
- * Tag a deck lesson with cards named in its text and quotes, using the matcher's actual deck list.
+ * Tag a deck lesson with the cards its own wording names, using the matcher's actual deck list. Not the quotes
+ * (2026-12-22, Brad: fix the card-tag semantics): a tag gates recall to games where that card is in view, and the
+ * Felothar lesson "deploy the cheap blockers…" named no card but was tagged Arboreal Grazer from its quote, so it never
+ * came up in the next game while its conditions held for thirty decisions.
  */
 async function tagDeckCards(d, deckId, proposals) {
   let names = [];
@@ -461,7 +464,7 @@ async function tagDeckCards(d, deckId, proposals) {
   const { cardMatcher } = await import('../public/js/card-mentions.js');
   const matcher = cardMatcher(names);
   for (const item of proposals) {
-    item.cardNames = matcher.names([item.fact, ...item.evidence.map(e => e.quote)].join('\n'));
+    item.cardNames = matcher.names(item.fact);
   }
 }
 

@@ -4,6 +4,14 @@ Updated December 22, 2026. Resume in the **Magic Steve** checkout on branch `mag
 
 ## Next session
 
+Card tags from a lesson's own wording (December 22, Brad, [D-047](DECISIONS.md#d-047-a-memory-is-tagged-only-with-cards-its-wording-names)).
+- **Why.** In `2026-12-23_01-28-53_knowledge` (Gemma 4 12B, lost turn 8 to KaaliaMage2's flyers) lesson #463 (memory #419, "deploy the cheap blockers…") never came up although `behind_on_board` + `life_falling` held from decision #135: it was tagged Arboreal Grazer from its quote, and Grazer was never in view.
+- **Built:** extraction tags only cards named in the fact; the matcher knows legends' short names ("Felothar", "Baldin"); a no-card memory with conditions joins the procedure lane and is gated by its conditions.
+- **Real data:** snapshot `before card tag repair`, then 21 memories lost tags their wording doesn't name (deck revision 214). #341 ("Wall of Lim_Limbs") kept its tag as a typo of the card.
+- **Replay** of the game's 69 recalls on a sandbox copy, revision 213 vs 214: #419 comes up at 39 decisions from #135; brew memories #292 and #382 (removal held for real threats) join once at #84; #316 dropped once. The block at #151 still shows nothing (#419 is priority-only, #422 needs `low_life`).
+- **Seen in that game, not fixed:** the Table read's opponent opinions are rewritten only at planning calls (last at #130, while Kaalia went 39→69 life and 15→24 power); Gemma called ObMage3 the immediate threat and said Kaalia was "on her turn" during Ob's turn, from a correct board.
+- **Full suite:** 772/772.
+
 Trajectory conditions, turn evidence, reflection budget (December 22, Brad, [D-046](DECISIONS.md#d-046-trajectory-conditions-complete-turn-evidence-and-reflection-by-budget)).
 - **Why.** On GPT the Felothar game's reflection named the snowball but couldn't judge alternatives; lesson #446 used `low_life`; support #445 would have narrowed brew memory #255; 6 of 11 moments were held out by a cancelled-cast flag (the limit was 8, not 3 as first reported).
 - **Also fixed:** the Workshop route never accepted `learn`, `reprocess` or `learn_all`, so those card buttons always failed.
