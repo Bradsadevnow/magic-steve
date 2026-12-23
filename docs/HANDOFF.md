@@ -4,6 +4,11 @@ Updated December 22, 2026. Resume in the **Magic Steve** checkout on branch `mag
 
 ## Next session
 
+Slaughter the Strong (December 23, Brad, [D-050](DECISIONS.md#d-050-xmages-own-button-labels-reach-steve-and-a-keep-pick-is-one-answer)).
+- **Why.** Env-78 batch game 2 (`2026-12-23_16-16-50`), round 7: his own Slaughter (his six creatures were total power 4, all keepable) sacrificed all six. He answered "no" at the first pick, then "yes" to a bare "Creature selection", which in XMage means End the selection. All 5 recorded Slaughters lost his board (3 by "no", 2 by picking one creature 15 times, which toggles it).
+- **Built (environment 79):** bridge fields `yes_label`/`no_label`/`detail` (`BridgePublishedQueryBuilder.buildAskChoices`, `ActionResult`; compiled into `target/classes` with javac, old classes backed up in the session scratchpad), the labels in the prompt, keep-pick facts and the `{"keep": [...]}` answer run by the table. Full suite 786/786.
+- **Not verified in play yet:** a live Slaughter; the bridge change is not committed in `mage-bench` (it shares the working tree with others' uncommitted bridge changes).
+
 Combat facts and a current read (December 23, Brad, [D-049](DECISIONS.md#d-049-combat-is-stated-as-facts-and-requests-are-classified-by-structure)).
 - **Why.** Env-77 batch game 1 (`15-19-45`), turn 10: Felothar chump-blocked a 5/6. The env-77 batch was stopped after it: the replay had already shown the mulligan gain.
 - **Built (environment 78):** multiplayer block facts, `request-kind.mjs`, the commander tax fix, drift beside each read and the `table_read_stale` trigger. Full suite 782/782.

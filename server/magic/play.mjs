@@ -59,6 +59,7 @@ import {
   MODES, PLANNING_MODES, MEMORY_MODES, KNOWLEDGE_MODES, RECALL_SHOWN, renderRecall, systemPrompt, planningSystemPrompt, assembleDecisionSystemPrompt, renderBoard, renderDecision, landEntryChoice, renderTurnFeasibility, protectedManaGuidance, parseReply, repairJson, validateReply,
   fallbackMove, onlyPass, passIsLegal, isPriority, isLandCard, isNumericDecision, exileCast, paymentLines, noteManaChoice, altCostCheck, requiredManaPickerChoice, planningStack, seatOut,
   SPENDS_CREATURES,
+  keepPick,
 } from './decide.mjs';
 import { canRepair, ownOps, provenance, refusalGroups, repairPrompt, sortRepairOps } from './plan-repair.mjs';
 import { createInvestigationService, MAX_INVESTIGATION_HOPS, parseInvestigationRequest } from './investigate.mjs';
@@ -943,6 +944,9 @@ async function playGameLoop({
   let planningReady = false;
   let lastPlanningAttempt;
   const refreshedReads = new Set(); // environment 78: each read triggers at most one refresh
+  // Environment 79: a keep-pick (Slaughter the Strong) answered once with a list. queue: ids still to send; kept: ids
+  // currently picked (XMage un-picks one picked twice); ending: the selection was finished and XMage asks to end it.
+  let keepRun = null;
   // A planning call that failed waits for a new turn or a new planning change before trying again. Keyed on the board
   // revision alone, it re-ran at nearly every decision: 51 failed calls (102 model calls) in game 2026-12-17_15-26-42.
   let failedPlanning = null;
@@ -1448,6 +1452,7 @@ async function playGameLoop({
     const row = {
       n: totals.decisions + 1, turn, context: p.context, action_type: p.action_type, message: p.message,
       response_type: p.response_type, required: p.required ?? null, can_cancel: p.can_cancel ?? null,
+      ...(p.yes_label || p.no_label || p.detail ? { yes_label: p.yes_label ?? null, no_label: p.no_label ?? null, detail: p.detail ?? null } : {}),
       pass_legal: passIsLegal(p), choices: p.choices || [], attempts: [], calls: [],
       ...(planningTrigger && { planning_trigger: planningTrigger }),
       ...(situation && { state_revision: basedOn?.revision ?? null, observation: basedOn?.observation ?? null }),
@@ -1579,6 +1584,8 @@ async function playGameLoop({
       cancelled = null;
       if (cancelledNote) row.cancelled_cast = cancelledNote;
     } else cancelledNote = null;
+    // A keep run lasts only through its own selection.
+    if (keepRun && !keepPick(p) && !(p.action_type === 'GAME_ASK' && /^Creature selection$/iu.test(String(p.message ?? '')))) keepRun = null;
     if (onlyPass(p)) {
       const current = situation?.current?.game_seq > p.game_seq && bridge.readChoice ? await bridge.readChoice() : p;
         if (opportunityKey(current) !== opportunityKey(p) || !current?.action_pending) {
@@ -1594,6 +1601,44 @@ async function playGameLoop({
         row.outcome = 'auto_passed';
         row.decided_by = 'auto';
         next = r.decision === 'ACCEPT' && !bridgeRejected(r.fetched) ? r.fetched : null;
+      }
+      row.first_attempt_valid = null;
+    } else if (keepRun?.fromList && (keepPick(p) || (p.action_type === 'GAME_ASK' && /^Creature selection$/iu.test(String(p.message ?? ''))))) {
+      // Environment 79: the rest of his keep list, one pick at a time, then finish and end the selection.
+      let move;
+      let why;
+      if (keepPick(p)) {
+        const offered = new Set((p.choices ?? []).map(c => String(c.id ?? c.index)));
+        while (keepRun.queue.length && !offered.has(keepRun.queue[0])) keepRun.queue.shift();
+        if (keepRun.queue.length) {
+          const id = keepRun.queue.shift();
+          move = validateReply({ choice: id }, p);
+          why = `Keeping ${id}, from Steve's keep list.`;
+          if (move.ok) keepRun.kept.push(id);
+        } else {
+          move = validateReply({ choice: 'no' }, p);
+          why = `Steve's keep list is picked (${keepRun.kept.join(', ') || 'none'}); finishing the selection.`;
+          keepRun.ending = true;
+        }
+      } else {
+        move = validateReply({ choice: keepRun.ending ? 'yes' : 'no' }, p);
+        why = keepRun.ending ? 'Ending the selection with Steve\'s keep list.' : 'Continuing the selection: Steve\'s keep list is not finished.';
+        if (keepRun.ending) keepRun = null;
+      }
+      if (!move?.ok) {
+        keepRun = null;
+        row.outcome = 'keep_queue_failed';
+        row.decided_by = 'runtime';
+        row.keep_error = move?.error ?? 'no move';
+      } else {
+        const r = await warden.act('table_runtime', move.verb, move.args, why);
+        captureExecution('runtime', r, null, move);
+        record.receipt(r.receipt);
+        row.outcome = 'keep_queue';
+        row.decided_by = 'runtime';
+        row.runtime_move = { verb: move.verb, args: move.args, why, warden: r.decision, bridge_error: bridgeRejected(r.fetched) };
+        next = r.decision === 'ACCEPT' && !bridgeRejected(r.fetched) ? r.fetched : null;
+        if (!next) keepRun = null;
       }
       row.first_attempt_valid = null;
     } else {
@@ -1621,7 +1666,8 @@ async function playGameLoop({
         const landHolds = planningOn ? landDropHolds(ledger, (p.choices ?? []).filter(c => c.action === 'land').map(c => c.id)) : [];
         let prompt = renderDecision(withSuspends(p, suspended), { recent: decisionRecent(p), hits: evidence.hits, pressure: commander ? pressure(p.board, evidence.hits, { players: p.board?.length }) : null, feasibility: commander, paymentGuidance, landHolds, cancelledChoices: cancelledThisTurn(row.turn), repeatPasses: passRun.key && passRun.key === repeatKey(p) ? passRun.count : 0,
           declaredAttackers: attackRun.turn === row.turn ? [...attackRun.attackers.values()] : null,
-          intents: commander && ledger?.table ? Object.fromEntries(Object.entries(ledger.table).filter(([, r]) => r.intent && !r.out).map(([who, r]) => [who, r.intent.intent])) : null });
+          intents: commander && ledger?.table ? Object.fromEntries(Object.entries(ledger.table).filter(([, r]) => r.intent && !r.out).map(([who, r]) => [who, r.intent.intent])) : null,
+          keepPicked: keepRun?.kept ?? null });
         const pendingActivations = activations?.guidance(p);
         if (pendingActivations) prompt = `=== PENDING ACTIVATIONS ===\n${pendingActivations}\n\n${prompt}`;
         if (activations?.isTargeting(p) && planningOn) {
@@ -1935,6 +1981,13 @@ async function playGameLoop({
                   } else {
                     a.result = 'ok';
                     moved = { passed: v.passed, next: r.fetched };
+                    // Environment 79: a keep list starts a run; a single keep-pick choice still counts toward what's kept.
+                    if (v.keep) keepRun = { fromList: true, queue: v.keep.slice(1), kept: [v.keep[0]], ending: false };
+                    else if (keepPick(p) && !v.passed && v.args?.choice != null) {
+                      keepRun ??= { fromList: false, queue: [], kept: [], ending: false };
+                      const id = String(v.args.choice);
+                      keepRun.kept = keepRun.kept.includes(id) ? keepRun.kept.filter(x => x !== id) : [...keepRun.kept, id];
+                    }
                   }
                 }
               }

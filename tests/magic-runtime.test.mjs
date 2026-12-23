@@ -576,3 +576,26 @@ test('the Memory rung recalls at planning and at each decision, shows only match
   assert.equal(fs.existsSync(path.join(dir, 'lessons.jsonl')), false);
   assert.ok(!runtime.snapshot().lessons);
 });
+
+// Environment 79 (Brad, 2026-12-23): Slaughter the Strong, answered once. The table sends each kept creature, finishes
+// the selection, and answers XMage's "Creature selection" with yes = End the selection. Steve is asked once.
+test('a keep list is sent one pick at a time, then the selection is finished and ended', async (t) => {
+  const mine = [{ id: 'p26', name: 'Overgrown Battlement', power: '0', toughness: '4' }, { id: 'p53', name: 'Indomitable Ancients', power: '2', toughness: '10' },
+    { id: 'p86', name: 'Bird Token', power: '1', toughness: '1' }];
+  const seat = { ...board[0], battlefield: mine };
+  const pick = selected => ({ action_pending: true, action_type: 'GAME_TARGET', response_type: 'index', required: false, can_cancel: true,
+    message: `Select up to one any number of creatures you control with total power 4 or less (already selected total power ${selected})`,
+    context: 'T7 Precombat Main (Steve)', board: [seat, board[1]], choices: mine.map((c, index) => ({ ...c, index, target_type: 'permanent' })) });
+  const ask = { action_pending: true, action_type: 'GAME_ASK', response_type: 'boolean', message: 'Creature selection',
+    yes_label: 'End the selection', no_label: 'Continue the selection', detail: 'Selected: Overgrown Battlement Indomitable Ancients Bird Token',
+    context: 'T7 Precombat Main (Steve)', board: [seat, board[1]], choices: [] };
+  const { dir, bridge, seen, runtime } = setup(t, ['{"keep":["p26","p53","p86"],"why":"total power 3 fits"}'],
+    [pick(0), pick(0), pick(2), pick(3), ask, { game_over: true }]);
+  await runtime.start({ mode: 'planning', run_mode: 'autonomous' });
+  await runtime.current().done;
+  assert.equal(seen.length, 1, 'Steve answers once');
+  assert.deepEqual(bridge.moves.map(m => m.choice), ['p26', 'p53', 'p86', 'no', 'yes']);
+  const rows = readGames(dir)[0].decisions;
+  assert.deepEqual(rows.map(r => r.decided_by), ['steve', 'runtime', 'runtime', 'runtime', 'runtime']);
+  assert.equal(rows.at(-1).yes_label, 'End the selection');
+});

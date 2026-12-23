@@ -496,3 +496,12 @@ A hand review of the batch found that every useful lesson came from setting the 
 
 **Consequence.** Replayed on decision 302, the estimate shows Felothar dies blocking the Battlewagon (37 → 28) and survives while killing Woe Strider or Aethergeode Miner (37 → 26). The commander tax line was also wrong by {2} and is fixed. Message-based classification remains in the scheduler and stats (analytics, both prefer action type) and in attempt kinds; they don't speak to Steve.
 
+## D-050 XMage's own button labels reach Steve, and a keep-pick is one answer (2026-12-23, status: accepted)
+
+**Context.** Round 7 of `2026-12-23_16-16-50`: Steve cast Slaughter the Strong to keep his six creatures (total power 4) and lost all six. XMage asks for one creature at a time, un-picks one picked twice, and then asks "Creature selection" with buttons "End the selection" (yes) and "Continue the selection" (no) (`SlaughterTheStrong.java`). The bridge dropped the button labels and the "Selected:" line, so the prompt read `"yes" = Creature selection. "no" = don't.`; the pick prompt's answer format said "choice=no to cancel" beside the harness's warning that "no" sacrifices everything. All five recorded Slaughters lost his board.
+
+**Decision.**
+- **The bridge passes XMage's two-button labels and second line through** for every yes/no question, and the prompt uses them before any wording-based guess.
+- **A keep-pick is one answer** (Brad: "Fix both"). The harness states the facts (each creature's power, the total, whether all fit, what is kept) and takes `{"keep": [...]}`; the table feeds XMage the picks and ends the selection. A single-id answer still works and is tracked.
+
+**Consequence.** Any card with a labelled yes/no question gains the labels, not just Slaughter. The bridge change lives in `mage-bench`, outside this repo.

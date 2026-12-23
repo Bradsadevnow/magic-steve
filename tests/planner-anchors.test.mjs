@@ -365,12 +365,14 @@ test('a keep-total-power sweep counts every player, and its keep-pick says unpic
   const pick = renderDecision({ action_pending: true, action_type: 'GAME_TARGET', response_type: 'index', pass_legal: true, context: 'T10 Postcombat Main/Postcombat Main (Steve) YOUR_MAIN',
     message: 'Select up to one any number of creatures you control with total power 4 or less (already selected total power 0)',
     choices: mine.map((c, index) => ({ ...c, index, target_type: 'permanent' })), board });
-  assert.match(pick, /every creature you control that you didn't pick is sacrificed\. Answering "no" finishes picking now\./u);
-  assert.match(pick, /Nothing is picked yet: finishing now sacrifices all 4 of your creatures \(p8 Felothar the Steadfast, power 0;/u);
+  // Environment 79: the facts and the one-shot keep list replace "Answering no finishes picking now".
+  assert.match(pick, /every creature you control that you don't keep is sacrificed\./u);
+  assert.match(pick, /Your creatures: p8 Felothar the Steadfast power 0;[^\n]*Together: total power 4, within 4: you can keep all 4\./u);
+  assert.match(pick, /Nothing is kept yet: "no" now sacrifices all 4 of your creatures\./u);
   const later = renderDecision({ action_pending: true, action_type: 'GAME_TARGET', response_type: 'index', pass_legal: true, context: 'T10 Postcombat Main/Postcombat Main (Steve) YOUR_MAIN',
     message: 'Select up to one any number of creatures you control with total power 4 or less (already selected total power 3)', choices: [{ ...mine[3], index: 0, target_type: 'permanent' }], board });
-  assert.doesNotMatch(later, /Nothing is picked yet/u);
-  for (const line of [...cast.split('\n'), ...pick.split('\n')].filter(l => /hits every player|picking the creatures|Nothing is picked/u.test(l))) assert.doesNotMatch(line, PRESCRIBES);
+  assert.doesNotMatch(later, /Nothing is kept yet/u);
+  for (const line of [...cast.split('\n'), ...pick.split('\n')].filter(l => /hits every player|choosing which|Your creatures|Nothing is kept/u.test(l))) assert.doesNotMatch(line, PRESCRIBES);
 });
 
 test('a choose-a-number sweep lists what each range destroys on every side', () => {

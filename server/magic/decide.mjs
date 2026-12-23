@@ -296,12 +296,17 @@ const PROMPTS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'prompts
  *      says its tax. What is asked comes from XMage's request structure (request-kind.mjs): blocks no longer carry the
  *      required-spell-target warning, a "mana value" target is no longer a mana decision. The commander line's tax after a
  *      return is {2} per earlier cast (it said {2} more). Each table read shows what moved since it was written, and a
- *      big move (power, life, a player out) triggers one re-read. */
+ *      big move (power, life, a player out) triggers one re-read.
+ * 79 — keep-picks and two-button questions (Brad, 2026-12-23: Slaughter the Strong lost his board in 5 of 5 casts). The
+ *      bridge now sends XMage's own yes/no button labels and second line ("Creature selection": yes = End the selection,
+ *      no = Continue), and the prompt shows them. A keep-pick states every creature's power and whether all fit, marks
+ *      what is kept (picking one again un-picks it), and takes one answer, {"keep": [...]}: the table sends the picks one
+ *      at a time, finishes, and ends the selection. */
 export const TABLE_ENV_VERSION = 38;
 // ENV_VERSION is every format game's environment (Modern and Commander share it; Brad moved to Modern on 2026-12-17
 // for 2-player balance). It was COMMANDER_TABLE_ENV_VERSION, and the history above says "Commander only" for the
 // versions from before the move. TABLE_ENV_VERSION is the legacy Table's.
-export const ENV_VERSION = 78;
+export const ENV_VERSION = 79;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -1925,13 +1930,33 @@ function keepPowerCastLine(c, keep, board) {
 
 /** The keep-pick that follows it, one creature at a time. At #244 he answered "no", reasoning that his four creatures
  * (total power 4) all stayed by passing; finishing with none picked sacrificed all four. */
-export function keepPowerLines(p) {
-  const m = /creatures you control with total power (\d+) or less \(already selected total power (\d+)\)/iu.exec(String(p?.message ?? ''));
-  if (!m) return [];
+const KEEP_PICK = /creatures you control with total power (\d+) or less \(already selected total power (\d+)\)/iu;
+/** A keep-pick (Slaughter the Strong): { limit, selected } from XMage's own message, or null. */
+export function keepPick(p) {
+  const m = KEEP_PICK.exec(String(p?.message ?? ''));
+  return m ? { limit: Number(m[1]), selected: Number(m[2]) } : null;
+}
+
+/**
+ * Environment 79 (Brad, 2026-12-23): five Slaughters, five lost boards. Three times he answered "no" believing it kept
+ * everything; twice he picked his only creature fifteen times, and XMage un-picks a creature picked again (its source,
+ * SlaughterTheStrong.java). He now answers once with the whole list ("keep"), and the table feeds XMage one pick at a
+ * time. picked: the ids this table already sent in this selection (play.mjs tracks them).
+ */
+export function keepPowerLines(p, { picked = [] } = {}) {
+  const k = keepPick(p);
+  if (!k) return [];
   const me = (p.board ?? []).find(s => s?.is_you);
   const mine = (me?.battlefield ?? []).filter(creatureOf);
-  const lines = [`You are picking the creatures you keep, one at a time (total power ${m[1]} or less; picked so far: total power ${m[2]}). Each creature you pick stays; when you finish, every creature you control that you didn't pick is sacrificed. Answering "no" finishes picking now.`];
-  if (Number(m[2]) === 0 && mine.length) lines.push(`Nothing is picked yet: finishing now sacrifices all ${mine.length} of your creatures (${mine.map(c => `${c.id} ${c.name}, power ${numberOf(c.power)}`).join('; ')}).`);
+  const total = mine.reduce((n, c) => n + numberOf(c.power), 0);
+  const lines = [`You are choosing which of your creatures to keep (total power ${k.limit} or less); every creature you control that you don't keep is sacrificed.`];
+  if (mine.length) {
+    lines.push(`Your creatures: ${mine.map(c => `${c.id} ${c.name} power ${numberOf(c.power)}`).join('; ')}. Together: total power ${total}${total <= k.limit
+      ? `, within ${k.limit}: you can keep all ${mine.length}.` : `, ${total - k.limit} over ${k.limit}: you can't keep all of them.`}`);
+  }
+  if (picked.length) lines.push(`Kept so far: ${picked.join(', ')} (total power ${k.selected}). Picking one of them again un-picks it.`);
+  else if (k.selected === 0 && mine.length) lines.push(`Nothing is kept yet: "no" now sacrifices all ${mine.length} of your creatures.`);
+  lines.push(`Answer once with every creature to keep: {"keep": ["pA", "pB"], "why": "..."}. The table picks them for you one at a time and then ends the selection. {"keep": []} keeps none.`);
   return lines;
 }
 
@@ -2065,6 +2090,10 @@ function yesNoMeaning(p) {
   if (!q) return null;
   const zone = commandZoneMeaning(p);
   if (zone) return zone;
+  // Environment 79: XMage's own buttons, when the bridge sends them ("Creature selection": yes = End the selection).
+  if (p.yes_label || p.no_label) {
+    return `"yes" = ${p.yes_label || 'yes'}. "no" = ${p.no_label || 'no'}.${p.detail ? ` (${String(p.detail).trim()})` : ''}`;
+  }
   const m = q.match(/^(.*?)\s*\?\s*\(otherwise,?\s*(.*?)\)\s*$/i);
   if (m) return `"yes" = ${m[1]}. "no" = don't, and ${m[2]}.`;
   // Environment 47: Steven's task was "Cast Life from the Loam from the graveyard"; dredge only returns it to hand.
@@ -2216,7 +2245,7 @@ export function landDropLine(p, holds = []) {
   return `Land drop: unused this turn. Playing ${lands.map(c => `${c.id} ${c.name}`).join(' or ')} costs no mana.${last}${held ? ` (${held}.)` : ''}`;
 }
 
-export function renderDecision(position, { recent = '', feasibility = false, paymentGuidance = null, landHolds = [], cancelledChoices = null, hits = null, pressure = null, repeatPasses = 0, declaredAttackers = null, intents = null } = {}) {
+export function renderDecision(position, { recent = '', feasibility = false, paymentGuidance = null, landHolds = [], cancelledChoices = null, hits = null, pressure = null, repeatPasses = 0, declaredAttackers = null, intents = null, keepPicked = null } = {}) {
   const blockers = blockerChoices(position);
   const isBlocker = blockers.length > 0;
   // The bridge can list playable spells and abilities alongside blockers.
@@ -2329,7 +2358,7 @@ export function renderDecision(position, { recent = '', feasibility = false, pay
     }
     const spend = blockerSpendLine(p, pressure, isCombat || isBlocker);
     if (spend) out.push(spend);
-    out.push(...copyAbilityLines(p), ...sweepLines(p), ...keepPowerLines(p), ...filterOnlyLines(p));
+    out.push(...copyAbilityLines(p), ...sweepLines(p), ...keepPowerLines(p, { picked: keepPicked ?? [] }), ...filterOnlyLines(p));
     const ownTargets = paying.length ? null : ownTargetsLine(p);
     if (ownTargets) out.push(ownTargets);
     // Environment 69: he passed this exact prompt and it came straight back.
@@ -2366,7 +2395,8 @@ export function renderDecision(position, { recent = '', feasibility = false, pay
       const example = blockers.slice(0, 2).map(b => `${b.id ?? b.index}:${menace.id}`).join(',');
       out.push(`Double-block format: ${JSON.stringify({ blockers: example, why: 'Both creatures block the menace attacker.' })}`);
     }
-  } else if (p.respond_with) out.push(`Answer format: ${p.respond_with}`);
+  } else if (keepPick(p)) out.push('Answer format: {"keep": [ids to keep], "why": "..."}');
+  else if (p.respond_with) out.push(`Answer format: ${p.respond_with}`);
   if (p.action_type === 'GAME_SELECT' && p.choices?.some(card => card.action === 'cast')) {
     out.push('Optional explicit payment for a fixed-cost spell: include "mana_plan" as an ordered comma-separated list of the untapped mana sources to tap (lands, mana rocks, creatures that can tap) and "auto_tap": false. A source with several mana abilities takes its color, like "p12:R". Mana beyond the cost stays in your pool.');
     const guidance = typeof paymentGuidance === 'string' ? paymentGuidance : null;
@@ -2484,6 +2514,20 @@ export function validateReply(reply, p) {
   const choice = reply.choice == null ? null : String(reply.choice).trim();
   const lower = choice?.toLowerCase() ?? null;
   const keys = choiceKeys(p);
+  // Environment 79: a keep-pick answered with the whole list. The first id goes now; play.mjs sends the rest one at a
+  // time, then ends the selection.
+  const keepAsk = keepPick(p);
+  if (keepAsk && reply.keep != null && reply.choice == null) {
+    const ids = (Array.isArray(reply.keep) ? reply.keep : String(reply.keep).split(',')).map(x => String(x).trim()).filter(Boolean);
+    const unique = [...new Set(ids)];
+    const offered = new Map((p.choices ?? []).map(c => [String(c.id ?? c.index), c]));
+    const missing = unique.filter(x => !offered.has(x));
+    if (missing.length) return { ok: false, error: `"keep" lists ${missing.join(', ')}, which ${missing.length === 1 ? 'is' : 'are'} not among your creatures here. Use ids from LEGAL CHOICES.` };
+    const power = unique.reduce((n, x) => n + numberOf(offered.get(x).power), 0);
+    if (power + keepAsk.selected > keepAsk.limit) return { ok: false, error: `"keep" adds up to total power ${power + keepAsk.selected}, over ${keepAsk.limit}. Drop creatures until the total is ${keepAsk.limit} or less.` };
+    if (!unique.length) return validateReply({ why, choice: 'no' }, p);
+    return { ok: true, verb: 'mtg_choose', args: { choice: unique[0] }, passed: false, why, keep: unique };
+  }
   // "blockers": "no" (or "attackers": "none") says "no blocks" in the combat field itself. It was refused as an invalid
   // assignment, and the retry in 2026-12-20_20-18-24 #59 blocked with the creature his reason said to keep home.
   for (const field of ['blockers', 'attackers']) {
