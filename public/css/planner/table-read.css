@@ -1,0 +1,58 @@
+/* Planner Table read (Brad, 2026-12-21): pressure, opponents as facts / belief / intent, and the checks by kind. */
+.pp-table-read { gap: 10px; border-color: #8f6fd0; background: linear-gradient(160deg, #241a36, #171120); }
+.pp-table-read.is-danger { border-color: #ff6f91; box-shadow: 0 0 26px #ff4f7a44, var(--surface-shadow); }
+.pp-pressure { display: grid; gap: 8px; padding: 10px 12px; border-radius: 12px; background: #1a1226; border: 1px solid #ffffff1a; }
+.pp-pressure.is-danger { background: linear-gradient(120deg, #3b1426, #1d1022); border-color: #ff6f91aa; animation: pp-danger-glow 2.4s ease-in-out infinite; }
+@keyframes pp-danger-glow { 50% { box-shadow: 0 0 22px #ff4f7a66, inset 0 0 18px #ff4f7a22; } }
+.pp-pressure-gauge { display: grid; grid-template-columns: auto minmax(80px, 1fr) auto; gap: 10px; align-items: center; font-size: .8rem; }
+.pp-pressure-label { color: #d9c6ec; }
+.pp-pressure-value { font-weight: 700; color: #ffe7ff; white-space: nowrap; }
+.pp-pressure-meter { position: relative; height: 10px; border-radius: 999px; background: #0f0a16; border: 1px solid #ffffff1f; overflow: hidden; }
+.pp-pressure-fill { position: absolute; inset: 0 auto 0 0; width: var(--fill); border-radius: inherit;
+  background: linear-gradient(90deg, #8ce5b6, #ffd56a 60%, #ff6f91); box-shadow: 0 0 10px #ffd56a88; transition: width .4s ease; }
+.pp-pressure-meter.is-lethal .pp-pressure-fill { background: linear-gradient(90deg, #ff9a6a, #ff4f7a); box-shadow: 0 0 14px #ff4f7acc; }
+.pp-pressure-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+.pp-pressure-pill { padding: 2px 10px; border-radius: 999px; font-size: .76rem; background: #2a1d38; border: 1px solid #ffffff22; color: #e6d8f5; }
+.pp-pressure-pill.is-hot { color: #ffe4a3; border-color: #ffd06a77; background: #3a2c14; }
+.pp-pressure-pill.is-danger { color: #fff; font-weight: 700; border-color: #ff6f91; background: linear-gradient(90deg, #ff4f7a, #c43bd6); box-shadow: 0 0 12px #ff4f7a99; }
+.pp-pressure-note { font-size: .7rem; color: var(--muted); font-style: italic; }
+.pp-checks { display: grid; gap: 6px; }
+.pp-check { display: grid; grid-template-columns: 9.5rem minmax(0, 1fr); gap: 10px; align-items: baseline; padding: 6px 10px; border-radius: 10px; border-left: 3px solid; background: #ffffff08; font-size: .8rem; }
+.pp-check-kind { font-weight: 700; letter-spacing: .02em; }
+.pp-check.tone-danger { border-color: #ff4f7a; background: #ff4f7a14; } .pp-check.tone-danger .pp-check-kind { color: #ff9bb3; }
+.pp-check.tone-question { border-color: #ffd06a; background: #ffc45210; } .pp-check.tone-question .pp-check-kind { color: #ffe4a3; }
+.pp-check.tone-investigate { border-color: #8fb4ff; background: #6f9cff12; } .pp-check.tone-investigate .pp-check-kind { color: #c2d6ff; }
+.pp-check.tone-good { border-color: #6effa8; background: #4ad68012; } .pp-check.tone-good .pp-check-kind { color: #b7ffcf; }
+.pp-opps { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); }
+.pp-opp { display: grid; gap: 6px; padding: 10px 12px; border-radius: 12px; border: 1px solid #ffffff1c; background: linear-gradient(150deg, #2c2040, #1b1428); }
+.pp-opp.threat-high { border-color: #ff6f9199; box-shadow: 0 0 14px #ff4f7a33; }
+.pp-opp.threat-medium { border-color: #ffd06a77; }
+.pp-opp.is-out { opacity: .45; filter: grayscale(.7); }
+.pp-opp-head { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+.pp-opp-col { display: grid; gap: 2px; font-size: .8rem; padding-top: 4px; border-top: 1px solid #ffffff10; }
+.pp-opp-label { font: 700 .68rem/1.2 var(--label); letter-spacing: .08em; text-transform: uppercase; color: #bda8d1; }
+.pp-opp-sub { color: #cdbfdc; font-size: .76rem; line-height: 1.35; }
+.pp-opp-chip { justify-self: start; padding: 1px 9px; border-radius: 999px; font-size: .74rem; font-weight: 700; border: 1px solid #ffffff2a; background: #ffffff0d; }
+.pp-opp-chip.is-out { color: #c9c0d4; } .pp-opp-chip.is-unread { color: #ffe4a3; border-color: #ffd06a88; background: #3a2c14; }
+.pp-opp-chip.threat-high { color: #ffd0dc; border-color: #ff6f91; background: #ff4f7a2a; }
+.pp-opp-chip.threat-medium { color: #ffe9b0; border-color: #ffd06a; background: #ffc4522a; }
+.pp-opp-chip.threat-low { color: #c6f6ff; border-color: #6fd6ff; background: #4fc3ff1e; }
+.pp-opp-chip.intent-attack { color: #ffd6c2; border-color: #ff9a6a; background: #ff7a4a24; }
+.pp-opp-chip.intent-disrupt { color: #ead6ff; border-color: #c08cff; background: #a66bff24; }
+.pp-opp-chip.intent-avoid { color: #d6e6ff; border-color: #8fb4ff; background: #6f9cff1e; }
+.pp-opp-chip.intent-ignore { color: #d9d3e0; }
+.pp-timeline-check { grid-column: 2; justify-self: start; font-size: .68rem; padding: 0 7px; border-radius: 999px; border: 1px solid; }
+.pp-timeline-check.tone-danger { color: #ff9bb3; border-color: #ff4f7a88; }
+.pp-timeline-check.tone-question { color: #ffe4a3; border-color: #ffd06a66; }
+.pp-timeline-check.tone-investigate { color: #c2d6ff; border-color: #8fb4ff66; }
+.pp-timeline-check.tone-good { color: #b7ffcf; border-color: #6effa866; }
+@media (max-width: 760px) { .pp-check { grid-template-columns: 1fr; gap: 2px; } .pp-pressure-gauge { grid-template-columns: 1fr; } }
+
+/* Planner targeted repair (environment 68): where each committed op came from. */
+.pp-repair { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+.pp-repair-chip { padding: 2px 10px; border-radius: 999px; font-size: .76rem; font-weight: 700; color: #ffe7ff;
+  background: linear-gradient(90deg, #7a3fb8, #c43bd6); box-shadow: 0 0 10px #c43bd666; }
+.pp-repair-op { padding: 1px 8px; border-radius: 999px; font-size: .7rem; border: 1px solid #ffffff26; color: #e6d8f5; }
+.pp-repair-op.is-first_pass { border-color: #6effa866; color: #b7ffcf; }
+.pp-repair-op.is-syntax_repaired { border-color: #8fb4ff66; color: #c2d6ff; }
+.pp-repair-op.is-targeted_repair { border-color: #ff9be866; color: #ffd0f4; background: #ff74c814; }

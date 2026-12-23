@@ -1,0 +1,137 @@
+/* Archetype & theme chips (environment 24): Setup, the Table's matchup banner, the Knowledge library, Mind. */
+.arch-chip {
+  --arch-hue: #b9a8ff;
+  display: inline-flex; align-items: center; gap: 4px; padding: 1px 9px; border-radius: 999px; white-space: nowrap;
+  font-size: .74rem; font-weight: 900; letter-spacing: .03em; color: #fff;
+  background: radial-gradient(circle at 28% 30%, color-mix(in srgb, var(--arch-hue) 45%, transparent), rgba(18, 10, 30, .92) 72%);
+  border: 1px solid var(--arch-hue);
+  box-shadow: 0 0 9px color-mix(in srgb, var(--arch-hue) 60%, transparent), inset 0 0 6px color-mix(in srgb, var(--arch-hue) 35%, transparent);
+  text-shadow: 0 0 6px color-mix(in srgb, var(--arch-hue) 90%, transparent);
+  animation: arch-shimmer 3.2s ease-in-out infinite;
+}
+.arch-chip.is-unknown { --arch-hue: #8d86a8; animation: none; color: #d9d4ec; font-weight: 700; }
+.theme-chip {
+  display: inline-block; padding: 0 7px; border-radius: 999px; font-size: .66rem; font-weight: 700; white-space: nowrap;
+  color: #f4ecff; background: rgba(255, 255, 255, .07); border: 1px dashed rgba(220, 200, 255, .45);
+}
+.theme-chip.is-phase { border-style: solid; border-color: rgba(127, 231, 255, .5); color: #dff8ff; }
+.theme-chip.is-format { border-style: solid; border-color: rgba(255, 209, 102, .5); color: #fff3d0; }
+.arch-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; align-items: center; }
+.arch-tags.is-small .arch-chip { font-size: .62rem; padding: 0 7px; }
+.arch-tags.is-small .theme-chip { font-size: .58rem; }
+.arch-matchup { display: inline-flex; align-items: center; gap: 6px; }
+.arch-vs {
+  font-size: .7rem; font-weight: 900; font-style: italic; color: #ffe6fb;
+  text-shadow: 0 0 6px #ff8ad8, 0 0 12px #b98bff; animation: arch-vs-twinkle 1.8s ease-in-out infinite;
+}
+@keyframes arch-shimmer { 50% { filter: brightness(1.22) saturate(1.15); } }
+@keyframes arch-vs-twinkle { 50% { transform: scale(1.18) rotate(-4deg); opacity: .85; } }
+
+.mtg-matchup {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px; margin: 0 0 8px;
+  padding: 6px 12px; border-radius: 14px; position: relative; overflow: hidden;
+  background: linear-gradient(100deg, rgba(110, 227, 154, .10), rgba(30, 14, 46, .85) 35%, rgba(30, 14, 46, .85) 65%, rgba(255, 90, 122, .10));
+  border: 1px solid rgba(214, 186, 255, .35); box-shadow: 0 0 14px rgba(185, 139, 255, .25);
+}
+.mtg-matchup::after {
+  content: ''; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(115deg, transparent 40%, rgba(255, 255, 255, .14) 50%, transparent 60%);
+  transform: translateX(-100%); animation: mtg-matchup-sweep 6s ease-in-out infinite;
+}
+@keyframes mtg-matchup-sweep { 30%, 100% { transform: translateX(100%); } }
+.mtg-matchup-side { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: .78rem; }
+.mtg-matchup-side strong { color: #fff; font-size: .82rem; }
+.mtg-matchup-side.is-opp { justify-content: flex-end; }
+
+.knowledge-arch-title { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.knowledge-against { margin-top: 8px; padding: 6px 8px; border-radius: 10px; background: rgba(255, 255, 255, .03); border-left: 2px solid rgba(214, 186, 255, .35); }
+.knowledge-against-head { display: flex; gap: 6px; align-items: center; margin: 0 0 4px; font-size: .78rem; font-weight: 700; }
+.knowledge-topic-btn .arch-tags { margin-top: 0; margin-left: auto; }
+.knowledge-empty-library .arch-tags { margin-top: 10px; }
+.mk-scope { margin: 4px 0; font-size: .74rem; font-weight: 700; color: #e6dbff; }
+@media (prefers-reduced-motion: reduce) { .arch-chip, .arch-vs, .mtg-matchup::after { animation: none; } }
+
+/* ---- Steve won: the victory celebration (display only; clicks pass through) ---------------------------------- */
+.table-victory {
+  position: fixed; left: 50%; top: 42%; z-index: 10000; transform: translate(-50%, -50%); /* above the glitter canvas (9999) */
+  width: max-content; max-width: 92vw; pointer-events: none; text-align: center; padding: 26px 56px 22px; border-radius: 32px;
+  background: radial-gradient(120% 140% at 50% 0%, rgba(255, 217, 138, .32), rgba(46, 18, 60, .92) 62%);
+  border: 2px solid rgba(255, 217, 138, .85);
+  box-shadow: 0 0 40px rgba(255, 196, 120, .65), 0 0 120px rgba(245, 138, 213, .45), inset 0 0 30px rgba(255, 233, 168, .25);
+  overflow: hidden; animation: table-victory-in .7s cubic-bezier(.2, 1.6, .4, 1) both, table-victory-glow 1.6s ease-in-out .7s infinite alternate;
+}
+.table-victory::after {
+  content: ''; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(100deg, transparent 30%, rgba(255, 255, 255, .55) 48%, transparent 66%);
+  transform: translateX(-100%); animation: mtg-matchup-sweep 1.8s ease-in-out .5s infinite;
+}
+.table-victory.is-leaving { animation: table-victory-out .6s ease-in both; }
+.table-victory-stars { letter-spacing: .5em; color: #ffe9a8; font-size: 1.1rem; text-shadow: 0 0 10px #ffd98a; animation: table-victory-twinkle 1.2s steps(2) infinite; }
+.table-victory-title {
+  font-size: clamp(2.6rem, 6.5vw, 5.6rem); font-weight: 900; line-height: 1.05; letter-spacing: .02em; margin: 4px 0 8px;
+  background: linear-gradient(90deg, #ffd98a, #fff3ff, #ff9fdc, #c9a6ff, #9fe8ff, #ffd98a); background-size: 300% 100%;
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+  filter: drop-shadow(0 0 14px rgba(255, 196, 120, .8)) drop-shadow(0 0 30px rgba(245, 138, 213, .55));
+  animation: table-victory-rainbow 2.4s linear infinite;
+}
+.table-victory-sub { color: #fff; font-size: 1.15rem; font-weight: 700; text-shadow: 0 0 8px rgba(255, 159, 220, .8); }
+.table-victory-hint { margin-top: 10px; font-size: .78rem; color: rgba(255, 233, 168, .75); }
+.table-game.is-victory { animation: table-victory-frame 1.1s ease-in-out infinite alternate; border-radius: 22px; }
+.is-victory-hop .mtg-card:not(.is-tapped) { animation: table-victory-hop .7s cubic-bezier(.3, 1.8, .5, 1) 2 backwards; }
+.is-victory-hop .mtg-card:not(.is-tapped):nth-child(2n) { animation-delay: .12s; }
+.is-victory-hop .mtg-card:not(.is-tapped):nth-child(3n) { animation-delay: .24s; }
+.is-victory-hop .mtg-card:not(.is-tapped):nth-child(5n) { animation-delay: .36s; }
+.table-life.is-victory { color: #fff; text-shadow: 0 0 8px #ffd98a, 0 0 18px #ff9fdc; animation: table-victory-glow 1.2s ease-in-out infinite alternate; }
+.table-victory-pill {
+  display: inline-flex; align-items: center; padding: 2px 12px; border-radius: 999px; font-weight: 800; font-size: .8rem; color: #2a1236;
+  background: linear-gradient(90deg, #ffd98a, #ffe9a8, #ff9fdc, #ffd98a); background-size: 250% 100%;
+  box-shadow: 0 0 12px rgba(255, 196, 120, .7); animation: table-victory-rainbow 3s linear infinite;
+}
+@keyframes table-victory-in { from { opacity: 0; transform: translate(-50%, -50%) scale(.3) rotate(-6deg); } to { opacity: 1; transform: translate(-50%, -50%) scale(1); } }
+@keyframes table-victory-out { to { opacity: 0; transform: translate(-50%, -60%) scale(.6); } }
+@keyframes table-victory-glow { from { filter: brightness(1); } to { filter: brightness(1.25) saturate(1.2); } }
+@keyframes table-victory-rainbow { to { background-position: 300% 0; } }
+@keyframes table-victory-twinkle { 50% { opacity: .45; } }
+@keyframes table-victory-frame {
+  from { box-shadow: 0 0 0 2px rgba(255, 217, 138, .5), 0 0 24px rgba(255, 196, 120, .35); }
+  to { box-shadow: 0 0 0 3px rgba(255, 233, 168, .9), 0 0 60px rgba(255, 159, 220, .55); }
+}
+@keyframes table-victory-hop { 0% { transform: translateY(0); } 40% { transform: translateY(-16px) rotate(-2deg); } 70% { transform: translateY(2px); } 100% { transform: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .table-victory, .table-victory::after, .table-victory-stars, .table-victory-title, .table-game.is-victory,
+  .is-victory-hop .mtg-card:not(.is-tapped), .table-life.is-victory, .table-victory-pill { animation: none; }
+}
+
+/* The victory report under the banner's title: stats that count up, then the bill. */
+.table-victory-report { margin-top: 14px; }
+.table-victory-stats { display: grid; grid-template-columns: repeat(4, minmax(7.5rem, 1fr)); gap: 10px; }
+.table-victory-stat {
+  display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 10px; border-radius: 16px;
+  background: rgba(255, 233, 168, .08); border: 1px solid rgba(255, 217, 138, .35);
+  animation: table-victory-pop .5s cubic-bezier(.2, 1.6, .4, 1) both;
+}
+.table-victory-stat:nth-child(2) { animation-delay: .45s; }
+.table-victory-stat:nth-child(3) { animation-delay: .9s; }
+.table-victory-stat:nth-child(4) { animation-delay: 1.35s; }
+.table-victory-icon { font-size: 1.2rem; }
+.table-victory-number {
+  font-size: 2rem; font-weight: 900; font-variant-numeric: tabular-nums; color: #ffe9a8;
+  text-shadow: 0 0 10px rgba(255, 196, 120, .9), 0 0 22px rgba(245, 138, 213, .6);
+}
+.table-victory-number.is-done { animation: table-victory-ding .45s ease-out; }
+.table-victory-label { font-size: .72rem; text-transform: uppercase; letter-spacing: .08em; color: rgba(255, 243, 255, .8); }
+.table-victory-bill {
+  margin-top: 12px; display: flex; flex-direction: column; gap: 2px; animation: table-victory-pop .6s cubic-bezier(.2, 1.6, .4, 1) 3.6s both;
+}
+.table-victory-bill-label { font-size: .85rem; font-weight: 900; letter-spacing: .14em; color: #ff9fdc; text-shadow: 0 0 8px rgba(255, 159, 220, .8); }
+.table-victory-bill-amount {
+  font-size: 1.35rem; font-weight: 900; font-style: italic;
+  background: linear-gradient(90deg, #ffd98a, #fff3ff, #9fe8ff, #ffd98a); background-size: 250% 100%;
+  -webkit-background-clip: text; background-clip: text; color: transparent; animation: table-victory-rainbow 2.4s linear infinite;
+}
+@keyframes table-victory-pop { from { opacity: 0; transform: scale(.4); } to { opacity: 1; transform: none; } }
+@keyframes table-victory-ding { 40% { transform: scale(1.35); filter: brightness(1.6); } }
+@media (max-width: 900px) { .table-victory-stats { grid-template-columns: repeat(2, minmax(7rem, 1fr)); } }
+@media (prefers-reduced-motion: reduce) {
+  .table-victory-stat, .table-victory-number.is-done, .table-victory-bill, .table-victory-bill-amount { animation: none; }
+}

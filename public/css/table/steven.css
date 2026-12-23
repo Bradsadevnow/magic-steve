@@ -1,0 +1,18 @@
+/* Steve vs. Steven (2026-12-18): Steven's live strip, a lilac twin of Steve's glow. */
+.mtg-steven { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 3px 10px 3px 4px; border-radius: 999px;
+  font-size: 12px; color: #efe6ff; background: linear-gradient(90deg, rgba(150, 110, 255, .22), rgba(255, 140, 220, .12));
+  border: 1px solid rgba(190, 160, 255, .45); box-shadow: 0 0 12px rgba(170, 130, 255, .28); }
+.mtg-steven-chip { font-weight: 700; letter-spacing: .02em; padding: 2px 9px; border-radius: 999px; color: #fff;
+  background: linear-gradient(120deg, #9b6bff, #ff7ad9, #9b6bff); background-size: 200% 100%;
+  box-shadow: 0 0 10px rgba(255, 122, 217, .55); text-shadow: 0 0 6px rgba(255, 255, 255, .6); animation: steven-shimmer 4s linear infinite; }
+.mtg-steven-chip { text-decoration: none; cursor: pointer; }
+.mtg-steven-chip:hover { filter: brightness(1.15); box-shadow: 0 0 16px rgba(255, 122, 217, .8); }
+.mtg-steven-fact { opacity: .8; }
+.mtg-steven-move { max-width: 26ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mtg-steven-status { font-style: italic; opacity: .9; }
+.mtg-steven.is-thinking .mtg-steven-status::after { content: ' ✧'; animation: steven-twinkle 1.2s ease-in-out infinite; }
+.mtg-steven.is-incomplete { border-color: rgba(255, 190, 90, .6); box-shadow: 0 0 12px rgba(255, 170, 60, .3); }
+.mtg-steven.is-incomplete .mtg-steven-status { color: #ffcf8a; }
+@keyframes steven-shimmer { to { background-position: -200% 0; } }
+@keyframes steven-twinkle { 50% { opacity: .2; } }
+@media (prefers-reduced-motion: reduce) { .mtg-steven-chip, .mtg-steven.is-thinking .mtg-steven-status::after { animation: none; } }

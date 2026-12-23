@@ -1,0 +1,18 @@
+/* ---- Cockpit charm (2026-12-10): mood tint, chibi peek, waiting paws, sleepy cat ---------------------------- */
+
+/* His strongest feeling washes softly over the observatory art and eases in over a few seconds. */
+@property --mood-tint { syntax: '<color>'; inherits: true; initial-value: rgb(0 0 0 / 0); }
+@property --mood-solid { syntax: '<color>'; inherits: true; initial-value: #ffafd8; }
+:root { transition: --mood-tint 4s ease, --mood-solid 4s ease; }
+body::before {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  content: "";
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 70% 60% at 78% 28%, var(--mood-tint), transparent 72%),
+    linear-gradient(180deg, transparent 40%, color-mix(in srgb, var(--mood-tint) 55%, transparent));
+  mix-blend-mode: screen;
+}
+@media (prefers-reduced-motion: reduce) { :root { transition: none; } }

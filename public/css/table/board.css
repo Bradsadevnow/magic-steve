@@ -1,0 +1,321 @@
+/* ✦ Full-art cards (Brad, 2026-12-18): the art fills a portrait card; the words sit on frosted panels over it. ✦ */
+:root {
+  --pip-W: #fff4d6; --pip-U: #9fd3ff; --pip-B: #c7b3d9; --pip-R: #ffab9b; --pip-G: #a8e3b0; --pip-C: #d9d4e0;
+  --tint-white: #fff0c8; --tint-blue: #8cc8ff; --tint-black: #c29ce0; --tint-red: #ff8d8d; --tint-green: #86e0a0;
+  --tint-multi: #f7d4a0; --tint-colorless: #cfc6dc;
+}
+.mtg-card.is-full {
+  --tint: var(--tint-colorless);
+  width: 132px; height: auto; aspect-ratio: 5 / 7; border-radius: 11px; border: 1.5px solid color-mix(in srgb, var(--tint) 70%, #2a1d3a);
+  background: radial-gradient(120% 80% at 50% 30%, #4a3460, #1b1228);
+  box-shadow: 0 6px 18px #0a051488, 0 0 0 1px #ffffff10 inset, 0 0 14px color-mix(in srgb, var(--tint) 22%, transparent);
+  text-align: left;
+}
+.mtg-card.is-full.tint-white { --tint: var(--tint-white); }
+.mtg-card.is-full.tint-blue { --tint: var(--tint-blue); }
+.mtg-card.is-full.tint-black { --tint: var(--tint-black); }
+.mtg-card.is-full.tint-red { --tint: var(--tint-red); }
+.mtg-card.is-full.tint-green { --tint: var(--tint-green); }
+.mtg-card.is-full.tint-colorless { --tint: var(--tint-colorless); }
+.mtg-card.is-full.tint-multi {
+  --tint: var(--tint-multi);
+  border-color: transparent;
+  background: linear-gradient(#1b1228, #1b1228) padding-box,
+    linear-gradient(135deg, var(--tint-white), var(--tint-blue), var(--tint-black), var(--tint-red), var(--tint-green)) border-box;
+}
+.mtg-card.is-full .mtg-card-art { opacity: 1; object-position: 50% 35%; }
+/* A soft shine across the art, like a foil catching light. */
+.mtg-card.is-full::after {
+  content: ''; position: absolute; inset: 0; pointer-events: none; border-radius: inherit;
+  background: linear-gradient(115deg, transparent 30%, #ffffff1f 45%, transparent 60%) -140% 0 / 250% 100% no-repeat;
+  transition: background-position .9s ease;
+}
+.mtg-card.is-full:hover::after { background-position: 140% 0; }
+.mtg-card.is-full .mtg-card-name, .mtg-card.is-full .mtg-card-cost { display: none; }
+
+.mtg-face-top {
+  position: absolute; left: 4px; right: 4px; top: 4px; z-index: 1; display: flex; align-items: center; gap: 4px;
+  padding: 3px 5px; border-radius: 7px; background: #150c22c4; backdrop-filter: blur(4px) saturate(1.2);
+  border: 1px solid color-mix(in srgb, var(--tint) 45%, transparent); box-shadow: 0 2px 8px #0006;
+}
+.mtg-face-name { flex: 1 1 auto; min-width: 0; font-size: .64rem; font-weight: 800; line-height: 1.15; color: #fff;
+  text-shadow: 0 1px 2px #000; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mtg-face-cost { flex: 0 0 auto; display: flex; gap: 1px; }
+.mtg-pip {
+  display: inline-grid; place-items: center; min-width: 12px; height: 12px; padding: 0 2px; border-radius: 999px;
+  font-size: .5rem; font-weight: 900; line-height: 1; color: #1a1024; background: var(--pip-C);
+  box-shadow: 0 0 0 1px #00000055, 0 0 5px var(--pip-glow, #fff3);
+}
+.mtg-pip.pip-W { background: var(--pip-W); --pip-glow: #fff4d699; }
+.mtg-pip.pip-U { background: var(--pip-U); --pip-glow: #9fd3ff99; }
+.mtg-pip.pip-B { background: var(--pip-B); --pip-glow: #c7b3d999; }
+.mtg-pip.pip-R { background: var(--pip-R); --pip-glow: #ffab9b99; }
+.mtg-pip.pip-G { background: var(--pip-G); --pip-glow: #a8e3b099; }
+.mtg-pip.pip-H { background: linear-gradient(135deg, var(--pip-a) 50%, var(--pip-b) 50%); }
+
+.mtg-face-panel {
+  position: absolute; left: 4px; right: 4px; bottom: 4px; z-index: 1; max-height: 58%; display: grid; gap: 2px;
+  padding: 4px 5px 5px; border-radius: 8px; background: linear-gradient(180deg, #150c22cc, #120a1eeb);
+  backdrop-filter: blur(5px) saturate(1.15); border: 1px solid color-mix(in srgb, var(--tint) 40%, transparent);
+  box-shadow: 0 -2px 10px #0007; overflow: hidden;
+}
+.mtg-face-type { font-size: .54rem; font-weight: 700; letter-spacing: .01em; color: color-mix(in srgb, var(--tint) 75%, #fff);
+  padding-bottom: 2px; border-bottom: 1px solid color-mix(in srgb, var(--tint) 30%, transparent);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mtg-face-text { font-size: .56rem; line-height: 1.22; color: #f3ecfb; white-space: pre-line; overflow: hidden;
+  mask-image: linear-gradient(180deg, #000 85%, transparent); }
+.mtg-card.is-full.text-short .mtg-face-text { font-size: .62rem; mask-image: none; }
+.mtg-card.is-full.text-long .mtg-face-text { font-size: .5rem; }
+.mtg-card.is-full.text-epic .mtg-face-text { font-size: .46rem; }
+/* Room for the P/T badge in the panel's corner. */
+.mtg-card.is-full .mtg-card-pt { z-index: 2; bottom: -1px; right: -1px; padding: 1px 7px; border-radius: 9px 0 10px 0;
+  font-size: .74rem; background: #1d1130; border: 1px solid color-mix(in srgb, var(--tint) 60%, var(--gold)); box-shadow: 0 0 8px #0008; }
+.mtg-card.is-full:has(.mtg-card-pt) .mtg-face-panel { padding-bottom: 14px; }
+/* The badges keep floating over the art, under the name bar. */
+.mtg-card.is-full .mtg-card-stack, .mtg-card.is-full .mtg-card-cmdr { top: 26px; z-index: 2; }
+.mtg-card.is-full .mtg-card-flags, .mtg-card.is-full .mtg-card-setting, .mtg-card.is-full .mtg-card-target { z-index: 2; }
+.mtg-card.is-full .mtg-card-flags { top: 26px; }
+.mtg-card.is-full.is-stacked .mtg-card-flags, .mtg-card.is-full.is-commander-zone .mtg-card-flags { top: 44px; }
+.mtg-card.is-full .mtg-card-combat { z-index: 2; }
+/* The table's own size rule (.table-page .mtg-card) is for tiles; faces size by width and keep a card's shape. */
+.table-page .mtg-card.is-full:not(.is-small) { width: clamp(112px, 8.2vw, 150px); height: auto; }
+/* Half size by default on the battlefield and in the hand (Brad, 2026-12-18: a crowded board was rough); the size
+   slider sets --card-scale. zoom scales the bar, pips, text and badges with the card; the stack rail keeps its size,
+   and hovering shows the full-size copy. */
+.table-page .table-battlefield .mtg-card.is-full, .table-page .table-lands .mtg-card.is-full,
+.table-page .table-hand .mtg-card.is-full, .table-page .table-type-group--command .mtg-card.is-full { zoom: var(--card-scale, .5); }
+/* The card-size slider beside the Cards button (Brad: big monitors can show more). */
+.table-card-size { display: inline-flex; align-items: center; gap: 5px; font-size: .78rem; color: var(--muted); }
+.table-card-size[hidden] { display: none; }
+.table-card-size input { width: 86px; accent-color: var(--pink); }
+/* Tapped: tilted and dimmed, with a little ribbon, so the text stays readable. */
+.mtg-card.is-full.is-tapped { transform: rotate(9deg) translateY(4px); opacity: .7; filter: saturate(.55) brightness(.88); }
+.mtg-card.is-full.is-tapped .mtg-face-top::after { content: 'tapped'; margin-left: 2px; padding: 0 4px; border-radius: 999px;
+  font-size: .46rem; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; color: #ffe4f0; background: #7a3a64cc; }
+.mtg-card.is-full.is-choice { border-color: var(--gold); box-shadow: 0 0 0 1px #f7d4a088, 0 0 22px #f7d4a066, 0 6px 18px #0a051488; }
+.mtg-card.is-full.is-choice:hover { transform: translateY(-5px); }
+/* A stack ability is the card's ability: a dashed, glowing edge and a little ✦ in the name bar. */
+.mtg-card.is-full.is-ability { border-style: dashed; }
+.mtg-card.is-full.is-ability .mtg-face-name::before { content: '✦ '; color: var(--gold); }
+.mtg-card.is-full.is-ability .mtg-card-art { filter: saturate(.75) brightness(.8); }
+.table-page .table-stack-entry .mtg-card.is-full { flex: 0 0 120px; width: 120px; height: auto; align-self: flex-start; }
+.table-hand .mtg-card.is-full { transition: transform .25s ease, box-shadow .25s ease; }
+.table-hand .mtg-card.is-full:hover { transform: translateY(-8px) rotate(-1deg); }
+
+/* The big preview beside a hovered card. */
+.mtg-card-zoom { position: fixed; z-index: 1000; pointer-events: none; opacity: 0; transform: scale(.94) translateY(4px);
+  transition: opacity .14s ease, transform .18s cubic-bezier(.2, .9, .3, 1.2); }
+.mtg-card-zoom.is-on { opacity: 1; transform: none; pointer-events: auto; }
+.table-page .mtg-card.is-full.is-zoom, .mtg-card.is-full.is-zoom { width: min(270px, calc(100vw - 16px)); height: auto;
+  max-height: calc(100vh - 16px); display: block; border-radius: 16px; border-width: 2px;
+  box-shadow: 0 18px 48px #05020dcc, 0 0 32px color-mix(in srgb, var(--tint) 40%, transparent); transform: none; opacity: 1; filter: none; margin: 0; }
+.mtg-card.is-zoom .mtg-face-top { left: 8px; right: 8px; top: 8px; padding: 6px 9px; border-radius: 10px; }
+.mtg-card.is-zoom .mtg-face-name { font-size: 1rem; }
+.mtg-card.is-zoom .mtg-pip { min-width: 20px; height: 20px; font-size: .78rem; padding: 0 4px; }
+.mtg-card.is-zoom .mtg-face-panel { left: 8px; right: 8px; bottom: 8px; max-height: calc(100% - 84px); padding: 8px 10px 10px; gap: 5px;
+  border-radius: 12px; overflow-y: auto; overscroll-behavior: contain; user-select: text; }
+.mtg-card.is-zoom .mtg-face-type { font-size: .8rem; white-space: normal; }
+.mtg-card.is-zoom .mtg-face-text, .mtg-card.is-zoom.text-short .mtg-face-text { font-size: .82rem; line-height: 1.32; mask-image: none; }
+.mtg-card.is-zoom.text-long .mtg-face-text, .mtg-card.is-zoom.text-epic .mtg-face-text { font-size: .82rem; }
+.mtg-card.is-zoom .mtg-face-text { overflow: visible; }
+.mtg-card.is-zoom .mtg-card-pt { font-size: 1.05rem; padding: 3px 11px; }
+.mtg-card.is-zoom:has(.mtg-card-pt) .mtg-face-panel { padding-bottom: 24px; }
+.mtg-card.is-zoom .mtg-card-stack, .mtg-card.is-zoom .mtg-card-cmdr, .mtg-card.is-zoom .mtg-card-flags { top: 44px; font-size: .8rem; }
+.mtg-card.is-zoom::after { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  .mtg-card.is-full::after { display: none; }
+  .mtg-card-zoom { transition: none; }
+}
+
+/* Four-player sample. The board owns the remaining space in the viewport. Overflow stays with its seat. */
+body:has(#table-panel:not([hidden])[data-pod-preview] #table-screen-game:not([hidden])) { overflow: hidden; }
+#table-panel[data-pod-preview]:has(#table-screen-game:not([hidden])) {
+  height: min(var(--pod-preview-height, 80dvh), 980px); min-height: 0; grid-template-rows: auto minmax(0, 1fr);
+}
+#table-panel[data-pod-preview] #table-screen-game,
+#table-panel[data-pod-preview] .table-game {
+  height: 100%; min-height: 0; grid-template-rows: minmax(0, 1fr);
+}
+#table-panel[data-pod-preview] .table-game { grid-template-columns: minmax(0, 1fr); align-items: stretch; zoom: 1; }
+#table-panel[data-pod-preview] .table-board {
+  min-height: 0; grid-column: 1; grid-template-rows: auto minmax(0, 1fr); padding: 10px; gap: 8px;
+  background: radial-gradient(ellipse at 50% 48%, #30234b 0%, #19172d 52%, #15111f 95%);
+}
+#table-panel[data-pod-preview] :is(#table-them, #table-me, #table-middle, #table-stack-rail, #table-card-size-wrap) { display: none; }
+#table-panel[data-pod-preview] .table-topline { justify-content: flex-end; }
+#table-panel[data-pod-preview] .table-turn-banner { gap: 4px; }
+
+.pod-board {
+  --pod-gutter: 8px;
+  container: pod / inline-size;
+  display: grid; grid-template-rows: auto minmax(0, 1fr) auto minmax(0, 1fr); gap: var(--pod-gutter); min-height: 0;
+}
+.pod-toolbar, .pod-presets, .pod-stack { display: flex; align-items: center; min-width: 0; gap: 8px; }
+.pod-toolbar { justify-content: space-between; flex-wrap: wrap; }
+.pod-preview-label { color: #f6d8ff; font: 750 .85rem/1.2 var(--heading-font); letter-spacing: .025em; }
+.pod-preset[aria-pressed="true"] { background: #663e78; border-color: #d591e8; color: #fff4fd; }
+.pod-opponents {
+  min-height: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: auto minmax(0, 1fr);
+  gap: 0 var(--pod-gutter);
+}
+.pod-opponents > .pod-seat-head { grid-column: var(--seat); grid-row: 1; }
+.pod-opponents > .pod-seat-body { grid-column: var(--seat); grid-row: 2; }
+.pod-board[data-focus]:not([data-focus=""]) .pod-opponents > .pod-seat-body[data-featured="false"] { display: none; }
+.pod-board[data-focus]:not([data-focus=""]) .pod-opponents > .pod-seat-body[data-featured="true"] { grid-column: 1 / -1; }
+.pod-opponents > :is(.pod-seat-head, .pod-seat-body):nth-child(3n+1) { --seat-color: #69d3b2; }
+.pod-opponents > :is(.pod-seat-head, .pod-seat-body):nth-child(3n+2) { --seat-color: #cba6fa; }
+.pod-opponents > :is(.pod-seat-head, .pod-seat-body):nth-child(3n+3) { --seat-color: #ffad88; }
+.pod-steve { --seat-color: #ff8fd6; min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
+.pod-seat-head {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 2px 5px; text-align: left;
+  padding: 6px 8px; min-width: 0; color: #fff6ff; background: color-mix(in srgb, var(--seat-color) 14%, #1b1428);
+  border: 1px solid color-mix(in srgb, var(--seat-color) 48%, #332349); border-radius: 12px 12px 0 0;
+}
+button.pod-seat-head { cursor: pointer; }
+button.pod-seat-head:hover, button.pod-seat-head[aria-pressed="true"] { background: color-mix(in srgb, var(--seat-color) 27%, #20132e); }
+.pod-seat-head[data-priority="true"] { box-shadow: inset 3px 0 #ffe0a7, 0 0 12px #ffe0a735; }
+.pod-seat-head[data-target-of], .pod-seat-head.is-hot { border-color: #ffce88; }
+.pod-seat-name, .pod-seat-commander, .pod-stack-name, .pod-stack-who {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.pod-seat-name { font: 800 .84rem/1.2 var(--heading-font); color: var(--seat-color); }
+.pod-seat-life { font-size: .94rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pod-seat-commander { font-size: .69rem; color: #e2d3e9; }
+.pod-seat-status { font-size: .59rem; color: #ffe0a7; justify-self: end; white-space: nowrap; }
+.pod-seat-body {
+  min-height: 0; min-width: 0; display: grid; grid-template-rows: minmax(0, 1fr) auto; gap: 4px;
+  padding: 5px; border: 1px solid color-mix(in srgb, var(--seat-color) 30%, #332349); border-top: 0;
+  border-radius: 0 0 12px 12px; background: linear-gradient(155deg, color-mix(in srgb, var(--seat-color) 9%, #191226), #191225);
+}
+.pod-field, .pod-lands, .pod-hand-cards {
+  display: flex; align-content: flex-start; align-items: flex-start; gap: 4px; min-width: 0; min-height: 0;
+  overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #a674b8 #22182e;
+}
+.pod-field { flex-wrap: wrap; align-items: stretch; gap: 5px; overflow: auto; padding: 2px 2px 5px; }
+/* The command zone (2026-12-22): a crowned, softly glowing slot first in each seat's field. */
+.pod-command {
+  position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px; flex: none;
+  padding: 3px 4px 4px; border: 1px solid #ffd98a99; border-radius: 10px;
+  background: linear-gradient(160deg, #3b2a14d9, #2a1838d9);
+  box-shadow: 0 0 10px #ffd27a3d, inset 0 0 8px #ffe7b022;
+  animation: pod-command-glow 3.2s ease-in-out infinite;
+}
+.pod-command::after {
+  content: '✦'; position: absolute; top: -6px; right: -4px; color: #fff1c9; font-size: .62rem;
+  text-shadow: 0 0 6px #ffd27a; animation: pod-command-twinkle 2.4s ease-in-out infinite;
+}
+.pod-command-label { font: 800 .58rem/1 var(--heading-font); color: #ffe3a3; letter-spacing: .02em; white-space: nowrap; }
+@keyframes pod-command-glow { 50% { box-shadow: 0 0 16px #ffd27a66, inset 0 0 10px #ffe7b033; } }
+@keyframes pod-command-twinkle { 50% { opacity: .35; transform: scale(.8) rotate(20deg); } }
+@media (prefers-reduced-motion: reduce) { .pod-command, .pod-command::after { animation: none; } }
+.pod-hand-cards { overflow-x: auto; padding: 2px 2px 4px; }
+.pod-seat-facts { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 6px; color: #d7c4e1; font-size: .65rem; }
+.pod-zone { position: relative; }
+.pod-zone summary { color: #f3ccfa; cursor: pointer; }
+.pod-zone-list, .pod-stack-popover {
+  position: absolute; z-index: 12; margin: 4px 0; padding: 8px 12px; border: 1px solid #a37cb8;
+  border-radius: 10px; background: #251830; box-shadow: 0 7px 22px #110719bb; overscroll-behavior: contain; overflow: auto;
+}
+.pod-zone-list { width: min(230px, 52cqw); max-height: 110px; bottom: 100%; }
+.pod-stack {
+  position: relative; min-height: 36px; padding: 4px 7px; background: #321f40;
+  border: 1px solid #a770b778; border-radius: 10px; box-shadow: inset 0 0 18px #ff8cdd17;
+}
+.pod-stack-label { color: #ffe3aa; font-size: .73rem; white-space: nowrap; }
+.pod-stack-line { min-width: 0; flex: 1; display: flex; align-items: baseline; gap: 7px; font-size: .75rem; color: #fff1ff; }
+.pod-stack-who { color: #dbc0e4; }
+.pod-stack-details { flex: 0 0 auto; margin-left: auto; }
+.pod-stack-details summary { cursor: pointer; }
+.pod-stack-popover { right: 0; top: 100%; width: min(420px, 96cqw); max-height: min(34dvh, 290px); padding-left: 22px; }
+.pod-stack-popover li + li { margin-top: 7px; }
+.pod-stack-popover p { margin: 3px 0 0; font-size: .74rem; color: #e6d5eb; }
+.pod-hand { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 6px; padding-top: 3px; }
+.pod-hand-label { color: #f1c5e9; font-size: .71rem; }
+
+#table-panel .pod-board .mtg-card {
+  flex: 0 0 auto; position: relative; width: clamp(48px, 7.8cqw, 77px); height: auto; aspect-ratio: .79;
+  min-width: 0; border-radius: 8px; margin: 0; zoom: 1;
+}
+#table-panel .pod-board .mtg-face-top { inset: auto 2px 2px; padding: 3px 3px 13px; }
+#table-panel .pod-board .mtg-face-name {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  font-size: .62rem; line-height: 1.12; white-space: normal; overflow-wrap: normal;
+}
+.pod-board .mtg-face-cost, .pod-board .mtg-face-panel, .pod-board .mtg-card-cmdr { display: none; }
+.pod-board .mtg-card.is-full :is(.mtg-card-flags, .mtg-card-stack) { top: 3px; left: 3px; right: auto; font-size: .63rem; }
+.pod-board .mtg-card.is-full .mtg-card-pt { font-size: .67rem; padding: 1px 4px; }
+.pod-board .mtg-card-combat { top: 20%; bottom: auto; font-size: .57rem; }
+.pod-board .mtg-card.is-full.is-tapped { transform: none; }
+.pod-board .mtg-card.is-full.is-tapped.is-attacker { filter: none; opacity: 1; }
+.pod-board .mtg-card.is-full.is-tapped .mtg-face-top::after { content: '↷'; position: absolute; right: 1px; bottom: 1px; }
+#table-panel .pod-board .pod-lands .mtg-card { aspect-ratio: 1.9; }
+#table-panel .pod-board .pod-lands .mtg-face-top { padding: 2px 3px; }
+#table-panel .pod-board .pod-lands .mtg-card.is-tapped .mtg-face-top::after { bottom: auto; top: -12px; }
+#table-panel .pod-board .pod-hand-cards .mtg-card { width: clamp(44px, 7cqw, 64px); aspect-ratio: .94; }
+
+/* ── Seat cleanup (Brad, 2026-12-22): small tiles bunched by type, geared creatures full size, zone drawers. ── */
+.pod-group {
+  display: flex; align-items: flex-start; gap: 3px; min-width: 0; padding: 3px 4px 3px 3px; border-radius: 9px;
+  background: color-mix(in srgb, var(--seat-color) 7%, #140e1e); border: 1px solid color-mix(in srgb, var(--seat-color) 22%, #2c2040);
+}
+.pod-group-label {
+  flex: none; display: grid; place-items: center; width: 17px; height: 17px; margin-top: 2px; border-radius: 50%;
+  font-size: .62rem; color: #fff4fb; background: color-mix(in srgb, var(--seat-color) 38%, #2a1b3b); cursor: default;
+  box-shadow: 0 0 6px color-mix(in srgb, var(--seat-color) 40%, transparent);
+}
+.pod-group-cards { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 3px; min-width: 0; }
+.pod-field-empty { align-self: center; color: #a891b4; font-size: .68rem; font-style: italic; }
+/* Every tile the size of a basic land: the command zone, groups, lands and zone trays. */
+#table-panel .pod-board :is(.pod-group:not(.pod-group--geared), .pod-command, .pod-lands, .pod-zone-cards) .mtg-card {
+  width: clamp(64px, 10cqw, 96px); aspect-ratio: 2.35; border-radius: 6px;
+}
+#table-panel .pod-board :is(.pod-group:not(.pod-group--geared), .pod-command, .pod-lands, .pod-zone-cards) .mtg-face-top { padding: 2px 3px; }
+#table-panel .pod-board :is(.pod-group:not(.pod-group--geared), .pod-command, .pod-lands, .pod-zone-cards) .mtg-face-name { -webkit-line-clamp: 1; font-size: .6rem; padding-right: 2px; }
+#table-panel .pod-board :is(.pod-group:not(.pod-group--geared), .pod-command, .pod-lands, .pod-zone-cards) .mtg-card-pt { bottom: auto; top: 2px; right: 2px; font-size: .58rem; padding: 0 3px; }
+#table-panel .pod-board :is(.pod-group:not(.pod-group--geared), .pod-command, .pod-lands, .pod-zone-cards) .mtg-card.is-tapped .mtg-face-top::after { bottom: auto; top: -12px; }
+.pod-command { flex-direction: row; align-items: center; padding: 3px 5px 3px 4px; }
+.pod-command-label { writing-mode: vertical-rl; transform: rotate(180deg); font-size: .52rem; }
+/* A creature wearing gear: full card, a gentle gold aura, its gear fanned behind it. */
+.pod-group--geared { background: linear-gradient(150deg, #3a2650cc, #21152ecc); border-color: #f5c5ff66; box-shadow: 0 0 12px #e7a6ff2a; }
+.pod-group--geared .table-aura-group { gap: 0; align-items: flex-end; }
+.pod-group--geared .table-aura-group > .mtg-card { z-index: 2; box-shadow: 0 0 0 1px #ffd98a88, 0 0 12px #ffcf7a66; }
+.pod-group--geared .table-auras { flex-direction: column; gap: 2px; margin-left: -6px; padding-left: 8px; }
+#table-panel .pod-board .pod-group--geared .table-auras .mtg-card { width: clamp(44px, 6cqw, 60px); aspect-ratio: 1.9; transform: rotate(4deg); opacity: .95; }
+#table-panel .pod-board .pod-group--geared .table-auras .mtg-face-name { -webkit-line-clamp: 1; font-size: .55rem; }
+/* Drawers: Lands, Graveyard, Exile. Closed they are chips; open, a tray of tiles across the seat. */
+.pod-drawers { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; }
+.pod-drawer { min-width: 0; }
+.pod-drawer-chip {
+  display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px 2px 6px; border-radius: 999px; cursor: pointer;
+  list-style: none; font-size: .64rem; color: #f3dcf8; background: #2a1c38; border: 1px solid #8d68a466; user-select: none;
+  transition: background .15s, border-color .15s, box-shadow .15s;
+}
+.pod-drawer-chip::-webkit-details-marker { display: none; }
+.pod-drawer-chip:hover, .pod-drawer[open] > .pod-drawer-chip { background: #3b2650; border-color: #e2a6f3aa; box-shadow: 0 0 8px #e9a4ff33; }
+.pod-drawer-count { color: #fff; font-variant-numeric: tabular-nums; }
+.pod-drawer[open] > :is(.pod-lands, .pod-zone-cards) {
+  position: absolute; z-index: 14; left: 0; right: 0; bottom: calc(100% + 5px);
+  display: flex; flex-wrap: wrap; align-content: flex-start; gap: 5px 3px; padding: 8px 6px 6px; max-height: min(150px, 24dvh); overflow: auto;
+  border-radius: 11px; background: linear-gradient(160deg, #2a1b3af2, #170f22f5); border: 1px solid #c495dc88;
+  box-shadow: 0 -6px 22px #0d0614cc, 0 0 14px #e9a4ff22; scrollbar-width: thin; scrollbar-color: #a674b8 #22182e;
+  animation: pod-tray-in .16s ease-out;
+}
+@keyframes pod-tray-in { from { opacity: 0; transform: translateY(6px); } }
+.pod-seat-facts { margin-left: auto; }
+/* The stack count: a bright pill that reads from across the room. */
+.pod-board .mtg-card.is-stacked .mtg-card-stack,
+#table-panel .pod-board :is(.pod-group, .pod-command, .pod-lands, .pod-zone-cards) .mtg-card-stack {
+  top: -5px; left: -4px; right: auto; z-index: 3; padding: 1px 6px; font: 900 .7rem/1.15 var(--heading-font);
+  color: #2b0d2e; background: linear-gradient(135deg, #ffd38a, #ff8fd6 60%, #c792ff);
+  border: 1px solid #fff3fbcc; border-radius: 999px; letter-spacing: .02em;
+  box-shadow: 0 0 0 2px #1b1226, 0 0 10px #ff9be6aa; animation: pod-stack-pulse 2.8s ease-in-out infinite;
+}
+.pod-board .mtg-card.is-stacked { overflow: visible; }
+@keyframes pod-stack-pulse { 50% { box-shadow: 0 0 0 2px #1b1226, 0 0 16px #ffc2ef; } }
+@media (prefers-reduced-motion: reduce) { .pod-board .mtg-card-stack { animation: none; } }
+
+@container pod (max-width: 760px) {
+  .pod-opponents > .pod-seat-body[data-featured="false"] { display: none; }
+  .pod-opponents > .pod-seat-body[data-featured="true"] { grid-column: 1 / -1; }
+  .pod-seat-status { display: none; }
+}

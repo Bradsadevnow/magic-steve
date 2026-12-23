@@ -1,0 +1,78 @@
+/* ✨ Sparkle — glitter, shimmer and wiggle. Everything here sleeps when the Sparkle level is Off. */
+.sparkle-dust, .sparkle-overlay { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; }
+.sparkle-dust { z-index: -1; }
+.sparkle-overlay { z-index: 9999; }
+.sparkle-levels .seg-btn.active { border-color: #bb74ac; background: var(--accent-soft); }
+
+/* Shimmering edges on whatever you're pointing at. */
+@keyframes edge-shimmer {
+  0%, 100% { border-color: #ff9fdc; box-shadow: 0 0 14px #ff74c82e; }
+  33% { border-color: #c9a6ff; box-shadow: 0 0 16px #c9a6ff2e; }
+  66% { border-color: #ffd98a; box-shadow: 0 0 14px #ffd98a26; }
+}
+:root:not([data-sparkle="off"]) :is(.card, .reaction-row, .chat-bubble.user, .settings-group, .convo-item):hover {
+  animation: edge-shimmer 2.6s ease-in-out infinite;
+}
+
+/* Mood aura and a heartbeat on the connection dot. */
+[data-mood] { --mood: #c9a6ff; }
+[data-mood="warm"] { --mood: #ff9fdc; }
+[data-mood="hyped"] { --mood: #ffd98a; }
+[data-mood="steady"] { --mood: #c9a6ff; }
+[data-mood="stressed"] { --mood: #f6a36b; }
+[data-mood="irritated"] { --mood: #ff7a8a; }
+.steve-sidebar-toggle[data-mood], #steve-mood[data-mood] { border-color: color-mix(in srgb, var(--mood) 60%, var(--border)); }
+@keyframes mood-aura {
+  0%, 100% { box-shadow: 0 0 5px color-mix(in srgb, var(--mood) 30%, transparent); }
+  50% { box-shadow: 0 0 16px color-mix(in srgb, var(--mood) 65%, transparent), 0 0 2px var(--mood); }
+}
+:root:not([data-sparkle="off"]) :is(.steve-sidebar-toggle, #steve-mood)[data-mood] { animation: mood-aura 3.4s ease-in-out infinite; }
+@keyframes heartbeat { 0%, 30%, 100% { transform: scale(1); } 8% { transform: scale(1.45); } 16% { transform: scale(1); } 22% { transform: scale(1.3); } }
+:root:not([data-sparkle="off"]) .dot.ok { animation: heartbeat 2.4s ease-in-out infinite; }
+
+/* Three bouncing sparkles while Steve writes. */
+.thinking-sparkles { display: inline-flex; gap: 3px; margin-left: 6px; color: var(--accent); font-size: .8rem; }
+.thinking-sparkles i { font-style: normal; display: inline-block; }
+@keyframes sparkle-hop { 0%, 60%, 100% { transform: translateY(0) scale(1); opacity: .55; } 30% { transform: translateY(-5px) scale(1.25); opacity: 1; } }
+:root:not([data-sparkle="off"]) .thinking-sparkles i { animation: sparkle-hop 1.1s ease-in-out infinite; }
+:root:not([data-sparkle="off"]) .thinking-sparkles i:nth-child(2) { animation-delay: .15s; color: #c9a6ff; }
+:root:not([data-sparkle="off"]) .thinking-sparkles i:nth-child(3) { animation-delay: .3s; color: #ffd98a; }
+
+/* A fresh reply lands with a glow. */
+@keyframes reply-arrive {
+  0% { transform: translateY(4px); text-shadow: 0 0 0 transparent; }
+  25% { transform: none; text-shadow: 0 0 14px #ff9fe685; }
+  100% { text-shadow: 0 0 0 transparent; }
+}
+:root:not([data-sparkle="off"]) .chat-bubble.just-arrived { animation: reply-arrive 1.8s ease-out; }
+
+/* Played gestures pop. */
+@keyframes chip-pop { 0% { transform: scale(.6); } 55% { transform: scale(1.25); } 100% { transform: scale(1); } }
+.is-popping { display: inline-block; }
+:root:not([data-sparkle="off"]) .is-popping { animation: chip-pop .5s cubic-bezier(.3, 1.6, .5, 1); }
+
+/* Each feeling has its own colour and glyph. */
+[data-feeling] { --feeling: #ffa5dc; }
+:is(.activity-pill, .turn-inspect, .pill)[data-feeling] {
+  color: var(--feeling);
+  border-color: color-mix(in srgb, var(--feeling) 55%, transparent);
+  background: color-mix(in srgb, var(--feeling) 13%, var(--well));
+}
+[data-feeling]::before { content: var(--glyph, "✦"); margin-right: 4px; font-size: .9em; }
+/* One per emotion, in EMOTION_COLORS (public/js/feelings.js). Old family names share their new family's look. */
+[data-feeling="pressing"] { --feeling: #ff8a5c; --feeling-deep: #ff5c7c; --glyph: "⚔"; }
+[data-feeling="bracing"] { --feeling: #72b5ff; --feeling-deep: #5a8dee; --glyph: "⛨"; }
+[data-feeling="surging"] { --feeling: #4ee6c9; --feeling-deep: #2ec4b6; --glyph: "➚"; }
+[data-feeling="slipping"] { --feeling: #c77dff; --feeling-deep: #9d4edd; --glyph: "➘"; }
+[data-feeling="assured"] { --feeling: #ffd166; --feeling-deep: #ffb347; --glyph: "★"; }
+[data-feeling="doubting"] { --feeling: #ff74c8; --feeling-deep: #ff4fa7; --glyph: "?"; }
+
+/* A star lands on whatever caught it. */
+@keyframes sparkle-catch { 0% { filter: none; } 30% { filter: drop-shadow(0 0 10px #ffe9a8) brightness(1.35); } 100% { filter: none; } }
+:root:not([data-sparkle="off"]) .sparkle-catch { animation: sparkle-catch .9s ease-out; }
+
+/* Nav stickers wiggle on hover and bounce when picked. */
+@keyframes sticker-wiggle { 0%, 100% { transform: rotate(0); } 25% { transform: rotate(-5deg) scale(1.06); } 60% { transform: rotate(4deg) scale(1.06); } }
+@keyframes sticker-bounce { 0% { transform: scale(1); } 35% { transform: scale(1.22) translateY(-2px); } 65% { transform: scale(.94); } 100% { transform: scale(1); } }
+:root:not([data-sparkle="off"]) .view-btn:hover .nav-icon { animation: sticker-wiggle .6s ease-in-out; }
+:root:not([data-sparkle="off"]) .view-btn.just-picked .nav-icon { animation: sticker-bounce .55s cubic-bezier(.3, 1.5, .5, 1); }

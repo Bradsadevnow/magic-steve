@@ -1,0 +1,282 @@
+/* Workshop */
+.workshop-page { display: grid; gap: 14px; }
+.workshop-hero {
+  display: flex; justify-content: space-between; align-items: end; gap: 18px; flex-wrap: wrap; min-height: 145px;
+  padding: 22px; border: 1px solid #9c619e; border-radius: 22px;
+  background: linear-gradient(105deg, #28132af5 10%, #451c499c 68%, #211027a6), var(--workshop-art, none) center 37% / cover, #301536;
+  box-shadow: 0 0 30px #cd6ace30, inset 0 1px #ffd3ec50;
+}
+.workshop-hero h1 { margin: 0; font-size: clamp(2.1rem, 4vw, 3.5rem); line-height: 1.1; }
+.workshop-hero h1 span, .workshop-count { color: #ffbce9; text-shadow: 0 0 12px #ee77e788; }
+.workshop-hero p, .workshop-card h2, .workshop-card p { margin: 0; }
+.workshop-bar, .workshop-inline, .workshop-line { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.workshop-line { justify-content: space-between; }
+#workshop-import summary { cursor: pointer; }
+#workshop-import-form { margin-top: 10px; }
+#workshop-import-leader-label[hidden] { display: none; }
+.workshop-bar label, .workshop-inline label { display: inline-flex; align-items: center; gap: 6px; }
+.workshop-card {
+  display: grid; align-content: start; gap: 10px; padding: 15px; min-width: 0;
+  background: linear-gradient(160deg, #381d43e8, #1e142be6); border: 1px solid #784d86;
+  border-radius: 16px; box-shadow: inset 0 1px #eed0ff22;
+}
+.workshop-inline input:not([type=checkbox]), .workshop-bar select, .workshop-inline select {
+  color: inherit; background: #181020; border: 1px solid #765082; border-radius: 8px; padding: 6px 9px; min-width: 0;
+}
+.workshop-inline input:not([type=checkbox]) { flex: 1 1 110px; }
+.workshop-inline input[type=number] { flex: 0 1 60px; width: 60px; }
+.workshop-inline select, .workshop-bar select { max-width: min(260px, 56vw); }
+.workshop-list, .workshop-chat-log { list-style: none; margin: 0; padding: 0; overflow: auto; }
+.workshop-results { display: grid; gap: 7px; }
+.workshop-result { display: flex; gap: 10px; padding: 7px; border: 1px solid #805489; border-radius: 9px; background: #22132b; }
+.workshop-result img { width: 62px; height: 55px; object-fit: cover; border-radius: 5px; }
+.workshop-result details p, .workshop-playbook, .workshop-game p, .workshop-chat-results p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.workshop-result summary, .workshop-game summary, .workshop-checks summary, .workshop-chat-results summary { cursor: pointer; }
+.workshop-playbook { padding: 9px; background: #191124; border-radius: 7px; }
+.workshop-game { padding: 8px 0; border-bottom: 1px solid #9e6da638; }
+.workshop-game p { margin-top: 6px; }
+.workshop-game-record { max-height: 380px; overflow: auto; }
+/* The learning lifecycle on each game card (2026-12-22): one chip that glows while Steve works. */
+.learn-chip { display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; padding: 1px 9px; border-radius: 999px; font-size: 0.78em; font-weight: 600;
+  background: #f6e8ff; color: #7a3d96; border: 1px solid #d9b3ef; vertical-align: 1px; }
+.learn-chip--running { background: linear-gradient(90deg, #ffe3f6, #e9dcff, #ffe3f6); background-size: 200% 100%; animation: learn-shimmer 1.6s linear infinite;
+  box-shadow: 0 0 10px #f3a6ff88; color: #8a2e9e; }
+.learn-chip--failed { background: #fff0f0; color: #b23a48; border-color: #f2b8bf; }
+.learn-chip--waiting { background: #fff8e6; color: #9a6a10; border-color: #f1d18a; }
+.learn-chip--done { background: linear-gradient(135deg, #e8fff4, #f3e8ff); color: #2f8a62; border-color: #a9e6c9; box-shadow: 0 0 8px #b6f0d455; }
+@keyframes learn-shimmer { to { background-position: -200% 0; } }
+@media (prefers-reduced-motion: reduce) { .learn-chip--running { animation: none; } }
+.learn-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0; }
+.learn-from { font-size: 0.85em; }
+.learn-error { color: #b23a48; }
+.learn-waiting { color: #9a6a10; }
+.learn-all { display: flex; justify-content: flex-end; padding: 4px 0 8px; }
+.btn.glow { box-shadow: 0 0 10px #f3a6ff99; }
+.workshop-game-record article { padding: 8px 0; border-bottom: 1px solid #9e6da638; }
+.workshop-chat-log { max-height: min(54vh, 560px); padding: 3px 0; }
+.workshop-chat-log li { margin-bottom: 14px; }
+.workshop-chat-log p { white-space: pre-wrap; overflow-wrap: anywhere; padding: 8px 10px; border-radius: 10px; margin: 4px 0; }
+.workshop-line--brad { background: #4d2861; }
+.workshop-line--steve { background: #251835; border-left: 2px solid #d876b5; }
+.workshop-change { color: #ffc0e9; overflow-wrap: anywhere; }
+/* Steve's proposal and the Workshop's outcome (2026-12-19): his words are tagged as a proposal, and the outcome card is
+   the authoritative result, glowing green when applied and pink when refused. */
+.workshop-line--proposal { position: relative; }
+.workshop-proposal-tag { display: block; margin-bottom: 4px; font-size: .7rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: #d9a6ff; opacity: .85; }
+.workshop-outcome { display: grid; gap: 3px; margin: 6px 0 2px; padding: 8px 12px; border-radius: 10px; font-size: .88rem; overflow-wrap: anywhere;
+  animation: workshop-outcome-in .45s ease-out both; }
+.workshop-outcome strong { font-size: .92rem; letter-spacing: .02em; }
+.workshop-outcome-line { padding-left: 4px; }
+.workshop-outcome--applied { color: #d9ffe9; background: linear-gradient(135deg, #133a2bcc, #1d2b3acc); border: 1px solid #5cf0a8aa;
+  box-shadow: 0 0 14px #42e69a55, inset 0 0 10px #42e69a22; }
+.workshop-outcome--applied strong { color: #7dffc0; text-shadow: 0 0 8px #42e69a99; }
+.workshop-outcome--refused { color: #ffe0ef; background: linear-gradient(135deg, #3a1330cc, #2b1d3acc); border: 1px solid #ff7ac3aa;
+  box-shadow: 0 0 14px #ff5fb455, inset 0 0 10px #ff5fb422; }
+.workshop-outcome--refused strong { color: #ff9fd4; text-shadow: 0 0 8px #ff5fb499; }
+/* Cards Steve recommended, checked against the deck's pool: green grounded, amber unverified, pink not allowed. */
+.workshop-checked { display: grid; gap: 6px; margin: 6px 0 2px; padding: 9px 12px; border-radius: 10px; background: linear-gradient(135deg, #1e1533e6, #16203ae6);
+  border: 1px solid #b98cff66; box-shadow: 0 0 14px #9d6bff33; animation: workshop-outcome-in .45s ease-out both; }
+.workshop-checked > strong { font-size: .78rem; letter-spacing: .08em; text-transform: uppercase; color: #d9b8ff; text-shadow: 0 0 8px #b07cff88; }
+.workshop-checked-list { display: grid; gap: 5px; }
+.workshop-checked-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; padding: 3px 6px; border-radius: 8px; border-left: 3px solid transparent; }
+.workshop-checked-row .card-chip { font-weight: 600; }
+.workshop-checked-note { color: #e9dcff; opacity: .85; overflow-wrap: anywhere; }
+.workshop-checked-row--grounded { border-left-color: #5cf0a8; background: #42e69a14; }
+.workshop-checked-row--grounded .card-chip { box-shadow: 0 0 8px #42e69a66; }
+.workshop-checked-row--unverified { border-left-color: #ffc85c; background: #ffc85c14; }
+.workshop-checked-row--unverified .card-chip { box-shadow: 0 0 8px #ffc85c55; }
+.workshop-checked-row--ineligible { border-left-color: #ff7ac3; background: #ff5fb414; }
+.workshop-checked-row--ineligible .card-chip { box-shadow: 0 0 8px #ff5fb466; text-decoration: line-through; text-decoration-color: #ff9fd4aa; }
+@media (prefers-reduced-motion: reduce) { .workshop-checked { animation: none; } }
+@keyframes workshop-outcome-in { from { opacity: 0; transform: translateY(-4px) scale(.98); filter: brightness(1.6); } to { opacity: 1; transform: none; filter: none; } }
+@media (prefers-reduced-motion: reduce) { .workshop-outcome { animation: none; } }
+.workshop-conversation { display: grid; align-content: start; gap: 8px; }
+
+/* Workshop editor and deck breakdown */
+main#workspace[data-view="workshop"] { width: 100%; max-width: none; min-height: calc(100dvh - 72px); margin: 0; padding: clamp(12px, 2vw, 28px); box-sizing: border-box; }
+#workshop-panel { width: 100%; max-width: none; margin: 0; }
+.workshop-page [hidden] { display: none !important; }
+.workshop-library, #workshop-editor { display: grid; gap: 16px; min-width: 0; }
+.workshop-library-hero { min-height: 120px; }
+.workshop-deck-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 215px), 1fr)); gap: 14px; }
+.workshop-deck-tiles:empty, #workshop-status:empty { display: none; }
+
+.workshop-hero, .workshop-deck-tile.deck-box-hero {
+  position: relative;
+  background:
+    radial-gradient(circle at 6% 8%, #f6b7e499 0 1px, transparent 2px),
+    radial-gradient(circle at 88% 18%, #dcfff7a6 0 1px, transparent 2px),
+    linear-gradient(90deg, #160e25 0%, #28112bdc 29%, #21102a28 78%),
+    var(--workshop-art, none) center 28% / cover no-repeat, #382344;
+}
+#workshop-hero { min-height: clamp(185px, 26vw, 315px); align-items: end; }
+.workshop-hero-copy, .workshop-hero-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.workshop-hero-copy { display: grid; justify-items: start; }
+.workshop-hero-copy h1 { text-wrap: balance; }
+.workshop-hero-copy p { color: #f7e7ff; text-shadow: 0 2px 9px #15061c; }
+.workshop-hero-actions { padding: 7px; border-radius: 14px; background: #1c1029dd; border: 1px solid #a779b893; }
+.workshop-version-pick select { max-width: min(52vw, 290px); border: 1px solid #9667a7; border-radius: 8px; color: #fff2fb; background: #2a1735; padding: 7px; }
+.workshop-deck-tile.deck-box-hero {
+  width: 100%; min-height: 146px; padding: 12px; border: 1px solid #9864a7; border-radius: 14px; cursor: pointer;
+  text-align: left; color: #fff3fb; display: flex; align-items: end; justify-content: start;
+  transition: border-color .18s ease, box-shadow .18s ease, transform .18s ease;
+}
+.workshop-deck-tile:is(:hover, :focus-visible) { transform: translateY(-2px); border-color: #f9aee6; box-shadow: 0 8px 26px #d763be43; }
+.workshop-tile-info { display: grid; gap: 4px; text-shadow: 0 2px 8px #111; }
+.workshop-tile-info strong { font: 700 1.2rem/1.1 var(--heading-font); }
+.workshop-tile-info > span { font-size: .84rem; }
+
+.workshop-insights { display: grid; gap: 12px; }
+/* The Workshop deck is the canvas; the Brew dock supplies search results. */
+.workshop-deck-board { gap: 14px; padding: clamp(12px, 2vw, 22px); }
+.workshop-deck-board h2, .workshop-mana-group h3 { margin: 0; }
+.workshop-list { max-height: none; overflow: visible; display: grid; gap: 16px; }
+.workshop-mana-group { min-width: 0; }
+.workshop-mana-group h3 {
+  color: #f2d5ff; font-size: .98rem; margin-bottom: 7px; display: flex; align-items: center; gap: 10px;
+}
+.workshop-mana-group h3::after { content: ""; flex: 1; height: 1px; background: linear-gradient(90deg, #ab6dba8a, transparent); }
+.workshop-card-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 135px), 1fr));
+  gap: 10px; margin: 0; padding: 0; list-style: none;
+}
+.workshop-list .workshop-deck-card { display: block; position: relative; padding: 0; border: 0; min-width: 0; }
+.workshop-deck-card-art {
+  position: relative; display: block; width: 100%; min-height: 89px; aspect-ratio: 1.65;
+  overflow: hidden; isolation: isolate; padding: 0; text-align: left;
+  border: 1px solid #9667a4; border-radius: 9px; color: #fff;
+  background: linear-gradient(135deg, #4b2a5e, #261532); cursor: pointer;
+}
+.workshop-deck-card-art[draggable=true] { cursor: grab; }
+.workshop-deck-card-art[draggable=true]:active { cursor: grabbing; }
+.workshop-deck-card-art:is(:hover, :focus-visible) { border-color: #ffb8e5; box-shadow: 0 0 16px #e47ac34d; }
+.workshop-deck-card-art img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
+.workshop-deck-card-meta {
+  position: absolute; inset: auto 0 0; padding: 14px 7px 5px; display: grid; gap: 1px;
+  background: linear-gradient(transparent, #130d1bf3 44%);
+}
+.workshop-deck-card-name { font: 700 .84rem/1.15 var(--heading-font); overflow-wrap: anywhere; }
+.workshop-deck-card-type { font-size: .68rem; color: #d5b6e6; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.workshop-deck-card .mtg-pips { position: absolute; top: 4px; right: 4px; z-index: 2; }
+.workshop-deck-card.is-commander .workshop-deck-card-art { border-color: var(--gold); box-shadow: 0 0 14px rgba(247, 212, 160, .35); }
+.workshop-toolbar { gap: 8px 10px; }
+.workshop-filter-input { min-width: 150px; padding: 4px 9px; border-radius: 8px; border: 1px solid rgba(199, 160, 255, .3); background: rgba(15, 10, 24, .6); color: var(--text); font-size: .84rem; }
+.workshop-stats-bar {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px;
+  padding: 7px 10px; border-radius: 10px; background: rgba(18, 11, 28, .65); border: 1px solid rgba(199, 160, 255, .2);
+}
+.workshop-stats-summary { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.workshop-stat-pill {
+  padding: 2px 8px; border-radius: 999px; font-size: .78rem; font-weight: 700;
+  background: rgba(255, 255, 255, .06); border: 1px solid rgba(199, 160, 255, .25); color: #f2d5ff;
+}
+.workshop-stat-pill.is-ok { border-color: rgba(124, 232, 168, .45); color: #b9f7d2; background: rgba(22, 68, 48, .45); }
+.workshop-stat-pill.is-warn { border-color: rgba(255, 195, 112, .5); color: #ffe0a8; background: rgba(74, 48, 18, .45); }
+.workshop-stats-types { display: flex; flex-wrap: wrap; gap: 5px 10px; font-size: .76rem; color: #cfb5e0; }
+.workshop-type-count { white-space: nowrap; }
+.workshop-stats-curve { display: flex; align-items: flex-end; gap: 4px; height: 34px; }
+.workshop-curve-col { display: grid; justify-items: center; gap: 1px; }
+.workshop-curve-bar { width: 11px; border-radius: 3px 3px 0 0; background: linear-gradient(180deg, #ff8fd2, #9b64e6); }
+.workshop-curve-label { font-size: .62rem; line-height: 1; color: var(--muted); }
+.workshop-columns {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 255px), 1fr));
+  gap: 12px; align-items: start;
+}
+.workshop-column {
+  display: grid; gap: 5px; padding: 8px; border-radius: 12px;
+  background: rgba(16, 10, 26, .55); border: 1px solid rgba(199, 160, 255, .18);
+}
+.workshop-column--commander { border-color: rgba(247, 212, 160, .48); background: radial-gradient(ellipse at 10% 10%, rgba(247, 212, 160, .1), rgba(16, 10, 26, .6)); }
+.workshop-column h3 { margin: 0 0 2px; font-size: .86rem; color: #f2d5ff; letter-spacing: .02em; }
+.workshop-column--commander h3 { color: var(--gold); }
+.workshop-stack-list { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.workshop-stack-card { position: relative; display: flex; align-items: center; }
+.workshop-stack-btn {
+  position: relative; flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 7px;
+  padding: 5px 8px; border-radius: 8px; border: 1px solid rgba(173, 126, 206, .3);
+  background: #221430; color: #f7ecff; text-align: left; cursor: pointer; overflow: hidden;
+  transition: border-color .15s ease, transform .15s ease;
+}
+.workshop-stack-btn:is(:hover, :focus-visible) { border-color: #ffb8e5; transform: translateX(2px); }
+.workshop-stack-art {
+  position: absolute; inset: 0 0 0 auto; width: 46%; height: 100%; object-fit: cover; opacity: .38;
+  mask-image: linear-gradient(90deg, transparent, #000 55%); -webkit-mask-image: linear-gradient(90deg, transparent, #000 55%);
+  pointer-events: none;
+}
+.workshop-stack-qty {
+  position: relative; z-index: 1; flex: 0 0 auto; font-size: .74rem; font-weight: 800; color: #e2c7f7;
+  min-width: 22px; text-align: center;
+}
+.workshop-stack-info { position: relative; z-index: 1; flex: 1 1 auto; min-width: 0; display: grid; gap: 1px; }
+.workshop-stack-name { font-size: .82rem; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.workshop-stack-meta { font-size: .68rem; color: #c7acd9; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.workshop-stack-btn .mtg-pips { position: relative; z-index: 1; flex: 0 0 auto; }
+.workshop-stack-card .workshop-remove-card {
+  position: static; margin-left: 4px; min-width: 22px; min-height: 22px; padding: 0 5px; opacity: .75;
+}
+.workshop-stack-card .workshop-remove-card:hover { opacity: 1; }
+.mtg-pips { display: inline-flex; align-items: center; gap: 2px; }
+.mtg-pip {
+  display: inline-grid; place-items: center; min-width: 16px; height: 16px; padding: 0 3px;
+  border-radius: 999px; font-size: .65rem; font-weight: 800; line-height: 1;
+  border: 1px solid rgba(0, 0, 0, .45); box-shadow: 0 1px 2px rgba(0, 0, 0, .4);
+}
+.mtg-pip--W { background: #f8f1d4; color: #2b2416; }
+.mtg-pip--U { background: #a8d8ff; color: #0e2438; }
+.mtg-pip--B { background: #bdb1c9; color: #191220; }
+.mtg-pip--R { background: #f8a78e; color: #36120c; }
+.mtg-pip--G { background: #9ce0ae; color: #102a18; }
+.mtg-pip--C, .mtg-pip--num { background: #cfc9d6; color: #1d1924; }
+.workshop-copies, .workshop-remove-card {
+  position: absolute; top: 4px; display: grid; place-items: center; border: 1px solid #cb99d1b3;
+  border-radius: 6px; background: #21132ded; color: #ffeaf8; padding: 2px 5px; min-height: 22px;
+}
+.workshop-copies { left: 4px; font-size: .75rem; }
+.workshop-remove-card { right: 4px; min-width: 24px; cursor: pointer; }
+.workshop-remove-card:hover { background: #6b294a; }
+.workshop-drop-tools { display: flex; flex-wrap: wrap; gap: 7px; }
+.workshop-drop-zone {
+  border: 1px dashed #986aab; border-radius: 8px; background: #211629; color: #e3c5eb;
+  padding: 6px 10px; font: inherit;
+}
+.workshop-drop-zone.workshop-drop-active { background: #613254; border-color: #ffb7e6; color: #fff; }
+.workshop-deck-board.workshop-drop-active { outline: 2px solid #ffc3f1; outline-offset: 2px; background-color: #592e65; }
+.workshop-result[draggable=true] { cursor: grab; }
+.workshop-card-detail {
+  box-sizing: border-box; width: min(calc(100% - 28px), 490px); color: #f5e8fb; background: #2b1a37;
+  border: 1px solid #bb81c6; border-radius: 16px; box-shadow: 0 10px 45px #14071f;
+}
+.workshop-card-detail::backdrop { background: #110918a6; }
+.workshop-card-detail h2 { margin: 0; }
+.workshop-card-detail img { width: 100%; max-height: 320px; object-fit: cover; margin-top: 12px; border-radius: 8px; }
+#workshop-card-rules { white-space: pre-wrap; }
+.workshop-insights {
+  display: grid; gap: 12px;
+  background: radial-gradient(ellipse at 12% 0%, rgba(255, 116, 200, .12), transparent 55%),
+    radial-gradient(ellipse at 88% 100%, rgba(139, 92, 246, .14), transparent 55%), rgba(22, 13, 34, .78);
+  border: 1px solid rgba(214, 166, 255, .28);
+  box-shadow: 0 8px 30px rgba(8, 4, 16, .45), inset 0 1px 0 rgba(255, 255, 255, .06);
+  transition: border-color .2s ease, box-shadow .2s ease;
+}
+.workshop-insights:hover { border-color: rgba(255, 166, 232, .48); }
+.workshop-insights summary {
+  cursor: pointer; list-style: none; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  font: 700 1.08rem var(--heading-font); color: #f6dcff;
+}
+.workshop-insights summary::-webkit-details-marker { display: none; }
+.workshop-insights summary::after {
+  content: "▾"; font-size: .95rem; color: #d8b4f8; transition: transform .2s ease;
+}
+.workshop-insights[open] summary { margin-bottom: 6px; padding-bottom: 8px; border-bottom: 1px solid rgba(199, 160, 255, .16); }
+.workshop-insights[open] summary::after { transform: rotate(180deg); }
+.workshop-insights-hint {
+  margin-left: auto; font: 500 .78rem var(--body-font, system-ui); color: #bda5d6; letter-spacing: .03em;
+}
+@media (min-width: 761px) and (max-width: 1139px) {
+  body:has(#workspace[data-view="workshop"]) { --workshop-brew-width: clamp(270px, 32vw, 360px); }
+  body:not(.dock-folded):has(#workspace[data-view="workshop"]) .steve-dock { width: var(--workshop-brew-width); }
+  body:not(.dock-folded) main#workspace[data-view="workshop"] { width: calc(100% - var(--workshop-brew-width)); margin-inline: 0 auto; }
+}
+@media (max-width: 760px) {
+  .workshop-card-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 112px), 1fr)); }
+}

@@ -1,0 +1,52 @@
+/* ---- Inline WireSteve integration inside Planner window ---- */
+.pp-pol-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.pp-pol-head h2 {
+  margin: 0 auto 0 0;
+}
+.pp-ws-nav {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 6px;
+  margin: 4px 0 8px;
+  padding: 5px 8px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(201, 166, 255, 0.18);
+}
+.pp-ws-decision {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.77rem;
+  color: #e9dcff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pp-pol-top .pp-text {
+  flex: 1;
+}
+.pp-entry.ws-inline-match {
+  border-left-color: #72db9e;
+  background: linear-gradient(90deg, rgba(114, 219, 158, 0.11), transparent 80%);
+  box-shadow: 0 0 12px rgba(114, 219, 158, 0.12);
+}
+.pp-entry.ws-inline-unknown {
+  border-left-color: #f7c66a;
+  background: linear-gradient(90deg, rgba(247, 198, 106, 0.11), transparent 80%);
+  box-shadow: 0 0 12px rgba(247, 198, 106, 0.12);
+}
+.pp-entry.ws-inline-skip {
+  border-left-color: rgba(165, 150, 190, 0.45);
+  opacity: 0.76;
+}
+.pp-ws-checks {
+  padding-left: 1.4rem;
+  margin-top: 4px;
+}

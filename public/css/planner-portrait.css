@@ -1,5 +1,5 @@
 /* Vertical-monitor redesign for Steve's Planner popout (planner.html).
-   Scoped layer sitting after cockpit.css — preserves celestial purple/pink sparkle identity,
+   Scoped layer sitting after the shared and Planner styles — preserves celestial purple/pink sparkle identity,
    flattens nested box soup, makes header + timeline sticky, and un-squeezes Before/After on portrait displays. */
 
 body.planner-popout {

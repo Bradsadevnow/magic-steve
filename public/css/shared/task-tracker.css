@@ -1,0 +1,70 @@
+/* Planner → Task tracker (environment 33): the TASK TRACKER block Steve saw, one glowing row per line. */
+.pp-tracker { position: relative; overflow: hidden; border-color: color-mix(in srgb, #ff7ad9 38%, var(--border)); box-shadow: var(--surface-shadow), 0 0 24px -8px #ff7ad966; }
+.pp-tracker::before { content: ''; position: absolute; inset: 0; pointer-events: none; background: radial-gradient(120% 60% at 0% 0%, #ff7ad91f, transparent 60%), radial-gradient(90% 60% at 100% 100%, #7ad7ff1a, transparent 60%); }
+.pp-tracker > h2::after { content: ' ✦'; color: #ffb3ec; animation: pp-track-twinkle 2.4s ease-in-out infinite; }
+.pp-track-list { position: relative; display: grid; gap: 5px; }
+.pp-track-line { display: grid; grid-template-columns: 1.4em 5.6em 1fr; align-items: baseline; gap: 6px; padding: 5px 9px; border-radius: 10px; border: 1px solid var(--border); background: color-mix(in srgb, var(--glass-panel) 70%, transparent); font-size: .86rem; line-height: 1.35; }
+.pp-track-glyph { text-align: center; }
+.pp-track-label { font: 700 .66rem/1.6 var(--label); text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.pp-track-text { min-width: 0; overflow-wrap: anywhere; }
+.pp-track-line.kind-ready { border-color: #6dffb0aa; background: linear-gradient(90deg, #6dffb024, transparent 70%); animation: pp-track-ready 2.6s ease-in-out infinite; }
+.pp-track-line.kind-ready .pp-track-label { color: #6dffb0; }
+.pp-track-line.kind-warn { margin-left: 1.6em; border-color: #ffc85799; background: linear-gradient(90deg, #ffc8571f, transparent 75%); }
+.pp-track-line.kind-warn .pp-track-label { color: #ffc857; }
+.pp-track-line.kind-blocked { opacity: .78; border-style: dashed; }
+.pp-track-line.kind-pursuing .pp-track-label { color: #7ad7ff; }
+.pp-track-line.kind-done { border-color: #ffd86b88; background: linear-gradient(90deg, #ffd86b1f, transparent 70%); }
+.pp-track-line.kind-done .pp-track-label, .pp-track-line.kind-done .pp-track-glyph { color: #ffd86b; text-shadow: 0 0 8px #ffd86b99; }
+.pp-track-line.kind-note { grid-template-columns: 1fr; border: 0; background: none; padding: 2px 9px; font-size: .78rem; color: var(--muted); font-style: italic; }
+.pp-track-outcome { position: relative; margin: 2px 0 0; padding: 6px 10px; border-radius: 999px; font: 650 .8rem/1.4 var(--label); background: #ffffff0d; border: 1px solid var(--border); justify-self: start; }
+.pp-track-outcome.sched-took_ready { border-color: #6dffb0aa; color: #b8ffd8; box-shadow: 0 0 14px -4px #6dffb088; }
+.pp-track-outcome.sched-other_move, .pp-track-outcome.sched-passed { border-color: #c79bff99; color: #e2ccff; }
+.pp-track-outcome.is-early { border-color: #ff7a7aaa; color: #ffc4c4; }
+.pp-task-strip { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 4px; }
+.pp-task-chip { display: inline-flex; align-items: baseline; gap: 6px; padding: 4px 11px; border-radius: 999px; border: 1px solid var(--border); background: var(--glass-panel); font: 650 .74rem/1.4 var(--label); color: var(--muted); cursor: help; }
+.pp-task-chip strong { font-size: .95rem; color: var(--text); }
+.pp-task-chip.is-ready { border-color: #6dffb088; } .pp-task-chip.is-ready strong { color: #6dffb0; text-shadow: 0 0 10px #6dffb077; }
+.pp-task-chip.is-defer strong { color: #c79bff; }
+.pp-task-chip.is-done { border-color: #ffd86b88; } .pp-task-chip.is-done strong { color: #ffd86b; text-shadow: 0 0 10px #ffd86b77; }
+.pp-task-chip.is-drop strong { color: #7ad7ff; }
+.pp-task-chip.is-early { border-color: #ff7a7aaa; } .pp-task-chip.is-early strong { color: #ff9a9a; }
+.pp-task-chip.is-serves strong { color: #ffb3ec; }
+.pp-timeline-task { display: block; font: 650 .68rem/1.4 var(--label); }
+.pp-timeline-task.is-took { color: #6dffb0; }
+.pp-timeline-task.is-defer { color: #c79bff; }
+@keyframes pp-track-ready { 0%, 100% { box-shadow: 0 0 0 0 #6dffb000; } 50% { box-shadow: 0 0 14px -3px #6dffb077; } }
+@keyframes pp-track-twinkle { 0%, 100% { opacity: .35; } 50% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .pp-track-line.kind-ready, .pp-tracker > h2::after { animation: none; } }
+
+/* Execution attempts (environment 34): in progress shimmers amber, a divergence glows red, closed attempts are gems. */
+.pp-track-line.kind-progress { border-color: #ffb86b99; background: linear-gradient(100deg, #ffb86b26, #ffb86b08 45%, #ffb86b26 70%, transparent); background-size: 220% 100%; animation: pp-track-shimmer 2.8s linear infinite; }
+.pp-track-line.kind-progress .pp-track-label { color: #ffb86b; }
+.pp-track-line.kind-diverged { border-color: #ff7a7acc; background: linear-gradient(90deg, #ff7a7a2a, transparent 75%); box-shadow: 0 0 14px -5px #ff7a7aaa; }
+.pp-track-line.kind-diverged .pp-track-label { color: #ff9a9a; }
+.pp-track-line.kind-attempt { border-style: dotted; font-size: .8rem; }
+.pp-track-line.kind-attempt .pp-track-label { color: #c79bff; }
+.pp-attempt { position: relative; display: grid; gap: 2px; padding: 7px 10px; border-radius: 12px; border: 1px solid #ffb86b88; background: linear-gradient(120deg, #ffb86b1c, transparent 70%); }
+.pp-attempt strong { font: 700 .8rem/1.4 var(--label); color: #ffd3a3; }
+.pp-attempt.is-diverged { border-color: #ff7a7acc; box-shadow: 0 0 16px -6px #ff7a7acc; }
+.pp-attempt-div { margin: 2px 0 0; color: #ffb0b0; font-weight: 650; font-size: .82rem; }
+.pp-attempt-closed { position: relative; margin: 0; font: 650 .76rem/1.4 var(--label); color: #e2ccff; }
+.pp-attempt-closed.result-effect_observed { color: #ffd86b; text-shadow: 0 0 8px #ffd86b88; }
+.pp-attempt-closed.result-canceled { color: var(--muted); }
+.pp-timeline-task.is-attempt { color: #ffb86b; }
+.pp-timeline-task.is-attempt.is-off { color: #ff9a9a; }
+.pp-timeline-task.is-closed { color: #c79bff; }
+.table-chip.exec-diverged { border-color: #ff7a7acc; color: #ffc4c4; background: #ff7a7a22; box-shadow: 0 0 12px -4px #ff7a7acc; animation: pp-diverge-pulse 1.8s ease-in-out 3; }
+.table-chip.exec-closed { color: #e2ccff; }
+.table-chip.exec-closed.result-effect_observed { color: #ffd86b; border-color: #ffd86b88; }
+@keyframes pp-track-shimmer { from { background-position: 100% 0; } to { background-position: -120% 0; } }
+@keyframes pp-diverge-pulse { 50% { box-shadow: 0 0 20px -2px #ff7a7aee; } }
+@media (prefers-reduced-motion: reduce) { .pp-track-line.kind-progress, .table-chip.exec-diverged { animation: none; } }
+
+/* Environment 46: a criteria advisory in the planner — a soft amber glow, for review only. */
+.table-advisory {
+  color: color-mix(in srgb, #f6c177 80%, var(--heading-lilac));
+  text-shadow: 0 0 6px color-mix(in srgb, #f6c177 45%, transparent);
+  border-left: 2px solid color-mix(in srgb, #f6c177 60%, transparent);
+  padding-left: .45rem;
+  margin-top: .15rem;
+}

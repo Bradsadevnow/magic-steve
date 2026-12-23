@@ -1,4 +1,4 @@
-/* Phase 1 unified application shell — scoped layer sitting beside legacy cockpit.css.
+/* Phase 1 unified application shell — scoped layer sitting after the feature styles.
    Preserves Magic Steve's celestial purple/pink sparkle identity while keeping instrumentation crisp. */
 
 :root {

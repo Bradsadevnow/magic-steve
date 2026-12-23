@@ -1,0 +1,102 @@
+:root {
+  color-scheme: dark;
+  --bg: #17111e;
+  --panel: #23192b;
+  --panel-2: #30233a;
+  --well: #19121f;
+  --border: #5b4267;
+  --text: #fff1e6;
+  --muted: #cbb9ce;
+  --accent: #ffafd8;
+  --accent-soft: #482e54;
+  --pink: #ff74c8;
+  --green: #8ce5b6;
+  --amber: #f6c780;
+  --red: #ffa0af;
+  --label: ui-rounded, "Segoe UI", system-ui, sans-serif;
+  --radius-panel: 15px;
+  --radius-control: 9px;
+  --glass-panel: rgb(35 25 43 / .68);
+  --glass-well: rgb(19 13 27 / .64);
+  --surface-raised: linear-gradient(145deg, rgb(56 34 67 / .74), var(--glass-panel) 72%);
+  --surface-shadow: 0 12px 36px #0f09194d;
+  --dialog-backdrop: #100a17bf;
+  --selection: linear-gradient(110deg, #634276, #482d57);
+  --gold: #f7d4a0;
+  --glitter-gradient: linear-gradient(120deg, #ffaddd 2%, #f58ad5 52%, #c9a6ff 100%);
+  font: 15px/1.5 system-ui, sans-serif;
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body {
+  margin: 0;
+  min-height: 100dvh;
+  color: var(--text);
+  background:
+    linear-gradient(90deg, rgb(19 12 27 / .48), rgb(17 11 26 / .55) 54%, rgb(26 13 34 / .28)),
+    url("/assets/midnight-observatory.jpg") right center / cover no-repeat fixed,
+    var(--bg);
+}
+button, input, select, textarea { font: inherit; }
+button, a, input, textarea, summary { -webkit-tap-highlight-color: transparent; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+input[type="checkbox"] { accent-color: var(--pink); }
+h1, h2, h3, h4, p { margin: 0; }
+.btn, .view-btn, summary { font-family: var(--label); }
+
+h1, h2, h3, h4 {
+  font-family: var(--heading-font);
+  line-height: 1.25;
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
+
+h1, #chat-title {
+  color: var(--heading-gold);
+  font-weight: 760;
+  letter-spacing: .012em;
+}
+
+h1::before, #chat-title::before {
+  content: "✦" / "";
+  display: inline-block;
+  margin-inline-end: .48em;
+  color: var(--heading-rose);
+  font: .6em/1 system-ui, sans-serif;
+  vertical-align: .19em;
+}
+
+h2 { color: var(--heading-lilac); font-weight: 720; }
+h3, h4 { color: var(--heading-rose); font-weight: 670; }
+:is(h2, h3, h4) .pill, :is(h2, h3, h4) .subtext { font-family: var(--label); }
+
+.nerdstats-section > summary,
+.identity-section-title, .reaction-group-title,
+.imagination-asset-group-title, .memory-list-heading {
+  font-family: var(--heading-font);
+}
+
+.muted, .subtext { color: var(--muted); }
+/* Small status lines speak in the cockpit's handwriting too, in a soft lilac instead of plain gray (Brad, 2026-12-10). */
+.subtext { font-size: .78rem; font-weight: 450; font-family: var(--heading-font); color: color-mix(in srgb, var(--muted) 72%, var(--heading-lilac)); letter-spacing: .01em; }
+
+main { width: min(100% - 48px, 1180px); margin: 25px auto 32px; }
+@media (min-width: 1140px) {
+  :root { --rail-w: 68px; }
+  body { display: grid; align-items: start; }
+  body > main { grid-column: 1; grid-row: 1; }
+}
+
+@media (max-width: 760px) {
+  main { width: calc(100% - 28px); margin-top: 14px; }
+}
+
+@media (forced-colors: active) {
+  body { background: Canvas; }
+}
+:root { --dock-w: clamp(330px, 27vw, 430px); --dock-folded: 58px; }
+@media (min-width: 1140px) {
+  body { grid-template-columns: minmax(0, 1fr) var(--dock-w) var(--rail-w); }
+  main { width: calc(100% - 36px); max-width: 1500px; }
+}

@@ -1,0 +1,71 @@
+.memory-hero {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 18px 20px;
+  border-radius: 16px;
+  border: 1px solid #72497a;
+  background: radial-gradient(circle at top right, #f472b622, transparent 55%),
+    radial-gradient(circle at bottom left, #38bdf818, transparent 50%),
+    linear-gradient(145deg, #21152c, #171022);
+  box-shadow: 0 10px 30px #08040e66;
+}
+.memory-hero-copy h1 { margin: 0 0 4px; font-size: 1.35rem; }
+.memory-hero-copy p { margin: 0; font-size: .84rem; }
+.memory-hero-stats { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.memory-stat-pill {
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-size: .78rem;
+  font-weight: 700;
+  background: #f472b61f;
+  border: 1px solid #f472b655;
+  color: #fbcfe8;
+}
+.memory-stat-pill--cyan { background: #38bdf81a; border-color: #38bdf855; color: #bae6fd; }
+.memory-stat-pill--violet { background: #a855f71f; border-color: #a855f755; color: #e9d5ff; }
+
+.memory-card {
+  position: relative;
+  border-radius: 14px;
+  padding: 15px;
+  background: linear-gradient(180deg, #1b1326, #16101f);
+  border-top: 2px solid var(--border);
+}
+.memory-card--proposals { border-top-color: #f472b6; }
+/* The proposals card was the one plain browser disclosure left on the Memory page; it now heads like the other cards. */
+.memory-card--proposals > summary { display: flex; align-items: center; gap: 10px; cursor: pointer; list-style: none; color: var(--heading-lilac); font-weight: 720; font-size: .98rem; }
+.memory-card--proposals > summary::-webkit-details-marker { display: none; }
+.memory-card--proposals > summary .memory-proposals-title { flex: 1; }
+.memory-card--proposals > summary::after { content: "▾"; display: grid; place-items: center; width: 26px; height: 26px; border: 1px solid var(--border); border-radius: 8px; color: var(--muted); font-size: .9rem; transform: rotate(-90deg); transition: transform .2s ease, color .2s ease; }
+.memory-card--proposals[open] > summary::after { transform: none; }
+.memory-card--proposals > summary:hover::after { color: var(--text); border-color: color-mix(in srgb, var(--pink) 50%, var(--border)); }
+.memory-card--proposals > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 8px; }
+.memory-card--proposals[open] > summary { margin-bottom: 10px; }
+.memory-card--facts { border-top-color: #38bdf8; }
+.memory-card--identity { border-top-color: #c084fc; }
+
+.memory-explorer {
+  --edge-source: #81d7ed;
+  --edge-recall: #ff9dcc;
+  display: grid;
+  gap: 12px;
+}
+.memory-map-heading, .memory-map-footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.memory-map-heading h2 { margin: 0; }
+.memory-view-switch { display: flex; gap: 3px; padding: 3px; border-radius: 10px; background: #100c17; }
+.memory-view-switch [aria-pressed="true"] { background: #3b264b; color: #ffc7eb; border-color: #735085; }
+.memory-map-filters { display: grid; grid-template-columns: minmax(170px, 2fr) repeat(5, minmax(0, 1fr)); gap: 8px; }
+.memory-map-filters label { display: grid; min-width: 0; gap: 3px; color: var(--muted); font-size: .77rem; }
+.memory-map-filters :is(input, select) { width: 100%; min-width: 0; }
+.memory-map-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.memory-map-main { display: grid; min-width: 0; align-content: start; gap: 8px; }
+.memory-map-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

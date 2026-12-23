@@ -1,6 +1,6 @@
 /* Phase 3: Shared workspace polish across Review, Workshop, Laboratory, and Settings.
    Brings the remaining destinations into the same calm celestial tonal language as Play, Cognition,
-   and the vertical Planner popout without modifying legacy cockpit.css. */
+   and the vertical Planner popout. */
 
 body.shell-enabled #workspace > section.settings {
   max-width: 1520px;

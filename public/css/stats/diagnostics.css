@@ -1,0 +1,19 @@
+.stats-diagnostics { margin-top: 1rem; }
+.stats-diagnostics details, .trace-route { margin-block: .65rem; }
+.trace-route { border-block-start: 1px solid #936aba80; padding-block-start: .65rem; }
+.trace-route label { display: inline-flex; gap: .5rem; align-items: center; margin-inline-end: .5rem; }
+.trace-route input { max-width: 7rem; }
+.trace-scroll { overflow-x: auto; }
+.trace-table { width: 100%; border-collapse: collapse; text-align: left; }
+.trace-table th, .trace-table td { padding: .4rem .55rem; border-bottom: 1px solid #936aba50; }
+.trace-run, .trace-trial { padding: .6rem .8rem; border: 1px solid #936aba70; border-radius: .65rem; background: #9153c21a; }
+.trace-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 21rem), 1fr)); gap: .7rem; }
+.trace-pair pre { max-height: 22rem; overflow: auto; }
+#table-mind-grid[hidden] { display: none; }
+
+.ws-comp-allow { border-color: rgba(114, 219, 158, 0.52); background: rgba(114, 219, 158, 0.08); }
+.ws-comp-hold { border-color: rgba(244, 120, 132, 0.62); background: rgba(244, 120, 132, 0.11); }
+.ws-comp-advisory { border-color: rgba(247, 198, 106, 0.52); background: rgba(247, 198, 106, 0.09); }
+.ws-comp-badge-allow { color: #adffc7; background: rgba(114, 219, 158, 0.22); }
+.ws-comp-badge-hold { color: #ffb3bf; background: rgba(244, 120, 132, 0.25); }
+.ws-comp-badge-advisory { color: #ffe2a3; background: rgba(247, 198, 106, 0.22); }
