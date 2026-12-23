@@ -192,7 +192,7 @@ function gauntletDeps(root, script) {
         assert.equal(input.file, false, 'benchmark games are never filed');
         assert.equal(table.emptyMemory, true, 'deck memory empty');
         const outcome = script.shift();
-        played.push(`${table.opponent.id}:${outcome}`);
+        played.push(`${table.deck.id === 'jund' ? '' : table.deck.id + '>'}${table.opponent.id}:${outcome}`);
         const result = outcome === 'stalled' ? { end_reason: 'stalled', winner: 'unknown', events: 1 }
           : { end_reason: outcome === 'win' ? 'game_over' : 'player_dead', winner: outcome === 'win' ? 'steve' : 'opponent', events: 1 };
         game = { id: `g${played.length}`, busy: false, status: 'finished', result, totals: { decisions: 3 }, done: Promise.resolve() };
@@ -232,4 +232,55 @@ test('a gauntlet refuses an even match length, a pod and the mirror', async t =>
   await assert.rejects(runs.start({ ...base, format: 'commander', pod: true }), /pods/);
   await assert.rejects(runs.start({ ...base, opponents: ['mirror'] }), /mirror/);
   assert.equal(runs.busy(), false);
+});
+
+// Pairings (2026-12-23, Brad): a roulette is many Steve decks against one, a matrix every pair, and either can play a
+// fixed number of games a pairing or repeat until stopped.
+test('a roulette plays each of Steve\'s decks against the one opponent, and a matrix plays every pair in order', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'steve-roulette-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const base = { format: 'modern', run: 'benchmark', deck_memory: 'empty', provider: 'local', temperature: 0.2 };
+  const roulette = gauntletDeps(root, ['win', 'loss', 'stalled', 'win']);
+  let runs = createCommanderRuns(roulette.deps);
+  const run = await runs.start({ ...base, steves: ['jund', 'burn', 'scales'], opponents: ['tempo'], best_of: 1 });
+  assert.equal(run.setup.steve, null);
+  assert.deepEqual(run.setup.steves, ['jund', 'burn', 'scales']);
+  assert.equal(run.setup.count, 3);
+  for (let i = 0; i < 100 && runs.busy(); i++) await delay(20);
+  assert.deepEqual(roulette.played, ['tempo:win', 'burn>tempo:loss', 'scales>tempo:stalled', 'scales>tempo:win']);
+  let [stored] = createCommanderRuns(roulette.deps).list();
+  assert.deepEqual(stored.matches.map(m => [m.steve_ref, m.ref, m.steve, m.opponent, m.status]),
+    [['jund', 'tempo', 1, 0, 'won'], ['burn', 'tempo', 0, 1, 'lost'], ['scales', 'tempo', 1, 0, 'won']]);
+  assert.deepEqual(stored.settings.seats.steves.map(s => s.name), ['Jund', 'Burn', 'Scales']);
+  assert.deepEqual(stored.games.map(g => g.steve_deck), ['jund', 'burn', 'scales', 'scales']);
+
+  const matrix = gauntletDeps(root, ['win', 'loss', 'loss', 'loss', 'win', 'win', 'loss', 'win']);
+  runs = createCommanderRuns(matrix.deps);
+  await runs.start({ ...base, steves: ['jund', 'burn'], opponents: ['tempo', 'scales'], games: 2 });
+  for (let i = 0; i < 100 && runs.busy(); i++) await delay(20);
+  assert.deepEqual(matrix.played, ['tempo:win', 'tempo:loss', 'scales:loss', 'scales:loss', 'burn>tempo:win', 'burn>tempo:win', 'burn>scales:loss', 'burn>scales:win']);
+  [stored] = createCommanderRuns(matrix.deps).list().filter(r => r.setup.games);
+  assert.equal(stored.setup.games, 2);
+  assert.equal(stored.setup.best_of, undefined);
+  assert.deepEqual(stored.matches.map(m => [m.steve, m.opponent, m.status]), [[1, 1, 'played'], [0, 2, 'played'], [2, 0, 'played'], [1, 1, 'played']]);
+});
+
+test('a repeating run starts its pairings over until stopped, and a run refuses too many pairings', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'steve-repeat-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const { played, deps } = gauntletDeps(root, Array(50).fill('win'));
+  deps.pause = () => delay(1); // the fake games settle in microtasks; let the test's timers run between them
+  const runs = createCommanderRuns(deps);
+  const base = { format: 'modern', run: 'benchmark', deck_memory: 'empty', provider: 'local', temperature: 0.2 };
+  await assert.rejects(runs.start({ ...base, steves: Array.from({ length: 13 }, (_, i) => 's' + i), opponents: Array.from({ length: 12 }, (_, i) => 'o' + i) }), /144 pairings/);
+  await assert.rejects(runs.start({ ...base, steves: ['jund'], opponents: ['tempo'], games: 0 }), /1 to 100 games/);
+  await runs.start({ ...base, steves: ['jund', 'burn'], opponents: ['tempo'], best_of: 1, repeat: true });
+  for (let i = 0; i < 200 && played.length < 5; i++) await delay(5);
+  runs.stop();
+  for (let i = 0; i < 100 && runs.busy(); i++) await delay(20);
+  const [stored] = createCommanderRuns(deps).list();
+  assert.equal(stored.status, 'stopped');
+  assert.ok(stored.round >= 3, 'played into a third round');
+  assert.deepEqual(stored.matches.slice(0, 4).map(m => [m.steve_ref, m.round]), [['jund', 1], ['burn', 1], ['jund', 2], ['burn', 2]]);
+  assert.equal(stored.games.find(g => g.round === 2)?.steve_deck, 'jund');
 });

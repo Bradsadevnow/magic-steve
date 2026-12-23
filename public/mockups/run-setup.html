@@ -1,0 +1,445 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Run Setup · mockup</title>
+<link rel="icon" href="/assets/steve-sticker.png" />
+<link rel="stylesheet" href="/css/headings.css" />
+<link rel="stylesheet" href="/css/shared/base.css" />
+<link rel="stylesheet" href="/css/shared/controls.css" />
+<style>
+/* Mockup of the Run Setup redesign (2026-12-23). Nothing here starts a run: decks are read from
+   /api/commander/decks, the results board is sample data. */
+:root { --lane-steve: #ff8fd6; --lane-opp: #b9a2ff; --cell-lo: #6a2c4a; --cell-hi: #2f8a6a; }
+body { margin: 0; min-height: 100vh; overflow-x: hidden; }
+.sky { position: fixed; inset: 0; pointer-events: none; z-index: 0; overflow: hidden; }
+.sky i { position: absolute; width: 3px; height: 3px; border-radius: 50%; background: #fff; opacity: .0; animation: twinkle 4s infinite ease-in-out; box-shadow: 0 0 6px #ffd6f2; }
+@keyframes twinkle { 0%,100% { opacity: 0; transform: scale(.6); } 50% { opacity: .85; transform: scale(1.2); } }
+.page { position: relative; z-index: 1; max-width: 1240px; margin: 0 auto; padding: 22px 22px 120px; display: grid; gap: 18px; }
+.mock-flag { justify-self: start; font: 600 .75rem var(--label); color: var(--heading-ink); background: var(--glitter-gradient); padding: 4px 10px; border-radius: 99px; box-shadow: 0 0 14px #ff9bd955; }
+.card { background: var(--surface-raised); border: 1px solid var(--border); border-radius: var(--radius-panel); box-shadow: var(--surface-shadow); padding: 18px 20px; backdrop-filter: blur(6px); }
+h1.title { font-family: var(--heading-font); margin: 0; font-size: 2rem; background: linear-gradient(100deg, #ffd0e8, #ffdfaa 40%, #e9d5ff 70%, #ffd0e8); background-size: 250% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: shimmer 6s linear infinite; }
+@keyframes shimmer { to { background-position: -250% 0; } }
+h2 { font-family: var(--heading-font); color: var(--heading-gold); margin: 0 0 10px; font-size: 1.15rem; display: flex; align-items: center; gap: 8px; }
+h2 .n { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--glitter-gradient); color: var(--heading-ink); font-size: .8rem; }
+.sub { color: var(--muted); font-size: .88rem; margin: 2px 0 0; }
+.head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+.pills { display: flex; gap: 6px; flex-wrap: wrap; }
+.pill { font: 600 .75rem var(--label); padding: 4px 10px; border-radius: 99px; border: 1px solid var(--border); background: var(--glass-well); color: var(--muted); }
+.pill.ok { color: var(--green); border-color: #4f8c6e; box-shadow: 0 0 10px #8ce5b633; }
+.pill.bad { color: var(--red); }
+.seg { display: inline-flex; background: var(--glass-well); border: 1px solid var(--border); border-radius: 99px; padding: 3px; gap: 2px; }
+.seg button { border: 0; background: none; color: var(--muted); font: 600 .82rem var(--label); padding: 6px 12px; border-radius: 99px; cursor: pointer; transition: .2s; }
+.seg button.on { background: var(--selection); color: var(--text); box-shadow: 0 0 12px #ff9bd944, inset 0 0 0 1px #ffafd866; }
+
+/* 1 · shapes */
+.shapes { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; margin: 6px 0 16px; }
+.shape { position: relative; text-align: left; border: 1px solid var(--border); background: var(--glass-well); color: var(--text); border-radius: 13px; padding: 10px 12px; cursor: pointer; font-family: var(--label); transition: transform .15s, box-shadow .2s, border-color .2s; overflow: hidden; }
+.shape:hover { transform: translateY(-2px); }
+.shape b { display: block; font-size: .95rem; }
+.shape small { color: var(--muted); font-size: .74rem; }
+.shape .ico { font-size: 1.2rem; float: right; }
+.shape.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), 0 0 22px #ff8fd655; }
+.shape.on::after { content: ""; position: absolute; inset: 0; background: linear-gradient(115deg, transparent 30%, #ffffff22 50%, transparent 70%); background-size: 250% 100%; animation: shimmer 2.6s linear infinite; pointer-events: none; }
+.lanes { display: grid; grid-template-columns: 1fr auto 1fr; gap: 14px; align-items: stretch; }
+.lane { border-radius: 14px; padding: 12px; background: var(--glass-well); border: 1px dashed var(--border); min-height: 150px; display: flex; flex-direction: column; gap: 8px; }
+.lane.steve { border-color: #ff8fd688; }
+.lane.opp { border-color: #b9a2ff88; }
+.lane-head { display: flex; justify-content: space-between; align-items: center; font: 700 .9rem var(--label); }
+.lane.steve .lane-head { color: var(--lane-steve); }
+.lane.opp .lane-head { color: var(--lane-opp); }
+.lane-head small { color: var(--muted); font-weight: 500; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip { position: relative; width: 132px; height: 84px; border-radius: 11px; overflow: hidden; border: 1px solid #ffffff22; background: #2a1d33 center/cover; box-shadow: 0 4px 14px #0007; animation: pop .35s cubic-bezier(.3,1.6,.5,1); }
+@keyframes pop { from { transform: scale(.6); opacity: 0; } }
+.chip::before { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, transparent 30%, #120a19ee); }
+.chip .nm { position: absolute; left: 7px; right: 7px; bottom: 6px; font: 700 .74rem/1.15 var(--label); color: #fff; text-shadow: 0 1px 3px #000; }
+.chip .pips { position: absolute; top: 5px; left: 6px; display: flex; gap: 2px; }
+.chip .x { position: absolute; top: 4px; right: 4px; width: 20px; height: 20px; border-radius: 50%; border: 0; background: #0009; color: #fff; cursor: pointer; font-size: .7rem; opacity: 0; transition: .15s; }
+.chip:hover .x { opacity: 1; }
+.lane.steve .chip { box-shadow: 0 0 0 1px #ff8fd655, 0 0 16px #ff8fd633; }
+.lane.opp .chip { box-shadow: 0 0 0 1px #b9a2ff55, 0 0 16px #b9a2ff33; }
+.add { width: 132px; height: 84px; border-radius: 11px; border: 1.5px dashed var(--border); background: none; color: var(--muted); font: 600 .8rem var(--label); cursor: pointer; transition: .2s; }
+.add:hover, .add.target { color: var(--text); border-color: var(--accent); box-shadow: 0 0 16px #ff8fd644; }
+.lane-tools { margin-top: auto; display: flex; gap: 6px; flex-wrap: wrap; }
+.mini { border: 1px solid var(--border); background: none; color: var(--muted); font: 600 .72rem var(--label); padding: 3px 9px; border-radius: 99px; cursor: pointer; }
+.mini:hover { color: var(--text); border-color: var(--accent); }
+.vs { align-self: center; display: grid; place-items: center; gap: 6px; text-align: center; }
+.vs .orb { width: 56px; height: 56px; border-radius: 50%; display: grid; place-items: center; font: 800 1rem var(--heading-font); color: var(--heading-ink); background: var(--glitter-gradient); box-shadow: 0 0 24px #ff8fd677; animation: bob 3s ease-in-out infinite; }
+@keyframes bob { 50% { transform: translateY(-4px) rotate(-4deg); } }
+.vs small { color: var(--muted); font: 600 .72rem var(--label); max-width: 110px; }
+.pip { width: 13px; height: 13px; border-radius: 50%; display: inline-block; box-shadow: 0 0 6px currentColor; border: 1px solid #0006; }
+.pip.W { background: #f8f1d8; color: #f8f1d8; } .pip.U { background: #6fb6f2; color: #6fb6f2; } .pip.B { background: #8a7a8f; color: #b9a6c4; }
+.pip.R { background: #f2746a; color: #f2746a; } .pip.G { background: #6fcf8a; color: #6fcf8a; } .pip.C { background: #c9c3cf; color: #c9c3cf; }
+.row { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; margin-top: 14px; }
+.row label { font: 600 .82rem var(--label); color: var(--muted); display: flex; gap: 8px; align-items: center; }
+.pairgrid { display: inline-grid; gap: 3px; vertical-align: middle; }
+.pairgrid i { width: 9px; height: 9px; border-radius: 3px; background: var(--accent); box-shadow: 0 0 6px #ff8fd699; animation: pop .3s backwards; }
+.toggle { position: relative; width: 40px; height: 22px; border-radius: 99px; background: #3a2a44; border: 1px solid var(--border); cursor: pointer; transition: .2s; flex: none; }
+.toggle::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--muted); transition: .2s; }
+.toggle.on { background: linear-gradient(90deg, #c45fa8, #ff8fd6); box-shadow: 0 0 12px #ff8fd666; }
+.toggle.on::after { left: 20px; background: #fff; }
+
+/* drawer */
+.drawer { margin-top: 14px; border-radius: 14px; border: 1px solid var(--border); background: var(--glass-well); padding: 12px; display: none; }
+.drawer.open { display: block; animation: slide .25s ease-out; }
+@keyframes slide { from { opacity: 0; transform: translateY(-6px); } }
+.drawer-head { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+.drawer-head input, .drawer-head select, select.inp, input.inp { background: var(--well); border: 1px solid var(--border); color: var(--text); border-radius: var(--radius-control); padding: 6px 10px; font: .85rem var(--label); }
+.drawer-head input { flex: 1; min-width: 180px; }
+.pipf { display: flex; gap: 4px; }
+.pipf button { border: 1px solid transparent; background: none; padding: 3px; border-radius: 50%; cursor: pointer; opacity: .45; transition: .15s; }
+.pipf button.on { opacity: 1; border-color: var(--accent); }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; max-height: 330px; overflow: auto; padding: 2px; }
+.tile { position: relative; height: 96px; border-radius: 11px; overflow: hidden; border: 1px solid #ffffff1a; background: #2a1d33 center/cover; cursor: pointer; text-align: left; padding: 0; color: #fff; transition: transform .15s, box-shadow .2s; }
+.tile:hover { transform: translateY(-2px) scale(1.02); box-shadow: 0 0 18px #ff8fd655; }
+.tile::before { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, transparent 25%, #120a19f0); }
+.tile .nm { position: absolute; left: 8px; right: 8px; bottom: 6px; font: 700 .76rem/1.15 var(--label); }
+.tile .nm small { display: block; color: var(--muted); font-weight: 500; font-size: .68rem; }
+.tile .pips { position: absolute; top: 6px; left: 7px; display: flex; gap: 2px; }
+.tile .in { position: absolute; top: 6px; right: 6px; font: 700 .66rem var(--label); padding: 2px 7px; border-radius: 99px; background: var(--glitter-gradient); color: var(--heading-ink); }
+
+/* 2 · how steve plays */
+.groups { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+.group { background: var(--glass-well); border: 1px solid var(--border); border-radius: 13px; padding: 12px; display: grid; gap: 10px; align-content: start; }
+.group h3 { margin: 0; font: 700 .88rem var(--label); color: var(--heading-lilac); display: flex; justify-content: space-between; align-items: center; }
+.field { display: grid; gap: 4px; font: 600 .76rem var(--label); color: var(--muted); }
+.switch { display: flex; justify-content: space-between; align-items: center; gap: 8px; font: 600 .8rem var(--label); color: var(--text); }
+.switch small { display: block; color: var(--muted); font-weight: 500; font-size: .7rem; }
+.badge { font: 700 .68rem var(--label); padding: 3px 8px; border-radius: 99px; }
+.badge.mem-on { color: #3a1020; background: linear-gradient(90deg, #ffc56b, #ff8fb1); box-shadow: 0 0 14px #ff9f8f88; animation: pulse 1.6s ease-in-out infinite; }
+.badge.mem-off { color: var(--green); border: 1px solid #4f8c6e; }
+@keyframes pulse { 50% { box-shadow: 0 0 22px #ffb36bcc; } }
+.preset { border: 1px solid var(--accent); color: var(--accent); background: none; font: 700 .76rem var(--label); padding: 5px 12px; border-radius: 99px; cursor: pointer; }
+.preset:hover { background: var(--accent-soft); box-shadow: 0 0 14px #ff8fd655; }
+
+/* 3 · results */
+.live { display: grid; grid-template-columns: auto 1fr auto; gap: 14px; align-items: center; padding: 12px; border-radius: 13px; background: linear-gradient(120deg, #4a2552aa, #2a1d3aaa); border: 1px solid #ff8fd666; box-shadow: 0 0 24px #ff8fd633; margin-bottom: 14px; }
+.live .dot { width: 12px; height: 12px; border-radius: 50%; background: #ff6fb5; box-shadow: 0 0 0 0 #ff6fb5; animation: beacon 1.6s infinite; }
+@keyframes beacon { 70% { box-shadow: 0 0 0 12px #ff6fb500; } }
+.live b { font-family: var(--label); }
+.live .bar { height: 6px; border-radius: 99px; background: #ffffff14; overflow: hidden; margin-top: 6px; }
+.live .bar i { display: block; height: 100%; width: 38%; background: var(--glitter-gradient); box-shadow: 0 0 10px #ff8fd6; }
+.matrix { overflow: auto; }
+table.mx { border-collapse: separate; border-spacing: 4px; font: 600 .78rem var(--label); }
+.mx th { color: var(--muted); font-weight: 600; padding: 4px 6px; white-space: nowrap; }
+.mx thead th { writing-mode: vertical-rl; transform: rotate(180deg); text-align: left; height: 118px; vertical-align: bottom; }
+.mx tbody th { text-align: right; color: var(--lane-steve); }
+.mx td { width: 46px; height: 38px; text-align: center; border-radius: 8px; color: #fff; position: relative; transition: transform .15s; cursor: default; }
+.mx td:hover { transform: scale(1.12); z-index: 2; box-shadow: 0 0 14px #fff5; }
+.mx td.empty { background: #ffffff08; color: #ffffff30; }
+.mx td.now { outline: 2px solid #ff8fd6; box-shadow: 0 0 18px #ff8fd6aa; animation: pulse 1.6s infinite; }
+.mx td.tot, .mx th.tot { color: var(--heading-gold); }
+.mx td small { display: block; font-size: .6rem; opacity: .75; }
+.past { display: grid; gap: 8px; margin-top: 14px; }
+.past-row { display: grid; grid-template-columns: 1fr auto; gap: 10px; align-items: center; padding: 10px 12px; border-radius: 12px; background: var(--glass-well); border: 1px solid var(--border); }
+.past-row b { font-family: var(--label); }
+.past-row small { color: var(--muted); display: block; }
+
+/* summary bar */
+.summary { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 5; width: min(1196px, calc(100% - 44px)); display: flex; align-items: center; gap: 14px; padding: 12px 14px 12px 18px; border-radius: 18px; background: #24182eee; border: 1px solid #ff8fd677; box-shadow: 0 10px 40px #0009, 0 0 30px #ff8fd633; backdrop-filter: blur(10px); }
+.summary .txt { flex: 1; font: 600 .92rem var(--label); display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; }
+.summary .txt span { white-space: nowrap; }
+.summary .txt .dim { color: var(--muted); }
+.run { position: relative; border: 0; cursor: pointer; font: 800 1rem var(--heading-font); color: var(--heading-ink); padding: 12px 26px; border-radius: 14px; background: var(--glitter-gradient); box-shadow: 0 0 22px #ff8fd688; overflow: hidden; }
+.run::after { content: ""; position: absolute; inset: 0; background: linear-gradient(115deg, transparent 35%, #fff7 50%, transparent 65%); background-size: 250% 100%; animation: shimmer 2.2s linear infinite; }
+.run:disabled { filter: grayscale(.7) brightness(.7); cursor: not-allowed; }
+.toast { position: fixed; left: 50%; bottom: 96px; transform: translate(-50%, 20px); opacity: 0; transition: .3s; z-index: 6; background: var(--glitter-gradient); color: var(--heading-ink); font: 700 .85rem var(--label); padding: 8px 16px; border-radius: 99px; pointer-events: none; }
+.toast.show { opacity: 1; transform: translate(-50%, 0); }
+.burst { position: fixed; pointer-events: none; z-index: 9; font-size: 14px; animation: burst .9s ease-out forwards; }
+@keyframes burst { to { transform: translate(var(--dx), var(--dy)) scale(.3) rotate(160deg); opacity: 0; } }
+@media (max-width: 980px) { .shapes { grid-template-columns: repeat(3, 1fr); } .groups { grid-template-columns: 1fr 1fr; } .lanes { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="sky" id="sky"></div>
+<main class="page">
+  <span class="mock-flag">✦ Mockup · decks are real, results are sample data, nothing starts a game</span>
+
+  <header class="card head">
+    <div>
+      <h1 class="title">Run Setup</h1>
+      <p class="sub">Pick who Steve plays, how he thinks, and press go.</p>
+    </div>
+    <div class="pills">
+      <div class="seg" id="format"><button data-f="modern" class="on">⚡ Modern</button><button data-f="commander">👑 Commander</button></div>
+      <span class="pill" id="xmage-pill">XMage · checking</span>
+      <span class="pill" id="brain-pill">Unsloth · checking</span>
+    </div>
+  </header>
+
+  <section class="card">
+    <h2><span class="n">1</span> Matchups</h2>
+    <div class="shapes" id="shapes"></div>
+    <div class="lanes">
+      <div class="lane steve" id="lane-steve">
+        <div class="lane-head"><span>🐾 Steve plays</span><small id="steve-count"></small></div>
+        <div class="chips" id="chips-steve"></div>
+        <div class="lane-tools"><button class="mini" data-fill="steve" data-n="1">🎲 Random</button><button class="mini" data-fill="steve" data-n="8">🎲 Random 8</button><button class="mini" data-clear="steve">Clear</button></div>
+      </div>
+      <div class="vs"><div class="orb">VS</div><small id="pair-note"></small><div class="pairgrid" id="pairgrid"></div></div>
+      <div class="lane opp" id="lane-opp">
+        <div class="lane-head"><span>⚔️ Against</span><small id="opp-count"></small></div>
+        <div class="chips" id="chips-opp"></div>
+        <div class="lane-tools"><button class="mini" data-fill="opp" data-n="1">🎲 Random</button><button class="mini" data-fill="opp" data-n="8">🎲 Random 8</button><button class="mini" data-clear="opp">Clear</button></div>
+      </div>
+    </div>
+    <div class="drawer" id="drawer">
+      <div class="drawer-head">
+        <b id="drawer-target" style="font-family:var(--label)"></b>
+        <input id="search" type="search" placeholder="Search decks or commanders…" />
+        <div class="pipf" id="pipf"></div>
+        <select id="arch"><option value="">Any archetype</option></select>
+        <button class="mini" id="drawer-close">Done</button>
+      </div>
+      <div class="grid" id="grid"></div>
+    </div>
+    <div class="row">
+      <label id="per-wrap">Each pairing <span class="seg" id="bestof"><button data-b="1">Bo1</button><button data-b="3" class="on">Bo3</button><button data-b="5">Bo5</button><button data-b="7">Bo7</button></span></label>
+      <label id="games-wrap" hidden>Games <input class="inp" id="games" type="number" min="1" max="100" value="10" style="width:70px" /></label>
+      <label>Opponent pilot <span class="seg" id="pilot"><button data-p="xmage" class="on">XMage AI</button><button data-p="steven">Steven ✦</button></span></label>
+      <label id="pod-wrap" hidden><span class="toggle" id="pod"></span> Four-player pod</label>
+      <label><span class="toggle" id="repeat"></span> Repeat until stopped</label>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="head"><h2><span class="n">2</span> How Steve plays</h2><button class="preset" id="clean">✨ Clean benchmark</button></div>
+    <div class="groups">
+      <div class="group">
+        <h3>🧠 Brain</h3>
+        <label class="field">Pilot <select class="inp" id="provider"><option value="local">Local · Gemma 4 12B</option><option value="openai">OpenAI · GPT</option></select></label>
+        <label class="field">Temperature <input class="inp" id="temp" type="number" value="0.2" step="0.05" min="0" max="2" /></label>
+      </div>
+      <div class="group">
+        <h3>🎮 Mode</h3>
+        <div class="seg" id="mode" style="justify-self:start"><button data-m="autonomous">Auto</button><button data-m="coaching">Coach</button><button data-m="benchmark" class="on">Bench</button></div>
+        <p class="sub" id="mode-note"></p>
+      </div>
+      <div class="group">
+        <h3>💭 Mind <span class="badge" id="mem-badge"></span></h3>
+        <label class="field">Deck memory <select class="inp" id="memory"><option value="empty">Empty · learn from zero</option><option value="latest">Latest revision</option></select></label>
+        <div class="switch"><span>Shared Magic knowledge</span><span class="toggle" data-k="shared"></span></div>
+        <div class="switch"><span>Rules on the Table</span><span class="toggle on" data-k="rules"></span></div>
+        <div class="switch"><span>Review each move</span><span class="toggle" data-k="review"></span></div>
+        <label class="field">Tactical review <select class="inp"><option>Sequencing and valuation</option><option>Sequencing</option><option>Valuation</option><option>Off</option></select></label>
+      </div>
+      <div class="group">
+        <h3>📼 Records</h3>
+        <div class="switch"><span>Save game folders<small>always on: every game lands in data/magic/games</small></span><span class="toggle on"></span></div>
+        <div class="switch"><span>Export when done<small>zip this run's games for the flash drive</small></span><span class="toggle" data-k="export"></span></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="head"><h2><span class="n">3</span> Results</h2><span class="pill">sample data</span></div>
+    <div class="live">
+      <span class="dot"></span>
+      <div><b>Live · Boros Energy vs. Eldrazi Ramp · game 2 of Bo3 (1–0)</b><div class="sub">Turn 6 · Steve 14 · Eldrazi 9 · pairing 12 of 48</div><div class="bar"><i></i></div></div>
+      <div style="display:flex;gap:6px"><button class="mini">👀 Watch</button><button class="mini">⏸ Stop after this game</button></div>
+    </div>
+    <div class="matrix"><table class="mx" id="mx"></table></div>
+    <div class="past">
+      <div class="past-row"><div><b>Jund gauntlet · 7 opponents · Bo3</b><small>Dec 23 · Gemma · Benchmark · memory off · 6 of 17 games · 2 of 7 matches</small></div><div style="display:flex;gap:6px"><button class="mini">Duplicate</button><button class="mini">Games</button><button class="mini">📦 Export</button></div></div>
+      <div class="past-row"><div><b>Abzan batch · 10 games</b><small>Dec 23 · Gemma · Autonomous · memory latest · 3 of 10 games</small></div><div style="display:flex;gap:6px"><button class="mini">Duplicate</button><button class="mini">Games</button><button class="mini">📦 Export</button></div></div>
+    </div>
+  </section>
+</main>
+
+<div class="summary"><div class="txt" id="summary"></div><button class="run" id="run">▶ Run</button></div>
+<div class="toast" id="toast"></div>
+
+<script type="module">
+const $ = id => document.getElementById(id);
+const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+const MIN_PER_GAME = 6; // Gemma, two-player Modern, rough from the Dec 23 gauntlet
+
+const SHAPES = [
+  { id: 'single', ico: '🃏', name: 'Single game', note: '1 deck vs 1 · one game', steve: 1, opp: 1, per: 'games', games: 1 },
+  { id: 'batch', ico: '🔁', name: 'Batch', note: '1 vs 1 · N games', steve: 1, opp: 1, per: 'games', games: 10 },
+  { id: 'gauntlet', ico: '⚔️', name: 'Gauntlet', note: '1 deck vs many', steve: 1, opp: 30, per: 'bestof' },
+  { id: 'roulette', ico: '🎡', name: 'Roulette', note: 'many decks vs 1', steve: 30, opp: 1, per: 'bestof' },
+  { id: 'matrix', ico: '🔮', name: 'Matrix', note: 'many vs many', steve: 30, opp: 30, per: 'bestof' },
+];
+const S = { format: 'modern', decks: { modern: [], commander: [] }, shape: 'roulette', steve: [], opp: [], target: null,
+  bestOf: 3, games: 10, pilot: 'xmage', pod: false, repeat: false, mode: 'benchmark', memory: 'empty', provider: 'local',
+  colors: new Set(), toggles: { rules: true } };
+const shape = () => SHAPES.find(s => s.id === S.shape);
+const decks = () => S.decks[S.format];
+const byRef = ref => decks().find(d => d.ref === ref);
+const artOf = d => d.art || (d.commander ? '/api/magic/art?name=' + encodeURIComponent(d.commander) : '');
+const pips = colors => (colors || 'C').split('').map(c => `<span class="pip ${c}"></span>`).join('');
+
+function sky() { const s = $('sky'); for (let i = 0; i < 70; i++) { const st = el('i'); st.style.left = Math.random() * 100 + '%'; st.style.top = Math.random() * 100 + '%'; st.style.animationDelay = Math.random() * 4 + 's'; st.style.animationDuration = 3 + Math.random() * 4 + 's'; s.append(st); } }
+function toast(t) { const e = $('toast'); e.textContent = t; e.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => e.classList.remove('show'), 2200); }
+function burst(x, y) { for (let i = 0; i < 12; i++) { const b = el('span', 'burst', ['✦', '✧', '♡', '⋆'][i % 4]); b.style.left = x + 'px'; b.style.top = y + 'px'; b.style.color = ['#ff8fd6', '#ffdfaa', '#c9a6ff'][i % 3]; const a = Math.random() * Math.PI * 2, r = 40 + Math.random() * 50; b.style.setProperty('--dx', Math.cos(a) * r + 'px'); b.style.setProperty('--dy', Math.sin(a) * r + 'px'); document.body.append(b); setTimeout(() => b.remove(), 900); } }
+
+async function load() {
+  for (const f of ['modern', 'commander']) {
+    try { const r = await fetch('/api/commander/decks?format=' + f); S.decks[f] = (await r.json()).choices || []; } catch { S.decks[f] = []; }
+  }
+  try {
+    const st = await (await fetch('/api/magic/setup-status?ready=1')).json();
+    $('xmage-pill').textContent = 'XMage · ' + (st.xmage?.ok ?? st.xmage ? 'ready' : 'down'); $('xmage-pill').className = 'pill ' + (st.xmage?.ok ?? st.xmage ? 'ok' : 'bad');
+    $('brain-pill').textContent = 'Unsloth · ' + (st.unsloth?.ok ?? st.unsloth ? 'ready' : 'down'); $('brain-pill').className = 'pill ' + (st.unsloth?.ok ?? st.unsloth ? 'ok' : 'bad');
+  } catch { /* the pills stay "checking" */ }
+  const find = re => decks().find(d => re.test(d.name))?.ref;
+  S.steve = [/^Jund$/, /Boros Energy/, /Izzet Prowess/, /Hardened Scales/, /Esper Control/, /Urza Tron/, /Dimir Frog/, /Hammer Time/].map(find).filter(Boolean);
+  S.opp = [find(/Izzet Tempo/)].filter(Boolean);
+  const arch = [...new Set(S.decks.modern.concat(S.decks.commander).map(d => d.archetype).filter(Boolean))].sort();
+  for (const a of arch) $('arch').append(new Option(a, a));
+  render();
+}
+
+function renderShapes() {
+  const box = $('shapes'); box.replaceChildren();
+  for (const s of SHAPES) {
+    const b = el('button', 'shape' + (s.id === S.shape ? ' on' : ''), `<span class="ico">${s.ico}</span><b>${s.name}</b><small>${s.note}</small>`);
+    b.onclick = e => { S.shape = s.id; S.steve = S.steve.slice(0, s.steve); S.opp = S.opp.slice(0, s.opp); if (s.games) S.games = s.games; burst(e.clientX, e.clientY); render(); };
+    box.append(b);
+  }
+}
+function renderLane(side) {
+  const box = $('chips-' + side), list = S[side], max = shape()[side];
+  box.replaceChildren();
+  for (const ref of list) {
+    const d = byRef(ref); if (!d) continue;
+    const c = el('div', 'chip', `<span class="pips">${pips(d.colors)}</span><span class="nm">${esc(d.name)}</span><button class="x" title="Remove">✕</button>`);
+    c.style.backgroundImage = `url("${artOf(d)}")`;
+    c.querySelector('.x').onclick = () => { S[side] = S[side].filter(r => r !== ref); render(); };
+    box.append(c);
+  }
+  if (list.length < max) {
+    const a = el('button', 'add' + (S.target === side ? ' target' : ''), '＋ Add deck');
+    a.onclick = () => { S.target = S.target === side ? null : side; render(); };
+    box.append(a);
+  }
+  $(side === 'steve' ? 'steve-count' : 'opp-count').textContent = max === 1 ? 'one deck' : `${list.length} picked`;
+}
+function renderDrawer() {
+  const d = $('drawer'); d.classList.toggle('open', Boolean(S.target));
+  if (!S.target) return;
+  $('drawer-target').textContent = S.target === 'steve' ? '🐾 Adding to Steve plays' : '⚔️ Adding to Against';
+  $('drawer-target').style.color = S.target === 'steve' ? 'var(--lane-steve)' : 'var(--lane-opp)';
+  const q = $('search').value.trim().toLowerCase(), arch = $('arch').value;
+  const grid = $('grid'); grid.replaceChildren();
+  const list = decks().filter(x => (!q || (x.name + ' ' + (x.commander || '') + ' ' + (x.subtitle || '')).toLowerCase().includes(q))
+    && (!arch || x.archetype === arch) && [...S.colors].every(c => (x.colors || 'C').includes(c)) && x.legal !== false);
+  for (const x of list) {
+    const inLane = S[S.target].includes(x.ref);
+    const t = el('button', 'tile', `<span class="pips">${pips(x.colors)}</span>${inLane ? '<span class="in">added ✓</span>' : ''}<span class="nm">${esc(x.name)}<small>${esc(x.commander || x.strategy || x.archetype || '')}</small></span>`);
+    t.style.backgroundImage = `url("${artOf(x)}")`;
+    t.onclick = e => {
+      const side = S.target, max = shape()[side];
+      if (inLane) S[side] = S[side].filter(r => r !== x.ref);
+      else if (max === 1) S[side] = [x.ref];
+      else if (S[side].length < max) S[side] = [...S[side], x.ref];
+      if (!inLane) burst(e.clientX, e.clientY);
+      if (max === 1) S.target = null;
+      render();
+    };
+    grid.append(t);
+  }
+  if (!list.length) grid.append(el('p', 'sub', 'No decks match.'));
+}
+function pairings() { return S.steve.length * S.opp.length; }
+function renderPairs() {
+  const n = pairings(), g = $('pairgrid'); g.replaceChildren();
+  g.style.gridTemplateColumns = `repeat(${Math.max(1, S.opp.length)}, 9px)`;
+  for (let i = 0; i < Math.min(n, 64); i++) { const c = el('i'); c.style.animationDelay = i * 12 + 'ms'; g.append(c); }
+  $('pair-note').textContent = n ? `${n} pairing${n > 1 ? 's' : ''}` : 'pick decks on both sides';
+}
+function estimate() {
+  const n = pairings(); if (!n) return null;
+  const per = shape().per === 'games' ? S.games : { 1: 1, 3: 2.5, 5: 4, 7: 5.5 }[S.bestOf];
+  const max = shape().per === 'games' ? S.games : S.bestOf;
+  const games = n * per, mins = games * MIN_PER_GAME * (S.pod ? 2.2 : 1) * (S.provider === 'openai' ? .6 : 1);
+  return { games: Math.round(games), maxGames: n * max, hours: mins / 60 };
+}
+function renderSummary() {
+  const e = estimate(), memOn = S.memory === 'latest' || S.toggles.shared;
+  const brain = S.provider === 'local' ? 'Gemma' : 'GPT';
+  const mode = { autonomous: 'Autonomous', coaching: 'Coaching', benchmark: 'Benchmark' }[S.mode];
+  const per = shape().per === 'games' ? `${S.games} game${S.games > 1 ? 's' : ''} each` : `Bo${S.bestOf} each`;
+  const t = e ? (e.hours < 1 ? `~${Math.max(5, Math.round(e.hours * 60 / 5) * 5)} min` : `~${e.hours.toFixed(e.hours < 10 ? 1 : 0)} h`) : '—';
+  $('summary').innerHTML = e
+    ? `<span>🎴 ${pairings()} pairing${pairings() > 1 ? 's' : ''} · ${per}</span><span class="dim">≈ ${e.games}${e.maxGames !== e.games ? `–${e.maxGames}` : ''} games</span><span>🧠 ${brain}</span><span>🎮 ${mode}</span>`
+      + `<span class="badge ${memOn ? 'mem-on' : 'mem-off'}">${memOn ? '⚠ memory ON' : 'memory off'}</span><span>⏱ ${t}</span><span class="dim">${S.repeat ? '🔁 repeats until stopped' : 'stops when done'}</span>`
+    : '<span class="dim">Pick at least one deck for Steve and one to play against.</span>';
+  $('run').disabled = !e;
+  $('mem-badge').className = 'badge ' + (memOn ? 'mem-on' : 'mem-off');
+  $('mem-badge').textContent = memOn ? 'memory ON' : 'memory off';
+  $('mode-note').textContent = { autonomous: 'Plays and learns on his own; writes memories after.', coaching: 'Pauses for your notes; you can step in.', benchmark: 'Plays to be measured; writes no memories.' }[S.mode];
+}
+function renderMatrix() {
+  const rows = (S.steve.length ? S.steve : []).slice(0, 8).map(byRef).filter(Boolean);
+  const cols = ['Izzet Tempo', 'Hardened Scales', 'Mardu Energy', 'Esper Control', 'Dredge', 'Eldrazi Ramp'];
+  const t = $('mx'); t.replaceChildren();
+  if (!rows.length) { t.innerHTML = '<tr><td class="sub" style="width:auto">Pick Steve decks to preview the grid.</td></tr>'; return; }
+  let seed = 7; const rnd = () => (seed = (seed * 9301 + 49297) % 233280) / 233280;
+  const head = el('tr'); head.append(el('th')); for (const c of cols) head.append(el('th', '', esc(c))); head.append(el('th', 'tot', 'Total'));
+  const thead = el('thead'); thead.append(head); t.append(thead);
+  const tb = el('tbody'); let k = 0;
+  for (const d of rows) {
+    const tr = el('tr'); tr.append(el('th', '', esc(d.name)));
+    let w = 0, l = 0;
+    cols.forEach(() => {
+      k++;
+      const done = k < 12, now = k === 12;
+      if (!done && !now) { tr.append(el('td', 'empty', '·')); return; }
+      if (now) { tr.append(el('td', 'now', '1–0<small>live</small>')); w++; return; }
+      const sw = rnd() < .45 ? 2 : rnd() < .5 ? 1 : 0, ow = sw === 2 ? Math.floor(rnd() * 2) : 2;
+      w += sw; l += ow;
+      const p = sw / (sw + ow), cell = el('td', '', `${sw}–${ow}<small>${sw > ow ? 'won' : 'lost'}</small>`);
+      cell.style.background = `color-mix(in oklab, var(--cell-hi) ${Math.round(p * 100)}%, var(--cell-lo))`;
+      cell.title = `${d.name} vs ${cols[0]}: ${sw}–${ow} (sample)`;
+      tr.append(cell);
+    });
+    tr.append(el('td', 'tot', w + l ? `${Math.round(100 * w / (w + l))}%<small>${w}–${l}</small>` : '—'));
+    tb.append(tr);
+  }
+  t.append(tb);
+}
+function render() {
+  renderShapes(); renderLane('steve'); renderLane('opp'); renderDrawer(); renderPairs(); renderSummary(); renderMatrix();
+  const per = shape().per; $('per-wrap').hidden = per !== 'bestof'; $('games-wrap').hidden = per !== 'games';
+  $('games').disabled = S.shape === 'single'; $('games').value = S.games;
+  $('pod-wrap').hidden = S.format !== 'commander';
+  for (const b of $('bestof').children) b.classList.toggle('on', Number(b.dataset.b) === S.bestOf);
+  for (const b of $('mode').children) b.classList.toggle('on', b.dataset.m === S.mode);
+  for (const b of $('pilot').children) b.classList.toggle('on', b.dataset.p === S.pilot);
+  for (const b of $('format').children) b.classList.toggle('on', b.dataset.f === S.format);
+  $('pod').classList.toggle('on', S.pod); $('repeat').classList.toggle('on', S.repeat);
+  for (const tg of document.querySelectorAll('[data-k]')) tg.classList.toggle('on', Boolean(S.toggles[tg.dataset.k]));
+  $('memory').value = S.memory; $('provider').value = S.provider;
+}
+
+// wiring
+for (const c of 'WUBRGC') { const b = el('button', '', `<span class="pip ${c}"></span>`); b.onclick = () => { S.colors.has(c) ? S.colors.delete(c) : S.colors.add(c); b.classList.toggle('on'); renderDrawer(); }; $('pipf').append(b); }
+$('search').oninput = renderDrawer; $('arch').onchange = renderDrawer; $('drawer-close').onclick = () => { S.target = null; render(); };
+$('bestof').onclick = e => { const b = e.target.closest('button'); if (b) { S.bestOf = Number(b.dataset.b); render(); } };
+$('mode').onclick = e => { const b = e.target.closest('button'); if (b) { S.mode = b.dataset.m; render(); } };
+$('pilot').onclick = e => { const b = e.target.closest('button'); if (b) { S.pilot = b.dataset.p; render(); } };
+$('format').onclick = e => { const b = e.target.closest('button'); if (!b) return; S.format = b.dataset.f; S.steve = []; S.opp = []; S.target = 'steve'; S.pod = false; render(); };
+$('games').oninput = e => { S.games = Math.max(1, Math.min(100, Number(e.target.value) || 1)); renderSummary(); };
+$('pod').onclick = () => { S.pod = !S.pod; render(); };
+$('repeat').onclick = () => { S.repeat = !S.repeat; render(); };
+$('memory').onchange = e => { S.memory = e.target.value; render(); };
+$('provider').onchange = e => { S.provider = e.target.value; render(); };
+for (const tg of document.querySelectorAll('[data-k]')) tg.onclick = () => { S.toggles[tg.dataset.k] = !S.toggles[tg.dataset.k]; render(); };
+$('clean').onclick = e => { S.mode = 'benchmark'; S.memory = 'empty'; S.toggles.shared = false; S.toggles.review = false; S.toggles.rules = true; burst(e.clientX, e.clientY); toast('Clean benchmark: Benchmark mode, memory off'); render(); };
+for (const b of document.querySelectorAll('[data-fill]')) b.onclick = e => {
+  const side = b.dataset.fill, max = shape()[side], n = Math.min(Number(b.dataset.n), max);
+  const other = new Set(S[side === 'steve' ? 'opp' : 'steve']);
+  const pool = decks().filter(d => d.legal !== false && !other.has(d.ref)).sort(() => Math.random() - .5);
+  S[side] = pool.slice(0, n).map(d => d.ref); burst(e.clientX, e.clientY); render();
+};
+for (const b of document.querySelectorAll('[data-clear]')) b.onclick = () => { S[b.dataset.clear] = []; render(); };
+$('run').onclick = e => { burst(e.clientX, e.clientY); toast('Mockup · this would start the run above'); };
+sky(); load();
+</script>
+</body>
+</html>

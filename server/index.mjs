@@ -5,6 +5,7 @@ import { promisify } from 'node:util';
 import fs from 'node:fs/promises';
 import fsSync from 'node:fs';
 import path from 'node:path';
+import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import {
@@ -764,6 +765,17 @@ const server = http.createServer(async (req, res) => {
         return answer({ format, choices: workshop.deckChoices(format).map(({ path, ...choice }) => choice) });
       }
       if (req.method === 'GET' && action === 'runs') return answer({ runs: commanderRuns.list(), busy: commanderRuns.busy() });
+      if (req.method === 'GET' && action === 'export') {
+        // One zip of a run's record and game folders, for the flash drive (2026-12-23). Windows' own tar writes zips.
+        const { cwd, names, label } = commanderRuns.exportFiles(reqUrl.searchParams.get('run'));
+        const zip = path.join(tmpdir(), `${label}-${Date.now()}.zip`);
+        const tar = process.platform === 'win32' ? path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe') : 'tar';
+        await new Promise((resolve, reject) => execFile(tar, ['-a', '-cf', zip, ...names], { cwd, maxBuffer: 1 << 20 }, err => err ? reject(err) : resolve()));
+        res.writeHead(200, { 'Content-Type': 'application/zip', 'Content-Disposition': `attachment; filename="${label}.zip"`, 'Content-Length': fsSync.statSync(zip).size });
+        const stream = fsSync.createReadStream(zip);
+        stream.on('close', () => fsSync.rm(zip, { force: true }, () => {}));
+        return void stream.pipe(res);
+      }
       const memMatch = action.match(/^memory\/([^/]+?)(?:\/(branch|snapshot|restore|clear))?$/u);
       if (memMatch) {
         const deckId = decodeURIComponent(memMatch[1]);
@@ -798,7 +810,8 @@ const server = http.createServer(async (req, res) => {
         }
       }
       if (req.method === 'POST') {
-        const body = await readJsonBody(req, 4096);
+        // 32 KB: a matrix run names up to 30 decks a side (2026-12-23).
+        const body = await readJsonBody(req, 32768);
         if (action === 'deal') {
           const memoryBusy = body.calibration === true ? memoryBusyReason() : '';
           if (memoryBusy) return sendJson(res, 409, { ok: false, error: memoryBusy });

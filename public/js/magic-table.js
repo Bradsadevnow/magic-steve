@@ -5,7 +5,7 @@
  * no game state. */
 import { DecisionFeedback } from './decision-feedback.js';
 import { burstFrom, victory } from './sparkle.js';
-import { CommanderSetup } from './commander-setup.js';
+import { RunSetup } from './run-setup.js';
 import { LiveRecall, RecallTuning } from './live-recall.js';
 import { MemoryInspector } from './memory-inspector.js';
 import { outcomeText } from './task-scheduler.js';
@@ -333,7 +333,7 @@ export class MagicTable {
     this.hasOpenAi = false;
     this.brainBtn?.addEventListener('click', () => void this.toggleBrain());
     void this.loadBrain();
-    this.commanderSetup = get('commander-setup-form') ? new CommanderSetup(document, {
+    this.commanderSetup = get('run-shapes') ? new RunSetup(document, {
       request: (...args) => this.api(...args),
       onDeal: table => { this.render(table); this.setScreen('game'); },
       onWorkshop,
@@ -631,17 +631,7 @@ export class MagicTable {
     this.setScreen('setup');
     const setup = this.commanderSetup;
     if (!setup) return;
-    try {
-      await setup.loadChoices();
-      for (const [seat, pick] of [['steve', steve], ['opponent', opp]]) {
-        if (!pick) continue;
-        const choice = setup.choices.find(deck => deck.ref === pick || deck.name.toLowerCase() === String(pick).toLowerCase());
-        if (choice) setup.get(seat).value = choice.ref;
-      }
-      if (['coaching', 'autonomous', 'benchmark'].includes(run)) setup.get('mode').value = run;
-      setup.renderSeats();
-      setup.renderPilot();
-    } catch (error) { setup.say(error.message); }
+    try { await setup.suggest({ steve, opp, run }); } catch (error) { setup.say(error.message); }
   }
 
   applyBrainUpdate({ brain, hasOpenAi, openai_model, local_model } = {}) {

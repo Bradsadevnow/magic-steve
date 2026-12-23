@@ -205,29 +205,43 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
   }
 
   /**
-   * A gauntlet (2026-12-23, Brad): Steve's deck against each opponent in turn, best of N. A match ends once either side
-   * has a majority of N. Only completed games count; an interrupted one is replayed, up to 2N games a match, after
-   * which the match is left undecided and the gauntlet moves on.
+   * Pairings (2026-12-23, Brad): every multi-deck run is a list of (Steve deck, opponent deck) pairings, played in
+   * order. A gauntlet is one Steve deck against many, a roulette many against one, a matrix every pair. Each pairing is
+   * either best of N (it ends once a side has a majority of N; only completed games count, an interrupted one is
+   * replayed, up to 2N games, after which it is left undecided) or a fixed number of games. With repeat, the list starts
+   * over until Stop, each round adding fresh scores tagged with its round.
    */
-  function playGauntlet(run, matches) {
-    const need = Math.floor(run.setup.best_of / 2) + 1;
+  async function playPairing(run, match, score, index) {
+    const bestOf = run.setup.best_of ?? null;
+    const need = bestOf ? Math.floor(bestOf / 2) + 1 : Infinity;
+    const limit = bestOf ? 2 * bestOf : run.setup.games;
+    score.status = 'playing';
+    write(run);
+    while (run.status === 'running' && score.steve < need && score.opponent < need && score.games.length < limit) {
+      if (run.games.length) await pause(1100);
+      const { record, halt } = await playOne(run, match, { steve_deck: score.steve_ref, opponent: score.ref, match: index + 1, ...(score.round > 1 && { round: score.round }) });
+      score.games.push(record.id);
+      if (record.winner === 'steve') score.steve++;
+      else if (record.winner === 'opponent') score.opponent++;
+      write(run);
+      if (halt) { run.status = 'interrupted'; break; }
+    }
+    score.status = !bestOf ? (score.games.length >= limit ? 'played' : 'undecided')
+      : score.steve >= need ? 'won' : score.opponent >= need ? 'lost' : 'undecided';
+    write(run);
+  }
+
+  function playPairings(run, matches) {
+    const fresh = round => matches.map(({ score }) => ({ ...score, steve: 0, opponent: 0, games: [], status: 'pending', round }));
     return finishRun(run, async () => {
-      for (const [index, { match }] of matches.entries()) {
-        const score = run.matches[index];
-        if (run.status !== 'running') break;
-        score.status = 'playing';
-        write(run);
-        while (run.status === 'running' && score.steve < need && score.opponent < need && score.games.length < 2 * run.setup.best_of) {
-          if (run.games.length) await pause(1100);
-          const { record, halt } = await playOne(run, match, { opponent: score.ref, match: index + 1 });
-          score.games.push(record.id);
-          if (record.winner === 'steve') score.steve++;
-          else if (record.winner === 'opponent') score.opponent++;
-          write(run);
-          if (halt) { run.status = 'interrupted'; break; }
+      for (let round = 1; run.status === 'running'; round++) {
+        if (round > 1) { run.round = round; run.matches.push(...fresh(round)); write(run); }
+        const offset = run.matches.length - matches.length;
+        for (const [index, { match }] of matches.entries()) {
+          if (run.status !== 'running') break;
+          await playPairing(run, match, run.matches[offset + index], index);
         }
-        score.status = score.steve >= need ? 'won' : score.opponent >= need ? 'lost' : 'undecided';
-        write(run);
+        if (!run.setup.repeat) break;
       }
     });
   }
@@ -236,7 +250,7 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
     if (busy()) throw new Error('The Table is busy.');
     opening = true;
     try {
-      if (Array.isArray(input.opponents) && input.opponents.length) return await startGauntlet(input);
+      if ((Array.isArray(input.opponents) && input.opponents.length) || (Array.isArray(input.steves) && input.steves.length)) return await startPairings(input);
       const match = await pin(input, true);
       const run = { id: randomUUID(), status: 'running', started_at: new Date().toISOString(), current: null,
         setup: match.setup, settings: match.settings, games: [] };
@@ -247,25 +261,36 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
     } finally { opening = false; }
   }
 
-  async function startGauntlet(input) {
-    const refs = [...new Set(input.opponents.filter(ref => typeof ref === 'string' && ref))];
-    const bestOf = Number(input.best_of ?? 3);
-    if (!refs.length || refs.length > 30) throw new Error('Choose from 1 to 30 gauntlet opponents.');
-    if (![1, 3, 5, 7].includes(bestOf)) throw new Error('A gauntlet match is best of 1, 3, 5 or 7.');
-    if (input.pod === true && input.format !== 'modern') throw new Error('A gauntlet plays duels, not four-player pods.');
-    if (refs.includes('mirror')) throw new Error('Leave the mirror out of a gauntlet.');
-    // Every match is pinned up front (decks, model, prompts, knowledge), so the run is one fixed experiment.
+  async function startPairings(input) {
+    const list = (many, one) => [...new Set((Array.isArray(many) && many.length ? many : [one]).filter(ref => typeof ref === 'string' && ref))];
+    const steves = list(input.steves, input.steve);
+    const refs = list(input.opponents, input.opponent);
+    const bestOf = input.games != null && input.best_of == null ? null : Number(input.best_of ?? 3);
+    const games = bestOf ? null : Number(input.games);
+    if (!steves.length || steves.length > 30) throw new Error('Choose from 1 to 30 decks for Steve.');
+    if (!refs.length || refs.length > 30) throw new Error('Choose from 1 to 30 opponents.');
+    if (steves.length * refs.length > 144) throw new Error('A run holds at most 144 pairings.');
+    if (bestOf != null && ![1, 3, 5, 7].includes(bestOf)) throw new Error('A pairing is best of 1, 3, 5 or 7.');
+    if (games != null && (!Number.isInteger(games) || games < 1 || games > 100)) throw new Error('Choose from 1 to 100 games a pairing.');
+    if (input.pod === true && input.format !== 'modern') throw new Error('A multi-deck run plays duels, not four-player pods.');
+    if (refs.includes('mirror') || steves.includes('mirror')) throw new Error('Leave the mirror out of a multi-deck run.');
+    // Every pairing is pinned up front (decks, model, prompts, knowledge), so the run is one fixed experiment.
     const matches = [];
-    for (const ref of refs) matches.push({ ref, match: await pin({ ...input, pod: false, opponent: ref, count: bestOf }, true) });
+    for (const steve of steves) for (const ref of refs) {
+      const match = await pin({ ...input, pod: false, steve, opponent: ref, count: bestOf ?? games }, true);
+      matches.push({ match, score: { ref, name: match.settings.seats.opponent.name, steve_ref: steve, steve_name: match.settings.seats.steve.name,
+        steve: 0, opponent: 0, games: [], status: 'pending', round: 1 } });
+    }
     const first = matches[0].match;
-    const run = { id: randomUUID(), status: 'running', started_at: new Date().toISOString(), current: null,
-      setup: { ...first.setup, opponent: null, opponents: refs, best_of: bestOf, count: bestOf * refs.length },
-      settings: { ...first.settings, seats: { steve: first.settings.seats.steve, opponents: matches.map(m => m.match.settings.seats.opponent) } },
-      matches: matches.map(({ ref, match }) => ({ ref, name: match.settings.seats.opponent.name, steve: 0, opponent: 0, games: [], status: 'pending' })),
-      games: [] };
+    const seatsOf = key => [...new Map(matches.map(m => [m.match.settings.seats[key].ref, m.match.settings.seats[key]])).values()];
+    const run = { id: randomUUID(), status: 'running', started_at: new Date().toISOString(), current: null, round: 1,
+      setup: { ...first.setup, steve: steves.length === 1 ? steves[0] : null, steves, opponent: null, opponents: refs,
+        ...(bestOf ? { best_of: bestOf } : { games }), repeat: input.repeat === true, count: matches.length * (bestOf ?? games) },
+      settings: { ...first.settings, seats: { steve: first.settings.seats.steve, steves: seatsOf('steve'), opponents: seatsOf('opponent') } },
+      matches: matches.map(m => ({ ...m.score })), games: [] };
     write(run);
     active = run;
-    void playGauntlet(run, matches).catch(console.error);
+    void playPairings(run, matches).catch(console.error);
     return run;
   }
 
@@ -276,7 +301,20 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
     return active;
   }
 
-  return { deal, start, stop, list, busy, isActive: () => Boolean(active) || opening,
+  /**
+   * What to export for one run (2026-12-23, Brad: logs travel to the review machine on a flash drive): the run file and
+   * every game folder it recorded that still exists, as names relative to the games directory.
+   */
+  function exportFiles(id) {
+    if (!/^[0-9a-f-]{36}$/u.test(String(id))) throw new Error('Choose a run to export.');
+    const file = path.join(runDir(), id + '.json');
+    if (!fs.existsSync(file)) throw new Error('That run is not on this machine.');
+    const run = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const games = run.games.map(g => g.id).filter(g => /^[\w.-]+$/u.test(g) && fs.existsSync(path.join(directory(), g)));
+    return { cwd: directory(), names: [path.join('commander-runs', id + '.json'), ...games], label: `run-${run.started_at.slice(0, 16).replace(/[:T]/gu, '-')}-${id.slice(0, 8)}` };
+  }
+
+  return { deal, start, stop, list, busy, exportFiles, isActive: () => Boolean(active) || opening,
     isCalibrating() {
       const game = magic.current();
       return openingCalibration || Boolean(game?.busy && game.opts?.calibration);

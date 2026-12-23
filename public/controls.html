@@ -41,7 +41,7 @@
     <link rel="stylesheet" href="/css/workshop/analysis.css" />
     <link rel="stylesheet" href="/css/table/commander.css" />
     <link rel="stylesheet" href="/css/memory/proposals.css" />
-    <link rel="stylesheet" href="/css/table/gauntlet.css" />
+    <link rel="stylesheet" href="/css/table/run-setup.css" />
     <link rel="stylesheet" href="/css/sticker-controls.css" />
     <link rel="stylesheet" href="/css/shell.css" />
     <link rel="stylesheet" href="/css/cognition.css" />
@@ -449,175 +449,93 @@
           </section>
         </div>
 
-        <div id="table-screen-setup" class="table-screen table-setup-screen commander-setup" hidden>
-          <form id="commander-setup-form" class="card commander-form" aria-labelledby="commander-setup-title">
-            <header class="commander-setup-head">
-              <div><h3 id="commander-setup-title">Commander Setup</h3><p id="commander-setup-sub">Two seats · 40 life</p></div>
-              <div id="commander-format-tabs" class="table-screens" role="tablist" aria-label="Match format">
-                <button type="button" class="btn sm is-active" data-format="commander" aria-selected="true">👑 Commander</button>
-                <button type="button" class="btn sm quiet" data-format="modern" aria-selected="false">⚡ Modern</button>
+        <div id="table-screen-setup" class="table-screen table-setup-screen run-setup" hidden>
+          <header class="rs-card rs-head">
+            <div>
+              <h2 class="rs-title">✦ Run Setup</h2>
+              <p class="rs-sub">Pick who Steve plays, how he thinks, and press go.</p>
+            </div>
+            <div class="rs-pills">
+              <div class="rs-seg" id="run-format" role="tablist" aria-label="Format"><button type="button" data-f="modern">⚡ Modern</button><button type="button" data-f="commander">👑 Commander</button></div>
+              <span id="run-xmage" class="rs-pill">XMage · checking</span>
+              <span id="run-model" class="rs-pill">Pilot · checking</span>
+              <button id="commander-replays" class="rs-mini" type="button">Recorded games</button>
+              <button id="run-refresh" class="rs-mini" type="button">Refresh</button>
+            </div>
+          </header>
+          <section class="rs-card" aria-labelledby="run-matchups-title">
+            <h3 class="rs-h" id="run-matchups-title"><span class="n">1</span> Matchups</h3>
+            <div class="rs-shapes" id="run-shapes" role="group" aria-label="Run shape"></div>
+            <div class="rs-lanes">
+              <div class="rs-lane steve">
+                <div class="rs-lane-head"><span>🐾 Steve plays</span><small id="run-steve-count"></small></div>
+                <div class="rs-chips" id="run-chips-steve"></div>
+                <div class="rs-lane-tools"><button type="button" class="rs-mini" data-fill="steve" data-n="1">🎲 Random</button><button type="button" class="rs-mini" data-fill="steve" data-n="8">🎲 Random 8</button><button type="button" class="rs-mini" data-clear="steve">Clear</button></div>
               </div>
-              <div class="table-preflight" aria-live="polite">
-                <span id="commander-xmage" class="table-preflight-pill">XMage · checking</span>
-                <span id="commander-model-status" class="table-preflight-pill">Unsloth · checking</span>
-                <button id="commander-replays" class="btn sm quiet" type="button">Recorded games</button>
-                <button id="commander-refresh" class="btn sm quiet" type="button">Refresh</button>
-              </div>
-            </header>
-            <div class="commander-matchup">
-              <section class="commander-seat" aria-labelledby="commander-steve-title">
-                <div id="commander-steve-art" class="commander-seat-art" title="Click to browse decks for Steve · Hover for commander text"></div>
-                <div class="commander-seat-controls">
-                  <div class="commander-seat-head">
-                    <h4 id="commander-steve-title">Steve’s seat</h4>
-                    <div class="commander-seat-btns">
-                      <button id="commander-steve-fav" class="btn sm quiet deck-fav-btn" type="button" title="Star/unstar this Commander deck">☆ Fav</button>
-                      <button id="commander-steve-rand" class="btn sm quiet" type="button" title="Pick a random deck">🎲</button>
-                    </div>
-                  </div>
-                  <label hidden>Steve’s deck <select id="commander-steve" required></select></label>
-                  <div id="commander-steve-tray" class="deck-quick-tray"></div>
-                  <div class="commander-seat-footer">
-                    <button id="commander-steve-browse" class="btn sm quiet" type="button">🃏 Browse decks</button>
-                    <button id="commander-steve-workshop" class="btn sm quiet" type="button">Open in Workshop</button>
-                  </div>
-                </div>
-              </section>
-              <span class="commander-versus" aria-hidden="true">VS</span>
-              <!-- Four-player Commander (2026-12-21): Commander seats three XMage bots, stacked; Modern seats one. -->
-              <div id="commander-opponents" class="commander-opponents">
-              <section class="commander-seat" aria-labelledby="commander-opp-title">
-                <div id="commander-opponent-art" class="commander-seat-art" title="Click to browse decks for XMage · Hover for commander text"></div>
-                <div class="commander-seat-controls">
-                  <div class="commander-seat-head">
-                    <h4 id="commander-opp-title">XMage’s seat</h4>
-                    <div class="commander-seat-btns">
-                      <button id="commander-opponent-fav" class="btn sm quiet deck-fav-btn" type="button" title="Star/unstar this Commander deck">☆ Fav</button>
-                      <button id="commander-opponent-rand" class="btn sm quiet" type="button" title="Pick a random deck">🎲</button>
-                    </div>
-                  </div>
-                  <label hidden>Opponent deck <select id="commander-opponent" required></select></label>
-                  <div id="commander-opponent-tray" class="deck-quick-tray"></div>
-                  <div class="commander-seat-footer">
-                    <button id="commander-opponent-browse" class="btn sm quiet" type="button">🃏 Browse decks</button>
-                    <button id="commander-opponent-workshop" class="btn sm quiet" type="button">Open in Workshop</button>
-                  </div>
-                </div>
-              </section>
-              <section class="commander-seat is-pod-seat" data-pod-seat aria-labelledby="commander-pod1-title">
-                <div id="commander-pod1-art" class="commander-seat-art" title="Click to browse decks for this seat · Hover for commander text"></div>
-                <div class="commander-seat-controls">
-                  <div class="commander-seat-head">
-                    <h4 id="commander-pod1-title">XMage · seat 3</h4>
-                    <div class="commander-seat-btns">
-                      <button id="commander-pod1-fav" class="btn sm quiet deck-fav-btn" type="button" title="Star/unstar this Commander deck">☆ Fav</button>
-                      <button id="commander-pod1-rand" class="btn sm quiet" type="button" title="Pick a random deck">🎲</button>
-                    </div>
-                  </div>
-                  <label hidden>Seat 3 deck <select id="commander-pod1"></select></label>
-                  <div id="commander-pod1-tray" class="deck-quick-tray"></div>
-                  <div class="commander-seat-footer">
-                    <button id="commander-pod1-browse" class="btn sm quiet" type="button">🃏 Browse decks</button>
-                    <button id="commander-pod1-workshop" class="btn sm quiet" type="button">Open in Workshop</button>
-                  </div>
-                </div>
-              </section>
-              <section class="commander-seat is-pod-seat" data-pod-seat aria-labelledby="commander-pod2-title">
-                <div id="commander-pod2-art" class="commander-seat-art" title="Click to browse decks for this seat · Hover for commander text"></div>
-                <div class="commander-seat-controls">
-                  <div class="commander-seat-head">
-                    <h4 id="commander-pod2-title">XMage · seat 4</h4>
-                    <div class="commander-seat-btns">
-                      <button id="commander-pod2-fav" class="btn sm quiet deck-fav-btn" type="button" title="Star/unstar this Commander deck">☆ Fav</button>
-                      <button id="commander-pod2-rand" class="btn sm quiet" type="button" title="Pick a random deck">🎲</button>
-                    </div>
-                  </div>
-                  <label hidden>Seat 4 deck <select id="commander-pod2"></select></label>
-                  <div id="commander-pod2-tray" class="deck-quick-tray"></div>
-                  <div class="commander-seat-footer">
-                    <button id="commander-pod2-browse" class="btn sm quiet" type="button">🃏 Browse decks</button>
-                    <button id="commander-pod2-workshop" class="btn sm quiet" type="button">Open in Workshop</button>
-                  </div>
-                </div>
-              </section>
+              <div class="rs-vs"><div class="rs-orb">VS</div><small id="run-pair-note"></small><div class="rs-pairgrid" id="run-pairgrid"></div></div>
+              <div class="rs-lane opp">
+                <div class="rs-lane-head"><span>⚔️ Against</span><small id="run-opp-count"></small></div>
+                <div class="rs-chips" id="run-chips-opp"></div>
+                <div class="rs-lane-tools"><button type="button" class="rs-mini" data-fill="opp" data-n="1">🎲 Random</button><button type="button" class="rs-mini" data-fill="opp" data-n="8">🎲 Random 8</button><button type="button" class="rs-mini" data-clear="opp">Clear</button></div>
               </div>
             </div>
-            <section id="commander-gallery" class="commander-gallery" aria-label="Visual Commander deck browser" hidden>
-              <header class="commander-gallery-head">
-                <div class="commander-gallery-target" role="group" aria-label="Assign deck to seat">
-                  <span>Picking for:</span>
-                  <button id="commander-gallery-seat-steve" class="btn sm quiet active" type="button">Steve’s seat</button>
-                  <button id="commander-gallery-seat-opponent" class="btn sm quiet" type="button">XMage’s seat</button>
-                  <button id="commander-gallery-seat-pod1" class="btn sm quiet" type="button" data-pod-seat>Seat 3</button>
-                  <button id="commander-gallery-seat-pod2" class="btn sm quiet" type="button" data-pod-seat>Seat 4</button>
-                </div>
-                <div class="commander-gallery-filters">
-                  <input id="commander-gallery-search" type="search" placeholder="Search decks or commanders…" aria-label="Search Commander decks">
-                  <select id="commander-gallery-source" aria-label="Filter deck source">
-                    <option value="">All sources</option>
-                    <option value="stock">Stock precons</option>
-                    <option value="workshop">Workshop decks</option>
-                  </select>
-                  <select id="commander-gallery-archetype" aria-label="Filter by archetype">
-                    <option value="">All archetypes</option>
-                    <option value="aggro">⚔ Aggro</option>
-                    <option value="tempo">🌀 Tempo</option>
-                    <option value="midrange">🛡 Midrange</option>
-                    <option value="control">❄ Control</option>
-                    <option value="ramp">🌱 Ramp</option>
-                    <option value="combo">✨ Combo</option>
-                    <option value="unknown">Unlabelled</option>
-                  </select>
-                  <button id="commander-gallery-close" class="btn sm quiet" type="button">Hide</button>
-                </div>
-              </header>
-              <div id="commander-gallery-pips" class="deck-color-pips" role="group" aria-label="Filter by color identity"></div>
-              <div id="commander-gallery-grid" class="commander-gallery-grid"></div>
-            </section>
-            <fieldset class="commander-settings">
-              <legend>Match settings</legend>
-              <label>Pilot <select id="commander-provider"><option value="local">Local · Unsloth</option><option value="openai">OpenAI</option></select></label>
-              <label title="Steven is a second instance of Steve playing the opponent's deck, for a steadier opponent and twice the records.">Opponent pilot <select id="commander-opponent-pilot"><option value="xmage">XMage AI</option><option value="steven">Steven ✦</option></select></label>
-              <label>Run mode <select id="commander-mode"><option value="autonomous">Autonomous</option><option value="coaching">Coaching</option><option value="benchmark">Benchmark</option></select></label>
-              <label>Local temperature <input id="commander-temperature" type="number" value="0.2" min="0" max="2" step="0.05" required></label>
-              <label>Batch games <input id="commander-count" type="number" value="10" min="1" max="100" step="1" required></label>
-              <label title="Latest: the deck's newest Deck Memory revision, pinned for the run. Empty: no deck memory, for a play-to-learn baseline.">Deck memory <select id="commander-memory"><option value="latest">Latest revision</option><option value="empty">Empty</option></select></label>
-              <label class="table-toggle"><input id="commander-rules" type="checkbox" checked> Rules on the Table</label>
-              <label class="table-toggle"><input id="commander-shared" type="checkbox" checked> Shared Magic knowledge</label>
-              <label class="table-toggle" id="commander-review-wrap"><input id="commander-review" type="checkbox" checked> Review each move</label>
-              <label class="table-toggle" id="commander-calibration-wrap" hidden><input id="commander-calibration" type="checkbox"> Calibrate retrieval (paused, memory held)</label>
-              <label>Tactical review <select id="commander-tactical"><option value="both" selected>Sequencing and valuation</option><option value="sequence">Sequencing</option><option value="valuation">Resource valuation</option><option value="off">Off</option></select></label>
-            </fieldset>
-            <fieldset class="commander-gauntlet" id="commander-gauntlet" hidden>
-              <legend>✦ Gauntlet</legend>
-              <div class="gauntlet-head">
-                <p class="subtext">Pick opponents to rotate through. The run plays each in turn and ends a match once a side has the majority; an interrupted game is replayed and doesn't count.</p>
-                <label>Match <select id="commander-best-of"><option value="1">Best of 1</option><option value="3" selected>Best of 3</option><option value="5">Best of 5</option><option value="7">Best of 7</option></select></label>
-                <button id="commander-gauntlet-clear" class="btn sm quiet" type="button">Clear</button>
+            <div class="rs-drawer" id="run-drawer" hidden>
+              <div class="rs-drawer-head">
+                <b id="run-drawer-target"></b>
+                <input id="run-search" class="rs-inp" type="search" placeholder="Search decks or commanders…" aria-label="Search decks">
+                <div class="rs-pipf" id="run-pipf" role="group" aria-label="Filter by color"></div>
+                <select id="run-arch" class="rs-inp" aria-label="Filter by archetype"><option value="">Any archetype</option></select>
+                <button type="button" class="rs-mini" id="run-drawer-close">Done</button>
               </div>
-              <div id="commander-gauntlet-chips" class="gauntlet-chips" role="group" aria-label="Gauntlet opponents"></div>
-            </fieldset>
-            <footer class="commander-actions">
-              <span class="subtext" id="commander-batch-note">Batch uses these settings for every game.</span>
-              <div>
-                <button class="btn" id="commander-deal" type="submit" disabled>Deal One</button>
-                <button class="btn primary" id="commander-batch" type="button" disabled>Run Batch</button>
-              </div>
-            </footer>
-            <p id="commander-message" class="table-msg" role="status"></p>
-          </form>
-          <section class="card commander-runs" aria-labelledby="commander-runs-title">
-            <header class="commander-setup-head">
-              <h3 id="commander-runs-title">Batch runs</h3>
-              <div class="commander-run-actions">
-                <button id="commander-watch" class="btn sm quiet" type="button" hidden>View live table</button>
-                <button id="commander-stop" class="btn sm" type="button" hidden>Stop After This Game</button>
-              </div>
-            </header>
-            <p id="commander-progress-text" role="status"></p>
-            <progress id="commander-progress" value="0" max="1" hidden></progress>
-            <ul id="commander-run-list"></ul>
+              <div class="rs-grid" id="run-grid"></div>
+            </div>
+            <div class="rs-row">
+              <label id="run-per-wrap">Each pairing <span class="rs-seg" id="run-bestof"><button type="button" data-b="1">Bo1</button><button type="button" data-b="3">Bo3</button><button type="button" data-b="5">Bo5</button><button type="button" data-b="7">Bo7</button></span></label>
+              <label id="run-games-wrap">Games <input class="rs-inp" id="run-games" type="number" min="1" max="100" value="10" style="width:72px"></label>
+              <label>Opponent pilot <span class="rs-seg" id="run-pilot"><button type="button" data-p="xmage">XMage AI</button><button type="button" data-p="steven" title="A second instance of Steve plays the opponent's deck.">Steven ✦</button></span></label>
+              <label id="run-pod-wrap"><button type="button" class="rs-toggle" id="run-pod" aria-label="Four-player pod"></button> Four-player pod <small class="rs-sub">(two more random precons)</small></label>
+              <label id="run-repeat-wrap"><button type="button" class="rs-toggle" id="run-repeat" aria-label="Repeat until stopped"></button> Repeat until stopped</label>
+            </div>
           </section>
+          <section class="rs-card" aria-labelledby="run-how-title">
+            <div class="rs-head"><h3 class="rs-h" id="run-how-title"><span class="n">2</span> How Steve plays</h3><button type="button" class="rs-preset" id="run-clean">✨ Clean benchmark</button></div>
+            <div class="rs-groups">
+              <div class="rs-group">
+                <h4>🧠 Brain</h4>
+                <label class="rs-field">Pilot <select class="rs-inp" id="run-provider"><option value="local">Local · Unsloth</option><option value="openai">OpenAI</option></select></label>
+                <label class="rs-field">Local temperature <input class="rs-inp" id="run-temp" type="number" value="0.2" step="0.05" min="0" max="2"></label>
+              </div>
+              <div class="rs-group">
+                <h4>🎮 Mode</h4>
+                <div class="rs-seg" id="run-mode" style="justify-self:start"><button type="button" data-m="autonomous">Auto</button><button type="button" data-m="coaching">Coach</button><button type="button" data-m="benchmark">Bench</button></div>
+                <p class="rs-sub" id="run-mode-note"></p>
+                <div class="rs-switch" id="run-review-wrap"><span>Review each move</span><button type="button" class="rs-toggle" data-k="review" aria-label="Review each move"></button></div>
+                <div class="rs-switch" id="run-calibration-wrap"><span>Calibrate retrieval<small>paused, memory held · single game</small></span><button type="button" class="rs-toggle" data-k="calibration" aria-label="Calibrate retrieval"></button></div>
+              </div>
+              <div class="rs-group">
+                <h4>💭 Mind <span class="rs-badge" id="run-mem-badge"></span></h4>
+                <label class="rs-field" title="Latest: the deck's newest Deck Memory revision, pinned for the run. Empty: no deck memory, for a play-to-learn baseline.">Deck memory <select class="rs-inp" id="run-memory"><option value="empty">Empty · learn from zero</option><option value="latest">Latest revision</option></select></label>
+                <div class="rs-switch"><span>Shared Magic knowledge</span><button type="button" class="rs-toggle" data-k="shared" aria-label="Shared Magic knowledge"></button></div>
+                <div class="rs-switch"><span>Rules on the Table</span><button type="button" class="rs-toggle" data-k="rules" aria-label="Rules on the Table"></button></div>
+                <label class="rs-field">Tactical review <select class="rs-inp" id="run-tactical"><option value="both">Sequencing and valuation</option><option value="sequence">Sequencing</option><option value="valuation">Resource valuation</option><option value="off">Off</option></select></label>
+              </div>
+              <div class="rs-group">
+                <h4>📼 Records</h4>
+                <p class="rs-sub">Every game saves its folder under data/magic/games. 📦 Export on any run in Results zips its record and games for the flash drive.</p>
+              </div>
+            </div>
+          </section>
+          <section class="rs-card" aria-labelledby="run-results-title">
+            <div class="rs-head"><h3 class="rs-h" id="run-results-title"><span class="n">3</span> Results</h3></div>
+            <div class="rs-live" id="run-live" hidden>
+              <span class="dot"></span>
+              <div><b id="run-live-title"></b><div class="rs-sub" id="run-live-sub"></div><div class="rs-bar"><i id="run-live-bar" style="width:0"></i></div></div>
+              <div style="display:flex;gap:6px"><button type="button" class="rs-mini" id="run-watch">👀 Watch</button><button type="button" class="rs-mini" id="run-stop">⏸ Stop after this game</button></div>
+            </div>
+            <div class="rs-matrix" id="run-matrix"></div>
+            <ul class="rs-past" id="run-list"></ul>
+          </section>
+          <div class="rs-summary"><div class="txt" id="run-summary"></div><span class="rs-msg" id="run-message" role="status"></span><button type="button" class="rs-run" id="run-go" disabled>▶ Run</button></div>
         </div>
         <div id="table-screen-coach" class="table-screen table-coach-screen" hidden>
           <div class="table-coach-grid">

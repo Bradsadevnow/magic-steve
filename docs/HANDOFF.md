@@ -4,6 +4,12 @@ Updated December 23, 2026. Resume in the **Magic Steve** checkout on branch `mag
 
 ## Next session
 
+Run Setup redesign (December 23, Brad: "redesign it around what we can do currently and want to add"). Every run is a list of (Steve deck, opponent deck) pairings: Single game, Batch, Gauntlet, Roulette, Matrix, best of N or N games, Repeat until stopped, a summary bar, a win-rate grid and 📦 Export ([MAGIC.md](MAGIC.md#run-setup)).
+- **Built:** `startPairings` / `playPairings` replace the gauntlet path; `public/js/run-setup.js` and `css/table/run-setup.css` replace `commander-setup.js` and `gauntlet.css`; export zips a run with Windows `tar.exe`; `/api/commander` POST bodies may be 32 KB. Mockup kept at `public/mockups/run-setup.html`. Full suite 795/795.
+- **Checked live:** the screen loads the real runs (the Jund gauntlet's grid reads 6–11, 35%); the gauntlet's export downloaded as a 15 MB zip of its run file and 17 game folders; a Gemma roulette (Jund and Boros Energy vs. Izzet Tempo, Bo1, clean benchmark) started from the new screen.
+- **Dropped:** "Mirror Steve's deck" (put the same deck in both lanes), the pod's hand-picked seats 3 and 4 (dealt at random), recent-deck trays, commander hover text in Setup.
+- **Not verified:** Repeat until stopped on a live run; Matrix and pods from the new screen live.
+
 Prompts for a small model (December 23, Brad, environment 80). From the Jund gauntlet (run `23ecb5ca`, Gemma, 6 of 17 games won, 2 of 7 matches): 77 main-phase passes with a castable sorcery-speed spell, 21 of them "one untapped land, no mana" with a Swamp, Blood Crypt or Urza's Saga untapped; all 56 policies he wrote were holds (49 hold, 5 protect, 2 defend), several made at turn-1 planning before his land drop, when TURN FEASIBILITY called everything unpayable (it ignores what a fetchland in hand finds); 8 missed land drops; mulliganed hands read as turn-1 draws.
 - **Built:** reason-first replies (`why` before `choice`, `think` before `ops`), a payability note on every cast option and a line naming what each untapped land makes, DECISION moved above the legal choices without its Life line, RULES scoped to the battlefield, stack and choices, SEQUENCING only while a line is set, the sideboard only when a card reaches outside the game, opening hands out of the history, planning headers and bullets ([MAGIC.md](MAGIC.md)). Full suite 793/793.
 - **Found:** Magic calls hard-code thinking off (`server/index.mjs`), so the cockpit's Thinking setting never reached him. Thinking on, replayed: every call spent the 4,096-token cap and returned no answer.
@@ -11,7 +17,7 @@ Prompts for a small model (December 23, Brad, environment 80). From the Jund gau
 - **Not done:** the TURN FEASIBILITY fix for fetchlands at turn-1 planning (a separate cause of the holds); a live environment-80 game.
 
 Gauntlet (December 23, Brad). Back to two-player Modern: Gemma on Jund against Hardened Scales, Izzet Tempo, Mardu Energy, Hammer Time, Red Deck Wins / Burn, Esper Control, Dredge and Eldrazi Ramp, two out of three, memory ignored (Benchmark, Deck memory Empty) while the harness still exposes issues. Clean games may be extracted from later.
-- **Built:** the gauntlet in Setup and the batch runner ([MAGIC.md](MAGIC.md#commander-setup)). Tests 789/789.
+- **Built:** the gauntlet in Setup and the batch runner ([MAGIC.md](MAGIC.md#run-setup)). Tests 789/789.
 - **Live check:** run `79ccc3b3` (Jund vs. Hardened Scales and Izzet Tempo, best of 1, Gemma, benchmark, memory empty) seated game `18-49-59` with the right decks, then was stopped: the match recorded `undecided` with one interrupted game, the second `pending`. No gauntlet has played to the end live.
 
 One bridge (December 23, Brad, [D-051](DECISIONS.md#d-051-the-bridge-is-one-branch-of-the-fork-not-an-overlay)).

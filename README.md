@@ -17,7 +17,7 @@ On Windows, `Start Steve.bat` does the same and opens the [cockpit](http://127.0
 
 ## Play Magic
 
-The XMage server, mage-bench and launchers live in `C:\Users\bradl\dev`. Open **Table → Setup**, choose a format and two decks, and use **Deal One** for a live game or **Run Batch** to pin settings across games. Finish the current game before restarting Steve after a server change. [Setup guide](docs/MAGIC.md#commander-setup)
+The XMage server, mage-bench and launchers live in `C:\Users\bradl\dev`. Open **Table → Setup**, choose a format and two decks, and press **▶ Deal** for one live game, or pick a Batch, Gauntlet, Roulette or Matrix and **▶ Run** to pin settings across games. Finish the current game before restarting Steve after a server change. [Setup guide](docs/MAGIC.md#run-setup)
 
 Completed Autonomous and Coaching games appear under the piloted deck in **Workshop → Deck Memory**. You can extract lessons, see why candidates were kept or rejected, and review eligible proposals there. Open **Planner** from the Game Table to see Steve's active plan or inspect a recorded decision. You can send that decision's board to an already open idle Game Table. [Workshop guide](docs/MAGIC.md#workshop) · [Planner guide](docs/MAGIC.md#planner-and-decision-replay)
 
