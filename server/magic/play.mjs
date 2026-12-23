@@ -698,6 +698,20 @@ async function playGameLoop({
   const interventions = createInterventions({ log,
     write: record?.folder ? data => fs.writeFileSync(path.join(record.folder, INTERVENTIONS_FILE), `${JSON.stringify(data, null, 2)}\n`) : undefined });
   bridge = withInterventions(bridge, interventions);
+  // After Stop (2026-12-23) the match is ended in XMage and the bridge shuts down about a second later; a call in
+  // flight then fails ("Bridge processor is shut down"). That is the stop, not a bridge failure: answer it as the game's
+  // end, and the loop's stop check records 'stopped'.
+  // call and readChoice are covered: the loop acts on both, and a seat can be in either when the bridge goes (in game
+  // 18-11-19 Steven's seat failed with call covered, so most likely in readChoice). readObservation is left alone: the observer already absorbs a failed read.
+  if (control?.shouldStop) {
+    const live = bridge;
+    const afterStop = (error) => {
+      if (control.shouldStop()) return { game_over: true, stopped_by: 'stop' };
+      throw error;
+    };
+    bridge = { ...live, call: (...args) => live.call(...args).catch(afterStop),
+      ...(live.readChoice && { readChoice: (...args) => live.readChoice(...args).catch(afterStop) }) };
+  }
   const loopStartedAt = Date.now();
   // context: the run's pinned context caps (recall config, 2026-12-15); without them, the caps every earlier game used.
   const caps = contextFor(context, KNOWLEDGE_MODES.has(mode) && typeof recallKnowledge === 'function');
@@ -1244,6 +1258,8 @@ async function playGameLoop({
         emit('elimination', entry);
       }
     }
+    // Stop first (2026-12-23): Stop ends the match in XMage, and that game over is the stop, not a result.
+    if (control?.shouldStop?.()) { endReason = 'stopped'; break; }
     if (gameEnded(p)) {
       endReason = p.player_dead ? 'player_dead' : 'game_over';
       const final = await readTerminal?.().catch(error => { log(`Terminal evidence unavailable: ${error.message}`); return null; });

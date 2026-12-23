@@ -204,3 +204,51 @@ test('Steve vs. Steven needs a Workshop deal opened from the cockpit', async (t)
   const runtime = runtimeFor(dir, { bridges: {}, prompts: [], filed: [] });
   await assert.rejects(runtime.start({ mode: 'planning', opponent: 'steven' }), /Workshop deal/);
 });
+
+// 2026-12-23: Stop left a Steve vs. Steven game running: each seat's bridge call waited for the other seat, so neither
+// loop reached a decision to see the stop. Stop now ends the match in XMage (endMatch → the host bridge's close_table),
+// both waiting calls wake to the game's end, and both records say stopped, not a result.
+test('Stop ends a Steve vs. Steven match whose seats are both waiting on the bridge', async (t) => {
+  const { dir, home, saved } = setup(t);
+  const deck = home.resolve(workshopRef((await saved).id, 1));
+  let endMatch = 0;
+  let wake;
+  const ended = new Promise(resolve => { wake = resolve; });
+  // Steven's call wakes to the game over; Steve's bridge shuts down first, so his call fails (live game 18-09-12).
+  const shutDown = () => ended.then(() => { throw new Error('bridge tools/call failed: Bridge processor is shut down'); });
+  const waiting = (me) => ({
+    // Steven's next read after the stop fails the same way (live game 18-11-19), through readChoice, not call.
+    readChoice: async () => (me === 'Steven' ? shutDown() : {}),
+    async call(name) {
+    if (name === 'pass_priority') return me === 'Steve'
+      ? ended.then(() => { throw new Error('bridge tools/call failed: Bridge processor is shut down'); })
+      : ended;                                           // waiting for the other seat, until the match ends
+    if (name === 'get_game_history') return { history: '', event_count: 0, cursor: 1 };
+    if (name === 'get_game_log') return { log: '', cursor: 1 };
+    return {};
+  } });
+  const runtime = createMagicRuntime({
+    dir, prepareWorkshopDeck: (item, folder) => workshopDeckFile(item, folder, printings),
+    openTable: async () => { throw new Error('pair only'); },
+    openPair: async () => ({ url: 'http://localhost:19000/mcp', stevenUrl: `http://localhost:${STEVEN_PORT}/mcp`, terminalFile: null, stevenTerminalFile: null,
+      close: async () => {}, endMatch: async () => { endMatch++; wake({ game_over: true }); return true; } }),
+    bridgeFactory: (url) => (url.includes(String(STEVEN_PORT)) ? waiting('Steven') : waiting('Steve')),
+    recall: async () => ({ memories: [], branch: 'main', revision: 0 }),
+    callModel: async () => ({ content: '{"ops":[]}' }),
+    fileGame: async () => ({ ok: true }),
+    pairStallMs: 60000,
+  });
+  await runtime.start({ mode: 'knowledge', run_mode: 'autonomous', launch: true, file: false, opponent: 'steven' }, { deck, opponent: deck });
+  for (let i = 0; i < 200 && runtime.current().status !== 'running'; i++) await new Promise(r => setTimeout(r, 5));
+  await new Promise(r => setTimeout(r, 30));
+  runtime.stop();
+  const done = await Promise.race([runtime.current().done.then(() => 'done'), new Promise(r => setTimeout(() => r('still waiting'), 3000))]);
+  assert.equal(done, 'done', 'both seats stop once the match is ended');
+  assert.equal(endMatch, 1, 'Stop ends the match in XMage once');
+  assert.notEqual(runtime.current().status, 'failed', runtime.current().error);
+  const games = readGames(dir);
+  for (const seat of ['steve', 'steven']) {
+    const g = games.find(x => x.meta.match?.seat === seat);
+    assert.equal(g.result.end_reason, 'stopped', `${seat}'s record says stopped, not a game result`);
+  }
+});

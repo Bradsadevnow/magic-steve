@@ -105,6 +105,7 @@ export function createMagicRuntime({
 } = {}) {
 
   let game = null;          // the live game, or the last one to finish
+  let liveTable = null;     // the open XMage table of the live game, so Stop can end its match (2026-12-23)
   let waiter = null;        // resolves when a paused game may go on
   let reviewWaiter = null;  // resolves with Brad's verdict on a proposal
 
@@ -483,7 +484,8 @@ export function createMagicRuntime({
       s.status = steven.res ? 'finished' : 'failed';
       s.error = steven.error?.message ?? null;
       g.status = steve.res ? 'finished' : 'failed';
-      g.error = outcome.complete ? null : `Match incomplete: ${outcome.steve.reason} (${outcome.steve.failed_seat ?? '?'} seat, ${outcome.steve.failure_kind}).`;
+      g.error = outcome.complete ? null : outcome.steve.failure_kind === 'stopped' ? 'Match stopped from the cockpit.'
+        : `Match incomplete: ${outcome.steve.reason} (${outcome.steve.failed_seat ?? '?'} seat, ${outcome.steve.failure_kind}).`;
       changed();
       // Only Steve's game is filed, and only a complete match.
       if (outcome.complete && opts.file && fileGame && steve.res.events > 0) {
@@ -507,6 +509,7 @@ export function createMagicRuntime({
             log: (m) => { g.starting = m; changed(); },
           });
           opts.bridge = table.url;
+          liveTable = table;
           if (table.bridge) { record.amend?.(table.bridge); stevenRecord?.amend?.(table.bridge); }
           g.status = 'running';
           g.steven.status = 'running';
@@ -525,6 +528,7 @@ export function createMagicRuntime({
             log: (m) => { g.starting = m; changed(); },
           });
           opts.bridge = table.url;
+          liveTable = table;
           if (table.bridge) record.amend?.(table.bridge);
           g.status = 'running';
           changed();
@@ -598,6 +602,7 @@ export function createMagicRuntime({
         }
         changed();
       } finally {
+        liveTable = null;
         try { await table?.close(); }
         finally { g.busy = false; }
       }
@@ -627,6 +632,9 @@ export function createMagicRuntime({
     stop() {
       if (!game || game.status !== 'running') throw new Error('No game is being played.');
       game.stop_requested = true;
+      // End the match in XMage now (2026-12-23). A loop waiting on the bridge, such as one seat of Steve vs. Steven
+      // waiting for the other, wakes to the game's end and stops; the CPU seats stop playing too.
+      liveTable?.endMatch?.().catch(() => {});
       release();
       reviewWaiter?.({ action: 'approve' });
       changed();

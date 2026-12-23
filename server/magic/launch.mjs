@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveDeckPath } from './decks.mjs';
+import { createBridge } from './bridge.mjs';
 
 const LAUNCHERS = () => process.env.MAGIC_LAUNCHERS?.trim() || 'C:/Users/bradl/dev';
 // Git Bash, by full path: a bare "bash" on Windows can be WSL's.
@@ -101,6 +102,21 @@ export async function openTable(opts = {}) {
   }
 }
 
+/**
+ * Ends the match on the table a bridge created (its close_table tool): XMage removes the table, so a game still running
+ * there ends with no winner, CPU seats included. Before 2026-12-23 a stopped game kept running on the server with its
+ * CPU players, a quick re-deal could hand Steve's next bridge that old game, and enough of them ran XMage out of heap.
+ * Never throws: the bridge may already be gone, and the next bridge removes leftovers when it starts.
+ */
+export async function endMatch(url, { makeBridge = createBridge } = {}) {
+  try {
+    const out = await makeBridge({ url }).call('close_table', {}, { timeout: 5000 });
+    return out?.success === true;
+  } catch {
+    return false;
+  }
+}
+
 /** The bridge jar a launch loaded, from the launcher's "Magic Steve bridge: <path>" line (2026-12-23). */
 export function bridgeFromLog(text) {
   return /Magic Steve bridge: .*?(mage-bench-bridge-[a-f0-9]{12}-[a-f0-9]{16}\.jar)/u.exec(String(text ?? ''))?.[1] ?? null;
@@ -160,7 +176,8 @@ async function seatSteve({ deck = 'boros-aggro', opponentDeck = 'selesnya-landfa
   const { hit } = await waitFor(bridge, [/Failed to start MCP HTTP server/, /already owns/, /MCP HTTP server started on port/], { timeoutMs: 240000, logFile: bridgeLog });
   await new Promise((r) => setTimeout(r, 500));
   const seen = `${String(hit)}\n${fs.readFileSync(bridgeLog, 'utf8')}`;
-  const close = async () => { await stopBridge(port, bridge.pid); await closeMatchClients(); };
+  const url = `http://localhost:${port}/mcp`;
+  const close = async () => { await endMatch(url); await stopBridge(port, bridge.pid); await closeMatchClients(); };
   if (/Failed to start MCP HTTP server/.test(seen)) {
     await close();
     throw new Error(`Steve's bridge couldn't open port ${port}: something else still holds it. Deal again.`);
@@ -169,7 +186,7 @@ async function seatSteve({ deck = 'boros-aggro', opponentDeck = 'selesnya-landfa
     await close();
     throw Object.assign(new Error('The bridge joined an older game that never finished, even after restarting the XMage server.'), { staleGame: true });
   }
-  return { url: `http://localhost:${port}/mcp`, close, bridge: bridgeStamp(bridgeFromLog(seen)), ...(gameType && terminalFile && { terminalFile }) };
+  return { url, close, endMatch: () => endMatch(url), bridge: bridgeStamp(bridgeFromLog(seen)), ...(gameType && terminalFile && { terminalFile }) };
 }
 
 export const STEVEN_PORT = 19001;
@@ -216,7 +233,10 @@ export async function seatPair({ deckFile, opponentFile, deckType = '', gameType
   fs.writeFileSync(hostLog, '');
   fs.writeFileSync(stevenLog, '');
   const children = [];
+  // Steve's bridge hosts, so it owns the table: ending its match ends Steven's seat too.
+  const hostUrl = `http://localhost:${port}/mcp`;
   const close = async () => {
+    await endMatch(hostUrl);
     for (const [p, child] of [[port, children[0]], [STEVEN_PORT, children[1]]]) await stopBridge(p, child?.pid);
     await closeMatchClients();
   };
@@ -242,7 +262,7 @@ export async function seatPair({ deckFile, opponentFile, deckType = '', gameType
     const started = await waitForLog(hostLog, [/STEVE_BRIDGE_MATCH_(STARTED|FAILED|TIMEOUT)/u], { timeoutMs: 660000 });
     if (!/STEVE_BRIDGE_MATCH_STARTED/u.test(started.text)) throw new Error(`The match on table ${tableId} didn't start (see ${path.basename(hostLog)}).`);
     log('both seats are in; the match has started');
-    return { url: `http://localhost:${port}/mcp`, stevenUrl: `http://localhost:${STEVEN_PORT}/mcp`, tableId, close, terminalFile, stevenTerminalFile, bridge: bridgeStamp(bridgeFromLog(hosted.text)) };
+    return { url: hostUrl, stevenUrl: `http://localhost:${STEVEN_PORT}/mcp`, tableId, close, endMatch: () => endMatch(hostUrl), terminalFile, stevenTerminalFile, bridge: bridgeStamp(bridgeFromLog(hosted.text)) };
   } catch (error) {
     await close();
     throw error;
