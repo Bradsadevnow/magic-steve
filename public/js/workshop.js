@@ -14,7 +14,9 @@ export class Workshop {
     this.deck = null;
     this.decks = [];
     this.stockDecks = { commander: [], modern: [] };
-    this.deckColorFilter = '';
+    // The deck list's filters match Run setup's drawer (2026-12-23): several colors at once (a deck must play every
+    // one picked), ✦ for two or more colors, ◇ for colorless, and an archetype.
+    this.deckColorFilter = new Set();
     this.busy = false;
     this.version = null;
     this.savedAnalysis = null;
@@ -61,6 +63,7 @@ export class Workshop {
     on('back', 'click', () => void this.open(''));
     on('reload', 'click', () => void this.refresh());
     this.get('deck-search')?.addEventListener('input', () => this.renderDeckTiles());
+    this.get('deck-arch')?.addEventListener('change', () => this.renderDeckTiles());
     const pips = this.get('deck-pips');
     if (pips) {
       const pipOpts = [
@@ -74,7 +77,7 @@ export class Workshop {
         { value: 'C', label: '◇', title: 'Colorless' },
       ];
       const syncPips = () => {
-        for (const b of pips.children) b.classList.toggle('active', b.dataset.color === this.deckColorFilter);
+        for (const b of pips.children) b.classList.toggle('active', b.dataset.color ? this.deckColorFilter.has(b.dataset.color) : !this.deckColorFilter.size);
       };
       for (const opt of pipOpts) {
         const btn = this.node('button', opt.label, `deck-pip-btn${opt.value ? ` pip-${opt.value}` : ' pip-all'}`);
@@ -82,7 +85,9 @@ export class Workshop {
         btn.dataset.color = opt.value;
         btn.title = opt.title;
         btn.addEventListener('click', () => {
-          this.deckColorFilter = this.deckColorFilter === opt.value ? '' : opt.value;
+          if (!opt.value) this.deckColorFilter.clear();
+          else if (this.deckColorFilter.has(opt.value)) this.deckColorFilter.delete(opt.value);
+          else this.deckColorFilter.add(opt.value);
           syncPips();
           this.renderDeckTiles();
         });
@@ -1185,20 +1190,30 @@ export class Workshop {
 
   renderDeckTiles() {
     const q = (this.get('deck-search')?.value || '').trim().toLowerCase();
-    const col = this.deckColorFilter;
+    const picked = this.deckColorFilter;
     const matchColor = deck => {
-      if (!col) return true;
       const c = deck.colors || 'C';
-      if (col === 'multi') return c.length > 1;
-      if (col === 'C') return c === 'C';
-      return c.includes(col);
+      return [...picked].every(col => col === 'multi' ? c.replace('C', '').length > 1 : col === 'C' ? c === 'C' : c.includes(col));
     };
-    const combined = this.format === 'modern'
+    const combined = (this.format === 'modern'
       ? [...this.decks, ...this.stockDecks.modern]
-      : this.decks;
+      : this.decks).filter(deck => (deck.format || 'commander') === this.format);
+    const archSelect = this.get('deck-arch');
+    if (archSelect) {
+      const kinds = [...new Set(combined.map(deck => deck.archetype).filter(Boolean))].sort();
+      const keep = kinds.includes(archSelect.value) ? archSelect.value : '';
+      if (archSelect.options.length !== kinds.length + 1 || kinds.some((k, i) => archSelect.options[i + 1]?.value !== k)) {
+        archSelect.replaceChildren(new Option('Any archetype', ''), ...kinds.map(kind => new Option(kind[0].toUpperCase() + kind.slice(1), kind)));
+      }
+      archSelect.value = keep;
+      archSelect.hidden = !kinds.length;
+    }
+    const arch = archSelect?.value || '';
     const filtered = combined.filter(deck =>
-      (deck.format || 'commander') === this.format &&
-      matchColor(deck) && (!q || `${deck.name} ${deck.commander || ''} ${deck.subtitle || ''} ${deck.colors || ''}`.toLowerCase().includes(q)));
+      matchColor(deck) && (!arch || deck.archetype === arch) &&
+      (!q || `${deck.name} ${deck.commander || ''} ${deck.subtitle || ''} ${deck.colors || ''} ${deck.archetype || ''} ${(deck.themes || []).join(' ')}`.toLowerCase().includes(q)));
+    const count = this.get('deck-count');
+    if (count) count.textContent = filtered.length === combined.length ? `${combined.length} decks` : `${filtered.length} of ${combined.length} decks`;
     const tiles = this.get('deck-tiles');
     if (!filtered.length) {
       tiles.replaceChildren(this.node('p', 'No Workshop decks match those filters.', 'subtext'));
@@ -1211,7 +1226,9 @@ export class Workshop {
       const pips = this.node('span', '', 'deck-box-pips');
       for (const color of deck.colors ?? '') pips.append(manaSymbol(this.document, color));
       const sub = deck.format === 'modern'
-        ? `${deck.seeded ? `Meta 2026${deck.strategy ? ` · ${deck.strategy}` : ''} · ` : (deck.source === 'stock' ? 'Historical · ' : '')}${deck.subtitle || 'Modern · 60-card'}`
+        ? `${deck.seeded ? `Meta 2026${deck.strategy ? ` · ${deck.strategy}` : ''} · `
+          : deck.xmage ? `XMage${deck.archetype ? ` · ${deck.archetype[0].toUpperCase()}${deck.archetype.slice(1)}` : ''} · `
+          : (deck.source === 'stock' ? 'Historical · ' : '')}${deck.subtitle || 'Modern · 60-card'}`
         : (deck.commander || 'Choose a commander');
       info.append(this.node('strong', deck.name), this.node('span', sub), pips);
       tile.append(info);

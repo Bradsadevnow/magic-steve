@@ -339,3 +339,8 @@
 .table-plan-ending { margin-block: .2rem; }
 .table-plan-ending summary { color: var(--muted); cursor: pointer; }
 .table-plan-evidence { padding: .4rem .55rem; margin-block: .35rem; background: #bc93f113; border-radius: .45rem; }
+
+/* The Workshop deck list's count, beside its filters (2026-12-23). */
+.workshop-deck-count { margin-left: auto; padding: 3px 10px; border-radius: 999px; font-size: .74rem; font-weight: 700; letter-spacing: .02em;
+  color: var(--text); background: rgba(255, 143, 207, .12); border: 1px solid rgba(255, 143, 207, .35); box-shadow: 0 0 10px rgba(255, 143, 207, .18); }
+.workshop-deck-count:empty { display: none; }

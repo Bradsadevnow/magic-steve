@@ -477,6 +477,7 @@ export function createWorkshop({ db, callModel, beliefs = null, learning = () =>
         colors, version: versions.at(-1)?.version ?? null,
         ...(subtitle && { subtitle }),
         ...(source?.kind === 'metagame_seed' && { seeded: true, strategy: source.strategy || null }),
+        ...(source?.kind === 'xmage_sample' && { xmage: true }),
         ...archetypeChips({ name: draft.name, source, labels }) };
     }));
   }
