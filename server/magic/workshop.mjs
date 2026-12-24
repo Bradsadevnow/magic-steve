@@ -75,6 +75,8 @@ export const BREW_LOOKUPS = 3;
  * identity, which counts what a card can make: Noble Hierarch made Infect five colors, a Forest or a Talisman made
  * Tron green, and Mono-Red Kuldotha read blue-red-green. Lands don't count. A Phyrexian pip ({B/P}, paid with life) and
  * a hybrid pip whose colors the deck already plays add nothing; a hybrid pip in neither of its colors adds both.
+ * A {C} pip (mana only colorless sources make: Eldrazi Temple, Wastes) is a color of its own and comes first, so
+ * Eldrazi Aggro reads ◇ with its red and green splashes (Brad, 2026-12-23: "Colorless with splashes").
  */
 export function deckColors(cards, catalog) {
   const found = new Set();
@@ -83,6 +85,7 @@ export function deckColors(cards, catalog) {
     const card = cardByName(catalog, entry.name);
     if (!card || /\bLand\b/u.test(card.type ?? '')) continue;
     for (const pip of String(card.cost ?? '').match(/\{[^}]+\}/gu) ?? []) {
+      if (pip.toUpperCase() === '{C}') { found.add('C'); continue; }
       const colors = [...pip.toUpperCase().matchAll(/[WUBRG]/gu)].map(m => m[0]);
       if (!colors.length || /P\}$/u.test(pip.toUpperCase())) continue;
       if (colors.length === 1) found.add(colors[0]);
@@ -90,7 +93,7 @@ export function deckColors(cards, catalog) {
     }
   }
   for (const colors of hybrids) if (!colors.some(c => found.has(c))) colors.forEach(c => found.add(c));
-  return ['W', 'U', 'B', 'R', 'G'].filter(ch => found.has(ch)).join('');
+  return ['C', 'W', 'U', 'B', 'R', 'G'].filter(ch => found.has(ch)).join('');
 }
 
 export function editOutcome(turn) {

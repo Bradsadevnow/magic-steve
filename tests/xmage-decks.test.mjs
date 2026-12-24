@@ -8,6 +8,7 @@ const catalog = { byName: new Map([
   card('Noble Hierarch', '{G}'), card('Forest', '', 'Basic Land — Forest'), card('Talisman of Resilience', '{2}', 'Artifact'),
   card('Dismember', '{1}{B/P}{B/P}', 'Instant'), card('Kitchen Finks', '{1}{G/W}{G/W}'), card('Lightning Bolt', '{R}', 'Instant'),
   card('Ornithopter', '{0}', 'Artifact Creature'), card('Blood Crypt', '', 'Land — Swamp Mountain'),
+  card('Thought-Knot Seer', '{3}{C}'), card('Eldrazi Linebreaker', '{1}{C}{R}'),
 ]) };
 const list = (...names) => names.map(name => ({ count: 4, name }));
 
@@ -20,6 +21,9 @@ test('deck colors come from what the spells cost, not what lands and mana creatu
   assert.equal(deckColors(list('Noble Hierarch', 'Kitchen Finks'), catalog), 'G');
   assert.equal(deckColors(list('Lightning Bolt', 'Kitchen Finks'), catalog), 'WRG');
   assert.equal(deckColors(list('Ornithopter'), catalog), '');
+  // A {C} pip is colorless mana of its own, shown first: Eldrazi with a red splash reads ◇R.
+  assert.equal(deckColors(list('Thought-Knot Seer', 'Eldrazi Linebreaker'), catalog), 'CR');
+  assert.equal(deckColors(list('Thought-Knot Seer'), catalog), 'C');
 });
 
 test('XMage file names read as deck names', () => {

@@ -110,4 +110,4 @@ XMage's Modern folder (updated 2026-11-29) gave four decks on the first pass. Of
 
 `node tools/import-xmage-decks.mjs "<sample-decks>/Decks to Beat" "<sample-decks>/Top8 PT and Worlds decks (Standard)" --labels tools/xmage-deck-labels-classics.json`
 
-Modern deck colors (2026-12-23) are the colored pips the deck's spells cost (`deckColors` in [workshop.mjs](../server/magic/workshop.mjs)), not color identity: lands add nothing, a Phyrexian pip adds nothing, and a hybrid pip adds its colors only when the deck plays neither.
+Modern deck colors (2026-12-23) are the colored pips the deck's spells cost (`deckColors` in [workshop.mjs](../server/magic/workshop.mjs)), not color identity: lands add nothing, a Phyrexian pip adds nothing, and a hybrid pip adds its colors only when the deck plays neither. A {C} pip (colorless mana only Eldrazi Temple, Wastes and the like make) counts as colorless, shown first: Eldrazi Aggro reads ◇ with red and green splashes.

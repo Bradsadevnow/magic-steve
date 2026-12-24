@@ -74,7 +74,7 @@ export class Workshop {
         { value: 'R', label: 'R', title: 'Red' },
         { value: 'G', label: 'G', title: 'Green' },
         { value: 'multi', label: '✦', title: 'Multicolor' },
-        { value: 'C', label: '◇', title: 'Colorless' },
+        { value: 'C', label: '◇', title: 'Colorless (decks whose spells cost {C}, splashes included)' },
       ];
       const syncPips = () => {
         for (const b of pips.children) b.classList.toggle('active', b.dataset.color ? this.deckColorFilter.has(b.dataset.color) : !this.deckColorFilter.size);
@@ -1193,7 +1193,8 @@ export class Workshop {
     const picked = this.deckColorFilter;
     const matchColor = deck => {
       const c = deck.colors || 'C';
-      return [...picked].every(col => col === 'multi' ? c.replace('C', '').length > 1 : col === 'C' ? c === 'C' : c.includes(col));
+      // ◇ finds every deck whose spells cost colorless {C}, splashes included (Eldrazi Aggro reads ◇RG).
+      return [...picked].every(col => col === 'multi' ? c.replace('C', '').length > 1 : c.includes(col));
     };
     const combined = (this.format === 'modern'
       ? [...this.decks, ...this.stockDecks.modern]
