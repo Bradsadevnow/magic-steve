@@ -182,7 +182,8 @@ export function createMagicRuntime({
         if (type === 'speech-history') {
           g.speechHistory ??= [];
           g.speechSequence = (g.speechSequence ?? 0) + 1;
-          g.speechHistory.push({ n: g.speechSequence, text: String(data.text).slice(-6000) });
+          g.speechHistory.push({ n: g.speechSequence, text: String(data.text).slice(-6000),
+            ...(Array.isArray(data.narration) && data.narration.length && { narration: data.narration.slice(0, 6) }) });
           g.speechHistory = g.speechHistory.slice(-12);
         }
         if (type === 'observation') {

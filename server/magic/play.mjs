@@ -252,6 +252,7 @@ function startedCasting(p, move, why, by, n) {
       initialMana: floatingMana(you), ...(costUncertain && { costUncertain }) }) };
 }
 import { creatureTypeLines, spellFacts } from './payment-context.mjs';
+import { createNarrator } from './narration.mjs';
 import {
   createLedger, applyOps, closeSpentHolds, tableReadOut, tableReadText, raiseFlags, raisePolicyReviewFlags, raiseContradictionFlag, assessStrategyAssumptions, raiseMissedWindowFlag, expireTurnPolicies,
   renderLedger, renderFilteredLedger, renderPlanning, openFlags, checkAdherence, checkServes,
@@ -875,7 +876,12 @@ async function playGameLoop({
   };
   const warden = createTableWarden({ bridge: timedBridge });
   // Environment 65: the rolling window keeps enough for a four-player round; each prompt still takes its own share.
-  const evidence = createEvidence(bridge, record, { keepChars: Math.max(6000, caps.decisionRecentChars), onHistory: text => emit("speech-history", { text }) });
+  // Narration (2026-12-23): his reason rides with the history line that confirms the move, by decision number.
+  const narrator = createNarrator();
+  const evidence = createEvidence(bridge, record, { keepChars: Math.max(6000, caps.decisionRecentChars), onHistory: text => {
+    const narration = narrator.confirmHistory(text);
+    emit("speech-history", { text, ...(narration.length && { narration }) });
+  } });
   /** A decision's history: a duel's share, and more for each seat past two, so a round of a pod fits. */
   const decisionRecent = p => evidence.peekRecent(Math.round(caps.decisionRecentChars * Math.max(1, (p?.board?.length ?? 2) / 2)));
   const autoRetrieval = retrievalMode !== 'active';
@@ -1546,6 +1552,9 @@ async function playGameLoop({
     // Environment 34: move open execution attempts along with what the game shows now, before scheduling.
     const tracking = scheduler === 'shadow' && planningOn;
     // Environment 36: "pay life or enter tapped" payments followed to his next untap (land-entries.mjs).
+    narrator.expire(turn);
+    const attacked = narrator.confirmCombat(p.combat);
+    if (attacked.length) emit('speech-history', { text: '', narration: attacked });
     const landClosed = observeLandEntries(landEntries, { ...p, n: row.n });
     if (landClosed.length) row.land_entries_closed = landClosed.map(x => ({ id: x.id, land: x.land, status: x.status }));
     const closedNow = tracking ? observeAttempts(attempts, { p, logText: evidence.logText, ledger, n: row.n, priority: isPriority(p) }) : [];
@@ -2129,6 +2138,7 @@ async function playGameLoop({
           digest.note({ n: row.n, turn, p, choice, why: ok.parsed?.why ?? '' });
         }
         if (row.decided_by === 'steve') {
+          if (!moved.passed) narrator.intend({ decision: row.n, turn, p, args: ok?.move?.args, why: ok?.parsed?.why });
           casting = startedCasting(p, ok?.move, ok?.parsed?.why, 'steve', row.n) ?? casting;
           if (casting && casting.logOffset == null) casting.logOffset = evidence.logText.length;
         }

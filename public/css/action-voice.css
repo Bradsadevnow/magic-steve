@@ -1,6 +1,15 @@
 .action-voice { position: relative; font-size: .85rem; }
 .action-voice summary { cursor: pointer; color: #ffd6ef; padding: .4rem .65rem; border: 1px solid #b36fb080; border-radius: 12px; background: #302039; }
-.action-voice-panel { position: absolute; right: 0; z-index: 30; display: grid; gap: .65rem; padding: 1rem; width: min(310px, 85vw); border: 1px solid #b36fb0; border-radius: 16px; background: #21162e; box-shadow: 0 0 20px #ff74c830; }
+.action-voice-panel { position: absolute; left: 0; z-index: 30; display: grid; gap: .65rem; padding: 1rem; width: min(310px, 85vw); border: 1px solid #b36fb0; border-radius: 16px; background: #21162e; box-shadow: 0 0 20px #ff74c830; }
 .action-voice-panel select { max-width: 100%; }
 .action-voice-panel input { width: 100%; accent-color: #ff8dcb; }
 .action-voice-panel [role=status] { color: #cfb9db; font-size: .8rem; }
+.action-voice-why { display: flex; align-items: center; gap: .6rem; cursor: pointer; color: #ffd6ef; user-select: none; }
+.action-voice-why input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.action-voice-why .switch { position: relative; width: 2.4rem; height: 1.3rem; flex: none; border-radius: 99px; background: #3a2647; border: 1px solid #b36fb080; transition: background .25s, box-shadow .25s; }
+.action-voice-why .switch::after { content: ''; position: absolute; top: .12rem; left: .14rem; width: .95rem; height: .95rem; border-radius: 50%; background: #cfb9db; transition: transform .25s cubic-bezier(.3,1.6,.5,1), background .25s; }
+.action-voice-why input:checked + .switch { background: linear-gradient(90deg, #ff74c8, #b98cff); box-shadow: 0 0 10px #ff8dcb99, inset 0 0 4px #fff6; }
+.action-voice-why input:checked + .switch::after { transform: translateX(1.1rem); background: #fff; box-shadow: 0 0 6px #fff; }
+.action-voice-why input:focus-visible + .switch { outline: 2px solid #ffd6ef; outline-offset: 2px; }
+.action-voice-why input:checked ~ .label { text-shadow: 0 0 8px #ff8dcb99; }
+.action-voice-why .hint { display: block; color: #cfb9db; font-size: .75rem; }
