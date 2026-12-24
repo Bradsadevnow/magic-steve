@@ -130,8 +130,9 @@ const untappedIds = (p) => ((p?.board ?? []).find(pl => pl.is_you)?.battlefield 
 export function altCostPick(p, choice, { n, spell = null, logOffset = 0 } = {}) {
   if (choice == null) return null;
   const c = (p?.choices ?? []).find(x => String(x.id ?? x.index) === String(choice));
-  const field = (p?.board ?? []).find(pl => pl.is_you)?.battlefield ?? [];
-  const check = c && altCostCheck(c, field);
+  const seat = (p?.board ?? []).find(pl => pl.is_you);
+  const field = seat?.battlefield ?? [];
+  const check = c && altCostCheck(c, field, seat?.mana_pool);
   if (!check) return null;
   const source = /\(source: ([^)]+)\)/u.exec(String(c.description ?? ''))?.[1] ?? spell;
   return { chosen_at: n, choice: String(c.description ?? c.name).replace(/\s*\(source:[^)]*\)/u, ''), spell: source, cost: check.cost,

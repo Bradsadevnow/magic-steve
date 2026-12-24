@@ -10,6 +10,8 @@ Harness report, step A (December 23, Brad: four buckets, opportunities apart fro
 - **Couldn't check:** the December 20 audit table (its games are gone from `data/magic/games`).
 - **Next:** step B (command-line report, laptop-export intake), step C (Laboratory view, label review).
 
+Environment 81, the dash loop (December 23, from the harness report; [MAGIC.md](MAGIC.md#magic-table)). A choose-choice question no longer offers a pass the bridge can't send, and pay notes count floating mana. Replaying decision 276 of `2026-12-23_22-39-11` on Gemma: with only the pass fix, 5 of 6 arms still answered "no" (refused before the bridge now); with the floating-mana note too, 6 of 6 picked dash ("the opponent is at 2 life", haste). Not yet seen in a live game.
+
 Run Setup redesign (December 23, Brad: "redesign it around what we can do currently and want to add"). Every run is a list of (Steve deck, opponent deck) pairings: Single game, Batch, Gauntlet, Roulette, Matrix, best of N or N games, Repeat until stopped, a summary bar, a win-rate grid and 📦 Export ([MAGIC.md](MAGIC.md#run-setup)).
 - **Built:** `startPairings` / `playPairings` replace the gauntlet path; `public/js/run-setup.js` and `css/table/run-setup.css` replace `commander-setup.js` and `gauntlet.css`; export zips a run with Windows `tar.exe`; `/api/commander` POST bodies may be 32 KB. Mockup kept at `public/mockups/run-setup.html`. Full suite 795/795.
 - **Checked live:** the screen loads the real runs (the Jund gauntlet's grid reads 6–11, 35%); the gauntlet's export downloaded as a 15 MB zip of its run file and 17 game folders; a Gemma roulette (Jund and Boros Energy vs. Izzet Tempo, Bo1, clean benchmark) started from the new screen.

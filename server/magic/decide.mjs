@@ -309,12 +309,16 @@ const PROMPTS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'prompts
  *      keywords on the battlefield, the stack and the choices; the sequencing how-to shows only while a line is set
  *      (never used in 2,954 showings); the sideboard only when a card reaches outside the game. Opening hands and
  *      mulligans no longer read as turn-1 draws. The planning prompt uses the same section headers, and its four
- *      longest rules are bullets. */
+ *      longest rules are bullets.
+ * 81 — the dash loop (2026-12-23, from the harness report on game 2026-12-23_22-39-11). A choose-choice question never
+ *      offers a pass: the bridge needs an index or text, and Ragavan's "choose an alternative cost" turned each "no" into
+ *      a refused pass, 26 times over 13 decisions. Pay notes count mana already floating in the pool: with {R}x6 floating
+ *      and every land tapped, both costs had said "missing {R}". */
 export const TABLE_ENV_VERSION = 38;
 // ENV_VERSION is every format game's environment (Modern and Commander share it; Brad moved to Modern on 2026-12-17
 // for 2-player balance). It was COMMANDER_TABLE_ENV_VERSION, and the history above says "Commander only" for the
 // versions from before the move. TABLE_ENV_VERSION is the legacy Table's.
-export const ENV_VERSION = 80;
+export const ENV_VERSION = 81;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -1625,9 +1629,16 @@ export function castModes(rules = [], pay = null) {
  * condition if cast now" and XMage suspended it, the only mode he could pay. Returns a note for each cost, or '' when
  * the cost can't be checked (X, hybrid, Phyrexian). Other mana sources are named as not counted, never assumed.
  */
-export function paymentCheck(battlefield = []) {
+export function paymentCheck(battlefield = [], manaPool = {}) {
   const pool = landManaPool(battlefield);
   const lands = pool.sources.reduce((n, s) => n + s.amount, 0);
+  // 2026-12-23 (harness report): mana already floating counts. Game 2026-12-23_22-39-11 had {R}x6 in the pool and every
+  // land tapped; both of Ragavan's costs said "not payable (missing {R})", and Gemma answered "no" 26 times.
+  const floating = Object.entries(manaPool ?? {}).map(([col, n]) => [String(col).toUpperCase(), Number(n)])
+    .filter(([col, n]) => /^[WUBRGC]$/u.test(col) && n > 0).map(([col, n]) => ({ colors: [col], amount: n }));
+  const floatTotal = floating.reduce((n, s) => n + s.amount, 0);
+  const from = floatTotal ? 'your untapped lands and floating mana' : 'your untapped lands';
+  const make = floatTotal ? `they make ${lands}, plus ${floatTotal} floating` : `they make ${lands}`;
   const other = battlefield.filter(c => !c.tapped && isManaPermanent(c) && !isLandCard(c));
   const uncounted = [...other.map(c => c.name), ...(pool.unread ? ['lands whose mana is unread'] : [])];
   const caveat = uncounted.length ? `; ${uncounted.join(', ')} not counted` : '';
@@ -1636,15 +1647,15 @@ export function paymentCheck(battlefield = []) {
     if (!pips.length || pips.some(p => /[X/]|P\}/u.test(p) || !/^\{(\d+|[WUBRGC])\}$/u.test(p))) {
       return { state: 'unchecked', note: ' — not checked: the cost has X, hybrid or Phyrexian mana', uncounted };
     }
-    const gap = landPaymentGap(cost, pool.sources);
+    const gap = landPaymentGap(cost, [...pool.sources, ...floating]);
     return gap.length
-      ? { state: 'not_payable', note: ` — not payable from your untapped lands (they make ${lands}; missing ${gap.map(col => (col === 'generic' ? 'more mana' : `{${col}}`)).join(', ')})${caveat}`, uncounted }
-      : { state: 'payable', note: ' — payable from your untapped lands', uncounted };
+      ? { state: 'not_payable', note: ` — not payable from ${from} (${make}; missing ${gap.map(col => (col === 'generic' ? 'more mana' : `{${col}}`)).join(', ')})${caveat}`, uncounted }
+      : { state: 'payable', note: ` — payable from ${from}`, uncounted };
   };
 }
 
-export function paymentNote(battlefield = []) {
-  const check = paymentCheck(battlefield);
+export function paymentNote(battlefield = [], manaPool = {}) {
+  const check = paymentCheck(battlefield, manaPool);
   return (cost) => { const r = check(cost); return r.state === 'unchecked' ? '' : r.note; };
 }
 
@@ -1653,9 +1664,9 @@ export function paymentNote(battlefield = []) {
  * with no alternative cost: {R}". At decision 22 of 2026-12-18_19-40-40 the cast option said dash was not payable; this
  * question said nothing, he chose dash, and XMage cancelled the spell. Returns { cost, state, note } or null.
  */
-export function altCostCheck(choice, battlefield = []) {
+export function altCostCheck(choice, battlefield = [], manaPool = {}) {
   const m = /alternative cost:\s*((?:\{[^}]+\})+)/iu.exec(String(choice?.description ?? choice?.name ?? ''));
-  return m ? { cost: m[1], ...paymentCheck(battlefield)(m[1]) } : null;
+  return m ? { cost: m[1], ...paymentCheck(battlefield, manaPool)(m[1]) } : null;
 }
 
 function choiceLine(c, owners, exiled, rulesById, pay = null, commander = null, all = null) {
@@ -1688,7 +1699,7 @@ function choiceLine(c, owners, exiled, rulesById, pay = null, commander = null, 
   const reportedAbility = [c.source_card, c.ability_text].filter(Boolean).join(' - ');
   const what0 = c.description ?? (reportedAbility || (c.name === 'Ability' ? 'Ability (source and effect unavailable)' : c.name)) ?? key;
   // Environment 46: each alternative cost says whether his lands pay it, as the cast option did.
-  const alt = pay?.battlefield ? altCostCheck(c, pay.battlefield) : null;
+  const alt = pay?.battlefield ? altCostCheck(c, pay.battlefield, pay.pool) : null;
   const what = alt ? String(what0).replace(alt.cost, `${alt.cost}${alt.note}`) : what0;
   const detail = [];
   const abilities = c.action === 'activate' && !c.description ? activeAbilities(c, rulesById) : [];
@@ -2357,7 +2368,7 @@ export function renderDecision(position, { recent = '', feasibility = false, pay
       .map(card => [String(card.id), cleanRules(card.rules)]));
     const seat = p.board?.find(pl => pl.is_you);
     const myField = seat?.battlefield ?? [];
-    const pay = Object.assign(paymentNote(myField), { battlefield: myField, mana: liveMana(seat) });
+    const pay = Object.assign(paymentNote(myField, seat?.mana_pool), { battlefield: myField, pool: seat?.mana_pool ?? {}, mana: liveMana(seat) });
     // Environment 50: a "choose one or more" spell's mode loop says what is chosen and what Done does.
     const modes = modeChoice(p, catalogCard(/^Choose mode .*?:\s*(.+)$/u.exec(String(p.message ?? ''))?.[1])?.text, { mvOf: cardManaValue });
     if (modes) {
@@ -2500,6 +2511,11 @@ export function isNumericDecision(p) {
 /** XMage's numeric actions accept numbers. Optionality flags on them do not authorize a pass. */
 export function passIsLegal(p) {
   if (isNumericDecision(p)) return false;
+  // 2026-12-23 (harness report): the bridge answers a GAME_CHOOSE_CHOICE only with an index or text, never a pass. On
+  // Ragavan's "You may choose an alternative cost" the harness offered "no", and every pass came back "Integer 'index'
+  // or string 'text' required" (13 decisions, 26 refusals, game 2026-12-23_22-39-11). An unpayable pick is cancelled
+  // by XMage at payment, so picking is always safe.
+  if (p.action_type === 'GAME_CHOOSE_CHOICE') return false;
   return p.required !== true || p.can_cancel === true;
 }
 

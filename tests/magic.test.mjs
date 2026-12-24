@@ -6,7 +6,7 @@ import path from 'node:path';
 
 import { createTableWarden, nomination } from '../server/magic/table-boundary.mjs';
 import {
-  systemPrompt, assembleDecisionSystemPrompt, renderDecision, parseReply, validateReply, fallbackMove, onlyPass, passIsLegal, defaultSplit,
+  systemPrompt, assembleDecisionSystemPrompt, renderDecision, altCostCheck, parseReply, validateReply, fallbackMove, onlyPass, passIsLegal, defaultSplit,
 } from '../server/magic/decide.mjs';
 import { parseRpcBody } from '../server/magic/bridge.mjs';
 import { createGameRecord, readGames } from '../server/magic/record.mjs';
@@ -835,4 +835,29 @@ test('strict payment does not deadlock when a cast needs an unsupported mana sou
   assert.equal(strictSources(board).length, 5, 'Mage-Ring Network is excluded because it has 2+ mana abilities');
   assert.equal(planFromSources('{6}', board), null, '5 strict sources cannot cover Ugin {6}');
   assert.ok(planFromSources('{5}', board), '5 strict sources still cover a {5} spell (no silent substitution)');
+});
+
+test('a choose-choice question (dash alternative cost) never offers a pass the bridge cannot send', () => {
+  // Game 2026-12-23_22-39-11: "no" here became mtg_pass, and the bridge refused it 26 times.
+  const p = { action_type: 'GAME_CHOOSE_CHOICE', response_type: 'index', message: 'You may choose an alternative cost',
+    choices: [{ index: 0, description: 'Cast with Dash alternative cost: {1}{R} (source: Ragavan, Nimble Pilferer)' }, { index: 1, description: 'Cast with no alternative cost: {R}' }] };
+  assert.equal(passIsLegal(p), false);
+  assert.equal(validateReply({ why: 'No red.', choice: 'no' }, p).ok, false);
+  assert.doesNotMatch(renderDecision(p), /You may pass with choice "no"/u);
+  const fb = fallbackMove(p);
+  assert.equal(fb.verb, 'mtg_choose');
+  assert.equal(fb.args.choice, '0');
+});
+
+test('the pay note counts mana already floating in the pool', () => {
+  // Game 2026-12-23_22-39-11: {R}x6 floating, every land tapped, and both Ragavan costs said "missing {R}".
+  const field = [{ id: 'p1', name: 'Mountain', tapped: true, card_types: ['Land'], rules: ['{T}: Add {R}.'] }];
+  assert.equal(altCostCheck({ description: 'Cast with Dash alternative cost: {1}{R}' }, field, { R: 6 }).state, 'payable');
+  assert.match(altCostCheck({ description: 'Cast with Dash alternative cost: {1}{R}' }, field, { R: 6 }).note, /floating mana/u);
+  assert.equal(altCostCheck({ description: 'Cast with Dash alternative cost: {1}{R}' }, field, {}).state, 'not_payable');
+  assert.match(altCostCheck({ description: 'Cast with Dash alternative cost: {1}{R}' }, field, { G: 1 }).note, /plus 1 floating; missing \{R\}/u);
+  const p = { action_type: 'GAME_CHOOSE_CHOICE', response_type: 'index', message: 'You may choose an alternative cost',
+    board: [{ is_you: true, name: 'Steve', battlefield: field, mana_pool: { R: 6 }, hand: [] }],
+    choices: [{ index: 0, description: 'Cast with Dash alternative cost: {1}{R} (source: Ragavan, Nimble Pilferer)' }, { index: 1, description: 'Cast with no alternative cost: {R}' }] };
+  assert.match(renderDecision(p), /\{1\}\{R\} — payable from your untapped lands and floating mana/u);
 });
