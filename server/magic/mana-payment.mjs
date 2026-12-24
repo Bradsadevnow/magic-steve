@@ -159,7 +159,11 @@ export function pendingMana(p, casting = p?.casting) {
   const field = seat?.battlefield ?? [];
   const matches = field.filter(card => card.name === name && !card.tapped && !sickCreature(card));
   // Same-name permanents can have different counters. Text ties a choice to an ability, not to an object ID.
-  const card = matches.length === 1 ? matches[0] : null;
+  // Environment 85: copies with the same rules, counters and chosen type are interchangeable for paying, so any of them
+  // stands for the one being tapped. Two Unclaimed Territories on Eldrazi left both modes "unverified" in game
+  // 2026-12-24_01-37-54 #82-83, and he tapped both for colored mana a {1}{C} Battlemage couldn't use.
+  const sameness = card => JSON.stringify([card.rules ?? null, card.counters ?? null, card.power ?? null, card.toughness ?? null]);
+  const card = matches.length === 1 || (matches.length > 1 && matches.every(x => sameness(x) === sameness(matches[0]))) ? matches[0] : null;
   const abilities = card ? liveManaAbilities(card, field, casting?.spell ?? null) : [];
   const choices = (p.choices ?? []).map(choice => {
     const key = String(choice.id ?? choice.index);

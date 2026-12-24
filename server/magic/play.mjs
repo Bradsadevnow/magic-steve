@@ -239,19 +239,28 @@ function startedCasting(p, move, why, by, n) {
   const untapped = manaSources.filter(x => !x.tapped && x.id != null).map(x => String(x.id));
   const zone = ['hand', 'exile', 'command_zone'].find(z => Array.isArray(you?.[z]) && you[z].some(x => x.id === c.id));
   const card = zone ? you[zone].find(x => x.id === c.id) : null;
-  const costUncertain = [card, ...(p.board ?? []).flatMap(seat => seat.battlefield ?? [])].some(permanent =>
-    permanent?.rules?.some(rule => /costs? .*\b(?:less|more)\b|\b(?:affinity|convoke|delve|improvise|emerge|offering|escalate|bargain)\b/iu.test(rule)));
   const cost = commander ? commander.cost : c.mana_cost;
   // Environment 83: what the spell is (type line, colorless or its colors), for spend restrictions; kicker is no longer an
   // unknown modifier, because each kicker paid is added to the cost as he answers (payment-context.mjs).
   const spell = c.action === 'cast' || fromExile || commander ? spellFacts(c.name || card?.name, c) : null;
+  // Environment 85: a modifier whose own text excludes this spell (mana value, colorless, type) doesn't count. For an X
+  // spell, a "mana value N or greater" modifier applies only from some X up: it is kept as a threshold, and the cost
+  // turns uncertain only when the X announced reaches it (decide.mjs noteManaChoice, xCost).
+  const permanents = [card, ...(p.board ?? []).flatMap(seat => seat.battlefield ?? [])].filter(Boolean);
+  const keyword = permanents.some(permanent => permanent.rules?.some(rule => /\b(?:affinity|convoke|delve|improvise|emerge|offering|escalate|bargain)\b/iu.test(rule)));
+  const modifiers = permanents.flatMap(permanent => (permanent.rules ?? []).filter(rule => /costs? .*\b(?:less|more)\b/iu.test(rule)
+    && !(permanent !== card && modifierExcludes(rule, spell))).map(rule => ({ rule, own: permanent === card })));
+  const thresholds = spell?.xBaseMv != null && modifiers.length && modifiers.every(m => !m.own && mvThreshold(m.rule) != null)
+    ? modifiers.map(m => mvThreshold(m.rule)) : null;
+  const costUncertain = keyword || (modifiers.length > 0 && !thresholds);
+  const xThreshold = !keyword && thresholds ? { mv: Math.min(...thresholds), base: spell.xBaseMv } : null;
   return { id: c.id != null ? String(c.id) : null, name: c.name || c.description || 'spell', action: fromExile || commander ? 'cast' : c.action,
     ...(spell?.type_line && { spell }),
     ...(fromExile && { fromExile }), zone, started_at: n, why: String(why || '').slice(0, 200), by,
     ...(cost && { cost, untapped, manaSources: manaSources.filter(x => untapped.includes(String(x.id))),
-      initialMana: floatingMana(you), ...(costUncertain && { costUncertain }) }) };
+      initialMana: floatingMana(you), ...(costUncertain && { costUncertain }), ...(xThreshold && { xThreshold }) }) };
 }
-import { creatureTypeLines, spellFacts } from './payment-context.mjs';
+import { creatureTypeLines, modifierExcludes, mvThreshold, spellFacts } from './payment-context.mjs';
 import { createNarrator } from './narration.mjs';
 import {
   createLedger, applyOps, closeSpentHolds, tableReadOut, tableReadText, raiseFlags, raisePolicyReviewFlags, raiseContradictionFlag, assessStrategyAssumptions, raiseMissedWindowFlag, expireTurnPolicies,

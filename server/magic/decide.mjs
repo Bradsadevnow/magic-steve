@@ -52,7 +52,7 @@ const handFacts = (c, board) => {
 };
 import { lessonLine } from './lessons.mjs';
 import { hasPayment, paymentError, paymentFields, planFromSources } from './mana-payment.mjs';
-import { additionalCostAsk, costParts as castingParts, describeSpell, partsText, totalCost } from './payment-context.mjs';
+import { addCosts, additionalCostAsk, costParts as castingParts, describeSpell, partsText, totalCost } from './payment-context.mjs';
 import { magicIdentity } from './identity.mjs';
 import { mulliganLines, openingManaLines } from './opening-mana.mjs';
 import { requestKind } from './request-kind.mjs';
@@ -330,11 +330,18 @@ const PROMPTS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'prompts
  *      payable path. A yes to an additional cost that strands the spell is refused. "Choose a creature type" says what
  *      the type is for, counts his deck's creature types, and takes any type as {"text": "..."}. */
 // Environment 84 / legacy 39: live planner parent IDs, legal-choice grounding and unique blocker assignments.
+// Environment 85: the payment gaps from the environment-83 harness report (Eldrazi batch, 2026-12-23; 5 bridge
+// "no mana source" cancels in 3 games). Identical same-name lands (two Unclaimed Territories) stand for each other when
+// one is tapped; "one mana of any color" paid into a cost with no matching pip counts as generic; a cost modifier whose
+// text excludes the spell (It That Heralds the End's "mana value 7 or greater" against a two-drop) no longer makes every
+// mode "unverified"; for an X spell that threshold is checked against the X announced; an X spell's mana is judged
+// against the spell. With the verdicts known, the existing refusals fire: tapping both Territories for colored mana a
+// {1}{C} Battlemage can't use, X = 2 on Kozilek's Command and X = 1 on Chalice with too few lands.
 export const TABLE_ENV_VERSION = 39;
 // ENV_VERSION is every format game's environment (Modern and Commander share it; Brad moved to Modern on 2026-12-17
 // for 2-player balance). It was COMMANDER_TABLE_ENV_VERSION, and the history above says "Commander only" for the
 // versions from before the move. TABLE_ENV_VERSION is the legacy Table's.
-export const ENV_VERSION = 84;
+export const ENV_VERSION = 85;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -843,9 +850,14 @@ function xCost(p) {
   const seat = p.board?.find(pl => pl.is_you);
   const attached = p.casting?.action === 'cast' && p.casting.name === source;
   const printed = attached ? p.casting.cost : !p.casting && source ? catalogCard(source)?.cost : null;
-  const mana = liveMana(seat);
+  // Environment 85: mana judged against the spell, so a land's restricted mana counts or not instead of "unverified".
+  const mana = liveMana(seat, null, attached ? p.casting.spell ?? null : null);
   if (p.casting?.costUncertain) mana.unknown = true;
-  return { notation: m[1], source, printed, xs: m[1].length / 3, mana };
+  const xs = m[1].length / 3;
+  // Environment 85: below the X where a "mana value N or greater" modifier starts to apply, the shown cost is exact.
+  const threshold = attached ? p.casting.xThreshold : null;
+  const certainUpTo = threshold ? Math.floor((threshold.mv - 1 - threshold.base) / xs) : null;
+  return { notation: m[1], source, printed, xs, mana, certainUpTo };
 }
 
 function xAffordability(printed, mana, limit = Infinity) {
@@ -976,11 +988,23 @@ export function noteManaChoice(casting, p, args = {}) {
     const id = pending.card.id;
     if (ability.storage > 0) casting.storageSource = id;
     else if (ability.options?.length === 1) casting.chosen = { ...casting.chosen, [id]: ability.options[0] };
+    else if (ability.options?.length > 1 && ability.options.every(option => option.length === 1)) {
+      // Environment 85: "one mana of any color" went into the cost, color unrecorded. When the cost leaves only one
+      // sensible color (none of its pips are among the choices, so it paid generic; or exactly one is), that's what it
+      // paid. Game 2026-12-24_01-37-54 #83 showed "Still owed: unverified" after a Territory's colored mana paid {1}.
+      const cost = casting.cost ? totalCost(casting) : null;
+      const pips = cost && FIXED_COST.test(cost) ? applyMana(costParts(cost), []).pips : null;
+      const colors = pips ? [...new Set(ability.options.map(option => option[0]).filter(color => pips.includes(color)))] : null;
+      if (colors?.length <= 1) casting.chosen = { ...casting.chosen, [id]: [colors[0] ?? ability.options[0][0]] };
+    }
   } else if (casting.storageSource && Number.isInteger(args.amount) && isStorageAmount(p)) {
     casting.chosen = { ...casting.chosen, [casting.storageSource]: Array(args.amount).fill('C') };
     delete casting.storageSource;
   } else if (Number.isInteger(args.amount) && xCost(p)) {
-    if (casting.cost?.includes('{X}')) casting.cost = casting.cost.replaceAll('{X}', '{' + args.amount + '}');
+    const xs = casting.cost?.match(/\{X\}/gu)?.length ?? 0;
+    // Environment 85: the announced X decides whether a "mana value N or greater" modifier now applies.
+    if (casting.xThreshold && casting.xThreshold.base + args.amount * xs >= casting.xThreshold.mv) casting.costUncertain = true;
+    if (casting.cost?.includes('{X}')) casting.cost = addCosts(casting.cost.replaceAll('{X}', '{' + args.amount + '}')) ?? casting.cost.replaceAll('{X}', '{' + args.amount + '}');
     casting.x = args.amount;
   }
 }
@@ -989,7 +1013,8 @@ const isStorageAmount = p => /^Announce the value for \{X\} \(storage counters t
 
 function describeLiveMana(mana, { perSource = false } = {}) {
   const sources = mana.sources.filter(({ abilities }) => abilities.length).map(({ card, abilities }) =>
-    `${card.id} ${card.name}: ${abilities.map(a => a.options ? `${a.cost} → ${describeProduction(a)}` : `${a.line} (unverified)`).join(' or ')}`);
+    `${card.id} ${card.name}: ${abilities.map(a => a.refused ? `${a.cost} → ${describeProduction({ options: a.production })} (can't be spent on this spell)`
+      : a.options ? `${a.cost} → ${describeProduction(a)}` : `${a.line} (unverified)`).join(' or ')}`);
   const inventory = perSource ? `Current mana abilities:\n${sources.map(line => `  - ${line}`).join('\n')}`
     : `Other available sources: ${sources.join('; ')}.`;
   return [mana.pool.length ? `Floating: ${manaText(mana.pool)}.` : '', sources.length ? inventory : '',
@@ -1182,15 +1207,19 @@ export function livePaymentError(reply, p, casting = p.casting) {
   if (pending?.card) {
     const ability = pending.choices.find(c => c.key === String(reply.choice))?.ability;
     if (ability?.options && !ability.options.length) return `${pending.name}'s selected mana ability is unavailable.`;
-    if (ability && manaModeVerdict(casting, paymentState(p, casting, pending), ability) === 'short') {
+    const state = ability && paymentState(p, casting, pending);
+    if (ability && manaModeVerdict(casting, state, ability) === 'short') {
       if (!ability.options) return `${pending.name}'s selected mode spends {1} to make one mana, leaving the cast short on total mana`;
-      return `${pending.name}'s selected ability makes ${describeProduction(ability)}. The visible sources cannot finish paying ${casting.name} ${casting.cost} with that choice.`;
+      // Environment 85: name what is still owed and the mode that keeps the spell payable.
+      const keeps = pending.choices.filter(c => manaModeVerdict(casting, state, c.ability) === 'payable').map(c => `"${c.key}"`);
+      const owed = state.owed ? owedText(state.owed) : null;
+      return `${pending.name}'s selected ability makes ${describeProduction(ability)}. The visible sources cannot finish paying ${casting.name} ${totalCost(casting) ?? casting.cost}${owed && owed !== 'nothing' ? ` (still owed ${owed})` : ''} with that choice.${keeps.length ? ` Choose ${keeps.join(' or ')} instead.` : ''}`;
     }
   }
   if (Number.isInteger(reply.amount)) {
     const spell = xCost(p);
     const bounds = spell && xAffordability(spell.printed, spell.mana, p.max ?? Infinity);
-    if (bounds?.exact && !casting?.costUncertain && reply.amount > bounds.max) {
+    if (bounds?.exact && !casting?.costUncertain && reply.amount > bounds.max && !(spell.certainUpTo != null && reply.amount > spell.certainUpTo)) {
       return bounds.max < 0 ? 'Visible mana does not cover the cost even at X = 0.' : `Visible mana can pay for X up to ${bounds.max}; X = ${reply.amount} cannot be paid.`;
     }
     const storage = storagePayment(p, casting);

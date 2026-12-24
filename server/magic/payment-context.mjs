@@ -32,6 +32,10 @@ export function spellFacts(name, card = null) {
     subtypes: subtypes ? subtypes.split(/\s+/u) : [],
     colors,
     colorless: colors == null ? null : colors === '',
+    // An X spell's mana value on the stack includes X, so the printed one isn't its mana value when cast.
+    ...(Number.isFinite(known?.mv) && !/\{X\}/u.test(String(known?.cost ?? '')) && { mv: known.mv }),
+    // For an X spell: its mana value at X = 0 (the catalog's), so the mana value for a chosen X can be worked out.
+    ...(Number.isFinite(known?.mv) && /\{X\}/u.test(String(known?.cost ?? '')) && { xBaseMv: known.mv }),
     ...(card?.id != null && { id: String(card.id) }),
   };
 }
@@ -167,4 +171,32 @@ export function creatureTypeLines(p, deckList = null) {
   const missing = ranked.map(([type]) => type).filter(type => !offered.includes(type));
   if (missing.length) lines.push(`Not in the list but yours to name: ${missing.join(', ')}. Answer with {"text": "${missing[0]}"} (any creature type works).`);
   return lines;
+}
+
+/**
+ * Environment 85: a cost modifier that can't touch this spell. It That Heralds the End ("Colorless spells you cast with
+ * mana value 7 or greater cost {1} less") flagged a two-mana Battlemage as "a cost modifier may change it", and every
+ * mana mode read "Payment is unverified" (game 2026-12-24_01-37-54 #83). True only when the rule clearly excludes the
+ * spell: a mana value threshold it is under or over, or colorless/colored/type words it doesn't match.
+ */
+export function modifierExcludes(rule, spell) {
+  const text = String(rule ?? '');
+  if (!spell) return false;
+  const mv = spell.mv;
+  const atLeast = /mana value (\d+) or greater/iu.exec(text);
+  if (atLeast && Number.isFinite(mv) && mv < Number(atLeast[1])) return true;
+  const atMost = /mana value (\d+) or less/iu.exec(text);
+  if (atMost && Number.isFinite(mv) && mv > Number(atMost[1])) return true;
+  const subject = /^(.*?)\bspells?\b[^.]*\bcosts? /iu.exec(text)?.[1] ?? '';
+  if (/\bcolorless\b/iu.test(subject) && spell.colorless === false) return true;
+  if (/\bnoncreature\b/iu.test(subject) && spell.types?.includes('Creature')) return true;
+  const typed = /\b(creature|artifact|enchantment|instant|sorcery|planeswalker)\b/iu.exec(subject.replace(/\bnon\w+/giu, ''))?.[1];
+  if (typed && spell.types?.length && !spell.types.some(t => t.toLowerCase() === typed.toLowerCase())) return true;
+  return false;
+}
+
+/** "... with mana value 7 or greater cost {1} less": the 7, or null for a modifier without such a threshold. */
+export function mvThreshold(rule) {
+  const m = /mana value (\d+) or greater/iu.exec(String(rule ?? ''));
+  return m ? Number(m[1]) : null;
 }
