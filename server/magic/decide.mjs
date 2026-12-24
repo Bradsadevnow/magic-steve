@@ -329,11 +329,12 @@ const PROMPTS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'prompts
  *      restrictions judged against the spell, a land's chosen creature type included), and whether each answer keeps a
  *      payable path. A yes to an additional cost that strands the spell is refused. "Choose a creature type" says what
  *      the type is for, counts his deck's creature types, and takes any type as {"text": "..."}. */
-export const TABLE_ENV_VERSION = 38;
+// Environment 84 / legacy 39: live planner parent IDs, legal-choice grounding and unique blocker assignments.
+export const TABLE_ENV_VERSION = 39;
 // ENV_VERSION is every format game's environment (Modern and Commander share it; Brad moved to Modern on 2026-12-17
 // for 2-player balance). It was COMMANDER_TABLE_ENV_VERSION, and the history above says "Commander only" for the
 // versions from before the move. TABLE_ENV_VERSION is the legacy Table's.
-export const ENV_VERSION = 83;
+export const ENV_VERSION = 84;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -2541,6 +2542,7 @@ export function renderDecision(position, { recent = '', feasibility = false, pay
   } else {
     out.push('', '=== LEGAL CHOICES ===', 'None besides passing.');
   }
+  if (!isBlocker && p.choices?.length) out.push('Choose only a key printed in LEGAL CHOICES for this exact step. Hand and battlefield IDs identify visible objects; they do not offer actions. To activate a permanent, choose its offered activation first, then select its target when the game asks. An effect may target only what its text permits.');
   if (p.min != null || p.max != null) out.push(`Limits: min ${p.min ?? '?'}, max ${p.max ?? '?'}`);
   if (p.response_type === 'multi_amount' && p.items?.length) {
     out.push('', `Split ${p.total_min === p.total_max ? `exactly ${p.total_max}` : `a total of ${p.total_min ?? '?'} to ${p.total_max ?? '?'}`} across these, in order:`);
@@ -2551,6 +2553,7 @@ export function renderDecision(position, { recent = '', feasibility = false, pay
   const meaning = yesNoMeaning(p);
   if (meaning) out.push(meaning);
   if (isBlocker) {
+    out.push('Assign each blocker ID once at most. Several different blockers may share an attacker ID. A blocker cannot cover two attackers in this assignment.');
     out.push('For blocks, use the JSON field "blockers" with a comma-separated list of blocker:attacker IDs. Use "choice" only for "no" (no blocks).');
     out.push('Menace requires two or more distinct blockers on that same attacker, or leave it unblocked. Repeat the attacker ID for each blocker.');
     const menace = blockAttackers(p).find(a => a.menace);

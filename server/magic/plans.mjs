@@ -2893,6 +2893,22 @@ export function openFlags(ledger) {
 }
 
 /** The user message for a planning call. */
+/** Live parent IDs keep a small model from inventing ledger references. */
+export function planningContract(ledger) {
+  if (!ledger?.commander) return [];
+  const ids = type => working(ledger, type).map(e => e.id).join(', ') || 'none';
+  return [
+    '=== LEDGER CONTRACT ===',
+    'Parents: strategy -> goal1; objective -> active strategy; plan -> active/proposed objective; task -> active plan.',
+    'Available parents: strategies [' + ids('strategy') + ']; objectives [' + ids('objective') + ']; plans [' + ids('plan') + '].',
+    'If a parent is absent, establish it first with your own id label, then reference that label later in this reply. Never use "none", an opponent name or a policy as a parent.',
+    'Objective/task criteria are completion tests: choose a condition still false now. Staying alive at your current life total is already true. Keep survival as the strategy/plan, or choose a new observable defensive milestone.',
+    'Assumptions must hold now. A card you intend to cast or lands you intend to acquire belong in future work, not assumptions.',
+    'Use cast criteria only on tasks. Use control with a name, type or subtype for permanents. Scapeshift is a spell, so casting it does not establish control of a Scapeshift permanent.',
+    'keep/revise/close operations need an existing ledger ID. Leave unchanged entries out. Return an empty ops list when no ledger change is needed.'
+  ];
+}
+
 export function renderPlanning({ ledger, boardText, feasibilityText = '', recent, turn, digest = '', review = '', players = 2, glance = '', pressure = null, board = null, seats = null }) {
   // turn is XMage's round; its history counts each player's turn (see whenLine in decide.mjs).
   const out = [ledger.commander ? `Round ${turn ?? '?'}: update your approach for the current board.`
@@ -2916,6 +2932,7 @@ export function renderPlanning({ ledger, boardText, feasibilityText = '', recent
     'Your own moves since your last planning. "Your reasoning" is what you believed when you chose; "Observed outcome" is what the game showed afterwards. Use them to judge what this deck can do; the reasoning may be wrong.',
     digest.trim());
   out.push('', '=== GOALS & PLANS ===', renderLedger(ledger));
+  if (ledger.commander) out.push('', ...planningContract(ledger));
   // Environment 66: his table read, and the opponents he has not read yet.
   if (ledger.commander && board) {
     const read = tableReadText(ledger, board);

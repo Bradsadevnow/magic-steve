@@ -166,3 +166,10 @@ test('Brad\'s review confirms or overturns a label, and a folder without a recor
   assert.equal(report.incidents.find(i => i.rule === 'plan-id-as-choice').status, 'overturned', 'but stays listed');
   assert.deepEqual(report.scope.skipped, ['2026-12-04_10-00-00_knowledge']);
 });
+
+test('report excerpts treat JSON payment choices and punctuation as literal text', async () => {
+  const { excerpt } = await import('../server/magic/harness-report.mjs');
+  const choice = '{"amounts": [0, 2, 0, 0, 0]}';
+  assert.deepEqual(excerpt({ prompt: 'DECISION\nPayment "' + choice + '"\nOther' }, new Set([choice])), ['DECISION', 'Payment "' + choice + '"']);
+  assert.deepEqual(excerpt({ prompt: 'choice "p.1"\nchoice "px1"' }, new Set(['p.1'])), ['choice "p.1"']);
+});

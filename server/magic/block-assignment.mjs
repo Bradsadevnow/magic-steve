@@ -40,7 +40,7 @@ export function blockError(p, pairs) {
   for (const pair of pairs) {
     const [blocker, attacker, extra] = pair.split(':');
     if (extra !== undefined || !blockers.has(blocker) || !attackers.has(attacker)) return `Invalid block assignment: ${pair}.`;
-    if (used.has(blocker)) return 'Assign each blocker to at most one attacker.';
+    if (used.has(blocker)) return 'Assign each blocker to at most one attacker. ' + blocker + ' is repeated in ' + pairs.filter(p => p.split(':')[0] === blocker).join(', ') + '. Keep one assignment for that blocker, or use a different available blocker.';
     const choice = blockerChoices(p).find(card => String(card.id ?? card.index) === blocker);
     const evaded = evasionError({ ...choice, rules: [...(choice?.rules ?? []), ...(permanents.get(choice?.id)?.rules ?? [])] }, attackers.get(attacker));
     if (evaded) return `${evaded} Choose another block for it, or leave it unblocked.`;

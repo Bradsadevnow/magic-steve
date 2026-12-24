@@ -377,3 +377,5 @@ The Windows process on port 3740 could not be restarted from the session because
 - The [handoff archive](archive/handoff-sessions.md#magic-steve-handoff-through-december-17-2026) preserves the earlier recorded model comparisons, payment fixtures, Modern launch notes and environment checkpoints.
 - The Commander [loss audit](COMMANDER-ROADMAP.md#read-only-verification-of-the-recorded-loss) and [Gemma follow-ups](COMMANDER-ROADMAP.md#december-16-gemma-playtest-follow-ups) retain the historical evidence and unresolved gameplay reports.
 - Earlier experiment records are in `../magic-steve-experiments/`. The Java bridge checkout and launchers are in `C:\Users\bradl\dev`. Keep tests on temporary copies of Steve's data.
+
+Environment 84 is implemented locally after the laptop harness report. It adds live parent-ID guidance to planning, distinguishes legal action IDs from visible objects, and explains unique blocker assignment with specific rejection feedback. Targeted tests passed 110/110. Live/model effectiveness remains unverified. The report crash on JSON payment choices is fixed with a regression test. These changes are uncommitted.

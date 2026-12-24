@@ -921,3 +921,13 @@ The Table header's **Action voice** panel reads new confirmed XMage history usin
 Speech covers Steve's plays, casts, attacks, created permanents and explicit game results when those appear in history. It skips draws, mana taps, opponent actions, proposed decisions and old history on page load. The waiting queue holds at most two lines and drops stale lines. Muting, changing games, opening a replay or hiding the browser tab cancels speech.
 
 Audio comes from the computer displaying the cockpit. Only voices marked local by the browser are offered. There are no TTS service calls or model tokens. If the voice list stays empty, check the browser's access to installed Windows speech voices. Restart Steve after updating the backend, then refresh the cockpit. Disable **Action voice** to turn the feature off.
+
+### Environment 84 — report follow-up
+
+Planning prompts now list the current strategy, objective and plan IDs that can serve as parents. They explain that completion criteria must describe a future milestone, while assumptions must already hold. They also distinguish cast tasks from control-of-permanent criteria and explain how to reference entries created earlier in the same reply.
+
+Decision prompts distinguish visible card IDs from the actions currently offered by XMage and remind the pilot to select an activation before its target. Block prompts require each blocker ID once at most. Duplicate-block rejection names the repeated blocker and conflicting pairs. Existing legality, evasion and menace checks remain in force.
+
+These changes are Environment 84 (legacy Table 39). Regression tests cover missing parents, unavailable hand actions, duplicate blockers, menace and flying. Targeted verification passed 110 tests. No new model replay or live game has yet measured whether these prompt changes reduce the incident rate. The current running game continues with its existing process until restarted.
+
+The harness report also escapes choice text before matching prompt excerpts. JSON mana-payment choices previously crashed report generation. A regression test covers structured choices and punctuation.

@@ -107,10 +107,14 @@ function stateOf(row) {
     tapped_lands: lands.filter(c => c.tapped).length, hand: (me.hand ?? []).map(c => c.name ?? c).filter(Boolean) };
 }
 
-function excerpt(row, ids) {
+export function excerpt(row, ids) {
   const lines = String(row.prompt ?? '').split('\n');
+  const patterns = [...ids].map(id => {
+    const literal = String(id).replace(/[.*+?^${}()|[\]\\]/g, char => "\\" + char);
+    return new RegExp(`"${literal}"|\\b${literal}\\b`, "u");
+  });
   const keep = lines.filter(line => /^(?:DECISION|Mana your untapped lands make now|Mana available)/u.test(line.trim())
-    || [...ids].some(id => new RegExp(`"${id}"|\\b${id}\\b`, 'u').test(line)));
+    || patterns.some(pattern => pattern.test(line)));
   return keep.slice(0, 10).map(line => short(line.trim(), 220));
 }
 
