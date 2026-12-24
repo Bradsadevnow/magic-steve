@@ -165,6 +165,7 @@ export function createMagicRuntime({
           recall: { shown: r.recall.shown ?? [], selected: r.recall.selected ?? [] },
         }),
       })),
+      speechHistory: game.speechHistory ?? [],
       chat: game.chat,
       recalls: game.recalls.slice(-20),
       knowledge_recalls: (game.knowledge_recalls || []).slice(-20),
@@ -178,6 +179,12 @@ export function createMagicRuntime({
   function controlFor(g) {
     const control = {
       onEvent(type, data) {
+        if (type === 'speech-history') {
+          g.speechHistory ??= [];
+          g.speechSequence = (g.speechSequence ?? 0) + 1;
+          g.speechHistory.push({ n: g.speechSequence, text: String(data.text).slice(-6000) });
+          g.speechHistory = g.speechHistory.slice(-12);
+        }
         if (type === 'observation') {
           const o = data.observation;
           g.situation = { revision: o.revision, observation: o.observation, gap: o.gap,

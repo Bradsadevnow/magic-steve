@@ -1,0 +1,6 @@
+.action-voice { position: relative; font-size: .85rem; }
+.action-voice summary { cursor: pointer; color: #ffd6ef; padding: .4rem .65rem; border: 1px solid #b36fb080; border-radius: 12px; background: #302039; }
+.action-voice-panel { position: absolute; right: 0; z-index: 30; display: grid; gap: .65rem; padding: 1rem; width: min(310px, 85vw); border: 1px solid #b36fb0; border-radius: 16px; background: #21162e; box-shadow: 0 0 20px #ff74c830; }
+.action-voice-panel select { max-width: 100%; }
+.action-voice-panel input { width: 100%; accent-color: #ff8dcb; }
+.action-voice-panel [role=status] { color: #cfb9db; font-size: .8rem; }

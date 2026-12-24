@@ -1,6 +1,6 @@
 # Architecture
 
-Magic Steve runs as one Node server with a cockpit at `/controls` (port 3740 via `Start Steve.bat`). It has no stage, avatar or voice. The cockpit sends chat and operator actions to the server. A chat turn appraises the stimulus, recalls memory, and validates the model's reply before committing the result. The Magic table runs inside the Node server and drives the separate XMage bridge process. SQLite stores conversation and memory state. The [Magic table](MAGIC.md) owns the game loop and its records. See the [feature inventory](../FEATURES.md) for the operator's view and the [security boundaries](SECURITY.md) for the data that can leave the process.
+Magic Steve runs as one Node server with a cockpit at `/controls` (port 3740 via `Start Steve.bat`). It has no stage or avatar. Optional game-action speech uses installed local voices in the cockpit browser (public/js/action-voice.js), fed by confirmed XMage history from the game runtime. The cockpit sends chat and operator actions to the server. A chat turn appraises the stimulus, recalls memory, and validates the model's reply before committing the result. The Magic table runs inside the Node server and drives the separate XMage bridge process. SQLite stores conversation and memory state. The [Magic table](MAGIC.md) owns the game loop and its records. See the [feature inventory](../FEATURES.md) for the operator's view and the [security boundaries](SECURITY.md) for the data that can leave the process.
 
 ## Code map
 

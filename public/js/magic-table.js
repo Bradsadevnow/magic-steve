@@ -16,6 +16,7 @@ import { blockAttackers, blockerChoices, blockError } from '../../server/magic/b
 import { cardColors, faceWords, frameTint, manaPips, textSize } from './card-face.js';
 import { drawPodBoard } from './pod-board.js';
 import { podSample } from './pod-sample.js';
+import { ActionVoice } from './action-voice.js';
 
 const CARD_SIZE_KEY = 'magic-table-card-size';
 
@@ -237,6 +238,7 @@ export class MagicTable {
     const get = id => document.getElementById(id);
     this.root = get('table-panel');
     if (!this.root) return;
+    this.actionVoice = new ActionVoice(this.root.querySelector('.table-head-actions'));
     this.status = get('table-status');
     this.gameEl = get('table-game');
     this.emptyEl = get('table-empty');
@@ -502,6 +504,7 @@ export class MagicTable {
     if (!replay) return;
     const frame = replay.frame;
     const before = frame?.before;
+    this.actionVoice?.stop();
     this.root.dataset.boardReplay = 'true';
     this.syncTableDock();
     this.replayBanner.hidden = false;
@@ -685,6 +688,7 @@ export class MagicTable {
 
   render(table, { fromSample = false } = {}) {
     if (this.boardReplay) {
+      this.actionVoice?.stop();
       if (!fromSample) this.replayLiveTable = table;
       if (!fromSample && table.active && this.boardReplay.fromPlanner) this.leaveBoardReplay();
       return;
@@ -693,6 +697,7 @@ export class MagicTable {
     if (!this.root) return;
     if (this.exitSampleBtn) this.exitSampleBtn.hidden = !this.samplePinned;
     if (this.table?.game?.id !== table.game?.id || this.table?.proposal?.n !== table.proposal?.n) this.picked.clear();
+    this.actionVoice?.update(table, { replay: fromSample });
     this.table = table;
     this.renderBrain();
     this.syncTableDock();

@@ -326,7 +326,7 @@ export function recentWindow(text, maxChars) {
 
 /** Pulls XMage's game history and log incrementally into the record. Best-effort: evidence
  * gathering never stops a game. */
-export function createEvidence(bridge, record, { keepChars = 1400 } = {}) {
+export function createEvidence(bridge, record, { keepChars = 1400, onHistory = () => {} } = {}) {
   let historyCursor;
   let logCursor;
   let events = 0;
@@ -361,6 +361,7 @@ export function createEvidence(bridge, record, { keepChars = 1400 } = {}) {
           const chunk = historyChunk(h.history, rolling);
           if (chunk) {
             observed = chunk;
+            try { if (h.cursor == null || h.cursor !== historyCursor) onHistory(chunk); } catch { /* speech never blocks evidence */ }
             recent += historyChunk(h.history, recent);
             rolling = `${recentWindow(rolling + chunk, keepChars)}\n`;   // the window trims its last newline; without it the next turn ran on
             all += chunk;
@@ -874,7 +875,7 @@ async function playGameLoop({
   };
   const warden = createTableWarden({ bridge: timedBridge });
   // Environment 65: the rolling window keeps enough for a four-player round; each prompt still takes its own share.
-  const evidence = createEvidence(bridge, record, { keepChars: Math.max(6000, caps.decisionRecentChars) });
+  const evidence = createEvidence(bridge, record, { keepChars: Math.max(6000, caps.decisionRecentChars), onHistory: text => emit("speech-history", { text }) });
   /** A decision's history: a duel's share, and more for each seat past two, so a round of a pod fits. */
   const decisionRecent = p => evidence.peekRecent(Math.round(caps.decisionRecentChars * Math.max(1, (p?.board?.length ?? 2) / 2)));
   const autoRetrieval = retrievalMode !== 'active';
