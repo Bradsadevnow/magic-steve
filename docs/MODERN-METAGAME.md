@@ -92,3 +92,22 @@ Second-batch exclusions: Amulet Titan (Genesis Device, Roiling Canopy in all 20 
 | Amulet Titan | Combo | Genesis Device is unavailable for Modern.; Roiling Canopy is unavailable for Modern.; No XMage printing: Genesis Device; No XMage printing: Roiling Canopy |
 | Allosaurus / Neoform Combo | Combo | Test of Courage is unavailable for Modern.; No XMage printing: Test of Courage |
 | Urza Thopter / Artifacts | Toolbox | Solitary Cell is unavailable for Modern.; No XMage printing: Solitary Cell |
+
+## XMage sample decks (2026-12-23)
+
+`node tools/import-xmage-decks.mjs [folder] --labels tools/xmage-deck-labels.json [--write]` brings XMage's shipped `.dck` files (default: mage-bench's `sample-decks/Modern`) into the Workshop. Each deck goes through `checkDraft` like the MTGTop8 seeds. A deck sharing 70% or more of its cards (copies counted, over the larger list) with a Modern deck already in the Workshop is a duplicate and skipped; a file imported before is skipped too. Names are cleaned from the file name ("Death-S-Shadow" → "Death's Shadow") unless the labels file gives one, and every deck written needs an archetype in the labels file: the label follows what the list plays, not the file name. Imported decks carry `labels` and `source: { kind: "xmage_sample", file, folder }`, so the batch can be found and removed; `--write` copies the database to `data/backups/` first.
+
+XMage's Modern folder (updated 2026-11-29) gave four decks on the first pass. Of its 30 files, 5 are duplicates (Eldrazi, Goryo's Vengeance, Izzet Prowess, Mill, Temur Prowess) and 21 are not playable as shipped: 15 have short main decks (37–59 cards, cards missing from XMage's own files) and the rest play Malevolent Rumble, Basking Broodscale or Phlage, which the catalog lists as not legal in Modern. The four, with labels chosen from the lists:
+
+| File | Name | Colors | Label |
+| --- | --- | --- | --- |
+| Death-S-Shadow | Grixis Death's Shadow | UBR | tempo · graveyard |
+| Grixis-Midrange | Dimir Wan Shi Tong Control | UB | control · spells |
+| Hammer-Time | Boros Cori-Steel Hammer | WR | aggro · artifacts |
+| Rakdos-Midrange | Rakdos Hollow One | BR | aggro · graveyard, discard |
+
+**Classics (second batch, same day; Brad: "a lot of those older standard decks were fun AF").** The year folders, Decks to Beat, Top8 PT and Worlds, and Standard hold about 1,050 files; walked with subfolders, 475 were legal in Modern and not duplicates, most of them beginner precons (Starter Decks, Intro Packs, Event Decks) or month-to-month copies of the same list. `tools/xmage-deck-labels-classics.json` picks 39 from Decks to Beat and the Pro Tour / Worlds Top 8s, one list per deck family, named by deck and year with pilots left out ("Faeries (2008)", "Caw-Blade (2011)", "Owling Mine (2006)"): 12 aggro, 8 midrange, 7 control, 5 ramp, 4 tempo, 3 combo. A legal deck with no entry in the labels file reads "not picked" and is never written. Run it with the two folders as arguments:
+
+`node tools/import-xmage-decks.mjs "<sample-decks>/Decks to Beat" "<sample-decks>/Top8 PT and Worlds decks (Standard)" --labels tools/xmage-deck-labels-classics.json`
+
+Modern deck colors (2026-12-23) are the colored pips the deck's spells cost (`deckColors` in [workshop.mjs](../server/magic/workshop.mjs)), not color identity: lands add nothing, a Phyrexian pip adds nothing, and a hybrid pip adds its colors only when the deck plays neither.

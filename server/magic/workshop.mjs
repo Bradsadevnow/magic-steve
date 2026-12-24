@@ -70,6 +70,29 @@ export const WORKSHOP_VERSION = 12;
 export const BREW_LOOKUPS = 3;
 
 // The Workshop's word on a Brew turn's edit (the authoritative result, never Steve's description of it).
+/**
+ * The colors a 60-card deck plays (2026-12-23): the colored mana its spells cost. It used to be every card's color
+ * identity, which counts what a card can make: Noble Hierarch made Infect five colors, a Forest or a Talisman made
+ * Tron green, and Mono-Red Kuldotha read blue-red-green. Lands don't count. A Phyrexian pip ({B/P}, paid with life) and
+ * a hybrid pip whose colors the deck already plays add nothing; a hybrid pip in neither of its colors adds both.
+ */
+export function deckColors(cards, catalog) {
+  const found = new Set();
+  const hybrids = [];
+  for (const entry of cards ?? []) {
+    const card = cardByName(catalog, entry.name);
+    if (!card || /\bLand\b/u.test(card.type ?? '')) continue;
+    for (const pip of String(card.cost ?? '').match(/\{[^}]+\}/gu) ?? []) {
+      const colors = [...pip.toUpperCase().matchAll(/[WUBRG]/gu)].map(m => m[0]);
+      if (!colors.length || /P\}$/u.test(pip.toUpperCase())) continue;
+      if (colors.length === 1) found.add(colors[0]);
+      else hybrids.push(colors);
+    }
+  }
+  for (const colors of hybrids) if (!colors.some(c => found.has(c))) colors.forEach(c => found.add(c));
+  return ['W', 'U', 'B', 'R', 'G'].filter(ch => found.has(ch)).join('');
+}
+
 export function editOutcome(turn) {
   if (turn.outcome) return turn.outcome;
   if (turn.changes?.length) return { status: 'applied', changes: turn.changes };
@@ -448,13 +471,7 @@ export function createWorkshop({ db, callModel, beliefs = null, learning = () =>
       const coverName = format === 'modern' ? (deckSignatureCards({ main: draft.cards }, 1)[0] || draft.cards?.[0]?.name) : draft.commander;
       const coverCard = cardByName(catalog, coverName);
       let colors = coverCard?.identity ?? '';
-      if (format === 'modern' && catalog && draft.cards?.length) {
-        const found = new Set();
-        for (const entry of draft.cards) {
-          for (const ch of cardByName(catalog, entry.name)?.identity ?? '') found.add(ch);
-        }
-        colors = ['W', 'U', 'B', 'R', 'G'].filter(ch => found.has(ch)).join('') || 'C';
-      }
+      if (format === 'modern' && catalog && draft.cards?.length) colors = deckColors(draft.cards, catalog) || 'C';
       const subtitle = format === 'modern' ? deckSignatureCards({ main: draft.cards }, 3).join(' · ') : '';
       return { id, name: draft.name, format, commander: draft.commander, art: coverCard?.art ?? null,
         colors, version: versions.at(-1)?.version ?? null,
@@ -1147,13 +1164,7 @@ export function createWorkshop({ db, callModel, beliefs = null, learning = () =>
     const catalog = load();
     const deckColorsFromCatalog = (cardsList, fallback = '') => {
       if (!catalog || !cardsList?.length) return fallback;
-      const found = new Set();
-      for (const entry of cardsList) {
-        const card = cardByName(catalog, entry.name);
-        for (const ch of card?.identity ?? '') found.add(ch);
-      }
-      const ordered = ['W', 'U', 'B', 'R', 'G'].filter(ch => found.has(ch)).join('');
-      return ordered || fallback || 'C';
+      return deckColors(cardsList, catalog) || fallback || 'C';
     };
     const summarize = (draft, fields) => {
       const coverName = cleanFormat === 'modern'

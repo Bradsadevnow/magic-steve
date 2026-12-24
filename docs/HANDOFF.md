@@ -4,6 +4,13 @@ Updated December 23, 2026. Resume in the **Magic Steve** checkout on branch `mag
 
 ## Next session
 
+XMage sample decks and deck colors (December 23, Brad: "bring them in a few at a time, renaming them, making sure they aren't duplicates, and classifying them correctly"; [MODERN-METAGAME.md](MODERN-METAGAME.md#xmage-sample-decks-2026-12-23)).
+- **Built:** `tools/import-xmage-decks.mjs` with labels in `tools/xmage-deck-labels.json`; `deckColors` in workshop.mjs (Modern colors from spell costs: Mono-Red Kuldotha now R, Infect UG, Tron G); `tests/xmage-decks.test.mjs`.
+- **Dry run on the real database (read-only):** XMage's 30 Modern files give 4 new decks; 5 duplicates; 21 not playable as shipped (short main decks, or cards the catalog lists as not legal in Modern). 
+- **Classics batch:** 39 old Standard decks from Decks to Beat and the Pro Tour / Worlds Top 8s in `tools/xmage-deck-labels-classics.json`; the tool now walks subfolders and only writes decks that have a label.
+- **Written 2026-12-23 at Brad's go-ahead ("Import all 43"):** 4 Modern + 39 classics, after copies `data/backups/steve-before-xmage-decks-2026-12-24T00-54-26-323Z.db` and `…T00-54-29-843Z.db`. The live server lists 95 Modern decks (24 aggro, 17 midrange, 16 control, 13 combo, 13 tempo, 10 ramp, 2 unlabeled). Every imported deck carries `source.kind: "xmage_sample"`.
+- **Unlabeled seeds still open:** "White-Black-Red Burn - Phillip Gorz" (plays UBR by cost) and "Eldrazi" have no archetype.
+
 Harness report, step A (December 23, Brad: four buckets, opportunities apart from incidents, causal chains, symptom apart from cause, engineering cards; [MAGIC.md](MAGIC.md#harness-report)).
 - **Built:** `server/magic/harness-report.mjs` (`buildReport`, `reportMarkdown`, `listGames`), 14 new audit rules, `tests/harness-report.test.mjs`. Full suite 800/800. Not committed.
 - **Checked on real games (read-only):** gauntlet: 69 unused main phases (31 suspected, 34 strategic), 8 missed land drops (matches the hand count); all 37 environment 79–80 games: 3,010 decisions in about 3 s. The roulette game shows Ragavan's dash refused 26 times as one execution incident, a live bug to fix.

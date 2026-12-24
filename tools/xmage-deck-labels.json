@@ -1,0 +1,6 @@
+{
+  "Death-S-Shadow.dck": { "name": "Grixis Death's Shadow", "archetype": "tempo", "themes": ["graveyard"], "note": "Street Wraith, Moonshadow and Nethergoyf; 52% shared with the Rakdos-leaning Death's Shadow already here." },
+  "Grixis-Midrange.dck": { "name": "Dimir Wan Shi Tong Control", "archetype": "control", "themes": ["spells"], "note": "Plays no red spells (Steam Vents only): 4 Counterspell, Subtlety, Consult the Star Charts, Wan Shi Tong." },
+  "Hammer-Time.dck": { "name": "Boros Cori-Steel Hammer", "archetype": "aggro", "themes": ["artifacts"], "note": "Puresteel Paladin and Cori-Steel Cutter with Colossus Hammer; the Hammer Time already here is Azorius." },
+  "Rakdos-Midrange.dck": { "name": "Rakdos Hollow One", "archetype": "aggro", "themes": ["graveyard", "discard"], "note": "Burning Inquiry, Faithless Looting, Hollow One, Detective's Phoenix: a discard-to-graveyard aggro deck, not midrange." }
+}
