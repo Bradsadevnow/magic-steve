@@ -4,6 +4,12 @@ Updated December 24, 2026. Resume in the **Magic Steve** checkout on branch `mag
 
 ## Next session
 
+Environment 90, the environment-89 harness report (December 24; 11 games, 1,278 decisions, Doran Rock 4-6 in finished games; [MAGIC.md](MAGIC.md#magic-table)).
+- **Main finding:** 10 creature-removal casts while the opponent had no creature, in 6 of 11 games. Shriekmaw was cast that way 6 times (it killed his own Ohran Viper and Llanowar Elves), and Nameless Inversion was aimed at Gideon three times, then at his own Elves. No refusal marked these, so the report had missed them; `removal-without-target` now counts them.
+- **Also fixed:** the attack prompt never showed how to send only some attackers; a revealed hand didn't say whose it was, and the refusal called his pick unplayable; two replies with a clear choice were refused over JSON.
+- **Checked:** 5,645 recorded replies re-read: 3 verdicts changed, all from refused to what he meant. This measures the harness, not better play; only new games show that.
+- **Still open:** plans hung on a strategy with no objective, goals already met, and many passes over lands' abilities he can't use (54 model calls in `2026-12-24_14-47-09`).
+
 Play Steve page (December 24, Brad: "sitting across the table from steve … when he goes to do something stupid i can see and debug it in the moment"; [MAGIC.md](MAGIC.md)).
 - **Built:** `public/play.html`, `public/js/play.js`, `public/js/play-prompt.js`, `public/js/planner-cover.js`, `server/magic/human-seat.mjs`, the `/api/play/*` routes, `tests/play-page.test.mjs`. Approved mockup: `public/mockups/play.html`. Steve's prompts didn't change, so there is no new environment number.
 - **Checked:** the page against a scripted bridge covering every prompt type (1920×1080, and a crowded board at 1366×768 and 1024×768); a whole game with fake bridges in the tests; full suite 875/875.

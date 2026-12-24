@@ -820,6 +820,23 @@ function criteriaFor(type, criteria, board = null, text = '') {
     return { error: `${shape}. You sent ${isPlainObject(criteria) ? `an object with ${Object.keys(criteria).map(k => `"${k}"`).join(', ') || 'no fields'}` : `a ${typeof criteria}`}.` };
   }
   if (!criteria.length || criteria.length > 3) return { error: `${shape}. You sent ${criteria.length}.` };
+  // Environment 90: three spellings with one meaning. {"cast1": "Ohran Viper"} and {"1": "cast", "name": …} are a cast
+  // criterion; "name": "land" on a control criterion is the card type.
+  criteria = criteria.map(c => {
+    if (!isPlainObject(c)) return c;
+    if (c.kind === undefined) {
+      const [key, value] = Object.entries(c).find(([k, v]) => (/^cast\d*$/u.test(k) && typeof v === 'string') || (/^\d+$/u.test(k) && CRITERION_KINDS.includes(v))) ?? [];
+      if (!key) return c;
+      const { [key]: _, ...rest } = c;
+      if (!/^\d+$/u.test(key) && rest.name != null) return c;
+      return /^\d+$/u.test(key) ? { kind: value, ...rest } : { kind: 'cast', name: value, ...rest };
+    }
+    if (c.kind === 'control' && c.type == null && c.subtype == null && /^(?:land|creature|artifact|enchantment|planeswalker)s?$/iu.test(String(c.name ?? '').trim())) {
+      const { name, ...rest } = c;
+      return { ...rest, type: String(name).trim().toLowerCase().replace(/s$/u, '') };
+    }
+    return c;
+  });
   const badKind = criteria.findIndex(c => !isPlainObject(c) || !CRITERION_KINDS.includes(c.kind));
   if (badKind >= 0) {
     const c = criteria[badKind];

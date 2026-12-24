@@ -22,6 +22,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { noTargetNote } from './target-facts.mjs';
 
 export const CATEGORIES = ['observation', 'reasoning', 'expression', 'validation', 'execution', 'consequence', 'continuity', 'no_op', 'unknown'];
 
@@ -179,6 +180,17 @@ export function auditGame(dir) {
         also: lost ? [{ category: 'execution', rule: 'refused-block-retry-lost', note: 'After the bridge refused the block, the corrected block never reached the game.' }] : [] });
     } else if (row.outcome === 'invalid_fallback') {
       incidents.push({ ...base(row), kind: 'move', category: 'unknown', rule: 'fallback-without-failed-attempt', outcome: row.outcome });
+    }
+    // 2026-12-24 (environment-89 report): a legal cast that nothing refused, so no error text marks it.
+    const made = (row.attempts ?? []).findLast(t => t.result === 'ok')?.parsed;
+    const cast = made?.choice == null ? null : (row.choices ?? []).find(c => String(c.id) === String(made.choice));
+    const mine = (row.visible_state?.board ?? []).find(s => s.is_you);
+    const held = cast && ['hand', 'battlefield'].flatMap(z => mine?.[z] ?? []).find(c => String(c.id) === String(cast.id));
+    if (held && noTargetNote(cast, held.rules, row.visible_state.board)) {
+      incidents.push({ ...base(row), kind: 'move', message: short(row.message, 120), action_type: row.action_type, category: 'reasoning', rule: 'removal-without-target', card: cast.name,
+        note: 'He used creature removal while no opponent had a creature: it could only hit his own, or nothing.',
+        steve: { choice: made.choice, why: short(made.why, 300) }, harness: { result: 'ok', error: `${cast.name}:${short(noTargetNote(cast, held.rules, row.visible_state.board), 300)}` },
+        outcome: row.outcome, cost: null, also: [] });
     }
     for (const act of row.bridge_acted ?? []) {
       const benign = act.reason_code === 'optional_target_no_legal_target';

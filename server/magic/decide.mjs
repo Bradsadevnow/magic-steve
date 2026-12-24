@@ -6,6 +6,7 @@
  * Steve, with its structure informed by mage-bench's pilot prompt (MIT,
  * github.com/GregorStocks/mage-bench, puppeteer/prompts/default.md).
  */
+import { noTargetNote, revealedHandLine } from './target-facts.mjs';
 import { tableGlance, readableHistory, recentNote, pressureLines } from './table-view.mjs';
 import fs from 'node:fs';
 import { blockAttackers, blockerChoices, blockError, blockOptions } from './block-assignment.mjs';
@@ -353,7 +354,11 @@ export const TABLE_ENV_VERSION = 40;
 // Horizon Canopy are read, mana creatures and rocks count, and an unread source reads "maybe". 110 of the 118 "not
 // payable" lines on record were wrong. An activation that adds nothing or needs its own source tapped says so. Each
 // blocker says what it can block, and the planner reads the slips whose meaning is fixed (plans.mjs, environment 89).
-export const ENV_VERSION = 89;
+// Environment 90: the environment-89 harness report (2026-12-24, 11 games). A cast or activation whose removal needs a
+// creature says when no opponent has one; a revealed hand says whose it is; the attack prompt shows how to attack with
+// some of them, and ids listed in "choice" are read as attackers; a "why" left open whose object closes before
+// "choice" is read; refusing an unoffered target no longer says the card "can't be played or paid" (target-facts.mjs).
+export const ENV_VERSION = 90;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -2580,6 +2585,8 @@ export function renderDecision(position, { recent = '', feasibility = false, pay
   const paying = costPaymentLines(p);
   const mine = paying.length ? null : spellBeingTargeted(p);
   if (paying.length) out.push(...paying);
+  const revealed = revealedHandLine(p, name => catalogCard(name)?.text);
+  if (revealed) out.push(revealed);
   if (mine) out.push(`You are choosing the target for your own ${mine.name || 'spell'}.`, ...damageTargetLines(p, mine), ...pendingDamageLines(p, mine));
   if (p.combat?.length) out.push(`Combat: ${JSON.stringify(p.combat)}`);
   if (p.incoming_attackers?.length) out.push(`Attacking you: ${blockAttackers(p).map(a => `${a.id} ${a.name}${a.power != null ? ` ${a.power}/${a.toughness}` : ''}${[a.menace && 'menace', a.flying && 'flying', a.shadow && 'shadow'].filter(Boolean).map(k => ` (${k})`).join('')}`).join(', ')}`);
@@ -2600,10 +2607,12 @@ export function renderDecision(position, { recent = '', feasibility = false, pay
       out.push(...modes.lines.map(line => `  ${line}`));
       for (const c of p.choices) out.push(`  ${modes.labels.get(c.index ?? c.id)} -> "${c.id ?? String(c.index)}"`);
     } else {
-      for (const c of p.choices) out.push(choiceLine(c, owners, exileCast(p, c), rulesById, pay, commandZoneCast(p, c), attackAll(p, c)) + (isBlocker && c.choice_type === 'blocker' ? blockOptions(p, c) : '') + cancelledMark(cancelledChoices, c));
+      for (const c of p.choices) out.push(choiceLine(c, owners, exileCast(p, c), rulesById, pay, commandZoneCast(p, c), attackAll(p, c)).replace(/(?= -> "[^"]*"$)/u, () => noTargetNote(c, rulesById.get(String(c.id)), p.board)) + (isBlocker && c.choice_type === 'blocker' ? blockOptions(p, c) : '') + cancelledMark(cancelledChoices, c));
     }
     const cannot = cannotAttackLine(p);
     if (cannot) out.push(cannot);
+    const canAttack = p.choices.filter(c => c.choice_type === 'attacker' && c.id != null);
+    if (canAttack.length > 1) out.push(`To attack with only some of them, list their ids: {"attackers": "${canAttack.slice(0, 2).map(c => c.id).join(',')}", "why": "..."}. "all" sends every one of them.`);
     // Environment 70 (Brad, 2026-12-22, from 2026-12-22_00-06-58 #48-#49): whom to attack names what is already
     // attacking, and both combat prompts carry his intents. He chose "All attack", then, asked whom, wrote "I am
     // choosing not to attack anyone yet" and had to pick LeinoreMage1: the prompt showed three players and nothing else.
@@ -2683,7 +2692,14 @@ export function repairJson(text) {
   const fixes = [];
   if (s.includes('\\"')) fixes.push({ repaired: 'escaped_quotes', text: s.replace(/\\"/gu, '"') });
   const keys = new RegExp(`([^"\\s{,\\[])(\\s*)(${REPLY_KEYS})"\\s*:`, 'gu');
-  if (keys.test(s)) fixes.push({ repaired: 'unclosed_string', text: s.replace(keys, '$1", "$3":') });
+  if (keys.test(s)) {
+    const closed = s.replace(keys, '$1", "$3":');
+    // Environment 90: the same slip closes the object after depends_on, before the choice (… depends_on": ["p12"]} ,
+    // "choice": "p12"}). Read alone, the first object has no choice (2026-12-24_14-04-39 #81, 14-08-42 #115).
+    const joined = closed.replace(/\]\s*\}\s*,?\s*"(choice|attackers|blockers)"\s*:/u, '], "$1":');
+    if (joined !== closed) fixes.push({ repaired: 'unclosed_string', text: joined });
+    fixes.push({ repaired: 'unclosed_string', text: closed });
+  }
   // Environment 82 (harness report, 2026-12-23): three slips from Gemma's environment-80 planning replies, each one
   // refused whole. A key that never closed its quote ("ops:[]}), two ops run together (…comeback.","},"op":"intend")
   // and a criterion kind written as a bare key ({"cast","name":…}).
@@ -2864,6 +2880,14 @@ export function validateReply(reply, p) {
     return { ok: false, error: `this is a yes/no question; answer "yes" or "no", not ${JSON.stringify(reply.choice ?? null)}` };
   }
 
+  // Environment 90: "choice": "p16,p42" at the attack is those two attacking (2026-12-24_13-57-58 #76: refused, and the
+  // retry sent everyone because "I can only select one ID").
+  if (reply.attackers == null && choice?.includes(',')) {
+    const offered = new Set((p.choices ?? []).filter(c => c.choice_type === 'attacker').map(c => String(c.id)));
+    const ids = choice.split(',').map(x => x.trim()).filter(Boolean);
+    if (offered.size && ids.length > 1 && ids.every(id => offered.has(id))) return validateReply({ ...reply, choice: null, attackers: [...new Set(ids)].join(',') }, p);
+  }
+
   if (reply.attackers != null) {
     const list = String(reply.attackers).trim();
     if (list.toLowerCase() === 'all') return { ok: true, verb: 'mtg_choose', args: { attackers: 'all' }, passed: false, why };
@@ -2945,7 +2969,8 @@ export function validateReply(reply, p) {
       .find(c => c?.id != null && String(c.id) === String(choice));
     const why = legalInside.length === 1 ? ` It contains "${legalInside[0]}", which is legal: answer with that id alone.`
       : planId ? ' That is an entry in your plan, not a choice: answer with the id of the choice that carries it out.'
-        : card ? ` ${card.id} ${card.name ?? ''} is ${card.mine ? `in your ${card.zone.replace('_', ' ')}` : "on an opponent's battlefield"}, but nothing is offered for it right now: it can't be played or paid at this point.`
+        : card ? ` ${card.id} ${card.name ?? ''} is ${card.mine ? `in your ${card.zone.replace('_', ' ')}` : "on an opponent's battlefield"}, ${(p.choices ?? []).some(c => c.target_type)
+          ? `but it is not a target here: the game asks "${p.message}".` : "but nothing is offered for it right now: it can't be played or paid at this point."}`
           : '';
     return { ok: false, error: `"${choice}" is not one of the legal choices (${legal}).${why}` };
   }
