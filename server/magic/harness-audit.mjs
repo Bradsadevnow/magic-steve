@@ -39,7 +39,7 @@ export const MOVE_RULES = [
     note: 'He named an attacker XMage did not offer (summoning sick, or haste that had not applied).' },
   { rule: 'menace', category: 'reasoning', re: /has menace/u, note: 'Caught by the harness before the bridge.' },
   // 2026-12-23 (harness report): Gemma answered with his own plan task id ("task9") instead of a choice id.
-  { rule: 'plan-id-as-choice', category: 'expression', re: /"task\d+" is not one of the legal choices/u, note: 'He answered with a plan task id instead of a choice id.' },
+  { rule: 'plan-id-as-choice', category: 'expression', re: /"(?:task|plan|objective|policy|strategy)[\w-]*" is not one of the legal choices/u, note: 'He answered with a plan task id instead of a choice id.' },
   // 2026-12-23: Ragavan's dash ("You may choose an alternative cost") was refused by XMage every time: the answer reached
   // the bridge without the index or text a GAME_CHOOSE_CHOICE needs.
   { rule: 'choose-choice-shape', category: 'execution', re: /Integer 'index' or string 'text' required for GAME_CHOOSE_CHOICE/u, note: 'The harness sent a choose-choice answer without the index or text XMage needs.' },
@@ -49,6 +49,7 @@ export const MOVE_RULES = [
   { rule: 'json-unparseable', category: 'expression', re: /the JSON didn't parse/u, note: 'The reply was not JSON.' },
   // 2026-12-23 (harness report, Jund gauntlet, environment 79): errors newer than the first audit.
   { rule: 'illegal-block-flying', category: 'reasoning', re: /has flying: only a creature with flying or reach can block it/u, note: 'A block the harness refused before the bridge: the attacker flies.' },
+  { rule: 'no-choice', category: 'expression', re: /^the reply has no "choice"/u, note: 'The reply gave its reason and no choice.' },
   { rule: 'json-unclosed', category: 'expression', re: /the JSON object never closed/u, note: 'The reply was cut off or never closed its object.' },
   { rule: 'visible-mana-refused', category: 'validation', re: /^Visible mana cannot pay/u, note: 'The harness refused a cast XMage offered: either its mana count is wrong or the cast really was unpayable.' },
   { rule: 'illegal-block-evasion', category: 'reasoning', re: /is not a valid block target/u,

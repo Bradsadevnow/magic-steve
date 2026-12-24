@@ -313,12 +313,19 @@ const PROMPTS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'prompts
  * 81 — the dash loop (2026-12-23, from the harness report on game 2026-12-23_22-39-11). A choose-choice question never
  *      offers a pass: the bridge needs an index or text, and Ragavan's "choose an alternative cost" turned each "no" into
  *      a refused pass, 26 times over 13 decisions. Pay notes count mana already floating in the pool: with {R}x6 floating
- *      and every land tapped, both costs had said "missing {R}". */
+ *      and every land tapped, both costs had said "missing {R}".
+ * 82 — the harness report's environment-80 tickets (2026-12-23). Read as meant instead of refused: three JSON slips
+ *      (an unclosed key quote, two ops run together, a bare criterion kind), "for" written as the type word with one
+ *      such parent open, a "keep" after a revise in the same reply, an "id" on assess or intend, a control criterion
+ *      with no type when its text names one, a card id with its name misspelled, and a policy "bind" written as an
+ *      object. A plan or task repeating an open sibling is refused by naming it; the plan limit lists what is open and
+ *      the abandon op. An illegal choice says whether it was a plan entry, a card with nothing offered, or a legal id
+ *      inside a longer answer. Gemma's recorded first-try planning replies: 7 of 13 refused calls now go through. */
 export const TABLE_ENV_VERSION = 38;
 // ENV_VERSION is every format game's environment (Modern and Commander share it; Brad moved to Modern on 2026-12-17
 // for 2-player balance). It was COMMANDER_TABLE_ENV_VERSION, and the history above says "Commander only" for the
 // versions from before the move. TABLE_ENV_VERSION is the legacy Table's.
-export const ENV_VERSION = 81;
+export const ENV_VERSION = 82;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -2457,6 +2464,13 @@ export function repairJson(text) {
   if (s.includes('\\"')) fixes.push({ repaired: 'escaped_quotes', text: s.replace(/\\"/gu, '"') });
   const keys = new RegExp(`([^"\\s{,\\[])(\\s*)(${REPLY_KEYS})"\\s*:`, 'gu');
   if (keys.test(s)) fixes.push({ repaired: 'unclosed_string', text: s.replace(keys, '$1", "$3":') });
+  // Environment 82 (harness report, 2026-12-23): three slips from Gemma's environment-80 planning replies, each one
+  // refused whole. A key that never closed its quote ("ops:[]}), two ops run together (…comeback.","},"op":"intend")
+  // and a criterion kind written as a bare key ({"cast","name":…}).
+  const slips = s.replace(/"(ops|think|why|choice):/gu, '"$1":')
+    .replace(/","\},\s*"op"\s*:/gu, '"},{"op":')
+    .replace(/\{\s*"(cast|control|life|zone_count|counters)"\s*,/gu, '{"kind":"$1",');
+  if (slips !== s) fixes.push({ repaired: 'shape_slips', text: slips });
   return fixes;
 }
 
@@ -2666,7 +2680,21 @@ export function validateReply(reply, p) {
     if (lead && keys.has(lead)) {
       return { ok: false, error: `"${choice}" is a whole line; the choice must be only the id, like "${lead}"` };
     }
-    return { ok: false, error: `"${choice}" is not one of the legal choices (${preferredKeys(p).join(', ') || 'only passing'})` };
+    // Environment 82 (harness report): say what the miss was. Game 2026-12-23_22-39-11 answered with plan task ids
+    // ("task9", "task_9_or_10_logic_selection_p23") and with Boseiju's card id while XMage offered nothing for it
+    // (Blood Moon left no green); the bare list didn't tell him which mistake he'd made, and #220 ended in a fallback.
+    const legal = preferredKeys(p).join(', ') || 'only passing';
+    const planId = /^(?:task|plan|objective|policy|strategy)[\w-]*$/iu.test(choice);
+    const ids = [...new Set(String(choice).match(/(?<![a-z0-9])p\d+(?!\d)/giu) ?? [])];
+    const legalInside = ids.filter(id => keys.has(id));
+    const card = (p.board ?? []).flatMap(pl => (pl.is_you ? ['hand', 'battlefield', 'graveyard', 'exile', 'command_zone'] : ['battlefield'])
+      .flatMap(zone => (Array.isArray(pl[zone]) ? pl[zone] : []).map(c => ({ ...c, zone, mine: pl.is_you }))))
+      .find(c => c?.id != null && String(c.id) === String(choice));
+    const why = legalInside.length === 1 ? ` It contains "${legalInside[0]}", which is legal: answer with that id alone.`
+      : planId ? ' That is an entry in your plan, not a choice: answer with the id of the choice that carries it out.'
+        : card ? ` ${card.id} ${card.name ?? ''} is ${card.mine ? `in your ${card.zone.replace('_', ' ')}` : "on an opponent's battlefield"}, but nothing is offered for it right now: it can't be played or paid at this point.`
+          : '';
+    return { ok: false, error: `"${choice}" is not one of the legal choices (${legal}).${why}` };
   }
   const error = livePaymentError({ choice }, p);
   if (error) return { ok: false, error };

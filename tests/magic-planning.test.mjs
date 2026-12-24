@@ -143,7 +143,13 @@ test('a revision keeps the id and the history; a closed goal closes its plans; i
     { op: 'revise', id: 'plan1', text: 'Attack unless they have a bigger blocker', why: 'they played a 3/3' },
     { op: 'keep', id: 'plan1' },
   ], { turn: 3, board: board(), planning: 2 });
-  assert.match(r.rejected[0].error, /already has an op in this answer/);
+  // Environment 82: a keep after a revise in the same answer is a no-op, not a refusal.
+  assert.deepEqual(r.rejected, []);
+  assert.equal(r.applied.at(-1).noop, 'already changed by an earlier op in this answer');
+  assert.match(applyOps(ledger, [
+    { op: 'revise', id: 'plan1', text: 'Attack unless they have a bigger blocker' },
+    { op: 'revise', id: 'plan1', text: 'Attack only with evasion' },
+  ], { turn: 3, board: board(), planning: 2 }).rejected[0].error, /already has an op in this answer/);
   ledger = r.ledger;
   const plan = ledger.entries.find((e) => e.id === 'plan1');
   assert.deepEqual(plan.versions.map((v) => [v.v, v.text]), [[1, 'Attack every turn'], [2, 'Attack unless they have a bigger blocker']]);
@@ -834,9 +840,16 @@ test('already-met criteria are rejected on establish, and counters tracks Statio
   // Missing parent error uses "strategies", not "strategys".
   const badParent = applyOps(createLedger({ commander: true }), [
     { op: 'establish', type: 'strategy', for: 'goal1', text: 'Station Hearthhull' },
-    { op: 'establish', type: 'objective', for: 'strategy', text: 'Reach Station 2+', criteria: [{ kind: 'counters', name: 'Hearthhull, the Worldseed', counter: 'charge', min: 2 }] },
+    { op: 'establish', type: 'objective', for: 'strat', text: 'Reach Station 2+', criteria: [{ kind: 'counters', name: 'Hearthhull, the Worldseed', counter: 'charge', min: 2 }] },
   ], { turn: 3, board: board0, planning: 1 });
   assert.match(badParent.rejected[0].error, /Open strategies:/u);
+  // Environment 82: the type word itself, with exactly one strategy open, is that strategy.
+  const typeWord = applyOps(createLedger({ commander: true }), [
+    { op: 'establish', type: 'strategy', for: 'goal1', text: 'Station Hearthhull' },
+    { op: 'establish', type: 'objective', for: 'strategy', text: 'Reach Station 2+', criteria: [{ kind: 'counters', name: 'Hearthhull, the Worldseed', counter: 'charge', min: 2 }] },
+  ], { turn: 3, board: board0, planning: 1 });
+  assert.deepEqual(typeWord.rejected, []);
+  assert.equal(typeWord.ledger.entries.find(e => e.type === 'objective').parent, 'strategy1');
 
   // Already-satisfied control criterion is rejected instead of silently auto-closing.
   const alreadyMet = applyOps(createLedger({ commander: true }), [

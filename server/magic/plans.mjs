@@ -359,6 +359,28 @@ const active = (ledger, type) => ledger.entries.filter((e) => e.status === 'acti
 const proposed = (ledger, type) => ledger.entries.filter((e) => e.status === 'proposed' && (!type || e.type === type));
 const working = (ledger, type) => ledger.entries.filter((e) => (e.status === 'active' || e.status === 'proposed') && (!type || e.type === type));
 const current = (entry) => entry.versions.at(-1);
+function editDistance(a, b) {
+  const row = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    let prev = row[0];
+    row[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const was = row[j];
+      row[j] = Math.min(row[j] + 1, row[j - 1] + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1));
+      prev = was;
+    }
+  }
+  return row[b.length];
+}
+/** Two texts that say the same thing: the same words, ignoring order, case, punctuation and filler (environment 82). */
+const FILLER = new Set(['a', 'an', 'the', 'to', 'of', 'or', 'and', 'my', 'it', 'with', 'for', 'on', 'one']);
+export function sameIntent(a, b) {
+  const bag = t => new Set(String(t ?? '').toLowerCase().replace(/[^a-z0-9\s]/gu, ' ').split(/\s+/u).filter(w => w && !FILLER.has(w)));
+  const x = bag(a); const y = bag(b);
+  if (!x.size || !y.size) return false;
+  const shared = [...x].filter(w => y.has(w)).length;
+  return shared / Math.max(x.size, y.size) >= 0.85;
+}
 const words = (s) => (typeof s === 'string' ? s.trim() : '');
 const normText = (s) => words(s).toLowerCase().replace(/\s+/gu, ' ');
 
@@ -454,6 +476,11 @@ export function cardReference(raw, board) {
     const [, id, name] = m;
     const card = visible.find(c => String(c.id) === id);
     if (card && words(card.name).toLowerCase() === words(name).toLowerCase()) return { name: words(card.name), instance: id, ref_from: text };
+    // Environment 82 (harness report): "p56 Underground Mortary" for p56 Underground Mortuary is a typo, not another
+    // card: within two letters of the id's own name, the id wins (2026-12-23_22-39-11 plan #15).
+    if (card && name.length >= 6 && editDistance(words(card.name).toLowerCase(), words(name).toLowerCase()) <= 2) {
+      return { name: words(card.name), instance: id, ref_from: text };
+    }
     return { error: card
       ? `"${text}": ${id} is ${card.name}, not ${name}. Give the card name alone ("${words(name)}") for any copy, or its own id.`
       : `"${text}": ${id} isn't visible now. Give the card name alone ("${words(name)}") for any copy.` };
@@ -761,7 +788,7 @@ export function lifeSeat(rule, board) {
   return bestSeat(rule, rows)?.seat ?? null;
 }
 
-function criteriaFor(type, criteria, board = null) {
+function criteriaFor(type, criteria, board = null, text = '') {
   if (!['objective', 'task'].includes(type)) return { criteria: [] };
   // Environment 44: say what came in and what the contract takes (the bare "Supply one to three observable criteria"
   // was refused 8 times in game 2026-12-18_19-09-02 without telling him the shape).
@@ -893,6 +920,12 @@ function criteriaFor(type, criteria, board = null) {
     }
     // The narrowest selector counts (environment 29): a name with a type (Tarmogoyf, creature) counts by the name, and a
     // type with a subtype (creature, Insect) by the subtype. Steve wrote both in 9 of 13 refused criteria (2026-12-17).
+    // Environment 82 (harness report): {"kind":"control","count":3} for "a board presence of 3+ creatures" was refused
+    // whole. With no name, type or subtype, the one card type the entry's text names is the type.
+    if (rule?.kind === 'control' && !['name', 'subtype', 'type'].some(key => words(rule?.[key])) && text) {
+      const named = [...new Set([...String(text).toLowerCase().matchAll(/\b(creature|land|artifact|enchantment|planeswalker)s?\b/gu)].map(m => m[1]))];
+      if (named.length === 1) rule = { ...rule, type: named[0], normalized: [rule.normalized, `type "${named[0]}" taken from the text`].filter(Boolean).join('; ') };
+    }
     const narrowest = ['name', 'subtype', 'type'].find(key => words(rule?.[key]));
     const selectors = narrowest ? [narrowest] : [];
     // Environment 41: the selectors not counted are recorded, not dropped silently.
@@ -1240,7 +1273,14 @@ export function normalizePolicySpec(ledger, op, board, { issuer = 'steve', previ
   // Lifetime: bind ('game' | 'turn' | active strategy/objective/plan ID) & review_on triggers.
   const rawLife = op.lifetime && typeof op.lifetime === 'object' ? op.lifetime : null;
   const prevLife = previous?.lifetime ?? { bind: 'game', review_on: [] };
-  const bind = words(String(rawLife?.bind ?? op.bind ?? prevLife.bind ?? 'game'));
+  // Environment 82 (harness report): "bind": {"turn": "turn", "priority": 1} was refused whole. An object whose keys or
+  // values name exactly one lifetime is that lifetime (2026-12-23_22-39-11 plan #30).
+  let bindRaw = rawLife?.bind ?? op.bind ?? prevLife.bind ?? 'game';
+  if (bindRaw && typeof bindRaw === 'object' && !Array.isArray(bindRaw)) {
+    const named = [...new Set([...Object.keys(bindRaw), ...Object.values(bindRaw)].map(v => String(v).trim().toLowerCase()).filter(v => v === 'game' || v === 'turn'))];
+    if (named.length === 1) bindRaw = named[0];
+  }
+  const bind = words(String(bindRaw));
   if (!BIND_ID.test(bind)) return { error: 'Policy lifetime "bind" must be "game", "turn", or an active strategy/objective/plan id.' };
   if (bind !== 'game' && bind !== 'turn') {
     const target = find(ledger, bind);
@@ -1395,6 +1435,13 @@ function commanderEntry(ledger, op, { turn, board, planning, issuer = 'steve', r
   const atomicErr = checkAtomicTaskText(type, op.text);
   if (atomicErr) return { error: atomicErr, fields: ['text'] };
   const parentType = COMMANDER_PARENTS[type];
+  // Environment 82 (harness report): the first planning call of both environment-80 games gave "for": "strategy" with
+  // one strategy open, and paid a repair call for it. The type word with exactly one open parent of that type is that
+  // parent.
+  const openParents = parentType ? (ledger.entries ?? []).filter(e => e.type === parentType && (e.status === 'active' || (type === 'plan' && e.status === 'proposed'))) : [];
+  if (parentType && typeof op.for === 'string' && [parentType, parentType === 'strategy' ? 'strategies' : `${parentType}s`].includes(op.for.trim().toLowerCase()) && openParents.length === 1) {
+    op = { ...op, for: openParents[0].id };
+  }
   const parent = parentType ? find(ledger, op.for) : null;
   const parentOk = !parentType || (parent?.type === parentType && (parent.status === 'active' || (type === 'plan' && parent.status === 'proposed')));
   if (!parentOk) {
@@ -1411,7 +1458,7 @@ function commanderEntry(ledger, op, { turn, board, planning, issuer = 'steve', r
       fields: ['for'],
     };
   }
-  const criteria = criteriaFor(type, op.criteria, board);
+  const criteria = criteriaFor(type, op.criteria, board, op.text);
   if (criteria.error) return { error: criteria.error, fields: ['criteria'] };
   const criteriaGrounding = groundCommanderCriteria(type, criteria.criteria, op, board);
   if (criteriaGrounding) return criteriaGrounding;
@@ -1504,8 +1551,19 @@ function commanderEntry(ledger, op, { turn, board, planning, issuer = 'steve', r
     if (proposed(ledger, 'objective').length >= COMMANDER_PROPOSED_LIMITS.objective) {
       return { error: `Too many proposed objectives (${COMMANDER_PROPOSED_LIMITS.objective}); attach a plan or abandon one first.`, fields: ['type'] };
     }
-  } else if (active(ledger, type).length >= COMMANDER_LIMITS[type]) {
-    return { error: `Close an active ${type} first.`, fields: ['type'] };
+  } else {
+    // Environment 82 (harness report): game 2026-12-23_22-39-11 filled all four plan slots with three ways to "destroy a
+    // Blood Moon", then lost three planning calls to "Close an active plan first." (one new plan repeated plan7 word for
+    // word). A plan or task that repeats an open sibling is refused by naming it, and the limit says what is open.
+    const siblings = active(ledger, type).filter(e => (e.parent ?? null) === (parent?.id ?? null));
+    const same = siblings.find(e => sameIntent(current(e).text, op.text));
+    if (same && ['plan', 'task'].includes(type)) {
+      return { error: `${same.id} already says "${current(same).text}". Keep or revise ${same.id} instead of establishing it again.`, fields: ['text'] };
+    }
+    if (active(ledger, type).length >= COMMANDER_LIMITS[type]) {
+      const open = active(ledger, type);
+      return { error: `Close an active ${type} first: all ${COMMANDER_LIMITS[type]} are open (${open.map(e => `${e.id} "${current(e).text}"`).join('; ')}). Abandon the one you no longer need with {"op": "abandon", "id": "${open[0].id}", "why": "..."} in this same reply, before this op.`, fields: ['type'] };
+    }
   }
 
   const id = `${type}${ledger.next[type]++}`;
@@ -1948,6 +2006,9 @@ export function applyOps(ledger, ops, { turn = null, board = null, planning = nu
       continue;
     }
     if (!isWorking) { refuse(op, `${id} is already ${entry.status}`, { fields: ['id'] }); continue; }
+    // Environment 82 (harness report): "keep" after a revise in the same reply changes nothing, so it is a no-op, not
+    // a refusal (2026-12-23_22-39-11 plan #16, which also cost the reply its JSON on the retry).
+    if (touched.has(id) && kind === 'keep') { applied.push({ op: kind, id, why, noop: 'already changed by an earlier op in this answer' }); continue; }
     if (touched.has(id)) { refuse(op, `${id} already has an op in this answer`, { fields: ['id'] }); continue; }
     const entryAuthority = entry.authority ?? current(entry)?.authority ?? null;
     if (entryAuthority === 'operator' && by !== 'operator' && kind !== 'keep') {
@@ -2134,7 +2195,10 @@ export function applyOps(ledger, ops, { turn = null, board = null, planning = nu
         // nothing is lost.
         const target = String(plain.op ?? '').toLowerCase() !== 'establish' && plain.id != null ? find(snapshot.ledger, String(plain.id)) : null;
         const echo = (f) => target && ((f === 'text' && words(plain.text) === current(target).text) || (f === 'type' && String(plain.type) === target.type) || (f === 'for' && String(plain.for) === target.parent));
-        const unread = unreadFields(plain, reads).filter(f => !echo(f));
+        // Environment 82: an "id" on an assess or intend op names nothing anyone can point at later, so dropping it loses
+        // nothing (2026-12-23_22-39-11 plan #12 was refused for "id": "assessment_mage_low").
+        const harmless = (f) => f === 'id' && ['assess', 'intend'].includes(String(plain.op ?? '').toLowerCase());
+        const unread = unreadFields(plain, reads).filter(f => !echo(f) && !harmless(f));
         if (unread.length) {
           if (rejected.length === r0) {
             // It applied, but would have lost what those fields said: undo it and refuse it, naming them.
