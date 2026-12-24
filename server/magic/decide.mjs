@@ -53,7 +53,7 @@ const handFacts = (c, board) => {
 };
 import { lessonLine } from './lessons.mjs';
 import { hasPayment, paymentError, paymentFields, planFromSources } from './mana-payment.mjs';
-import { addCosts, additionalCostAsk, costParts as castingParts, describeSpell, partsText, totalCost } from './payment-context.mjs';
+import { addCosts, additionalCostAsk, costParts as castingParts, describeSpell, partsText, spellFacts, totalCost } from './payment-context.mjs';
 import { magicIdentity } from './identity.mjs';
 import { mulliganLines, openingManaLines } from './opening-mana.mjs';
 import { requestKind } from './request-kind.mjs';
@@ -343,7 +343,11 @@ export const TABLE_ENV_VERSION = 40;
 // for 2-player balance). It was COMMANDER_TABLE_ENV_VERSION, and the history above says "Commander only" for the
 // versions from before the move. TABLE_ENV_VERSION is the legacy Table's.
 // Environment 86: summarize unresolved fixed damage by target during targeting.
-export const ENV_VERSION = 86;
+// Environment 87: each cast line judges restricted mana against its own card (Brad, 2026-12-23, game 2026-12-24_02-19-19:
+// Cavern of Souls and Secluded Courtyard on Eldrazi read as {C} only, so three Eldrazi Linebreakers {1}{C}{R} said
+// "missing {R}" and he passed for three turns). Without a card, restricted mana reads "maybe payable", never missing,
+// and the untapped-lands line names it.
+export const ENV_VERSION = 87;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -768,21 +772,24 @@ function ownUntappedBasics(you) {
 // mana" with Tron, which makes eight there. Only "{T}: Add ..." abilities count (no other cost); "If you control
 // A and B, add X instead" is checked against the battlefield; a condition it can't see is reported, not assumed.
 const COLORS = ['W', 'U', 'B', 'R', 'G'];
-export function landMana(card, battlefield = []) {
-  const abilities = liveManaAbilities(card, battlefield);
+export function landMana(card, battlefield = [], spell = null) {
+  const abilities = liveManaAbilities(card, battlefield, spell);
   const options = abilities.flatMap(ability => ability.options ?? []).filter(option => option.length);
   if (!options.length) return null;
+  // Environment 87: restricted mana the reader couldn't judge (no spell given), so a gap is never stated as certain.
+  const restricted = abilities.filter(ability => ability.options === null && /Spend this mana only/iu.test(ability.line ?? ''))
+    .map(ability => /Add (.+?)\. Spend this mana only (.+)$/iu.exec(ability.line)).filter(Boolean).map(m => `${m[1]} only ${m[2]}`);
   const amount = Math.max(...options.map(option => option.length));
   const colors = [...new Set(options.flat())];
   const condition = abilities.map(ability => ability.condition).filter(Boolean).join('; ');
   const mixed = options.some(option => option.length !== amount || new Set(option).size > 1);
-  return { id: card.id, name: card.name, amount, colors, ...(condition && { condition }), ...(mixed && { options }) };
+  return { id: card.id, name: card.name, amount, colors, ...(condition && { condition }), ...(mixed && { options }), ...(restricted.length && { restricted }) };
 }
 
 /** Untapped lands' mana: each taps once, for its best option in one color it can make. */
-export function landManaPool(battlefield = []) {
+export function landManaPool(battlefield = [], spell = null) {
   const sources = battlefield.filter(c => isLandCard(c) && !c.tapped && !c.card_types?.includes('Creature'))
-    .map(c => landMana(c, battlefield));
+    .map(c => landMana(c, battlefield, spell));
   return { sources: sources.filter(Boolean), unread: sources.filter(x => !x).length };
 }
 
@@ -1426,7 +1433,8 @@ export function turnFeasibility(p, { recent = '' } = {}) {
         text: `${card.id} ${card.name} ${cost}: payable now with "mana_plan": "${direct.plan.join(',')}"${excessNote(direct)}${preserveNote}.`,
       };
     }
-    const live = paymentExample(cost, visibleMana);
+    const spell = spellFacts(card.name, card);
+    const live = paymentExample(cost, liveMana(you, null, spell));
     if (live) {
       return { id: card.id, name: card.name, cost, status: 'available_now',
         text: `${card.id} ${card.name} ${cost}: visible payment uses ${live}.` };
@@ -1442,7 +1450,7 @@ export function turnFeasibility(p, { recent = '' } = {}) {
       }
     }
     if (pool.sources.length > untappedBasics.length) {
-      const gap = landPaymentGap(cost, pool.sources);
+      const gap = landPaymentGap(cost, landManaPool(bf, spell).sources);
       if (!gap.length) {
         return { id: card.id, name: card.name, cost, status: 'available_now',
           text: `${card.id} ${card.name} ${cost}: payable now from untapped lands.` };
@@ -1540,8 +1548,11 @@ function fetchAbility(card) {
  */
 /** "{B} or {R}", "{C}", "{C}{C}": one land's mana in symbols. */
 function manaWords(m) {
-  if (m.options?.length) return m.options.map(o => o.map(col => `{${col}}`).join('')).filter((v, i, a) => a.indexOf(v) === i).join(' or ');
-  return m.colors.map(col => `{${col}}`.repeat(m.amount)).join(' or ');
+  const base = m.options?.length ? m.options.map(o => o.map(col => `{${col}}`).join('')).filter((v, i, a) => a.indexOf(v) === i).join(' or ')
+    : m.colors.map(col => `{${col}}`.repeat(m.amount)).join(' or ');
+  // Environment 87: restricted mana is part of what the land makes ("or one mana of any color only to cast a creature
+  // spell of the chosen type"); the land's chosen type is in its label.
+  return m.restricted?.length ? `${base}, or ${m.restricted.join(', or ')}` : base;
 }
 
 function directManaLines(untapped, battlefield) {
@@ -1804,21 +1815,29 @@ export function paymentCheck(battlefield = [], manaPool = {}) {
   const other = battlefield.filter(c => !c.tapped && isManaPermanent(c) && !isLandCard(c));
   const uncounted = [...other.map(c => c.name), ...(pool.unread ? ['lands whose mana is unread'] : [])];
   const caveat = uncounted.length ? `; ${uncounted.join(', ')} not counted` : '';
-  return (cost) => {
+  return (cost, spell = null) => {
     const pips = String(cost).match(/\{([^}]+)\}/gu) ?? [];
     if (!pips.length || pips.some(p => /[X/]|P\}/u.test(p) || !/^\{(\d+|[WUBRGC])\}$/u.test(p))) {
       return { state: 'unchecked', note: ' — not checked: the cost has X, hybrid or Phyrexian mana', uncounted };
     }
-    const gap = landPaymentGap(cost, [...pool.sources, ...floating]);
+    // Environment 87: each card's own check judges restricted mana against that card. Game 2026-12-24_02-19-19:
+    // Cavern of Souls and Secluded Courtyard on Eldrazi read as {C} only, every Eldrazi Linebreaker {1}{C}{R} said
+    // "missing {R}", and he passed with three in hand for three turns.
+    const sources = spell ? landManaPool(battlefield, spell).sources : pool.sources;
+    const gap = landPaymentGap(cost, [...sources, ...floating]);
+    const unjudged = sources.filter(s => s.restricted?.length);
+    if (gap.length && unjudged.length) {
+      return { state: 'unchecked', note: ` — maybe payable: ${unjudged.map(s => `${s.id} ${s.name}'s ${s.restricted[0]}`).join('; ')} isn't counted here`, uncounted };
+    }
     return gap.length
       ? { state: 'not_payable', note: ` — not payable from ${from} (${make}; missing ${gap.map(col => (col === 'generic' ? 'more mana' : `{${col}}`)).join(', ')})${caveat}`, uncounted }
-      : { state: 'payable', note: ` — payable from ${from}`, uncounted };
+      : { state: 'payable', note: ` — payable from ${from}${spell && landPaymentGap(cost, [...pool.sources, ...floating]).length ? ' (using restricted mana this spell qualifies for)' : ''}`, uncounted };
   };
 }
 
 export function paymentNote(battlefield = [], manaPool = {}) {
   const check = paymentCheck(battlefield, manaPool);
-  return (cost) => { const r = check(cost); return r.state === 'unchecked' ? '' : r.note; };
+  return (cost, spell = null) => { const r = check(cost, spell); return r.state === 'unchecked' && !/maybe payable/u.test(r.note) ? '' : r.note; };
 }
 
 /**
@@ -1870,7 +1889,7 @@ function choiceLine(c, owners, exiled, rulesById, pay = null, commander = null, 
   // Environment 45: with another way to cast it, each cost says whether his lands pay it.
   const modes = c.action === 'cast' ? castModes(rulesById?.get(String(c.id)) ?? [], pay) : [];
   // Environment 80: every cast says whether his lands pay it, not only a card with a second way to cast (env 45).
-  if (c.mana_cost) detail.push(`${c.mana_cost}${(modes.length || c.action === 'cast') && pay ? pay(c.mana_cost) : ''}${c.action === 'cast' ? xChoiceNote(c.mana_cost, pay.mana) : ''}`);
+  if (c.mana_cost) detail.push(`${c.mana_cost}${(modes.length || c.action === 'cast') && pay ? pay(c.mana_cost, c.action === 'cast' ? spellFacts(c.name, c) : null) : ''}${c.action === 'cast' ? xChoiceNote(c.mana_cost, pay.mana) : ''}`);
   detail.push(...modes);
   if (c.power != null && c.toughness != null) detail.push(`${c.power}/${c.toughness}`);
   if (c.is_you) detail.push('you');
