@@ -63,6 +63,9 @@ import { recallMagicMemory } from './magic/magic-recall.mjs';
 import { appendScore, latestScoresForGame, readScores, summarizeScores } from './magic/scores.mjs';
 import { experimentDirectory, listExperiments, openingCase, readExperiment, replayGames, replaySource } from './magic/diagnostics.mjs';
 import { magicStats } from './magic/stats.mjs';
+import { saveReview } from './magic/harness-lab.mjs';
+import { importExport } from './magic/harness-intake.mjs';
+import { Worker } from 'node:worker_threads';
 import { decisionRefsForMemory } from './magic/evidence.mjs';
 import { groundingStatus, listLessons, startGrounding } from './magic/lesson-checks.mjs';
 import { closeReview, decisionUnderReview, reviewTalk, reviewTranscript } from './magic/review.mjs';
@@ -394,6 +397,8 @@ function broadcastBrain() {
     brain: getBrainSnapshot(),
   });
 }
+
+const harnessCache = new Map();
 
 async function readJsonBody(req, maxBytes = 1024 * 1024) {
   const chunks = [];
@@ -1039,6 +1044,60 @@ const server = http.createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true, ...magicStats({ deck }) });
     } catch (error) {
       return sendJson(res, 500, { ok: false, error: error.message });
+    }
+  }
+  // The harness report in the Laboratory (2026-12-23, step C). GET builds it in a worker and keeps it 60 s; a label
+  // (POST review) is written to data/magic/harness-review.json; POST import takes a run zip from the laptop's Export.
+  if (pathname === '/api/magic/harness' || pathname.startsWith('/api/magic/harness/')) {
+    if (!isLocalRequest(req) || (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`)) {
+      return sendJson(res, 403, { ok: false, error: 'The table is local only.' });
+    }
+    try {
+      if (req.method === 'GET' && pathname === '/api/magic/harness') {
+        const env = /^[\d,]+$/u.test(reqUrl.searchParams.get('env') ?? '') ? reqUrl.searchParams.get('env') : null;
+        const source = ['local', 'imports'].includes(reqUrl.searchParams.get('source')) ? reqUrl.searchParams.get('source') : 'all';
+        const key = `${env}|${source}`;
+        const hit = harnessCache.get(key);
+        if (hit && Date.now() - hit.at < 60_000 && reqUrl.searchParams.get('fresh') !== '1') return sendJson(res, 200, { ok: true, report: hit.report });
+        const out = await new Promise((resolve, reject) => {
+          const worker = new Worker(new URL('./magic/harness-lab-worker.mjs', import.meta.url), { workerData: { query: { env, source } } });
+          worker.once('message', resolve);
+          worker.once('error', reject);
+        });
+        if (!out.ok) return sendJson(res, 500, { ok: false, error: out.error });
+        harnessCache.set(key, { at: Date.now(), report: out.report });
+        return sendJson(res, 200, { ok: true, report: out.report });
+      }
+      if (req.method === 'POST' && pathname === '/api/magic/harness/review') {
+        const body = await readJsonBody(req, 4096);
+        const review = saveReview(body.key, body.verdict ?? null, { note: body.note ?? '' });
+        harnessCache.clear();
+        return sendJson(res, 200, { ok: true, key: body.key, review });
+      }
+      if (req.method === 'POST' && pathname === '/api/magic/harness/import') {
+        const name = String(req.headers['x-file-name'] ?? 'import.zip').replace(/[^\w.-]+/gu, '-');
+        if (!/\.zip$/iu.test(name)) return sendJson(res, 400, { ok: false, error: 'Bring a .zip from Run Setup\'s Export.' });
+        const zip = path.join(tmpdir(), `steve-import-${Date.now()}-${name}`);
+        let total = 0;
+        const out = fsSync.createWriteStream(zip);
+        try {
+          for await (const chunk of req) {
+            total += chunk.length;
+            if (total > 512 * 1024 * 1024) throw new Error('That zip is over 512 MB.');
+            if (!out.write(chunk)) await new Promise(r => out.once('drain', r));
+          }
+          await new Promise((resolve, reject) => out.end(err => (err ? reject(err) : resolve())));
+          const result = importExport(zip, { name: name.replace(/\.zip$/iu, '') });
+          harnessCache.clear();
+          return sendJson(res, 200, { ok: true, ...result });
+        } finally {
+          out.destroy();
+          fsSync.rm(zip, { force: true }, () => {});
+        }
+      }
+      return sendJson(res, 405, { ok: false, error: 'Method unavailable.' });
+    } catch (error) {
+      return sendJson(res, 400, { ok: false, error: error.message });
     }
   }
   // Track records (M-14): per deck, what recall did with each memory, read from the game records (GET only). The

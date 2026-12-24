@@ -15,7 +15,7 @@
 // ever suspected.
 import fs from 'node:fs';
 import path from 'node:path';
-import { auditGame } from '../../tools/harness-audit.mjs';
+import { auditGame } from './harness-audit.mjs';
 import { cardByName, loadCatalog } from './catalog.mjs';
 
 export const BUCKETS = ['observation', 'execution', 'reasoning', 'runtime'];
@@ -123,13 +123,13 @@ export function payabilityShown(row, ids) {
 }
 
 // ── one game ────────────────────────────────────────────────────────────────
-export function analyzeGame(dir, { lookup = () => null, reviews = {} } = {}) {
+export function analyzeGame(dir, { lookup = () => null, reviews = {}, source = 'local' } = {}) {
   const meta = readJson(path.join(dir, 'meta.json')) ?? {};
   const result = readJson(path.join(dir, 'result.json'));
   const rows = readJsonl(path.join(dir, 'decisions.jsonl'));
   const id = meta.id ?? path.basename(dir);
   const versions = versionsOf(meta);
-  const game = { id, versions, winner: result?.winner ?? null, end: result?.end_reason ?? null, deck: meta.deck?.name ?? meta.deck ?? null,
+  const game = { id, source, dir, versions, winner: result?.winner ?? null, end: result?.end_reason ?? null, deck: meta.deck?.name ?? meta.deck ?? null,
     opponent: meta.opponent_deck?.name ?? meta.opponent_deck ?? null, decisions: rows.length };
   const nameOf = (row, cid) => (row.choices ?? []).find(c => c.id === cid)?.name ?? null;
   const ref = row => `${id}#${row.n}`;
@@ -277,8 +277,11 @@ export function buildReport(dirs, { catalog, reviews = {} } = {}) {
   let cat = catalog;
   if (cat === undefined) { try { cat = loadCatalog(); } catch { cat = null; } }
   const lookup = makeLookup(cat || null);
-  const skipped = dirs.filter(dir => !fs.existsSync(path.join(dir, 'meta.json')) || !fs.existsSync(path.join(dir, 'decisions.jsonl'))).map(dir => path.basename(dir));
-  const games = dirs.filter(dir => !skipped.includes(path.basename(dir))).map(dir => analyzeGame(dir, { lookup, reviews }));
+  // A game is a folder path, or { dir, source } for one imported from another machine (harness-intake.mjs).
+  const entries = dirs.map(d => (typeof d === 'string' ? { dir: d, source: 'local' } : { source: 'local', ...d }));
+  const ready = e => fs.existsSync(path.join(e.dir, 'meta.json')) && fs.existsSync(path.join(e.dir, 'decisions.jsonl'));
+  const skipped = entries.filter(e => !ready(e)).map(e => path.basename(e.dir));
+  const games = entries.filter(ready).map(e => analyzeGame(e.dir, { lookup, reviews, source: e.source }));
   const envs = [...new Set(games.map(g => g.game.versions.env).filter(v => v != null))].sort((a, b) => a - b);
 
   const ledger = {};
@@ -343,7 +346,9 @@ export function buildReport(dirs, { catalog, reviews = {} } = {}) {
       for (const m of item.mechanics ?? []) add(c.mechanics, m);
       if (c.examples.length < 5) c.examples.push({ ref: item.ref, env, model: g.game.versions.model, symptom: item.symptom, prompt_had_fact: item.prompt_had_fact ?? null,
         excerpt: item.excerpt ?? [], state: item.state ?? null,
-        replay: `node --env-file-if-exists=../../.env.local --env-file-if-exists=.env.local tools/replay-decisions.mjs --game ${g.game.id} --decisions ${item.n}` });
+        source: g.game.source,
+        // An imported game is replayed from its import folder (replay-decisions reads STEVE_MAGIC_DIR).
+        replay: `${g.game.source === 'local' ? '' : `$env:STEVE_MAGIC_DIR='${path.dirname(g.game.dir)}'; `}node --env-file-if-exists=../../.env.local --env-file-if-exists=.env.local tools/replay-decisions.mjs --game ${g.game.id} --decisions ${item.n}` });
       cards.set(key, c);
     }
   }
@@ -366,7 +371,7 @@ export function buildReport(dirs, { catalog, reviews = {} } = {}) {
   const allEnd = games.flatMap(g => g.stats.untapped_lands_at_turn_end);
   return {
     generated_at: new Date().toISOString(),
-    scope: { games: games.length, runs: new Set(games.map(g => g.game.versions.run).filter(Boolean)).size, envs,
+    scope: { sources: games.reduce((o, g) => ({ ...o, [g.game.source]: (o[g.game.source] ?? 0) + 1 }), {}), games: games.length, runs: new Set(games.map(g => g.game.versions.run).filter(Boolean)).size, envs,
       models: [...new Set(games.map(g => g.game.versions.model).filter(Boolean))], latest_env: latest,
       catalog: Boolean(cat), decisions: games.reduce((s, g) => s + g.game.decisions, 0), skipped },
     games: games.map(g => ({ ...g.game, opportunities: g.opportunities.length, incidents: g.incidents.length })),
@@ -375,7 +380,7 @@ export function buildReport(dirs, { catalog, reviews = {} } = {}) {
       turns_ending_with_untapped_lands: allEnd.filter(n => n > 0).length, mulligans: games.reduce((s, g) => s + g.stats.mulligans, 0),
       attack_steps: games.reduce((s, g) => s + g.stats.attack_steps, 0), attacked: games.reduce((s, g) => s + g.stats.attacked, 0) },
     mechanics, problems,
-    incidents: games.flatMap(g => g.incidents), opportunities: games.flatMap(g => g.opportunities.filter(o => o.status !== 'used')),
+    incidents: games.flatMap(g => g.incidents), opportunities: games.flatMap(g => g.opportunities.filter(o => o.status !== 'used' || o.reviewed)),
   };
 }
 
@@ -383,7 +388,8 @@ export function buildReport(dirs, { catalog, reviews = {} } = {}) {
 export function reportMarkdown(report, { top = 12 } = {}) {
   const pct = r => (r == null ? '—' : `${Math.round(r * 100)}%`);
   const s = report.scope;
-  const lines = [`# Harness report`, '', `${s.games} games, ${s.decisions} decisions, ${s.runs} runs · environments ${s.envs.join(', ') || '—'} · ${s.models.join(', ') || '—'}${s.catalog ? '' : ' · no card catalog (mechanics from requests only)'}${s.skipped?.length ? ` · skipped ${s.skipped.length} folder(s) without a record` : ''}`, ''];
+  const lines = [`# Harness report`, '', `${s.games} games, ${s.decisions} decisions, ${s.runs} runs · environments ${s.envs.join(', ') || '—'} · ${s.models.join(', ') || '—'}${s.catalog ? '' : ' · no card catalog (mechanics from requests only)'}${s.skipped?.length ? ` · skipped ${s.skipped.length} folder(s) without a record` : ''}`,
+    ...(Object.keys(s.sources ?? {}).some(k => k !== 'local') ? ['', `Sources: ${Object.entries(s.sources).map(([k, n]) => `${k} ${n}`).join(', ')}`] : []), ''];
   lines.push('## Buckets', '', '| Bucket | Incidents | Occurrences | Confirmed | Suspected opportunities |', '| --- | --- | --- | --- | --- |');
   for (const [b, v] of Object.entries(report.buckets)) lines.push(`| ${b} | ${v.incidents} | ${v.occurrences} | ${v.confirmed} | ${v.suspected_opportunities} |`);
   lines.push('', '## Opportunities', '', '| Kind | Observed | Used | Suspected | Confirmed | Strategic | Unclassifiable |', '| --- | --- | --- | --- | --- | --- | --- |');
@@ -402,7 +408,7 @@ export function reportMarkdown(report, { top = 12 } = {}) {
       `- **Mechanics:** ${p.mechanics.map(m => `${m.mechanic} (${m.count})`).join(', ') || '—'}`,
       `- **Suspected cause:** ${p.causes.map(c => `${c.cause}: ${c.evidence}`).join(' / ')}`);
     for (const e of p.examples.slice(0, 3)) {
-      lines.push('', `  **${e.ref}** (env ${e.env})${e.prompt_had_fact ? ` · prompt had the fact: ${e.prompt_had_fact}` : ''}`);
+      lines.push('', `  **${e.ref}** (env ${e.env}${e.source && e.source !== 'local' ? `, ${e.source}` : ''})${e.prompt_had_fact ? ` · prompt had the fact: ${e.prompt_had_fact}` : ''}`);
       const sy = e.symptom ?? {};
       for (const [k, v] of Object.entries(sy)) if (v != null && v !== '' && !(Array.isArray(v) && !v.length)) lines.push(`  - ${k}: ${Array.isArray(v) ? v.join(', ') : v}`);
       if (e.state) lines.push(`  - state: life ${e.state.life}; untapped ${e.state.untapped_lands.join(', ') || 'none'}; hand ${e.state.hand.join(', ') || '—'}`);

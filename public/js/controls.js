@@ -11,6 +11,7 @@ import { ToolsPanel } from './tools-panel.js';
 import { MagicTable } from './magic-table.js';
 import { SteveDock } from './steve-dock.js';
 import { MagicStats } from './magic-stats.js';
+import { HarnessLab } from './harness-lab.js';
 import { Workshop } from './workshop.js';
 import { KnowledgeControls } from './knowledge-controls.js';
 import { feelingLabel } from './feelings.js';
@@ -170,6 +171,14 @@ const magicStats = new MagicStats(document, {
     showView('table');
     magicTable.setScreen('mind');
     return magicTable.mind?.openRecorded(game, decision, memory);
+  },
+});
+// The harness report (2026-12-23): loads with the Laboratory; Inspect opens a decision in the table's mind view.
+const harnessLab = new HarnessLab(document, {
+  onInspect: (game, decision) => {
+    showView('table');
+    magicTable.setScreen('mind');
+    return magicTable.mind?.openRecorded(game, decision);
   },
 });
 const magicTable = new MagicTable(document, {
@@ -456,7 +465,7 @@ function showView(requestedView, { skipWorkshopRefresh = false } = {}) {
   }
   if (view === 'knowledge') void knowledgeControls.refresh?.();
   behavior.setVisible(view === 'nerdstats');
-  if (view === 'nerdstats') { void magicStats.load(); }
+  if (view === 'nerdstats') { void magicStats.load(); if (!harnessLab.report) void harnessLab.load(); }
   tools.setVisible(true);
   settingsPanel.hidden = view !== 'settings';
   applyMemorySubview();

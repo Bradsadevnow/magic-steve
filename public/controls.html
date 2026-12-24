@@ -34,6 +34,7 @@
     <link rel="stylesheet" href="/css/stats/experiments.css" />
     <link rel="stylesheet" href="/css/shared/policy.css" />
     <link rel="stylesheet" href="/css/stats/diagnostics.css" />
+    <link rel="stylesheet" href="/css/stats/harness.css" />
     <link rel="stylesheet" href="/css/table/archetypes-victory.css" />
     <link rel="stylesheet" href="/css/shared/task-tracker.css" />
     <link rel="stylesheet" href="/css/table/steven.css" />
@@ -753,6 +754,23 @@
             <details><summary>Resources</summary><div id="stats-resources"></div></details>
           </section>
           <p id="stats-status" class="subtext" role="status"></p>
+        </section>
+
+        <section id="harness-lab" class="card harness-lab" aria-labelledby="harness-lab-title">
+          <header class="hr-head">
+            <div>
+              <h2 id="harness-lab-title">🔧 Harness report <span class="hr-sparkle" aria-hidden="true">✦</span></h2>
+              <p class="subtext">What the recorded games say is wrong with the harness, not with Steve's deck.</p>
+            </div>
+            <div class="hr-controls">
+              <label class="field-label">Games <select id="harness-env"><option value="">Latest two</option></select></label>
+              <label class="field-label">From <select id="harness-source"><option value="all">Both machines</option><option value="local">This machine</option><option value="imports">Laptop imports</option></select></label>
+              <label class="btn sm quiet hr-import">📦 Import a run zip<input id="harness-import" type="file" accept=".zip,application/zip" hidden /></label>
+              <button id="harness-refresh" type="button" class="btn sm quiet">Refresh</button>
+            </div>
+          </header>
+          <p id="harness-status" class="subtext hr-status-line" role="status"></p>
+          <div id="harness-body" class="hr-body"></div>
         </section>
 
         <h2 class="stats-hood">🔧 Under the hood</h2>
