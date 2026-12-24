@@ -347,7 +347,9 @@ export const TABLE_ENV_VERSION = 40;
 // Cavern of Souls and Secluded Courtyard on Eldrazi read as {C} only, so three Eldrazi Linebreakers {1}{C}{R} said
 // "missing {R}" and he passed for three turns). Without a card, restricted mana reads "maybe payable", never missing,
 // and the untapped-lands line names it.
-export const ENV_VERSION = 87;
+// Environment 88: two reply shapes from the environment-87 harness report read as meant: an answer written as JSON
+// inside "choice" (a trample assignment refused twice, then forced) and "blockers": "no" with "choice": "no".
+export const ENV_VERSION = 88;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -2739,6 +2741,16 @@ const PASS_WORDS = new Set(['no', 'pass', 'none', 'skip']);
  * `passed` marks a deliberate decline, as opposed to answering "no" to a yes/no question.
  */
 export function validateReply(reply, p) {
+  // Environment 88: the answer written as JSON inside "choice" ("choice": "{\"amounts\": [2]}") is read as those
+  // fields. Game 2026-12-24_02-30-28 #47 and #73: the right trample assignment refused twice, then forced.
+  if (typeof reply.choice === 'string' && /^\s*\{[\s\S]*\}\s*$/u.test(reply.choice)) {
+    let inner = null;
+    try { inner = JSON.parse(reply.choice); } catch { /* not JSON: judged as written */ }
+    if (inner && typeof inner === 'object' && !Array.isArray(inner)) {
+      const { choice: _, ...rest } = reply;
+      return validateReply({ ...rest, ...inner, why: reply.why ?? inner.why }, p);
+    }
+  }
   const why = typeof reply.why === 'string' ? reply.why : '';
   const choice = reply.choice == null ? null : String(reply.choice).trim();
   const lower = choice?.toLowerCase() ?? null;
@@ -2776,7 +2788,8 @@ export function validateReply(reply, p) {
   // assignment, and the retry in 2026-12-20_20-18-24 #59 blocked with the creature his reason said to keep home.
   for (const field of ['blockers', 'attackers']) {
     const said = reply[field];
-    if (said == null || reply.choice != null) continue;
+    // Environment 88: "blockers": "no" with "choice": "no" says no blocks twice (2026-12-24_02-24-49 #109, refused twice).
+    if (said == null || (reply.choice != null && !PASS_WORDS.has(String(reply.choice).trim().toLowerCase()))) continue;
     const text = Array.isArray(said) ? said.join(',').trim() : String(said).trim();
     if (text === '' || PASS_WORDS.has(text.toLowerCase())) {
       const { [field]: _, ...rest } = reply;
