@@ -9,6 +9,7 @@
 import { tableGlance, readableHistory, recentNote, pressureLines } from './table-view.mjs';
 import fs from 'node:fs';
 import { blockAttackers, blockerChoices, blockError } from './block-assignment.mjs';
+import { pendingDamageLines, compactDamageStack } from './pending-damage.mjs';
 import { cardByName, loadCatalog } from './catalog.mjs';
 import { attachmentFacts, cardManaValue, combatRestriction, landLabel, landTypes, permanentFacts, RESTRICTION_ICON } from './static-facts.mjs';
 import { commandZoneCast, coverManaOptions, hasActivatedMana, liveMana, liveManaAbilities, livePaymentPlan, manaOptions, pendingMana } from './mana-payment.mjs';
@@ -337,11 +338,12 @@ const PROMPTS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'prompts
 // mode "unverified"; for an X spell that threshold is checked against the X announced; an X spell's mana is judged
 // against the spell. With the verdicts known, the existing refusals fire: tapping both Territories for colored mana a
 // {1}{C} Battlemage can't use, X = 2 on Kozilek's Command and X = 1 on Chalice with too few lands.
-export const TABLE_ENV_VERSION = 39;
+export const TABLE_ENV_VERSION = 40;
 // ENV_VERSION is every format game's environment (Modern and Commander share it; Brad moved to Modern on 2026-12-17
 // for 2-player balance). It was COMMANDER_TABLE_ENV_VERSION, and the history above says "Commander only" for the
 // versions from before the move. TABLE_ENV_VERSION is the legacy Table's.
-export const ENV_VERSION = 85;
+// Environment 86: summarize unresolved fixed damage by target during targeting.
+export const ENV_VERSION = 86;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -2511,11 +2513,11 @@ export function renderDecision(position, { recent = '', feasibility = false, pay
   if (landEntry.length) out.push('', ...landEntry);
   const hasStackOrCombat = p.stack?.length || p.combat?.length || p.incoming_attackers?.length;
   if (hasStackOrCombat) out.push('', '=== STACK & COMBAT ===');
-  if (p.stack?.length) out.push(`Stack: ${p.stack.map((s) => stackLine(s, p.board)).join(' | ')}`);
+  if (p.stack?.length) out.push(`Stack: ${compactDamageStack(p.stack, s => stackLine(s, p.board)).join(' | ')}`);
   const paying = costPaymentLines(p);
   const mine = paying.length ? null : spellBeingTargeted(p);
   if (paying.length) out.push(...paying);
-  if (mine) out.push(`You are choosing the target for your own ${mine.name || 'spell'}.`, ...damageTargetLines(p, mine));
+  if (mine) out.push(`You are choosing the target for your own ${mine.name || 'spell'}.`, ...damageTargetLines(p, mine), ...pendingDamageLines(p, mine));
   if (p.combat?.length) out.push(`Combat: ${JSON.stringify(p.combat)}`);
   if (p.incoming_attackers?.length) out.push(`Attacking you: ${blockAttackers(p).map(a => `${a.id} ${a.name}${a.power != null ? ` ${a.power}/${a.toughness}` : ''}${[a.menace && 'menace', a.flying && 'flying', a.shadow && 'shadow'].filter(Boolean).map(k => ` (${k})`).join('')}`).join(', ')}`);
   out.push('', ...head);

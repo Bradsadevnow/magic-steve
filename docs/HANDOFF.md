@@ -383,3 +383,5 @@ The Windows process on port 3740 could not be restarted from the session because
 - Earlier experiment records are in `../magic-steve-experiments/`. The Java bridge checkout and launchers are in `C:\Users\bradl\dev`. Keep tests on temporary copies of Steve's data.
 
 Environment 84 is implemented locally after the laptop harness report. It adds live parent-ID guidance to planning, distinguishes legal action IDs from visible objects, and explains unique blocker assignment with specific rejection feedback. Targeted tests passed 110/110. Live/model effectiveness remains unverified. The report crash on JSON payment choices is fixed with a regression test. These changes are uncommitted.
+
+Environment 86, laptop: pending fixed-damage targeting summary and counted adjacent duplicate stack entries. Investigated Scapeshift vs. Mono-Red Kuldotha (2026-12-24_01-56-51_knowledge): 18 Valakut triggers on one 1/1 while Mage was at 11 life. Verified the new prompt on four recorded decisions. It adds conditional pending-damage arithmetic and retains every legal target. No inference replay or new live game has verified an improvement in Gemma's choices yet.

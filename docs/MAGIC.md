@@ -934,3 +934,13 @@ Decision prompts distinguish visible card IDs from the actions currently offered
 These changes are Environment 84 (legacy Table 39). Regression tests cover missing parents, unavailable hand actions, duplicate blockers, menace and flying. Targeted verification passed 110 tests. No new model replay or live game has yet measured whether these prompt changes reduce the incident rate. The current running game continues with its existing process until restarted.
 
 The harness report also escapes choice text before matching prompt excerpts. JSON mana-payment choices previously crashed report generation. A regression test covers structured choices and punctuation.
+
+### Environment 86 — pending damage at target selection
+
+Fixed-damage targeting now summarizes damage already assigned on Steve's unresolved stack entries, grouped by target. It identifies offered permanents whose toughness is already reached by pending plus known marked damage. For each offered opposing player, it shows life, pending damage and the number of further hits from the current ability needed to reach that life total. Adjacent identical targeted fixed-damage stack lines are collapsed with a count while preserving order.
+
+This is conditional arithmetic, not a damage-resolution prediction. The prompt names prevention, protection, replacement effects, responses and optional damage. Unknown amounts, divided damage, multi-target entries and enemy-controlled damage are excluded from the totals. Choices remain legal and no target is selected or forbidden automatically.
+
+Recorded reproduction: Scapeshift vs. Mono-Red Kuldotha, 2026-12-24_01-56-51_knowledge, decisions 127–161. Eighteen Valakut triggers were aimed at p94, a 1/1 Goblin, while Mage had 11 life. The updated renderer was checked against decisions 127, 129, 143 and 161. At 161 it reports 51 queued damage on p94 and four further three-damage hits needed against Mage. Tests cover aggregation, player arithmetic, unknown/multiple targets, separate tokens, marked damage, pods and stack ordering. Model behavior under the new prompt has not yet been measured.
+
+Game records use Environment 86; the legacy Table version is 40.
