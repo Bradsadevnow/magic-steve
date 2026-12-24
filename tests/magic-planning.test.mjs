@@ -709,8 +709,10 @@ test('control counts by name over type, says "at most" with max, and can count t
   assert.deepEqual(noneStr.rejected, []);
   assert.deepEqual(noneStr.ledger.entries.find(e => e.id === 'objective1').versions.at(-1).criteria,
     [{ kind: 'control', player: 'opponent', name: 'Voice of Victory', max: 0, untapped: false, exclude: '', normalized: 'count 0 read as max 0' }]);
-  // Environment 46: that is removal missing "player", and the refusal says so.
-  assert.match(check([{ kind: 'control', name: 'Voice of Victory', count: 0 }]).rejected[0].error, /To remove it, add "player": "opponent"/u);
+  // Environment 46: that is removal missing "player". Environment 89: only they have it, so it is read as theirs.
+  const noPlayer = check([{ kind: 'control', name: 'Voice of Victory', count: 0 }]);
+  assert.deepEqual(noPlayer.rejected, []);
+  assert.equal(noPlayer.ledger.entries.find(e => e.id === 'objective1').versions.at(-1).criteria[0].player, 'opponent');
   assert.match(check([{ kind: 'control', type: 'creature', count: 1, max: 2 }]).rejected[0].error, /"count" \(at least, 1 to 100\) or "max" \(at most, 0 to 100\)/u);
   // Four-player Commander (2026-12-21): an opponent's name is an opponent; anyone else is refused by naming who is there.
   assert.match(check([{ kind: 'control', type: 'creature', count: 1, player: 'Nobody' }]).rejected[0].error, /"Nobody" is not an opponent at this table/u);
@@ -840,7 +842,7 @@ test('already-met criteria are rejected on establish, and counters tracks Statio
   // Missing parent error uses "strategies", not "strategys".
   const badParent = applyOps(createLedger({ commander: true }), [
     { op: 'establish', type: 'strategy', for: 'goal1', text: 'Station Hearthhull' },
-    { op: 'establish', type: 'objective', for: 'strat', text: 'Reach Station 2+', criteria: [{ kind: 'counters', name: 'Hearthhull, the Worldseed', counter: 'charge', min: 2 }] },
+    { op: 'establish', type: 'objective', for: 'p4', text: 'Reach Station 2+', criteria: [{ kind: 'counters', name: 'Hearthhull, the Worldseed', counter: 'charge', min: 2 }] },
   ], { turn: 3, board: board0, planning: 1 });
   assert.match(badParent.rejected[0].error, /Open strategies:/u);
   // Environment 82: the type word itself, with exactly one strategy open, is that strategy.

@@ -35,7 +35,8 @@ test('zone_count refuses a missing player, hidden or unknown zones, both bounds,
   const b = board();
   const cases = [
     [{ kind: 'zone_count', zone: 'graveyard', max: 0 }, /"player" is required/u],
-    [{ kind: 'zone_count', player: 'opponent', zone: 'hand', max: 0 }, /"hand" can't be counted: its cards are hidden/u],
+    // Environment 89: a hand is counted by size; its cards stay hidden.
+    [{ kind: 'zone_count', player: 'opponent', zone: 'hand', name: 'Path to Exile', max: 0 }, /counted by size only: its cards are hidden/u],
     [{ kind: 'zone_count', player: 'opponent', zone: 'library', min: 1 }, /its cards are hidden/u],
     [{ kind: 'zone_count', player: 'opponent', zone: 'battlefield', max: 0 }, /not a zone the board shows/u],
     [{ kind: 'zone_count', player: 'opponent', max: 0 }, /"zone" is required/u],
@@ -91,12 +92,16 @@ test('completion is kept: a graveyard that refills does not reopen a completed o
   assert.equal(obj.ending.evidence[0].count, 0);
 });
 
-test('removal written without "player" is told to add it', () => {
+// Environment 89: only the opponent has it and "max" is 0, so it can only mean theirs; before, it was refused.
+test('removal written without "player" is read as the opponent\'s, and says so', () => {
   const b = board();
   let ledger = withStrategy(b);
   const r = applyOps(ledger, [objective([{ kind: 'control', name: 'Exhibition Tidecaller', max: 0 }], 'Remove their early threats')], { turn: 2, board: b });
   ledger = r.ledger;
-  assert.match(r.rejected[0].error, /"Exhibition Tidecaller" is only on the opponent's side.*To remove it, add "player": "opponent"\./u);
+  assert.deepEqual(r.rejected, []);
+  const rule = ledger.entries.find(e => e.type === 'objective').versions[0].criteria[0];
+  assert.deepEqual([rule.player, rule.max], ['opponent', 0]);
+  assert.match(rule.normalized, /player read as opponent/u);
   let ok = withStrategy(b);
   const r2 = applyOps(ok, [objective([{ kind: 'control', name: 'Exhibition Tidecaller', max: 0, player: 'opponent' }], 'Remove their early threats'), plan], { turn: 2, board: b });
   ok = r2.ledger;

@@ -91,7 +91,7 @@ test('shapes that are refused, each with what to send instead', () => {
   const cases = [
     [{ ...survive, mode: 'until' }, /needs "until": one of end_of_combat, end_of_opponent_combat/u],
     [{ ...survive, mode: 'until', until: 'next_combat' }, /\("next_combat" isn't\)/u],
-    [{ ...survive, mode: 'maintain', until: 'end_of_turn' }, /maintain has no end event/u],
+    [{ ...survive, mode: 'maintain', until: 'someday' }, /maintain has no end event/u],
     [{ ...survive, mode: 'forever' }, /"mode" is one of achieve, maintain, until, verify/u],
     [{ ...survive, criteria: [{ kind: 'life', player: 'you', min: 30 }], mode: 'maintain' }, /don't hold on the board now/u],
   ];

@@ -30,6 +30,24 @@ export function evasionError(blocker, attacker) {
   return null;
 }
 
+/**
+ * Environment 89: what each blocker can block, beside the blocker. The attacker's "(flying)" was in the prompt and Gemma
+ * still sent ground creatures at flyers 6 times in 11 games; in 2026-12-24_02-51-18 #78 both tries went to flyers while
+ * two ground attackers stood there, and no block happened. Only the evasion blockError refuses.
+ */
+export function blockOptions(p, choice) {
+  const permanent = permanentsOf(p).get(choice?.id);
+  const blocker = { ...choice, rules: [...(choice?.rules ?? []), ...(permanent?.rules ?? [])] };
+  const attackers = blockAttackers(p);
+  if (!attackers.length) return '';
+  const label = a => `${a.id} ${a.name}`;
+  const no = attackers.filter(a => evasionError(blocker, a));
+  if (!no.length) return '';
+  const why = no.map(a => `${label(a)} (${a.shadow && !keyword(blocker.rules, 'shadow') ? 'shadow' : 'flying'})`).join(', ');
+  const can = attackers.filter(a => !no.includes(a));
+  return can.length ? ` — can block ${can.map(label).join(', ')}; can't block ${why}` : ` — can't block any attacker: ${why}`;
+}
+
 export function blockError(p, pairs) {
   const blockers = new Set(blockerChoices(p).map(card => String(card.id ?? card.index)));
   const attackers = new Map(blockAttackers(p).map(card => [String(card.id), card]));

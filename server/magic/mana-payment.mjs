@@ -84,6 +84,20 @@ export function liveManaAbilities(card, battlefield = [], spell = null) {
     }
     const sacrificeTarget = /^(?:\{T\}, )?Sacrifice (.+)$/u.exec(cost)?.[1];
     const sacrifice = sacrificeTarget === card.name || /^this (?:artifact|creature|permanent)$/u.test(sacrificeTarget ?? '');
+    // Environment 89: Horizon Canopy's "{T}, Pay 1 life" and Gemstone Mine's "{T}, Remove a mining counter" are read. The
+    // bridge pays through both; unread, they made cast lines say "they make 0; missing {G}" (2026-12-24_12-37-01 #4).
+    const life = /^\{T\}, Pay (\d+) life$/iu.exec(cost);
+    const counter = /^\{T\}, Remove (?:a|an|one) ([\w+/-]+) counter from .+$/iu.exec(cost);
+    if (life || counter) {
+      const left = counter && Number(Object.entries(card.counters ?? {}).find(([key]) => key.toLowerCase() === counter[1].toLowerCase())?.[1] ?? 0);
+      if (counter && !(left > 0)) return { ...base, options: [], unavailable: true };
+      const made = effect.replace(/\. If there are no \S+ counters on .+, sacrifice .+$/iu, '');
+      const extra = life ? `pay ${life[1]} life` : `removes a ${counter[1]} counter, ${left} left`;
+      if (/^one mana of any (?:one )?color$/iu.test(made)) return { ...base, options: MANA_COLORS.map(color => [color]), condition: extra };
+      if (/^(?:\{[WUBRGC]\})+$/u.test(made)) return { ...base, options: [symbols(made)], condition: extra };
+      if (/^\{[WUBRGC]\}(?:,? (?:or )?\{[WUBRGC]\})+$/u.test(made)) return { ...base, options: symbols(made).map(color => [color]), condition: extra };
+      return base;
+    }
     if (cost !== '{T}' && !sacrifice) return base;
     if (/Activate only if you control seven or more lands/iu.test(effect) &&
       battlefield.filter(permanent => permanent.is_land || permanent.card_types?.includes('Land') ||

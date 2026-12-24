@@ -210,7 +210,8 @@ function unknownOpText(op) {
   const id = op.id ?? op.report ?? null;
   const hint = op.report != null || /^(report|done|finish|success)$/iu.test(name)
     ? ` To record that ${id ?? 'an entry'} is done, use {"op": "complete", "id": "${id ?? 'task1'}", "why": "..."}; the game's evidence confirms it.`
-    : '';
+    : /^(?:close|end|finish_plan|drop)$/iu.test(name)
+      ? ` Say how ${id ?? 'it'} ends: "complete" (it is done), "abandon" (no longer worth doing) or "fail" (it can't happen any more).` : '';
   return `${name ? `"${name}"` : 'A missing "op"'} is not an op (one of ${OPS.join(', ')}).${hint}`;
 }
 
@@ -489,12 +490,17 @@ export function cardReference(raw, board) {
   let catalog = null;
   try { catalog = loadCatalog(); } catch { return { name: text }; }
   if (cardByName(catalog, text)) return { name: text };
+  // Environment 89: "Urborg, Tomb of Yawmoth" is the Urborg he can see: within two letters of exactly one visible name.
+  const near = text.length >= 6 ? [...new Set(visible.map(c => words(c.name)))].filter(name => editDistance(name.toLowerCase(), text.toLowerCase()) <= 2) : [];
+  if (near.length === 1) return { name: near[0] };
   return { error: `No card is named "${text}". Use a card's exact name, without its id.` };
 }
 
 const CRITERION_KINDS = ['control', 'life', 'cast', 'zone_count', 'counters'];
 /** Zones whose cards XMage shows for both seats (environment 46). Hands and libraries are hidden or counted only. */
 export const VISIBLE_ZONES = ['graveyard', 'exile'];
+/** Environment 89: a hand's size is public (every seat shows hand_size); its cards are not, so it takes no "name". */
+const COUNTED_ZONES = [...VISIBLE_ZONES, 'hand'];
 
 function readCardCounters(card, counterName = '') {
   const raw = card?.counters;
@@ -582,12 +588,14 @@ export const TEMPORAL_EVENTS = ['end_of_combat', 'end_of_opponent_combat', 'end_
 
 export function temporalSpec(type, op, criteria, board, { previous = null } = {}) {
   const rawMode = op.mode ?? previous?.mode ?? 'achieve';
-  const mode = String(rawMode).trim().toLowerCase();
+  let mode = String(rawMode).trim().toLowerCase();
   if (!TEMPORAL_MODES.includes(mode)) return { error: `"mode" is one of ${TEMPORAL_MODES.join(', ')} ("${rawMode}" isn't).` };
   const rawUntil = op.until ?? (op.mode == null ? previous?.until : undefined);
   const until = rawUntil == null || rawUntil === '' ? null : String(rawUntil).trim().toLowerCase();
   if (mode === 'achieve' && op.until == null) return { mode, until: null };
   if (type !== 'objective') return { error: `"mode" and "until" belong to objectives; a ${type} is one thing that happens, so it always means achieve.` };
+  // Environment 89: "maintain" with an end event is what "until" means.
+  if (op.mode != null && mode === 'maintain' && TEMPORAL_EVENTS.includes(until)) mode = 'until';
   if (mode === 'achieve' || mode === 'maintain') {
     if (until) return { error: `"until" goes with mode "until" or "verify"; ${mode} has no end event. For a condition that must hold up to an event, use "mode": "until".` };
   } else if (!TEMPORAL_EVENTS.includes(until ?? '')) {
@@ -676,6 +684,12 @@ export function describeCriteriaAlreadyMet(criteria, board) {
  * zone isn't in the observation. Missing is never read as zero.
  */
 export function zoneCount(rule, board) {
+  if (rule.zone === 'hand') {
+    const hands = criterionSeats(rule, board).map(seat => ({ seat, value: Number.isInteger(seat?.hand_size) ? seat.hand_size : Array.isArray(seat?.hand) ? seat.hand.length : null }))
+      .filter(row => row.value != null);
+    const best = bestSeat(rule, hands);
+    return best ? { count: best.value, cards: [], ...(hands.length > 1 && { seat: best.seat.name }) } : null;
+  }
   const rows = criterionSeats(rule, board).filter(seat => Array.isArray(seat?.[rule.zone])).map(seat => {
     const cards = seat[rule.zone].filter(c => !rule.name || words(c?.name).toLowerCase() === rule.name.toLowerCase());
     return { seat, cards, value: cards.length };
@@ -788,6 +802,13 @@ export function lifeSeat(rule, board) {
   return bestSeat(rule, rows)?.seat ?? null;
 }
 
+function cardTypeLine(name) {
+  try { return cardByName(loadCatalog(), words(name))?.type ?? ''; } catch { return ''; }
+}
+const castsPermanent = name => { const type = cardTypeLine(name); return Boolean(type) && !/\b(?:Instant|Sorcery|Land)\b/u.test(type); };
+const controlledNow = (name, board) => (board?.find?.(seat => seat?.is_you)?.battlefield ?? [])
+  .filter(card => words(card.name).toLowerCase() === words(name).toLowerCase()).length;
+
 function criteriaFor(type, criteria, board = null, text = '') {
   if (!['objective', 'task'].includes(type)) return { criteria: [] };
   // Environment 44: say what came in and what the contract takes (the bare "Supply one to three observable criteria"
@@ -803,6 +824,21 @@ function criteriaFor(type, criteria, board = null, text = '') {
   if (badKind >= 0) {
     const c = criteria[badKind];
     return { error: `Criterion ${badKind + 1} ${isPlainObject(c) ? (c.kind === undefined ? `has no "kind" (it has ${Object.keys(c).map(k => `"${k}"`).join(', ')})` : `has "kind": "${c.kind}"`) : 'is not an object'}. ${shape}.` };
+  }
+  // Environment 89: an objective to "cast" a permanent means having it on the battlefield, which the board shows. An
+  // instant or sorcery leaves nothing to check, so it is still refused.
+  if (type === 'objective') {
+    criteria = criteria.map(c => c.kind === 'cast' && c.target == null && castsPermanent(c.name)
+      ? { kind: 'control', name: c.name, count: controlledNow(c.name, board) + 1, normalized: 'cast read as control: it is a permanent' } : c);
+  }
+  // A land is played, never cast, so "Play Caves of Koilos" with a cast criterion could never complete.
+  if (type === 'task' && /^\s*play\b/iu.test(text)) {
+    criteria = criteria.map(c => {
+      if (c.kind !== 'cast' || c.target != null || !words(c.name)) return c;
+      const ref = cardReference(c.name, board);
+      return !ref.error && /\bLand\b/u.test(cardTypeLine(ref.name))
+        ? { kind: 'control', name: ref.name, count: controlledNow(ref.name, board) + 1, normalized: 'cast read as control: a land is played, not cast' } : c;
+    });
   }
   if (type === 'objective' && criteria.some(c => c.kind === 'cast')) {
     return { error: `"cast" criteria are for tasks; an objective is checked on the board with "control", "life", "zone_count" or "counters". ${shape}.` };
@@ -835,10 +871,11 @@ function criteriaFor(type, criteria, board = null, text = '') {
       const zone = words(String(rule.zone ?? '')).toLowerCase();
       const hasMax = rule.max !== undefined && rule.max !== null;
       const hasMin = rule.min !== undefined && rule.min !== null;
-      const shapeText = 'A zone_count criterion is {"kind": "zone_count", "player": "opponent" or "you", "zone": "graveyard" or "exile", and "max" (at most, 0 to 100) or "min" (at least, 1 to 100)}, with an optional "name" to count one card';
+      const shapeText = 'A zone_count criterion is {"kind": "zone_count", "player": "opponent" or "you", "zone": "graveyard", "exile" or "hand", and "max" (at most, 0 to 100) or "min" (at least, 1 to 100)}, with an optional "name" to count one card in a graveyard or exile';
       if (!['you', 'opponent'].includes(player)) return { error: `${shapeText}. "player" is required.`, fields: ['criteria.player'] };
-      if (!VISIBLE_ZONES.includes(zone)) {
-        return { error: `${shapeText}. ${zone ? `"${zone}" can't be counted: ${/hand|library/u.test(zone) ? 'its cards are hidden' : 'it is not a zone the board shows'}.` : '"zone" is required.'}`, fields: ['criteria.zone'] };
+      if (zone === 'hand' && words(rule.name)) return { error: `${shapeText}. A hand is counted by size only: its cards are hidden, so leave "name" out.`, fields: ['criteria.name'] };
+      if (!COUNTED_ZONES.includes(zone)) {
+        return { error: `${shapeText}. ${zone ? `"${zone}" can't be counted: ${/library/u.test(zone) ? 'its cards are hidden' : 'it is not a zone the board shows'}.` : '"zone" is required.'}`, fields: ['criteria.zone'] };
       }
       if (hasMax && hasMin) return { error: `${shapeText}. Give "max" or "min", not both.`, fields: ['criteria.max', 'criteria.min'] };
       const maxOk = hasMax && Number.isInteger(rule.max) && rule.max >= 0 && rule.max <= 100;
@@ -926,6 +963,12 @@ function criteriaFor(type, criteria, board = null, text = '') {
       const named = [...new Set([...String(text).toLowerCase().matchAll(/\b(creature|land|artifact|enchantment|planeswalker)s?\b/gu)].map(m => m[1]))];
       if (named.length === 1) rule = { ...rule, type: named[0], normalized: [rule.normalized, `type "${named[0]}" taken from the text`].filter(Boolean).join('; ') };
     }
+    // Environment 89: control of a named card with no "count" means having one, unless the text offers alternatives
+    // ("Play A or B"), where one of each would be a different task.
+    if (rule?.kind === 'control' && ['name', 'subtype', 'type'].some(key => words(rule[key])) && ['count', 'max'].every(key => rule[key] === undefined || rule[key] === null)
+      && (criteria.length === 1 || !/\bor\b/iu.test(text))) {
+      rule = { ...rule, count: 1, normalized: [rule.normalized, 'no count read as at least 1'].filter(Boolean).join('; ') };
+    }
     const narrowest = ['name', 'subtype', 'type'].find(key => words(rule?.[key]));
     const selectors = narrowest ? [narrowest] : [];
     // Environment 41: the selectors not counted are recorded, not dropped silently.
@@ -1003,11 +1046,12 @@ function groundCommanderCriteria(type, criteria, op, board) {
       // Environment 46: "max": 0 on a card only the opponent has is removal missing "player". In 2026-12-18_19-40-40
       // "Remove opponent's early threats" with {"name": "Exhibition Tidecaller", "max": 0} was told it lacked a
       // gain-control intent, and everything labelled under it fell with it.
+      // Environment 89: it can only mean that, so it is read that way and recorded. The refusal took the objective's
+      // plan and tasks with it 3 times in 11 games.
       if (rule.max === 0) {
-        return {
-          error: `"${rule.name}" is only on the opponent's side, and without "player" a control criterion counts your permanents, so "max": 0 is already true. To remove it, add "player": "opponent".`,
-          fields: ['criteria.player'],
-        };
+        rule.player = 'opponent';
+        rule.normalized = [rule.normalized, 'player read as opponent: only they have it'].filter(Boolean).join('; ');
+        continue;
       }
       return {
         error: `Cannot establish a ${type} to control opposing card "${rule.name}" without an explicit gain-control intent. To count the opponent's, add "player": "opponent".`,
@@ -1427,7 +1471,7 @@ function findDuplicateCommanderEntry(ledger, { type, parentId, op, criteria, req
   return null;
 }
 
-function commanderEntry(ledger, op, { turn, board, planning, issuer = 'steve', rulesData = null }) {
+function commanderEntry(ledger, op, { turn, board, planning, issuer = 'steve', rulesData = null, refusedTypes = new Set() }) {
   const type = op.type;
   if (!Object.hasOwn(COMMANDER_PARENTS, type)) return { error: 'Establish a strategy, objective, plan, task, or policy.', fields: ['type'] };
   const error = checkText(op.text, type);
@@ -1441,6 +1485,12 @@ function commanderEntry(ledger, op, { turn, board, planning, issuer = 'steve', r
   const openParents = parentType ? (ledger.entries ?? []).filter(e => e.type === parentType && (e.status === 'active' || (type === 'plan' && e.status === 'proposed'))) : [];
   if (parentType && typeof op.for === 'string' && [parentType, parentType === 'strategy' ? 'strategies' : `${parentType}s`].includes(op.for.trim().toLowerCase()) && openParents.length === 1) {
     op = { ...op, for: openParents[0].id };
+  }
+  // Environment 89: a label he made up ("strat_mid") with one open parent is that parent, unless this reply tried to add
+  // one of that type and it was refused: then the label may mean the refused one. A ledger-shaped id stays refused.
+  if (parentType && typeof op.for === 'string' && openParents.length === 1 && !refusedTypes.has(parentType)
+    && !ENTRY_ID.test(op.for.trim()) && !/^p\d+$/u.test(op.for.trim()) && !find(ledger, op.for)) {
+    op.for = openParents[0].id; // assigned, not spread: spreading the read tracker marks every field as read
   }
   const parent = parentType ? find(ledger, op.for) : null;
   const parentOk = !parentType || (parent?.type === parentType && (parent.status === 'active' || (type === 'plan' && parent.status === 'proposed')));
@@ -1463,6 +1513,13 @@ function commanderEntry(ledger, op, { turn, board, planning, issuer = 'steve', r
   const criteriaGrounding = groundCommanderCriteria(type, criteria.criteria, op, board);
   if (criteriaGrounding) return criteriaGrounding;
 
+  // Environment 89: his life already above the floor he set, or an objective whose text says to keep something that
+  // already holds, is "maintain". Refusing it cost him the objective and everything under it. Text that names an end
+  // ("through Mage's next combat") is still refused toward "until": maintain would never complete.
+  if (type === 'objective' && op.mode == null && !/\b(?:through|until|next|this turn|combat)\b/iu.test(op.text) && op.until == null && Array.isArray(board) && describeCriteriaAlreadyMet(criteria.criteria, board)
+    && (criteria.criteria.every(c => c.kind === 'life' && c.player === 'you' && c.min != null) || /^\s*(?:maintain|keep|preserve|protect)\b/iu.test(op.text))) {
+    op.mode = 'maintain';
+  }
   const temporal = ['objective', 'task'].includes(type) ? temporalSpec(type, op, criteria.criteria, board) : { mode: 'achieve', until: null };
   if (temporal.error) return { error: temporal.error, fields: ['mode', 'until'] };
   const assumed = assumptionsSpec(type, op.assumptions, board);
@@ -1942,7 +1999,7 @@ export function applyOps(ledger, ops, { turn = null, board = null, planning = nu
 
     if (kind === 'establish') {
       if (next.commander) {
-        const result = commanderEntry(next, op, { turn, board, planning, issuer, rulesData });
+        const result = commanderEntry(next, op, { turn, board, planning, issuer, rulesData, refusedTypes });
         if (result.error) { refuse(op, result.error, result); continue; }
         if (result.reused) {
           touched.add(result.reused.id);
@@ -2547,11 +2604,22 @@ export function assumptionsSpec(type, raw, board, { previous = null } = {}) {
     if (words(item.text).length > 140) return { error: `Assumption ${i + 1} is over 140 characters.` };
     let criteria = null;
     if (item.criteria != null) {
-      const c = criteriaFor('objective', item.criteria, board);
-      if (c.error) return { error: `Assumption ${i + 1}: ${c.error}` };
-      criteria = c.criteria;
+      // Environment 89: a check is optional, so one that is empty or can't be read leaves the assumption unverified,
+      // and so does one the board only hasn't shown yet ("opponent is playing artifacts" on turn 1). In 11 games such
+      // checks cost 8 strategies, and each took its objective, plan and tasks with it. A limit the board already
+      // exceeds is evidence against the assumption, and so is a named permanent missing from his own side, which he
+      // sees whole; both are still refused.
+      const empty = Array.isArray(item.criteria) && !item.criteria.length;
+      const c = empty ? { criteria: null } : criteriaFor('objective', item.criteria, board);
+      const note = empty ? 'its check was empty' : c.error ? `its check couldn't be read: ${c.error}` : null;
+      criteria = c.criteria ?? null;
       const player = board?.find?.(seat => seat?.is_you);
-      if (player && criteria.some(rule => judgeCriterion(rule, { board, player }) === null)) {
+      const broken = player && criteria ? criteria.filter(rule => judgeCriterion(rule, { board, player }) === null) : [];
+      if (note || (broken.length && broken.every(rule => rule.max == null && !(rule.kind === 'control' && rule.name && rule.player !== 'opponent')))) {
+        out.push({ text: words(item.text), check_left_out: note ?? 'the board doesn\'t show it yet' });
+        continue;
+      }
+      if (broken.length) {
         return { error: `Assumption ${i + 1} ("${words(item.text)}") is already contradicted by the board, so the strategy would start broken. Leave it out or choose a strategy that doesn't rely on it.` };
       }
     }

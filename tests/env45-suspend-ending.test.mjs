@@ -42,9 +42,10 @@ test('a plain spell is labelled as before, and costs that cannot be checked get 
   assert.deepEqual(castModes(RIFT), ['or suspend 1 for {R}: cast free at your next upkeep, not now']);
 });
 
-test('other mana sources are named as not counted, never assumed', () => {
+// Environment 89: a mana creature whose mana is read is counted; the bridge taps it to pay.
+test('other mana sources are counted when read, and still short of the cost is said', () => {
   const pay = paymentNote([mountain('a'), { id: 'e', name: 'Elvish Mystic', card_types: ['Creature'], rules: ['{T}: Add {G}.'] }]);
-  assert.match(pay('{2}{R}'), /not payable from your untapped lands \(they make 1; missing more mana\); Elvish Mystic not counted/u);
+  assert.match(pay('{2}{R}'), /not payable from your untapped lands and Elvish Mystic \(they make 1, plus 1 from those; missing more mana\)/u);
 });
 
 test('a suspend card he chose that lands in his exile is recorded as suspended and marked there', () => {

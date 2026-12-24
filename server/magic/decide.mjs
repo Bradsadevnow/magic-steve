@@ -8,7 +8,7 @@
  */
 import { tableGlance, readableHistory, recentNote, pressureLines } from './table-view.mjs';
 import fs from 'node:fs';
-import { blockAttackers, blockerChoices, blockError } from './block-assignment.mjs';
+import { blockAttackers, blockerChoices, blockError, blockOptions } from './block-assignment.mjs';
 import { pendingDamageLines, compactDamageStack } from './pending-damage.mjs';
 import { cardByName, loadCatalog } from './catalog.mjs';
 import { attachmentFacts, cardManaValue, combatRestriction, landLabel, landTypes, permanentFacts, RESTRICTION_ICON } from './static-facts.mjs';
@@ -349,7 +349,11 @@ export const TABLE_ENV_VERSION = 40;
 // and the untapped-lands line names it.
 // Environment 88: two reply shapes from the environment-87 harness report read as meant: an answer written as JSON
 // inside "choice" (a trample assignment refused twice, then forced) and "blockers": "no" with "choice": "no".
-export const ENV_VERSION = 88;
+// Environment 89: cast lines count what the bridge taps (Brad's environment-88 matrix, 2026-12-24): Gemstone Mine and
+// Horizon Canopy are read, mana creatures and rocks count, and an unread source reads "maybe". 110 of the 118 "not
+// payable" lines on record were wrong. An activation that adds nothing or needs its own source tapped says so. Each
+// blocker says what it can block, and the planner reads the slips whose meaning is fixed (plans.mjs, environment 89).
+export const ENV_VERSION = 89;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -1463,7 +1467,7 @@ export function turnFeasibility(p, { recent = '' } = {}) {
           text: `${card.id} ${card.name} ${cost}: conditional — payable from lands after playing ${drop.id} ${drop.name}.` };
       }
       const colors = gap.filter(col => col !== 'generic');
-      if (!untappedOtherMana.length && !untappedCreatureMana.length) {
+      if (!untappedOtherMana.length && !untappedCreatureMana.length && !pool.unread) {
         return { id: card.id, name: card.name, cost, status: 'unpayable_now',
           text: `${card.id} ${card.name} ${cost}: not payable from your lands${colors.length ? ` — none of them make ${colors.join('/')}` : ` — they make ${total} mana`}.` };
       }
@@ -1814,8 +1818,17 @@ export function paymentCheck(battlefield = [], manaPool = {}) {
   const floatTotal = floating.reduce((n, s) => n + s.amount, 0);
   const from = floatTotal ? 'your untapped lands and floating mana' : 'your untapped lands';
   const make = floatTotal ? `they make ${lands}, plus ${floatTotal} floating` : `they make ${lands}`;
-  const other = battlefield.filter(c => !c.tapped && isManaPermanent(c) && !isLandCard(c));
-  const uncounted = [...other.map(c => c.name), ...(pool.unread ? ['lands whose mana is unread'] : [])];
+  // Environment 89: mana creatures, rocks and animated lands are counted when their mana is read; the bridge taps them
+  // to pay. Birds of Paradise "not counted" left Ohran Viper "missing {G}" with the {G} on the table (2026-12-24_02-59-40
+  // #109). A source the bridge could tap but the reader can't read makes the answer "maybe", never "not payable"; one
+  // whose ability itself costs mana (Chromatic Star) is only named, because the bridge won't tap it by itself.
+  const others = battlefield.filter(c => !c.tapped && (isManaPermanent(c) || (isLandCard(c) && c.card_types?.includes('Creature'))));
+  const unreadTap = c => liveManaAbilities(c, battlefield).some(a => a.options === null && /^\{T\}/u.test(a.cost) && !/\{[\dWUBRGC]\}/u.test(a.cost)
+    && !/Spend this mana only/iu.test(a.line));
+  const unreadSources = [...battlefield.filter(c => isLandCard(c) && !c.tapped && !c.card_types?.includes('Creature') && !landMana(c, battlefield)), ...others.filter(c => !landMana(c, battlefield))]
+    .filter(unreadTap);
+  const uncounted = [...others.filter(c => !landMana(c, battlefield) && !liveManaAbilities(c, battlefield).every(a => a.unavailable)).map(c => c.name),
+    ...(pool.unread ? ['lands whose mana is unread'] : [])];
   const caveat = uncounted.length ? `; ${uncounted.join(', ')} not counted` : '';
   return (cost, spell = null) => {
     const pips = String(cost).match(/\{([^}]+)\}/gu) ?? [];
@@ -1828,11 +1841,19 @@ export function paymentCheck(battlefield = [], manaPool = {}) {
     const sources = spell ? landManaPool(battlefield, spell).sources : pool.sources;
     const gap = landPaymentGap(cost, [...sources, ...floating]);
     const unjudged = sources.filter(s => s.restricted?.length);
+    const extra = gap.length ? others.map(c => landMana(c, battlefield, spell)).filter(Boolean) : [];
+    if (extra.length && !landPaymentGap(cost, [...sources, ...floating, ...extra]).length) {
+      const used = extra.filter(s => landPaymentGap(cost, [...sources, ...floating, ...extra.filter(x => x !== s)]).length);
+      return { state: 'payable', note: ` — payable from ${from} plus ${used.length ? used.map(s => s.name).join(' and ') : `one of ${[...new Set(extra.map(s => s.name))].join(', ')}`}`, uncounted };
+    }
+    if (gap.length && unreadSources.length) {
+      return { state: 'unchecked', note: ` — maybe payable: ${unreadSources.map(c => `${c.id} ${c.name}`).join(', ')}'s mana isn't read here`, uncounted };
+    }
     if (gap.length && unjudged.length) {
       return { state: 'unchecked', note: ` — maybe payable: ${unjudged.map(s => `${s.id} ${s.name}'s ${s.restricted[0]}`).join('; ')} isn't counted here`, uncounted };
     }
     return gap.length
-      ? { state: 'not_payable', note: ` — not payable from ${from} (${make}; missing ${gap.map(col => (col === 'generic' ? 'more mana' : `{${col}}`)).join(', ')})${caveat}`, uncounted }
+      ? { state: 'not_payable', note: ` — not payable from ${from}${extra.length ? ` and ${extra.map(s => s.name).join(', ')}` : ''} (${extra.length ? `${make}, plus ${extra.reduce((n, s) => n + s.amount, 0)} from those` : make}; missing ${(extra.length ? landPaymentGap(cost, [...sources, ...floating, ...extra]) : gap).map(col => (col === 'generic' ? 'more mana' : `{${col}}`)).join(', ')})${caveat}`, uncounted }
       : { state: 'payable', note: ` — payable from ${from}${spell && landPaymentGap(cost, [...pool.sources, ...floating]).length ? ' (using restricted mana this spell qualifies for)' : ''}`, uncounted };
   };
 }
@@ -1850,6 +1871,27 @@ export function paymentNote(battlefield = [], manaPool = {}) {
 export function altCostCheck(choice, battlefield = [], manaPool = {}) {
   const m = /alternative cost:\s*((?:\{[^}]+\})+)/iu.exec(String(choice?.description ?? choice?.name ?? ''));
   return m ? { cost: m[1], ...paymentCheck(battlefield, manaPool)(m[1]) } : null;
+}
+
+/**
+ * Environment 89: what an activated ability's option hides. He activated Treetop Village, was asked again with it on the
+ * stack, and activated it again; the bridge cancelled 17 of those for no mana (environment-88 harness report). A second
+ * "becomes a creature" adds nothing, and the bridge never taps a permanent to pay for its own ability. Says nothing when
+ * the cost is merely unpayable by this reading: XMage offered it, and a cost reduction may be why.
+ */
+export function activationNote(c, ability, pay) {
+  const card = pay?.battlefield?.find(x => String(x.id) === String(c.id));
+  if (!card) return '';
+  if (/\bbecomes? an? .*\bcreature\b.*until end of turn/iu.test(ability)) {
+    if ((pay.stack ?? []).some(item => String(item.source_id) === String(c.id) && /\bbecomes? an? .*\bcreature\b/iu.test(item.ability_text ?? ''))) {
+      return ' — already activated and waiting on the stack: again adds nothing; pass to let it resolve';
+    }
+    if (isLandCard(card) && card.card_types?.includes('Creature')) return ' — it is already a creature this turn: again adds nothing';
+  }
+  const cost = /^((?:\{(?:\d+|[WUBRGC])\})+)[,:]/u.exec(ability)?.[1];
+  if (!cost || card.tapped || paymentCheck(pay.battlefield, pay.pool)(cost).state !== 'payable') return '';
+  return paymentCheck(pay.battlefield.filter(x => x !== card), pay.pool)(cost).state === 'not_payable'
+    ? ` — can't be paid now: ${cost} needs ${c.name} itself tapped, and it can't pay for its own ability here` : '';
 }
 
 function choiceLine(c, owners, exiled, rulesById, pay = null, commander = null, all = null) {
@@ -1886,7 +1928,7 @@ function choiceLine(c, owners, exiled, rulesById, pay = null, commander = null, 
   const what = alt ? String(what0).replace(alt.cost, `${alt.cost}${alt.note}`) : what0;
   const detail = [];
   const abilities = c.action === 'activate' && !c.description ? activeAbilities(c, rulesById) : [];
-  if (abilities.length) detail.push(`activate: ${abilities.join(' · ')}`);
+  if (abilities.length) detail.push(`activate: ${abilities.map(ability => `${ability}${activationNote(c, ability, pay)}`).join(' · ')}`);
   else if (c.action && !c.description) detail.push(ACTION_WORDS[c.action] || c.action);
   // Environment 45: with another way to cast it, each cost says whether his lands pay it.
   const modes = c.action === 'cast' ? castModes(rulesById?.get(String(c.id)) ?? [], pay) : [];
@@ -2551,14 +2593,14 @@ export function renderDecision(position, { recent = '', feasibility = false, pay
       .map(card => [String(card.id), cleanRules(card.rules)]));
     const seat = p.board?.find(pl => pl.is_you);
     const myField = seat?.battlefield ?? [];
-    const pay = Object.assign(paymentNote(myField, seat?.mana_pool), { battlefield: myField, pool: seat?.mana_pool ?? {}, mana: liveMana(seat) });
+    const pay = Object.assign(paymentNote(myField, seat?.mana_pool), { battlefield: myField, pool: seat?.mana_pool ?? {}, mana: liveMana(seat), stack: p.stack ?? [] });
     // Environment 50: a "choose one or more" spell's mode loop says what is chosen and what Done does.
     const modes = modeChoice(p, catalogCard(/^Choose mode .*?:\s*(.+)$/u.exec(String(p.message ?? ''))?.[1])?.text, { mvOf: cardManaValue });
     if (modes) {
       out.push(...modes.lines.map(line => `  ${line}`));
       for (const c of p.choices) out.push(`  ${modes.labels.get(c.index ?? c.id)} -> "${c.id ?? String(c.index)}"`);
     } else {
-      for (const c of p.choices) out.push(choiceLine(c, owners, exileCast(p, c), rulesById, pay, commandZoneCast(p, c), attackAll(p, c)) + cancelledMark(cancelledChoices, c));
+      for (const c of p.choices) out.push(choiceLine(c, owners, exileCast(p, c), rulesById, pay, commandZoneCast(p, c), attackAll(p, c)) + (isBlocker && c.choice_type === 'blocker' ? blockOptions(p, c) : '') + cancelledMark(cancelledChoices, c));
     }
     const cannot = cannotAttackLine(p);
     if (cannot) out.push(cannot);
@@ -2647,6 +2689,8 @@ export function repairJson(text) {
   // and a criterion kind written as a bare key ({"cast","name":…}).
   const slips = s.replace(/"(ops|think|why|choice):/gu, '"$1":')
     .replace(/","\},\s*"op"\s*:/gu, '"},{"op":')
+    // Environment 89: {"cast", {"name": …}} is the kind and its fields with a comma for the colon.
+    .replace(/\{\s*"(cast|control|life|zone_count|counters)"\s*,\s*\{/gu, '{"$1":{')
     .replace(/\{\s*"(cast|control|life|zone_count|counters)"\s*,/gu, '{"kind":"$1",');
   if (slips !== s) fixes.push({ repaired: 'shape_slips', text: slips });
   return fixes;
