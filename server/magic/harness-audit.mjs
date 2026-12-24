@@ -51,6 +51,7 @@ export const MOVE_RULES = [
   { rule: 'illegal-block-flying', category: 'reasoning', re: /has flying: only a creature with flying or reach can block it/u, note: 'A block the harness refused before the bridge: the attacker flies.' },
   { rule: 'no-choice', category: 'expression', re: /^the reply has no "choice"/u, note: 'The reply gave its reason and no choice.' },
   { rule: 'json-unclosed', category: 'expression', re: /the JSON object never closed/u, note: 'The reply was cut off or never closed its object.' },
+  { rule: 'additional-cost-unpayable', category: 'validation', re: /would make .* cost .*, and your mana can't pay that/u, note: 'The harness refused a yes to an additional cost (kicker and the like) that would leave the spell unpayable.' },
   { rule: 'visible-mana-refused', category: 'validation', re: /^Visible mana cannot pay/u, note: 'The harness refused a cast XMage offered: either its mana count is wrong or the cast really was unpayable.' },
   { rule: 'illegal-block-evasion', category: 'reasoning', re: /is not a valid block target/u,
     note: 'Flying or intimidate was on the attacker\'s line in the prompt; the harness did not pre-check evasion, so the bridge refused it.' },

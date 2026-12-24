@@ -671,7 +671,7 @@ test('env 31: exiled cards show their cost, and an X announcement says what X co
     action_pending: true, action_type: 'GAME_GET_AMOUNT', response_type: 'amount', message, context: 'T2 Postcombat Main (Steve)', board: seat(battlefield, extra) });
   assert.deepEqual(xCostLines(ask([tapped, treasure])), [
     '{X}{X} (Walking Ballista, {X}{X}): each point of X costs 2 mana, so X = 1 is 2 mana and X = 2 is 4.',
-    'Mana you can see: 1. Other available sources: p86 Treasure Token: {T}, Sacrifice this artifact → {W} or {U} or {B} or {R} or {G}.',
+    'Mana you can see: 1. Other available sources: p86 Treasure Token: {T}, Sacrifice this artifact → one mana of any color.',
     'So X can be at most 0 at the shown cost.',
   ]);
   assert.match(renderDecision(ask([tapped, treasure])), /Submit a whole number in the JSON field "amount"\.\n\{X\}\{X\} \(Walking Ballista/u);

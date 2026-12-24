@@ -52,6 +52,7 @@ const handFacts = (c, board) => {
 };
 import { lessonLine } from './lessons.mjs';
 import { hasPayment, paymentError, paymentFields, planFromSources } from './mana-payment.mjs';
+import { additionalCostAsk, costParts as castingParts, describeSpell, partsText, totalCost } from './payment-context.mjs';
 import { magicIdentity } from './identity.mjs';
 import { mulliganLines, openingManaLines } from './opening-mana.mjs';
 import { requestKind } from './request-kind.mjs';
@@ -320,12 +321,19 @@ const PROMPTS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'prompts
  *      with no type when its text names one, a card id with its name misspelled, and a policy "bind" written as an
  *      object. A plan or task repeating an open sibling is refused by naming it; the plan limit lists what is open and
  *      the abandon op. An illegal choice says whether it was a plan entry, a card with nothing offered, or a legal id
- *      inside a longer answer. Gemma's recorded first-try planning replies: 7 of 13 refused calls now go through. */
+ *      inside a longer answer. Gemma's recorded first-try planning replies: 7 of 13 refused calls now go through.
+ * 83 — one payment context (Brad, 2026-12-23, from Wastescape Battlemage in game 2026-12-24_01-09-18: three kicked casts
+ *      cancelled, then the card was never offered again). Every payment decision shows what he is casting (type line,
+ *      colors), the cost so far (printed or alternative, plus each additional cost he said yes to, multikicker counted
+ *      per yes), what is paid and owed, which sources can legally pay for this spell and which can't (spend
+ *      restrictions judged against the spell, a land's chosen creature type included), and whether each answer keeps a
+ *      payable path. A yes to an additional cost that strands the spell is refused. "Choose a creature type" says what
+ *      the type is for, counts his deck's creature types, and takes any type as {"text": "..."}. */
 export const TABLE_ENV_VERSION = 38;
 // ENV_VERSION is every format game's environment (Modern and Commander share it; Brad moved to Modern on 2026-12-17
 // for 2-player balance). It was COMMANDER_TABLE_ENV_VERSION, and the history above says "Commander only" for the
 // versions from before the move. TABLE_ENV_VERSION is the legacy Table's.
-export const ENV_VERSION = 82;
+export const ENV_VERSION = 83;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -940,6 +948,20 @@ const manaText = colors => colors.length ? colors.map(color => '{' + color + '}'
  */
 export function noteManaChoice(casting, p, args = {}) {
   if (!casting) return;
+  // Environment 83: the cost accumulates. Each "yes" to an additional cost (kicker, multikicker asked again, buyback,
+  // entwine) adds to it; an alternative cost chosen at "Cast with Dash alternative cost: {1}{R}" replaces the printed.
+  const addition = additionalCostAsk(p, casting);
+  if (addition) {
+    if (String(args.choice ?? '').toLowerCase() === 'yes') casting.additions = [...(casting.additions ?? []), addition];
+    return;
+  }
+  const picked = (p?.choices ?? []).find(c => String(c.index ?? c.id) === String(args.choice ?? ''));
+  const alt = /^Cast with (.+?) alternative cost:\s*((?:\{[^}]+\})+)/iu.exec(String(picked?.description ?? ''));
+  if (alt) {
+    if (/^no$/iu.test(alt[1])) delete casting.alt;
+    else casting.alt = { label: `${alt[1].toLowerCase()} (alternative cost)`, cost: alt[2] };
+    return;
+  }
   // The modes he picked (2026-12-21), so a silent cancel can be explained with them (play.mjs silentCancel).
   if (/^Choose mode \(/u.test(String(p?.message ?? '')) && args.choice != null) {
     const mode = (p.choices ?? []).find(c => String(c.index ?? c.id) === String(args.choice))?.description;
@@ -987,13 +1009,17 @@ function describeProduction(ability) {
   if (ability.storage != null) return ability.storage
     ? `0–${ability.storage} {C} (${ability.storage} storage counter${ability.storage === 1 ? '' : 's'}, one removed per {C})`
     : 'zero mana (0 storage counters)';
-  return ability.options.map(manaText).join(' or ') + (ability.condition ? ` (${ability.condition})` : '');
+  const anyColor = ability.options.length === 5 && ability.options.every(o => o.length === 1) && new Set(ability.options.map(o => o[0])).size === 5;
+  return (anyColor ? 'one mana of any color' : ability.options.map(manaText).join(' or ')) + (ability.condition ? ` (${ability.condition})` : '');
 }
 
 function paymentState(p, casting, pending, exclude = pending?.card) {
   const seat = pending?.seat ?? p.board?.find(pl => pl.is_you);
-  const mana = liveMana(seat, exclude);
-  if (!casting?.cost || !/^(?:\{(?:\d+|[WUBRGC])\})+$/u.test(casting.cost)) return { mana };
+  // Environment 83: mana is judged against the spell (spend restrictions), and the cost is the accumulated total:
+  // printed or alternative, plus every additional cost he agreed to (kicker, multikicker, buyback, entwine).
+  const mana = liveMana(seat, exclude, casting?.spell ?? null);
+  const cost = casting?.cost ? totalCost(casting) : null;
+  if (!cost || !/^(?:\{(?:\d+|[WUBRGC])\})+$/u.test(cost)) return { mana };
   const field = seat?.battlefield ?? [];
   const before = casting.manaSources ?? field.filter(card => casting.untapped?.includes(String(card.id)));
   const spent = [];
@@ -1015,7 +1041,93 @@ function paymentState(p, casting, pending, exclude = pending?.card) {
   // The current pool can contain mana already seen from those taps. Use the original pool and observed production
   // together, or the live pool where there has been no observed spending. Never count a tap and its floating mana twice.
   const available = spent.length || unknown ? [...originalPool, ...spent] : mana.pool.length ? mana.pool : originalPool;
-  return { mana, available, unknown, owed: applyMana(costParts(casting.cost), available) };
+  return { mana, available, unknown, cost, owed: applyMana(costParts(cost), available) };
+}
+
+const FIXED_COST = /^(?:\{(?:\d+|[WUBRGC])\})+$/u;
+
+/** Environment 83: what the visible mana can't make toward a cost, in his terms ("{G}", "1 more mana"). */
+function missingMana(cost, mana) {
+  const need = applyMana(costParts(cost), []);
+  const options = manaOptions(mana.sources);
+  const most = count => mana.pool.filter(count).length + options.reduce((sum, source) => sum + Math.max(...source.map(option => option.filter(count).length)), 0);
+  const missing = [];
+  for (const color of new Set(need.pips)) {
+    const short = need.pips.filter(c => c === color).length - most(c => c === color);
+    if (short > 0) missing.push(...Array(short).fill(`{${color}}`));
+  }
+  const required = need.generic + need.pips.length;
+  const total = most(() => true);
+  if (total < required) missing.push(`${required - total} more mana`);
+  return missing.length ? missing.join(', ') : 'the colors your sources make don\'t fit together';
+}
+
+/** Payable, short (with what is missing) or unknown: one verdict for a whole cost against spell-aware mana. */
+export function costVerdict(cost, mana) {
+  if (!cost || !FIXED_COST.test(cost)) return { state: 'unknown', why: 'the cost has X, hybrid or Phyrexian mana' };
+  const covered = coverManaOptions(cost === '{0}' ? '' : cost, mana.pool, manaOptions(mana.sources));
+  if (covered) return { state: 'payable', example: paymentExample(cost, mana) };
+  if (mana.unknown) return { state: 'unknown', why: 'some mana sources are unverified' };
+  return { state: 'short', missing: missingMana(cost, mana) };
+}
+
+const verdictText = v => v.state === 'payable' ? `payable${v.example ? ` (${v.example})` : ''}`
+  : v.state === 'short' ? `not payable (missing ${v.missing})` : `unverified (${v.why})`;
+
+/**
+ * Environment 83: which of his mana sources can pay for this spell, and which can't because of a spend restriction
+ * ("p19 Secluded Courtyard: any color only for creature spells of the chosen type (Drone)").
+ */
+function sourceLines(mana) {
+  const can = [];
+  const cannot = [];
+  const unsure = [];
+  for (const { card, abilities } of mana.sources) {
+    for (const ability of abilities) {
+      if (ability.options === null) { unsure.push(`${card.id} ${card.name}: ${ability.line}`); continue; }
+      if (ability.refused) {
+        const chosen = (card.rules ?? []).map(rule => /^Chosen type:\s*(.+?)\.?$/iu.exec(String(rule))?.[1]).find(Boolean);
+        cannot.push(`${card.id} ${card.name}'s ${describeProduction({ options: ability.production })} (${ability.restriction}${chosen ? `; its chosen type is ${chosen}` : ''})`);
+      } else if (ability.options?.some(option => option.length)) {
+        can.push(`${card.id} ${card.name} ${describeProduction(ability)}${ability.restriction ? ' (restricted mana this spell qualifies for)' : ''}`);
+      }
+    }
+  }
+  return [can.length ? `Sources that can pay for it: ${can.join('; ')}.` : 'No untapped source can pay for it.',
+    ...(cannot.length ? [`Can't pay for this spell: ${cannot.join('; ')}.`] : []),
+    ...(unsure.length ? [`Can't tell whether these can pay for it: ${unsure.join('; ')} (unverified).`] : [])];
+}
+
+/** Environment 83: the first lines of every payment decision. What is being cast, the cost so far, paid and owed. */
+function castingHeader(casting, state) {
+  if (!casting) return [];
+  const lines = [`Casting: ${describeSpell(casting.spell ?? { name: casting.name })}.`];
+  const parts = castingParts(casting);
+  const total = totalCost(casting);
+  if (parts.length) lines.push(`Cost so far: ${partsText(parts)}${parts.length > 1 && total ? ` = ${total}` : ''}${casting.costUncertain ? '; a cost modifier on the board may change it' : ''}.`);
+  if (state?.available?.length) lines.push(`Paid so far: ${manaText(state.available)}.`);
+  if (state?.owed) lines.push(`Still owed: ${state.unknown ? 'unverified' : owedText(state.owed)}.`);
+  return lines;
+}
+
+/**
+ * Environment 83: "Pay Kicker {G} ?" and the like, asked while the spell is put together. Both answers are priced
+ * against everything already agreed to, so "yes" can't silently make the spell unpayable.
+ */
+export function additionalCostLines(p, casting = p.casting) {
+  const add = additionalCostAsk(p, casting);
+  if (!add) return null;
+  const seat = p.board?.find(pl => pl.is_you);
+  const mana = liveMana(seat, null, casting.spell ?? null);
+  const now = totalCost(casting);
+  const withIt = totalCost(casting, [add]);
+  const yes = costVerdict(withIt, mana);
+  const no = costVerdict(now, mana);
+  const lines = [...castingHeader(casting, null), ...sourceLines(mana)];
+  lines.push(`  "yes" adds ${add.cost} (${add.label}): total ${withIt ?? 'unverified'} — ${verdictText(yes)}.`);
+  lines.push(`  "no": total ${now ?? 'unverified'} — ${verdictText(no)}.`);
+  if (yes.state === 'short' && no.state !== 'short') lines.push(`Answering "yes" leaves the spell unpayable, and the game cancels it.`);
+  return { add, yes, no, total: withIt, lines };
 }
 
 function optionPays(casting, state, options) {
@@ -1103,17 +1215,26 @@ export function paymentLines(p, casting = p.casting) {
   const pending = pendingMana(p);
   if (pending) {
     const state = paymentState(p, casting, pending);
-    const lines = casting?.cost ? [`${casting.name} costs ${casting.cost}${casting.costUncertain ? ' as printed; modifiers may apply' : ''}.`] : [];
-    if (state.available?.length) lines.push(`Mana accounted for so far: ${manaText(state.available)}.`);
-    if (state.owed) lines.push(`Still owed: ${state.unknown ? 'unverified' : owedText(state.owed)}.`);
-    const other = describeLiveMana(state.mana);
-    if (other) lines.push(other);
+    // Environment 83: the shared header (what, cost so far, paid, owed), the sources that can and can't pay for this
+    // spell, whether the rest is payable from here, and which modes keep a payment path open.
+    const lines = castingHeader(casting, state);
+    const whole = paymentState(p, casting, pending, null);
+    if (casting) lines.push(...sourceLines(whole.mana));
+    const floating = whole.mana.pool.length ? `Floating: ${manaText(whole.mana.pool)}.` : '';
+    if (floating) lines.push(floating);
+    if (whole.owed && !whole.unknown) {
+      const rest = costVerdict(owedText(whole.owed) === 'nothing' ? '{0}' : owedText(whole.owed), { ...whole.mana, pool: [] });
+      lines.push(`Payable from here: ${rest.state === 'payable' ? `yes${rest.example ? ` (${rest.example})` : ''}` : rest.state === 'short' ? `no (missing ${rest.missing}); the game will cancel the spell` : 'unverified'}.`);
+    }
+    if (state.mana.unknown && !casting) lines.push('Some mana production or activation constraints are unverified.');
     const payable = [];
     for (const { key, ability } of pending.choices) {
-      const verdict = manaModeVerdict(casting, state, ability);
+      const verdict = ability?.refused ? 'refused' : manaModeVerdict(casting, state, ability);
       if (verdict === 'payable') payable.push(key);
-      lines.push(`  "${key}"${ability?.options ? ` ${ability.cost} → ${describeProduction(ability)}` : ability ? ` ${ability.line} (production unverified)` : ': production unverified'}.${
-        verdict === 'payable' ? ' The cost can be paid with this mode.' : verdict === 'short' ? ' This mode leaves the cost unpaid.' : ' Payment is unverified.'}`);
+      const what = ability?.refused ? ` ${ability.cost} → ${describeProduction({ options: ability.production })} (${ability.restriction})`
+        : ability?.options ? ` ${ability.cost} → ${describeProduction(ability)}` : ability ? ` ${ability.line} (production unverified)` : ': production unverified';
+      lines.push(`  "${key}"${what}.${verdict === 'payable' ? ' Keeps the spell payable.' : verdict === 'refused' ? ` This mana can't be spent on ${casting?.name ?? 'this spell'}.`
+        : verdict === 'short' ? ' Leaves the cost unpayable.' : ' Payment is unverified.'}`);
     }
     if (pending.picker) lines.push(`This is a payment choice for the spell already being cast. Passing skips this mana choice and the game may ask again.${payable.length ? ` To continue paying, choose ${payable.map(key => `"${key}"`).join(' or ')}.` : ''}`);
     return lines;
@@ -1131,6 +1252,8 @@ export function paymentLines(p, casting = p.casting) {
     }
     return lines;
   }
+  const addition = additionalCostLines(p, casting);
+  if (addition) return addition.lines;
   const optional = optionalPayment(p);
   if (optional) {
     const { cost, mana, payable } = optional;
@@ -2581,6 +2704,21 @@ export function validateReply(reply, p) {
     if (!unique.length) return validateReply({ why, choice: 'no' }, p);
     return { ok: true, verb: 'mtg_choose', args: { choice: unique[0] }, passed: false, why, keep: unique };
   }
+  // Environment 83: a choice XMage lets him name ("Choose a creature type": the bridge lists the deck's types, any type
+  // is legal) takes "text": "Eldrazi", "choice": "text=Eldrazi", or the name itself. A name in the list goes by index.
+  if (p.action_type === 'GAME_CHOOSE_CHOICE') {
+    const named = reply.text != null ? String(reply.text) : /^text\s*=\s*(.+)$/iu.exec(choice ?? '')?.[1]
+      ?? (choice && !keys.has(choice) && !PASS_WORDS.has(lower) && /^[A-Za-z][A-Za-z' -]{1,30}$/u.test(choice) ? choice : null);
+    if (named != null) {
+      const name = named.trim().replace(/^["']+|["']+$/gu, '');
+      const listed = (p.choices ?? []).find(c => String(c.description ?? '').replace(/\s*\(.*\)$/u, '').toLowerCase() === name.toLowerCase());
+      if (listed) return { ok: true, verb: 'mtg_choose', args: { choice: String(listed.index ?? listed.id) }, passed: false, why };
+      if (/text=Name/u.test(String(p.respond_with ?? '')) || /^Choose a creature type\b/iu.test(String(p.message ?? ''))) {
+        if (!/^[A-Za-z][A-Za-z' -]{1,30}$/u.test(name)) return { ok: false, error: `"${name}" isn't a name the game can take; give one word like "Eldrazi".` };
+        return { ok: true, verb: 'mtg_choose', args: { text: name }, passed: false, why };
+      }
+    }
+  }
   // "blockers": "no" (or "attackers": "none") says "no blocks" in the combat field itself. It was refused as an invalid
   // assignment, and the retry in 2026-12-20_20-18-24 #59 blocked with the creature his reason said to keep home.
   for (const field of ['blockers', 'attackers']) {
@@ -2604,7 +2742,12 @@ export function validateReply(reply, p) {
 
   if (p.response_type === 'boolean' && !isPriority(p)) {
     if (lower === 'yes') {
-      const pay = optionalPayment(p);
+      // Environment 83: an additional cost that leaves the spell unpayable is refused, with the total that would be owed.
+      const addition = additionalCostLines(p);
+      if (addition?.yes.state === 'short' && addition.no.state !== 'short') {
+        return { ok: false, error: `${addition.add.label} ${addition.add.cost} would make ${p.casting?.name ?? 'the spell'} cost ${addition.total}, and your mana can't pay that (missing ${addition.yes.missing}); answer "no" to cast it without.` };
+      }
+      const pay = addition ? null : optionalPayment(p);
       if (pay && !pay.payable && !pay.mana.unknown) return { ok: false, error: `Visible mana cannot pay ${pay.cost}.` };
     }
     if (lower === 'yes' || lower === 'no') return { ok: true, verb: 'mtg_choose', args: { choice: lower }, passed: false, why };

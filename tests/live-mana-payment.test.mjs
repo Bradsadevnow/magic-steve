@@ -39,7 +39,7 @@ test('Mage-Ring Network produces separately per mode at 0, 1, 2, and 5 storage c
 
 test('the Hellkite and Zhulodok payment modes are rendered and validated from live production', () => {
   const hellkite = modePrompt([network(2), ...wastes(4)], '{6}');
-  assert.match(paymentLines(hellkite).join('\n'), /"1".*0–2 \{C\}.*2 storage counters.*cost can be paid/);
+  assert.match(paymentLines(hellkite).join('\n'), /"1".*0–2 \{C\}.*2 storage counters.*Keeps the spell payable/);
   assert.match(validateReply({ choice: '0' }, hellkite).error, /cannot finish paying/);
   assert.equal(validateReply({ choice: '1' }, hellkite).ok, true);
 
@@ -47,7 +47,7 @@ test('the Hellkite and Zhulodok payment modes are rendered and validated from li
     '{T}: Add {C}.', '{T}: Add {C}{C}. Spend this mana only to cast colorless spells. Activate only if you control seven or more lands.',
   ] };
   const zhulodok = modePrompt([network(), shrine, ...wastes(4)], '{5}{C}');
-  assert.match(paymentLines(zhulodok).join('\n'), /"1".*zero mana \(0 storage counters\).*cost unpaid/);
+  assert.match(paymentLines(zhulodok).join('\n'), /"1".*zero mana \(0 storage counters\).*cost unpayable/);
   assert.equal(validateReply({ choice: '0' }, zhulodok).ok, true);
   assert.match(validateReply({ choice: '1' }, zhulodok).error, /zero mana \(0 storage counters\)/);
   assert.equal(fallbackMove({ ...zhulodok, required: true }).args.choice, '0');

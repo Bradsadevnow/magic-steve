@@ -491,12 +491,13 @@ test('payment steps say what the spell costs, what is paid, and which color stra
   await runtime.current().done;
   const prompts = seen.map(m => m[1].content).filter(c => c.includes('=== PAYING ==='));
   assert.equal(prompts.length, 2, 'both payment steps, and not the cast itself');
-  assert.match(prompts[0], /Wrenn and Six costs \{R\}\{G\}\.\nMana accounted for so far: \{B\}\.\nStill owed: \{R\}\{G\}\./);
-  assert.match(prompts[0], /p26 Blood Crypt: \{T\} → \{B\} or \{R\}\./);
-  assert.match(prompts[0], /"0" \{T\} → \{R\}\. This mode leaves the cost unpaid\./);
-  assert.match(prompts[0], /"1" \{T\} → \{G\}\. The cost can be paid/);
-  assert.match(prompts[1], /Mana accounted for so far: \{G\}\{B\}/, 'his choice from the land before is remembered');
-  assert.match(prompts[1], /Still owed: \{R\}\.[\s\S]*"1" \{T\} → \{R\}\. The cost can be paid/);
+  // Environment 83: the shared payment header (what, cost so far, paid, owed).
+  assert.match(prompts[0], /Casting: Wrenn and Six \(\{R\}\{G\} Legendary Planeswalker — Wrenn\)\.\nCost so far: \{R\}\{G\} printed\.\nPaid so far: \{B\}\.\nStill owed: \{R\}\{G\}\./);
+  assert.match(prompts[0], /Sources that can pay for it: p26 Blood Crypt \{B\} or \{R\}/);
+  assert.match(prompts[0], /"0" \{T\} → \{R\}\. Leaves the cost unpayable\./);
+  assert.match(prompts[0], /"1" \{T\} → \{G\}\. Keeps the spell payable/);
+  assert.match(prompts[1], /Paid so far: \{G\}\{B\}/, 'his choice from the land before is remembered');
+  assert.match(prompts[1], /Still owed: \{R\}\.[\s\S]*"1" \{T\} → \{R\}\. Keeps the spell payable/);
 });
 
 test('a "Pay {B}?" question says when nothing untapped can pay it', () => {

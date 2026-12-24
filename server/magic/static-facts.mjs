@@ -103,7 +103,10 @@ export function landLabel(card, board = null) {
   }
   const hasAny = Object.keys(counters).length > 0;
   const counterText = hasAny ? ` [counters ${JSON.stringify(counters)}]` : '';
-  return `${card.id} ${card.name}${types.length ? ` (${types.join(' ')})` : ''}${counterText}`;
+  // Environment 83: a land's chosen creature type decides what its restricted mana can pay for (Secluded Courtyard on
+  // Drone could never pay for Wastescape Battlemage, an Eldrazi Wizard).
+  const chosen = (card?.rules ?? []).map(rule => /^Chosen type:\s*(.+?)\.?$/iu.exec(String(rule))?.[1]).find(Boolean);
+  return `${card.id} ${card.name}${types.length ? ` (${types.join(' ')})` : ''}${chosen ? ` [chosen type: ${chosen}]` : ''}${counterText}`;
 }
 
 /**

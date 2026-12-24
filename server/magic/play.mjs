@@ -240,13 +240,18 @@ function startedCasting(p, move, why, by, n) {
   const zone = ['hand', 'exile', 'command_zone'].find(z => Array.isArray(you?.[z]) && you[z].some(x => x.id === c.id));
   const card = zone ? you[zone].find(x => x.id === c.id) : null;
   const costUncertain = [card, ...(p.board ?? []).flatMap(seat => seat.battlefield ?? [])].some(permanent =>
-    permanent?.rules?.some(rule => /costs? .*\b(?:less|more)\b|\b(?:affinity|convoke|delve|improvise|emerge|offering|kicker|escalate|bargain)\b/iu.test(rule)));
+    permanent?.rules?.some(rule => /costs? .*\b(?:less|more)\b|\b(?:affinity|convoke|delve|improvise|emerge|offering|escalate|bargain)\b/iu.test(rule)));
   const cost = commander ? commander.cost : c.mana_cost;
+  // Environment 83: what the spell is (type line, colorless or its colors), for spend restrictions; kicker is no longer an
+  // unknown modifier, because each kicker paid is added to the cost as he answers (payment-context.mjs).
+  const spell = c.action === 'cast' || fromExile || commander ? spellFacts(c.name || card?.name, c) : null;
   return { id: c.id != null ? String(c.id) : null, name: c.name || c.description || 'spell', action: fromExile || commander ? 'cast' : c.action,
+    ...(spell?.type_line && { spell }),
     ...(fromExile && { fromExile }), zone, started_at: n, why: String(why || '').slice(0, 200), by,
     ...(cost && { cost, untapped, manaSources: manaSources.filter(x => untapped.includes(String(x.id))),
       initialMana: floatingMana(you), ...(costUncertain && { costUncertain }) }) };
 }
+import { creatureTypeLines, spellFacts } from './payment-context.mjs';
 import {
   createLedger, applyOps, closeSpentHolds, tableReadOut, tableReadText, raiseFlags, raisePolicyReviewFlags, raiseContradictionFlag, assessStrategyAssumptions, raiseMissedWindowFlag, expireTurnPolicies,
   renderLedger, renderFilteredLedger, renderPlanning, openFlags, checkAdherence, checkServes,
@@ -1714,6 +1719,11 @@ async function playGameLoop({
         if (Array.isArray(sideboard) && sideboard.length && reachesSideboard(p)) {
           const sbTotal = sideboard.reduce((s, c) => s + (c.count || 1), 0);
           prompt = `=== SIDEBOARD / WISHBOARD ===\nSideboard (${sbTotal}): ${sideboard.map(c => `${c.count || 1}× ${c.name}`).join(', ')}\n\n${prompt}`;
+        }
+        const typeLines = creatureTypeLines(p, deckList);
+        if (typeLines?.length) {
+          row.creature_type = typeLines;
+          prompt = `=== CREATURE TYPE ===\n${typeLines.join('\n')}\n\n${prompt}`;
         }
         const paying = paymentLines(p, casting);
         if (paying.length) {

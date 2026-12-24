@@ -1,3 +1,5 @@
+import { restrictionAllows } from './payment-context.mjs';
+
 const SOURCE_ENTRY = /^p\d+(?::[WUBRGC])?$/u;
 
 export const hasPayment = reply => reply?.mana_plan !== undefined || reply?.auto_tap !== undefined;
@@ -56,8 +58,13 @@ export const floatingMana = seat => Object.entries(seat?.mana_pool ?? {})
   .flatMap(([color, count]) => /^[WUBRGC]$/u.test(color) && Number.isSafeInteger(Number(count)) && count > 0
     ? Array(Number(count)).fill(color) : []);
 
-/** Production options for one activation of each ability, using only facts present in the seat snapshot. */
-export function liveManaAbilities(card, battlefield = []) {
+/**
+ * Production options for one activation of each ability, using only facts present in the seat snapshot. With `spell`
+ * (environment 83, payment-context.mjs) a spend restriction is judged against it: Eldrazi Temple's {C}{C} counts for a
+ * colorless Eldrazi spell and is refused for anything else; a chosen-type land's colored mana counts only for a
+ * creature spell of its chosen type. Without a spell, or a restriction it can't read, the ability stays unverified.
+ */
+export function liveManaAbilities(card, battlefield = [], spell = null) {
   const rules = manaRules(card);
   const basic = Object.hasOwn(BASIC_MANA, card.name) ? BASIC_MANA[card.name] : null;
   if (!rules.length && basic) rules.push(`{T}: Add {${basic}}`);
@@ -81,6 +88,18 @@ export function liveManaAbilities(card, battlefield = []) {
     if (/Activate only if you control seven or more lands/iu.test(effect) &&
       battlefield.filter(permanent => permanent.is_land || permanent.card_types?.includes('Land') ||
         Object.hasOwn(BASIC_MANA, permanent.name)).length < 7) return { ...base, options: [], unavailable: true };
+    const spend = /^(.+?)\. Spend this mana only (.+)$/u.exec(effect);
+    if (spend && spell) {
+      const allowed = restrictionAllows(spend[2], spell, card);
+      const fixedSpend = /^((?:\{[WUBRGC]\})+)$/u.exec(spend[1]);
+      const anySpend = /^(one|two|three) mana of any (?:one )?color$/iu.exec(spend[1]);
+      const options = fixedSpend ? [symbols(fixedSpend[1])]
+        : anySpend ? MANA_COLORS.map(color => Array({ one: 1, two: 2, three: 3 }[anySpend[1].toLowerCase()]).fill(color)) : null;
+      const restriction = `only ${spend[2]}`;
+      if (options && allowed === true) return { ...base, options, sacrifice, restriction, allowed: true };
+      if (options && allowed === false) return { ...base, options: [], refused: true, restriction, allowed: false, production: options };
+      return { ...base, condition: `${spend[1]} ${restriction}` };
+    }
     const damage = /\. (.+ deals \d+ damage to you)$/u.exec(effect);
     const unrestricted = damage ? effect.slice(0, damage.index) : effect;
     const fixed = /^((?:\{[WUBRGC]\})+)(?:\. If (.+), add ((?:\{[WUBRGC]\})+) instead)?$/u.exec(unrestricted);
@@ -110,11 +129,11 @@ export function liveManaAbilities(card, battlefield = []) {
   });
 }
 
-export function liveMana(seat, exclude = null) {
+export function liveMana(seat, exclude = null, spell = null) {
   if (!Array.isArray(seat?.battlefield)) return { pool: floatingMana(seat), sources: [], unknown: true };
   const battlefield = seat.battlefield;
   const sources = battlefield.filter(card => card !== exclude).map(card => ({
-    card, abilities: liveManaAbilities(card, battlefield).filter(ability => !ability.unavailable),
+    card, abilities: liveManaAbilities(card, battlefield, spell).filter(ability => !ability.unavailable),
   }));
   return { pool: floatingMana(seat), sources, unknown: sources.some(({ card, abilities }) =>
     abilities.some(ability => ability.options === null || ability.uncertain) ||
@@ -128,7 +147,7 @@ export function manaOptions(sources) {
 }
 
 const MANA_PROMPT = /^Choose which mana to produce from (.+?) \(/u;
-export function pendingMana(p) {
+export function pendingMana(p, casting = p?.casting) {
   const message = String(p?.message ?? '');
   const pickerName = /^Choose spell or ability to play: (.+)$/u.exec(message)?.[1];
   // Older bridge formatting misses descriptions such as "Add one mana of any color".
@@ -141,7 +160,7 @@ export function pendingMana(p) {
   const matches = field.filter(card => card.name === name && !card.tapped && !sickCreature(card));
   // Same-name permanents can have different counters. Text ties a choice to an ability, not to an object ID.
   const card = matches.length === 1 ? matches[0] : null;
-  const abilities = card ? liveManaAbilities(card, field) : [];
+  const abilities = card ? liveManaAbilities(card, field, casting?.spell ?? null) : [];
   const choices = (p.choices ?? []).map(choice => {
     const key = String(choice.id ?? choice.index);
     const line = card ? normalizeAbility(choice.description ?? '', card) : '';
