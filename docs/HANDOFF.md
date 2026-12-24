@@ -1,8 +1,14 @@
 # Handoff
 
-Updated December 23, 2026. Resume in the **Magic Steve** checkout on branch `magic-steve`. Verify the Git root and preserve the working tree. Read [AGENTS.md](../AGENTS.md) and use the [documentation map](README.md) to find the owning guide.
+Updated December 24, 2026. Resume in the **Magic Steve** checkout on branch `magic-steve`. Verify the Git root and preserve the working tree. Read [AGENTS.md](../AGENTS.md) and use the [documentation map](README.md) to find the owning guide.
 
 ## Next session
+
+Play Steve page (December 24, Brad: "sitting across the table from steve … when he goes to do something stupid i can see and debug it in the moment"; [MAGIC.md](MAGIC.md)).
+- **Built:** `public/play.html`, `public/js/play.js`, `public/js/play-prompt.js`, `public/js/planner-cover.js`, `server/magic/human-seat.mjs`, the `/api/play/*` routes, `tests/play-page.test.mjs`. Approved mockup: `public/mockups/play.html`. Steve's prompts didn't change, so there is no new environment number.
+- **Checked:** the page against a scripted bridge covering every prompt type (1920×1080, and a crowded board at 1366×768 and 1024×768); a whole game with fake bridges in the tests; full suite 875/875.
+- **Not checked:** a live game against XMage. Watch for: which stack item is on top (assumed first), the color a two-color land taps for under "I'll pick my lands", Commander, and long pauses.
+- **Also:** a crash in the Game Table's ending text (`endingDetail`) is fixed.
 
 XMage sample decks and deck colors (December 23, Brad: "bring them in a few at a time, renaming them, making sure they aren't duplicates, and classifying them correctly"; [MODERN-METAGAME.md](MODERN-METAGAME.md#xmage-sample-decks-2026-12-23)).
 - **Built:** `tools/import-xmage-decks.mjs` with labels in `tools/xmage-deck-labels.json`; `deckColors` in workshop.mjs (Modern colors from spell costs: Mono-Red Kuldotha now R, Infect UG, Tron G); `tests/xmage-decks.test.mjs`.

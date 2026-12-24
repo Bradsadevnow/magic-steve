@@ -1882,7 +1882,10 @@ export class MagicTable {
       const source = proof.source === 'engine_history' ? proof.line
         : proof.source === 'game_result' ? `Recorded result: ${proof.winner}`
           : proof.source === 'snapshot_difference' ? `${proof.observation} · Seat revision ${proof.revision} · Cause unknown`
-            : `Visible board: ${proof.cards.map(card => card.name).join(', ')}${proof.observation ? ` · ${proof.observation}` : ''}`;
+            : proof.source === 'turn_structure' ? `Reached: ${String(proof.event ?? '').replaceAll('_', ' ')}`
+              : proof.source === 'correlated_cast' ? proof.line ?? `Cast: ${proof.spell_name ?? proof.card_name ?? 'the named card'}`
+                // A life total has no cards behind it, and neither does a criterion that stopped holding.
+                : `Visible board: ${proof.life != null ? `life ${proof.life}` : (proof.cards ?? []).map(card => card.name ?? card).join(', ') || (proof.holds === false ? 'no longer true' : 'met')}${proof.observation ? ` · ${proof.observation}` : ''}`;
       detail.append(el('p', 'subtext', source));
     }
     return detail;

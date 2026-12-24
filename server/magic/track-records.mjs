@@ -55,7 +55,7 @@ export function trackRecords({ dir, deckId, memories = [], scores = [], ledger =
   const mem = (id) => use.get(String(id)) || use.set(String(id), { games: new Set(), injected: 0, cited: 0, crowded: new Set(), share: 0 }).get(String(id));
   for (const id of ids) {
     const meta = readJson(path.join(dir, id, 'meta.json'));
-    if (deckOf(meta) !== deckId) continue;
+    if (deckOf(meta) !== deckId || meta.opponent === 'brad') continue;
     const result = readJson(path.join(dir, id, 'result.json'));
     const decisions = readJsonl(path.join(dir, id, 'decisions.jsonl'));
     const asked = decisions.filter((d) => d.decided_by === 'steve');

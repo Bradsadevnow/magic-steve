@@ -47,6 +47,8 @@ export function selectGames(args = {}, { local = gamesDir(), imports = importsDi
   ];
   if (args.since) entries = entries.filter(e => path.basename(e.dir) >= args.since);
   if (args.run) entries = entries.filter(e => metaOf(e.dir).batch_id === args.run);
+  // A game against Brad is read by name (--games), never pooled with the runs.
+  if (!ids) entries = entries.filter(e => metaOf(e.dir).opponent !== 'brad');
   const envOf = e => Number(metaOf(e.dir).env_version ?? NaN);
   const all = [...new Set(entries.map(envOf).filter(Number.isFinite))].sort((a, b) => a - b);
   const envs = args.env ? String(args.env).split(',').map(Number).filter(Number.isFinite) : all.slice(-2);

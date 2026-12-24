@@ -64,6 +64,9 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
     // Four-player Commander (2026-12-21): the chosen opponent plus two more XMage bots, named in pod_opponents or dealt
     // at random from the stock Commander decks, never Steve's deck or a deck already seated.
     const pod = input.pod === true && format === 'commander';
+    // Brad's own seat (2026-12-24) is dealt from the Play page, one game at a time.
+    const brad = input.opponent_pilot === 'brad';
+    if (brad && (batch || pod || run !== 'benchmark')) throw new Error('A game against you is a single duel, dealt from the Play page.');
     if (pod && input.opponent_pilot === 'steven') throw new Error('A four-player pod seats XMage bots only.');
     let podDecks = [];
     if (pod) {
@@ -111,7 +114,7 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
       ref, id: deck.id, name: deck.name, commander: deck.draft.commander, version: deck.version, sha256: file.sha256,
     });
     // Steve vs. Steven (2026-12-18): the opponent seat is a second instance of Steve's loop instead of XMage's AI.
-    const opponentPilot = input.opponent_pilot === 'steven' ? 'steven' : 'xmage';
+    const opponentPilot = brad ? 'brad' : input.opponent_pilot === 'steven' ? 'steven' : 'xmage';
     const tactical = tacticalMode(input.tactical_review ?? DEFAULT_TACTICAL_REVIEW) ?? 'off';
     const setup = { format, steve: input.steve, opponent: input.opponent, opponent_pilot: opponentPilot,
       ...(pod && { pod: true, pod_opponents: podSeats.map(p => p.ref) }), provider: pilot.provider, count, run, temperature, rules, shared,
@@ -123,7 +126,7 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
       settings: {
         seats: { steve: seat(steve, files.deck, setup.steve), opponent: seat(opponent, files.opponent, setup.opponent),
           ...(pod && { pod: podSeats.map(p => ({ ...seat(p.deck, p.file, p.ref), player: p.name })) }) },
-        format: pod ? COMMANDER_POD_GAME : formatSpec.gameType, players: pod ? 4 : 2, game_format: format, starting_life: formatSpec.startingLife, opponent_pilot: opponentPilot === 'steven' ? 'Steven' : 'XMage',
+        format: pod ? COMMANDER_POD_GAME : formatSpec.gameType, players: pod ? 4 : 2, game_format: format, starting_life: formatSpec.startingLife, opponent_pilot: { steven: 'Steven', brad: 'Brad' }[opponentPilot] ?? 'XMage',
         env_version: ENV_VERSION,
         prompt_sha256: promptSha, prompt_library_version: pinnedPrompts.library.version,
         inference_endpoint: pilot.endpoint ?? null,
@@ -139,7 +142,7 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
         knowledge_revisions: library.map(({ id, revision }) => ({ id, revision })),
         rules: rules ? { effective: rulesData.effective } : null,
       },
-      input: { mode: 'knowledge', run_mode: run, launch: true, file, rules, temperature, ...(opponentPilot === 'steven' && { opponent: 'steven' }),
+      input: { mode: 'knowledge', run_mode: run, launch: true, file, rules, temperature, ...(opponentPilot !== 'xmage' && { opponent: opponentPilot }),
         tactical_review: tactical,
         calibration, paused: calibration || input.paused === true, review: calibration || input.review !== false },
       table: { format, deck: steve, opponent, files, ...(pod && { pod: podSeats.map(p => ({ deck: p.deck, file: p.file.file, name: p.name })), opponentName: botName(opponent, 1) }), pilot, rulesData, library, emptyMemory: memoryMode === 'empty', memoryBranch, pinnedRevision, recallConfig, promptMode, retrievalMode, policyMode, knowledgeRouting, pinnedPrompts, promptSha },

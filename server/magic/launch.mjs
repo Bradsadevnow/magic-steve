@@ -193,12 +193,12 @@ export const STEVEN_PORT = 19001;
 export const STEVEN_NAME = 'Steven';
 
 /** The arguments and environment for one seat's workshop bridge (Steve vs. Steven). Pure, for tests. */
-export function pairSeatLaunch({ seat, deckFile, opponentFile = '', port, deckType, gameType, terminalFile, tableId = '', script }) {
+export function pairSeatLaunch({ seat, deckFile, opponentFile = '', port, deckType, gameType, terminalFile, tableId = '', script, guest = STEVEN_NAME }) {
   const host = seat === 'host';
   return {
     args: [script, deckFile, String(port), host ? opponentFile : '', String(deckType || '').trim() || 'Constructed - Freeform', gameType, terminalFile.replaceAll('\\', '/')],
     env: {
-      MAGIC_BRIDGE_USERNAME: host ? 'Steve' : STEVEN_NAME,
+      MAGIC_BRIDGE_USERNAME: host ? 'Steve' : guest,
       MAGIC_BRIDGE_OPPONENT_TYPE: host ? 'bridge' : 'cpu',
       MAGIC_BRIDGE_TABLE_ID: host ? '' : String(tableId),
     },
@@ -222,7 +222,7 @@ async function waitForLog(file, patterns, { timeoutMs }) {
  * .patch), Steven's bridge joins it by table id on port 19001, and the host starts the match once both are seated
  * (mage-bench's observer does the same for its pilots). Resolves after the match has started. Workshop games only.
  */
-export async function seatPair({ deckFile, opponentFile, deckType = '', gameType, terminalFile, stevenTerminalFile, port = 19000, log = () => {} } = {}) {
+export async function seatPair({ deckFile, opponentFile, deckType = '', gameType, terminalFile, stevenTerminalFile = '', guest = STEVEN_NAME, port = 19000, log = () => {} } = {}) {
   const dir = LAUNCHERS();
   const script = fileURLToPath(new URL('../../scripts/run-workshop-bridge.sh', import.meta.url)).replaceAll('\\', '/');
   await closeMatchClients();
@@ -248,17 +248,17 @@ export async function seatPair({ deckFile, opponentFile, deckType = '', gameType
     return child;
   };
   try {
-    log('hosting the Steve vs. Steven table');
+    log(`hosting the Steve vs. ${guest} table`);
     start(pairSeatLaunch({ seat: 'host', deckFile, opponentFile, port, deckType, gameType, terminalFile, script }), hostLog);
     const hosted = await waitForLog(hostLog, [/STEVE_BRIDGE_TABLE [0-9a-f-]{36}/u, /Failed to host|already owns|Failed to start MCP HTTP server/u], { timeoutMs: 240000 });
     if (/already owns/u.test(hosted.text)) throw Object.assign(new Error('Steve still owns an older game on the server.'), { staleGame: true });
     const tableId = /STEVE_BRIDGE_TABLE ([0-9a-f-]{36})/u.exec(hosted.text)?.[1];
     if (!tableId) throw new Error(`Steve's bridge couldn't host the table (see ${path.basename(hostLog)}).`);
-    log('seating Steven');
-    start(pairSeatLaunch({ seat: 'join', deckFile: opponentFile, port: STEVEN_PORT, deckType, gameType, terminalFile: stevenTerminalFile, tableId, script }), stevenLog);
+    log(`seating ${guest}`);
+    start(pairSeatLaunch({ seat: 'join', deckFile: opponentFile, port: STEVEN_PORT, deckType, gameType, terminalFile: stevenTerminalFile, tableId, script, guest }), stevenLog);
     const joined = await waitForLog(stevenLog, [/MCP HTTP server started on port/u, /Failed to join|already owns|Failed to start MCP HTTP server/u], { timeoutMs: 240000 });
-    if (/already owns/u.test(joined.text)) throw Object.assign(new Error('Steven still owns an older game on the server.'), { staleGame: true });
-    if (!/MCP HTTP server started/u.test(joined.text)) throw new Error(`Steven's bridge couldn't join table ${tableId} (see ${path.basename(stevenLog)}).`);
+    if (/already owns/u.test(joined.text)) throw Object.assign(new Error(`${guest} still owns an older game on the server.`), { staleGame: true });
+    if (!/MCP HTTP server started/u.test(joined.text)) throw new Error(`${guest}'s bridge couldn't join table ${tableId} (see ${path.basename(stevenLog)}).`);
     const started = await waitForLog(hostLog, [/STEVE_BRIDGE_MATCH_(STARTED|FAILED|TIMEOUT)/u], { timeoutMs: 660000 });
     if (!/STEVE_BRIDGE_MATCH_STARTED/u.test(started.text)) throw new Error(`The match on table ${tableId} didn't start (see ${path.basename(hostLog)}).`);
     log('both seats are in; the match has started');

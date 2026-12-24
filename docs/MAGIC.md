@@ -54,7 +54,15 @@ In Table Setup, **Pilot** is **Local · Unsloth** or **OpenAI**; there is no mod
 4. Play a batch: `bash /c/Users/bradl/dev/run-steve-vs-cpu.sh 10 planning 0.2`. Arguments are the game count, the mode and the temperature. It ends by printing the summary.
 5. Summarize at any time: `node server/magic/summarize.mjs` (add `--json` for the raw numbers).
 
-To play Steve yourself, host a Two Player Duel (Constructed - Standard) in the XMage client and leave a Human seat open. Then run `C:/Users/bradl/dev/run-steve-bridge.sh` (it joins an open table, using the checkout's own build) and `play.mjs --opponent brad`. Those games are stamped and pooled apart from the controlled ones.
+**To play Steve yourself, open ⚔️ Play Steve** (the Table tab's header, or `/play.html`). Pick a deck for each seat and press **Deal me in**. It is one duel, Modern or Commander, with the matrix's settings (benchmark, no memory, both tactical reads). Brad takes the second bridge seat as "Brad" (`server/magic/human-seat.mjs`).
+
+- **Playing:** glowing cards can be clicked. The big button (Space) moves on. Space never cancels a spell, throws away a search or ends a mulligan. The page skips windows where nothing can be done; click a phase to always stop there, or tick **Stop me every time**. **I'll pick my lands** asks for lands after a cast; clicking a two-color land steps through its colors.
+- **Freeze (Z)** holds Steve's next move before it goes in; the wait is stored as `held_ms` on that decision. **Flag (F)** appends a decision, a reason and the board to `flags.jsonl` in the game's folder, and the game continues. **Peek (P)** shows his hand, plan, upcoming move and recent decisions. The answers Brad gave are in `brad-moves.jsonl`.
+- **Planner:** while Brad is playing, every planner window covers the names of cards in Steve's hand and hides the Coach box until **Show me everything** (`public/js/planner-cover.js`). It matches full names, the part before a comma, and plurals. A nickname in his own words ("the Viper") can still give a card away.
+- **Kept apart:** these games carry `opponent: "brad"` and stay out of stats, summaries, deck history, track records and the harness report, which still reads one when asked for it by id.
+- **Limits:** no undo beyond what XMage allows. If nobody acts for 60 minutes, Steve's bridge may treat the game as abandoned. The game shares the bridges and the GPU with runs, so Deal stays off while one is going.
+
+The older way still works: host a Two Player Duel (Constructed - Standard) in the XMage client with a Human seat open, run `C:/Users/bradl/dev/run-steve-bridge.sh`, then `play.mjs --opponent brad`.
 
 From the idle **Game Table**, use **Preview 4-player board** or open `/controls?view=table&sample=pod`. **Lathril attack** comes from the recorded four-player smoke, and **Crowded table** fills the same seats with a synthetic late-game board. Click an opponent to expand that battlefield across the row, while the other life totals stay visible. On smaller board widths an opponent is focused automatically. Inspect the full stack from the stack strip. This preview reads the browser fixture and works independently of the duel launcher.
 

@@ -347,7 +347,7 @@ export function createWorkshop({ db, callModel, beliefs = null, learning = () =>
       try {
         const base = path.join(dir, folder.name);
         const meta = JSON.parse(fs.readFileSync(path.join(base, 'meta.json'), 'utf8'));
-        if (meta.workshop?.id !== id) continue;
+        if (meta.workshop?.id !== id || meta.opponent === 'brad') continue;   // not a test of the deck
         const result = JSON.parse(fs.readFileSync(path.join(base, 'result.json'), 'utf8'));
         if (result.end_reason === 'stopped') continue;
         const file = path.join(base, 'workshop-recap.json');

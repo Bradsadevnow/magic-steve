@@ -1,0 +1,81 @@
+// What the game is asking Brad, in the page's words. No drawing here, so it can be tested on its own.
+
+/** Which way the page asks this prompt. */
+export function promptKind(p) {
+  if (!p) return 'wait';
+  if (p.action_type === 'GAME_SELECT') return p.why === 'attack' || p.why === 'block' ? p.why : p.why === 'main' ? 'main' : 'respond';
+  if (p.pile1 || p.pile2) return 'pile';
+  if (p.response_type === 'multi_amount') return 'split';
+  if (p.response_type === 'amount') return 'amount';
+  if (/^GAME_PLAY_X?MANA$/u.test(p.action_type)) return 'mana';
+  if (p.action_type === 'GAME_TARGET') return 'target';
+  if (p.action_type === 'GAME_ASK' && /^Mulligan/iu.test(p.message)) return 'mulligan';
+  if (p.response_type === 'boolean') return 'ask';
+  return 'pick';
+}
+
+/** The game's text without its markup: no tags, no internal icon codes. */
+export const plain = text => String(text ?? '').replace(/<br\s*\/?>/giu, '\n').replace(/<[^>]+>/gu, '').replace(/\bICON_[A-Z]+/gu, '').replace(/[ \t]+/gu, ' ').trim();
+
+/** A card's rules as the table has them now, naming the card and dropping the engine's blank separators. */
+export const rulesOf = c => (c.rules ?? []).map(r => plain(r).replaceAll('{this}', c.name)).filter(r => r && r !== ':');
+
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+/**
+ * The line in the middle and the big button for a prompt. `go`: { label, reply, space } where space says the Space key
+ * may press it (never for anything that gives something up). `alt` is the smaller button above it.
+ */
+export function controlsFor(p, { yourTurn, phase, attackers = [], blocks = [], canAttack = 0, paying = null } = {}) {
+  const kind = promptKind(p);
+  const no = { choice: 'no' };
+  if (paying) return { hint: `Click the lands that pay for ${paying.name}.`, go: { label: paying.lands ? `Cast with ${plural(paying.lands, 'land')}` : 'Pick lands', local: 'pay', off: !paying.lands }, alt: { label: 'Never mind', local: 'unpay' } };
+  if (kind === 'main') return yourTurn && phase === 'Main'
+    ? { hint: 'Your main phase. Anything glowing can be played.', go: { label: 'Go to combat', reply: no, space: true }, alt: { label: 'End turn', reply: { ...no, end_turn: true } } }
+    : { hint: 'Second main phase. Anything else?', go: { label: 'End turn', reply: { ...no, end_turn: true }, space: true } };
+  if (kind === 'attack') return { hint: 'Who attacks? Click your creatures.', go: { label: attackers.length ? `Attack with ${attackers.length}` : 'No attack', reply: attackers.length ? { attackers: attackers.join(',') } : no, space: true },
+    alt: attackers.length < canAttack ? { label: 'All of them', local: 'all' } : null };
+  if (kind === 'block') return { hint: (p.incoming ?? []).length === 1 ? `${p.incoming[0].name} is coming at you. Click a creature to block with it.` : 'Block? Click your creature, then the attacker.',
+    go: { label: blocks.length ? 'Block!' : 'No blocks', reply: blocks.length ? { blockers: blocks.map(b => b.join(':')).join(',') } : no, space: true } };
+  if (kind === 'respond') {
+    const hint = { respond: 'Respond, or let it happen?', combat: 'Combat. Anything before damage?', end: 'Steve’s end step. Last chance to do something.', stop: `${phase ?? 'This step'}. Do anything?` }[p.why] ?? 'You could act here.';
+    return { hint, go: { label: p.why === 'respond' ? 'Let it happen' : 'Continue', reply: no, space: true } };
+  }
+  if (kind === 'target') {
+    const free = p.required !== true || p.can_cancel === true;
+    const done = /up to|selected|any number/iu.test(p.message);
+    return { hint: plain(p.message) || 'Pick a target.', go: free ? { label: done ? 'Done' : 'Cancel', reply: no, space: /selected:? [1-9]/iu.test(p.message) } : { label: 'Pick one', off: true } };
+  }
+  if (kind === 'mana') return { hint: `${plain(p.message)}. Click a land to pay.`, go: { label: 'Take it back', reply: no } };
+  return { hint: plain(p?.message) || (kind === 'wait' ? '' : 'Your choice.'), go: { label: kind === 'wait' ? '…' : 'Answer above', off: true } };
+}
+
+/** Everything clickable for a prompt: card id -> the choice's own key. Players go under "me" and "him". */
+export function clickTargets(p) {
+  const out = new Map();
+  for (const c of p?.choices ?? []) {
+    const key = String(c.id ?? c.index);
+    if (c.target_type === 'player') out.set(c.is_you ? 'me' : 'him', { key, choices: [c] });
+    else if (c.id != null && c.id !== 'all') { const had = out.get(key); had ? had.choices.push(c) : out.set(key, { key, choices: [c] }); }
+  }
+  return out;
+}
+
+/** The choices that aren't lying on the table or in his hand (a library search, a graveyard card): the panel shows them. */
+export function offTable(p, visible) {
+  return (p?.choices ?? []).filter(c => c.target_type !== 'player' && c.choice_type !== 'special' && (c.id == null || !visible.has(String(c.id))));
+}
+
+/** A land's mana abilities in the order the game lists them. */
+export const manaLines = c => (c.rules ?? []).map(plain).filter(r => /^[^:]*:\s*Add\b/iu.test(r));
+
+/** Clicking a land that pays: picked, then its next color, then off. Taps are { id, at, label }; label only when there's a choice. */
+export function nextTap(taps, c) {
+  const id = String(c.id), lines = manaLines(c), had = taps.find(t => t.id === id), at = had ? had.at + 1 : 0;
+  if (had && at >= Math.max(lines.length, 1)) return taps.filter(t => t !== had);
+  const label = lines.length > 1 ? [...lines[at].split(/\bAdd\b/iu)[1].matchAll(/\{[^}]+\}/gu)].join('') || '★' : '';
+  const next = { id, at, label };
+  return had ? taps.map(t => (t === had ? next : t)) : [...taps, next];
+}
+/** The bridge's form: "p1:1,p2", where the number picks the ability on a land that has several. */
+export const landPlan = taps => taps.map(t => (t.label ? `${t.id}:${t.at}` : t.id)).join(',');

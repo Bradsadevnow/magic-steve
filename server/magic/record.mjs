@@ -64,6 +64,9 @@ export function createGameRecord(meta, { now = new Date(), dir = gamesDir() } = 
   };
 }
 
+/** A game Brad played himself (2026-12-24). It is for watching Steve, so no win rate, deck record or report pools it. */
+export const playedByBrad = meta => meta?.opponent === 'brad';
+
 /** Read every finished game back, for the summarizer. */
 export function readGames(dir = gamesDir()) {
   if (!fs.existsSync(dir)) return [];

@@ -1,0 +1,387 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Play Steve · mockup</title>
+<link rel="icon" href="/assets/steve-sticker.png" />
+<link rel="stylesheet" href="/css/headings.css" />
+<link rel="stylesheet" href="/css/shared/base.css" />
+<style>
+/* Mockup of the Play page (2026-12-24): Brad across the table from Steve. The game, Steve's moves and his thoughts are
+   made up in this file. It reads card art and card text from the server and changes nothing. */
+:root { --ice: #9fe3ff; --go: #ffcf7a; --aim: #7ff0e0; }
+html, body { height: 100%; overflow: hidden; }
+body { display: block; font-family: var(--label); user-select: none; background: radial-gradient(ellipse 75% 60% at 50% 50%, #3b2151cc, #160d20f2 80%), url("/assets/midnight-observatory.jpg") center / cover; }
+button { font-family: var(--label); color: var(--text); cursor: pointer; }
+#game { position: relative; height: 100dvh; width: 100%; max-width: none; margin: 0; display: grid; grid-template-columns: clamp(118px, 11vw, 190px) minmax(0, 1fr) clamp(150px, 13vw, 220px);
+  grid-template-rows: minmax(0, 14fr) minmax(0, 10fr) minmax(0, 19fr) minmax(0, 7fr) minmax(0, 19fr) minmax(0, 10fr) minmax(0, 21fr); padding: 0 10px 8px; column-gap: 10px; }
+.row { grid-column: 2; min-height: 0; min-width: 0; display: flex; justify-content: center; align-items: center; }
+#steve-seat { grid-row: 1; position: relative; } #steve-lands { grid-row: 2; } #steve-field { grid-row: 3; } #mid { grid-row: 4; }
+#your-field { grid-row: 5; } #your-lands { grid-row: 6; } #hand { grid-row: 7; align-items: flex-start; padding-top: 6px; }
+#felt { grid-column: 1 / -1; grid-row: 2 / 7; margin: 0 -2px; border-radius: 38px; pointer-events: none; border: 1px solid #ffafd833;
+  background: radial-gradient(ellipse at 50% 50%, #6b3a7a38, #1b10264d 75%); box-shadow: inset 0 0 70px #0a0610b0, 0 0 40px #ff74c81c; }
+
+/* cards */
+.card { position: relative; flex: none; width: var(--w, 100px); height: calc(var(--w, 100px) * 1.4); padding: 0; border: 0; border-radius: calc(var(--w) * .075); overflow: hidden; background: #281b32;
+  box-shadow: 0 0 0 1.5px var(--tint, #8b7a96), 0 6px 14px #0009; transition: filter .2s, box-shadow .2s; font-size: calc(var(--w) * .092); line-height: 1.15; text-align: left; cursor: default; }
+.card .art { position: absolute; inset: 0; background: center / cover no-repeat; }
+.card::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: linear-gradient(#120a1ae6 0 13%, #120a1a00 30% 60%, #120a1ad9 92%); }
+.card > :not(.art) { z-index: 1; }
+.card .nm { position: absolute; left: 6%; right: 6%; top: 4%; font-weight: 700; color: #fff; text-shadow: 0 1px 3px #000; display: flex; gap: 4px; justify-content: space-between; align-items: flex-start; }
+.pips { display: flex; gap: 1px; flex: none; } .pip { width: 1.35em; height: 1.35em; border-radius: 50%; display: grid; place-items: center; font-size: .82em; font-weight: 800; color: #251a14; background: #d8d0cc; }
+.pip.R { background: #f3957d; } .pip.G { background: #9ed2a5; } .pip.B { background: #b8aeb9; } .pip.W { background: #fbf3cf; } .pip.U { background: #a5d5f3; }
+.card .pt { position: absolute; right: 5%; bottom: 4%; font: 800 1.75em/1 var(--label); padding: .16em .38em; border-radius: .5em; background: #150d1ee6; border: 1px solid #ffffff40; color: #fff; }
+.card .pt.up { color: #9ff5bf; } .card .tag { position: absolute; left: 5%; bottom: 5%; font-weight: 700; padding: .2em .5em; border-radius: 1em; background: #150d1ee6; color: var(--go); }
+.card.land .nm { font-size: 1.12em; }
+.card.tapped { rotate: 9deg; filter: brightness(.55) saturate(.7); }
+.card.sick .art { opacity: .72; }
+.card.can { cursor: pointer; box-shadow: 0 0 0 2px var(--go), 0 0 18px 3px #ffcf7a8c, 0 6px 14px #0009; }
+.card.aim { cursor: crosshair; box-shadow: 0 0 0 3px var(--aim), 0 0 24px 6px #7ff0e08c; animation: pulse 1.1s infinite alternate; }
+.card.on { box-shadow: 0 0 0 3px #ff74c8, 0 0 26px 7px #ff74c899; }
+.card.can:hover, .card.aim:hover { filter: brightness(1.15); }
+@keyframes pulse { to { filter: brightness(1.22); } }
+#your-field .card.attacking { translate: 0 -7%; } #steve-field .card.attacking { translate: 0 7%; }
+.card.attacking { rotate: 0deg; filter: none; box-shadow: 0 0 0 3px #ff6d7e, 0 0 24px 6px #ff6d7e8c; }
+#hand .card { transition: translate .16s, scale .16s, box-shadow .2s, filter .2s; } #hand .card:hover, #hand .card:focus-visible { translate: 0 -9%; scale: 1.08; z-index: 5; }
+.empty { color: #cbb9ce80; font-size: .82rem; }
+
+/* Steve */
+#steve-seat .chibi { height: 100%; filter: drop-shadow(0 0 16px #ff9bd966); }
+.chibi .eyes { transform-origin: 60px 62px; animation: blink 5s infinite; } @keyframes blink { 0%, 95%, 100% { transform: scaleY(1); } 97.5% { transform: scaleY(.08); } }
+.chibi [data-mood] { display: none; } .chibi[data-face="idle"] [data-mood~="idle"], .chibi[data-face="think"] [data-mood~="think"], .chibi[data-face="oops"] [data-mood~="oops"], .chibi[data-face="smug"] [data-mood~="smug"] { display: inline; }
+.chibi .tail { transform-origin: 98px 118px; animation: sway 3.4s infinite ease-in-out alternate; } @keyframes sway { from { rotate: -7deg; } to { rotate: 9deg; } }
+#backs { display: flex; margin-left: 12px; align-self: center; } .back { width: 38px; height: 53px; border-radius: 5px; margin-left: -16px; background: radial-gradient(circle at 50% 50%, #ffd3ee 0 10%, #c778dc 12% 24%, #4a2a66 26%); border: 2px solid #f0b2de; box-shadow: 0 3px 8px #0008; transform-origin: 50% 140%; }
+#bubble { position: absolute; right: calc(50% + 112px); top: 22%; max-width: 38%; padding: 7px 14px; border-radius: 16px 16px 4px 16px; background: #fff1f9; color: #45204a; font: 600 .86rem var(--heading-font); box-shadow: 0 4px 16px #0007; }
+.life { border: 1px solid var(--border); border-radius: 18px; background: #1c1226d9; padding: 6px 12px; display: grid; justify-items: center; align-content: center; position: relative; transition: box-shadow .2s; }
+.life b { white-space: nowrap; font: 800 clamp(1.3rem, min(4.4vh, 2.3vw), 2.7rem)/1 var(--label); } .life small { color: var(--muted); font-weight: 600; } .life.hit { animation: hit .45s; } .life.aim { box-shadow: 0 0 0 3px var(--aim), 0 0 26px 6px #7ff0e08c; cursor: crosshair; }
+@keyframes hit { 25% { transform: translateX(-7px) scale(1.06); box-shadow: 0 0 30px #ff5c74; } 60% { transform: translateX(6px); } }
+.pop { position: fixed; z-index: 60; font: 800 2.3rem var(--heading-font); color: #ff8296; text-shadow: 0 2px 8px #000; pointer-events: none; animation: pop 1.1s forwards; } .pop.good { color: #9ff5bf; } @keyframes pop { from { opacity: 1; } to { opacity: 0; translate: 0 -64px; } }
+#side-steve { grid-column: 1; grid-row: 1 / 3; display: flex; flex-direction: column; gap: 6px; padding-top: 8px; } #side-you { grid-column: 1; grid-row: 6 / 8; display: flex; flex-direction: column; justify-content: flex-end; gap: 6px; }
+#side-steve .life img { height: 34px; } .piles { display: flex; gap: 6px; } .pile { flex: 1; border: 1px solid var(--border); border-radius: 10px; background: #1c1226d9; padding: 4px; text-align: center; font-size: .74rem; color: var(--muted); } .pile b { display: block; color: var(--text); font-size: 1rem; } button.pile:hover { border-color: var(--accent); }
+
+/* middle strip */
+#mid { gap: 14px; flex-direction: column; } #hint { font: 700 clamp(.9rem, 2.1vh, 1.15rem) var(--heading-font); color: #ffe6f4; text-shadow: 0 1px 8px #000; text-align: center; }
+#mid { gap: 3px; } #phases { display: flex; gap: 5px; align-items: center; font-size: .72rem; } #phases em { font-style: normal; font-weight: 700; color: var(--accent); margin-right: 6px; }
+.ph { border: 1px solid #5b426799; background: #1c1226b3; color: var(--muted); border-radius: 99px; padding: 2px 10px; font-weight: 600; } .ph.now { background: var(--glitter-gradient); color: #35173b; box-shadow: 0 0 12px #ff9bd977; } .ph[aria-pressed="true"]::before { content: "✋ "; } .ph:disabled { cursor: default; }
+#mock { grid-column: 1; grid-row: 4; align-self: center; display: flex; flex-wrap: wrap; gap: 4px; } #mock span { flex-basis: 100%; font: 700 .68rem var(--label); color: var(--go); } .mini { font-size: .72rem; border: 1px dashed #ffcf7a88; background: #1c1226b3; border-radius: 99px; padding: 2px 9px; }
+
+/* right side */
+#tools { grid-column: 3; grid-row: 1 / 3; display: flex; flex-direction: column; gap: 6px; padding-top: 8px; } .tool { display: flex; justify-content: space-between; align-items: center; border: 1px solid var(--border); border-radius: 12px; background: #1c1226d9; padding: 6px 11px; font-weight: 700; font-size: .87rem; } .tool:hover { border-color: var(--accent); } .tool kbd { font: 600 .68rem var(--label); color: var(--muted); border: 1px solid var(--border); border-radius: 5px; padding: 0 5px; } .tool[aria-pressed="true"] { background: var(--selection); box-shadow: 0 0 14px #ff9bd955; } #freeze[aria-pressed="true"] { background: #23506b; border-color: var(--ice); box-shadow: 0 0 18px #9fe3ff77; }
+#stack { grid-column: 3; grid-row: 3 / 5; display: grid; place-items: center; align-content: center; gap: 6px; font-size: .8rem; font-weight: 700; color: var(--accent); } #stack .card { box-shadow: 0 0 0 2px #ffafd8, 0 0 32px 8px #ff74c877; animation: drop .28s; } @keyframes drop { from { scale: 1.35; opacity: 0; } }
+#act { grid-column: 3; grid-row: 6 / 8; display: flex; flex-direction: column; justify-content: flex-end; gap: 7px; } #go { min-height: clamp(66px, 11vh, 108px); border: 0; border-radius: 22px; font: 800 clamp(1.02rem, 2.5vh, 1.4rem)/1.15 var(--heading-font); color: #35173b; background: var(--glitter-gradient); box-shadow: 0 0 26px #ff74c877, inset 0 2px 0 #fff8; transition: transform .1s, filter .2s; } #go:hover { filter: brightness(1.08); transform: translateY(-2px); } #go:active { transform: scale(.97); } #go:disabled { background: #46324f; color: #b49fba; box-shadow: none; cursor: default; transform: none; } #go small { display: block; font: 600 .7rem var(--label); opacity: .75; } #alt { border: 1px solid var(--border); border-radius: 12px; background: #1c1226d9; padding: 6px; font-weight: 700; } #full { font-size: .74rem; color: var(--muted); display: flex; gap: 6px; align-items: center; justify-content: center; }
+
+/* overlays */
+#wires { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 20; } #wires path { fill: none; stroke-width: 5; stroke-linecap: round; stroke-dasharray: 2 11; animation: flow .7s linear infinite; filter: drop-shadow(0 0 6px currentColor); } @keyframes flow { to { stroke-dashoffset: -13; } }
+#zoom { position: fixed; z-index: 50; width: clamp(230px, 19vw, 320px); border-radius: 16px; overflow: hidden; background: #1c1226f5; border: 2px solid var(--accent); box-shadow: 0 16px 50px #000c, 0 0 30px #ff74c855; pointer-events: none; } #zoom .pic { aspect-ratio: 626 / 440; background: center / cover; } #zoom div.txt { padding: 10px 13px 12px; font-size: .9rem; line-height: 1.38; white-space: pre-line; } #zoom h3 { display: flex; justify-content: space-between; gap: 8px; font-size: 1.08rem; color: #fff; } #zoom .ty { color: var(--accent); font-size: .78rem; font-weight: 700; margin-bottom: 6px; } #zoom .note { margin-top: 7px; color: var(--go); font-weight: 600; font-size: .82rem; }
+#menu, #flagbox, #tray { position: fixed; z-index: 55; background: #241731fa; border: 1px solid var(--accent); border-radius: 16px; box-shadow: 0 14px 40px #000b, 0 0 24px #ff74c844; padding: 9px; display: grid; gap: 6px; } #menu button { text-align: left; border: 1px solid var(--border); background: #32203f; border-radius: 10px; padding: 8px 12px; font-weight: 600; } #menu button:not(:disabled):hover { border-color: var(--go); } #menu button:disabled { opacity: .45; cursor: default; }
+#flagbox { right: 14px; top: 26vh; width: min(350px, 92vw); padding: 14px; z-index: 58; } #flagbox h3 { font-size: 1.05rem; } #flagbox p { font-size: .86rem; color: var(--muted); } .chips { display: flex; flex-wrap: wrap; gap: 5px; } .chips button { border: 1px solid var(--border); background: #32203f; border-radius: 99px; padding: 4px 11px; font-size: .8rem; font-weight: 600; } .chips button.sel { background: var(--glitter-gradient); color: #35173b; } #flagbox textarea { width: 100%; resize: none; height: 62px; background: var(--well); color: var(--text); border: 1px solid var(--border); border-radius: 10px; padding: 8px; user-select: text; } .btns { display: flex; justify-content: flex-end; gap: 7px; } .btns button { border: 1px solid var(--border); background: #32203f; border-radius: 10px; padding: 6px 14px; font-weight: 700; } .btns .yes { background: var(--glitter-gradient); color: #35173b; border: 0; }
+#tray { inset: auto; left: 12px; max-width: 70vw; grid-template-columns: repeat(auto-fill, 92px); width: min(520px, 70vw); } #tray h3 { grid-column: 1 / -1; display: flex; justify-content: space-between; font-size: 1rem; } #tray .card { --w: 92px; }
+#drawer { position: fixed; z-index: 45; left: 10px; top: 25vh; bottom: 24vh; width: min(350px, 88vw); background: #1d1228f7; border: 1px solid var(--accent); border-radius: 18px; box-shadow: 0 18px 50px #000c; padding: 13px; overflow: auto; display: grid; gap: 9px; align-content: start; font-size: .87rem; } #drawer h3 { font-size: 1.05rem; color: var(--heading-gold, #f7d4a0); display: flex; justify-content: space-between; } #drawer .now { border: 1px solid var(--ice); border-radius: 12px; padding: 9px 11px; background: #17293a99; } #drawer label { display: block; color: var(--accent); font-weight: 700; font-size: .74rem; margin-top: 7px; } #drawer .now label:first-child { margin-top: 0; } .dec { border: 1px solid var(--border); border-radius: 11px; padding: 6px 10px; background: #2b1c37; width: 100%; text-align: left; } .dec.fl { border-color: #ff8296; } .dec p { color: var(--muted); font-size: .81rem; } .x { border: 0; background: none; font-size: 1rem; padding: 0 4px; }
+#frost { position: fixed; inset: 0; z-index: 40; pointer-events: none; box-shadow: inset 0 0 90px 22px #9fe3ff70; } #toast { position: fixed; z-index: 70; left: 50%; top: 15vh; translate: -50% 0; background: #fff1f9; color: #45204a; font: 700 .95rem var(--heading-font); padding: 9px 18px; border-radius: 99px; box-shadow: 0 6px 26px #000a; animation: drop .25s; }
+#over { position: fixed; inset: 0; z-index: 80; background: #100a17bf; display: grid; place-content: center; justify-items: center; gap: 14px; } #over h1 { font-size: 3rem; } #over button { border: 0; border-radius: 16px; background: var(--glitter-gradient); color: #35173b; font: 800 1.1rem var(--heading-font); padding: 12px 26px; }
+.spark { position: fixed; z-index: 65; pointer-events: none; color: #ffe1a6; font-size: 1.1rem; animation: spark .8s forwards ease-out; } @keyframes spark { to { translate: var(--dx) var(--dy); opacity: 0; rotate: 160deg; scale: .3; } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01s !important; animation-iteration-count: 1 !important; transition: none !important; } }
+</style>
+</head>
+<body>
+<div id="game" role="main">
+  <div id="felt"></div>
+  <section id="side-steve"><div class="life" id="life-steve" data-player="steve"><img src="/assets/steve-sticker.png" alt="Steve" /><b></b></div><div class="piles" id="piles-steve"></div></section>
+  <section class="row" id="steve-seat"><div id="bubble" hidden></div>
+    <svg class="chibi" data-face="idle" viewBox="0 0 120 132" role="img" aria-label="Steve">
+      <defs><linearGradient id="hair" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3b2a50"/><stop offset="1" stop-color="#8b4fb0"/></linearGradient></defs>
+      <path class="tail" d="M96 126c20-6 21-30 9-39" fill="none" stroke="#3b2a50" stroke-width="10" stroke-linecap="round"/>
+      <path d="M20 52 22 9 50 28zM100 52 98 9 70 28z" fill="#3b2a50" stroke="#24172f" stroke-width="2.5" stroke-linejoin="round"/><path d="M27 38 28 20 41 29zM93 38 92 20 79 29z" fill="#ff9fd2"/>
+      <path d="M14 62C12 24 40 16 60 16s48 8 46 46c0 24 4 44 0 62H14c-4-18 0-38 0-62z" fill="url(#hair)" stroke="#24172f" stroke-width="2.5"/>
+      <path d="M36 132c1-24 12-30 24-30s23 6 24 30z" fill="#ff8fce" stroke="#24172f" stroke-width="2.5"/><path d="M52 104l8 7 8-7v11l-8-4-8 4z" fill="#ffe39c" stroke="#24172f" stroke-width="1.5"/>
+      <ellipse cx="60" cy="68" rx="36" ry="33" fill="#ffe7d8" stroke="#24172f" stroke-width="2"/>
+      <path d="M22 66c-2-32 18-42 38-42s40 10 38 42c-6-8-9-14-10-20-7 5-12 6-17 5l-5-9-6 10c-8 1-16-1-22-6-2 8-7 14-16 20z" fill="url(#hair)" stroke="#24172f" stroke-width="2"/>
+      <path d="M84 33l3 5 6 1-4 4 1 6-6-3-5 3 1-6-4-4 6-1z" fill="#ffd875" stroke="#24172f" stroke-width="1"/>
+      <g class="eyes"><g data-mood="idle think"><ellipse cx="44" cy="70" rx="7" ry="9" fill="#7c3fa8"/><ellipse cx="76" cy="70" rx="7" ry="9" fill="#7c3fa8"/><circle cx="46.500" cy="66" r="2.800" fill="#fff"/><circle cx="78.500" cy="66" r="2.800" fill="#fff"/></g></g>
+      <g data-mood="smug" fill="none" stroke="#54256f" stroke-width="3.500" stroke-linecap="round"><path d="M37 71q7-8 14 0M69 71q7-8 14 0"/></g>
+      <g data-mood="oops" fill="none" stroke="#54256f" stroke-width="3.500" stroke-linecap="round"><path d="M38 64l11 6-11 6M82 64l-11 6 11 6"/></g>
+      <g fill="#ff9fb8" opacity=".75"><ellipse cx="34" cy="82" rx="6" ry="3.500"/><ellipse cx="86" cy="82" rx="6" ry="3.500"/></g>
+      <g fill="none" stroke="#7a2f4c" stroke-width="2.200" stroke-linecap="round"><path data-mood="idle" d="M53 84q3.500 4 7 0q3.500 4 7 0"/><path data-mood="think" d="M56 87h8"/><path data-mood="smug" d="M52 83q8 9 16 0"/><path data-mood="oops" d="M53 89q3.500-5 7 0q3.500-5 7 0"/></g>
+    </svg><div id="backs" aria-label="Steve's hand"></div></section>
+  <section class="row" id="steve-lands"></section><section class="row" id="steve-field"></section>
+  <section class="row" id="mid"><div id="hint" aria-live="polite"></div><div id="phases"></div></section>
+  <section class="row" id="your-field"></section><section class="row" id="your-lands"></section><section class="row" id="hand"></section>
+  <section id="mock"><span>✦ Mockup · fake game</span><button class="mini" id="crowd">Crowded board</button><button class="mini" id="again">Restart</button></section>
+  <section id="side-you"><div class="piles" id="piles-you"></div><div class="life" id="life-you" data-player="you"><b></b><small>You</small></div></section>
+  <section id="tools"><button class="tool" id="flag">🚩 Flag that <kbd>F</kbd></button><button class="tool" id="freeze" aria-pressed="false">❄ Freeze Steve <kbd>Z</kbd></button><button class="tool" id="peek" aria-pressed="false">🧠 Peek <kbd>P</kbd></button></section>
+  <section id="stack"></section>
+  <section id="act"><label id="full" title="On: you're asked at every chance to respond, even with nothing to play."><input type="checkbox" id="fullbox" /> Stop me every time</label><button id="alt" hidden></button><button id="go"></button></section>
+</div>
+<svg id="wires"></svg><div id="zoom" hidden></div><div id="menu" hidden></div><div id="tray" hidden></div><aside id="drawer" hidden></aside><div id="frost" hidden></div>
+<div id="flagbox" hidden></div><div id="toast" role="status" hidden></div><div id="over" hidden></div>
+<script type="module">
+const $ = s => document.querySelector(s), esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+// cost, power, toughness, type; card text comes from the server's catalog
+const DB = {
+  'Mountain': { land: 1, tint: 'R' }, 'Stomping Ground': { land: 1, tint: 'G', forest: 1 }, 'Ghitu Encampment': { land: 1, tint: 'R', wake: [2, 1, 'first strike'] },
+  'Forest': { land: 1, tint: 'G', forest: 1 }, 'Swamp': { land: 1, tint: 'B' }, 'Treetop Village': { land: 1, tint: 'G', wake: [3, 3, 'trample'] }, 'Gilt-Leaf Palace': { land: 1, tint: 'G' },
+  'Goblin Guide': { cost: 'R', p: 2, t: 2, haste: 1 }, 'Kird Ape': { cost: 'R', p: 1, t: 1 }, 'Monastery Swiftspear': { cost: 'R', p: 1, t: 2, haste: 1 }, 'Keldon Marauders': { cost: '1R', p: 3, t: 3 },
+  'Lightning Bolt': { cost: 'R', instant: 1 }, 'Mogg Fanatic': { cost: 'R', p: 1, t: 1 },
+  'Doran, the Siege Tower': { cost: 'WBG', p: 0, t: 5 }, 'Llanowar Elves': { cost: 'G', p: 1, t: 1 }, 'Tarmogoyf': { cost: '1G', p: 0, t: 1 }, 'Ohran Viper': { cost: '1GG', p: 1, t: 3 }, 'Loxodon Hierarch': { cost: '2GW', p: 4, t: 4 } };
+const TINT = { R: '#ec7d68', G: '#79bd86', B: '#9a86a8', W: '#e9dcae', U: '#7fb8e0' }, info = new Map();
+const cost = n => [...(DB[n].cost || '')], value = n => cost(n).reduce((s, c) => s + (+c || 1), 0);
+let G, run = 0, uid = 0, waiter = null, els = new Map();
+const mk = (name, x = {}) => ({ id: `c${++uid}`, name, ...x }), side = c => (G.you.field.includes(c) ? G.you : G.steve), foe = s => (s === G.you ? G.steve : G.you);
+const isCreature = c => c.awake || DB[c.name].p != null, creatures = s => s.field.filter(isCreature);
+
+function pt(c) {
+  const d = DB[c.name]; let [p, t] = c.awake ? d.wake : [d.p, d.t];
+  if (![...G.you.field, ...G.steve.field].includes(c) && c.name !== 'Tarmogoyf') return [p, t];
+  if (c.name === 'Kird Ape' && side(c).field.some(x => DB[x.name].forest)) { p += 1; t += 2; }
+  if (c.name === 'Tarmogoyf') { const n = new Set([...G.you.grave, ...G.steve.grave].map(x => (DB[x.name].land ? 'land' : DB[x.name].instant ? 'instant' : 'creature'))).size; p = n; t = n + 1; }
+  return [p + (c.boost || 0), t + (c.boost || 0)];
+}
+const siege = () => [...G.you.field, ...G.steve.field].some(c => c.name.startsWith('Doran')), hits = c => (siege() ? pt(c)[1] : pt(c)[0]);
+const mana = s => s.field.filter(c => DB[c.name].land && !c.tapped && !c.attacking), canPay = (s, n, not) => mana(s).filter(c => c !== not).length >= n;
+function pay(s, n, not) { mana(s).filter(c => c !== not).sort((a, b) => Boolean(DB[a.name].wake) - Boolean(DB[b.name].wake)).slice(0, n).forEach(c => { c.tapped = true; }); }
+
+function deal() {
+  G = { turn: 7, active: 'you', phase: 'Main', mode: 'wait', hint: '', log: [], n: 40, stops: new Set(), arrows: [], stack: null, flags: 0, frozen: false,
+    you: { key: 'you', life: 14, lib: 41, grave: [mk('Lightning Bolt')], hand: ['Mountain', 'Monastery Swiftspear', 'Lightning Bolt', 'Keldon Marauders'].map(n => mk(n)), field: ['Mountain', 'Mountain', 'Stomping Ground', 'Ghitu Encampment', 'Goblin Guide', 'Kird Ape'].map(n => mk(n)), draws: ['Lightning Bolt', 'Goblin Guide', 'Mountain', 'Kird Ape', 'Lightning Bolt'] },
+    steve: { key: 'steve', life: 13, lib: 40, handN: 4, hand: ['Swamp', 'Tarmogoyf', 'Ohran Viper', 'Loxodon Hierarch'], grave: [], field: ['Forest', 'Gilt-Leaf Palace', 'Treetop Village', 'Doran, the Siege Tower', 'Llanowar Elves'].map(n => mk(n)) } };
+  els.clear(); document.querySelectorAll('.card').forEach(e => e.remove()); for (const id of ['over', 'menu', 'tray', 'flagbox', 'frost']) $('#' + id).hidden = true;
+  $('#freeze').setAttribute('aria-pressed', 'false'); $('#freeze').firstChild.textContent = '❄ Freeze Steve '; bubble(''); face('idle'); play(++run);
+}
+
+// ---------- what can be clicked right now ----------
+function clickable(c, zone) {
+  const d = DB[c.name];
+  if (G.busy) return '';
+  if (G.mode === 'target') return zone === 'field' && isCreature(c) ? 'aim' : '';
+  if (zone === 'hand') { if (d.land) return G.mode === 'main' && !G.landPlayed ? 'can' : ''; return (G.mode === 'main' || (d.instant && G.mode === 'respond')) && canPay(G.you, value(c.name)) ? 'can' : ''; }
+  const mine = G.you.field.includes(c);
+  if (mine && d.wake && !c.awake && (G.mode === 'main' || G.mode === 'respond') && canPay(G.you, 1)) return c.tapped ? '' : 'can';
+  if (G.mode === 'attack') return mine && isCreature(c) && !c.tapped && !c.sick ? 'can' : '';
+  if (G.mode === 'block') return mine && isCreature(c) && !c.tapped ? 'can' : !mine && c.attacking && G.pick ? 'aim' : '';
+  return '';
+}
+async function click(c, zone, el) {
+  hideZoom(); if (!$('#menu').hidden) $('#menu').hidden = true;
+  if (!clickable(c, zone)) return;
+  const d = DB[c.name];
+  if (G.mode === 'target') return aim(c);
+  if (zone === 'hand') {
+    if (d.land) { take(G.you.hand, c); G.you.field.push(Object.assign(c, { tapped: Boolean(d.wake) })); G.landPlayed = true; say(`You play ${c.name}.`); return render(); }
+    return cast(c);
+  }
+  if (G.mode === 'attack') { c.attacking = !c.attacking; return render(); }
+  if (G.mode === 'block') {
+    if (c.attacking) { G.pick.blocking = c.id; G.pick = null; return render(); }
+    if (c.blocking) { c.blocking = null; return render(); }
+    const inc = G.steve.field.filter(x => x.attacking);
+    if (inc.length === 1) c.blocking = inc[0].id; else G.pick = G.pick === c ? null : c;
+    return render();
+  }
+  if (d.wake) menu(el, [[`{1}{R} Become a ${d.wake[0]}/${d.wake[1]} with ${d.wake[2]} until end of turn`, canPay(G.you, 2, c), () => { pay(G.you, 2, c); c.awake = true; say(`${c.name} wakes up.`); sparkle(el); render(); }]], c);
+}
+const take = (list, c) => list.splice(list.indexOf(c), 1);
+function menu(el, items, c) {
+  const r = el.getBoundingClientRect(), m = $('#menu'); m.innerHTML = `<b>${esc(c.name)}</b>`;
+  for (const [label, ok, fn] of items) { const b = document.createElement('button'); b.innerHTML = esc(label).replace(/\{(\w)\}/g, '<i class="pip $1" style="font-style:normal;display:inline-grid;margin-right:3px">$1</i>'); b.disabled = !ok; if (!ok) b.title = 'Not enough mana'; b.onclick = () => { m.hidden = true; fn(); }; m.append(b); }
+  m.hidden = false; m.style.left = `${Math.max(8, Math.min(innerWidth - m.offsetWidth - 8, r.left + r.width / 2 - m.offsetWidth / 2))}px`; m.style.top = `${Math.max(8, r.top - m.offsetHeight - 8)}px`;
+}
+async function cast(c) {
+  let target = null;
+  if (DB[c.name].instant) {
+    const back = [G.mode, G.hint, G.go, G.alt];
+    G.aiming = c; ui('target', 'Who gets it? Click a creature or a player.', 'Cancel');
+    target = await new Promise(r => { G.aimed = r; }); G.aiming = null; [G.mode, G.hint, G.go, G.alt] = back;
+    if (!target) return render();
+  }
+  const mine = run; G.busy = true; pay(G.you, value(c.name)); take(G.you.hand, c); G.stack = { c, who: 'You', target }; render(); await sleep(900); if (run !== mine) return;
+  G.stack = null;
+  if (DB[c.name].instant) {
+    G.you.grave.push(c); creatures(G.you).filter(x => x.name === 'Monastery Swiftspear').forEach(x => { x.boost = (x.boost || 0) + 1; });
+    if (target.key) hurt(target, 3); else { target.dmg = (target.dmg || 0) + 3; if (target.dmg < pt(target)[1]) say(`${target.name} survives.`); }
+  } else { G.you.field.push(Object.assign(c, { sick: !DB[c.name].haste })); if (c.name === 'Keldon Marauders') { c.time = 2; hurt(G.steve, 1); } }
+  say(`You cast ${c.name}.`); G.busy = false; bury(); render(); const e = els.get(c.id); if (e?.isConnected) sparkle(e);
+}
+const aim = t => { const f = G.aimed; G.aimed = null; f?.(t); };
+
+// ---------- damage ----------
+function hurt(s, n) { if (n <= 0) return; s.life -= n; const e = $(`#life-${s.key}`), r = e.getBoundingClientRect(); popup(`−${n}`, r); e.classList.remove('hit'); void e.offsetWidth; e.classList.add('hit'); if (s === G.steve && n > 2) face('oops', 1400); if (s === G.you && n > 2) face('smug', 1400); }
+function popup(text, r, good) { const p = document.createElement('div'); p.className = `pop${good ? ' good' : ''}`; p.textContent = text; p.style.left = `${r.left + r.width / 2 - 18}px`; p.style.top = `${r.top}px`; document.body.append(p); setTimeout(() => p.remove(), 1100); }
+function bury() {
+  for (const s of [G.you, G.steve]) for (const c of [...s.field]) if (isCreature(c) && ((c.dmg || 0) >= pt(c)[1] || c.gone)) { const e = els.get(c.id); if (e?.isConnected) sparkle(e); take(s.field, c); s.grave.push(mk(c.name)); if (c.name === 'Keldon Marauders') hurt(foe(s), 1); if (s === G.steve) face('oops', 1500); }
+}
+function fight(att, def) {
+  for (const a of att) {
+    const bs = def.field.filter(b => b.blocking === a.id);
+    if (!bs.length) { hurt(def, hits(a)); continue; }
+    const first = a.awake && DB[a.name].wake[2] === 'first strike'; let left = hits(a);
+    const back = bs.map(b => [b, hits(b)]);
+    bs.forEach((b, i) => { const need = i === bs.length - 1 ? left : Math.min(left, pt(b)[1] - (b.dmg || 0)); b.dmg = (b.dmg || 0) + need; left -= need; });
+    for (const [b, n] of back) if (!(first && b.dmg >= pt(b)[1])) a.dmg = (a.dmg || 0) + n;
+  }
+  bury(); for (const c of [...G.you.field, ...G.steve.field]) { c.attacking = false; c.blocking = null; }
+}
+const clean = () => { for (const c of [...G.you.field, ...G.steve.field]) { c.dmg = 0; c.boost = 0; c.awake = false; } };
+
+// ---------- asking Brad ----------
+function ui(mode, hint, go, alt = null) { Object.assign(G, { mode, hint, go, alt }); render(); }
+function ask(mode, hint, go, alt) { ui(mode, hint, go, alt); return new Promise(r => { waiter = r; }); }
+function press(kind = 'next') { if (G.busy) return; if (G.mode === 'target') return aim(null); if (!waiter) return; const w = waiter; waiter = null; G.pick = null; $('#menu').hidden = true; G.mode = 'wait'; w(kind); }
+const couldRespond = () => G.you.hand.some(c => DB[c.name].instant && canPay(G.you, value(c.name)));
+async function window_(hint, phase) { if ($('#fullbox').checked || couldRespond() || G.stops.has(phase)) await ask('respond', hint, 'Let it happen'); }
+async function stopAt(phase, hint) { G.phase = phase; render(); if (G.stops.has(phase) || $('#fullbox').checked) await ask('respond', hint, 'Continue'); }
+
+// ---------- Steve ----------
+/** A Steve decision: visible to Peek while he "thinks", so Freeze can hold it before it happens. */
+async function think(what, why, plan, opts = {}) {
+  const mine = run, d = { n: ++G.n, turn: G.turn, what, why, plan, hand: [...G.steve.hand], options: opts.options || [], pending: true };
+  G.log.unshift(d); G.steveBusy = true; face('think'); bubble('hmm…'); ui('wait', G.active === 'steve' ? "Steve's turn" : 'Steve is deciding', 'Steve is thinking…');
+  await sleep(opts.ms || 1500); while (G.frozen && run === mine) await sleep(120);
+  d.pending = false; G.steveBusy = false; bubble(''); face('idle'); render(); return run === mine;
+}
+let faceTimer; function face(f, ms) { clearTimeout(faceTimer); $('.chibi').dataset.face = f; if (ms) faceTimer = setTimeout(() => { $('.chibi').dataset.face = G.steveBusy ? 'think' : 'idle'; }, ms); }
+function bubble(t) { $('#bubble').hidden = !t; $('#bubble').textContent = t; }
+const say = t => { G.last = t; };
+
+async function steveTurn(alive) {
+  const S = G.steve, B = G.you; G.active = 'steve'; G.turn++; S.field.forEach(c => { c.tapped = false; c.sick = false; }); S.lib--; S.hand.push('Forest'); S.handN = S.hand.length; clean(); say("Steve's turn.");
+  await stopAt('Upkeep', "Steve's upkeep. Do anything?"); if (!alive()) return; G.phase = 'Main';
+  const land = S.hand.find(n => DB[n].land);
+  if (land) { if (!await think(`Play ${land}`, 'I want my mana on curve so I can cast my hand.', 'Build a high-toughness board behind Doran.', { ms: 900, options: [`Play ${land}`, 'Pass'] })) return; S.hand.splice(S.hand.indexOf(land), 1); S.handN = S.hand.length; S.field.push(mk(land)); say(`Steve plays ${land}.`); render(); await sleep(500); }
+  const spell = S.hand.find(n => !DB[n].land && canPay(S, value(n)));
+  if (spell) {
+    if (!await think(`Cast ${spell}`, `${spell} is the best body I can afford, and Doran makes toughness count.`, 'Build a high-toughness board behind Doran.', { options: [`Cast ${spell}`, 'Wake Treetop Village', 'Pass'] })) return;
+    pay(S, value(spell)); S.hand.splice(S.hand.indexOf(spell), 1); S.handN = S.hand.length; const c = mk(spell); G.stack = { c, who: 'Steve' }; render(); await sleep(700); if (!alive()) return;
+    await window_(`Steve casts ${spell}. Respond?`, 'Main'); if (!alive()) return; G.stack = null; S.field.push(Object.assign(c, { sick: true })); if (spell === 'Loxodon Hierarch') { S.life += 4; popup('+4', $('#life-steve').getBoundingClientRect(), true); } render(); sparkle(els.get(c.id));
+  }
+  await sleep(500); G.phase = 'Combat'; const ready = creatures(S).filter(c => !c.sick && !c.tapped), walls = creatures(B).filter(c => !c.tapped), elf = ready.find(c => c.name === 'Llanowar Elves');
+  let team, why;
+  if (elf) { team = [elf]; const w = walls.find(c => pt(c)[1] > 1); why = w ? "Doran makes my Elves deal damage from toughness, and Brad has no good blocks. It's free damage." : 'Brad has nothing untapped to block with, so this is free damage.'; }
+  else { team = ready.filter(c => hits(c) > 2); why = 'My creatures are bigger than anything that can block them.'; }
+  if (!await think(team.length ? `Attack with ${team.map(c => c.name).join(' and ')}` : 'No attack', team.length ? why : 'I should hold my creatures back to block.', 'Chip in for damage while Doran holds the ground.', { ms: 2200, options: [...ready.map(c => `${c.name} · attacker`), 'No attack'] })) return;
+  if (team.length) {
+    team.forEach(c => { c.attacking = true; c.tapped = true; }); say(`Steve attacks with ${team.map(c => c.name).join(' and ')}.`); render(); await sleep(450); if (!alive()) return;
+    if (walls.length) await ask('block', team.length > 1 ? 'Block? Click your creature, then the attacker.' : `${team[0].name} is coming at you. Click a creature to block with it.`, () => (B.field.some(c => c.blocking) ? 'Block!' : 'No blocks')); else await window_('You have no blockers. Respond?', 'Combat');
+    if (!alive()) return; fight(S.field.filter(c => c.attacking), B); ui('wait', '', '…'); await sleep(900);
+  } else await stopAt('Combat', 'Steve stays home. Do anything?');
+  if (!alive()) return; await stopAt('End', "Steve's end step. Last chance to do something.");
+}
+async function yourTurn(alive, opening) {
+  const S = G.steve, B = G.you; G.active = 'you';
+  if (!opening) { G.turn++; clean(); B.field.forEach(c => { c.tapped = false; c.sick = false; if (c.time) { c.time--; if (!c.time) c.gone = true; } }); bury(); const n = B.draws.shift(); if (n) { B.hand.push(mk(n)); B.lib--; } say('Your turn. You draw a card.'); }
+  G.landPlayed = false; await stopAt('Upkeep', 'Your upkeep.'); if (!alive()) return; G.phase = 'Main';
+  const able = () => creatures(B).some(c => !c.tapped && !c.sick);
+  const r = await ask('main', 'Your main phase. Anything glowing can be played.', () => (able() ? 'Go to combat' : 'End turn'), () => (able() ? 'Skip to end turn' : null)); if (!alive()) return;
+  if (r === 'next' && able()) {
+    G.phase = 'Combat'; await ask('attack', 'Who attacks? Click your creatures.', () => { const n = creatures(B).filter(c => c.attacking).length; return n ? `Attack with ${n}` : 'No attack'; }, () => 'All of them'); if (!alive()) return;
+    const team = creatures(B).filter(c => c.attacking);
+    if (team.length) {
+      team.forEach(c => { c.tapped = true; }); render(); const wall = creatures(S).filter(c => !c.tapped).sort((a, b) => pt(b)[1] - pt(a)[1])[0], prey = [...team].sort((a, b) => hits(b) - hits(a))[0];
+      const what = wall ? `Block ${prey.name} with ${wall.name}` : 'No block';
+      if (!await think(what, wall ? `${wall.name} survives that fight and kills it.` : 'I have nothing untapped.', 'Hold the ground, then swing back.', { options: ['No block', ...creatures(S).filter(c => !c.tapped).map(c => `${c.name} · blocker`)] })) return;
+      if (wall) wall.blocking = prey.id; say(wall ? `Steve: ${what.toLowerCase()}.` : 'Steve has no blocks.'); render(); await sleep(500); await window_('Blocks are in. Anything before damage?', 'Combat'); if (!alive()) return;
+      fight(B.field.filter(c => c.attacking), S); ui('wait', '', '…'); await sleep(900); if (!alive()) return;
+    }
+    if (S.life > 0) { G.phase = 'Main 2'; await ask('main', 'Second main phase. Anything else?', 'End turn'); if (!alive()) return; }
+  }
+  await stopAt('End', 'Your end step.');
+}
+async function play(me) {
+  let first = true; const alive = () => { if (run !== me) return false; if (G.you.life > 0 && G.steve.life > 0) return true; if ($('#over').hidden) finish(); return false; };
+  while (alive()) { await yourTurn(alive, first); first = false; if (!alive()) break; await steveTurn(alive); }
+}
+function finish() { const won = G.steve.life <= 0; G.mode = 'wait'; render(); face(won ? 'oops' : 'smug'); $('#over').innerHTML = `<h1>${won ? 'You got him!' : 'Steve wins 😼'}</h1><p>${G.flags ? `${G.flags} flagged decision${G.flags > 1 ? 's' : ''} saved with this game.` : 'No decisions flagged.'}</p><button>Deal again</button>`; $('#over').hidden = false; $('#over button').onclick = deal; }
+
+// ---------- drawing ----------
+async function facts(name) { if (!info.has(name)) info.set(name, fetch(`/api/magic/card?name=${encodeURIComponent(name)}`).then(r => r.json()).then(j => j.card).catch(() => null)); return info.get(name); }
+const art = n => `url("/api/magic/art?name=${encodeURIComponent(n)}")`;
+function cardEl(c, zone) {
+  let e = els.get(c.id);
+  if (!e) {
+    e = document.createElement('button'); els.set(c.id, e); const d = DB[c.name], tint = d.tint || cost(c.name).find(x => TINT[x]);
+    e.style.setProperty('--tint', TINT[tint]); e.innerHTML = `<div class="art"></div><div class="nm"><span>${esc(c.name.split(',')[0])}</span><span class="pips">${cost(c.name).map(p => `<i class="pip ${p}" style="font-style:normal">${p}</i>`).join('')}</span></div><div class="tag"></div><div class="pt"></div>`;
+    e.querySelector('.art').style.backgroundImage = art(c.name); e.onmouseenter = () => showZoom(c, e); e.onmouseleave = hideZoom;
+  }
+  e.onclick = () => click(c, zone, e);
+  const how = clickable(c, zone), body = isCreature(c) && zone !== 'pile', P = body ? pt(c) : null, d = DB[c.name];
+  e.className = ['card', d.land && 'land', how, c.tapped && zone === 'field' && 'tapped', c.sick && 'sick', c.attacking && 'attacking', (c.blocking || G.pick === c || G.aiming === c) && 'on'].filter(Boolean).join(' ');
+  e.setAttribute('aria-label', `${c.name}${P ? ` ${P.join('/')}` : ''}${c.tapped ? ', tapped' : ''}${how ? ', can be clicked' : ''}`);
+  const p = e.querySelector('.pt'); p.hidden = !P; if (P) { p.textContent = `${P[0]}/${P[1] - (c.dmg || 0)}`; p.classList.toggle('up', !c.awake && P[1] > d.t); }
+  const tag = c.sick && zone === 'field' ? '💤 new' : c.time ? `⏳ ${c.time}` : ''; e.querySelector('.tag').textContent = tag; e.querySelector('.tag').hidden = !tag; return e;
+}
+/** Every card in a row at the largest size that fits; past a readable minimum they overlap instead of scrolling. */
+function lay(id, cards, zone) {
+  const box = $(id), W = box.clientWidth, H = box.clientHeight - (zone === 'hand' ? 12 : 10), n = cards.length, gap = 10, big = Math.min(H / 1.4, 190);
+  const w = Math.max(big * .74, Math.min(big, (W - gap * (n - 1)) / Math.max(n, 1))), step = n > 1 ? Math.min(w + gap, (W - w) / (n - 1)) : 0, nodes = cards.map(c => cardEl(c, zone));
+  nodes.forEach((e, i) => { e.style.setProperty('--w', `${w}px`); e.style.marginLeft = i ? `${step - w}px` : '0'; });
+  if (nodes.length !== box.children.length || nodes.some((e, i) => box.children[i] !== e)) box.replaceChildren(...nodes);
+  if (!n && zone === 'field' && id.includes('field')) box.innerHTML = '<span class="empty">No creatures</span>';
+}
+function render() {
+  const old = new Map([...els].filter(([, e]) => e.isConnected).map(([id, e]) => [id, e.getBoundingClientRect()])), S = G.steve, B = G.you, isLand = c => DB[c.name].land && !c.awake;
+  lay('#steve-lands', S.field.filter(isLand), 'field'); lay('#steve-field', S.field.filter(c => !isLand(c)), 'field'); lay('#your-field', B.field.filter(c => !isLand(c)), 'field'); lay('#your-lands', B.field.filter(isLand), 'field'); lay('#hand', B.hand, 'hand');
+  const st = $('#stack'); st.replaceChildren(); if (G.stack) { const e = cardEl(G.stack.c, 'stack'); e.style.setProperty('--w', `${Math.min(st.clientWidth * .82, 150)}px`); e.style.marginLeft = 0; st.append(`${G.stack.who} cast${G.stack.who === 'You' ? '' : 's'}`, e); }
+  for (const [id, r] of old) { const e = els.get(id); if (!e?.isConnected) continue; const q = e.getBoundingClientRect(), dx = r.left - q.left, dy = r.top - q.top; if (Math.abs(dx) + Math.abs(dy) > 3) e.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'none' }], { duration: 260, easing: 'cubic-bezier(.2,.8,.3,1)' }); }
+  for (const s of [S, B]) { const l = $(`#life-${s.key}`); l.querySelector('b').textContent = `💖 ${Math.max(0, s.life)}`; l.classList.toggle('aim', G.mode === 'target'); $(`#piles-${s.key}`).innerHTML = `<div class="pile"><b>${s.lib}</b>Library</div><button class="pile" data-grave="${s.key}"><b>${s.grave.length}</b>Graveyard</button>`; }
+  $('#backs').innerHTML = Array.from({ length: S.handN }, (_, i) => `<i class="back" style="rotate:${(i - (S.handN - 1) / 2) * 7}deg"></i>`).join('');
+  $('#hint').textContent = G.hint || G.last || ''; const labels = ['Upkeep', 'Main', 'Combat', 'Main 2', 'End'];
+  $('#phases').innerHTML = `<em>Turn ${G.turn} · ${G.active === 'you' ? 'You' : 'Steve'}</em>` + labels.map(p => `<button class="ph${G.phase === p ? ' now' : ''}" data-ph="${p}" aria-pressed="${G.stops.has(p)}" ${p.startsWith('Main') ? 'disabled' : 'title="Click to always stop here"'}>${p}</button>`).join('');
+  const val = x => (typeof x === 'function' ? x() : x), go = $('#go'), alt = $('#alt'), off = G.mode === 'wait' || G.busy; go.innerHTML = `${esc(G.busy ? '…' : val(G.go) || '…')}${off ? '' : '<small>Space</small>'}`; go.disabled = off; const a = off ? null : val(G.alt); alt.hidden = !a; alt.textContent = a || '';
+  wires(); drawer();
+}
+function wires() {
+  const svg = $('#wires'), mid = e => { const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }, lines = [];
+  for (const c of [...G.you.field, ...G.steve.field]) if (c.blocking) lines.push([els.get(c.id), els.get(c.blocking), '#7ff0e0']);
+  if (G.stack?.target) lines.push([els.get(G.stack.c.id), G.stack.target.key ? $(`#life-${G.stack.target.key}`) : els.get(G.stack.target.id), '#ff8296']);
+  const draw = () => { svg.innerHTML = lines.filter(([a, b]) => a?.isConnected && b?.isConnected).map(([a, b, col]) => { const [x, y] = mid(a), [u, v] = mid(b); return `<path d="M${x} ${y}Q${(x + u) / 2 + 40} ${(y + v) / 2} ${u} ${v}" stroke="${col}" color="${col}"/><circle cx="${u}" cy="${v}" r="9" fill="${col}"/>`; }).join(''); }; draw(); if (lines.length) setTimeout(draw, 300);
+}
+let zoomTimer; function hideZoom() { clearTimeout(zoomTimer); $('#zoom').hidden = true; }
+function showZoom(c, e) {
+  clearTimeout(zoomTimer); zoomTimer = setTimeout(async () => {
+    const f = await facts(c.name); if (!e.matches(':hover')) return; const z = $('#zoom'), on = [...G.you.field, ...G.steve.field].includes(c), notes = [];
+    if (on && isCreature(c) && siege()) notes.push(`Deals ${hits(c)} in combat right now (Doran: toughness, not power)`); if (c.sick) notes.push("Just arrived: can't attack yet"); if (c.dmg) notes.push(`${c.dmg} damage marked`);
+    z.innerHTML = `<div class="pic"></div><div class="txt"><h3><span>${esc(c.name)}</span><span class="pips" style="font-size:.85rem">${cost(c.name).map(p => `<i class="pip ${p}" style="font-style:normal">${p}</i>`).join('')}</span></h3><div class="ty">${esc(f?.type_line || '')}</div>${esc(f?.oracle_text || '')}${notes.map(n => `<div class="note">${esc(n)}</div>`).join('')}</div>`;
+    z.querySelector('.pic').style.backgroundImage = art(c.name); z.hidden = false; const r = e.getBoundingClientRect(), peek = !$('#drawer').hidden; // pinned to the screen edge away from the card, so it never sits on the board's middle
+    z.style.left = peek || r.left + r.width / 2 < innerWidth / 2 ? `${innerWidth - z.offsetWidth - 10}px` : '10px'; z.style.top = `${Math.max(8, innerHeight * .46 - z.offsetHeight / 2)}px`;
+  }, 260);
+}
+function sparkle(e) { if (!e || matchMedia('(prefers-reduced-motion: reduce)').matches) return; const r = e.getBoundingClientRect(); for (let i = 0; i < 14; i++) { const s = document.createElement('i'); s.className = 'spark'; s.textContent = '✦'; s.style.cssText = `left:${r.left + Math.random() * r.width}px;top:${r.top + Math.random() * r.height}px;--dx:${(Math.random() - .5) * 170}px;--dy:${(Math.random() - .5) * 170}px;color:${['#ffe1a6', '#ff9fd2', '#c9a6ff'][i % 3]}`; document.body.append(s); setTimeout(() => s.remove(), 800); } }
+let toastTimer; function toast(t) { const e = $('#toast'); e.textContent = t; e.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => { e.hidden = true; }, 2600); }
+
+// ---------- peek, flag, freeze ----------
+function drawer() {
+  const box = $('#drawer'), open = $('#peek').getAttribute('aria-pressed') === 'true'; box.hidden = !open; if (!open) return; const d = G.log[0], top = box.scrollTop;
+  box.innerHTML = `<h3>Inside Steve's head <button class="x" data-close aria-label="Close">✕</button></h3>` + (d ? `<div class="now"><label>${d.pending ? 'About to' : 'Last decision'} · #${d.n}</label><b>${esc(d.what)}</b><label>Why</label>${esc(d.why)}<label>His plan</label>${esc(d.plan)}<label>What he could have done</label>${d.options.map(esc).join(' · ')}<label>His hand</label>${d.hand.map(esc).join(', ') || 'Empty'}</div><div class="btns"><button data-copy>Copy for Claude</button></div>` : '<p>He hasn\'t decided anything yet. Play a turn, or attack him.</p>')
+    + (G.log.length > 1 ? '<label>Earlier · click one to flag it</label>' : '') + G.log.slice(1).map(x => `<button class="dec${x.flag ? ' fl' : ''}" data-dec="${x.n}">${x.flag ? '🚩 ' : ''}<b>#${x.n} ${esc(x.what)}</b><p>${esc(x.flag || x.why)}</p></button>`).join(''); box.scrollTop = top;
+}
+function togglePeek(on) { const b = $('#peek'); b.setAttribute('aria-pressed', String(on ?? b.getAttribute('aria-pressed') !== 'true')); drawer(); }
+function toggleFreeze() { G.frozen = !G.frozen; $('#freeze').setAttribute('aria-pressed', String(G.frozen)); $('#freeze').firstChild.textContent = G.frozen ? '▶ Unfreeze ' : '❄ Freeze Steve '; $('#frost').hidden = !G.frozen; toast(G.frozen ? (G.steveBusy ? "Frozen. His move hasn't happened yet." : 'Frozen. Steve will hold at his next decision.') : 'Steve is back.'); }
+function openFlag(d = G.log[0]) {
+  const box = $('#flagbox'); if (!d) return toast("Steve hasn't done anything yet."); let kind = '';
+  box.innerHTML = `<h3>🚩 #${d.n} · ${esc(d.what)}</h3><p>What went wrong?</p><div class="chips">${['Bad attack', 'Bad block', 'Wasted a card', 'Misread the board', 'Too slow', 'Just weird'].map(t => `<button>${t}</button>`).join('')}</div><textarea placeholder="Optional note"></textarea><div class="btns"><button data-no>Cancel</button><button class="yes">Save flag</button></div>`; box.hidden = false;
+  box.querySelectorAll('.chips button').forEach(b => { b.onclick = () => { kind = b.textContent; box.querySelectorAll('.chips button').forEach(x => x.classList.toggle('sel', x === b)); }; });
+  box.querySelector('[data-no]').onclick = () => { box.hidden = true; }; box.querySelector('.yes').onclick = () => { const note = box.querySelector('textarea').value.trim(); if (!d.flag) G.flags++; d.flag = [kind, note].filter(Boolean).join(': ') || 'Flagged'; box.hidden = true; toast(`Flagged #${d.n}. The game keeps going.`); drawer(); };
+}
+$('#go').onclick = () => press('next');
+$('#alt').onclick = () => { if (G.mode === 'attack') { creatures(G.you).filter(c => !c.tapped && !c.sick).forEach(c => { c.attacking = true; }); render(); } else press('end'); };
+$('#flag').onclick = () => openFlag(); $('#freeze').onclick = toggleFreeze; $('#peek').onclick = () => togglePeek(); $('#again').onclick = deal;
+$('#crowd').onclick = () => { for (const n of ['Mogg Fanatic', 'Mogg Fanatic', 'Kird Ape', 'Goblin Guide', 'Monastery Swiftspear', 'Keldon Marauders', 'Mountain', 'Mountain', 'Mountain', 'Mountain']) G.you.field.push(mk(n)); for (const n of ['Tarmogoyf', 'Tarmogoyf', 'Ohran Viper', 'Loxodon Hierarch', 'Loxodon Hierarch', 'Ohran Viper', 'Llanowar Elves', 'Forest', 'Swamp', 'Swamp', 'Treetop Village', 'Forest']) G.steve.field.push(mk(n)); for (const n of ['Lightning Bolt', 'Kird Ape', 'Mountain', 'Goblin Guide']) G.you.hand.push(mk(n)); render(); };
+for (const s of ['steve', 'you']) $(`#life-${s}`).onclick = () => { if (G.mode === 'target') aim(G[s]); };
+document.addEventListener('click', e => {
+  const t = e.target, ph = t.closest('[data-ph]'), gr = t.closest('[data-grave]'), dec = t.closest('[data-dec]');
+  if (ph) { G.stops.has(ph.dataset.ph) ? G.stops.delete(ph.dataset.ph) : G.stops.add(ph.dataset.ph); render(); }
+  if (gr) { const s = G[gr.dataset.grave], tray = $('#tray'), shut = !tray.hidden && tray.dataset.of === s.key; tray.dataset.of = s.key; tray.innerHTML = `<h3>${s.key === 'you' ? 'Your' : "Steve's"} graveyard <button class="x" aria-label="Close">✕</button></h3>`; s.grave.forEach(c => { const x = cardEl(c, 'pile'); x.style.marginLeft = 0; x.style.setProperty('--w', '92px'); tray.append(x); }); if (!s.grave.length) tray.append('Empty'); tray.style.top = s.key === 'you' ? 'auto' : '24vh'; tray.style.bottom = s.key === 'you' ? '32vh' : 'auto'; tray.hidden = shut; tray.querySelector('.x').onclick = () => { tray.hidden = true; }; }
+  if (dec) openFlag(G.log.find(d => d.n === +dec.dataset.dec)); if (t.closest('[data-close]')) togglePeek(false);
+  if (t.closest('[data-copy]')) { const d = G.log[0]; navigator.clipboard?.writeText(`Look at Steve's decision #${d.n}: ${d.what}. He said: ${d.why}`).then(() => toast('Copied. Paste it to Claude.'), () => toast("Couldn't copy.")); }
+  if (!t.closest('#menu') && !t.closest('.card')) $('#menu').hidden = true;
+});
+document.addEventListener('keydown', e => {
+  if (e.target.matches('textarea')) { if (e.key === 'Escape') $('#flagbox').hidden = true; return; } if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const k = e.key.toLowerCase(); if (k === ' ') { e.preventDefault(); if (!e.repeat) press('next'); } else if (k === 'f') openFlag(); else if (k === 'z') toggleFreeze(); else if (k === 'p') togglePeek();
+  else if (k === 'escape') { if (G.mode === 'target') aim(null); G.pick = null; for (const id of ['menu', 'tray', 'flagbox']) $('#' + id).hidden = true; render(); }
+});
+addEventListener('resize', () => render()); window.mock = { get G() { return G; } }; deal();
+</script>
+</body>
+</html>

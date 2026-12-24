@@ -12,6 +12,7 @@
  *
  * The runtime provides the environment, observations, controls and records; Steve provides the decisions.
  */
+import { PHASES, createHumanSeat } from './human-seat.mjs';
 import { buildMatchup } from './archetypes.mjs';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -99,7 +100,7 @@ export function brief(row) {
  *                        governed pipeline (table-talk.mjs talkAtTable). Chat never acts and never touches the ledger.
  */
 export function createMagicRuntime({
-  onUpdate = () => {}, fileGame = null, callModel, resolveModel = async () => 'unknown', bridgeFactory = (url) => createBridge({ url }),
+  onUpdate = () => {}, onPlay = () => {}, fileGame = null, callModel, resolveModel = async () => 'unknown', bridgeFactory = (url, opts = {}) => createBridge({ url, ...opts }),
   dir = null, log = () => {}, openTable = defaultOpenTable, openPair = defaultOpenPair, pairStallMs = 15 * 60 * 1000, talk = null, recall = null, recallKnowledge = null, snapshotKnowledge = null, lessonsFile = null, prepareWorkshopDeck = workshopDeckFile,
   deckMemoryItems = null,
 } = {}) {
@@ -108,9 +109,12 @@ export function createMagicRuntime({
   let liveTable = null;     // the open XMage table of the live game, so Stop can end its match (2026-12-23)
   let waiter = null;        // resolves when a paused game may go on
   let reviewWaiter = null;  // resolves with Brad's verdict on a proposal
+  let thaw = null;          // resolves when Brad lets a frozen Steve go on (a game against Brad)
+  const playPrefs = { every: false, stops: [] };   // where Brad's own seat stops, kept from game to game
 
   const release = () => { const w = waiter; waiter = null; w?.(); };
-  const changed = () => { try { onUpdate(snapshot()); } catch { /* a viewer never stops a game */ } };
+  const changed = () => { try { onUpdate(snapshot()); } catch { /* a viewer never stops a game */ } if (game?.opts.opponent === 'brad') playChanged(); };
+  const playChanged = () => { try { onPlay(playSnapshot()); } catch { /* same */ } };
 
   function snapshot() {
     if (!game) return { active: false, game: null };
@@ -236,6 +240,25 @@ export function createMagicRuntime({
       }
       return true;
     }
+    if (g.opts.opponent === 'brad') {
+      // Freeze: his move is chosen and checked, and hasn't gone in yet. His prompt is the same as in any benchmark game.
+      return {
+        ...control,
+        async review({ p, row, attempt, move, why }) {
+          g.upcoming = { n: row.n, turn: row.turn, context: row.context, message: row.message, why,
+            what: move ? describeMove({ ...row, attempts: [{ result: 'ok', move }] }) : 'no legal move (the runtime will pick one)',
+            options: optionNames(p), raw: attempt?.raw ?? null, held: Boolean(g.frozen) };
+          const since = Date.now();
+          while (g.frozen && !g.stop_requested) {
+            g.upcoming.held = true;
+            await new Promise(resolve => { thaw = resolve; changed(); });
+          }
+          if (g.upcoming.held) row.held_ms = Date.now() - since;   // think_ms includes it
+          g.upcoming = null;
+          return null;
+        },
+      };
+    }
     if (g.opts.run_mode === 'autonomous') {
       return { ...control, beforeOpportunity: ({ n, shouldStop }) => waitAtDecision(n, shouldStop) };
     }
@@ -301,6 +324,10 @@ export function createMagicRuntime({
     // Steve vs. Steven (2026-12-18): the opponent seat is a second instance of the same loop.
     const versusSteven = opts.opponent === 'steven';
     if (versusSteven && !(workshop && opts.launch)) throw new Error('Steve vs. Steven needs a Workshop deal opened from the cockpit.');
+    // Brad across the table (2026-12-24): his own bridge and a browser page in Steven's chair (human-seat.mjs).
+    const versusBrad = opts.opponent === 'brad';
+    if (versusBrad && !(workshop && opts.launch)) throw new Error('Deal this game from the Play page.');
+    if (versusBrad) Object.assign(opts, { run_mode: 'benchmark', file: false, calibration: false });
     const rulesData = rulesWanted ? (workshop?.rulesData ?? loadRules()) : null;
     if (opts.rules === true && !rulesData) throw new Error('The rules aren\'t built yet: run node scripts/build-rules.mjs, or deal without them.');
     opts.rules = Boolean(rulesData);
@@ -502,16 +529,32 @@ export function createMagicRuntime({
       }
     }
 
+    /** Steve's loop and Brad's chair, side by side. Brad's thinking time is never a stall. */
+    async function playAcross({ shared, table, patient }) {
+      let lost = null;
+      g.brad = createHumanSeat({ bridge: bridgeFactory(table.stevenUrl, ...patient), prefs: playPrefs, onChange: playChanged,
+        onMove: row => fs.appendFileSync(path.join(g.folder, 'brad-moves.jsonl'), `${JSON.stringify(row)}\n`) });
+      const chair = g.brad.run().catch(error => { lost = error; log(error.message); return table.endMatch?.().catch(() => {}); });
+      let res;
+      try { res = await playGame(shared); } finally { g.brad.finish(); }
+      await Promise.race([chair, delay(3000)]);
+      // Without his chair the game had one player: keep the trace, never a winner.
+      if (lost && !g.stop_requested) throw lost;
+      return res;
+    }
+
     g.done = (async () => {
       let table = null;
       try {
-        if (opts.launch && versusSteven) {
+        if (opts.launch && (versusSteven || versusBrad)) {
           // Steve vs. Steven: Steve's bridge hosts, Steven's joins by table id, and the match starts once both sit.
+          // Against Brad, the second bridge is Brad's chair.
           const lists = path.join(path.dirname(record.folder), 'workshop-lists');
           table = await openPair({
             deckType: formatSpec.deckType, gameType: formatSpec.gameType,
             terminalFile: path.resolve(record.folder, 'terminal-evidence.json'),
-            stevenTerminalFile: path.resolve(stevenRecord.folder, 'terminal-evidence.json'),
+            stevenTerminalFile: stevenRecord ? path.resolve(stevenRecord.folder, 'terminal-evidence.json') : '',
+            ...(versusBrad && { guest: 'Brad' }),
             deckFile: workshop.files?.deck.file ?? prepareWorkshopDeck(workshop.deck, lists),
             opponentFile: workshop.files?.opponent.file ?? prepareWorkshopDeck(workshop.opponent, lists),
             log: (m) => { g.starting = m; changed(); },
@@ -520,7 +563,7 @@ export function createMagicRuntime({
           liveTable = table;
           if (table.bridge) { record.amend?.(table.bridge); stevenRecord?.amend?.(table.bridge); }
           g.status = 'running';
-          g.steven.status = 'running';
+          if (g.steven) g.steven.status = 'running';
           changed();
         } else if (opts.launch) {
           // Opened from the cockpit: open the XMage table and seat Steve first.
@@ -541,7 +584,9 @@ export function createMagicRuntime({
           g.status = 'running';
           changed();
         }
-        const bridge = bridgeFactory(opts.bridge);
+        // Steve's call blocks while Brad thinks, so it may wait far longer than the usual half hour.
+        const patient = versusBrad ? [{ timeoutMs: 12 * 60 * 60 * 1000 }] : [];
+        const bridge = bridgeFactory(opts.bridge, ...patient);
         const control = controlFor(g);
         const gameRecall = workshop
           ? (baseline
@@ -576,7 +621,7 @@ export function createMagicRuntime({
           rules: rulesData ? (p, options) => rulesBlock(rulesData, p, options) : null,
         };
         if (versusSteven) { await playPair({ shared, table }); return; }
-        const res = await playGame(shared);
+        const res = versusBrad ? await playAcross({ shared, table, patient }) : await playGame(shared);
         // XMage records events from the first draw on; a game that "ended" with none never ran here. It may be an old
         // bridge answering for a finished game. Never record a winner for it, and never file it.
         if (!res.events && res.endReason === 'game_over') {
@@ -618,6 +663,72 @@ export function createMagicRuntime({
     return snapshot();
   }
 
+  /** What a prompt offered, in words. */
+  const optionNames = p => [...new Set((p?.choices ?? []).map(c => c.name ?? c.description).filter(Boolean))];
+
+  /** The Play page's whole view: Brad's own seat, and only what he could tell about Steve by looking at him. */
+  // Numbered, because the reply to a click can reach the page after a newer update did. Clock-based, so a restart still counts up.
+  let playSeq = 0;
+  function playSnapshot() {
+    const g = game?.opts.opponent === 'brad' ? game : null;
+    return {
+      seq: playSeq = Math.max(playSeq + 1, Date.now()), busy: Boolean(game?.busy), prefs: { ...playPrefs },
+      game: g ? { id: g.id, status: g.status, error: g.error, starting: g.starting ?? null, result: g.result, model: g.model,
+        deck: g.opts.deck, brad_deck: g.opts.opponent_deck, format: g.workshop?.format ?? null, conceded: Boolean(g.conceded) } : null,
+      seat: g?.brad?.view() ?? null,
+      steve: g ? { thinking: g.status === 'running' && (g.pending_n != null || Boolean(g.upcoming)), frozen: Boolean(g.frozen), held: g.upcoming?.held ? g.upcoming.n : null,
+        last: g.decisions.findLast(row => row.decided_by !== 'auto')?.n ?? null, flags: g.flags ?? [] } : null,
+    };
+  }
+
+  function needAcross() {
+    if (game?.opts.opponent !== 'brad') throw new Error('You aren’t in a game with Steve.');
+    return game;
+  }
+  const across = {
+    snapshot: playSnapshot,
+    act(id, reply) { const g = needAcross(); if (!g.brad) throw new Error('Your seat isn’t ready yet.'); g.brad.act(id, reply); return playSnapshot(); },
+    prefs({ every, stops } = {}) {
+      if (every != null) playPrefs.every = every === true;
+      if (Array.isArray(stops)) playPrefs.stops = PHASES.filter(p => stops.includes(p));
+      playChanged();
+      return playSnapshot();
+    },
+    freeze(on) { const g = needAcross(); g.frozen = on === true; const w = thaw; thaw = null; w?.(); changed(); return playSnapshot(); },
+    /** Behind the curtain, asked for only while Peek is open: his hand, the move he's about to make, and his last ones. */
+    peek() {
+      const g = needAcross();
+      const hand = (g.seatBoard ?? g.pending?.board ?? []).find(p => p.is_you)?.hand ?? [];
+      return { hand: hand.map(c => c.name), upcoming: g.upcoming ?? null, plan: g.ledger ? renderLedger(g.ledger) : '',
+        decisions: g.decisions.filter(row => row.decided_by !== 'auto').slice(-20).reverse().map(row => ({ ...brief(row), options: optionNames(row) })) };
+    },
+    /** Marks one decision with a note, in the game's folder. The full prompt stays in decisions.jsonl under the same number. */
+    flag({ n, kind = '', note = '' } = {}) {
+      const g = needAcross();
+      const row = g.decisions.find(d => d.n === n);
+      const next = g.upcoming?.n === n ? g.upcoming : null;
+      if (!row && !next) throw new Error('That decision is no longer here to flag.');
+      const b = row ? brief(row) : next;
+      const v = g.brad?.view();
+      const entry = { at: new Date().toISOString(), n, kind: String(kind).slice(0, 40), note: String(note).trim().slice(0, 1000), turn: b.turn, context: b.context, asked: b.message,
+        move: row ? b.move : next.what, why: b.why, options: optionNames(row).length ? optionNames(row) : next?.options ?? [], made: Boolean(row),
+        table: { turn: v?.turn, phase: v?.phase, step: v?.step, stack: v?.stack, combat: v?.combat, board: v?.board } };
+      fs.appendFileSync(path.join(g.folder, 'flags.jsonl'), `${JSON.stringify(entry)}\n`);
+      const { table: _, options: _o, ...kept } = entry;
+      g.flags = [...(g.flags ?? []).filter(f => f.n !== n), kept];
+      playChanged();
+      return playSnapshot();
+    },
+    async concede() {
+      const g = needAcross();
+      if (g.status !== 'running' || !g.brad) throw new Error('No game is being played.');
+      await g.brad.concede();
+      g.conceded = true;
+      g.frozen = false; const w = thaw; thaw = null; w?.();
+      return playSnapshot();
+    },
+  };
+
   function needCoaching() {
     if (!game || game.status !== 'running') throw new Error('No game is being played.');
     if (game.opts.run_mode !== 'coaching') throw new Error(`This is a ${game.opts.run_mode} game; only coaching games can be stepped or reviewed.`);
@@ -633,6 +744,7 @@ export function createMagicRuntime({
     snapshot,
     start,
     current: () => game,
+    across,
     pause(expectedGame) { needPausable(expectedGame); game.paused = true; game.step_once = false; changed(); return snapshot(); },
     resume(expectedGame) { needPausable(expectedGame); game.paused = false; game.step_once = false; release(); changed(); return snapshot(); },
     step() { needCoaching(); game.paused = true; game.step_once = true; release(); changed(); return snapshot(); },
@@ -644,6 +756,8 @@ export function createMagicRuntime({
       // waiting for the other, wakes to the game's end and stops; the CPU seats stop playing too.
       liveTable?.endMatch?.().catch(() => {});
       release();
+      { const w = thaw; thaw = null; w?.(); }
+      game.brad?.finish();
       reviewWaiter?.({ action: 'approve' });
       changed();
       return snapshot();

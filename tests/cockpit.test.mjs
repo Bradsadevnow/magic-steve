@@ -1742,3 +1742,17 @@ test('Steve winning sets off the celebration once per game, never for a loss, an
   assert.equal(fresh.gameEl.children.length, 0, 'a reloaded page does not celebrate an old win again');
   assert.equal(fresh.topline.children[0].textContent, '👑 Steve won', 'but keeps the crown');
 });
+
+test('a plan ending with no cards behind its evidence still draws (2026-12-24: a met life goal crashed the live table)', () => {
+  const node = () => ({ children: [], textContent: '', className: '', append(...c) { this.children.push(...c); } });
+  const had = globalThis.document;
+  globalThis.document = { createElement: node };
+  try {
+    const line = proof => MagicTable.prototype.endingDetail.call({}, { status: 'completed', verification: 'board', evidence: [proof] }).children.at(-1).textContent;
+    assert.equal(line({ source: 'visible_board', life: 9 }), 'Visible board: life 9');
+    assert.equal(line({ source: 'visible_board', holds: false }), 'Visible board: no longer true');
+    assert.equal(line({ source: 'visible_board', cards: [{ name: 'Doran' }], observation: 'O4' }), 'Visible board: Doran · O4');
+    assert.equal(line({ source: 'turn_structure', event: 'end_of_turn' }), 'Reached: end of turn');
+    assert.equal(line({ source: 'correlated_cast', card_name: 'Tarmogoyf' }), 'Cast: Tarmogoyf');
+  } finally { if (had === undefined) delete globalThis.document; else globalThis.document = had; }
+});

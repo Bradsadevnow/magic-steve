@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="theme-color" content="#17111e" />
+<title>Play Steve</title>
+<link rel="icon" href="/assets/steve-sticker.png" />
+<link rel="stylesheet" href="/css/headings.css" />
+<link rel="stylesheet" href="/css/shared/base.css" />
+<link rel="stylesheet" href="/css/play.css" />
+</head>
+<body>
+<div id="game" role="main">
+  <div id="felt"></div>
+  <section id="side-steve"><div class="life" id="life-steve"><img src="/assets/steve-sticker.png" alt="Steve" /><b></b><small></small></div><div class="piles" id="piles-steve"></div></section>
+  <section class="row" id="steve-seat"><div id="bubble" hidden></div>
+    <svg class="chibi" data-face="idle" viewBox="0 0 120 132" role="img" aria-label="Steve">
+      <defs><linearGradient id="hair" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3b2a50"/><stop offset="1" stop-color="#8b4fb0"/></linearGradient></defs>
+      <path class="tail" d="M96 126c20-6 21-30 9-39" fill="none" stroke="#3b2a50" stroke-width="10" stroke-linecap="round"/>
+      <path d="M20 52 22 9 50 28zM100 52 98 9 70 28z" fill="#3b2a50" stroke="#24172f" stroke-width="2.5" stroke-linejoin="round"/><path d="M27 38 28 20 41 29zM93 38 92 20 79 29z" fill="#ff9fd2"/>
+      <path d="M14 62C12 24 40 16 60 16s48 8 46 46c0 24 4 44 0 62H14c-4-18 0-38 0-62z" fill="url(#hair)" stroke="#24172f" stroke-width="2.5"/>
+      <path d="M36 132c1-24 12-30 24-30s23 6 24 30z" fill="#ff8fce" stroke="#24172f" stroke-width="2.5"/><path d="M52 104l8 7 8-7v11l-8-4-8 4z" fill="#ffe39c" stroke="#24172f" stroke-width="1.5"/>
+      <ellipse cx="60" cy="68" rx="36" ry="33" fill="#ffe7d8" stroke="#24172f" stroke-width="2"/>
+      <path d="M22 66c-2-32 18-42 38-42s40 10 38 42c-6-8-9-14-10-20-7 5-12 6-17 5l-5-9-6 10c-8 1-16-1-22-6-2 8-7 14-16 20z" fill="url(#hair)" stroke="#24172f" stroke-width="2"/>
+      <path d="M84 33l3 5 6 1-4 4 1 6-6-3-5 3 1-6-4-4 6-1z" fill="#ffd875" stroke="#24172f" stroke-width="1"/>
+      <g class="eyes"><g data-mood="idle think"><ellipse cx="44" cy="70" rx="7" ry="9" fill="#7c3fa8"/><ellipse cx="76" cy="70" rx="7" ry="9" fill="#7c3fa8"/><circle cx="46.500" cy="66" r="2.800" fill="#fff"/><circle cx="78.500" cy="66" r="2.800" fill="#fff"/></g></g>
+      <g data-mood="smug" fill="none" stroke="#54256f" stroke-width="3.500" stroke-linecap="round"><path d="M37 71q7-8 14 0M69 71q7-8 14 0"/></g>
+      <g data-mood="oops" fill="none" stroke="#54256f" stroke-width="3.500" stroke-linecap="round"><path d="M38 64l11 6-11 6M82 64l-11 6 11 6"/></g>
+      <g fill="#ff9fb8" opacity=".75"><ellipse cx="34" cy="82" rx="6" ry="3.500"/><ellipse cx="86" cy="82" rx="6" ry="3.500"/></g>
+      <g fill="none" stroke="#7a2f4c" stroke-width="2.200" stroke-linecap="round"><path data-mood="idle" d="M53 84q3.500 4 7 0q3.500 4 7 0"/><path data-mood="think" d="M56 87h8"/><path data-mood="smug" d="M52 83q8 9 16 0"/><path data-mood="oops" d="M53 89q3.500-5 7 0q3.500-5 7 0"/></g>
+    </svg><div id="backs" aria-label="Steve's hand"></div></section>
+  <section class="row" id="steve-lands"></section><section class="row" id="steve-field"></section>
+  <section class="row" id="mid"><div id="hint" aria-live="polite"></div><div id="phases"></div></section>
+  <section class="row" id="your-field"></section><section class="row" id="your-lands"></section><section class="row" id="hand"></section>
+  <section id="corner"><button class="mini" id="logbtn">📜 Log</button><button class="mini" id="concede">🏳 Concede</button><button class="mini" id="extra" hidden></button></section>
+  <section id="side-you"><div class="piles" id="piles-you"></div><div class="life" id="life-you"><b></b><small>You</small><span class="pool"></span></div></section>
+  <section id="tools"><button class="tool" id="flag">🚩 Flag that <kbd>F</kbd></button><button class="tool" id="freeze" aria-pressed="false"><span>❄ Freeze Steve</span> <kbd>Z</kbd></button><button class="tool" id="peek" aria-pressed="false">🧠 Peek <kbd>P</kbd></button></section>
+  <section id="stack"></section>
+  <section id="act"><label class="full" title="On: you're asked at every chance to respond, even with nothing to play."><input type="checkbox" id="every" /> Stop me every time</label><label class="full" title="On: after you click a card, you click the lands that pay for it. Off: the game picks lands for you."><input type="checkbox" id="bylands" /> I'll pick my lands</label><button id="alt" hidden></button><button id="go" disabled></button></section>
+</div>
+<svg id="wires"></svg><div id="zoom" hidden></div><div id="tray" hidden></div><aside id="drawer" hidden></aside><aside id="logbox" hidden></aside><div id="frost" hidden></div>
+<div id="panel" role="dialog" aria-live="polite" hidden></div><button class="mini" id="peekboard" hidden>▾ Back to the question</button>
+<div id="flagbox" hidden></div><div id="toast" role="status" hidden></div><div id="over" hidden></div>
+<section id="lobby">
+  <h1>Play Steve</h1><p class="sub">Pick a deck for each of you. Click a seat, then a deck.</p>
+  <div class="seats"><button class="seatpick" id="pick-steve" aria-pressed="false"><i>🐾 Steve plays</i><b>Pick a deck</b></button><div class="orb">VS</div><button class="seatpick" id="pick-you" aria-pressed="true"><i>⚔️ You play</i><b>Pick a deck</b></button></div>
+  <button id="dealme" disabled>Deal me in</button><p id="lobbynote" role="status"></p>
+  <div class="lobbybar"><div class="seg" id="format"><button data-f="modern">Modern</button><button data-f="commander">Commander</button></div><input id="search" type="search" placeholder="Search decks…" aria-label="Search decks" /><button class="mini" id="random">🎲 Random</button><select id="brain" aria-label="Steve's brain"><option value="local">Steve on local Gemma</option><option value="openai">Steve on GPT</option></select></div>
+  <div id="decks"></div>
+</section>
+<script type="module" src="/js/play.js"></script>
+</body>
+</html>

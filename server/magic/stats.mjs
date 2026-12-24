@@ -1,7 +1,7 @@
 import { compareRuns, resourceStats } from './diagnostics.mjs';
 // Steve's record for the Stats tab (2026-12-13, D-021): wins and how cleanly he plays, by deck, rung, colour and run
 // mode, and Brad's scores over time. Everything is counted fresh from the filed games and scores.jsonl; nothing is stored.
-import { readGames } from './record.mjs';
+import { playedByBrad, readGames } from './record.mjs';
 import { readScores } from './scores.mjs';
 import { listDecks } from './decks.mjs';
 
@@ -207,7 +207,7 @@ function summarizePlanOutcomes(finishedGames) {
 }
 
 /** Everything the Stats tab draws. `games`, `scores` and `decks` default to Steve's real files, read-only. */
-export function magicStats({ games = readGames(), scores = readScores(), decks = null, deck = null } = {}) {
+export function magicStats({ games = readGames().filter(g => !playedByBrad(g.meta)), scores = readScores(), decks = null, deck = null } = {}) {
   let shelf = decks;
   const deckInfo = name => {
     if (!name) return null;

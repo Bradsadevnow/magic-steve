@@ -45,7 +45,7 @@ import { readLearning } from './magic/learn.mjs';
 import { readReflectionTurns } from './magic/reflection.mjs';
 import { listKnowledgeProposals, reviewKnowledgeProposal } from './knowledge-proposals.mjs';
 import net from 'node:net';
-import { gamesDir, readGames } from './magic/record.mjs';
+import { gamesDir, playedByBrad, readGames } from './magic/record.mjs';
 import { plannerAudit } from './magic/planner-audit.mjs';
 import { DEFAULT_TACTICAL_REVIEW, tacticalMode } from './magic/tactical-sequence.mjs';
 import { judgeMemoryUse, listRecentGames } from './magic/memory-use.mjs';
@@ -238,6 +238,7 @@ const gameLearning = createGameLearning({
 
 const magic = createMagicRuntime({
   onUpdate: table => broadcast({ type: 'magic_update', table }),
+  onPlay: play => broadcast({ type: 'play_update', play }),
   // Environment 58: the pinned revision's items, read-only, for the planner's deck design intent (design-intent.mjs).
   deckMemoryItems: ({ deckId, branch, revision }) => getDeckMemoryRevision({ deckId, branch, revision })?.items ?? [],
   fileGame: (id, { recap = false } = {}) => fileMagicGame(id, { recap }),
@@ -742,7 +743,7 @@ const server = http.createServer(async (req, res) => {
       openai_model: getOpenAiConfig()?.chatModel ?? null,
     };
     if (reqUrl.searchParams.get('ready') === '1') return sendJson(res, 200, readiness);
-    const games = readGames().filter((g) => g.result?.winner);
+    const games = readGames().filter((g) => g.result?.winner && !playedByBrad(g.meta));
     const recent = games.slice(-8).reverse().map((g) => ({
       id: g.id,
       deck: g.meta?.deck || '?',
@@ -757,6 +758,28 @@ const server = http.createServer(async (req, res) => {
       scores: summarizeScores(readScores()),
       recent,
     });
+  }
+  // Brad's seat across from Steve (2026-12-24): what /play.html shows and sends.
+  if (pathname.startsWith('/api/play/')) {
+    if (!isLocalRequest(req) || (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`)) {
+      return sendJson(res, 403, { ok: false, error: 'The table is local only.' });
+    }
+    const action = pathname.slice('/api/play/'.length);
+    try {
+      if (req.method === 'GET' && action === 'state') return sendJson(res, 200, { ok: true, play: { ...magic.across.snapshot(), busy: commanderRuns.busy() } });
+      if (req.method === 'GET' && action === 'peek') return sendJson(res, 200, { ok: true, ...magic.across.peek() });
+      if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'Method unavailable.' });
+      const body = await readJsonBody(req, 8 * 1024);
+      const answer = play => sendJson(res, 200, { ok: true, play });
+      if (action === 'act') return answer(magic.across.act(body.id, body.reply));
+      if (action === 'prefs') return answer(magic.across.prefs(body));
+      if (action === 'freeze') return answer(magic.across.freeze(body.on));
+      if (action === 'flag') return answer(magic.across.flag(body));
+      if (action === 'concede') return answer(await magic.across.concede());
+      return sendJson(res, 404, { ok: false, error: 'No such move.' });
+    } catch (error) {
+      return sendJson(res, 400, { ok: false, error: error.message });
+    }
   }
   if (pathname.startsWith('/api/commander/')) {
     if (!isLocalRequest(req) || (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`)) {
