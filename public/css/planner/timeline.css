@@ -21,6 +21,8 @@ body.planner-popout { margin: 0; min-height: 100dvh; background: radial-gradient
 }
 .pp-overview-grid .pp-strategy { align-content: start; }
 .pp-overview-entries { display: grid; gap: 4px; align-content: start; max-height: 14rem; overflow-y: auto; }
+/* A step trail spans the whole row of the overview's grid. */
+.pp-overview-entries .pp-steps { grid-column: 1 / -1; }
 .pp-overview-entries .pp-entry { grid-template-columns: auto minmax(0, 1fr) auto; gap: 6px; align-items: baseline; }
 .pp-overview-entries .pp-id { white-space: nowrap; }
 @media (max-width: 760px) {
@@ -89,6 +91,26 @@ body.planner-popout { margin: 0; min-height: 100dvh; background: radial-gradient
 .pp-entry.type-plan { border-left-color: #c9a6ff; }
 .pp-entry.type-task { border-left-color: #81d7ed; }
 .pp-entry.type-policy { border-left-color: var(--gold); }
+.pp-entry.type-sequence { border-left-color: #8ce5b6; box-shadow: 0 0 18px #8ce5b61f; }
+/* A sequence's steps: beads on a string. Done glows mint, the next one breathes gold, a stop turns rose. */
+.pp-steps { list-style: none; display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 9px 0 3px; padding: 0; }
+.pp-step { position: relative; display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 999px;
+  border: 1px solid #c9a6ff3d; background: linear-gradient(160deg, #c9a6ff1f, #81d7ed12); font-size: .82rem; line-height: 1.25; }
+.pp-step:not(:last-child)::after { content: ''; position: absolute; left: 100%; top: 50%; width: 18px; height: 2px;
+  background: linear-gradient(90deg, #c9a6ff80, #f58ad580); }
+.pp-step-when { font-size: .7rem; opacity: .75; font-style: italic; }
+.pp-step-mark { font-weight: 700; }
+.pp-step.is-waiting { opacity: .72; }
+.pp-step.is-done { border-color: #8ce5b699; background: linear-gradient(160deg, #8ce5b633, #81d7ed1f); box-shadow: 0 0 10px #8ce5b63d; }
+.pp-step.is-done::after { background: #8ce5b6 !important; box-shadow: 0 0 6px #8ce5b6; }
+.pp-step.is-done .pp-step-mark { color: #8ce5b6; }
+.pp-step.is-next, .pp-step.is-running { border-color: var(--gold); background: linear-gradient(160deg, #ffd98a38, #f58ad524); animation: pp-step-glow 2.2s ease-in-out infinite; }
+.pp-step.is-next .pp-step-mark, .pp-step.is-running .pp-step-mark { color: var(--gold); }
+.pp-step.is-failed, .pp-step.is-unclear { border-color: #ff8fa8a8; background: #ff8fa824; }
+.pp-step.is-failed .pp-step-mark, .pp-step.is-unclear .pp-step-mark { color: #ff8fa8; }
+.pp-step.is-changed { border-style: dashed; }
+@keyframes pp-step-glow { 0%, 100% { box-shadow: 0 0 6px #ffd98a40; } 50% { box-shadow: 0 0 18px #ffd98a8c; } }
+@media (prefers-reduced-motion: reduce) { .pp-step { animation: none !important; } }
 .pp-entry.status-completed { opacity: .6; }
 .pp-entry.sched-ready { box-shadow: 0 0 12px #8ce5b633; }
 .pp-entry-top { display: flex; gap: 7px; align-items: baseline; }

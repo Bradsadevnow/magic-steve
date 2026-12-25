@@ -28,6 +28,7 @@ import { recentNote, pressureLines } from './table-view.mjs';
 import { combatRestriction } from './static-facts.mjs';
 import { cardByName, loadCatalog } from './catalog.mjs';
 import { HOLD_ACTIONS, choiceActionKind } from './action-kinds.mjs';
+import { describeStep, readSteps, stepKey } from './steps.mjs';
 
 export const LIMITS = { goals: 3, plans: 4, text: 140, cards: 3 };
 // defend (environment 29): keep creatures home to block. Steve reached for "Keep Ragavan untapped to block Constructs"
@@ -52,8 +53,8 @@ const OPS = ['establish', 'keep', 'revise', ...Object.keys(CLOSERS), 'assess', '
 export const THREAT_LEVELS = ['high', 'medium', 'low'];
 export const INTENTS = ['attack', 'disrupt', 'avoid', 'ignore'];
 const INTENT_WORDS = { attack: 'send attacks at them', disrupt: 'answer their board with removal or blockers', avoid: "don't provoke them", ignore: 'no special treatment' };
-const ENTRY_ID = /^(goal|strategy|objective|plan|task|policy)[1-9][0-9]*$/u;
-const ENTRY_TYPES = ['strategy', 'objective', 'plan', 'task', 'policy'];
+const ENTRY_ID = /^(goal|strategy|objective|plan|task|sequence|policy)[1-9][0-9]*$/u;
+const ENTRY_TYPES = ['strategy', 'objective', 'plan', 'task', 'sequence', 'policy'];
 const OP_ALIASES = { update: 'revise', remove: 'abandon' };
 
 /**
@@ -70,6 +71,17 @@ const OP_ALIASES = { update: 'revise', remove: 'abandon' };
  */
 function resolveReplyRefs(ledger, op, { labels, labelCount, isEstablish, resolutions, before, refusedTypes = new Set(), replyTypes = new Set() }) {
   const out = { ...op };
+  // Environment 93: what he will do this turn doesn't depend on which entry it is filed under. Replayed on Gemma, 3 of 13
+  // good sequences were lost because the objective in the same reply was refused. It goes under the strategy instead.
+  if (ledger.sequences && isEstablish && op.type === 'sequence' && op.for != null) {
+    const known = labels.get(String(op.for));
+    const id = known?.status === 'created' ? known.assigned : String(op.for);
+    const entry = find(ledger, id);
+    const usable = entry?.status === 'active' && ['strategy', 'objective'].includes(entry.type);
+    resolutions.push({ field: 'for', original: String(op.for), resolved: usable ? id : null, outcome: usable ? 'label_resolved' : 'filed_under_strategy' });
+    if (usable) out.for = id; else delete out.for;
+    return { op: out };
+  }
   const one = (field, value) => {
     const v = String(value);
     const known = labels.get(v);
@@ -254,7 +266,7 @@ export function normalizeOp(raw, ledger = null) {
   }
   // Environment 41: an establish with no "type" whose id names one ("id": "objective5") is that type.
   if (String(op.op ?? '').trim().toLowerCase() === 'establish' && op.type == null && op.id != null) {
-    const prefix = /^(strategy|objective|plan|task|policy)[1-9][0-9]*$/u.exec(String(op.id))?.[1];
+    const prefix = /^(strategy|objective|plan|task|sequence|policy)[1-9][0-9]*$/u.exec(String(op.id))?.[1];
     if (prefix) { op.type = prefix; transforms.push(`"type" read as "${prefix}" from "id": "${op.id}"`); }
   }
   // Environment 41: Gemma wrote its labels as "plan_id": "plan2" on a plan establish (6 times across its games), and
@@ -339,8 +351,13 @@ const BIND_ID = /^(?:game|turn|(?:strategy|objective|plan)[1-9][0-9]*)$/u;
 // Environment 42: a knowledge id starts k<digit> or k_ (k3@r1, k_7ab7f9f0-818@r5); "knowledge" alone is not a citation.
 const SOURCE_ID = /^(?:k[0-9_][a-z0-9_-]*(?:@r\d+)?|knowledge:[a-z0-9_-]+(?:@r\d+)?|m\d+(?:@r\d+)?|rule:[0-9.a-z]+)$/iu;
 const CARD_ID = /^p[0-9]+$/u;
-const COMMANDER_PARENTS = { strategy: 'goal', objective: 'strategy', plan: 'objective', task: 'plan', policy: null };
-const COMMANDER_LIMITS = { strategy: 1, objective: 3, plan: 4, task: 5, policy: 5 };
+const COMMANDER_PARENTS = { strategy: 'goal', objective: 'strategy', plan: 'objective', task: 'plan', sequence: null, policy: null };
+const COMMANDER_LIMITS = { strategy: 1, objective: 3, plan: 4, task: 5, sequence: 1, policy: 5 };
+/** Environment 93: a hold lasts this many rounds unless he renews it (29 accepted holds in the environment-90 batch: 11
+ * lasted five turns or more, 8 were still on at the end). */
+export const HOLD_ROUNDS = 3;
+/** "when" tags that stop being true as the game goes on, so a hold under only these already says when it ends. */
+const SELF_ENDING_TAGS = new Set(['early_game', 'mid_game', 'mana_short']);
 const COMMANDER_PROPOSED_LIMITS = { objective: 3 };
 const NON_PRIORITY_OPEN_DECISIONS = new Set([
   'declare_attackers', 'declare_blockers', 'mulligan', 'target', 'discard', 'mana', 'combat', 'choice', 'boolean', 'multi_amount',
@@ -348,13 +365,15 @@ const NON_PRIORITY_OPEN_DECISIONS = new Set([
 const VACUOUS_POLICY_TEXT = /^(?:no policy|none|n\/a|na|nothing|null|empty|default|no policies|-)$/iu;
 const GAIN_CONTROL_INTENT = /\b(?:steal|gain control|take control|control magic|commandeer|act of treason|claim)\b/iu;
 
-export function createLedger({ commander = false } = {}) {
+export function createLedger({ commander = false, sequences = false } = {}) {
   if (commander) return {
     commander: true,
+    // Environment 93: strategy, objective, sequence and policy. Ledgers without it are the plan-and-task ones before it.
+    ...(sequences && { sequences: true, step_failures: [], sequence_state: { locked_turn: null, returns: { turn: null, count: 0 }, waiting: null } }),
     revision: 1,
     entries: [{ id: 'goal1', type: 'goal', status: 'active', established_turn: null, closed_turn: null,
       versions: [{ v: 1, text: 'Win the current game' }], history: [] }],
-    next: { strategy: 1, objective: 1, plan: 1, task: 1, policy: 1 }, flags: [], nextFlag: 1,
+    next: { strategy: 1, objective: 1, plan: 1, task: 1, ...(sequences && { sequence: 1 }), policy: 1 }, flags: [], nextFlag: 1,
     table: {},
   };
   return { revision: 1, entries: [], next: { goal: 1, plan: 1 }, flags: [], nextFlag: 1 };
@@ -840,6 +859,11 @@ function criteriaFor(type, criteria, board = null, text = '') {
   // criterion; "name": "land" on a control criterion is the card type.
   criteria = criteria.map(c => {
     if (!isPlainObject(c)) return c;
+    // Environment 93: {"kind": "control", "card": "Doran"} borrows the word a sequence step uses for its card.
+    if (['control', 'cast', 'counters'].includes(c.kind) && typeof c.card === 'string' && c.name === undefined) {
+      const { card, ...rest } = c;
+      c = { ...rest, name: card };
+    }
     // Environment 91: {"kind": "count", "type": "creature", "min": 3} counts permanents, and "min" there is "count".
     const permanents = /^(?:land|creature|artifact|enchantment|planeswalker)s?$/iu;
     if (c.kind === 'count' && c.zone === undefined && permanents.test(String(c.type ?? ''))) c = { ...c, kind: 'control' };
@@ -881,7 +905,7 @@ function criteriaFor(type, criteria, board = null, text = '') {
     });
   }
   if (type === 'objective' && criteria.some(c => c.kind === 'cast')) {
-    return { error: `"cast" criteria are for tasks; an objective is checked on the board with "control", "life", "zone_count" or "counters". ${shape}.` };
+    return { error: `"cast" criteria are not for objectives: a cast is a play (a step or a task), and an objective is checked on the board with "control", "life", "zone_count" or "counters". ${shape}.` };
   }
   const clean = [];
   for (const raw of criteria) {
@@ -1365,13 +1389,13 @@ export function normalizePolicySpec(ledger, op, board, { issuer = 'steve', previ
     if (named.length === 1) bindRaw = named[0];
   }
   const bind = words(String(bindRaw));
-  if (!BIND_ID.test(bind)) return { error: 'Policy lifetime "bind" must be "game", "turn", or an active strategy/objective/plan id.' };
+  if (!BIND_ID.test(bind)) return { error: 'Policy lifetime "bind" must be "game", "turn", or the id of an active entry such as your strategy or an objective.' };
   if (bind !== 'game' && bind !== 'turn') {
     const target = find(ledger, bind);
     const targetOk = target && ['strategy', 'objective', 'plan'].includes(target.type) &&
       (target.status === 'active' || (target.type === 'objective' && target.status === 'proposed'));
     if (!targetOk) {
-      return { error: `Policy lifetime "bind" target "${bind}" is not an active strategy, objective, or plan.` };
+      return { error: `Policy lifetime "bind" target "${bind}" is not an active strategy or objective (or plan).` };
     }
   }
   const review_on = rawLife?.review_on !== undefined || op.review_on !== undefined
@@ -1438,7 +1462,8 @@ export function normalizePolicySpec(ledger, op, board, { issuer = 'steve', previ
   const handIds = new Set(((board ?? []).find(s => s?.is_you)?.hand ?? []).map(c => String(c.id)));
   const heldFrom = kind === 'hold' && checkedCards.cards.length && checkedCards.cards.every(c => handIds.has(String(c.id))) ? 'hand' : null;
   if (ledger?.commander && kind === 'hold') {
-    if (!release) return { error: 'A hold needs "release": when it stops binding, like {"mana": 4} for "until four lands are untapped" or {"tags": ["facing_attack", "low_life"]} for "until it is needed to survive". A hold with no release is an excuse never to play the card.', fields: ['release'] };
+    // Environment 93: under tags that end by themselves the hold already says when it stops.
+    if (!release && !(ledger.sequences && when.every(t => SELF_ENDING_TAGS.has(t)))) return { error: 'A hold needs "release": when it stops binding, like {"mana": 4} for "until four lands are untapped" or {"tags": ["facing_attack", "low_life"]} for "until it is needed to survive". A hold with no release is an excuse never to play the card.', fields: ['release'] };
     const held = new Set(checkedCards.cards.map(c => String(c.id)));
     // An exact repeat of an existing hold falls through to deduplication, which reuses it.
     const other = (ledger.entries ?? []).find(e => e.type === 'policy' && e.status === 'active' && e.id !== selfId
@@ -1511,9 +1536,78 @@ function findDuplicateCommanderEntry(ledger, { type, parentId, op, criteria, req
   return null;
 }
 
-function commanderEntry(ledger, op, { turn, board, planning, issuer = 'steve', rulesData = null, refusedTypes = new Set() }) {
+/**
+ * Environment 93: an objective about staying alive or keeping something, whose condition already holds, means "keep it
+ * true". 98 objectives and tasks were refused as "already met" in the environment-90 batch: "Stall until I can cast a
+ * finisher" and "Survive the next two rounds of combat" over a life floor he was above. Text that names one opponent turn
+ * or combat ends there; anything longer or open is kept until the strategy ends. A "Survive" floor he is already under
+ * ("at least 10" at 8 life) is read as staying alive.
+ */
+function keepTrueReading(op, criteria, board) {
+  if (!Array.isArray(board) || !criteria.length) return;
+  const text = String(op.text ?? '');
+  const keeping = /\b(?:surviv\w*|stall\w*|stay(?:ing)? alive|hold out|maintain|keep|preserve|protect|prevent)\b/iu.test(text);
+  const floors = criteria.every(c => c.kind === 'life' && c.player === 'you' && c.min != null);
+  const life = Number(board.find(s => s?.is_you)?.life);
+  const surviving = /^\s*surviv/iu.test(text);
+  if (surviving && floors && ['until', 'maintain', undefined, null].includes(op.mode) && life > 0) {
+    for (const c of criteria) if (c.min > life) { c.normalized = `a floor of ${c.min} is above your life (${life}); read as staying alive`; c.min = 1; }
+  }
+  if (op.mode != null || op.until != null || !(keeping || floors) || !describeCriteriaAlreadyMet(criteria, board)) return;
+  const duel = board.filter(s => s && !s.is_you).length === 1;
+  const several = /\b(?:two|three|four|five|several|\d+)\s+(?:more\s+)?(?:rounds?|turns?|combats?|attacks?)\b/iu.test(text);
+  if (!several && duel && /\b(?:opponent|mage)(?:['’]s)? (?:next )?turn\b/iu.test(text) && !/combat|attack/iu.test(text)) { op.mode = 'until'; op.until = 'my_next_turn'; }
+  else if (!several && !/\buntil i\b/iu.test(text) && /\bnext\b.*\b(?:combat|attack)\b/iu.test(text)) { op.mode = 'until'; op.until = 'end_of_opponent_combat'; }
+  else op.mode = 'maintain';
+}
+
+/** A sequence (environment 93): ordered steps, one at a time. A new one replaces the open one, whose record stays. */
+function sequenceEntry(ledger, op, { turn, board, planning, issuer, stepCheck = null }) {
+  if (turn != null && ledger.sequence_state?.locked_turn === turn) return { error: 'No new sequence this turn: the same step kept failing. The rest of this turn is played one choice at a time.', fields: ['type'], admission: 'locked' };
+  const err = checkText(op.text ?? 'This turn', 'sequence');
+  if (err) return { error: err, fields: ['text'] };
+  const read = readSteps(op.steps, board, { failures: ledger.step_failures, turn });
+  if (read.error) return { error: read.error, fields: ['steps'], ...(read.code && { admission: read.code }) };
+  // The first step has to be possible where he is planning; later ones are checked when their turn comes.
+  const blocked = stepCheck?.(read.steps[0]) ?? null;
+  if (blocked) return { error: `Step 1 (${describeStep(read.steps[0])}) can't start now: ${blocked}`, fields: ['steps'] };
+  const strategy = active(ledger, 'strategy')[0] ?? null;
+  let parent = op.for != null ? find(ledger, String(op.for)) : null;
+  if (op.for != null && (!parent || !['strategy', 'objective'].includes(parent.type) || parent.status !== 'active')) {
+    const open = [...active(ledger, 'objective'), ...active(ledger, 'strategy')];
+    return { error: `A sequence's "for" is an open objective or your strategy${open.length ? `: ${open.map(e => `${e.id} "${current(e).text}"`).join('; ')}` : ''}. "${op.for}" isn't one; you may leave "for" out.`, fields: ['for'] };
+  }
+  parent ??= strategy ?? find(ledger, 'goal1');
+  const old = active(ledger, 'sequence')[0] ?? null;
+  const same = old && !(old.progress?.cursor > 0) && current(old).steps.map(stepKey).join('>') === read.steps.map(stepKey).join('>');
+  if (same) return { reused: old, change: { op: 'keep', id: old.id, type: 'sequence', admission: 'deduplicated', reused: true, why: words(op.why) } };
+  const id = `sequence${ledger.next.sequence++}`;
+  const why = words(op.why);
+  const text = words(op.text ?? '') || read.steps.map(describeStep).join(', ').slice(0, LIMITS.text);
+  const entry = { id, type: 'sequence', parent: parent.id, status: 'active', established_turn: turn, closed_turn: null,
+    versions: [{ v: 1, text, why, turn, criteria: [], steps: read.steps }],
+    progress: { cursor: 0, steps: read.steps.map(() => ({ status: 'waiting' })) },
+    history: [{ op: 'establish', turn, why, by: issuer === 'operator' ? 'operator' : 'steve', planning }] };
+  return { entry, replaces: old, change: { op: 'establish', id, type: 'sequence', text, why, status: 'active', admission: 'accepted', steps: read.steps.map(describeStep), ...(read.notes.length && { step_notes: read.notes }), grounding: { parent: parent.id } } };
+}
+
+/** The runner closes a sequence: finished, stopped by a failure, or out of date. Its objective is not touched. */
+export function closeSequence(ledger, id, status, why, { turn = null, decision = null } = {}) {
+  const entry = find(ledger, id);
+  if (!entry || entry.status !== 'active') return [];
+  closeCommander(entry, status, { turn, decision, by: 'engine', why, evidence: (entry.progress?.steps ?? []).filter(s => s.status === 'done').map(s => ({ source: 'step_receipt', text: s.text, decision: s.n })) });
+  const bound = cascadeBoundPolicies(ledger, new Set([id]), status, { turn, decision });
+  ledger.revision = (ledger.revision ?? 1) + 1;
+  return bound;
+}
+
+function commanderEntry(ledger, op, { turn, board, planning, issuer = 'steve', rulesData = null, refusedTypes = new Set(), stepCheck = null }) {
   const type = op.type;
-  if (!Object.hasOwn(COMMANDER_PARENTS, type)) return { error: 'Establish a strategy, objective, plan, task, or policy.', fields: ['type'] };
+  if (ledger.sequences) {
+    if (type === 'sequence') return sequenceEntry(ledger, op, { turn, board, planning, issuer, stepCheck });
+    if (type === 'plan' || type === 'task') return { error: `There are no ${type}s any more. What you will do, in order, is one "sequence" with "steps": {"op": "establish", "type": "sequence", "text": "...", "steps": [{"do": "play", "card": "..."}, {"do": "cast", "card": "...", "target": "..."}]}. What the board should look like is an objective.`, fields: ['type'] };
+  }
+  if (!Object.hasOwn(COMMANDER_PARENTS, type) || type === 'sequence') return { error: `Establish a strategy, objective, ${ledger.sequences ? 'sequence' : 'plan, task,'} or policy.`, fields: ['type'] };
   const error = checkText(op.text, type);
   if (error) return { error, fields: ['text'] };
   const atomicErr = checkAtomicTaskText(type, op.text);
@@ -1567,6 +1661,7 @@ function commanderEntry(ledger, op, { turn, board, planning, issuer = 'steve', r
     op.mode = 'until';
     op.until = 'my_next_turn';
   }
+  if (type === 'objective' && ledger.sequences) keepTrueReading(op, criteria.criteria, board);
   const temporal = ['objective', 'task'].includes(type) ? temporalSpec(type, op, criteria.criteria, board) : { mode: 'achieve', until: null };
   if (temporal.error) return { error: temporal.error, fields: ['mode', 'until'] };
   const assumed = assumptionsSpec(type, op.assumptions, board);
@@ -1651,7 +1746,7 @@ function commanderEntry(ledger, op, { turn, board, planning, issuer = 'steve', r
     }
   }
 
-  if (type === 'objective') {
+  if (type === 'objective' && !ledger.sequences) {
     if (proposed(ledger, 'objective').length >= COMMANDER_PROPOSED_LIMITS.objective) {
       return { error: `Too many proposed objectives (${COMMANDER_PROPOSED_LIMITS.objective}); attach a plan or abandon one first.`, fields: ['type'] };
     }
@@ -1673,7 +1768,7 @@ function commanderEntry(ledger, op, { turn, board, planning, issuer = 'steve', r
   const id = `${type}${ledger.next[type]++}`;
   const why = words(op.why);
   const by = issuer === 'operator' ? 'operator' : 'steve';
-  const initialStatus = type === 'objective' ? 'proposed' : 'active';
+  const initialStatus = type === 'objective' && !ledger.sequences ? 'proposed' : 'active';
   const version = { v: 1, text: words(op.text), why, turn, criteria: criteria.criteria,
     ...(temporal.mode !== 'achieve' && { mode: temporal.mode, ...(temporal.until && { until: temporal.until }) }),
     ...(assumed.assumptions && { assumptions: assumed.assumptions }),
@@ -1758,7 +1853,7 @@ export function checkAtomicTaskText(type, text) {
 
 function taskWindow(type, window) {
   if (window == null || window === '') return { window: null };
-  if (type !== 'task') return { error: 'Only tasks can specify an execution "window".' };
+  if (type !== 'task') return { error: type === 'objective' ? 'An objective has no "window": when to do something belongs to the play itself, not to the state you want.' : 'Only tasks can specify an execution "window".' };
   const w = String(window).trim().toLowerCase();
   if (!TASK_WINDOWS.includes(w)) {
     return { error: `Task "window" must be one of ${TASK_WINDOWS.join(', ')}.` };
@@ -1822,6 +1917,7 @@ function closeCommander(entry, status, { turn, why, by, planning = null, decisio
 
 function reconcileObjectives(ledger, { turn = null, planning = null, decision = null } = {}) {
   const changes = [];
+  if (ledger.sequences) return changes; // an objective stands on its own; no plan holds it up (environment 93)
   const activePlansByObjective = new Set(active(ledger, 'plan').map((p) => p.parent).filter(Boolean));
   for (const obj of proposed(ledger, 'objective')) {
     if (!activePlansByObjective.has(obj.id)) continue;
@@ -1849,7 +1945,7 @@ function reconcileObjectives(ledger, { turn = null, planning = null, decision = 
 
 function validateCommanderHierarchy(ledger) {
   for (const entry of working(ledger)) {
-    const parentType = COMMANDER_PARENTS[entry.type];
+    const parentType = entry.type === 'sequence' ? find(ledger, entry.parent)?.type : COMMANDER_PARENTS[entry.type];
     if (!parentType) continue;
     const parent = find(ledger, entry.parent);
     const parentValid = parent && parent.type === parentType &&
@@ -1907,9 +2003,9 @@ export function blockerSpendingWork(ledger, pressure) {
   if (!ids.size) return [];
   const out = [];
   for (const e of ledger?.entries ?? []) {
-    if (e.type !== 'task' || e.status !== 'active') continue;
+    if (!['task', 'sequence'].includes(e.type) || e.status !== 'active') continue;
     const v = current(e);
-    const text = `${v.text ?? ''} ${JSON.stringify(v.uses ?? '')}`;
+    const text = `${v.text ?? ''} ${JSON.stringify(v.uses ?? '')}${(v.steps ?? []).map(s => ` ${describeStep(s)} ${s.id ?? ''}`).join(';')}`;
     if (!/\b(tap|crew|station|sacrific)/iu.test(text)) continue;
     const hit = [...ids].find(id => new RegExp(`\\b${id}\\b`, 'u').test(text))
       ?? (pressure.blockers.find(b => text.includes(b.name))?.id);
@@ -1942,7 +2038,7 @@ export function tableReadText(ledger, board = null) {
   return lines.length > 1 ? lines.join('\n') : '';
 }
 
-export function applyOps(ledger, ops, { turn = null, board = null, planning = null, decision = null, issuer = 'steve', rulesData = null, priorLabels = null } = {}) {
+export function applyOps(ledger, ops, { turn = null, board = null, planning = null, decision = null, issuer = 'steve', rulesData = null, priorLabels = null, stepCheck = null } = {}) {
   const next = clone(ledger);
   const by = issuer === 'operator' ? 'operator' : 'steve';
   const applied = [];
@@ -2046,12 +2142,16 @@ export function applyOps(ledger, ops, { turn = null, board = null, planning = nu
 
     if (kind === 'establish') {
       if (next.commander) {
-        const result = commanderEntry(next, op, { turn, board, planning, issuer, rulesData, refusedTypes });
+        const result = commanderEntry(next, op, { turn, board, planning, issuer, rulesData, refusedTypes, stepCheck });
         if (result.error) { refuse(op, result.error, result); continue; }
         if (result.reused) {
           touched.add(result.reused.id);
           applied.push(result.change);
           continue;
+        }
+        if (result.replaces) {
+          closeCommander(result.replaces, 'abandoned', { turn, why: `Replaced by ${result.entry.id}.`, by, planning, decision });
+          applied.push({ op: 'abandoned', id: result.replaces.id, why: `Replaced by ${result.entry.id}.`, cascade: true, ending: result.replaces.ending });
         }
         next.entries.push(result.entry);
         touched.add(result.entry.id);
@@ -2123,7 +2223,7 @@ export function applyOps(ledger, ops, { turn = null, board = null, planning = nu
     if (kind === 'keep') {
       // Environment 66: entries he doesn't mention stay as they are, so a keep only answers a flag. Any other keep
       // is accepted and recorded as a no-op, not refused: a refusal would cost a retry for nothing.
-      if (next.commander && !openFlags(next).some(f => f.plan === id)) {
+      if (next.commander && !openFlags(next).some(f => f.plan === id) && !(next.sequences && turn != null && holdRoundsLeft(entry, turn) != null)) {
         touched.add(id);
         applied.push({ op: 'keep', id, why, noop: 'not flagged: entries you leave out stay as they are' });
         continue;
@@ -2131,6 +2231,21 @@ export function applyOps(ledger, ops, { turn = null, board = null, planning = nu
       entry.history.push({ op: 'keep', turn, why, by, planning });
       touched.add(id);
       applied.push({ op: 'keep', id, why });
+      continue;
+    }
+
+    // Environment 93: a revise with new steps is a new sequence in its place; the old one's record stays as it was.
+    if (kind === 'revise' && entry.type === 'sequence') {
+      if (op.steps == null) { refuse(op, `Revising ${id} means giving its new "steps". Leave it out to keep it as it is.`, { fields: ['steps'] }); continue; }
+      const made = sequenceEntry(next, { text: op.text ?? current(entry).text, steps: op.steps, why, for: op.for ?? entry.parent }, { turn, board, planning, issuer, stepCheck });
+      if (made.error) { refuse(op, made.error, made); continue; }
+      touched.add(id);
+      if (made.reused) { applied.push(made.change); continue; }
+      closeCommander(entry, 'abandoned', { turn, why: `Replaced by ${made.entry.id}.`, by, planning, decision });
+      applied.push({ op: 'abandoned', id, why: `Replaced by ${made.entry.id}.`, cascade: true, ending: entry.ending });
+      next.entries.push(made.entry);
+      touched.add(made.entry.id);
+      applied.push(made.change);
       continue;
     }
 
@@ -2259,6 +2374,10 @@ export function applyOps(ledger, ops, { turn = null, board = null, planning = nu
     if (next.commander) {
       const outcome = kind === 'achieve' ? 'completed' : status;
       if (!why) { refuse(op, `Explain why ${op.id ?? 'this entry'} ended: add "why" to the ${kind} op${op.note ? ' ("note" is read as "why" only when it is the op\'s only text)' : ''}.`, { fields: ['why'] }); continue; }
+      if (outcome === 'completed' && entry.type === 'sequence') {
+        refuse(op, `${id} completes when the game shows its last step done. To drop what is left of it, use {"op": "abandon", "id": "${id}", "why": "..."}.`);
+        continue;
+      }
       if (outcome === 'completed' && ['objective', 'task'].includes(entry.type)) {
         refuse(op, 'An objective or task completes when XMage evidence meets its criteria.');
         continue;
@@ -2388,6 +2507,12 @@ function cascadeChildren(ledger, closedIds, status, context) {
   for (const child of working(ledger)) {
     if (!child.parent || !closedIds.has(child.parent)) continue;
     const parent = find(ledger, child.parent);
+    // Environment 93: the board meeting an objective part-way through a sequence doesn't end the sequence. It goes on
+    // under the strategy; only the strategy's own ending takes it along.
+    if (child.type === 'sequence' && parent?.type === 'objective') {
+      const strategy = active(ledger, 'strategy').find(s => s.id === parent.parent && !closedIds.has(s.id));
+      if (strategy) { child.parent = strategy.id; continue; }
+    }
     const why = `Parent ${child.parent} ${parent?.status ?? status}.`;
     closeCommander(child, status, { ...context, by: 'cascade', why });
     closedIds.add(child.id);
@@ -2409,12 +2534,15 @@ function cascadeBoundPolicies(ledger, closedIds, status, context) {
 }
 
 /** Expire active policies bound to a previous turn. Mutates ledger and increments revision on change. */
-export function expireTurnPolicies(ledger, turn) {
+export function expireTurnPolicies(ledger, turn, { ownTurn = true } = {}) {
   if (!ledger?.commander || !Number.isInteger(turn)) return [];
   const expired = [];
   for (const pol of active(ledger, 'policy')) {
     const v = current(pol);
     if (v?.lifetime?.bind !== 'turn') continue;
+    // Environment 93: planned in his own turn, "turn" must still cover the opponent's next one, which belongs to the next
+    // round when the opponent goes first. It ends when his own turn comes round again.
+    if (ledger.sequences && !ownTurn && pol.established_turn >= turn - 1) continue;
     if (pol.established_turn != null && pol.established_turn < turn) {
       closeCommander(pol, 'completed', { turn, by: 'engine', why: `Turn ${pol.established_turn} ended.` });
       expired.push({ id: pol.id, type: pol.type, text: v.text, ...pol.ending });
@@ -2422,6 +2550,30 @@ export function expireTurnPolicies(ledger, turn) {
   }
   if (expired.length) ledger.revision = (ledger.revision ?? 1) + 1;
   return expired;
+}
+
+/**
+ * Environment 93: a hold ends after HOLD_ROUNDS rounds unless he keeps it, so none lasts by being forgotten. Checked on
+ * his own turn. Operator holds and holds bound to a turn keep their own endings.
+ */
+export function expireHolds(ledger, turn, { decision = null } = {}) {
+  if (!ledger?.sequences || !Number.isInteger(turn)) return [];
+  const expired = [];
+  for (const pol of active(ledger, 'policy')) {
+    if (holdRoundsLeft(pol, turn) == null || holdRoundsLeft(pol, turn) > 0) continue;
+    closeCommander(pol, 'completed', { turn, decision, by: 'engine', why: `Held for ${HOLD_ROUNDS} rounds without being renewed.` });
+    expired.push({ id: pol.id, type: pol.type, text: current(pol).text, ...pol.ending });
+  }
+  if (expired.length) ledger.revision = (ledger.revision ?? 1) + 1;
+  return expired;
+}
+
+/** Rounds until a hold expires, or null for a policy that doesn't. A keep or a revise renews it. */
+export function holdRoundsLeft(pol, turn) {
+  const v = current(pol);
+  if (pol.type !== 'policy' || (v.constraint?.kind ?? v.kind) !== 'hold' || (pol.authority ?? v.authority) === 'operator' || v.lifetime?.bind === 'turn') return null;
+  const renewed = Math.max(pol.established_turn ?? turn, ...(pol.history ?? []).filter(h => ['keep', 'revise', 'establish'].includes(h.op)).map(h => h.turn ?? 0));
+  return renewed + HOLD_ROUNDS - turn;
 }
 
 /** Raise review flags for active policies whose review_on trigger tags are observed. Mutates ledger. */
@@ -2888,10 +3040,19 @@ function temporalLabel(v) {
   return 'confirm';
 }
 
-export function renderLedger(ledger) {
+const ledgerHeading = ledger => (ledger.sequences ? 'Goal, strategy, objectives, sequence and policies:' : 'Goal, strategy, objectives, plans, tasks and policies:');
+/** " [2 of 4 steps done; next: cast Tarmogoyf]" on a sequence's ledger line, "" elsewhere. */
+function stepsText(entry) {
+  const steps = current(entry)?.steps;
+  if (entry.type !== 'sequence' || !steps || entry.status !== 'active') return '';
+  const at = entry.progress?.cursor ?? 0;
+  return ` [${at} of ${steps.length} steps done${steps[at] ? `; next: ${steps.slice(at).map(describeStep).join(', then ')}` : ''}]`;
+}
+
+export function renderLedger(ledger, { turn = null } = {}) {
   if (ledger.commander) {
     const twins = new Map(duplicateTasks(ledger).flatMap(ids => ids.map(id => [id, ids.filter(x => x !== id)])));
-    const lines = ['Goal, strategy, objectives, plans, tasks and policies:'];
+    const lines = [ledgerHeading(ledger)];
     const open = working(ledger);
     const parents = new Set(open.map(entry => entry.parent));
     for (const entry of ledger.entries.filter(item => item.status === 'active' || item.status === 'proposed' || parents.has(item.id))) {
@@ -2904,7 +3065,9 @@ export function renderLedger(ledger) {
       const after = (v.after?.length && entry.status === 'active' ? ` | after ${v.after.join(', ')}` : '') + usesText(v, entry);
       const statusSuffix = entry.status === 'active' ? criteria : (entry.status === 'proposed' ? `${criteria} [proposed · needs plan]` : ` [${entry.status}]`);
       const twin = twins.has(entry.id) ? ` [duplicate of ${twins.get(entry.id).join(', ')}: same criteria; keep one, abandon the rest]` : '';
-      lines.push(`  ${entry.id}${scope}${bracket}: ${v.text}${statusSuffix}${after}${twin}${assumptionsText(v, entry)}`);
+      const left = ledger.sequences && turn != null && entry.status === 'active' ? holdRoundsLeft(entry, turn) : null;
+      const ends = left != null ? ` [ends ${left <= 1 ? 'next round' : `in ${left} rounds`} unless you keep it]` : '';
+      lines.push(`  ${entry.id}${scope}${bracket}: ${v.text}${statusSuffix}${after}${stepsText(entry)}${ends}${twin}${assumptionsText(v, entry)}`);
     }
     for (const f of openFlags(ledger)) {
       if (f.kind === 'premise_contradiction' && f.scope === 'strategy') {
@@ -2944,7 +3107,7 @@ export function renderLedger(ledger) {
  */
 export function renderFilteredLedger(ledger, policyTrace = null) {
   if (!ledger?.commander || !policyTrace?.entries) return renderLedger(ledger);
-  const lines = ['Goal, strategy, objectives, plans, tasks and policies:'];
+  const lines = [ledgerHeading(ledger)];
   const open = active(ledger);
   const parents = new Set(open.map(entry => entry.parent));
   const traceById = new Map(policyTrace.entries.map(e => [e.id, e]));
@@ -2955,7 +3118,7 @@ export function renderFilteredLedger(ledger, policyTrace = null) {
     const cards = v.cards?.length ? ` [${v.kind}: ${cardList(v.cards)}]` : '';
     const criteria = v.criteria?.length ? ` | ${temporalLabel(v)} ${JSON.stringify(v.criteria)}` : '';
     const after = (v.after?.length && entry.status === 'active' ? ` | after ${v.after.join(', ')}` : '') + usesText(v, entry);
-    lines.push(`  ${entry.id}${scope}${cards}: ${v.text}${entry.status === 'active' ? criteria : ` [${entry.status}]`}${after}${assumptionsText(v, entry)}`);
+    lines.push(`  ${entry.id}${scope}${cards}: ${v.text}${entry.status === 'active' ? criteria : ` [${entry.status}]`}${after}${stepsText(entry)}${assumptionsText(v, entry)}`);
   }
   const shownPolicies = active(ledger, 'policy')
     .filter(pol => {
@@ -3012,6 +3175,16 @@ export function openFlags(ledger) {
 export function planningContract(ledger) {
   if (!ledger?.commander) return [];
   const ids = type => working(ledger, type).map(e => e.id).join(', ') || 'none';
+  if (ledger.sequences) return [
+    '=== LEDGER CONTRACT ===',
+    'Parents: strategy -> goal1; objective -> the open strategy; a sequence -> an open objective or the strategy (leave "for" out for the strategy).',
+    'Open now: strategies [' + ids('strategy') + ']; objectives [' + ids('objective') + ']; sequence [' + ids('sequence') + ']; policies [' + ids('policy') + '].',
+    'To point at an entry you add in this reply, give it your own id label first. Never use "none", an opponent name or a policy as a parent.',
+    'An objective is a state of the board, never a play: one still false now, or, with "mode": "maintain" or "until", one true now that must stay true.',
+    'A sequence is your whole turn, not its first play: a land and every spell it pays for go in one list, then the attack. A spell marked "payable from lands after playing" a land goes right after that land. What "think" says you will play counts only as a step.',
+    'One sequence is open at a time. A new one replaces it. Steps are what you will really do this turn with the cards and mana you have.',
+    'revise/close operations need an existing ledger ID. Leave unchanged entries out. Return an empty ops list when no ledger change is needed.',
+  ];
   return [
     '=== LEDGER CONTRACT ===',
     'Parents: strategy -> goal1; objective -> active strategy; plan -> active/proposed objective; task -> active plan.',
@@ -3024,7 +3197,13 @@ export function planningContract(ledger) {
   ];
 }
 
-export function renderPlanning({ ledger, boardText, feasibilityText = '', recent, turn, digest = '', review = '', players = 2, glance = '', pressure = null, board = null, seats = null }) {
+/** Holds the engine let run out since the round before. */
+function recentlyExpiredHolds(ledger, turn) {
+  return ledger.entries.filter(e => e.type === 'policy' && e.status === 'completed' && e.closed_turn != null && turn - e.closed_turn <= 1 && /without being renewed/u.test(e.ending?.why ?? ''))
+    .map(e => `${e.id} "${current(e).text}"`);
+}
+
+export function renderPlanning({ ledger, boardText, feasibilityText = '', recent, turn, digest = '', review = '', players = 2, glance = '', pressure = null, board = null, seats = null, sequence = [], sequencePoint = null }) {
   // turn is XMage's round; its history counts each player's turn (see whenLine in decide.mjs).
   const out = [ledger.commander ? `Round ${turn ?? '?'}: update your approach for the current board.`
     : `Round ${turn ?? '?'}: your turn is starting. Update your goals and plans.`];
@@ -3046,7 +3225,10 @@ export function renderPlanning({ ledger, boardText, feasibilityText = '', recent
   if (digest?.trim()) out.push('', '=== WHAT YOUR MOVES DID ===',
     'Your own moves since your last planning. "Your reasoning" is what you believed when you chose; "Observed outcome" is what the game showed afterwards. Use them to judge what this deck can do; the reasoning may be wrong.',
     digest.trim());
-  out.push('', '=== GOALS & PLANS ===', renderLedger(ledger));
+  if (sequence.length) out.push('', '=== YOUR LAST SEQUENCE ===', ...sequence);
+  out.push('', `=== ${ledger.sequences ? 'GOALS & SEQUENCE' : 'GOALS & PLANS'} ===`, renderLedger(ledger, { turn }));
+  const ended = ledger.sequences ? recentlyExpiredHolds(ledger, turn) : [];
+  if (ended.length) out.push(`Holds that ran out (${HOLD_ROUNDS} rounds without being renewed): ${ended.join('; ')}. Establish one again only if you still mean it.`);
   if (ledger.commander) out.push('', ...planningContract(ledger));
   // Environment 66: his table read, and the opponents he has not read yet.
   if (ledger.commander && board) {
@@ -3068,6 +3250,15 @@ export function renderPlanning({ ledger, boardText, feasibilityText = '', recent
     : `New ids, in order: goal${ledger.next.goal}, goal${ledger.next.goal + 1}...; plan${ledger.next.plan}, plan${ledger.next.plan + 1}...`);
   // Environment 80: room to think before the ops. In the gauntlet every reply went straight into ops; all 56 of his
   // policies were holds, several of them for spells TURN FEASIBILITY had called unpayable before his land drop.
+  // Environment 93: the ask for a sequence sits here, last. In two live test games, with it only in the instructions, he
+  // wrote "I can play a land and potentially cast a creature" in "think" and sent no sequence on 4 of the first 7 turns.
+  if (sequencePoint?.playable?.length) {
+    out.push(`Playable this turn: ${sequencePoint.playable.join(', ')}${sequencePoint.land ? '; a land first may pay for more (see TURN FEASIBILITY)' : ''}.`,
+      ...(sequencePoint.fetches ?? []).slice(0, 4).map(f => `${f.name} makes no mana itself. It finds ${f.finds.length ? `one of: ${f.finds.slice(0, 8).join(', ')}` : `a ${f.kind} card`}. Plan the fetch too: {"do":"${f.down ? 'activate' : 'play'}","card":"${f.name}"},{"do":"fetch","card":"<${f.finds.length ? 'one of those' : 'the land'}>"}.`),
+      'Reply with one JSON object: {"think": "<1-3 sentences: every play you want this turn, in order, and what your lands pay for after the land drop>", "ops": [...]}. Write "think" first.',
+      `Put those plays in one op, first in "ops": {"op":"establish","type":"sequence","text":"<what this turn does>","steps":[${sequencePoint.land ? '{"do":"play","card":"<land>"},' : ''}{"do":"cast","card":"<spell it pays for>"}]}. A step takes "do", "card", "target" and "ability" only: mana is chosen when you play it. Only plays you listed as steps are planned. Leave the sequence out only when you want to make no play this turn, and say why in "think".`);
+    return out.join('\n');
+  }
   out.push(ledger.commander
     ? 'Reply with one JSON object: {"think": "<1-3 sentences: what this round needs, and what you can pay for after your land drop>", "ops": [...]}. Write "think" first. An empty ops list keeps everything as it is.'
     : 'Reply with one JSON object: {"ops": [...]}. An empty list keeps everything as it is.');
@@ -3184,7 +3375,7 @@ export function checkServes(ledger, serves, verdicts, move = null) {
   const claim = String(serves).trim();
   if (claim.toLowerCase() === 'none') return { serves: 'none', serves_valid: true, claim_mismatch: false };
   const plan = find(ledger, claim);
-  const valid = Boolean(plan && (plan.type === 'plan' || (ledger.commander && plan.type === 'task')) && plan.status === 'active');
+  const valid = Boolean(plan && (plan.type === 'plan' || (ledger.commander && plan.type === 'task') || (ledger.sequences && ['sequence', 'objective', 'strategy'].includes(plan.type))) && plan.status === 'active');
   // Claiming to serve a plan while going against an applicable policy without a verified exception is a mismatch.
   const criteria = valid && plan.type === 'task' ? current(plan).criteria ?? [] : [];
   const blockClaimedAsCast = Boolean(move?.args?.blockers) && criteria.length > 0 && criteria.every(rule => rule.kind === 'cast');

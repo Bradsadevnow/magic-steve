@@ -242,7 +242,7 @@ export function createCognitionWorkspace({
     const strategies = activeEntries(ledger, 'strategy');
     const objectives = activeEntries(ledger, 'objective');
     const plans = activeEntries(ledger, 'plan');
-    const tasks = activeEntries(ledger, 'task');
+    const tasks = [...activeEntries(ledger, 'task'), ...activeEntries(ledger, 'sequence')];
     const planRows = plannerData.plans ?? [];
     const invCount = planRows.reduce((s, p) => s + (p.investigations ?? []).reduce((a, b) => a + (b.queries?.length ?? 0), 0), 0);
     const partialCount = planRows.filter((p) => p.outcome === 'partial' || (p.rejected?.length ?? 0) > 0).length;
@@ -251,7 +251,7 @@ export function createCognitionWorkspace({
       const strip = h('div', 'cog-kpi-strip');
       for (const [label, val] of [
         ['Strategy', strategies.length ? 'Active' : 'None'],
-        ['Open tasks', String(tasks.length)],
+        [ledger?.sequences ? 'Open sequences' : 'Open tasks', String(tasks.length)],
         ['Deck/Inv queries', String(invCount)],
         ['Plan retries/partial', String(partialCount)],
       ]) {
@@ -279,7 +279,7 @@ export function createCognitionWorkspace({
       const q2 = h('div', 'cog-q-block');
       q2.append(h('div', 'cog-q-head', 'What is he doing to accomplish it?'));
       if (!plans.length && !tasks.length) {
-        q2.append(h('div', 'cog-muted', 'No open plans or tasks in the active ledger.'));
+        q2.append(h('div', 'cog-muted', ledger?.sequences ? 'No sequence under way.' : 'No open plans or tasks in the active ledger.'));
       }
       for (const p of plans) {
         const e = h('div', 'cog-entry cog-clickable');

@@ -54,7 +54,7 @@ test('objectives: a cast permanent is one more on the board, a met life floor is
   assert.deepEqual([cast.kind, cast.count], ['control', 1]);
   const second = entry(run([strategy(), objective({ criteria: [{ kind: 'cast', name: 'Tarmogoyf' }] })], board([{ id: 'p3', name: 'Tarmogoyf' }])), 'objective').versions[0].criteria[0];
   assert.equal(second.count, 2, 'casting another one');
-  assert.match(run([strategy(), objective({ criteria: [{ kind: 'cast', name: 'Thoughtseize' }] })]).rejected[0].error, /"cast" criteria are for tasks/);
+  assert.match(run([strategy(), objective({ criteria: [{ kind: 'cast', name: 'Thoughtseize' }] })]).rejected[0].error, /"cast" criteria are not for objectives/);
   const life = { criteria: [{ kind: 'life', player: 'you', min: 15 }] };
   assert.equal(entry(run([strategy(), objective({ text: 'Keep life high', ...life })]), 'objective').versions[0].mode, 'maintain');
   assert.match(run([strategy(), objective({ text: 'Stay above 15 through their next combat', ...life })]).rejected[0].error, /already met right now/);

@@ -34,6 +34,9 @@ import { createTrajectory } from './trajectory.mjs';
 import { combatHits, lastTurns, pressure, readableHistory, seatFacts, tableGlance } from './table-view.mjs';
 import { castChoice, commandZoneCast, describeSources, floatingMana, hasPayment, paymentFields, planFromSources, strictSources } from './mana-payment.mjs';
 import { acceptSequence, observeSequence, tacticalIncludes, tacticalMode } from './tactical-sequence.mjs';
+import { dividedPick } from './land-facts.mjs';
+import { graveyardCast } from './action-kinds.mjs';
+import { activeSequence, createSequenceRunner, fetchable, hasPlay, precondition, sequenceLines, sequenceReport } from './sequences.mjs';
 import { reviewTactics, tacticalPrompt } from './tactical-review.mjs';
 import { activationDependencies, activationRegression, createActivationTransactions } from './activation-transactions.mjs';
 import { auditPolicyCompliance, clearViabilityReview, createViabilityLatch, detectReactiveOpportunities, evaluatePlanHealth, reactiveOpportunityLines, recordReactiveResponse, resolvePolicies, deferReason, scheduleOutcome, scheduleTasks, taskMetrics, trackerLines, updatePlanHealth, verifyExceptionRequest, windowStatus } from './scheduler.mjs';
@@ -56,7 +59,7 @@ import { matchupLine } from './archetypes.mjs';
 import { boardFacts, inferDecisionType, renderKnowledgeBlock, situationTags } from '../knowledge-context.mjs';
 import { lessonLine } from './lessons.mjs';
 import {
-  MODES, PLANNING_MODES, MEMORY_MODES, KNOWLEDGE_MODES, RECALL_SHOWN, renderRecall, systemPrompt, planningSystemPrompt, assembleDecisionSystemPrompt, renderBoard, renderDecision, landEntryChoice, renderTurnFeasibility, protectedManaGuidance, parseReply, repairJson, validateReply,
+  MODES, PLANNING_MODES, MEMORY_MODES, KNOWLEDGE_MODES, RECALL_SHOWN, renderRecall, systemPrompt, planningSystemPrompt, assembleDecisionSystemPrompt, renderBoard, renderDecision, landEntryChoice, renderTurnFeasibility, protectedManaGuidance, continuedOps, parseReply, repairJson, validateReply,
   fallbackMove, onlyPass, passIsLegal, isPriority, isLandCard, isNumericDecision, exileCast, paymentLines, noteManaChoice, altCostCheck, requiredManaPickerChoice, planningStack, seatOut,
   SPENDS_CREATURES,
   keepPick,
@@ -263,7 +266,7 @@ function startedCasting(p, move, why, by, n) {
 import { creatureTypeLines, modifierExcludes, mvThreshold, spellFacts } from './payment-context.mjs';
 import { createNarrator } from './narration.mjs';
 import {
-  createLedger, applyOps, closeSpentHolds, tableReadOut, tableReadText, raiseFlags, raisePolicyReviewFlags, raiseContradictionFlag, assessStrategyAssumptions, raiseMissedWindowFlag, expireTurnPolicies,
+  createLedger, applyOps, closeSpentHolds, expireHolds, tableReadOut, tableReadText, raiseFlags, raisePolicyReviewFlags, raiseContradictionFlag, assessStrategyAssumptions, raiseMissedWindowFlag, expireTurnPolicies,
   renderLedger, renderFilteredLedger, renderPlanning, openFlags, checkAdherence, checkServes,
   observeCommander, reconcileCommander, finishCommanderGoal, estimateTokens as ledgerTokens,
   duplicateTasks,
@@ -659,7 +662,7 @@ export function buildSituatedContext(p, { ledger, recent = '', kind = 'decision'
 
 /** The text of his active strategy and its objectives, for telling a new discovery from one already planned for. */
 function activeStrategyText(ledger) {
-  return (ledger?.entries || []).filter(e => e.status === 'active' && ['strategy', 'objective', 'plan'].includes(e.type ?? e.level))
+  return (ledger?.entries || []).filter(e => e.status === 'active' && ['strategy', 'objective', 'plan', 'sequence'].includes(e.type ?? e.level))
     .map(e => e.versions?.at(-1)?.text || '').join(' ');
 }
 
@@ -676,19 +679,31 @@ export function isActionableCoaching(text) {
 }
 
 /** Play cannot start substantive planning until setup has reached the normal game. */
-export function commanderPlanningTrigger(p, { ready = false, lastReview = 0, flags = [], changed = [], viabilityReview = null, opportunities = [], coachMessages = [], eliminations = [], readShifts = [] } = {}) {
+export function commanderPlanningTrigger(p, { ready = false, lastReview = 0, flags = [], changed = [], viabilityReview = null, opportunities = [], coachMessages = [], eliminations = [], readShifts = [], sequences = null } = {}) {
   const player = p.board?.find(seat => seat.is_you);
   const turn = turnOf(p.context);
   const operational = Array.isArray(player?.hand) && turn > 0 &&
     !/\b(?:mulligan|starting player|bottom of (?:your|the) library)\b/iu.test(p.message || '') &&
     (ready || isPriority(p) && /\b(?:upkeep|draw|main|combat|end step|cleanup)\b/iu.test(p.context || ''));
   if (!operational) return { status: 'deferred', reason: 'requires_operational_state' };
+  // Environment 93: a sequence is planned in his own main phase, with his draw and land drop known. Half of the
+  // environment-90 batch's scheduled reviews ran in the opponent's turn, before he had drawn.
+  if (sequences?.open) return { status: 'deferred', reason: 'step_in_progress' };
+  if (!ready && sequences && !sequences.point) return { status: 'deferred', reason: 'own_main_phase' };
   if (!ready) return { status: 'triggered', reason: 'required_context_available' };
   if (coachMessages.length) {
     return { status: 'triggered', reason: 'coach_chat', coach_messages: coachMessages.slice(0, 5) };
   }
   // Four-player Commander (2026-12-21): an opponent leaving changes every plan aimed at the table.
   if (eliminations.length) return { status: 'triggered', reason: 'pod_changed', eliminations: eliminations.slice() };
+  if (sequences) {
+    if (turn > lastReview && sequences.point) return { status: 'triggered', reason: 'scheduled_review' };
+    if (sequences.back) return { status: 'triggered', reason: sequences.back.status === 'completed' ? 'sequence_done' : 'sequence_stopped', sequence: sequences.back };
+    // While a sequence runs, a finished objective, a stale read or an opportunity waits for its end.
+    if (sequences.busy) return { status: 'deferred', reason: 'sequence_running' };
+    // A changed objective is worth a plan only while there is something left to play.
+    if (!sequences.play) changed = changed.filter(item => item.status === 'invalidated');
+  }
   // Environment 78: an opponent's board moved well past what his read of them saw (power, life, a player out).
   if (readShifts.length) return { status: 'triggered', reason: 'table_read_stale', read_shifts: readShifts.map(({ name, why }) => ({ name, why })) };
   if (changed.some(item => item.status === 'invalidated')) return { status: 'triggered', reason: 'material_state_change' };
@@ -702,7 +717,7 @@ export function commanderPlanningTrigger(p, { ready = false, lastReview = 0, fla
   if (opportunities.length && isPriority(p) && !(p.stack?.length)) {
     return { status: 'triggered', reason: 'strategic_opportunity', opportunities: opportunities.map(o => ({ kind: o.kind, text: o.text })) };
   }
-  if (turn > lastReview) return { status: 'triggered', reason: 'scheduled_review' };
+  if (turn > lastReview && !sequences) return { status: 'triggered', reason: 'scheduled_review' };
   return { status: 'current', reason: 'no_review_due' };
 }
 
@@ -713,7 +728,7 @@ async function playGameLoop({
   retrievalMode = 'hybrid', policyMode = 'filtered', knowledgeRouting = 'both', deckMemoryRevision = null, knowledgeRevisions = null,
   context = null, scheduler = 'shadow', investigateHandlers = null, pinnedPrompts = null, calibration = false, readTerminal = null, readEnding = null, seatName = 'Steve',
   matchup = null, designIntent = [], stackDelayMs = 0, deckIntel = false, deckList = null, deckId = null, deckRevision = null, tactical = null,
-  activationTransactions = process.env.MAGIC_ACTIVATION_TRANSACTIONS !== 'off',
+  activationTransactions = process.env.MAGIC_ACTIVATION_TRANSACTIONS !== 'off', sequences = false,
 }, keepObserver) {
   // matchup (environment 24, archetypes.mjs): both seats' archetypes and themes, the opponent's as disclosed to Steve.
   // It opens every prompt and gates which knowledge applies. Null for games without labelled decks.
@@ -956,7 +971,10 @@ async function playGameLoop({
   };
   // The Planning rung's ledger (every built rung has one).
   let strictPaymentStop = null;
-  let ledger = planningOn ? createLedger({ commander }) : null;
+  // Environment 93: sequences in place of plans and tasks. Off, the ledger and prompts are the ones before it.
+  const sequencesOn = Boolean(planningOn && commander && sequences);
+  let ledger = planningOn ? createLedger({ commander, sequences: sequencesOn }) : null;
+  const runner = sequencesOn ? createSequenceRunner() : null;
   const trajectory = createTrajectory();
   let passRun = { key: null, count: 0 };
   let attackRun = { turn: null, attackers: new Map() };
@@ -1020,7 +1038,11 @@ async function playGameLoop({
     let prompt = renderPlanning({ ledger, boardText, feasibilityText, recent: readableHistory(recentText, { you: p.board?.find(s => s.is_you)?.name }), turn, digest: digestText, review: reviewText,
       players, glance: tableGlance(p.board, evidence.hits, { players }).join('\n'),
       pressure: commander ? pressure(p.board, evidence.hits, { players }) : null, board: p.board,
-      seats: commander ? seatFacts(p.board, evidence.hits, { players }) : null });
+      seats: commander ? seatFacts(p.board, evidence.hits, { players }) : null, sequence: runner ? sequenceReport(ledger, { trigger }) : [],
+      sequencePoint: runner?.planningPoint(p) && hasPlay(p) && !activeSequence(ledger) ? { fetches: fetchable(p, deckList), land: (p.choices ?? []).some(c => c.action === 'land'),
+        playable: [...new Set((p.choices ?? []).filter(c => c.action === 'land' || c.action === 'cast' || graveyardCast(c)).map(c => c.name))].slice(0, 12) } : null });
+    // The first step of a new sequence has to be possible here (in his main phase; elsewhere it waits).
+    const stepCheck = runner?.planningPoint(p) ? step => { const c = precondition(step, p); return c.status === 'cannot' ? c.text : null; } : null;
     if (trigger?.transaction_regressions?.length) {
       prompt = ['=== BLOCKED EXECUTION ===', JSON.stringify(trigger.transaction_regressions),
         'The board below and current stack are authoritative. Review the affected work using the observed result. Costs already paid remain spent.',
@@ -1072,7 +1094,7 @@ async function playGameLoop({
       ].join('\n');
       row.prompt = prompt = `${coachBlock}\n\n${prompt}`;
     }
-    const basePlanSystem = pinnedPrompts?.planning ?? planningSystemPrompt(mode, { commander });
+    const basePlanSystem = pinnedPrompts?.planning ?? planningSystemPrompt(mode, { commander, sequences: sequencesOn });
     const planSystem = searchDeck
       ? `${basePlanSystem}\nDeck intelligence is available: {"queries":[{"source":"deck","query":"..."}]} searches your authoritative starting decklist with observable zone accounting (derived tags are classifications only, not strategic relevance; query an exact card name for full Oracle text).`
       : basePlanSystem;
@@ -1138,6 +1160,10 @@ async function playGameLoop({
       if (!a.result) {
         let parsed = parseReply(content);
         if (parsed.repaired) a.repaired = parsed.repaired;
+        const late = parsed.ok && Array.isArray(parsed.reply.ops) ? continuedOps(content) : [];
+        if (late.length) { parsed.reply.ops.push(...late); a.continued_ops = late.length; }
+        // An empty sequence is his way of saying he makes no play this turn. There is nothing to establish.
+        if (runner && parsed.ok && Array.isArray(parsed.reply.ops)) parsed.reply.ops = parsed.reply.ops.filter(o => !(o?.type === 'sequence' && Array.isArray(o.steps) && !o.steps.length));
         // Environment 38: an identical reply to one that already failed is named as a repeat, and a reply whose ops
         // list holds a broken op keeps the ops that do parse.
         const same = content.trim() && (content.trim() === lastFailedPlanReply || row.attempts.some(x => x.raw?.trim() === content.trim()));
@@ -1174,7 +1200,7 @@ async function playGameLoop({
             a.result = 'escalated';
             a.touches = sorted.touches.map(t => ({ op: t.op, target: t.target }));
           } else {
-            const r = applyOps(stage.r.ledger, sorted.replacements, { turn, board, planning, decision: row.at_decision, priorLabels: stage.r.labels });
+            const r = applyOps(stage.r.ledger, sorted.replacements, { turn, board, planning, decision: row.at_decision, priorLabels: stage.r.labels, stepCheck });
             a.applied = r.applied;
             a.rejected = [...broken.map(b => ({ op: { fragment: b.fragment.slice(0, 220) }, error: `not valid JSON: ${brokenOpHint(b.fragment)}`, broken: true })), ...r.rejected];
             a.result = a.rejected.length || ownOps(r.applied).length < stage.r.rejected.length ? 'partial' : 'ok';
@@ -1185,7 +1211,7 @@ async function playGameLoop({
         } else {
           a.parsed = parsed.reply;
           const board = commander ? p.board : situation?.current?.board ?? p.board;
-          const r = applyOps(ledger, parsed.reply.ops, { turn, board, planning, decision: row.at_decision });
+          const r = applyOps(ledger, parsed.reply.ops, { turn, board, planning, decision: row.at_decision, stepCheck });
           a.applied = r.applied;
           a.rejected = [...broken.map(b => ({ op: { fragment: b.fragment.slice(0, 220) }, error: `not valid JSON: ${brokenOpHint(b.fragment)}`, broken: true })), ...r.rejected];
           if (!a.rejected.length) { a.result = 'ok'; result = r; }
@@ -1221,6 +1247,7 @@ async function playGameLoop({
       : row.repair && !row.repair.escalated ? (last.result === 'ok' ? 'planned_after_repair' : 'partial')
         : last.result === 'partial' ? 'partial' : row.attempts.length === 1 ? 'planned' : 'planned_after_retry';
     if (result) ledger = result.ledger;
+    if (result) runner?.planned(ledger, p, result.applied);
     // Environment 41: citations he put on single ops count with the reply's own.
     const parsedPlan = row.attempts.find(x => x.parsed)?.parsed;
     const opLessons = (result?.applied ?? []).flatMap(x => x.lessons ?? []);
@@ -1368,6 +1395,9 @@ async function playGameLoop({
       sequence = observed.line;
       if (observed.transition) sequenceTransition = observed.transition;
     }
+    // Environment 93: what the last step came to, and whether the next one can still run, before anything is planned.
+    const sequenceEvents = runner?.observe(ledger, p, { n: totals.decisions + 1, logText: evidence.logText }) ?? [];
+    for (const item of sequenceEvents) record.receipt({ type: 'sequence_step', ...item });
     emit('pending', { p, n: totals.decisions + 1, ledger, recent: evidence.peekRecent() });
     // Autonomous pause holds the next choice Steve actually has to make, before any planning for it.
     if (control?.beforeOpportunity && !onlyPass(p)) {
@@ -1401,7 +1431,9 @@ async function playGameLoop({
     } else if (planningOn) {
       if (commander) pendingPlanningChanges.push(...observed);
       const turnNow = turnOf(p.context);
-      if (turnNow) observed.push(...expireTurnPolicies(ledger, turnNow));
+      const mine = Boolean(p.board?.find(s => s.is_you)?.is_active) || /YOUR_MAIN/u.test(p.context ?? '');
+      if (turnNow) observed.push(...expireTurnPolicies(ledger, turnNow, { ownTurn: mine }));
+      if (runner && turnNow && mine) observed.push(...expireHolds(ledger, turnNow, { decision: totals.decisions + 1 }));
       if (p.board) {
         observed.push(...closeSpentHolds(ledger, p.board, { turn: turnNow, decision: totals.decisions + 1 }));
         raiseFlags(ledger, p.board, { turn: turnNow, decision: totals.decisions + 1 });
@@ -1435,6 +1467,8 @@ async function playGameLoop({
         viabilityReview: viabilityLatch.pending, opportunities: opportunities?.due(turnNow) ?? [],
         coachMessages: pendingCoach, eliminations: pendingEliminations,
         readShifts: planningReady ? readShift(p.board, ledger.table ?? {}).filter(shift => !refreshedReads.has(shift.key)) : [],
+        ...(runner && { sequences: { point: runner.planningPoint(p), open: Boolean(runner.open), back: runner.returning(ledger, p),
+          busy: Boolean(activeSequence(ledger)) && mine, play: hasPlay(p) } }),
       }) : undefined;
       if (planningTrigger?.reason === 'table_read_stale') for (const shift of readShift(p.board, ledger.table ?? {})) refreshedReads.add(shift.key);
       if (planningTrigger?.reason === 'pod_changed') pendingEliminations.length = 0;
@@ -1454,6 +1488,7 @@ async function playGameLoop({
       if (shouldPlan) {
         lastPlanningAttempt = attemptKey;
         if (!commander) lastPlannedTurn = turnNow;
+        if (planningTrigger?.sequence) runner.returned(ledger, p);
         const pendingCount = pendingPlanningChanges.length;
         const { applied, completed } = await plan(p, turnNow, planningTrigger);
         // Environment 35: strategy changes per turn, with his reasons, for review (observational).
@@ -1469,7 +1504,7 @@ async function playGameLoop({
           if (completed) {
             planningReady = true;
             clearViabilityReview(viabilityLatch);
-            lastPlannedTurn = turnNow;
+            if (!runner || runner.planningPoint(p)) lastPlannedTurn = turnNow;
             for (const flag of flags) reviewedFlags.add(flag.id);
             if (planningTrigger.reason === 'coach_chat') control?.consumeCoachPlanning?.(planningTrigger.coach_messages?.length ?? 0);
             opportunities?.reviewed(turnNow, { opportunity: planningTrigger.reason === 'strategic_opportunity' });
@@ -1510,6 +1545,8 @@ async function playGameLoop({
       ...(p.items ? { items: p.items, total_min: p.total_min ?? null, total_max: p.total_max ?? null } : {}),
     };
     if (sequenceTransition) row.sequence_transition = sequenceTransition;
+    if (sequenceEvents.length) row.sequence_events = sequenceEvents;
+    if (runner && activeSequence(ledger)) row.sequence = { id: activeSequence(ledger).id, step: activeSequence(ledger).progress?.cursor ?? 0, open: Boolean(runner.open) };
     // The Planner's Table read (Brad, 2026-12-21): what he knew, believed and intended before this decision, frozen
     // here as a copy. Later reads never rewrite it, so a postgame look at #138 shows #138's own mind.
     if (commander && p.board?.length) {
@@ -1537,6 +1574,10 @@ async function playGameLoop({
     function captureExecution(actor, r, attempt = null, move = null, reply = null) {
       if (move && activations) {
         activations.accepted(p, move, r, row.n, activationDependencies(p, move, reply, sequence, ledger));
+      }
+      if (runner && move?.args && r.decision === 'ACCEPT' && !bridgeRejected(r.fetched) && r.fetched?.action_taken !== 'bridge_intervened_loop') {
+        const begun = runner.moved(ledger, p, move.args, { n: row.n, by: actor, logOffset: evidence.logText.length });
+        if (begun) { (row.sequence_events ||= []).push(begun); record.receipt({ type: 'sequence_step', ...begun }); }
       }
       if (!row.audit) return;
       const response = r.fetched;
@@ -1635,7 +1676,21 @@ async function playGameLoop({
     } else cancelledNote = null;
     // A keep run lasts only through its own selection.
     if (keepRun && !keepPick(p) && !(p.action_type === 'GAME_ASK' && /^Creature selection$/iu.test(String(p.message ?? '')))) keepRun = null;
-    if (onlyPass(p)) {
+    const fixed = runner && !keepRun ? runner.answer(ledger, p) : null;
+    const fixedMove = fixed ? validateReply({ choice: fixed.choice }, p) : null;
+    if (fixedMove?.ok) {
+      // Environment 93: an answer the open step of his sequence already gives.
+      const r = await warden.act('table_runtime', fixedMove.verb, fixedMove.args, fixed.why);
+      captureExecution('runtime', r, null, fixedMove);
+      record.receipt(r.receipt);
+      row.outcome = 'sequence_step';
+      row.decided_by = 'runtime';
+      row.runtime_move = { verb: fixedMove.verb, args: fixedMove.args, why: fixed.why, sequence: fixed.sequence, warden: r.decision, bridge_error: bridgeRejected(r.fetched) };
+      next = r.decision === 'ACCEPT' && !bridgeRejected(r.fetched) ? r.fetched : null;
+      if (next) runner.auto(); else runner.refused();
+      if (!next && bridge.readChoice) next = await bridge.readChoice().catch(() => null);
+      row.first_attempt_valid = null;
+    } else if (onlyPass(p)) {
       const current = situation?.current?.game_seq > p.game_seq && bridge.readChoice ? await bridge.readChoice() : p;
         if (opportunityKey(current) !== opportunityKey(p) || !current?.action_pending) {
         row.outcome = 'situation_superseded';
@@ -1651,6 +1706,18 @@ async function playGameLoop({
         row.decided_by = 'auto';
         next = r.decision === 'ACCEPT' && !bridgeRejected(r.fetched) ? r.fetched : null;
       }
+      row.first_attempt_valid = null;
+    } else if (dividedPick(p)?.done && passIsLegal(p)) {
+      // Environment 92: every point is assigned, so nothing is left to pick. XMage reads "no" here as done and divides it.
+      const move = validateReply({ choice: 'no' }, p);
+      const why = `All ${dividedPick(p).amount} ${dividedPick(p).unit} assigned; finishing the selection.`;
+      const r = await warden.act('table_runtime', move.verb, move.args, why);
+      captureExecution('runtime', r, null, move);
+      record.receipt(r.receipt);
+      row.outcome = 'divided_targets_done';
+      row.decided_by = 'runtime';
+      row.runtime_move = { verb: move.verb, args: move.args, why, warden: r.decision, bridge_error: bridgeRejected(r.fetched) };
+      next = r.decision === 'ACCEPT' && !bridgeRejected(r.fetched) ? r.fetched : null;
       row.first_attempt_valid = null;
     } else if (keepRun?.fromList && (keepPick(p) || (p.action_type === 'GAME_ASK' && /^Creature selection$/iu.test(String(p.message ?? ''))))) {
       // Environment 79: the rest of his keep list, one pick at a time, then finish and end the selection.
@@ -1787,6 +1854,10 @@ async function playGameLoop({
         if (matchupText) prompt = `=== MATCHUP ===\n${matchupText}\n\n${prompt}`;
         // Environment 33: where each task stands, from the schedule that ran in shadow. The exact lines are kept on the row
         // so the Planner replay shows what he saw.
+        if (runner) {
+          const lines = sequenceLines(ledger, p, runner.open);
+          if (lines.length) { row.sequence_shown = lines; prompt = `=== SEQUENCE ===\n${lines.join('\n')}\n\n${prompt}`; }
+        }
         const tracker = schedule ? trackerLines(schedule, ledger, activeTrace, attemptLines(attempts, closedNow)) : [];
         if (schedule) row.schedule.tracker = tracker;
         if (tracker.length) prompt = `=== TASK TRACKER ===\n${tracker.join('\n')}\n\n${prompt}`;
@@ -1812,7 +1883,7 @@ async function playGameLoop({
         if (planningOn) {
           // Only the active ledger goes in; its full history stays in plans.jsonl.
           row.ledger_tokens = ledgerTokens(ledgerText);
-          prompt = `=== GOALS & PLANS ===\n${ledgerText}\n\n${prompt}`;
+          prompt = `=== ${runner ? 'GOALS & SEQUENCE' : 'GOALS & PLANS'} ===\n${ledgerText}\n\n${prompt}`;
           if (commander && p.board) {
             const contradictions = assessLedgerPremises(ledger, p.board, { context: p.context });
             if (contradictions.length) {
@@ -1836,7 +1907,7 @@ async function playGameLoop({
       const assembled = assembleDecisionSystemPrompt(p, {
         mode, commander, planningOn,
         hasMemories: built.hasMemories, hasKnowledge: built.hasKnowledge,
-        investigationOn: activeRetrieval, promptMode, pinnedPrompts,
+        investigationOn: activeRetrieval, promptMode, pinnedPrompts, sequences: sequencesOn,
       });
       const estimatedUserTokens = estimateTokens(row.prompt);
       row.prompt_meta = {
@@ -2067,7 +2138,7 @@ async function playGameLoop({
           const refreshedSystem = assembleDecisionSystemPrompt(p, {
             mode, commander, planningOn,
             hasMemories: refreshed.hasMemories, hasKnowledge: refreshed.hasKnowledge,
-            investigationOn: activeRetrieval, promptMode, pinnedPrompts,
+            investigationOn: activeRetrieval, promptMode, pinnedPrompts, sequences: sequencesOn,
           });
           messages = [{ role: 'system', content: refreshedSystem.system },
             { role: 'user', content: `A premise of your earlier move changed. Evaluate this updated situation.\n\n${refreshed.prompt}` }];
@@ -2319,7 +2390,7 @@ async function playGameLoop({
       const changes = [...observed, ...planningChanges, ...completed];
       if (changes.length) row.planning_evidence = changes;
     }
-    if (tacticalIncludes(tactical, 'sequence')) {
+    if (tacticalIncludes(tactical, 'sequence') && !runner) {
       if (row.sequence_transition) sequenceTransition = null;
       const reply = row.decided_by === 'steve' ? row.attempts.findLast(attempt => attempt.result === 'ok')?.parsed : null;
       if (reply && Object.hasOwn(reply, 'line')) {
@@ -2366,6 +2437,7 @@ async function playGameLoop({
   if ((lastBoard?.length ?? 0) > 2) totals.pod = { players: lastBoard.length, eliminated, placement: podPlacement({ winner, players: lastBoard.length, eliminated }) };
   finishLandEntries(landEntries);
   if (landEntries.list.length) totals.land_entries = landEntryMetrics(landEntries);
+  if (runner) totals.sequences = structuredClone(runner.totals);
   if (taskRows.length || attempts.list.length) totals.tasks = { ...taskMetrics(taskRows, ledger), ...attemptMetrics(attempts) };
   if (totals.memory) {
     totals.memory.distinct = recalledIds.size;

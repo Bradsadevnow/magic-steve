@@ -152,7 +152,9 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
     };
     const files = { deck: freezeFile(steve), opponent: freezeFile(opponent), pod: podDecks.map(p => freezeFile(p.deck)) };
     const podSeats = podDecks.map((p, i) => ({ ...p, file: files.pod[i], name: botName(p.deck, i + 2) }));
-    const pinnedPrompts = pinCommanderPrompts();
+    // Environment 93: sequences unless a run (or MAGIC_SEQUENCES=off) asks for the older plan-and-task ledger.
+    const sequences = input.sequences !== false && process.env.MAGIC_SEQUENCES !== 'off';
+    const pinnedPrompts = pinCommanderPrompts({ sequences });
     const promptSha = createHash('sha256').update(JSON.stringify(pinnedPrompts)).digest('hex');
     const seat = (deck, file, ref) => ({
       ref, id: deck.id, name: deck.name, commander: deck.draft.commander, version: deck.version, sha256: file.sha256,
@@ -164,7 +166,7 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
       ...(pod && { pod: true, pod_opponents: podSeats.map(p => p.ref) }), provider: pilot.provider, count, run, temperature, rules, shared,
       deck_memory: emptyChosen ? 'empty' : 'latest', review: input.review !== false,
       tactical_review: tactical,
-      ...(input.model != null && { model: pilot.model }) };
+      ...(input.sequences === false && { sequences: false }), ...(input.model != null && { model: pilot.model }) };
     return {
       setup,
       settings: {
@@ -181,6 +183,7 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
         prompt_mode: promptMode,
         retrieval_mode: retrievalMode,
         policy_mode: policyMode,
+        sequences,
         tactical_review: tactical,
         knowledge_routing: knowledgeRouting,
         knowledge_revisions: library.map(({ id, revision }) => ({ id, revision })),
@@ -189,7 +192,7 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
       input: { mode: 'knowledge', run_mode: run, launch: true, file, rules, temperature, ...(opponentPilot !== 'xmage' && { opponent: opponentPilot }),
         tactical_review: tactical,
         calibration, paused: calibration || input.paused === true, review: calibration || input.review !== false },
-      table: { format, deck: steve, opponent, files, ...(pod && { pod: podSeats.map(p => ({ deck: p.deck, file: p.file.file, name: p.name })), opponentName: botName(opponent, 1) }), pilot, rulesData, library, emptyMemory: memoryMode === 'empty', memoryBranch, pinnedRevision, recallConfig, promptMode, retrievalMode, policyMode, knowledgeRouting, pinnedPrompts, promptSha },
+      table: { format, deck: steve, opponent, files, ...(pod && { pod: podSeats.map(p => ({ deck: p.deck, file: p.file.file, name: p.name })), opponentName: botName(opponent, 1) }), pilot, rulesData, library, emptyMemory: memoryMode === 'empty', memoryBranch, pinnedRevision, recallConfig, promptMode, retrievalMode, policyMode, knowledgeRouting, pinnedPrompts, promptSha, sequences },
     };
   }
 

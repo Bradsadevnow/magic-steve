@@ -2,10 +2,29 @@
 // the same thing. `ledger` is the runtime's ledger ({ entries }), each entry with its versions, history and ending.
 
 const CLOSED = { completed: 'done', abandoned: 'dropped', invalidated: 'dropped', failed: 'dropped' };
-const ORDER = ['goal', 'strategy', 'objective', 'plan', 'task', 'policy'];
+const ORDER = ['goal', 'strategy', 'objective', 'plan', 'task', 'sequence', 'policy'];
 const OP_VERB = { establish: 'established', revise: 'revised', keep: 'kept', promote: 'promoted', demote: 'demoted',
   completed: 'completed', complete: 'completed', abandoned: 'abandoned', abandon: 'abandoned',
   invalidated: 'invalidated', invalidate: 'invalidated', failed: 'failed', fail: 'failed' };
+
+/** One sequence step in words, as the server's describeStep writes it. */
+export function stepText(s) {
+  const target = s.target?.you ? 'you' : s.target?.name;
+  const cards = (s.cards ?? []).map(c => c.name).join(', ');
+  return `${s.do} ${cards || s.card || ''}${s.ability ? ` (${String(s.ability).slice(0, 40)})` : ''}${target ? ` → ${target}` : ''}`.trim();
+}
+const NEXT = { running: 'running', waiting: 'next' };
+/** A sequence's steps with how each went: done, next, running, failed, unclear, changed or waiting. */
+export function sequenceSteps(e) {
+  const steps = e.versions?.at(-1)?.steps ?? [];
+  const cursor = e.progress?.cursor ?? 0;
+  return steps.map((s, i) => {
+    const at = e.progress?.steps?.[i] ?? {};
+    const status = at.status ?? 'waiting';
+    return { n: i + 1, text: stepText(s), verb: s.do, when: s.when && s.when !== 'now' ? s.when.replace(/_/gu, ' ') : null,
+      status: i === cursor && e.status === 'active' ? NEXT[status] ?? status : status, receipt: at.text ?? null };
+  });
+}
 
 const text = e => e.versions?.at(-1)?.text ?? '';
 
@@ -50,13 +69,14 @@ export function plannerModel(ledger, decisions = [], selectedDecisionN = null) {
         wiresteve: wiresteveMap.get(e.id) ?? null,
         verdict: verdictMap.get(e.id) ?? null,
       }),
+      ...(e.type === 'sequence' && { steps: sequenceSteps(e) }),
       done_under: entries.filter(x => x.status === 'completed' && descends(x, e.id, byId)).length,
     };
   };
   const walk = (e, depth) => [node(e, depth), ...sortKids(children.get(e.id) ?? []).flatMap(c => walk(c, depth + 1))];
   const roots = sortKids(entries.filter(e => keep.has(e.id) && (!e.parent || !keep.has(e.parent))));
   const shelf = kind => entries.filter(e => CLOSED[e.status] === kind)
-    .map(e => ({ id: e.id, type: e.type, text: text(e), status: e.status, turn: e.closed_turn ?? null, why: e.ending?.why ?? '',
+    .map(e => ({ id: e.id, type: e.type, text: text(e), status: e.status, ...(e.type === 'sequence' && { steps: sequenceSteps(e) }), turn: e.closed_turn ?? null, why: e.ending?.why ?? '',
       by: e.ending?.by ?? null, verification: e.ending?.verification ?? null }))
     .sort((a, b) => (b.turn ?? 0) - (a.turn ?? 0));
   return {

@@ -322,7 +322,7 @@ function chosenAt(row) {
 /** His active strategy, plans and tasks as of a turn, from the planner's ledger. */
 function plansAt(plans, turn) {
   const row = [...(plans ?? [])].filter(r => num(r.turn) <= turn && r.ledger_after).at(-1);
-  return (row?.ledger_after?.entries ?? []).filter(e => e.status === 'active' && ['strategy', 'plan', 'task'].includes(e.type ?? e.kind))
+  return (row?.ledger_after?.entries ?? []).filter(e => e.status === 'active' && ['strategy', 'plan', 'task', 'sequence'].includes(e.type ?? e.kind))
     .map(e => `${e.type ?? e.kind}: ${e.versions?.at(-1)?.text ?? ''}`).filter(line => !line.endsWith(': '));
 }
 

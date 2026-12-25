@@ -329,7 +329,7 @@ test('env 44: criteria keyed by kind are read where the shape fixes the meaning,
   assert.match(r.rejected[0].error, /"criteria" must be a list of 1 to 3 objects, each with "kind" \("control", "life", "cast", "zone_count" or "counters"\) and that kind's fields\. You sent an object with "count", "min"\./);
   // Read, then still checked by the schema and the evidence rules.
   const objCast = applyOps(base(), [{ op: 'establish', type: 'objective', for: 'strategy1', text: 'Eidolon', criteria: { cast: 'p14' } }], { planning: 2, board });
-  assert.match(objCast.rejected[0].error, /"cast" criteria are for tasks; an objective is checked on the board/);
+  assert.match(objCast.rejected[0].error, /"cast" criteria are not for objectives: .* an objective is checked on the board/);
   const extra = applyOps(base(), [{ op: 'establish', type: 'objective', for: 'strategy1', text: 'Burn', criteria: { life: { player: 'opponent', max: 4, by: 'burn' } } }], { planning: 2, board });
   assert.match(extra.rejected[0].error, /"by" is not read on a life criterion/);
   const ok = applyOps(base(), [{ op: 'establish', type: 'objective', for: 'strategy1', text: 'Burn to 4', criteria: { life: { player: 'opponent', max: 4 } } }], { planning: 2, board });

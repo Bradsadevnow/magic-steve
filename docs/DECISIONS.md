@@ -517,3 +517,14 @@ A hand review of the batch found that every useful lesson came from setting the 
 
 **Consequence.** One copy of every class; a mismatch is a compile error, not a dead game. Pulling upstream is a merge on the branch. The fork's `magic-steve` branch must be pushed for the submodule pin to resolve.
 
+## D-052 Sequences replace plans and tasks, over a transaction layer (2026-12-25, status: accepted)
+
+**Context.** In the environment-90 batch (82 games) the planner's layers had drifted together: objectives were plays, tasks were states, and 98 goals were refused as already met. Half of the scheduled reviews ran in the opponent's turn, before Steve had drawn.
+
+**Decision** (Brad: "separate plans, goals, objectives, policy … give his planner the ability to sequence plays").
+- **Each layer answers one question**, and only a sequence holds plays.
+- **The transaction layer stays underneath** (Brad): sequence, transaction, receipt, precondition, exception. Then back to the planner on completion or interruption.
+- **Replanning cannot erase failure history, and finishing a sequence does not satisfy an objective** (Brad's two safeguards).
+- **A step is a plan, not an order.** Steve still chooses every opening move.
+
+**Consequence.** The older ledger and prompts stay behind a switch, so the two can be compared and old games stay readable. Whether he plays better is unmeasured until a batch runs.

@@ -1,14 +1,22 @@
 # Handoff
 
-Updated December 24, 2026. Resume in the **Magic Steve** checkout on branch `magic-steve`. Verify the Git root and preserve the working tree. Read [AGENTS.md](../AGENTS.md) and use the [documentation map](README.md) to find the owning guide.
+Updated December 25, 2026. Resume in the **Magic Steve** checkout on branch `magic-steve`. Verify the Git root and preserve the working tree. Read [AGENTS.md](../AGENTS.md) and use the [documentation map](README.md) to find the owning guide.
 
 ## Next session
+
+Environments 92 and 93, sequences (December 25; [MAGIC.md](MAGIC.md#magic-table), [D-052](DECISIONS.md)). Needs a server restart.
+- **Built:** `steps.mjs`, `sequences.mjs`, `land-facts.mjs`, two sequence prompts, the `sequence` ledger type, hold expiry, keep-it-true goals, and glowing step trails in the Planner. `MAGIC_SEQUENCES=off` gives environment 91's planner back.
+- **Receipts, checked on the 82 recorded games (read-only):** 1,482 land plays, casts and activations with a later row: 1,422 done, 77 cancelled (all five I traced were real failures), 9 unclear. No crash.
+- **Goals and holds:** every refused first try from the same games, re-applied: goals refused fell from 103 to 59 of 144, holds from 40 to 33 of 40.
+- **Found on live test games:** Gemma left the sequence out on 4 of the first 7 turns until the request for it moved to the end of the prompt; a good sequence was lost when its objective was refused; ops written after an early closing bracket were dropped without a word (19 of 1,971 recorded replies); and he left cracking a fetchland out of the sequence until the prompt named what it finds.
+- **Not known:** whether he plays better. Run a batch, ideally one on environment 91 first as the comparison.
+- **Watch for:** planning calls per turn (`totals.sequences.returns`), sequences that are only a land with a payable spell in hand, and `loop_guard` receipts.
 
 Environment 91, the environment-90 harness report (December 25; desktop, 82 games, 26-56; [MAGIC.md](MAGIC.md#magic-table)).
 - **Main finding:** 72 casts and activations were cancelled during payment, 49 of them with Quick 'n Toast (2-15). Steve was asked 372 questions about which land or color to tap, and color questions named neither the spell nor its cost. Replayed from the recordings, all 40 lost spells were payable; the other 14 attempts, 13 of them Treetop Village, were not.
 - **Fixed:** the bridge solves the payment. Dead activations are refused (he had read the warning and picked them anyway 26 times). Cast-or-cycle labels from bridge bc9fe1a3 keep their cost. Five planner spellings are read.
 - **Checked:** 5,133 recorded replies: 27 verdicts changed, all dead activations. 1,606 planning calls: none newly refused, refusals down from 460 to 358. The solver also played short scripted games on live XMage. They caught three things the recordings can't show: ability names XMage cuts short, one unreadable land stopping the whole plan (Eldrazi), and a spell on the stack having a new id, which had switched off the counts-colors guard.
-- **Still open:** other goals already met, holds with no release, Dredge's 0-6, 19 skipped land drops.
+- **Still open:** 19 skipped land drops.
 
 Matrix save fix (December 25; code in [commander-runs.mjs](../server/magic/commander-runs.mjs), needs a server restart). The December 24 desktop matrix ended after 82 games because Windows refused one rename of its run file (EPERM; what held the file is unknown). A blocked save is now retried while the games go on. A full disk still stops the run. Check: `node --test tests/run-save-retry.test.mjs`.
 

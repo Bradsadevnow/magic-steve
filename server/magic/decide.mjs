@@ -59,6 +59,7 @@ import { magicIdentity } from './identity.mjs';
 import { mulliganLines, openingManaLines } from './opening-mana.mjs';
 import { requestKind } from './request-kind.mjs';
 import { graveyardCast, spellText } from './action-kinds.mjs';
+import { dividedLines, fetchColorLines, landSacrificeLines } from './land-facts.mjs';
 import { manaValueTargetNote, manaValueTargets, modeChoice, ownTargetsLine, printedModes } from './mode-choice.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -363,7 +364,15 @@ export const TABLE_ENV_VERSION = 40;
 // that can be cast or cycled says both (hand-choices.mjs). An activation that can't be paid or adds nothing is refused,
 // and priority with nothing else is passed: he read the warning and picked it anyway 26 times. The planner reads
 // "end_of_opponent_turn", "survive the opponent's next turn" and a few more slips (plans.mjs).
-export const ENV_VERSION = 91;
+// Environment 92: land facts from the six lost Dredge games (land-facts.mjs). A cost that sacrifices a land says how many
+// he has left, a fetch says which colors each land makes and which his hand still needs, and a divided spell with all of
+// its damage assigned is finished for him: he was asked the same finished question 8 times (2026-12-25_03-23-39 #78-85).
+// Environment 93 (Brad, 2026-12-25): the planner's layers each answer one question. Strategy: how do I win. Objective: what
+// should the board look like (make or keep true). Sequence: what do I do, in order. Policy: what rule holds for now.
+// Sequences replace plans and tasks (steps.mjs, sequences.mjs): each step is a transaction judged by the game's own
+// receipt, a failed or unclear one returns to the planner, failures outlive every replan, and finishing a sequence never
+// completes its objective. He plans in his own main phase. Holds end after 3 rounds unless kept (plans.mjs).
+export const ENV_VERSION = 93;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -389,7 +398,7 @@ function loadDecisionModules() {
   return cachedModules;
 }
 
-export function pinCommanderPrompts() {
+export function pinCommanderPrompts({ sequences = false } = {}) {
   const library = structuredClone(loadDecisionModules());
   for (const module of Object.values(library.modules)) {
     if (!module.fromFile) continue;
@@ -397,8 +406,8 @@ export function pinCommanderPrompts() {
     delete module.fromFile;
     module.standardText = module.commanderText = text;
   }
-  return { library, system: systemPrompt('knowledge', { commander: true }),
-    planning: planningSystemPrompt('knowledge', { commander: true }) };
+  return { library, system: systemPrompt('knowledge', { commander: true, sequences }),
+    planning: planningSystemPrompt('knowledge', { commander: true, sequences }) };
 }
 
 /** The decision primer: the table primer plus the section on the ledger. */
@@ -407,7 +416,7 @@ export function primer() {
 }
 
 /** The decision system prompt for a rung. */
-export function systemPrompt(mode, { commander = false } = {}) {
+export function systemPrompt(mode, { commander = false, sequences = false } = {}) {
   if (!MODES.includes(mode)) throw new Error(`unknown mode '${mode}' (one of ${MODES.join(', ')})`);
   if (!BUILT_MODES.has(mode)) throw new Error(`mode '${mode}' isn't built yet; only ${[...BUILT_MODES].join(', ')} so far`);
   const memory = MEMORY_MODES.has(mode) ? `\n\n${readPrompt('memory.md')}` : '';
@@ -416,7 +425,7 @@ export function systemPrompt(mode, { commander = false } = {}) {
     : '';
   const instructions = commander ? magicIdentity('gameplay') + '\n\n' + primer().replace(/\r\n/g, '\n').split('\n\n').slice(1).join('\n\n')
     .replace(/- Mulligan questions:[^\n]+/u, '- At a mulligan prompt, follow the stated hand size and cost. Yes requests the mulligan offered and no keeps the hand.') : primer();
-  return `${instructions}\n\n${readPrompt(commander ? 'commander-decision.md' : 'planning.md')}${memory}${knowledge}`;
+  return `${instructions}\n\n${readPrompt(commander ? (sequences ? 'commander-decision-sequences.md' : 'commander-decision.md') : 'planning.md')}${memory}${knowledge}`;
 }
 
 /** Route a decision to composable instruction modules (structured fields first, message regex only as fallback). */
@@ -487,20 +496,21 @@ export function selectDecisionModules(p, { mode = 'knowledge', commander = false
   return { fallbackToMonolithic: false, fallbackReason: null, selected, reasons };
 }
 
-function renderDecisionModule(id, mod, { commander }) {
+function renderDecisionModule(id, mod, { commander, sequences = false }) {
   if (mod.useMagicIdentity) return magicIdentity(mod.useMagicIdentity);
   if (mod.fromFile) return readPrompt(mod.fromFile);
+  if (commander && sequences && mod.sequencesText) return mod.sequencesText;
   if (commander && mod.commanderText) return mod.commanderText;
   if (!commander && mod.standardText) return mod.standardText;
   return mod.text || '';
 }
 
 /** Assemble modular or monolithic decision system prompt with per-module estimated token counts. */
-export function assembleDecisionSystemPrompt(p, { mode = 'knowledge', commander = false, planningOn = false, hasMemories = false, hasKnowledge = false, investigationOn = false, promptMode = 'modular', library: candidate = null, pinnedPrompts = null } = {}) {
+export function assembleDecisionSystemPrompt(p, { mode = 'knowledge', commander = false, planningOn = false, hasMemories = false, hasKnowledge = false, investigationOn = false, promptMode = 'modular', library: candidate = null, pinnedPrompts = null, sequences = false } = {}) {
   // candidate: another module library (a rewrite under test in the replay tool); games use the file in prompts/.
   const library = candidate ?? pinnedPrompts?.library ?? loadDecisionModules();
   if (promptMode === 'monolithic') {
-    const monolithic = pinnedPrompts?.system ?? systemPrompt(mode, { commander });
+    const monolithic = pinnedPrompts?.system ?? systemPrompt(mode, { commander, sequences });
     return {
       system: monolithic,
       meta: {
@@ -518,7 +528,7 @@ export function assembleDecisionSystemPrompt(p, { mode = 'knowledge', commander 
 
   const sel = selectDecisionModules(p, { mode, commander, planningOn, hasMemories, hasKnowledge, investigationOn });
   if (sel.fallbackToMonolithic) {
-    const monolithic = pinnedPrompts?.system ?? systemPrompt(mode, { commander });
+    const monolithic = pinnedPrompts?.system ?? systemPrompt(mode, { commander, sequences });
     return {
       system: monolithic,
       meta: {
@@ -539,7 +549,7 @@ export function assembleDecisionSystemPrompt(p, { mode = 'knowledge', commander 
   for (const id of sel.selected) {
     const mod = library.modules[id];
     if (!mod) continue;
-    const text = renderDecisionModule(id, mod, { commander }).trim();
+    const text = renderDecisionModule(id, mod, { commander, sequences }).trim();
     if (!text) continue;
     parts.push(text);
     estimatedModuleTokens[id] = estimateTokens(text);
@@ -561,12 +571,12 @@ export function assembleDecisionSystemPrompt(p, { mode = 'knowledge', commander 
 }
 
 /** The system prompt for the planning call at the start of each of his turns. */
-export function planningSystemPrompt(mode = 'planning', { commander = false } = {}) {
+export function planningSystemPrompt(mode = 'planning', { commander = false, sequences = false } = {}) {
   const memory = MEMORY_MODES.has(mode) ? `\n\n${readPrompt('memory.md')}` : '';
   const knowledge = KNOWLEDGE_MODES.has(mode)
     ? '\n\nYour domain knowledge:\n- Use recalled domain principles and their exceptions to shape your goals and plans.'
     : '';
-  const planning = readPrompt(commander ? 'commander-planning.md' : 'planning-call.md');
+  const planning = readPrompt(commander ? (sequences ? 'commander-sequences.md' : 'commander-planning.md') : 'planning-call.md');
   return `${commander ? magicIdentity('gameplay') + '\n\n' : ''}${planning}${memory}${knowledge}`;
 }
 
@@ -2666,7 +2676,9 @@ export function renderDecision(position, { recent = '', feasibility = false, pay
       out.push(search.fits.length
         ? `Only these are ${search.filter} cards: ${search.fits.map(c => `${c.id ?? c.index} ${c.name}`).join(', ')}. XMage lists the others too, but picking one of them is refused.`
         : `None of these is a ${search.filter} card, so none can be picked.${passIsLegal(p) ? ' Answer "no" to choose nothing.' : ''}`);
+      out.push(...fetchColorLines(p, search.fits, { isLand: isLandCard, landTypes, landMana, catalogCard }));
     }
+    out.push(...landSacrificeLines(p, isLandCard), ...dividedLines(p));
   } else if (isNumericDecision(p)) {
     out.push('', p.response_type === 'multi_amount'
       ? 'Submit an amounts list for this decision.' : 'Submit a whole number in the JSON field "amount".');
@@ -2777,6 +2789,41 @@ function parseStrict(text) {
     }
   }
   return { ok: false, error: 'the JSON object never closed' };
+}
+
+/** Where the object opening at s[start] closes (the index after it), or -1. */
+function objectEnd(s, start) {
+  let depth = 0;
+  let inString = false;
+  for (let i = start; i < s.length; i++) {
+    const ch = s[i];
+    if (inString) { if (ch === '\\') i++; else if (ch === '"') inString = false; continue; }
+    if (ch === '"') inString = true;
+    else if (ch === '{') depth++;
+    else if (ch === '}' && --depth === 0) return i + 1;
+  }
+  return -1;
+}
+
+/**
+ * Ops he wrote after closing the list one bracket early: {"ops":[A]} , B, C]}. Environment 93: his "play Urborg, cast
+ * Thoughtseize" was dropped that way without a word, and 19 replies of the environment-90 batch lost ops after the end.
+ * Only a direct continuation is read. Prose followed by a second draft is not: which draft he meant would be a guess.
+ */
+export function continuedOps(text) {
+  const s = String(text ?? '');
+  const start = s.indexOf('{');
+  let at = start < 0 ? -1 : objectEnd(s, start);
+  const ops = [];
+  while (at > 0) {
+    const next = /^[\s\]}]*,\s*(?=\{\s*"op"\s*:)/u.exec(s.slice(at));
+    if (!next) break;
+    const from = at + next[0].length;
+    at = objectEnd(s, from);
+    if (at < 0) break;
+    try { ops.push(JSON.parse(s.slice(from, at))); } catch { break; }
+  }
+  return ops;
 }
 
 // ---- legality -------------------------------------------------------------------

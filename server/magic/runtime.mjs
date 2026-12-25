@@ -363,7 +363,7 @@ export function createMagicRuntime({
     const matchup = workshop ? buildMatchup({ format: workshop.format === 'modern' ? 'modern' : 'commander', deck: workshop.deck, opponent: workshop.opponent, pod: podSeats }) : null;
     if (opts.run_mode === 'benchmark') opts.file = false;
     const record = createGameRecord({
-      env_version: workshop ? ENV_VERSION : TABLE_ENV_VERSION, ...(workshop && { scheduler: 'shadow' }), ...(workshop && { deck_intel: deckIntel }), mode: opts.mode, run_mode: opts.run_mode, provider: workshop?.pilot?.provider ?? 'local', model, temperature: opts.temperature,
+      env_version: workshop ? ENV_VERSION : TABLE_ENV_VERSION, ...(workshop && { scheduler: 'shadow' }), ...(workshop && { deck_intel: deckIntel, sequences: workshop.sequences === true }), mode: opts.mode, run_mode: opts.run_mode, provider: workshop?.pilot?.provider ?? 'local', model, temperature: opts.temperature,
       tactical_review: opts.tactical_review,
       max_tokens: workshop?.pilot?.maxTokens ?? opts.max_tokens, thinking: workshop?.pilot?.thinking ?? false,
       opponent: opts.opponent, opponent_deck: oppLabel, deck: deckLabel, bridge: opts.bridge,
@@ -616,7 +616,7 @@ export function createMagicRuntime({
           readEnding: (since) => readBridgeEnding(bridgeLogFile(new URL(opts.bridge).port || 19000), { since }),
           deckMemoryRevision: pinnedRevision, knowledgeRevisions,
           context: recallConfig?.context ?? null, scheduler: workshop ? 'shadow' : 'off',
-          pinnedPrompts: workshop?.pinnedPrompts, calibration: opts.calibration === true, matchup,
+          sequences: workshop?.sequences === true, pinnedPrompts: workshop?.pinnedPrompts, calibration: opts.calibration === true, matchup,
           recallKnowledge: recallKnowledge ? (args) => recallKnowledge({ ...args, gameId: g.id, library, weights: recallConfig?.knowledgeWeights ?? null }) : null,
           rules: rulesData ? (p, options) => rulesBlock(rulesData, p, options) : null,
         };

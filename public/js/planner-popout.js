@@ -12,7 +12,7 @@ const seatName = seat === 'steven' ? 'Steven' : 'Steve';
 document.body?.classList.add('pp-seat-' + seat);
 if (embedded) document.body?.classList.add('pp-embedded');
 const unavailable = 'Unavailable in this recording.';
-const labels = { goal: 'Goal', strategy: 'Strategy', objective: 'Objective', plan: 'Plan', task: 'Task', policy: 'Policy' };
+const labels = { goal: 'Goal', strategy: 'Strategy', objective: 'Objective', plan: 'Plan', task: 'Task', sequence: 'Sequence', policy: 'Policy' };
 const state = {
   games: [], live: null, game: params.get('game'), pinned: Number(params.get('decision')) || null,
   timeline: [], frame: null, loading: false, error: null, reconnecting: false, tactical: params.get('tactical') ?? 'both',
@@ -318,6 +318,7 @@ function renderOverview() {
       row.style.setProperty('--depth', Math.min(item.depth, 4));
       row.append(el('span', 'pp-id', `${labels[item.type] ?? item.type} · ${item.id}`), el('span', 'pp-text', item.text));
       if (item.status === 'proposed') row.append(tag('Proposed'));
+      if (item.steps?.length) row.append(stepTrail(item.steps));
       list.append(row);
     }
     grid.append(list);
@@ -407,6 +408,24 @@ function tableReadView(model, { scope, history = null } = {}) {
   return box;
 }
 
+const STEP_ICON = { play: '🏔️', cast: '✨', activate: '🌀', fetch: '🔍', attack: '⚔️', block: '🛡️' };
+const STEP_MARK = { done: '✓', next: '▶', running: '⏳', failed: '✗', unclear: '?', changed: '↷', waiting: '' };
+const STEP_WORD = { done: 'the game showed it', next: 'next', running: 'under way', failed: 'failed', unclear: 'unclear, so it stopped', changed: 'he chose something else', waiting: 'waiting' };
+
+/** A sequence as a trail of beads: what is done, what is next, and what the game said. */
+function stepTrail(steps) {
+  const trail = el('ol', 'pp-steps');
+  for (const s of steps) {
+    const li = el('li', `pp-step is-${s.status}`);
+    li.title = `Step ${s.n}: ${STEP_WORD[s.status] ?? s.status}${s.receipt ? `. ${s.receipt}` : ''}`;
+    li.append(el('span', 'pp-step-icon', STEP_ICON[s.verb] ?? '•'), el('span', 'pp-step-text', s.text));
+    if (s.when) li.append(el('span', 'pp-step-when', s.when));
+    if (STEP_MARK[s.status]) li.append(el('span', 'pp-step-mark', STEP_MARK[s.status]));
+    trail.append(li);
+  }
+  return trail;
+}
+
 function ledgerView(frame) {
   const box = panel('Intent at this decision');
   const model = plannerModel(frame.ledger, [{ n: frame.n, schedule: frame.schedule, policy_trace: frame.trace, plan_check: frame.planCheck }], frame.n);
@@ -464,6 +483,7 @@ function ledgerView(frame) {
       const rawWindow = frame.ledger?.entries?.find(e => e.id === item.id)?.versions?.at(-1)?.window;
       if (rawWindow) meta.append(tag('Window: ' + rawWindow));
       row.append(line, meta);
+      if (item.steps?.length) row.append(stepTrail(item.steps));
       box.append(row);
     }
     if (health?.transitions?.length) {
@@ -476,7 +496,10 @@ function ledgerView(frame) {
     for (const [label, entries] of [['Completed', model.done], ['Dropped', model.dropped]]) {
       if (!entries.length) continue;
       const shelf = fold(label + ' · ' + entries.length);
-      for (const item of entries) shelf.append(sub([item.id, item.text, item.why].filter(Boolean).join(' · ')));
+      for (const item of entries) {
+        shelf.append(sub([item.id, item.text, item.why].filter(Boolean).join(' · ')));
+        if (item.steps?.length) shelf.append(stepTrail(item.steps));
+      }
       box.append(shelf);
     }
   } else {
