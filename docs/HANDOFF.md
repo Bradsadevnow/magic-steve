@@ -4,6 +4,15 @@ Updated December 25, 2026. Resume in the **Magic Steve** checkout on branch `mag
 
 ## Next session
 
+Environment 95, the environment-94 harness report (December 25; run `ec12459b`, 13 games, 6-7 against Boros Hammer; [MAGIC.md](MAGIC.md#magic-table)). Needs a server restart; no bridge change.
+- **Why:** both Splinter Twin losses were won games. In `2026-12-25_19-50-04` Steve skipped a lethal attack twice (#184, #208-#209), then paid 2 life six times to redirect a creature spell that has no target, the last time at 2 life (#219-#236). In `2026-12-25_19-36-26` he tapped the Mage's permanent instead of untapping his Twinned Exarch three times (#152, #177, #212).
+- **Built:** `line-facts.mjs` (life payments, dead redirects, lethal attacks, the untap combo, X = 0, Blood Moon for the planner), the convoke check in `startedCasting`, and fetch steps that accept a dual of the named type.
+- **Lethal claims, checked on recorded games (December 23-25, read-only):** 37 at the attack prompt. He attacked on 35 and won all 35; the other two are the skipped ones above. The main-phase version agreed with the attack prompt on 35 of 44 turns; the other 9 were games won another way, creatures tapped or spent first, or a board he changed before combat.
+- **Replayed on Gemma, 3 tries each:** untap the Exarch 9 of 9, attack with everything 6 of 6, no wasted Creativity 3 of 3 (#34; #91 answered with an uncastable Fatal Push, an older slip the retry handles).
+- **Wording mattered:** the first version said "LOOP: untap..." and Gemma tapped the Mage's permanent 6 of 6 times "to break the potential loop". It now says "YOUR WINNING COMBO".
+- **Live:** on a scratch XMage game with a Splinter Twin test deck, Gemma made every combo and attack choice and a script made the rest. He cast Twin on turn 4, made 20 copies in about 2.5 minutes and attacked for the win against a bot that only plays lands. Two earlier tries failed and led to fixes: he untapped the Twin enchantment instead of the Exarch (now refused, `uselessUntap`), and the lethal line went silent past 14 attackers.
+- **Not known:** whether he wins more. The refusals of repeated Spellskite activations and fatal payments are tested, not seen live.
+
 Environments 92 and 93, sequences (December 25; [MAGIC.md](MAGIC.md#magic-table), [D-052](DECISIONS.md)). Needs a server restart.
 - **Built:** `steps.mjs`, `sequences.mjs`, `land-facts.mjs`, two sequence prompts, the `sequence` ledger type, hold expiry, keep-it-true goals, and glowing step trails in the Planner. `MAGIC_SEQUENCES=off` gives environment 91's planner back.
 - **Receipts, checked on the 82 recorded games (read-only):** 1,482 land plays, casts and activations with a later row: 1,422 done, 77 cancelled (all five I traced were real failures), 9 unclear. No crash.

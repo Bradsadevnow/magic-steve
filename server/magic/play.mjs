@@ -230,7 +230,7 @@ export function lostBlockLine(b) {
   return `Your block "${b.blockers}" was refused by the game (${b.error}), and the declare-blockers step closed with it: no block was declared that combat.`;
 }
 
-function startedCasting(p, move, why, by, n) {
+export function startedCasting(p, move, why, by, n) {
   if (!isPriority(p) || move?.args?.choice == null) return null;
   const c = (p.choices || []).find((x) => String(x.id ?? x.index) === String(move.args.choice));
   if (!c || !['cast', 'activate'].includes(c.action)) return null;
@@ -250,7 +250,13 @@ function startedCasting(p, move, why, by, n) {
   // spell, a "mana value N or greater" modifier applies only from some X up: it is kept as a threshold, and the cost
   // turns uncertain only when the X announced reaches it (decide.mjs noteManaChoice, xCost).
   const permanents = [card, ...(p.board ?? []).flatMap(seat => seat.battlefield ?? [])].filter(Boolean);
-  const keyword = permanents.some(permanent => permanent.rules?.some(rule => /\b(?:affinity|convoke|delve|improvise|emerge|offering|escalate|bargain)\b/iu.test(rule)));
+  // Environment 95: convoke, improvise and delve change nothing with no untapped creature or artifact and no graveyard.
+  // Chord of Calling at X = 4 with four lands went through as "unverified" and was cancelled (2026-12-25_20-31-20 #149).
+  const idle = rule => (/^convoke\b/iu.test(rule) && Array.isArray(you?.battlefield) && !manaSources.some(x => !x.tapped && (x.card_types ?? []).includes('Creature')))
+    || (/^improvise\b/iu.test(rule) && Array.isArray(you?.battlefield) && !manaSources.some(x => !x.tapped && (x.card_types ?? []).includes('Artifact')))
+    || (/^delve\b/iu.test(rule) && Array.isArray(you?.graveyard) && !you.graveyard.length);
+  const keyword = permanents.some(permanent => permanent.rules?.some(rule => /\b(?:affinity|convoke|delve|improvise|emerge|offering|escalate|bargain)\b/iu.test(rule)
+    && !(permanent === card && idle(rule))));
   const modifiers = permanents.flatMap(permanent => (permanent.rules ?? []).filter(rule => /costs? .*\b(?:less|more)\b/iu.test(rule)
     && !(permanent !== card && modifierExcludes(rule, spell))).map(rule => ({ rule, own: permanent === card })));
   const thresholds = spell?.xBaseMv != null && modifiers.length && modifiers.every(m => !m.own && mvThreshold(m.rule) != null)
@@ -265,6 +271,7 @@ function startedCasting(p, move, why, by, n) {
 }
 import { creatureTypeLines, modifierExcludes, mvThreshold, spellFacts } from './payment-context.mjs';
 import { createNarrator } from './narration.mjs';
+import { lethalAttackLines, moonLine, untapLoopLines } from './line-facts.mjs';
 import {
   createLedger, applyOps, closeSpentHolds, expireHolds, tableReadOut, tableReadText, raiseFlags, raisePolicyReviewFlags, raiseContradictionFlag, assessStrategyAssumptions, raiseMissedWindowFlag, expireTurnPolicies,
   renderLedger, renderFilteredLedger, renderPlanning, openFlags, checkAdherence, checkServes,
@@ -1034,7 +1041,10 @@ async function playGameLoop({
     const digestText = digest?.take() ?? '';
     // Whatever the reason for this call, pending opportunities are shown once and then cleared.
     const reviewText = opportunityText(trigger?.opportunities ?? opportunities?.pending() ?? []);
-    const boardText = [renderBoard(p.board, { choices: p.choices }), planningStack(p)].filter(Boolean).join('\n\n');
+    // Environment 95: a win on the board belongs in the plan, not only in the choice after it.
+    const winning = commander ? [...untapLoopLines(p), ...lethalAttackLines(p)] : [];
+    const moon = commander ? moonLine(p) : null;
+    const boardText = [renderBoard(p.board, { choices: p.choices }), planningStack(p), moon, winning.length ? `=== WINNING LINE ===\n${winning.join('\n')}` : ''].filter(Boolean).join('\n\n');
     let prompt = renderPlanning({ ledger, boardText, feasibilityText, recent: readableHistory(recentText, { you: p.board?.find(s => s.is_you)?.name }), turn, digest: digestText, review: reviewText,
       players, glance: tableGlance(p.board, evidence.hits, { players }).join('\n'),
       pressure: commander ? pressure(p.board, evidence.hits, { players }) : null, board: p.board,

@@ -9,6 +9,7 @@
 // step is just checked again. Finishing a sequence never completes its objective: only the board does that.
 import { graveyardCast } from './action-kinds.mjs';
 import { requestKind } from './request-kind.mjs';
+import { landTypes, nonbasicOverride } from './static-facts.mjs';
 import { abilityMatches } from './scheduler.mjs';
 import { closeSequence } from './plans.mjs';
 import { describeStep, hasSpellFace, isLoop, isPermanentCard, locate, mySeat, recordFailure, RULES_TEXT, sameCard, TYPE_LINE, ZONES } from './steps.mjs';
@@ -49,6 +50,8 @@ export function hasPlay(p) {
  * of is left out. Without this he played the fetchland and left the crack out of the sequence (12-fetch Mardu, live).
  */
 export function fetchable(p, deck = null) {
+  // Under Blood Moon a fetchland only taps for mana (2026-12-25_20-52-09 planned the crack twice, under his own).
+  if (nonbasicOverride(p.board)) return [];
   const lands = [...(p.choices ?? []).filter(c => c.action === 'land'), ...(mySeat(p.board)?.battlefield ?? []).filter(c => !c.tapped)];
   const out = [];
   for (const name of new Set(lands.map(c => c.name))) {
@@ -65,6 +68,13 @@ export function fetchable(p, deck = null) {
   }
   return out;
 }
+
+/**
+ * "Fetch a Forest" names a land type as much as a card: Overgrown Tomb is a Forest (Brad, 2026-12-25: take the duals when
+ * possible). Any other name is that card alone.
+ */
+export const fetchFits = (wanted, name) => sameCard(name, wanted)
+  || (/^(?:plains|island|swamp|mountain|forest)$/iu.test(norm(wanted)) && landTypes({ name }).some(t => norm(t) === norm(wanted)));
 
 /** The offered choices that start this step. */
 const SEARCH = /\bsearch(?:es)?\b/iu;
@@ -157,6 +167,7 @@ export function settle(tx, p, logText = '') {
 function settleFetch(step, tx, p) {
   const now = countNamed(p, step.card, ['battlefield', 'hand']);
   if (now > tx.had_target) return { status: 'done', text: `you have ${step.card}.` };
+  if (tx.fetch_picked && fetchFits(step.card, tx.fetch_picked)) return { status: 'done', text: `you took ${tx.fetch_picked}, which is a ${step.card}.` };
   if (tx.fetch_note) return { status: tx.fetch_picked ? 'changed' : 'failed', reason: tx.fetch_picked ? 'changed' : 'not_found', text: tx.fetch_note };
   return { status: 'unclear', reason: 'not_seen', text: `the search ended and ${step.card} isn't on your battlefield or in your hand.` };
 }
@@ -325,7 +336,10 @@ export function createSequenceRunner() {
     if (p.action_type !== 'GAME_TARGET') return null;
     if (choices.length && choices.every(c => c.target_type === 'card') && next?.do === 'fetch' && !tx.fetch_answered && /^select (?!.*\b(?:discard|sacrifice|graveyard|exile)\b)/iu.test(p.message ?? '')) {
       tx.fetch_answered = true;
-      const hit = choices.find(c => sameCard(c.name, next.card));
+      const fits = choices.filter(c => fetchFits(next.card, c.name));
+      const hit = fits.find(c => sameCard(c.name, next.card));
+      // A dual of the named type is on offer too: which one is worth it is his to weigh, and either finishes the step.
+      if (fits.some(c => !sameCard(c.name, next.card))) return null;
       if (hit) return give(key(hit), `${describeStep(next)}, as the sequence says.`);
       tx.fetch_note = `${next.card} wasn't among the cards the search offered.`;
       return null;

@@ -66,7 +66,7 @@ export function combatRestriction(card, board) {
 }
 
 /** "Nonbasic lands are Islands" (Harbinger of the Seas), "... are Mountains" (Blood Moon): the type every nonbasic becomes. */
-function nonbasicOverride(board) {
+export function nonbasicOverride(board) {
   for (const c of allBattlefield(board)) {
     for (const r of rulesOf(c)) {
       const m = /nonbasic lands are (plains|islands|swamps|mountains|forests)/iu.exec(r);

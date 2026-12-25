@@ -6,6 +6,7 @@
  * Steve, with its structure informed by mage-bench's pilot prompt (MIT,
  * github.com/GregorStocks/mage-bench, puppeteer/prompts/default.md).
  */
+import { deadRedirect, fatalActivation, fatalLife, lethalAttackLines, lifePaymentLines, pendingActivationLines, untapLoopLines, uselessUntap, zeroXNote } from './line-facts.mjs';
 import { noTargetNote, revealedHandLine } from './target-facts.mjs';
 import { tableGlance, readableHistory, recentNote, pressureLines } from './table-view.mjs';
 import fs from 'node:fs';
@@ -377,7 +378,12 @@ export const TABLE_ENV_VERSION = 40;
 // settles every attack step in a row; only the first was, so finished attacks read as missed. A fetchland's
 // ability named in his own words is still that ability. A mana plan may cover a kicker, and auto-tap finishes it. A broken
 // strategy assumption is raised once, not again after every revise (122 of 143 reconsiderations in 88 games were repeats).
-export const ENV_VERSION = 94;
+// Environment 95: the environment-94 harness report (2026-12-25, 12 games; line-facts.mjs). A life payment that would lose
+// the game is refused, and so is a redirect with no target to change (Spellskite, 6 activations, 2 life each, dead at 2).
+// An attack with everything that wins through every block says so, as does a creature whose copies untap it (Splinter
+// Twin on Deceiver Exarch, missed three times). X = 0 says when it does nothing, and convoke no longer hides the most X
+// can be with no creature to tap. A dual fetched for "Forest" is that step done, and Blood Moon's lands aren't fetches.
+export const ENV_VERSION = 95;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -919,9 +925,11 @@ function xAffordability(printed, mana, limit = Infinity) {
   return { max: low, exact: !mana.unknown || low === limit, have };
 }
 
-function xChoiceNote(cost, mana) {
+function xChoiceNote(cost, mana, name = null) {
   const result = xAffordability(cost, mana);
   if (!result) return '';
+  const zero = result.max <= 0 && result.exact && name ? zeroXNote(name) : null;
+  if (zero && result.max === 0) return `; only X = 0 is affordable at the printed cost, and ${zero}`;
   if (!result.exact) return result.max >= 0
     ? (result.max === 0 ? '; X = 0 is covered, positive X unverified' : '; verified through X = ' + result.max)
     : '; X affordability unverified';
@@ -943,6 +951,8 @@ export function xCostLines(p) {
     if (!result.exact) lines.push(result.max < 0 ? 'Affordability is unverified.' : `Mana verified through X = ${result.max}. Higher values are unverified.`);
     else lines.push(result.max >= 0 ? `So X can be at most ${result.max} at the shown cost.` : 'Visible mana does not cover even X = 0 at the shown cost.');
   }
+  const zero = source ? zeroXNote(source) : null;
+  if (zero) lines.push(`${zero[0].toUpperCase()}${zero.slice(1)}.`);
   lines.push(...xTargetLines(source, p.board, result?.exact ? result.max : null));
   lines.push(...xTaxLines(source, p, result?.exact ? result.max : null));
   return lines;
@@ -1929,6 +1939,9 @@ export function altCostCheck(choice, battlefield = [], manaPool = {}) {
  * the cost is merely unpayable by this reading: XMage offered it, and a cost reduction may be why.
  */
 export function activationNote(c, ability, pay) {
+  const seat = (pay?.board ?? []).find(s => s?.is_you);
+  const fatal = fatalActivation(ability, seat) || deadRedirect(ability, pay?.stack, seat);
+  if (fatal) return fatal;
   const card = pay?.battlefield?.find(x => String(x.id) === String(c.id));
   if (!card) return '';
   if (/\bbecomes? an? .*\bcreature\b.*until end of turn/iu.test(ability)) {
@@ -1972,7 +1985,7 @@ function choiceLine(c, owners, exiled, rulesById, pay = null, commander = null, 
     // XMage leaves the cost off a cast-from-exile option: Steve cast the Mage's Walking Ballista "for free" off a
     // Ragavan hit and had one Treasure for its {X}{X} (game 2026-12-17_23-15-39, decision 33). The catalog fills it in.
     const cost = c.mana_cost || exiled.mana_cost || catalogCard(exiled.name || c.name)?.cost;
-    const details = [cost ? `mana cost ${cost}${xChoiceNote(cost, pay.mana)}` : '', ...cleanRules(exiled.rules)];
+    const details = [cost ? `mana cost ${cost}${xChoiceNote(cost, pay.mana, exiled.name || c.name)}` : '', ...cleanRules(exiled.rules)];
     return `  Cast ${exiled.name || c.name} from exile${details.filter(Boolean).map(detail => ` · ${detail}`).join('')} -> "${key}"`;
   }
   // Environment 47: XMage offers a flashback cast as an ability with only its cost. It is a cast from the graveyard,
@@ -1999,7 +2012,7 @@ function choiceLine(c, owners, exiled, rulesById, pay = null, commander = null, 
   // Environment 45: with another way to cast it, each cost says whether his lands pay it.
   const modes = c.action === 'cast' ? castModes(rulesById?.get(String(c.id)) ?? [], pay) : [];
   // Environment 80: every cast says whether his lands pay it, not only a card with a second way to cast (env 45).
-  if (c.mana_cost) detail.push(`${c.mana_cost}${(modes.length || c.action === 'cast') && pay ? pay(c.mana_cost, c.action === 'cast' ? spellFacts(c.name, c) : null) : ''}${c.action === 'cast' ? xChoiceNote(c.mana_cost, pay.mana) : ''}`);
+  if (c.mana_cost) detail.push(`${c.mana_cost}${(modes.length || c.action === 'cast') && pay ? pay(c.mana_cost, c.action === 'cast' ? spellFacts(c.name, c) : null) : ''}${c.action === 'cast' ? xChoiceNote(c.mana_cost, pay.mana, c.name) : ''}`);
   detail.push(...modes);
   // Environment 91: the other things a card in hand can do (cycling).
   if (c.also?.length) detail.push(...c.also.map(a => `or use its ability instead: ${a}`));
@@ -2703,6 +2716,7 @@ export function renderDecision(position, { recent = '', feasibility = false, pay
       out.push(...fetchColorLines(p, search.fits, { isLand: isLandCard, landTypes, landMana, catalogCard }));
     }
     out.push(...landSacrificeLines(p, isLandCard), ...dividedLines(p));
+    out.push(...pendingActivationLines(p), ...untapLoopLines(p), ...lethalAttackLines(p));
   } else if (isNumericDecision(p)) {
     out.push('', p.response_type === 'multi_amount'
       ? 'Submit an amounts list for this decision.' : 'Submit a whole number in the JSON field "amount".');
@@ -2720,6 +2734,7 @@ export function renderDecision(position, { recent = '', feasibility = false, pay
   if (passIsLegal(p) && (isPriority(p) || p.response_type !== 'boolean')) out.push('You may pass with choice "no".');
   const meaning = yesNoMeaning(p);
   if (meaning) out.push(meaning);
+  out.push(...lifePaymentLines(p));
   if (isBlocker) {
     out.push('Assign each blocker ID once at most. Several different blockers may share an attacker ID. A blocker cannot cover two attackers in this assignment.');
     out.push('For blocks, use the JSON field "blockers" with a comma-separated list of blocker:attacker IDs. Use "choice" only for "no" (no blocks).');
@@ -2970,6 +2985,8 @@ export function validateReply(reply, p) {
 
   if (p.response_type === 'boolean' && !isPriority(p)) {
     if (lower === 'yes') {
+      const fatal = fatalLife(p);
+      if (fatal) return { ok: false, error: fatal };
       // Environment 83: an additional cost that leaves the spell unpayable is refused, with the total that would be owed.
       const addition = additionalCostLines(p);
       if (addition?.yes.state === 'short' && addition.no.state !== 'short') {
@@ -3078,6 +3095,8 @@ export function validateReply(reply, p) {
   }
   const dead = deadActivation(p, (p.choices ?? []).find(c => String(c.id ?? c.index) === choice));
   if (dead) return { ok: false, error: `${choice} does nothing now: ${dead}.${passIsLegal(p) ? ' Pick another choice, or answer "no" to pass.' : ''}` };
+  const idle = uselessUntap(p, choice);
+  if (idle) return { ok: false, error: idle };
   const error = livePaymentError({ choice }, p);
   if (error) return { ok: false, error };
   const search = searchFit(p);
