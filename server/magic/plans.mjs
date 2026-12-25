@@ -2835,11 +2835,18 @@ export function assessStrategyAssumptions(ledger, { board, turn = null, decision
   for (const strategy of active(ledger, 'strategy')) {
     const v = current(strategy);
     if (!v.assumptions?.length) continue;
+    // Environment 94: a revise keeps the assumptions and makes a new version, so a flag per version told him the same
+    // broken assumption at every decision (13 plans in a row, 2026-12-25_18-49-23). Once told, it is raised again only
+    // after the board has shown it holding.
+    const told = new Set(strategy.broken_told ?? []);
+    const keyOf = a => JSON.stringify([a.text, a.criteria]);
     strategy.assumption_checks = v.assumptions.map((a, i) => {
       if (!a.criteria?.length) return { status: 'unverified' };
       const results = a.criteria.map(rule => judgeCriterion(rule, { board, player, decision, observation, revision }));
       const broken = results.flatMap((r, k) => r === null ? [{ criterion: a.criteria[k], observed: observedValue(a.criteria[k], board) }] : []);
+      if (broken.length && told.has(keyOf(a))) return { status: 'contradicted', turn };
       if (broken.length) {
+        told.add(keyOf(a));
         const shown = broken.map(b => Object.entries(b.observed ?? {}).map(([key, value]) => `${key} ${value}`).join(', ')).filter(Boolean).join('; ');
         const flag = raiseContradictionFlag(ledger, { planId: strategy.id, entryId: strategy.id, premise: a.text,
           reason: `the board no longer shows it${shown ? ` (${shown})` : ''}`, evidenceKey: `assumption${i + 1}`,
@@ -2847,8 +2854,11 @@ export function assessStrategyAssumptions(ledger, { board, turn = null, decision
         if (flag) raised.push(flag);
         return { status: 'contradicted', turn };
       }
-      return { status: results.every(r => r && r !== UNREAD) ? 'holds' : 'unverified' };
+      const holds = results.every(r => r && r !== UNREAD);
+      if (holds) told.delete(keyOf(a));
+      return { status: holds ? 'holds' : 'unverified' };
     });
+    if (told.size || strategy.broken_told) strategy.broken_told = [...told];
   }
   return raised;
 }

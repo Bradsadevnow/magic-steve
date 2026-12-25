@@ -119,7 +119,8 @@ async function executeChoice(bridge, args, mana = {}) {
     payment.source_names = Object.fromEntries(sources.filter(card => card.id).map(card => [card.id, card.name]));
     // Environment 49: "p12:R" goes to the bridge as the ability's index ("p12:1"); mana beyond the cost is expected.
     const check = checkPayment(payload, { ...live, board: before.players });
-    const wire = { ...payload, mana_plan: check.wire };
+    // Environment 94: a kicker is paid after the plan is sent, so auto-tap stays on to finish it (hasExtraCost).
+    const wire = { ...payload, mana_plan: check.wire, ...(check.topUp && { auto_tap: true }) };
     payment.transmitted = paymentFields(wire);
     payment.expected = { produced: check.produced, excess: check.excess };
     const response = await bridge.call('choose_action', wire);

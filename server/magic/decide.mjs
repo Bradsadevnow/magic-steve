@@ -53,7 +53,7 @@ const handFacts = (c, board) => {
   return out;
 };
 import { lessonLine } from './lessons.mjs';
-import { hasPayment, paymentError, paymentFields, planFromSources } from './mana-payment.mjs';
+import { hasExtraCost, hasPayment, paymentError, paymentFields, planFromSources } from './mana-payment.mjs';
 import { addCosts, additionalCostAsk, costParts as castingParts, describeSpell, partsText, spellFacts, totalCost } from './payment-context.mjs';
 import { magicIdentity } from './identity.mjs';
 import { mulliganLines, openingManaLines } from './opening-mana.mjs';
@@ -372,7 +372,12 @@ export const TABLE_ENV_VERSION = 40;
 // Sequences replace plans and tasks (steps.mjs, sequences.mjs): each step is a transaction judged by the game's own
 // receipt, a failed or unclear one returns to the planner, failures outlive every replan, and finishing a sequence never
 // completes its objective. He plans in his own main phase. Holds end after 3 rounds unless kept (plans.mjs).
-export const ENV_VERSION = 93;
+// Environment 94: from six games on 93 (three matchups, Gemma then GPT). The X question for "unless its controller pays
+// {X}" says X is the other player's bill, that 0 does nothing, and how much mana they have open. One attack declaration
+// settles every attack step in a row; only the first was, so finished attacks read as missed. A fetchland's
+// ability named in his own words is still that ability. A mana plan may cover a kicker, and auto-tap finishes it. A broken
+// strategy assumption is raised once, not again after every revise (122 of 143 reconsiderations in 88 games were repeats).
+export const ENV_VERSION = 94;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -939,7 +944,26 @@ export function xCostLines(p) {
     else lines.push(result.max >= 0 ? `So X can be at most ${result.max} at the shown cost.` : 'Visible mana does not cover even X = 0 at the shown cost.');
   }
   lines.push(...xTargetLines(source, p.board, result?.exact ? result.max : null));
+  lines.push(...xTaxLines(source, p, result?.exact ? result.max : null));
   return lines;
+}
+
+/**
+ * "Counter target spell unless its controller pays {X}" (environment 94): X is what the other player is charged. Game
+ * 2026-12-25_18-34-21 decision 126: he cast Syncopate at X = 0 "to preserve mana", and it countered nothing.
+ */
+function xTaxLines(source, p, maxX) {
+  const tax = /\bunless [^.]*?\bpays? \{X\}/iu.exec(String(catalogCard(source)?.text ?? ''));
+  if (!tax) return [];
+  const others = (p.board ?? []).filter(s => !s.is_you);
+  const target = (p.stack ?? []).map(s => others.find(o => o.name === s.owner)).find(Boolean) ?? (others.length === 1 ? others[0] : null);
+  const out = ['Here X is what the other player must pay to stop it, not only your cost. At X = 0 they pay nothing, so it does nothing.'];
+  if (!target) return out;
+  const mana = liveMana(target, null, null);
+  const open = mana.pool.length + manaOptions(mana.sources).reduce((sum, source) => sum + Math.max(...source.map(o => o.length)), 0);
+  const need = open + 1;
+  out.push(`${target.name} has ${mana.unknown ? 'at least ' : ''}${open} mana open, so they can pay any X up to ${open}. X = ${need} or more is what they can't pay${mana.unknown ? ', as far as the board shows' : ''}${maxX != null && maxX >= 0 && maxX < need ? `; your most is ${maxX}` : ''}.`);
+  return out;
 }
 
 /**
@@ -2709,6 +2733,8 @@ export function renderDecision(position, { recent = '', feasibility = false, pay
   else if (p.respond_with) out.push(`Answer format: ${p.respond_with}`);
   if (p.action_type === 'GAME_SELECT' && p.choices?.some(card => card.action === 'cast')) {
     out.push('Optional explicit payment for a fixed-cost spell: include "mana_plan" as an ordered comma-separated list of the untapped mana sources to tap (lands, mana rocks, creatures that can tap) and "auto_tap": false. A source with several mana abilities takes its color, like "p12:R". Mana beyond the cost stays in your pool.');
+    const extra = p.choices.filter(card => card.action === 'cast' && hasExtraCost(card, p.board)).map(card => card.name);
+    if (extra.length) out.push(`${[...new Set(extra)].slice(0, 4).join(', ')}: to pay the kicker or other extra cost too, list its sources after the ones for the printed cost. Auto-tap pays whatever the plan leaves out.`);
     const guidance = typeof paymentGuidance === 'string' ? paymentGuidance : null;
     if (guidance) out.push(guidance);
   }

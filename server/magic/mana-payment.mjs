@@ -15,6 +15,18 @@ const own = board => board?.find(player => player.is_you === true);
 const lands = board => own(board)?.battlefield ?? [];
 const isUntapped = card => card?.tapped === false;
 
+/**
+ * A spell with an optional extra cost the game asks about after the cast starts (kicker, buyback, entwine). All six
+ * kicked casts with a plan on record were cancelled: the plan could name only the printed cost's sources, and with
+ * auto-tap off nothing was left to pay the kicker (2026-12-25_18-52-54 #42, environment 94).
+ */
+const EXTRA_COST = /^(?:Multikicker|Kicker|Buyback|Entwine|Replicate|Squad|Offspring|Escalate)\b[^\n]*?\{|\byou may pay an additional \{/imu;
+export function hasExtraCost(cast, board) {
+  const seat = own(board);
+  const card = [...(seat?.hand ?? []), ...(seat?.graveyard ?? []), ...(seat?.exile ?? [])].find(c => c.id === cast?.id);
+  return EXTRA_COST.test((cast?.rules ?? card?.rules ?? []).join('\n').replace(/<[^>]+>/gu, ''));
+}
+
 export function commandZoneCast(p, choice) {
   if (p?.action_type !== 'GAME_SELECT' || choice?.id == null) return null;
   const abilities = choice.playable_abilities ?? [];
@@ -399,14 +411,16 @@ export function checkPayment(reply, p) {
   const paid = coverCost(cost, produced);
   if (!paid.ok) return bad('illegal', `${entries.join(',')} makes {${produced.join('}{')}}, which doesn't pay ${cast.name} ${cost}: missing ${paid.short.map(x => /^[WUBRGC]$/u.test(x) ? `{${x}}` : x).join(', ')}.`);
   // Each source the bridge taps answers one payment prompt; once the cost is paid there is no prompt left for the rest.
+  // With an optional extra cost the rest of the plan pays that, and auto-tap covers whatever the plan leaves out.
+  const topUp = hasExtraCost(cast, p.board);
   let running = [];
-  for (let i = 0; i < entries.length - 1; i++) {
+  for (let i = 0; !topUp && i < entries.length - 1; i++) {
     running = [...running, ...perEntry[i]];
     if (coverCost(cost, running).ok) {
       return bad('unsupported', `${entries.slice(0, i + 1).join(',')} already pays ${cost}, so ${entries.slice(i + 1).join(',')} would never be tapped; strict payment taps sources only while the cost is unpaid. Drop the extra sources.`);
     }
   }
-  return { ok: true, kind: 'ok', entries, produced, excess: paid.excess, wire: wire.join(',') };
+  return { ok: true, kind: 'ok', entries, produced, excess: topUp ? [] : paid.excess, wire: wire.join(','), ...(topUp && { topUp: true }) };
 }
 
 /** The refusal text Steve sees, with his usable sources when the plan itself was the problem. */

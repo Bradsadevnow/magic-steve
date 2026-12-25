@@ -9,6 +9,10 @@ Environments 92 and 93, sequences (December 25; [MAGIC.md](MAGIC.md#magic-table)
 - **Receipts, checked on the 82 recorded games (read-only):** 1,482 land plays, casts and activations with a later row: 1,422 done, 77 cancelled (all five I traced were real failures), 9 unclear. No crash.
 - **Goals and holds:** every refused first try from the same games, re-applied: goals refused fell from 103 to 59 of 144, holds from 40 to 33 of 40.
 - **Found on live test games:** Gemma left the sequence out on 4 of the first 7 turns until the request for it moved to the end of the prompt; a good sequence was lost when its objective was refused; ops written after an early closing bracket were dropped without a word (19 of 1,971 recorded replies); and he left cracking a fetchland out of the sequence until the prompt named what it finds.
+- **Environment 94 (needs a restart):** the X question for spells like Syncopate says X is the other player's bill, that 0 does nothing, and how much mana they have open; one attack declaration settles every attack step in a row.
+- **Six games on 93, same three matchups:** Gemma 2-1 (one win was the bot dying to its own Summoner's Pact), GPT 1-2. Too few to compare strength.
+- **Kicker plans (94):** all 6 kicked casts with a `mana_plan` in 88 recorded games were cancelled. The plan may now name the kicker's sources too, and auto-tap pays what it leaves out. Checked on live XMage with a scripted Bushwhacker deck.
+- **Repeat reconsiderations (94):** 122 of 143 `strategy_reconsideration` plans in the same games repeated a broken assumption he had already been told about. It is now raised once, and again only after the board has shown it holding.
 - **Not known:** whether he plays better. Run a batch, ideally one on environment 91 first as the comparison.
 - **Watch for:** planning calls per turn (`totals.sequences.returns`), sequences that are only a land with a payable spell in hand, and `loop_guard` receipts.
 

@@ -67,6 +67,10 @@ export function fetchable(p, deck = null) {
 }
 
 /** The offered choices that start this step. */
+const SEARCH = /\bsearch(?:es)?\b/iu;
+// "Search for a Mountain or Plains" is Arid Mesa's one ability in his own words (2026-12-25_18-49-23 #4).
+const sameSearch = (offered, wanted) => SEARCH.test(typeof offered === 'string' ? offered : JSON.stringify(offered)) && SEARCH.test(wanted);
+
 function openers(step, p) {
   const wanted = c => (step.id ? String(c.id) === String(step.id) : sameCard(c.name, step.card));
   const list = (p.choices ?? []).filter(wanted);
@@ -74,7 +78,7 @@ function openers(step, p) {
   if (step.do === 'cast') return list.filter(c => c.action === 'cast' || graveyardCast(c));
   if (step.do === 'activate') {
     return list.filter(c => c.action === 'activate' && !(c.playable_abilities?.length === 1 && graveyardCast(c))
-      && (!step.ability || !c.playable_abilities?.length || c.playable_abilities.some(a => abilityMatches(a, step.ability))));
+      && (!step.ability || !c.playable_abilities?.length || c.playable_abilities.some(a => abilityMatches(a, step.ability) || sameSearch(a, step.ability))));
   }
   return [];
 }
@@ -245,7 +249,10 @@ export function createSequenceRunner() {
     if (blocksDone && blocksDone.sequence === entry.id && requestKind(p).kind !== blocksDone.kind) {
       const done = blocksDone;
       blocksDone = null;
-      if (pending === steps[done.cursor]) {
+      // Environment 94: one declaration covers every attack (or block) step in a row. Settling only the first left the
+      // others "missed" once combat ended, though the creatures had attacked.
+      const first = pending === steps[done.cursor] ? pending.do : null;
+      for (let pending = steps[progress.cursor]; first && pending?.do === first; pending = steps[progress.cursor]) {
         const wanted = pending.cards ?? [];
         const all = wanted.some(c => c.name === 'all');
         const hit = all ? done.ids.size > 0 : wanted.some(c => (c.id ? done.ids.has(String(c.id)) : [...done.ids].some(id => sameCard(locate(p.board, id)?.card.name ?? done.names.get(id), c.name))));
