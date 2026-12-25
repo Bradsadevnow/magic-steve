@@ -354,6 +354,8 @@ export function checkPayment(reply, p) {
   }
   const ids = entries.map(e => e.split(':')[0]);
   if (new Set(ids).size !== ids.length) return bad('illegal', 'Each mana source can be tapped only once.');
+  // Environment 91: with a second ability on offer the bridge would pick the first one for a plan.
+  if (cast.also?.length) return bad('unsupported', `${cast.name} can also be used another way (${cast.also.join('; ')}), so the game asks which first. Leave mana_plan out.`);
   const cost = cast.mana_cost ?? '';
   if (!fixedCost(cost)) return bad('unsupported', `Strict payment covers a fixed printed cost only; ${cast.name} costs ${cost || 'nothing printed'} (X, hybrid or alternative costs are legal, but leave mana_plan out for them).`);
   if (Object.values(own(p.board)?.mana_pool ?? {}).some(value => Number(value) > 0)) {

@@ -70,7 +70,7 @@ test('env 39: "op": "task" establishes a task only when nothing else is meant; a
   const fresh = applyOps(base(), [{ op: 'task', id: 'task9', for: 'plan1', text: 'Cast Lightning Bolt', criteria: [{ kind: 'cast', name: 'Lightning Bolt' }] }], { planning: 2, board });
   assert.deepEqual(fresh.applied[0].normalization.transforms, ['op "task" read as establish type task']);
   assert.deepEqual(fresh.applied[0].label, { label: 'task9', assigned: 'task2' }, 'env 40: the id is a reply-local label');
-  const unchecked = applyOps(base(), [{ op: 'task', for: 'plan1', text: 'Cast Lightning Bolt' }], { planning: 2, board });
+  const unchecked = applyOps(base(), [{ op: 'task', for: 'plan1', text: 'Cast a burn spell' }], { planning: 2, board });
   assert.match(unchecked.rejected[0].error, /A task needs "criteria": a list of 1 to 3 objects, each with "kind"/, 'the normalized op still meets the contract');
 });
 

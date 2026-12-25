@@ -4,6 +4,14 @@ Updated December 24, 2026. Resume in the **Magic Steve** checkout on branch `mag
 
 ## Next session
 
+Environment 91, the environment-90 harness report (December 25; desktop, 82 games, 26-56; [MAGIC.md](MAGIC.md#magic-table)).
+- **Main finding:** 72 casts and activations were cancelled during payment, 49 of them with Quick 'n Toast (2-15). Steve was asked 372 questions about which land or color to tap, and color questions named neither the spell nor its cost. Replayed from the recordings, all 40 lost spells were payable; the other 14 attempts, 13 of them Treetop Village, were not.
+- **Fixed:** the bridge solves the payment. Dead activations are refused (he had read the warning and picked them anyway 26 times). Cast-or-cycle labels from bridge bc9fe1a3 keep their cost. Five planner spellings are read.
+- **Checked:** 5,133 recorded replies: 27 verdicts changed, all dead activations. 1,606 planning calls: none newly refused, refusals down from 460 to 358. The solver also played short scripted games on live XMage. They caught three things the recordings can't show: ability names XMage cuts short, one unreadable land stopping the whole plan (Eldrazi), and a spell on the stack having a new id, which had switched off the counts-colors guard.
+- **Still open:** other goals already met, holds with no release, Dredge's 0-6, 19 skipped land drops.
+
+Matrix save fix (December 25; code in [commander-runs.mjs](../server/magic/commander-runs.mjs), needs a server restart). The December 24 desktop matrix ended after 82 games because Windows refused one rename of its run file (EPERM; what held the file is unknown). A blocked save is now retried while the games go on. A full disk still stops the run. Check: `node --test tests/run-save-retry.test.mjs`.
+
 Environment 90, the environment-89 harness report (December 24; 11 games, 1,278 decisions, Doran Rock 4-6 in finished games; [MAGIC.md](MAGIC.md#magic-table)).
 - **Main finding:** 10 creature-removal casts while the opponent had no creature, in 6 of 11 games. Shriekmaw was cast that way 6 times (it killed his own Ohran Viper and Llanowar Elves), and Nameless Inversion was aimed at Gideon three times, then at his own Elves. No refusal marked these, so the report had missed them; `removal-without-target` now counts them.
 - **Also fixed:** the attack prompt never showed how to send only some attackers; a revealed hand didn't say whose it was, and the refusal called his pick unplayable; two replies with a clear choice were refused over JSON.

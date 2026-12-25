@@ -10,6 +10,7 @@
  * default timeout is generous for that reason, and it's the only one.
  */
 
+import { readHandChoices } from './hand-choices.mjs';
 import http from 'node:http';
 
 export class BridgeError extends Error {}
@@ -87,7 +88,7 @@ export function createBridge({ url = 'http://localhost:19000/mcp', post = httpPo
     const text = (result?.content || []).map((c) => c.text || '').join('');
     if (result?.isError) throw new BridgeError(text || `${name} failed`);
     try {
-      return JSON.parse(text);
+      return readHandChoices(JSON.parse(text));
     } catch {
       return { text };
     }

@@ -9,6 +9,10 @@ import { getMagicRecallConfig } from '../memory.mjs';
 import { ENV_VERSION, pinCommanderPrompts } from './decide.mjs';
 import { DEFAULT_TACTICAL_REVIEW, tacticalMode } from './tactical-sequence.mjs';
 
+/** What Windows answers when another program (antivirus, a backup) has the file open for a moment. */
+const LOCKED = new Set(['EPERM', 'EACCES', 'EBUSY']);
+const SAVE_TRIES = 120;
+
 const modes = new Set(['coaching', 'autonomous', 'benchmark']);
 
 /** An XMage player name for a pod bot: letters from its commander's first word, then "Mage" (unique by seat number). */
@@ -19,19 +23,58 @@ export function botName(deck, seatNumber) {
 }
 
 export function createCommanderRuns({ magic, workshop, directory, pinPilot, snapshotKnowledge, random = Math.random,
-  prepare = workshopDeckFile, readDeckMemory = getDeckMemoryRevision, getRecallConfig = getMagicRecallConfig, pause = delay }) {
+  prepare = workshopDeckFile, readDeckMemory = getDeckMemoryRevision, getRecallConfig = getMagicRecallConfig, pause = delay,
+  rename = fs.renameSync, saveRetryMs = 500 }) {
   let active = null;
   let opening = false;
   let openingCalibration = false;
   const runDir = () => path.join(directory(), 'commander-runs');
   const busy = () => opening || Boolean(active) || Boolean(magic.current()?.busy);
 
+  // Runs whose newest state is still only in memory because the last save was blocked.
+  const unsaved = new Map();
+
+  /**
+   * Save the run. A blocked save of a run that is already on disk never stops the games: on 2026-12-24 one refused
+   * rename ended a 64-pairing matrix after 82 games. It is retried in the background, and every later write tries again.
+   * A run that has never been saved, or any other error such as a full disk, still throws.
+   */
   function write(run) {
+    try {
+      save(run);
+      unsaved.delete(run.id);
+    } catch (err) {
+      if (!LOCKED.has(err.code) || !fs.existsSync(path.join(runDir(), run.id + '.json'))) throw err;
+      const waiting = unsaved.has(run.id);
+      unsaved.set(run.id, { run, tries: SAVE_TRIES });
+      if (!waiting) {
+        console.warn(`[magic] run ${run.id.slice(0, 8)}: save blocked (${err.code}), retrying while the games go on`);
+        retrySave(run.id);
+      }
+    }
+  }
+
+  function retrySave(id) {
+    setTimeout(() => {
+      const entry = unsaved.get(id);
+      if (!entry) return;
+      try {
+        save(entry.run);
+        unsaved.delete(id);
+      } catch (err) {
+        if (LOCKED.has(err.code) && --entry.tries > 0) return retrySave(id);
+        unsaved.delete(id);   // the next write starts over
+        console.error(`[magic] run ${id.slice(0, 8)}: still could not save: ${err.message}`);
+      }
+    }, saveRetryMs).unref();
+  }
+
+  function save(run) {
     const dir = runDir();
     fs.mkdirSync(dir, { recursive: true });
     const file = path.join(dir, run.id + '.json');
     fs.writeFileSync(file + '.tmp', JSON.stringify(run, null, 2) + '\n');
-    fs.renameSync(file + '.tmp', file);
+    rename(file + '.tmp', file);
   }
 
   function list() {
@@ -41,6 +84,7 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
       try {
         const run = JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8'));
         if (run.id === active?.id) return [active];
+        if (unsaved.has(run.id)) return [unsaved.get(run.id).run];
         return [run.status === 'running' || run.status === 'stopping' ? { ...run, status: 'interrupted' } : run];
       } catch { return []; }
     }).sort((a, b) => b.started_at.localeCompare(a.started_at)).slice(0, 12);

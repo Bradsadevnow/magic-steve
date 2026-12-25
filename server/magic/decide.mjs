@@ -358,7 +358,12 @@ export const TABLE_ENV_VERSION = 40;
 // creature says when no opponent has one; a revealed hand says whose it is; the attack prompt shows how to attack with
 // some of them, and ids listed in "choice" are read as attackers; a "why" left open whose object closes before
 // "choice" is read; refusing an unoffered target no longer says the card "can't be played or paid" (target-facts.mjs).
-export const ENV_VERSION = 90;
+// Environment 91: the environment-90 harness report (2026-12-25, 82 games). The bridge works out a whole payment before
+// tapping and answers the land and color questions itself (ManaPaymentSolver; 40 of 40 lost spells were payable). A card
+// that can be cast or cycled says both (hand-choices.mjs). An activation that can't be paid or adds nothing is refused,
+// and priority with nothing else is passed: he read the warning and picked it anyway 26 times. The planner reads
+// "end_of_opponent_turn", "survive the opponent's next turn" and a few more slips (plans.mjs).
+export const ENV_VERSION = 91;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -1263,6 +1268,11 @@ export function livePaymentError(reply, p, casting = p.casting) {
 export function paymentLines(p, casting = p.casting) {
   if (isPriority(p)) return [];
   const pending = pendingMana(p);
+  // Environment 91: "Select a color of mana" named neither the spell nor its cost. He answered with Esper Charm's mode.
+  if (!pending && casting && /color of mana to add|pick a mana type/iu.test(String(p.message ?? ''))) {
+    return [...castingHeader(casting, paymentState(p, casting, null)),
+      `This only picks the color of the mana paying for ${casting.name}, not what ${casting.name} does. Pick a color its cost still needs.`];
+  }
   if (pending) {
     const state = paymentState(p, casting, pending);
     // Environment 83: the shared header (what, cost so far, paid, owed), the sources that can and can't pay for this
@@ -1893,10 +1903,27 @@ export function activationNote(c, ability, pay) {
     }
     if (isLandCard(card) && card.card_types?.includes('Creature')) return ' — it is already a creature this turn: again adds nothing';
   }
+  // Environment 91: Pendelhaven was offered with no 1/1 in play, turn after turn.
+  const size = /\btarget (\d+)\/(\d+) creature\b/iu.exec(ability);
+  if (size && Array.isArray(pay.board) && pay.board.every(seat => Array.isArray(seat?.battlefield)) &&
+    !pay.board.some(seat => seat.battlefield.some(x => x.power != null && Number(x.power) === Number(size[1]) && Number(x.toughness) === Number(size[2])))) {
+    return ` — no ${size[1]}/${size[2]} creature in play to target`;
+  }
   const cost = /^((?:\{(?:\d+|[WUBRGC])\})+)[,:]/u.exec(ability)?.[1];
   if (!cost || card.tapped || paymentCheck(pay.battlefield, pay.pool)(cost).state !== 'payable') return '';
   return paymentCheck(pay.battlefield.filter(x => x !== card), pay.pool)(cost).state === 'not_payable'
     ? ` — can't be paid now: ${cost} needs ${c.name} itself tapped, and it can't pay for its own ability here` : '';
+}
+
+/** Why choosing this activation can do nothing now, or null: every ability it offers has an activationNote. */
+export function deadActivation(p, c) {
+  if (!isPriority(p) || c?.action !== 'activate' || c.description) return null;
+  const seat = (p.board ?? []).find(pl => pl.is_you);
+  if (!Array.isArray(seat?.battlefield) || !seat.battlefield.some(x => String(x.id) === String(c.id))) return null;
+  const abilities = activeAbilities(c, new Map([[String(c.id), cleanRules(seat.battlefield.find(x => String(x.id) === String(c.id)).rules)]]));
+  const pay = { battlefield: seat.battlefield, pool: seat.mana_pool ?? {}, stack: p.stack ?? [], board: p.board };
+  const notes = abilities.map(ability => activationNote(c, ability, pay));
+  return notes.length && notes.every(Boolean) ? notes[0].replace(/^ — /u, '') : null;
 }
 
 function choiceLine(c, owners, exiled, rulesById, pay = null, commander = null, all = null) {
@@ -1940,6 +1967,8 @@ function choiceLine(c, owners, exiled, rulesById, pay = null, commander = null, 
   // Environment 80: every cast says whether his lands pay it, not only a card with a second way to cast (env 45).
   if (c.mana_cost) detail.push(`${c.mana_cost}${(modes.length || c.action === 'cast') && pay ? pay(c.mana_cost, c.action === 'cast' ? spellFacts(c.name, c) : null) : ''}${c.action === 'cast' ? xChoiceNote(c.mana_cost, pay.mana) : ''}`);
   detail.push(...modes);
+  // Environment 91: the other things a card in hand can do (cycling).
+  if (c.also?.length) detail.push(...c.also.map(a => `or use its ability instead: ${a}`));
   if (c.power != null && c.toughness != null) detail.push(`${c.power}/${c.toughness}`);
   if (c.is_you) detail.push('you');
   // A permanent you might target says whose it is: he gave double strike to the Mage's creature in 28 of 47 tries.
@@ -2600,7 +2629,7 @@ export function renderDecision(position, { recent = '', feasibility = false, pay
       .map(card => [String(card.id), cleanRules(card.rules)]));
     const seat = p.board?.find(pl => pl.is_you);
     const myField = seat?.battlefield ?? [];
-    const pay = Object.assign(paymentNote(myField, seat?.mana_pool), { battlefield: myField, pool: seat?.mana_pool ?? {}, mana: liveMana(seat), stack: p.stack ?? [] });
+    const pay = Object.assign(paymentNote(myField, seat?.mana_pool), { battlefield: myField, pool: seat?.mana_pool ?? {}, mana: liveMana(seat), stack: p.stack ?? [], board: p.board });
     // Environment 50: a "choose one or more" spell's mode loop says what is chosen and what Done does.
     const modes = modeChoice(p, catalogCard(/^Choose mode .*?:\s*(.+)$/u.exec(String(p.message ?? ''))?.[1])?.text, { mvOf: cardManaValue });
     if (modes) {
@@ -2974,6 +3003,8 @@ export function validateReply(reply, p) {
           : '';
     return { ok: false, error: `"${choice}" is not one of the legal choices (${legal}).${why}` };
   }
+  const dead = deadActivation(p, (p.choices ?? []).find(c => String(c.id ?? c.index) === choice));
+  if (dead) return { ok: false, error: `${choice} does nothing now: ${dead}.${passIsLegal(p) ? ' Pick another choice, or answer "no" to pass.' : ''}` };
   const error = livePaymentError({ choice }, p);
   if (error) return { ok: false, error };
   const search = searchFit(p);
@@ -3055,5 +3086,5 @@ export function defaultSplit(p) {
 
 /** True when the only thing Steve could do is pass, so nobody needs to ask him. */
 export function onlyPass(p) {
-  return isPriority(p) && !(p.choices || []).length && passIsLegal(p);
+  return isPriority(p) && passIsLegal(p) && (p.choices || []).every(c => deadActivation(p, c));
 }

@@ -327,6 +327,12 @@ export function normalizeOp(raw, ledger = null) {
     op.why = note;
     delete op.note;
   }
+  // Environment 91: a "note" beside a "why" is more of the reason.
+  if (note && op.why && ['revise', 'assess', 'keep'].includes(kind)) {
+    transforms.push('"note" added to "why"');
+    op.why = `${words(String(op.why))} ${note}`.slice(0, 400);
+    delete op.note;
+  }
   return { op, transforms };
 }
 const BIND_ID = /^(?:game|turn|(?:strategy|objective|plan)[1-9][0-9]*)$/u;
@@ -591,7 +597,9 @@ export function temporalSpec(type, op, criteria, board, { previous = null } = {}
   let mode = String(rawMode).trim().toLowerCase();
   if (!TEMPORAL_MODES.includes(mode)) return { error: `"mode" is one of ${TEMPORAL_MODES.join(', ')} ("${rawMode}" isn't).` };
   const rawUntil = op.until ?? (op.mode == null ? previous?.until : undefined);
-  const until = rawUntil == null || rawUntil === '' ? null : String(rawUntil).trim().toLowerCase();
+  let until = rawUntil == null || rawUntil === '' ? null : String(rawUntil).trim().toLowerCase();
+  // Environment 91: against one opponent, their turn ends when his begins (refused 27 times in 82 games).
+  if (/^end_of_(?:the_)?opponents?_(?:next_)?turn$/u.test(until ?? '') && (board ?? []).filter(seat => seat && !seat.is_you).length <= 1) until = 'my_next_turn';
   if (mode === 'achieve' && op.until == null) return { mode, until: null };
   if (type !== 'objective') return { error: `"mode" and "until" belong to objectives; a ${type} is one thing that happens, so it always means achieve.` };
   // Environment 89: "maintain" with an end event is what "until" means.
@@ -815,6 +823,14 @@ function criteriaFor(type, criteria, board = null, text = '') {
   // was refused 8 times in game 2026-12-18_19-09-02 without telling him the shape).
   const list = 'a list of 1 to 3 objects, each with "kind" ("control", "life", "cast", "zone_count" or "counters") and that kind\'s fields';
   const shape = `"criteria" must be ${list}`;
+  // Environment 91: a task that says "Cast Hypnotic Specter using p12" with the card in his hand has said its criterion.
+  if (criteria == null && type === 'task') {
+    const said = /^\s*cast\s+(?:p\d+\s+)?(.+)$/iu.exec(text)?.[1]?.toLowerCase();
+    const hand = (board ?? []).find(seat => seat?.is_you)?.hand;
+    const named = said && Array.isArray(hand) ? hand.filter(c => c?.name && !/\bLand\b/u.test(String(c.card_types ?? ''))
+      && said.startsWith(c.name.toLowerCase()) && !/^[\p{L}\d]/u.test(said.slice(c.name.length))).map(c => c.name) : [];
+    if (new Set(named).size === 1) criteria = [{ kind: 'cast', name: named[0] }];
+  }
   if (criteria == null) return { error: `${type === 'objective' ? 'An objective' : 'A task'} needs "criteria": ${list}.` };
   if (!Array.isArray(criteria)) {
     return { error: `${shape}. You sent ${isPlainObject(criteria) ? `an object with ${Object.keys(criteria).map(k => `"${k}"`).join(', ') || 'no fields'}` : `a ${typeof criteria}`}.` };
@@ -824,6 +840,13 @@ function criteriaFor(type, criteria, board = null, text = '') {
   // criterion; "name": "land" on a control criterion is the card type.
   criteria = criteria.map(c => {
     if (!isPlainObject(c)) return c;
+    // Environment 91: {"kind": "count", "type": "creature", "min": 3} counts permanents, and "min" there is "count".
+    const permanents = /^(?:land|creature|artifact|enchantment|planeswalker)s?$/iu;
+    if (c.kind === 'count' && c.zone === undefined && permanents.test(String(c.type ?? ''))) c = { ...c, kind: 'control' };
+    if (c.kind === 'control' && c.min !== undefined && c.count === undefined && c.max === undefined) {
+      const { min, ...rest } = c;
+      c = { ...rest, count: min };
+    }
     if (c.kind === undefined) {
       const [key, value] = Object.entries(c).find(([k, v]) => (/^cast\d*$/u.test(k) && typeof v === 'string') || (/^\d+$/u.test(k) && CRITERION_KINDS.includes(v))) ?? [];
       if (!key) return c;
@@ -1536,6 +1559,13 @@ function commanderEntry(ledger, op, { turn, board, planning, issuer = 'steve', r
   if (type === 'objective' && op.mode == null && !/\b(?:through|until|next|this turn|combat)\b/iu.test(op.text) && op.until == null && Array.isArray(board) && describeCriteriaAlreadyMet(criteria.criteria, board)
     && (criteria.criteria.every(c => c.kind === 'life' && c.player === 'you' && c.min != null) || /^\s*(?:maintain|keep|preserve|protect)\b/iu.test(op.text))) {
     op.mode = 'maintain';
+  }
+  // Environment 91: "Survive the opponent's next turn" with a life floor he is above names its own end.
+  if (type === 'objective' && op.mode == null && op.until == null && /\b(?:opponent|mage)(?:'s|’s)? next turn\b/iu.test(op.text) && Array.isArray(board)
+    && board.filter(seat => seat && !seat.is_you).length === 1 && criteria.criteria.length
+    && criteria.criteria.every(c => c.kind === 'life' && c.player === 'you' && c.min != null) && describeCriteriaAlreadyMet(criteria.criteria, board)) {
+    op.mode = 'until';
+    op.until = 'my_next_turn';
   }
   const temporal = ['objective', 'task'].includes(type) ? temporalSpec(type, op, criteria.criteria, board) : { mode: 'achieve', until: null };
   if (temporal.error) return { error: temporal.error, fields: ['mode', 'until'] };
