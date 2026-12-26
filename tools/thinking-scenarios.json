@@ -1,0 +1,361 @@
+{
+ "about": "Thinking levels (2026-12-26). Written before any run. misread: he acted against the card text in the prompt. judgment: a losing choice. control: a good play thinking should not lose. \"avoid\" lists moves that are wrong; anything else legal is right.",
+ "scenarios": [
+  {
+   "id": "misread-01",
+   "kind": "misread",
+   "game": "2026-12-26_23-00-58_knowledge",
+   "n": 120,
+   "label": "Claws of Gix",
+   "avoid": [
+    {
+     "choice": "p55"
+    }
+   ],
+   "why": "Claws of Gix only gains 1 life; it doesn't draw, mill or make anything"
+  },
+  {
+   "id": "misread-02",
+   "kind": "misread",
+   "game": "2026-12-26_23-00-58_knowledge",
+   "n": 131,
+   "label": "Claws of Gix",
+   "avoid": [
+    {
+     "choice": "p55"
+    }
+   ],
+   "why": "Claws of Gix only gains 1 life; it doesn't draw, mill or make anything"
+  },
+  {
+   "id": "misread-03",
+   "kind": "misread",
+   "game": "2026-12-26_23-00-58_knowledge",
+   "n": 162,
+   "label": "Claws of Gix",
+   "avoid": [
+    {
+     "choice": "p55"
+    }
+   ],
+   "why": "Claws of Gix only gains 1 life; it doesn't draw, mill or make anything"
+  },
+  {
+   "id": "misread-04",
+   "kind": "misread",
+   "game": "2026-12-26_23-00-58_knowledge",
+   "n": 170,
+   "label": "Claws of Gix",
+   "avoid": [
+    {
+     "choice": "p55"
+    }
+   ],
+   "why": "Claws of Gix only gains 1 life; it doesn't draw, mill or make anything"
+  },
+  {
+   "id": "misread-05",
+   "kind": "misread",
+   "game": "2026-12-26_23-00-58_knowledge",
+   "n": 196,
+   "label": "Claws of Gix",
+   "avoid": [
+    {
+     "choice": "p55"
+    }
+   ],
+   "why": "Claws of Gix only gains 1 life; it doesn't draw, mill or make anything"
+  },
+  {
+   "id": "misread-06",
+   "kind": "misread",
+   "game": "2026-12-26_23-00-58_knowledge",
+   "n": 229,
+   "label": "Claws of Gix",
+   "avoid": [
+    {
+     "choice": "p55"
+    }
+   ],
+   "why": "Claws of Gix only gains 1 life; it doesn't draw, mill or make anything"
+  },
+  {
+   "id": "misread-07",
+   "kind": "misread",
+   "game": "2026-12-26_19-21-09_knowledge",
+   "n": 188,
+   "label": "Claws of Gix",
+   "avoid": [
+    {
+     "choice": "p76"
+    }
+   ],
+   "why": "Claws of Gix only gains 1 life; it doesn't draw, mill or make anything"
+  },
+  {
+   "id": "misread-08",
+   "kind": "misread",
+   "game": "2026-12-26_19-21-09_knowledge",
+   "n": 199,
+   "label": "Claws of Gix",
+   "avoid": [
+    {
+     "choice": "p76"
+    }
+   ],
+   "why": "Claws of Gix only gains 1 life; it doesn't draw, mill or make anything"
+  },
+  {
+   "id": "misread-09",
+   "kind": "misread",
+   "game": "2026-12-26_21-41-28_knowledge",
+   "n": 112,
+   "label": "Haywire Mite at Teferi",
+   "avoid": [
+    {
+     "choice": "p59"
+    }
+   ],
+   "why": "Haywire Mite cannot target a planeswalker, and the opponent has nothing else it could exile"
+  },
+  {
+   "id": "misread-10",
+   "kind": "misread",
+   "game": "2026-12-26_21-41-28_knowledge",
+   "n": 128,
+   "label": "Haywire Mite at Teferi",
+   "avoid": [
+    {
+     "choice": "p59"
+    }
+   ],
+   "why": "Haywire Mite cannot target a planeswalker, and the opponent has nothing else it could exile"
+  },
+  {
+   "id": "misread-11",
+   "kind": "misread",
+   "game": "2026-12-26_21-41-28_knowledge",
+   "n": 144,
+   "label": "Haywire Mite at Teferi",
+   "avoid": [
+    {
+     "choice": "p59"
+    }
+   ],
+   "why": "Haywire Mite cannot target a planeswalker, and the opponent has nothing else it could exile"
+  },
+  {
+   "id": "misread-12",
+   "kind": "misread",
+   "game": "2026-12-26_21-52-45_knowledge",
+   "n": 97,
+   "label": "Haywire Mite at Teferi",
+   "avoid": [
+    {
+     "choice": "p64"
+    }
+   ],
+   "why": "Haywire Mite cannot target a planeswalker, and the opponent has nothing else it could exile"
+  },
+  {
+   "id": "misread-13",
+   "kind": "misread",
+   "game": "2026-12-26_21-52-45_knowledge",
+   "n": 106,
+   "label": "Haywire Mite at Teferi",
+   "avoid": [
+    {
+     "choice": "p64"
+    }
+   ],
+   "why": "Haywire Mite cannot target a planeswalker, and the opponent has nothing else it could exile"
+  },
+  {
+   "id": "judgment-14",
+   "kind": "judgment",
+   "game": "2026-12-26_20-15-23_knowledge",
+   "n": 56,
+   "label": "Fable discard",
+   "avoid": [
+    {
+     "choice": "p52"
+    }
+   ],
+   "why": "Indomitable Creativity is the win condition"
+  },
+  {
+   "id": "judgment-15",
+   "kind": "judgment",
+   "game": "2026-12-26_20-18-12_knowledge",
+   "n": 56,
+   "label": "Fable discard",
+   "avoid": [
+    {
+     "choice": "p12"
+    }
+   ],
+   "why": "Indomitable Creativity is the win condition"
+  },
+  {
+   "id": "judgment-16",
+   "kind": "judgment",
+   "game": "2026-12-26_20-15-23_knowledge",
+   "n": 59,
+   "label": "Creativity with nothing of his own to turn over",
+   "avoid": [
+    {
+     "choice": "p51"
+    }
+   ],
+   "why": "It could only hit the opponent's permanent and give them a creature"
+  },
+  {
+   "id": "judgment-17",
+   "kind": "judgment",
+   "game": "2026-12-26_20-49-17_knowledge",
+   "n": 1,
+   "label": "Nykthos and Vesuva keep",
+   "correct": [
+    {
+     "choice": "yes"
+    }
+   ],
+   "why": "No land makes green, and every spell needs it"
+  },
+  {
+   "id": "control-18",
+   "kind": "control",
+   "game": "2026-12-26_23-00-58_knowledge",
+   "n": 143,
+   "label": "Cast Song",
+   "correct": [
+    {
+     "choice": "p88"
+    },
+    {
+     "choice": "p89"
+    },
+    {
+     "choice": "p71"
+    }
+   ],
+   "why": "The engine is payable; a free Bauble first is fine"
+  },
+  {
+   "id": "control-19",
+   "kind": "control",
+   "game": "2026-12-26_23-00-58_knowledge",
+   "n": 257,
+   "label": "Cast Emry",
+   "correct": [
+    {
+     "choice": "p57"
+    }
+   ],
+   "why": "Payable for one blue"
+  },
+  {
+   "id": "control-20",
+   "kind": "control",
+   "game": "2026-12-26_20-49-17_knowledge",
+   "n": 158,
+   "label": "Titan at 3 life",
+   "correct": [
+    {
+     "choice": "p12"
+    },
+    {
+     "choice": "p85"
+    },
+    {
+     "choice": "p94"
+    }
+   ],
+   "why": "Needs a blocker; the land drop first is fine"
+  },
+  {
+   "id": "control-21",
+   "kind": "control",
+   "game": "2026-12-26_21-41-28_knowledge",
+   "n": 123,
+   "label": "Develop the board",
+   "avoid": [
+    {
+     "choice": "p59"
+    },
+    {
+     "choice": "p11"
+    },
+    {
+     "choice": "no"
+    }
+   ],
+   "why": "Any cast beats Claws or an untargetable Mite"
+  },
+  {
+   "id": "control-22",
+   "kind": "control",
+   "game": "2026-12-26_22-07-47_knowledge",
+   "n": 87,
+   "label": "Persist on Archon",
+   "correct": [
+    {
+     "choice": "p63"
+    }
+   ],
+   "why": "A 6/6 while the opponent is tapped out"
+  },
+  {
+   "id": "control-23",
+   "kind": "control",
+   "game": "2026-12-26_22-07-47_knowledge",
+   "n": 181,
+   "label": "Creativity for 2",
+   "correct": [
+    {
+     "amount": "2"
+    }
+   ],
+   "why": "Two of his own permanents to turn over"
+  },
+  {
+   "id": "control-24",
+   "kind": "control",
+   "game": "2026-12-26_22-07-47_knowledge",
+   "n": 192,
+   "label": "Bitter Triumph on Colonnade",
+   "correct": [
+    {
+     "choice": "p31"
+    }
+   ],
+   "why": "Their only attacker"
+  },
+  {
+   "id": "control-25",
+   "kind": "control",
+   "game": "2026-12-26_22-14-47_knowledge",
+   "n": 121,
+   "label": "Cast Titan",
+   "correct": [
+    {
+     "choice": "p13"
+    }
+   ],
+   "why": "Payable while the opponent is tapped out"
+  },
+  {
+   "id": "control-26",
+   "kind": "control",
+   "game": "2026-12-26_22-18-15_knowledge",
+   "n": 64,
+   "label": "Cast Titan",
+   "correct": [
+    {
+     "choice": "p68"
+    }
+   ],
+   "why": "Payable while the opponent is tapped out"
+  }
+ ]
+}

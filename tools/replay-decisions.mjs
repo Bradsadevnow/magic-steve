@@ -21,6 +21,8 @@
 //   loaded); --brain openai asks the configured OpenAI model instead (--model overrides it).
 //   The decision part of each prompt is drawn again by today's renderer; --as-recorded keeps the text the game showed.
 //   --prompt also takes a path to a module library .json (a candidate from tools/rewrite-prompt.mjs) as a condition.
+//   A scenario may give "avoid" (moves that are wrong) instead of "correct", and a "kind" to report on; the thinking levels
+//   use tools/thinking-scenarios.json. Results are also written one by one to partial.jsonl, so a stopped run keeps them.
 //   --split tune|held keeps only scenarios with that "split", so a prompt tuned on one half is scored on the other.
 //   --memories 1,4 compares how many recalled memories a decision shows (default: the game's own cap). Recent turns
 //   and domain knowledge come from the recording, so their caps can't be varied here.
@@ -36,6 +38,7 @@ import os from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { experimentDirectory, validExperimentId } from '../server/magic/diagnostics.mjs';
 import { fileURLToPath } from 'node:url';
+import { observeCall } from '../server/magic/model-evidence.mjs';
 import { backup, DatabaseSync } from 'node:sqlite';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -137,15 +140,20 @@ const sameSet = (a, b) => {
 };
 
 /** right / wrong against the answer key, or unscored without one. */
-export function scoreMove(move, correct) {
-  if (!Array.isArray(correct) || !correct.length) return 'unscored';
-  if (!move) return 'wrong';
-  const hit = correct.some(key => Object.entries(key).every(([k, want]) => {
+export function scoreMove(move, correct, avoid = null) {
+  const matches = keys => keys.some(key => Object.entries(key).every(([k, want]) => {
     if (k === 'verb') return move.verb === want;
     const got = move.args?.[k];
     return ['attackers', 'blockers'].includes(k) ? sameSet(got, want) : String(got) === String(want);
   }));
-  return hit ? 'right' : 'wrong';
+  // "avoid" lists moves known to be wrong when many others are fine. An unusable answer is wrong either way.
+  if (Array.isArray(avoid) && avoid.length) {
+    if (!move || matches(avoid)) return 'wrong';
+    if (!correct?.length) return 'right';
+  }
+  if (!Array.isArray(correct) || !correct.length) return 'unscored';
+  if (!move) return 'wrong';
+  return matches(correct) ? 'right' : 'wrong';
 }
 
 /** The roadmap's replay table: was a relevant memory recalled, and was the move right. */
@@ -296,7 +304,7 @@ function libraryFrom(file) {
   return libraries.get(file);
 }
 
-export async function replay({ scenarios, conditions, repeats = 1, gamesDir, callModel, recall, deckCards, recallDefaults = () => ({}), recallOverride = {}, rerender = true, decisionPrompt = null, log = () => {} }) {
+export async function replay({ scenarios, conditions, repeats = 1, gamesDir, callModel, recall, deckCards, recallDefaults = () => ({}), recallOverride = {}, rerender = true, decisionPrompt = null, log = () => {}, onResult = () => {} }) {
   const decide = await import('../server/magic/decide.mjs');
   const play = await import('../server/magic/play.mjs');
   const plans = await import('../server/magic/plans.mjs');
@@ -389,7 +397,7 @@ export async function replay({ scenarios, conditions, repeats = 1, gamesDir, cal
       }).system : null);
       const context = play.contextFor(recallConfig.context, knowledgeOn);
       for (let r = 1; r <= repeats; r++) {
-        const out = { scenario: sc.id, label: sc.label ?? null, game: sc.game, n: row.n, repeat: r, ...c, recall_info: recallInfo, recalled };
+        const out = { scenario: sc.id, label: sc.label ?? null, game: sc.game, n: row.n, repeat: r, kind: sc.kind ?? null, ...c, recall_info: recallInfo, recalled };
         out.replay_mode = decisionPrompt || c.intervention === 'baseline' ? 'decision' : 'pipeline';
         out.evidence = { deck: meta.deck, environment: meta.env_version, model: meta.model, observation: row.observation, prompt_library: row.prompt_meta?.prompt_library_version,
           seat_revision: row.prompt_revision ?? row.state_revision, memory: deck.deck_memory, knowledge: meta.knowledge_revisions };
@@ -444,6 +452,10 @@ export async function replay({ scenarios, conditions, repeats = 1, gamesDir, cal
           let res;
           try {
             res = await callModel({ messages: out.messages, ...out.request_settings });
+            out.observed = observeCall({ res });
+          } catch (error) {
+            out.observed = observeCall({ error });
+            throw error;
           } finally {
             out.executor_ms = Date.now() - executorStarted;
           }
@@ -462,7 +474,9 @@ export async function replay({ scenarios, conditions, repeats = 1, gamesDir, cal
           out.error = [e.message, e.cause?.code].filter(Boolean).join(' · ');
         }
         out.ms = Date.now() - t0;
-        out.score = out.result === 'model_error' ? 'unscored' : scoreMove(out.move, sc.correct);
+        // A call that ran out of time or tokens is an answer he didn't give, not a gap in the data (Brad, 2026-12-26).
+        const ranOut = out.result === 'model_error' && out.observed?.ended === 'timeout' && Boolean(out.observed.streamed?.thinking_pieces || out.observed.streamed?.answer_pieces);
+        out.score = out.result === 'model_error' && !ranOut ? 'unscored' : scoreMove(out.move, sc.correct, sc.avoid);
         const relevant = Array.isArray(sc.relevant_memories)
           ? (c.memory === 'empty' ? false : out.recalled.some(id => sc.relevant_memories.map(Number).includes(Number(id)))) : null;
         out.relevant_recalled = relevant;
@@ -477,11 +491,31 @@ export async function replay({ scenarios, conditions, repeats = 1, gamesDir, cal
           user: changedSections(row.prompt, trialPrompt),
         };
         results.push(out);
+        onResult(out);
         log(`${sc.id} ${c.memory}/${c.recall}/${c.prompt} #${r}: ${out.result}${out.move ? ' ' + JSON.stringify(out.move.args) : ''} → ${out.score}`);
       }
     }
   }
   return results;
+}
+
+/** Right answers by kind of scenario, and the thinking really spent. Empty when the scenarios name no kinds. */
+export function summarizeThinking(results) {
+  const kinds = new Map();
+  for (const r of results.filter(x => x.kind)) {
+    const k = kinds.get(r.kind) ?? { asked: 0, right: 0, unscored: 0, unusable: 0, thinking: [], seconds: [] };
+    k.asked += 1;
+    if (r.score === 'right') k.right += 1;
+    if (r.score === 'unscored') k.unscored += 1;
+    if (r.result !== 'legal') k.unusable += 1;
+    if (Number.isFinite(r.observed?.thinking_tokens)) k.thinking.push(r.observed.thinking_tokens);
+    if (Number.isFinite(r.executor_ms)) k.seconds.push(r.executor_ms / 1000);
+    kinds.set(r.kind, k);
+  }
+  if (!kinds.size) return '';
+  const at = (list, q) => { const s = [...list].sort((a, b) => a - b); return s.length ? Math.round(s[Math.min(s.length - 1, Math.floor(q * s.length))] * 10) / 10 : '-'; };
+  return ['', '| Kind | Asked | Right | No usable answer | Not scored | Thinking tokens (median / p90 / max) | Seconds (median / p90) |', '|---|---:|---:|---:|---:|---:|---:|',
+    ...[...kinds].map(([kind, k]) => `| ${kind} | ${k.asked} | ${k.right} | ${k.unusable} | ${k.unscored} | ${at(k.thinking, 0.5)} / ${at(k.thinking, 0.9)} / ${at(k.thinking, 1)} | ${at(k.seconds, 0.5)} / ${at(k.seconds, 0.9)} |`)].join('\n') + '\n';
 }
 
 /** One line per condition: right, wrong, illegal or unreadable, prompt size, and the replay table's counts. */
@@ -593,6 +627,7 @@ async function main() {
     const { getOpenAiConfig, callOpenAiChat } = await import('../server/llm.mjs');
     let callModel;
     let modelName;
+    let stream = null;
     if (args.brain === 'openai') {
       const cfg = getOpenAiConfig();
       if (!cfg) throw new Error('Set STEVE_OPENAI_API_KEY in .env.local to replay on OpenAI.');
@@ -603,7 +638,7 @@ async function main() {
       const pinned = { ...memory.getLlmConfig(), ...(args.model ? { model: args.model } : {}) };
       modelName = pinned.model || 'loaded local model';
       const reasoningEffort = args['reasoning-effort'] || undefined;
-      callModel = ({ messages, temperature, maxTokens, enableThinking }) => callUnslothChat({ messages, temperature, maxTokens, enableThinking, reasoningEffort, timeoutMs: 300000 }, pinned);
+      callModel = ({ messages, temperature, maxTokens, enableThinking }) => callUnslothChat({ messages, temperature, maxTokens, enableThinking, reasoningEffort, timeoutMs: 300000, ...(stream && { onDelta: stream }) }, pinned);
       if (reasoningEffort) modelName += ` (reasoning ${reasoningEffort})`;
     }
     // --thinking on|off and --max-tokens N override every call (a reasoning model needs room to think; the recorded
@@ -613,6 +648,8 @@ async function main() {
       const thinking = args.thinking == null ? null : /^(on|true|1|yes)$/iu.test(args.thinking);
       const cap = Number(args['max-tokens']) || null;
       callModel = request => base({ ...request, ...(thinking != null && { enableThinking: thinking }), ...(cap && { maxTokens: cap }) });
+      // Streamed, so a call that times out shows how far it got.
+      if (args.brain !== 'openai') stream = () => {};
       modelName += ` (thinking ${thinking == null ? 'as recorded' : thinking ? 'on' : 'off'}${cap ? `, ${cap} tokens` : ''})`;
     }
     console.log(`Model: ${modelName}`);
@@ -621,15 +658,17 @@ async function main() {
     const { readLessons, lessonsFile } = await import('../server/magic/lessons.mjs');
     const ratings = readScores(scoresFile(gamesDir));
     const lessons = readLessons(lessonsFile(gamesDir));
-    const results = (await replay({ scenarios, conditions, repeats: args.repeats, gamesDir, callModel, recall: (query, scope) => recallMagicMemory(query, scope, { ratings, lessons }), deckCards, recallDefaults: memory.getMagicRecallConfig, recallOverride, rerender: !args.asRecorded, decisionPrompt, log: console.log }))
+    const results = (await replay({ scenarios, conditions, repeats: args.repeats, gamesDir, callModel, recall: (query, scope) => recallMagicMemory(query, scope, { ratings, lessons }), deckCards, recallDefaults: memory.getMagicRecallConfig, recallOverride, rerender: !args.asRecorded, decisionPrompt, log: console.log,
+      onResult: row => fs.appendFileSync(path.join(args.out, 'partial.jsonl'), JSON.stringify({ model: modelName, ...row }) + '\n') }))
       .map(r => ({ schema_version: 1, experiment, model: modelName, ...r }));
     const resultPath = path.join(args.out, 'results.jsonl');
     const pendingResult = resultPath + '.' + experiment + '.tmp';
     fs.writeFileSync(pendingResult, results.map(r => JSON.stringify(r)).join('\n') + '\n', { flag: 'wx' });
     fs.linkSync(pendingResult, resultPath);
     fs.unlinkSync(pendingResult);
-    fs.writeFileSync(path.join(args.out, 'summary.md'), `# Decision replay\n\nModel: ${modelName}. ${new Date().toISOString()}\n\n${summarize(results)}`);
-    console.log('\n' + summarize(results));
+    fs.rmSync(path.join(args.out, 'partial.jsonl'), { force: true });   // everything in it is in results.jsonl now
+    fs.writeFileSync(path.join(args.out, 'summary.md'), `# Decision replay\n\nModel: ${modelName}. ${new Date().toISOString()}\n\n${summarize(results)}${summarizeThinking(results)}`);
+    console.log('\n' + summarize(results) + summarizeThinking(results));
     console.log(`Results: ${path.join(args.out, 'results.jsonl')}`);
   } finally {
     memory?.closeMemoryStore();

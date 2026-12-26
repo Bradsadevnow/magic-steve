@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import {
-  conditionsFor, rerenderDecision, ledgerFromPrompt, openingConditions, parseArgs, quadrant, rebuildPrompt, replay, scoreMove, summarize,
+  conditionsFor, rerenderDecision, ledgerFromPrompt, openingConditions, parseArgs, quadrant, rebuildPrompt, replay, scoreMove, summarize, summarizeThinking,
 } from '../tools/replay-decisions.mjs';
 
 const RECORDED = [
@@ -272,4 +272,20 @@ test('executor-only replay uses a disposable database and leaves all source reco
   assert.equal(trial.result, 'legal');
   assert.deepEqual(trial.prompt_diff, { system_reference: 'recorded', system: null, user: [] });
   assert.deepEqual(files.map(file => fs.readFileSync(file)), before);
+});
+
+test('"avoid" marks known-wrong moves, and an unusable answer is wrong too', () => {
+  const avoid = [{ choice: 'p55' }];
+  assert.equal(scoreMove({ args: { choice: 'p55' } }, undefined, avoid), 'wrong');
+  assert.equal(scoreMove({ args: { choice: 'no' } }, undefined, avoid), 'right');
+  assert.equal(scoreMove(null, undefined, avoid), 'wrong');
+  assert.equal(scoreMove({ args: { choice: 'p1' } }, [{ choice: 'p2' }], avoid), 'wrong', 'with both, it still has to be a right move');
+});
+
+test('the thinking summary keeps each kind apart, with thinking spent and answers that never came', () => {
+  const row = (kind, score, result, thinking_tokens) => ({ kind, score, result, executor_ms: 2000, observed: { thinking_tokens } });
+  const text = summarizeThinking([row('misread', 'right', 'legal', 100), row('misread', 'wrong', 'model_error', 900), row('control', 'right', 'legal', 50)]);
+  assert.match(text, /\| misread \| 2 \| 1 \| 1 \| 0 \| 900 \/ 900 \/ 900 \| 2 \/ 2 \|/u);
+  assert.match(text, /\| control \| 1 \| 1 \| 0 \| 0 \|/u);
+  assert.equal(summarizeThinking([{ score: 'right' }]), '');
 });
