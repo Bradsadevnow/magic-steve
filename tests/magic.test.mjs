@@ -787,6 +787,27 @@ test('records only the bridge log has are merged at the end of the game', async 
   assert.deepEqual(saved.interventions.map(r => [r.id, r.sources]), [['bi-9', ['bridge_log']]]);
 });
 
+test('a game records how each call ended and what it spent thinking, without showing it to him', async (t) => {
+  const { record, dir } = tempRecord(t);
+  const prompts = [];
+  let decisions = 0;
+  await playGame({ bridge: fakeBridge([D.land, D.again, D.over]), record,
+    callModel: async ({ phase, messages }) => {
+      prompts.push(JSON.stringify(messages));
+      if (phase === 'planning') return { content: '{"ops":[]}', reasoning: 'SECRET plan thoughts', finishReason: 'stop', usage: { completion_tokens: 40 } };
+      if (decisions++ === 0) return { content: '', reasoning: 'SECRET move thoughts', finishReason: 'length', usage: { completion_tokens: 4096 } };
+      return { content: '{"choice":"no","why":"Hold."}', finishReason: 'stop', usage: { completion_tokens: 12 } };
+    } });
+  const [game] = readGames(dir);
+  const plan = game.plans[0];
+  assert.equal(plan.calls[plan.attempts[0].call].observed.thinking_source, 'split');
+  const row = game.decisions[0];
+  assert.equal(row.calls[row.attempts[0].call].observed.ended, 'token_limit');
+  assert.equal(row.calls[row.attempts[0].call].observed.thinking_tokens, 4096);
+  assert.equal(row.calls[row.attempts[1].call].observed.ended, 'stop');
+  assert.ok(prompts.every(text => !text.includes('SECRET')));
+});
+
 test('planner and executor call rows keep provider cache counts and distinguish missing from zero', async (t) => {
   const { record, dir } = tempRecord(t);
   const bridge = fakeBridge([D.land, D.again, D.over]);

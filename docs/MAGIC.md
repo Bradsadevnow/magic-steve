@@ -314,6 +314,17 @@ Sequencing and Resource valuation start enabled in every live run mode, on both 
 
 The read-only replay of `2026-12-20_16-26-48_knowledge` covers decisions #103 (Zhulodok versus two life), #165 (Drawbridge with Kozilek on the stack), #220 (Passage has only two outside mana), and #244 (Mortivore's block survives at three). To compare the arms with model replies, use `tools/replay-decisions.mjs` with `--game 2026-12-20_16-26-48_knowledge --decisions 103,165,220,244 --recorded-decision --tactical off,sequence,valuation,both`. Standard model replays default to both. Exact recorded-prompt and other dedicated experiment modes retain their pinned prompts unless you set `--tactical`. A single-decision replay compares choices from the recorded board. It cannot simulate a changed game timeline.
 
+### Model bench
+
+For comparing models and thinking levels (2026-12-26, Brad). Planner and executor results are never averaged together.
+
+- **Setting:** a run's setup takes `thinking`: a level, or `{ "planner": "high", "executor": "low", "budget": 4000, "room": 16384 }`. OSS takes low, medium or high. Gemma takes on or off. A level the model doesn't have is refused. Without the setting, requests are unchanged.
+- **Budget:** Unsloth sets Gemma's thinking limit when the model is loaded, so `budget` is only checked against what is loaded, and a mismatch stops the run.
+- **Room:** added to the token limit for thinking, so the answer keeps its own 4,096. The timeout grows with it.
+- **Observed** ([model-evidence.mjs](../server/magic/model-evidence.mjs), on each call row): how the call ended, thinking and answer tokens actually spent and how they were counted, and the start and end of the thinking. Runs with a thinking setting stream, so a timeout shows how far the model got.
+- **Attributed** (only in the report): the probable cause, who owns it (model, harness, server or unclear) and the basis. A timeout while still writing is the model's; one with no output is the server's; one without evidence is unclear. Refused moves and plan changes are unclear until read, because the guard may be wrong.
+- **Report:** `node tools/model-bench.mjs --arm "Gemma off=<run id>" --arm "OSS low=<run id>" [--out file]`. It reads game folders and never writes them. An answer that needed our repair is counted apart from a clean one.
+
 ### Harness report
 
 The harness report (2026-12-23, Brad; [harness-report.mjs](../server/magic/harness-report.mjs)) reads game folders, never writes them, and says what is wrong with the harness, ranked by mechanic and written for an engineer. It builds on the [harness audit](#harness-audit-fixes) ([harness-audit.mjs](../server/magic/harness-audit.mjs), whose incidents and rules it reuses; `tools/harness-audit.mjs` is only its command line) with Brad's rules:

@@ -292,7 +292,7 @@ const magic = createMagicRuntime({
 
 const commanderRuns = createCommanderRuns({
   magic, workshop, directory: gamesDir, snapshotKnowledge: () => listKnowledge({ domain: 'mtg' }),
-  pinPilot: (provider = magicBrain, requestedModel) => pinCommanderPilot(provider, requestedModel),
+  pinPilot: (provider = magicBrain, requestedModel, thinking) => pinCommanderPilot(provider, requestedModel, thinking),
 });
 let feedbackTarget = null;
 

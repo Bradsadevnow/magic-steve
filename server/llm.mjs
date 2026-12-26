@@ -101,9 +101,48 @@ export function magicTimeoutMs(env = process.env) {
   return Math.round(120000 * Math.max(1, magicMinTokens(env) / 4096));
 }
 
-export async function pinCommanderPilot(provider, requestedModel) {
+const THINKING_LEVELS = ['off', 'on', 'low', 'medium', 'high'];
+const THINKING_ROOM = 16384;
+
+/**
+ * A run's thinking setting (2026-12-26, for the model bench): "off", or { planner, executor, budget, room }. budget is
+ * the thinking limit the model was loaded with in Unsloth (a load setting, so it is checked here, not sent); room is
+ * the space added to max_tokens for thinking, so the answer keeps its own. Null when the run doesn't name one: the
+ * request then stays exactly what it was before the setting existed.
+ */
+export function thinkingSetting(input) {
+  if (input == null || input === false) return null;
+  const raw = typeof input === 'string' ? { planner: input, executor: input } : input;
+  if (typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Thinking must be a level, or levels for planner and executor.');
+  const level = phase => {
+    const value = String(raw[phase] ?? 'off').toLowerCase();
+    if (!THINKING_LEVELS.includes(value)) throw new Error(`Thinking for the ${phase} must be one of: ${THINKING_LEVELS.join(', ')}.`);
+    return value;
+  };
+  const whole = (name, least) => {
+    if (raw[name] == null) return null;
+    if (!Number.isInteger(raw[name]) || raw[name] < least || raw[name] > 65536) throw new Error(`Thinking ${name} must be a whole number of tokens, up to 65536.`);
+    return raw[name];
+  };
+  return { planner: level('planner'), executor: level('executor'), budget: whole('budget', 1), room: whole('room', 0) };
+}
+
+/** The model Unsloth has loaded and the thinking limit it was loaded with (-1: none), or null when it won't say. */
+async function loadedModel(config) {
+  try {
+    const url = new URL(config.baseUrl);
+    url.pathname = url.pathname.replace(/\/v1\/?$/u, '') + '/api/inference/status';
+    const res = await fetch(url.href, { headers: buildHeaders(config.apiKey), signal: AbortSignal.timeout(5000) });
+    const status = res.ok ? await res.json() : null;
+    return status?.active_model ? { model: status.active_model, budget: status.reasoning_budget ?? null, context: status.context_length ?? null } : null;
+  } catch { return null; }
+}
+
+export async function pinCommanderPilot(provider, requestedModel, thinkingInput = null) {
+  const setting = thinkingSetting(thinkingInput);
   const options = { maxTokens: magicMinTokens(), timeoutMs: magicTimeoutMs(), enableThinking: false };
   if (provider === 'openai') {
+    if (setting) throw new Error('Thinking levels are for the local model.');
     const config = getOpenAiConfig();
     if (!config) throw new Error('OpenAI is not configured for Magic Steve.');
     const explicitPlannerCache = config.chatModel === 'gpt-5.6-terra' && process.env.MAGIC_PLANNER_CACHE === 'explicit';
@@ -125,8 +164,43 @@ export async function pinCommanderPilot(provider, requestedModel) {
   const pinned = { ...config, model };
   const endpoint = new URL(config.baseUrl + '/chat/completions');
   endpoint.username = endpoint.password = endpoint.search = endpoint.hash = '';
+  if (setting) return thinkingPilot({ setting, options, pinned, provider, model, endpoint: endpoint.href, style: check.reasoning?.[model] ?? null });
   return { provider, model, endpoint: endpoint.href, maxTokens: options.maxTokens, thinking: false,
     call: request => callUnslothChat({ ...request, ...options }, pinned) };
+}
+
+/** A pilot with a thinking setting. Its calls are streamed, so one that times out shows how far the model had got. */
+async function thinkingPilot({ setting, options, pinned, provider, model, endpoint, style }) {
+  for (const phase of ['planner', 'executor']) {
+    const level = setting[phase];
+    if (style === 'reasoning_effort' && ['on', 'off'].includes(level)) throw new Error(`${model} thinks at a level: choose low, medium or high for the ${phase}.`);
+    if (style === 'enable_thinking' && !['on', 'off'].includes(level)) throw new Error(`${model} only turns thinking on or off: choose one of those for the ${phase}.`);
+  }
+  const loaded = await loadedModel(pinned);
+  if (loaded && loaded.model !== model) throw new Error(`Unsloth has ${loaded.model} loaded. Load ${model} first.`);
+  if (setting.budget != null && loaded?.budget !== setting.budget) {
+    throw new Error(`This run asks for a ${setting.budget}-token thinking limit, but Unsloth ${loaded ? `loaded the model with ${loaded.budget === -1 ? 'none' : loaded.budget}` : "didn't say what it loaded the model with"}.`);
+  }
+  const room = setting.room ?? setting.budget ?? THINKING_ROOM;
+  const phases = Object.fromEntries(['planner', 'executor'].map(phase => {
+    const level = setting[phase];
+    const maxTokens = options.maxTokens + (level === 'off' ? 0 : room);
+    return [phase, { level, max_tokens: maxTokens, answer_tokens: options.maxTokens, timeout_ms: Math.round(options.timeoutMs * maxTokens / options.maxTokens) }];
+  }));
+  return { provider, model, endpoint, maxTokens: options.maxTokens,
+    thinking: { ...phases, loaded_budget: loaded?.budget ?? null, context: loaded?.context ?? null, style },
+    call: async request => {
+      const limits = phases[request.phase === 'planning' ? 'planner' : 'executor'];
+      try {
+        const res = await callUnslothChat({ ...request, maxTokens: limits.max_tokens, timeoutMs: limits.timeout_ms,
+          enableThinking: limits.level !== 'off', ...(['low', 'medium', 'high'].includes(limits.level) && { reasoningEffort: limits.level }),
+          onDelta: () => {} }, pinned);
+        return { ...res, limits };
+      } catch (error) {
+        if (error && typeof error === 'object') error.partial = { ...error.partial, limits };
+        throw error;
+      }
+    } };
 }
 
 export async function fetchUnslothModels(overrideCfg = null) {
@@ -155,7 +229,9 @@ export async function fetchUnslothModels(overrideCfg = null) {
   if (!cfg.model && models.length > 0) {
     saveLlmConfig({ model: models[0] });
   }
-  return { ok: true, status: res.status, models };
+  const reasoning = Object.fromEntries((Array.isArray(json.data) ? json.data : []).filter(m => m.capabilities?.reasoning_style)
+    .map(m => [m.id, m.capabilities.reasoning_style]));
+  return { ok: true, status: res.status, models, ...(Object.keys(reasoning).length && { reasoning }) };
 }
 
 export async function resolveActiveModel() {
@@ -461,6 +537,9 @@ async function readChatCompletion(res, { model, onDelta, provider }) {
     let usage = {};
     let finishReason = null;
     let done = false;
+    const started = performance.now();
+    const streamed = { thinking_pieces: 0, answer_pieces: 0, first_ms: null, last_ms: null, ended_ms: null };
+    try {
     for await (const event of readSseEvents(res.body)) {
       if (event.data === '[DONE]') { done = true; break; }
       const chunk = JSON.parse(event.data);
@@ -476,9 +555,21 @@ async function readChatCompletion(res, { model, onDelta, provider }) {
       reasoning += reasoningDelta;
       if (chunk.usage) usage = chunk.usage;
       if (choice?.finish_reason) finishReason = choice.finish_reason;
-      if (contentDelta || reasoningDelta) onDelta?.({ contentDelta, reasoningDelta });
+      if (contentDelta || reasoningDelta) {
+        streamed.last_ms = Math.round(performance.now() - started);
+        streamed.first_ms ??= streamed.last_ms;
+        streamed.thinking_pieces += reasoningDelta ? 1 : 0;
+        streamed.answer_pieces += contentDelta ? 1 : 0;
+        onDelta?.({ contentDelta, reasoningDelta });
+      }
     }
     if (!done && !finishReason) throw new Error(`${provider}’s stream ended before the reply finished.`);
+    } catch (error) {
+      // What had arrived when it failed: a timeout while the model was still thinking is not a dead server.
+      streamed.ended_ms = Math.round(performance.now() - started);
+      if (error && typeof error === 'object') error.partial = { content, reasoning, usage, streamed };
+      throw error;
+    }
     return { model, content, reasoning, usage, finishReason };
   }
 
@@ -491,7 +582,7 @@ async function readChatCompletion(res, { model, onDelta, provider }) {
   }
 
   if (!res.ok) {
-    throw new Error(json?.error?.message || `${provider} HTTP ${res.status}`);
+    throw Object.assign(new Error(json?.error?.message || `${provider} HTTP ${res.status}`), { status: res.status });
   }
 
   const choice = json?.choices?.[0];

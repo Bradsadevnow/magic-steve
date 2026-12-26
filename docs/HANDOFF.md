@@ -4,6 +4,12 @@ Updated December 25, 2026. Resume in the **Magic Steve** checkout on branch `mag
 
 ## Next session
 
+Model bench: failure evidence and thinking levels (December 26; [MAGIC.md](MAGIC.md#model-bench)). **Needs a server restart; no environment number, no bridge change.** Built before freezing 103 to compare GPT, Gemma and OSS.
+- **Checked:** with no thinking setting, the planner and executor requests are byte for byte the ones 103 sent, on both the local and OpenAI paths.
+- **Not tried:** a live call with thinking on, whether Gemma obeys Unsloth's thinking limit, and OSS at any level.
+- **Order:** GPT set, Gemma on 103, swap to OSS, OSS test game, then its set. No play changes until the bench is done; write fixes down.
+- **Still missing:** recorded planner prompts can't be replayed yet. `tools/replay-decisions.mjs` covers executor decisions only, and doesn't print thinking spent.
+
 Environment 103, "yes" to a Pact bill is never refused (December 26; [MAGIC.md](MAGIC.md#magic-table)). **Needs a server restart; no bridge change.**
 - **Why:** "no" loses the game anyway, so refusing "yes" for short visible mana could only turn a wrong mana count into a loss. It fired in seven games on environment 95, all lost at that upkeep.
 - **The rule behind it (Brad):** an edge case failure can be acceptable, because preventing it can throw away the behavior that made it possible. Name what a guard takes away before adding one.

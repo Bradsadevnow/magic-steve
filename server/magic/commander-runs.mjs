@@ -122,7 +122,7 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
       if (refs.length < 2) throw new Error('A four-player pod needs two more Commander decks to seat.');
       podDecks = refs.map(ref => ({ ref, deck: workshop.resolveDeck ? workshop.resolveDeck(ref, choices, format) : workshop.resolveCommander(ref, choices) }));
     }
-    const pilot = await pinPilot(input.provider, input.model);
+    const pilot = await pinPilot(input.provider, input.model, input.thinking);
     // On by default (2026-12-20): Brad wants built features running, not parked behind switches nobody flips. Rules on the Table ran in 1 of 145 games.
     const rulesData = input.rules === false ? null : loadRules();
     if (input.rules === true && !rulesData) throw new Error('Build the rules index in Workshop or turn off Rules on the Table.');
@@ -166,7 +166,7 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
       ...(pod && { pod: true, pod_opponents: podSeats.map(p => p.ref) }), provider: pilot.provider, count, run, temperature, rules, shared,
       deck_memory: emptyChosen ? 'empty' : 'latest', review: input.review !== false,
       tactical_review: tactical,
-      ...(input.sequences === false && { sequences: false }), ...(input.model != null && { model: pilot.model }) };
+      ...(input.sequences === false && { sequences: false }), ...(input.model != null && { model: pilot.model }), ...(input.thinking != null && { thinking: structuredClone(input.thinking) }) };
     return {
       setup,
       settings: {

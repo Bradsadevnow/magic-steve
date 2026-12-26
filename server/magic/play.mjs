@@ -64,6 +64,7 @@ import {
   SPENDS_CREATURES,
   keepPick,
 } from './decide.mjs';
+import { observeCall } from './model-evidence.mjs';
 import { canRepair, ownOps, provenance, refusalGroups, repairPrompt, sortRepairOps } from './plan-repair.mjs';
 import { createInvestigationService, MAX_INVESTIGATION_HOPS, parseInvestigationRequest } from './investigate.mjs';
 import { createDeckIntel } from './deck-intel.mjs';
@@ -1147,17 +1148,18 @@ async function playGameLoop({
         const res = await callModel({ messages, temperature, maxTokens: planMaxTokens, phase: 'planning' });
         content = res?.content ?? '';
         const usage = res?.usage || {};
-        lastCost = modelCallCost({ usage, messages, content, latency: clock() - callStart });
+        lastCost = { ...modelCallCost({ usage, messages, content, latency: clock() - callStart }), observed: observeCall({ res }) };
         row.calls.push(lastCost);
         totals.planning.prompt_tokens += lastCost.prompt_tokens;
         totals.planning.completion_tokens += lastCost.completion_tokens;
       } catch (e) {
-        row.calls.push({ latency_ms: Math.round(clock() - callStart), error: e.message });
+        row.calls.push({ latency_ms: Math.round(clock() - callStart), error: e.message, observed: observeCall({ error: e }) });
         a.result = 'model_error';
         a.error = `the model call failed (${e.message})`;
       }
       totals.planning.model_calls += 1;
       a.raw = content;
+      a.call = row.calls.length - 1;
       if (commander && row.state_revision != null && situation.current?.revision !== row.state_revision) {
         row.attempts.push({ ...a, result: 'stale_state', error: 'The visible seat state changed while planning.' });
         break;
@@ -2029,7 +2031,7 @@ async function playGameLoop({
           const res = await callModel({ messages, temperature, maxTokens });
           content = res?.content ?? '';
           const usage = res?.usage || {};
-          lastCost = modelCallCost({ usage, messages, content, latency: clock() - callStart });
+          lastCost = { ...modelCallCost({ usage, messages, content, latency: clock() - callStart }), observed: observeCall({ res }) };
           row.calls.push(lastCost);
           if (attempt === 1 && row.prompt_meta && usage.prompt_tokens != null) {
             row.prompt_meta.measured_prompt_tokens = usage.prompt_tokens;
@@ -2039,12 +2041,13 @@ async function playGameLoop({
           totals.completion_tokens += lastCost.completion_tokens;
           if (lastCost.estimated) totals.tokens_estimated = true;
         } catch (e) {
-          row.calls.push({ latency_ms: Math.round(clock() - callStart), error: e.message });
+          row.calls.push({ latency_ms: Math.round(clock() - callStart), error: e.message, observed: observeCall({ error: e }) });
           totals.model_calls += 1;
           a.result = 'model_error';
           a.error = `the model call failed (${e.message})`;
         }
         a.raw = content;
+        a.call = row.calls.length - 1;
         const queries = !a.result && activeRetrieval ? parseInvestigationRequest(content) : null;
         if (queries) {
           (row.investigations ||= []);
