@@ -91,3 +91,73 @@ export function readGames(dir = gamesDir()) {
   }
   return games;
 }
+
+const pick = (o, keys) => Object.fromEntries(keys.filter(k => o[k] !== undefined).map(k => [k, o[k]]));
+const callOf = c => pick(c, ['prompt_tokens', 'completion_tokens', 'estimated', 'latency_ms']);
+const recallOf = r => ({ ms: r.ms, estimated: r.estimated, ...(r.tokens && { tokens: { estimated: r.tokens.estimated } }) });
+const DECISION = ['n', 'turn', 'context', 'message', 'action_type', 'choice', 'outcome', 'decided_by', 'first_attempt_valid', 'think_ms', 'ms',
+  'tokens', 'usage', 'plan_check', 'serves', 'serves_valid', 'claim_mismatch', 'ledger_tokens'];
+
+/** One decision with only what Stats and the scorecard read. `seen` holds the card names this game already listed. */
+function slimDecision(d, seen) {
+  const out = pick(d, DECISION);
+  if (d.calls) out.calls = d.calls.map(callOf);
+  if (d.attempts) out.attempts = d.attempts.map(a => ({ ...pick(a, ['result', 'validation_ms', 'repeated_first']), ...(a.move && { move: true }) }));
+  if (d.recall) out.recall = recallOf(d.recall);
+  if (d.policy_trace) out.policy_trace = true;
+  if (d.diagnostic_timing) out.diagnostic_timing = pick(d.diagnostic_timing, ['policy_ms']);
+  const me = Array.isArray(d.visible_state?.board) ? d.visible_state.board.find(s => s.is_you) : null;
+  const fresh = [...new Set([...(me?.battlefield ?? []), ...(me?.graveyard ?? [])].map(c => c?.name).filter(name => name && !seen.has(name)))];
+  if (fresh.length) {
+    for (const name of fresh) seen.add(name);
+    out.visible_state = { board: [{ is_you: true, battlefield: fresh.map(name => ({ name })) }] };
+  }
+  return out;
+}
+const statuses = list => (list ?? []).map(e => ({ status: e?.status }));
+const slimPlan = p => ({
+  ...pick(p, ['n', 'turn', 'outcome', 'think_ms']),
+  ...(p.calls && { calls: p.calls.map(callOf) }),
+  ...(p.recall && { recall: recallOf(p.recall) }),
+  ...(p.ledger_after && { ledger_after: { entries: (p.ledger_after.entries ?? []).map(e => pick(e, ['id', 'status', 'closed_turn'])) } }),
+  ...(p.ledger && { ledger: { objectives: statuses(p.ledger.objectives), plans: statuses(p.ledger.plans), tasks: statuses(p.ledger.tasks) } }),
+});
+
+const slimmed = new Map();   // folder → { stamp, game }
+const reading = new Map();     // dir → the read under way, shared by everyone asking
+
+/**
+ * Every game for the Stats tab and the table's scorecard, without the prompts and boards (2026-12-26: 316 games held
+ * whole took over 4 GB and the server died a few seconds after a page asked). One game at a time, so the table keeps
+ * answering, and a game that hasn't changed is not read again.
+ */
+export function readGameStats(dir = gamesDir()) {
+  if (!reading.has(dir)) reading.set(dir, readSlim(dir).finally(() => reading.delete(dir)));
+  return reading.get(dir);
+}
+async function readSlim(dir) {
+  if (!fs.existsSync(dir)) return [];
+  const games = [];
+  for (const id of fs.readdirSync(dir).sort()) {
+    const folder = path.join(dir, id);
+    const file = name => path.join(folder, name);
+    if (!fs.existsSync(file('meta.json'))) continue;
+    const stamp = ['meta.json', 'result.json', 'decisions.jsonl', 'plans.jsonl'].map(name => { const s = fs.statSync(file(name), { throwIfNoEntry: false }); return s ? `${s.size}:${s.mtimeMs}` : '-'; }).join('|');
+    let kept = slimmed.get(folder);
+    if (kept?.stamp !== stamp) {
+      const lines = async (name, slim) => (fs.existsSync(file(name)) ? (await fs.promises.readFile(file(name), 'utf8')).split('\n').filter(Boolean).map(l => slim(JSON.parse(l))) : []);
+      const seen = new Set();
+      kept = { stamp, game: {
+        id,
+        meta: JSON.parse(fs.readFileSync(file('meta.json'), 'utf8')),
+        result: fs.existsSync(file('result.json')) ? JSON.parse(fs.readFileSync(file('result.json'), 'utf8')) : null,
+        decisions: await lines('decisions.jsonl', d => slimDecision(d, seen)),
+        plans: await lines('plans.jsonl', slimPlan),
+      } };
+      slimmed.set(folder, kept);
+      await new Promise(done => setImmediate(done));
+    }
+    games.push(kept.game);
+  }
+  return games;
+}

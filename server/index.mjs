@@ -45,12 +45,11 @@ import { readLearning } from './magic/learn.mjs';
 import { readReflectionTurns } from './magic/reflection.mjs';
 import { listKnowledgeProposals, reviewKnowledgeProposal } from './knowledge-proposals.mjs';
 import net from 'node:net';
-import { gamesDir, playedByBrad, readGames } from './magic/record.mjs';
+import { gamesDir, playedByBrad, readGameStats } from './magic/record.mjs';
 import { plannerAudit } from './magic/planner-audit.mjs';
 import { DEFAULT_TACTICAL_REVIEW, tacticalMode } from './magic/tactical-sequence.mjs';
 import { judgeMemoryUse, listRecentGames } from './magic/memory-use.mjs';
 import { trackedDecks, trackRecords } from './magic/track-records.mjs';
-import { summarize } from './magic/summarize.mjs';
 import { createMagicRuntime } from './magic/runtime.mjs';
 import { MAGIC_IDENTITY, magicIdentity } from './magic/identity.mjs';
 import { createCommanderRuns } from './magic/commander-runs.mjs';
@@ -743,21 +742,8 @@ const server = http.createServer(async (req, res) => {
       openai_model: getOpenAiConfig()?.chatModel ?? null,
     };
     if (reqUrl.searchParams.get('ready') === '1') return sendJson(res, 200, readiness);
-    const games = readGames().filter((g) => g.result?.winner && !playedByBrad(g.meta));
-    const recent = games.slice(-8).reverse().map((g) => ({
-      id: g.id,
-      deck: g.meta?.deck || '?',
-      opponent_deck: g.meta?.opponent_deck || '?',
-      winner: g.result?.winner,
-      run_mode: g.meta?.run_mode || 'benchmark',
-      turns: g.result?.turns ?? null,
-    }));
-    return sendJson(res, 200, {
-      ...readiness,
-      scorecard: summarize(games),
-      scores: summarizeScores(readScores()),
-      recent,
-    });
+    // No page reads a scorecard or recent games from here, so no old game is opened (2026-12-26: it took the server down).
+    return sendJson(res, 200, { ...readiness, scores: summarizeScores(readScores()) });
   }
   // Brad's seat across from Steve (2026-12-24): what /play.html shows and sends.
   if (pathname.startsWith('/api/play/')) {
@@ -1063,8 +1049,10 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method !== 'GET') return sendJson(res, 405, { ok: false, error: 'Method unavailable.' });
     try {
+      // Off until deck stats are used (Brad, 2026-12-26): counting them opens every recorded game.
+      if (process.env.MAGIC_DECK_STATS !== 'on') return sendJson(res, 200, { ok: false, off: true, error: 'Deck stats are off while the harness is being tuned. His game records are safe.' });
       const deck = reqUrl.searchParams.get('deck') || null;
-      return sendJson(res, 200, { ok: true, ...magicStats({ deck }) });
+      return sendJson(res, 200, { ok: true, ...magicStats({ deck, games: (await readGameStats()).filter(g => !playedByBrad(g.meta)) }) });
     } catch (error) {
       return sendJson(res, 500, { ok: false, error: error.message });
     }

@@ -4,6 +4,10 @@ Updated December 25, 2026. Resume in the **Magic Steve** checkout on branch `mag
 
 ## Next session
 
+The server ran out of memory and died seconds after starting (December 26). Not an environment change.
+- **Cause:** the Stats tab and `GET /api/magic/setup-status` loaded every recorded game whole, prompts and boards included. At 334 games (3.7 GB) that passed Node's 4 GB limit.
+- **Fix:** `GET /api/magic/setup-status` no longer opens games (nothing used that part), and deck stats are off (Brad: they aren't used yet). `MAGIC_DECK_STATS=on` brings them back through `readGameStats`, which keeps only the fields stats use: 119 MB and 11 seconds the first time, and the same numbers as before on 28 real games.
+
 Environment 98, loop accounting (December 26; from run `040b41a8`; [MAGIC.md](MAGIC.md#magic-table), [D-054](DECISIONS.md)). Needs a server restart; no bridge change.
 - **Why:** in 6 of 20 Golgari Sacrifice games Steve paid 10 or more life in one turn to Warren Soultrader and Gravecrawler. Twice he had Marionette Apprentice, which makes the same loop win, and sacrificed it.
 - **Built:** `loops.mjs`: net change per lap (resources, life, board, counters, triggers, objective), a win worked out again at every prompt, a stop and a planning call after two laps that only cost, and one question before a combo piece is given up. Wired into moves, the planner and sequences.
