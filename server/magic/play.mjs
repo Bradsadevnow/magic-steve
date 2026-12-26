@@ -274,7 +274,7 @@ import { createNarrator } from './narration.mjs';
 import { lethalAttackLines, moonLine, untapLoopLines } from './line-facts.mjs';
 import { withShortNames } from './card-names.mjs';
 import { createLoops, loopLines, loopRefusal } from './loops.mjs';
-import { createObligations, obligationLines, underwritingLines } from './obligations.mjs';
+import { createObligations, landsPlayed, obligationLines, underwritingLines } from './obligations.mjs';
 import {
   createLedger, applyOps, closeSpentHolds, expireHolds, tableReadOut, tableReadText, raiseFlags, raisePolicyReviewFlags, raiseContradictionFlag, assessStrategyAssumptions, raiseMissedWindowFlag, expireTurnPolicies,
   renderLedger, renderFilteredLedger, renderPlanning, openFlags, checkAdherence, checkServes,
@@ -1397,7 +1397,7 @@ async function playGameLoop({
     if (casting && !isPriority(p)) p = { ...p, casting };
     if (debts) {
       for (const item of debts.observe(p, { n: totals.decisions + 1, logText: evidence.logText })) record.receipt({ type: 'obligation', ...item });
-      p = { ...p, obligations: debts.open(), ...(deckNames && { deck_names: deckNames }) };
+      p = { ...p, obligations: debts.open(), lands_played: landsPlayed(p, evidence.logText), ...(deckNames && { deck_names: deckNames }) };
     }
     if (laps) {
       for (const item of laps.observe(p, { n: totals.decisions + 1, ledger })) record.receipt({ type: 'loop', ...item });
@@ -2005,7 +2005,7 @@ async function playGameLoop({
           typeof id === 'string' && /^(?:p\d+|life|stack|combat)$/u.test(id)).slice(0, 8) : [];
         const freshness = situation.freshness(basedOn, { premises, serves: reply.serves });
         a.revalidation = { ...freshness, current_revision: situation.current?.revision ?? null,
-          legality: sameOpportunity ? (validateReply(reply, { ...current, casting: p.casting, obligations: p.obligations, loops: p.loops, deck_names: p.deck_names }).ok ? 'legal' : 'illegal') : 'opportunity_changed' };
+          legality: sameOpportunity ? (validateReply(reply, { ...current, casting: p.casting, obligations: p.obligations, lands_played: p.lands_played, loops: p.loops, deck_names: p.deck_names }).ok ? 'legal' : 'illegal') : 'opportunity_changed' };
         if (a.revalidation.legality !== 'legal') return { current };
         if (freshness.status === 'stale') return { current, reconsider: true };
         return null;
@@ -2106,7 +2106,7 @@ async function playGameLoop({
               if (changed?.reconsider && !reconsideredState) {
                 a.result = 'situation_reconsider';
                 reconsideredState = true;
-                p = { ...changed.current, casting: p.casting, obligations: p.obligations, loops: p.loops, deck_names: p.deck_names, board: seatBoard(changed.current.board ?? situation.current.board) };
+                p = { ...changed.current, casting: p.casting, obligations: p.obligations, lands_played: p.lands_played, loops: p.loops, deck_names: p.deck_names, board: seatBoard(changed.current.board ?? situation.current.board) };
               } else if (changed) {
                 a.result = 'situation_superseded';
                 superseded = true;
@@ -2468,6 +2468,7 @@ async function playGameLoop({
     if (debts) {
       const sent = row.decided_by === 'brad' ? row.brad_move?.args : row.decided_by === 'steve' ? row.attempts.at(-1)?.move?.args : row.runtime_move?.args;
       for (const item of debts.answered(p, sent, { n: row.n })) record.receipt({ type: 'obligation', ...item });
+      if (p.lands_played) row.lands_played = p.lands_played;
       if (p.obligations?.length) row.obligations = p.obligations;   // whole, so a replay judges the same debts
     }
     if (laps) {

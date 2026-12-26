@@ -4,6 +4,15 @@ Updated December 25, 2026. Resume in the **Magic Steve** checkout on branch `mag
 
 ## Next session
 
+Environment 99, improvise and the Pact pick (December 26; from run `01838331`, 0-6 against Affinity; [MAGIC.md](MAGIC.md#magic-table)). **Needs a server restart.** The bridge is mage-bench `5475df84`, built on the desktop; the laptop has to pull both repositories and run `python scripts/build-bridge.py` before it restarts, or the cast line will promise payments its old bridge cancels.
+- **Why:** Kappa Cannoneer was cancelled 4 of 4 times with artifacts untapped, because the bridge never sent XMage's "special" payment. In `15-21-27` he cast Summoner's Pact with a way to pay (fetch Dryad Arbor), took Primeval Titan, and lost at 20 life.
+- **Built, bridge:** `ImprovisePayment.java` plans mana and artifacts together. Artifacts that make no mana go first, creatures last, a Treasure is tapped instead of sacrificed unless its color is needed, and nothing is tapped unless it all pays.
+- **Built, Magic Steve:** the cast line counts artifacts for improvise. While a fatal debt is owed, a library search shows what each card does to paying it and refuses the ones that can't. "Put a land from your hand" counts only with a land in hand, and a land already played this turn counts.
+- **Recorded Pact games (18, December 24-26, read-only):** no errors. Three picks refused, all Primeval Titan in games he lost. No cast newly refused in a game where he went on to pay and play.
+- **Live, scratch XMage games on a test jar:** Kappa Cannoneer resolved on turn 4 from four Islands and artifacts, and again on later turns. Gemma took the card that pays in each game where the pick mattered (3 of 3); playing on by himself in one of them, he cast it and put the land down.
+- **Not done:** convoke and delve have the same gap in the bridge (Chord of Calling, Dig Through Time, Murktide Regent and others in his decks). Improvise granted by another card is not read.
+- **Not known:** whether he wins more. The six losses also had plain misplays (Indomitable Creativity aimed at the opponent's artifacts, his own Goblin killed to "stop" Engineered Explosives).
+
 The server ran out of memory and died seconds after starting (December 26). Not an environment change.
 - **Cause:** the Stats tab and `GET /api/magic/setup-status` loaded every recorded game whole, prompts and boards included. At 334 games (3.7 GB) that passed Node's 4 GB limit.
 - **Fix:** `GET /api/magic/setup-status` no longer opens games (nothing used that part), and deck stats are off (Brad: they aren't used yet). `MAGIC_DECK_STATS=on` brings them back through `readGameStats`, which keeps only the fields stats use: 119 MB and 11 seconds the first time, and the same numbers as before on 28 real games.

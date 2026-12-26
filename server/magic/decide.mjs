@@ -6,7 +6,7 @@
  * Steve, with its structure informed by mage-bench's pilot prompt (MIT,
  * github.com/GregorStocks/mage-bench, puppeteer/prompts/default.md).
  */
-import { billLines, defaultRefusal, obligationLines, obligationRefusal, starvingRefusal, threatLines, underwritingLines } from './obligations.mjs';
+import { billLines, defaultRefusal, obligationLines, obligationRefusal, pickLines, pickRefusal, starvingRefusal, threatLines, underwritingLines } from './obligations.mjs';
 import { deadRedirect, fatalActivation, fatalLife, lethalAttackLines, lifePaymentLines, pendingActivationLines, untapLoopLines, uselessUntap, zeroXNote } from './line-facts.mjs';
 import { noTargetNote, revealedHandLine } from './target-facts.mjs';
 import { tableGlance, readableHistory, recentNote, pressureLines } from './table-view.mjs';
@@ -395,7 +395,10 @@ export const TABLE_ENV_VERSION = 40;
 // Environment 98: loop accounting (loops.mjs, Brad's design 2026-12-26). What each lap of a repeated ability costs and
 // gives, wins worked out from the board at every prompt, drains sent back to the planner, and one question before a
 // combo piece is sacrificed.
-export const ENV_VERSION = 98;
+// Environment 99: improvise. The bridge taps his artifacts for it (it never had: Kappa Cannoneer cancelled 4 of 4), and
+// the cast line counts them. While he owes a Pact, a search says which cards leave him able to pay and refuses the ones
+// that don't, and "put a land from your hand" counts only with a land in his hand.
+export const ENV_VERSION = 99;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -1516,6 +1519,10 @@ export function turnFeasibility(p, { recent = '' } = {}) {
       return { id: card.id, name: card.name, cost, status: 'available_now',
         text: `${card.id} ${card.name} ${cost}: visible payment uses ${live}.` };
     }
+    if (spell.improvise) {
+      const paid = paymentCheck(bf, you.mana_pool)(cost, spell);
+      if (paid.state === 'payable') return { id: card.id, name: card.name, cost, status: 'available_now', text: `${card.id} ${card.name} ${cost}${paid.note}. Leave mana_plan out.` };
+    }
     for (const drop of legalBasicLandDrops) {
       const played = { id: drop.id, name: drop.name, tapped: false, rules: [`{T}: Add {${drop.color}}.`] };
       const afterDrop = planFromSources(cost, [{ ...you, is_you: true, battlefield: [...bf, played] }], { exclude: keepCreatures });
@@ -1879,6 +1886,27 @@ export function castModes(rules = [], pay = null) {
  * condition if cast now" and XMage suspended it, the only mode he could pay. Returns a note for each cost, or '' when
  * the cost can't be checked (X, hybrid, Phyrexian). Other mana sources are named as not counted, never assumed.
  */
+/**
+ * Improvise (environment 99): each untapped artifact pays {1} of generic. One that makes mana he can read is counted as
+ * mana instead, as the bridge does; creatures are tapped only when the rest falls short.
+ */
+function improviseCheck(cost, battlefield, mana, rocks) {
+  const generic = [...String(cost).matchAll(/\{(\d+)\}/gu)].reduce((n, m) => n + Number(m[1]), 0);
+  const idle = battlefield.filter(c => !c.tapped && c.card_types?.includes('Artifact') && !landMana(c, battlefield) );
+  const still = idle.filter(c => !c.card_types.includes('Creature'));
+  const left = n => { const g = generic - Math.min(generic, n); return `${String(cost).replace(/\{\d+\}/gu, '')}${g ? `{${g}}` : ''}` || '{0}'; };
+  let gap = [];
+  for (const used of [still, idle]) {
+    const n = Math.min(generic, used.length);
+    gap = landPaymentGap(left(n), [...mana, ...rocks]);
+    if (n && !gap.length) {
+      const bodies = used.slice(still.length, n).map(c => c.name);
+      return { note: ` — payable with improvise: ${n} of your artifacts tap for {${n}}${bodies.length ? ` (that taps your creature${bodies.length > 1 ? 's' : ''} ${bodies.join(', ')})` : ''}${left(n) === '{0}' ? '' : `, your mana pays ${left(n)}`}` };
+    }
+  }
+  return { gap, count: Math.min(generic, idle.length) };
+}
+
 export function paymentCheck(battlefield = [], manaPool = {}) {
   const pool = landManaPool(battlefield);
   const lands = pool.sources.reduce((n, s) => n + s.amount, 0);
@@ -1913,6 +1941,8 @@ export function paymentCheck(battlefield = [], manaPool = {}) {
     const gap = landPaymentGap(cost, [...sources, ...floating]);
     const unjudged = sources.filter(s => s.restricted?.length);
     const extra = gap.length ? others.map(c => landMana(c, battlefield, spell)).filter(Boolean) : [];
+    const improvise = gap.length && spell?.improvise ? improviseCheck(cost, battlefield, [...sources, ...floating], extra) : null;
+    if (improvise?.note) return { state: 'payable', note: improvise.note, uncounted };
     if (extra.length && !landPaymentGap(cost, [...sources, ...floating, ...extra]).length) {
       const used = extra.filter(s => landPaymentGap(cost, [...sources, ...floating, ...extra.filter(x => x !== s)]).length);
       return { state: 'payable', note: ` — payable from ${from} plus ${used.length ? used.map(s => s.name).join(' and ') : `one of ${[...new Set(extra.map(s => s.name))].join(', ')}`}`, uncounted };
@@ -1924,7 +1954,7 @@ export function paymentCheck(battlefield = [], manaPool = {}) {
       return { state: 'unchecked', note: ` — maybe payable: ${unjudged.map(s => `${s.id} ${s.name}'s ${s.restricted[0]}`).join('; ')} isn't counted here`, uncounted };
     }
     return gap.length
-      ? { state: 'not_payable', note: ` — not payable from ${from}${extra.length ? ` and ${extra.map(s => s.name).join(', ')}` : ''} (${extra.length ? `${make}, plus ${extra.reduce((n, s) => n + s.amount, 0)} from those` : make}; missing ${(extra.length ? landPaymentGap(cost, [...sources, ...floating, ...extra]) : gap).map(col => (col === 'generic' ? 'more mana' : `{${col}}`)).join(', ')})${caveat}`, uncounted }
+      ? { state: 'not_payable', note: ` — not payable from ${from}${extra.length ? ` and ${extra.map(s => s.name).join(', ')}` : ''} (${extra.length ? `${make}, plus ${extra.reduce((n, s) => n + s.amount, 0)} from those` : make}; missing ${(improvise ? improvise.gap : extra.length ? landPaymentGap(cost, [...sources, ...floating, ...extra]) : gap).map(col => (col === 'generic' ? 'more mana' : `{${col}}`)).join(', ')}${improvise?.count ? `, even tapping ${improvise.count} artifact${improvise.count > 1 ? 's' : ''} for improvise` : ''})${improvise ? '' : caveat}`, uncounted }
       : { state: 'payable', note: ` — payable from ${from}${spell && landPaymentGap(cost, [...pool.sources, ...floating]).length ? ' (using restricted mana this spell qualifies for)' : ''}`, uncounted };
   };
 }
@@ -2750,7 +2780,7 @@ export function renderDecision(position, { recent = '', feasibility = false, pay
   if (passIsLegal(p) && (isPriority(p) || p.response_type !== 'boolean')) out.push('You may pass with choice "no".');
   const meaning = yesNoMeaning(p);
   if (meaning) out.push(meaning);
-  out.push(...lifePaymentLines(p), ...billLines(p));
+  out.push(...lifePaymentLines(p), ...billLines(p), ...pickLines(p));
   if (isBlocker) {
     out.push('Assign each blocker ID once at most. Several different blockers may share an attacker ID. A blocker cannot cover two attackers in this assignment.');
     out.push('For blocks, use the JSON field "blockers" with a comma-separated list of blocker:attacker IDs. Use "choice" only for "no" (no blocks).');
@@ -3092,6 +3122,8 @@ export function validateReply(reply, p) {
 
   if (PASS_WORDS.has(lower)) {
     if (!passIsLegal(p)) return { ok: false, error: 'passing is not allowed at this decision; pick one of the legal choices' };
+    const empty = pickRefusal(p, 'no');
+    if (empty) return { ok: false, error: empty, obligation: true };
     return { ok: true, verb: 'mtg_pass', args: {}, passed: true, why };
   }
 
@@ -3123,7 +3155,7 @@ export function validateReply(reply, p) {
   if (lap?.error) return { ok: false, error: lap.error, loop: lap.loop };
   const piece = pieceWarning(p, { ...reply, choice });
   if (piece) return { ok: false, ...piece };
-  const owes = obligationRefusal(p, choice);
+  const owes = obligationRefusal(p, choice) ?? pickRefusal(p, choice);
   if (owes) return { ok: false, error: owes, obligation: true };
   const dead = deadActivation(p, (p.choices ?? []).find(c => String(c.id ?? c.index) === choice));
   if (dead) return { ok: false, error: `${choice} does nothing now: ${dead}.${passIsLegal(p) ? ' Pick another choice, or answer "no" to pass.' : ''}` };
@@ -3166,6 +3198,11 @@ export function fallbackMove(p) {
   const choiceForPayment = requiredManaPickerChoice(p);
   if (choiceForPayment != null) return { verb: 'mtg_choose', args: { choice: choiceForPayment }, label: 'runtime_forced' };
   const pending = pendingMana(p);
+  // Two bad answers at a search that decides whether he can pay a fatal debt: take a card that can (environment 99).
+  if (pickRefusal(p, 'no')) {
+    const saves = (p.choices ?? []).map(c => String(c.id ?? c.index)).find(id => !pickRefusal(p, id));
+    if (saves) return { verb: 'mtg_choose', args: { choice: saves }, label: 'runtime_forced' };
+  }
   if (passIsLegal(p)) return { verb: 'mtg_pass', args: {}, label: 'invalid_fallback' };
   if (pending) {
     const choice = preferredKeys(p).find(key => !livePaymentError({ choice: key }, p));

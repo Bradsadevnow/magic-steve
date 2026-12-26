@@ -84,7 +84,7 @@ test('his own decklist says whether the card a Pact finds could add the missing 
   const p = main([forest('p2'), forest('p3'), forest('p4')]);
   assert.match(underwritingLines(p).join(), /UNCERTAIN/u);
   assert.equal(validateReply({ choice: 'p1' }, { ...p, deck_names: ["Summoner's Pact", 'Forest', 'Primeval Titan'] }).ok, false);
-  assert.match(underwritingLines({ ...p, deck_names: ['Primeval Titan', 'Arboreal Grazer'] }).join(), /UNCERTAIN.*only if Arboreal Grazer, found with Summoner's Pact and cast this turn/u);
+  assert.match(underwritingLines({ ...p, deck_names: ['Primeval Titan', 'Llanowar Elves'] }).join(), /UNCERTAIN.*only if Llanowar Elves, found with Summoner's Pact and played this turn/u);
 });
 
 test('a bounce land about to take a land back is not counted twice', () => {

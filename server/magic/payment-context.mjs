@@ -37,6 +37,8 @@ export function spellFacts(name, card = null) {
     // For an X spell: its mana value at X = 0 (the catalog's), so the mana value for a chosen X can be worked out.
     ...(Number.isFinite(known?.mv) && /\{X\}/u.test(String(known?.cost ?? '')) && { xBaseMv: known.mv }),
     ...(card?.id != null && { id: String(card.id) }),
+    // Environment 99: his untapped artifacts can pay its generic mana; the bridge taps them.
+    ...(/^improvise\b/imu.test(String(known?.text ?? '')) && { improvise: true }),
   };
 }
 

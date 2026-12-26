@@ -72,6 +72,15 @@ const BOARD_NO_UNTAP = /^(?:nonbasic |basic |snow |tapped )?(?:lands|permanents|
 const BOUNCE = /\breturn a land you control to its owner's hand\b/iu;
 const FINDS_LAND = /\b(?:search your library for|put)\b[^.]*\b(?:land|plains|island|swamp|mountain|forest)\b[^.]*\bonto the battlefield\b/iu;
 
+// Environment 99: these help only with a land in his hand to put down. Summoner's Pact was called UNCERTAIN "if Arboreal
+// Grazer adds mana" with no land in hand, he fetched a third Primeval Titan, and lost at 20 life (2026-12-26_15-21-27).
+const HAND_LAND = /\bput (?:a|an|up to \w+|any number of) [^.]*\bcards? from your hand onto the battlefield\b|\badditional lands?\b/iu;
+const OTHER_ROUTE = /\bsearch your library\b|\bdraws?\b|\btop (?:card|\w+ cards)\b|\bgraveyard\b|\badd (?:\{|one|two|three|x\b)|\btokens?\b|\breveal\b/iu;
+const EVERY_TYPE = /\blands you control are every basic land type\b/iu;
+const BASIC_MANA = { Plains: 'W', Island: 'U', Swamp: 'B', Mountain: 'R', Forest: 'G' };
+/** A land's mana by its basic types: Dryad Arbor's rules only mention its {G} in a reminder. */
+const typeMana = c => Object.entries(BASIC_MANA).filter(([type]) => new RegExp(`\\b${type}\\b`, 'u').test(String(catalogCard(c?.name)?.type ?? ''))).map(([, color]) => [color]);
+
 /** The most mana an ability that can't be read exactly could give: a count of any color, 0, or Infinity when unknown. */
 function mostFrom(line, field) {
   const [, cost, effect] = /^([^:]+):\s*Add\s+(.+)$/iu.exec(line) ?? [];
@@ -144,13 +153,15 @@ export function capacity(p, { now = false, casting = null } = {}) {
     const ready = capacity(p, { now: true });
     const readyMana = total([...ready.sure, ...ready.maybe]);
     const extra = [...field, ...hand.filter(c => !isLand(c) && (cardManaValue(c) ?? 0) <= readyMana + 1)].filter(c => rulesOf(c).some(r => /\badditional lands?\b/iu.test(r))).length;
-    const drops = lands.length ? Math.min(hand.filter(isLand).length, 1 + extra) : 0;
+    // Lands he has already played this turn (from the game log); unknown counts as none, so nothing is refused on a guess.
+    const free = Math.max(0, 1 + extra - (Number(p.lands_played) || 0));
+    const drops = lands.length ? Math.min(hand.filter(isLand).length, free) : 0;
     for (let i = 0; i < drops; i++) {
       const options = lands.flatMap(c => {
         const abilities = liveManaAbilities({ ...c, tapped: false, summoning_sick: false }, field);
         const most = Math.max(FINDS_LAND.test(rulesOf(c).join('\n')) ? 1 : 0, ...abilities.filter(a => a.options === null).map(a => mostFrom(a.line, field)));
         if (most === Infinity) unknown = true;
-        const all = [...abilities.flatMap(a => a.options ?? []), ...(most > 0 && most < Infinity ? ANY(most) : [])];
+        const all = [...abilities.flatMap(a => a.options ?? []), ...typeMana(c), ...(most > 0 && most < Infinity ? ANY(most) : [])];
         // A bounce land gives two and takes one land back.
         return BOUNCE.test(rulesOf(c).join('\n')) ? all.flatMap(o => o.map((_, i) => o.filter((__, j) => j !== i))) : all;
       });
@@ -158,15 +169,31 @@ export function capacity(p, { now = false, casting = null } = {}) {
     }
     let budget = readyMana + (drops ? 1 : 0);
     const adds = [];
+    // Lands left in his hand for an effect to put down, after his own land drops.
+    let handLands = hand.filter(isLand).length - drops;
+    const stranded = text => HAND_LAND.test(text) && !OTHER_ROUTE.test(text) && handLands <= 0;
+    // A creature that fetches a creature can fetch Dryad Arbor: only his decklist can rule that out.
+    const fetches = (text, mv) => /\bsearch your library for [^.]*\bcard\b[^.]*\binto your hand\b/iu.test(text) && !PACT.test(text)
+      && (!Array.isArray(p.deck_names) || !/\bfor an? creature card\b/iu.test(text) || p.deck_names.some(name => {
+        const c = catalogCard(name);
+        return !c || (/\bCreature\b/u.test(String(c.type ?? '')) && (cardManaValue({ name }) ?? 0) <= budget - mv
+          && ((free > 0 && /\bLand\b/u.test(String(c.type ?? ''))) || /\badd (?:\{|one|two|three|x\b)/iu.test(plain(c.text))));
+      }));
     for (const c of hand) {
       if (isLand(c)) continue;
       const text = rulesOf(c).join('\n');
-      const free = /\bexile [^:]*from your hand: add\b/iu.test(text);
-      if (!free && !/\badd (?:\{|one|two|three|x\b)/iu.test(text) && !FINDS_LAND.test(text) && !/\b(?:treasure|powerstone|eldrazi (?:spawn|scion)|gold) tokens?\b/iu.test(text)
-        && !/\bsearch your library for [^.]*\bcreature card\b[^.]*\bonto the battlefield\b/iu.test(text) && !/\badditional lands?\b/iu.test(text)) continue;
-      const mv = free ? 0 : cardManaValue(c) ?? 0;
+      const pitched = /\bexile [^:]*from your hand: add\b/iu.test(text);
+      if (EVERY_TYPE.test(text) && (cardManaValue(c) ?? 0) <= budget) {
+        for (const s of [...sure]) if (s.id != null && isLand(field.find(x => x.id === s.id))) maybe.push({ id: s.id, options: ANY(Math.max(...s.options.map(o => o.length))), from: s.from, why: `${c.id} ${c.name} is in play and your lands make any color` });
+      }
+      if (stranded(text)) continue;
+      if (!pitched && !/\badd (?:\{|one|two|three|x\b)/iu.test(text) && !FINDS_LAND.test(text) && !/\b(?:treasure|powerstone|eldrazi (?:spawn|scion)|gold) tokens?\b/iu.test(text)
+        && !/\bsearch your library for [^.]*\bcreature card\b[^.]*\bonto the battlefield\b/iu.test(text) && !/\badditional lands?\b/iu.test(text)
+        && !fetches(text, cardManaValue(c) ?? 0)) continue;
+      const mv = pitched ? 0 : cardManaValue(c) ?? 0;
       if (mv > budget) continue;
       if (/\bfor each\b/iu.test(text) && /\badd\b/iu.test(text)) unknown = true;
+      if (HAND_LAND.test(text) && !OTHER_ROUTE.test(text)) handLands -= 1;
       adds.push({ mv, n: /\bthree\b/iu.test(text) ? 3 : /\btwo\b/iu.test(text) ? 2 : 1, name: `${c.id} ${c.name}` });
     }
     // The card a Pact finds could itself add mana. His own decklist says whether it can.
@@ -175,11 +202,13 @@ export function capacity(p, { now = false, casting = null } = {}) {
       const finds = green && Array.isArray(p.deck_names) ? p.deck_names.filter(name => {
         const c = catalogCard(name);
         if (!c) return true;
+        if (/\bLand\b/u.test(String(c.type ?? '')) && !free) return false;
+        if (stranded(plain(c.text))) return EVERY_TYPE.test(plain(c.text)) && (cardManaValue({ name }) ?? 0) <= budget;
         return /\bCreature\b/u.test(String(c.type ?? '')) && (/G/u.test(String(c.cost ?? '')) || /\bForest\b/u.test(String(c.type ?? ''))) && (cardManaValue({ name }) ?? 0) <= budget
-          && (/\badd (?:\{|one|two|three|x\b)/iu.test(plain(c.text)) || FINDS_LAND.test(plain(c.text)) || /\badditional lands?\b/iu.test(plain(c.text)) || /\bForest\b/u.test(String(c.type ?? '')));
+          && (/\badd (?:\{|one|two|three|x\b)/iu.test(plain(c.text)) || FINDS_LAND.test(plain(c.text)) || /\badditional lands?\b/iu.test(plain(c.text)) || /\bForest\b/u.test(String(c.type ?? '')) || fetches(plain(c.text), cardManaValue({ name }) ?? 0));
       }) : null;
       if (!finds) adds.push({ mv: 1, n: 1, name: `the card ${casting.name} finds` });
-      else if (finds.length) adds.push({ mv: Math.min(...finds.map(name => cardManaValue({ name }) ?? 0)), n: 1, name: `${finds.slice(0, 3).join(' or ')}, found with ${casting.name} and cast this turn,` });
+      else if (finds.length) adds.push({ mv: Math.min(...finds.map(name => cardManaValue({ name }) ?? 0)), n: 1, name: `${finds.slice(0, 3).join(' or ')}, found with ${casting.name} and played this turn,` });
     }
     for (const add of adds.sort((a, b) => a.mv / a.n - b.mv / b.n)) {
       if (add.mv > budget) continue;
@@ -262,6 +291,14 @@ const clock = p => {
   const active = /\(([^()]*)\)/u.exec(context)?.[1] ?? null;
   return { turn: Number(/^T(\d+)/u.exec(context)?.[1] ?? NaN), active, key: `${/^T(\d+)/u.exec(context)?.[1]}|${active}`, early: /\b(?:Beginning|Untap|Upkeep)\b/u.test(context) && !/\bDraw\b/u.test(context) };
 };
+
+/** Lands he has played this turn, from the game log ("Steve turn 4:" ... "Steve played Forest"). 0 when it isn't his turn. */
+export function landsPlayed(p, logText = '') {
+  const name = yours(p)?.name;
+  if (!name || clock(p).active !== name) return 0;
+  const at = [...String(logText).matchAll(new RegExp(`${name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')} turn \\d+:`, 'gu'))].at(-1);
+  return at ? String(logText).slice(at.index).split(`${name} played `).length - 1 : 0;
+}
 
 /** One seat's obligations, from what XMage shows. observe() returns what changed, for the receipts. */
 export function createObligations() {
@@ -481,6 +518,56 @@ export function obligationRefusal(p, choice) {
   const deal = underwrite(p, card);
   if (!deal?.fatal || deal.verdict !== 'UNPAYABLE' || deal.win) return null;
   return `${card.name} would lose you the game: ${deal.why}${deal.already.length ? ` (with what you already owe for ${deal.already.map(d => d.source).join(' and ')})` : ''}. Meaning to win this turn doesn't change that; only an attack that is already lethal would.`;
+}
+
+/**
+ * A search for a card while a fatal debt is owed (environment 99): what each card offered does to paying it. The Pact
+ * itself could be paid for by fetching Dryad Arbor; the Titan he took made it a loss. Null when it changes nothing.
+ */
+export function pickOutcomes(p) {
+  const fatal = nextDebts(p).filter(d => d.fatal);
+  const seat = yours(p);
+  if (!fatal.length || !seat || p.action_type !== 'GAME_TARGET' || safeSeat(seat) || !/^select\b[^.]*\bcard\b/iu.test(String(p.message ?? ''))) return null;
+  // Cards from outside the zones he can see: a library search. A discard or a graveyard pick isn't this question.
+  const seen = new Set((p.board ?? []).flatMap(s => ['hand', 'battlefield', 'graveyard', 'exile', 'command_zone'].flatMap(z => (Array.isArray(s?.[z]) ? s[z] : []).map(c => String(c.id)))));
+  const cards = (p.choices ?? []).filter(c => c.target_type === 'card');
+  const search = (p.stack ?? [])[0];
+  const text = search ? (search.ability_text ? clean(search.ability_text) : rulesOf(search).join('\n')) : '';
+  if (!cards.length || cards.some(c => seen.has(String(c.id))) || !/\bsearch your library\b[^.]*\binto your hand\b/iu.test(text)) return null;
+  if (assess(fatal, p).verdict === 'PAYABLE') return null;
+  const judge = extra => assess(fatal, { ...p, board: p.board.map(s => (s === seat ? { ...s, hand: [...(Array.isArray(s.hand) ? s.hand : []), ...extra] } : s)) });
+  const byName = new Map();
+  const picks = cards.map(c => {
+    if (!byName.has(c.name)) {
+      const known = catalogCard(c.name);
+      const types = String(known?.type ?? '').split(/\s+—\s+/u)[0].split(/\s+/u).filter(Boolean);
+      byName.set(c.name, known ? judge([{ id: c.id, name: c.name, mana_cost: known.cost ?? '', card_types: types, rules: String(known.text ?? '').split('\n') }]) : { verdict: 'UNCERTAIN', why: "this card isn't in the catalog" });
+    }
+    return { id: String(c.id ?? c.index), name: c.name, ...byName.get(c.name) };
+  });
+  const none = judge([]);
+  if (picks.every(x => x.verdict === 'UNPAYABLE') || (picks.every(x => x.verdict !== 'UNPAYABLE') && none.verdict !== 'UNPAYABLE') || winEvidence(p)) return null;
+  return { fatal, picks, none };
+}
+
+/** Why this pick (or taking nothing) is refused: it leaves a fatal debt unpayable when another card offered would not. */
+export function pickRefusal(p, choice) {
+  const found = p?.obligations?.length ? pickOutcomes(p) : null;
+  if (!found) return null;
+  const pick = choice === 'no' ? { name: 'Taking nothing', ...found.none } : found.picks.find(x => x.id === String(choice));
+  if (pick?.verdict !== 'UNPAYABLE') return null;
+  const saves = [...new Map(found.picks.filter(x => x.verdict !== 'UNPAYABLE').map(x => [x.name, x])).values()];
+  return `${pick.name} loses you the game: ${pick.why}, for ${found.fatal.map(d => d.source).join(' and ')}. These leave you able to pay: ${saves.map(x => `${x.id} ${x.name}`).join(', ')}.`;
+}
+
+/** The same, shown with the choices. */
+export function pickLines(p) {
+  const found = p?.obligations?.length ? pickOutcomes(p) : null;
+  if (!found) return [];
+  const named = list => [...new Map(list.map(x => [x.name, x])).values()];
+  return [`⚠ You owe ${found.fatal.map(d => `${d.source} ${price(d)}`).join(' and ')} at your next upkeep, or you lose the game. What each card you take does to that:`,
+    ...named(found.picks.filter(x => x.verdict !== 'UNPAYABLE')).map(x => `- ${x.id} ${x.name}: you can still pay. ${x.why.replace(/^you owe [^.]*\. /u, '')}.`),
+    ...(found.picks.some(x => x.verdict === 'UNPAYABLE') ? [`- ${named(found.picks.filter(x => x.verdict === 'UNPAYABLE')).map(x => x.name).join(', ')}: you can't pay, and you lose the game. Refused.`] : [])];
 }
 
 /** Answering "no" to a fatal bill. Refused unless the payment is out of reach anyway. */
