@@ -477,6 +477,14 @@ export function billAsked(p) {
   return item ? { ...item, cost: asked } : null;
 }
 
+/** This yes/no is a payment that loses him the game if it isn't made. Read from the stack too, in case the debt wasn't tracked. */
+export function fatalBill(p) {
+  if (billAsked(p)?.fatal) return true;
+  const top = (p?.stack ?? [])[0];
+  return p?.response_type === 'boolean' && /^Pay\b/iu.test(String(p.message ?? '')) && !!top && top.owner === yours(p)?.name
+    && /\bif you don't, you lose the game\b/iu.test(String(top.ability_text ?? ''));
+}
+
 /** Evidence, not intent, that this turn wins: an attack that is lethal through every block. */
 export function winEvidence(p, card = null) {
   const lethal = lethalAttackLines({ ...p, obligations: undefined })[0];

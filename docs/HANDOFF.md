@@ -4,6 +4,11 @@ Updated December 25, 2026. Resume in the **Magic Steve** checkout on branch `mag
 
 ## Next session
 
+Environment 103, "yes" to a Pact bill is never refused (December 26; [MAGIC.md](MAGIC.md#magic-table)). **Needs a server restart; no bridge change.**
+- **Why:** "no" loses the game anyway, so refusing "yes" for short visible mana could only turn a wrong mana count into a loss. It fired in seven games on environment 95, all lost at that upkeep.
+- **The rule behind it (Brad):** an edge case failure can be acceptable, because preventing it can throw away the behavior that made it possible. Name what a guard takes away before adding one.
+- **Loosen first for GPT:** the refusal to cast a Pact he can't pay for. It also blocks combo wins, protecting a win, and surviving a turn.
+
 Environment 102, Pacts on the opponent's turn and X against affinity (December 26; [MAGIC.md](MAGIC.md#magic-table)). **Needs a server restart; no bridge change.** From run `72a3d790`, 1-6 against Affinity on environment 100; Kappa Cannoneer finished five of the six losses.
 - **The Pact:** refused three times on his own turns, then allowed on the Mage's turn at 20 life (`18-37-48` #23), because the guard counted a land drop and sorcery-speed cards he couldn't use before his upkeep.
 - **The X:** Emry's affinity on the Mage's side made his own Indomitable Creativity "unverified", so X = 3 with three lands went through and was cancelled (`18-29-36` #75).

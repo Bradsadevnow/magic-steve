@@ -6,7 +6,7 @@
  * Steve, with its structure informed by mage-bench's pilot prompt (MIT,
  * github.com/GregorStocks/mage-bench, puppeteer/prompts/default.md).
  */
-import { billLines, defaultRefusal, obligationLines, obligationRefusal, pickLines, pickRefusal, starvingRefusal, threatLines, underwritingLines } from './obligations.mjs';
+import { billLines, defaultRefusal, fatalBill, obligationLines, obligationRefusal, pickLines, pickRefusal, starvingRefusal, threatLines, underwritingLines } from './obligations.mjs';
 import { deadRedirect, fatalActivation, fatalLife, lethalAttackLines, lifePaymentLines, pendingActivationLines, untapLoopLines, uselessUntap, zeroXNote } from './line-facts.mjs';
 import { noTargetNote, revealedHandLine } from './target-facts.mjs';
 import { tableGlance, readableHistory, recentNote, pressureLines } from './table-view.mjs';
@@ -404,7 +404,9 @@ export const TABLE_ENV_VERSION = 40;
 // instead of "maybe payable" (Kappa Cannoneer twice in 2026-12-26_18-11-19, Urza's Saga's token once in 18-04-37).
 // Environment 102: a Pact on an opponent's turn no longer counts a land drop or sorcery-speed cards he can't use before his
 // upkeep (lost at 20 life, 2026-12-26_18-37-48), and another permanent's affinity no longer makes his X unverified.
-export const ENV_VERSION = 102;
+// Environment 103: "yes" to a bill that loses the game unpaid (a Pact) is always sent to XMage, whatever his visible mana
+// adds up to. Brad's rule: weigh what a guard takes away; this one could only hurt him.
+export const ENV_VERSION = 103;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -3147,7 +3149,9 @@ export function validateReply(reply, p) {
       if (addition?.yes.state === 'short' && addition.no.state !== 'short') {
         return { ok: false, error: `${addition.add.label} ${addition.add.cost} would make ${p.casting?.name ?? 'the spell'} cost ${addition.total}, and your mana can't pay that (missing ${addition.yes.missing}); answer "no" to cast it without.` };
       }
-      const pay = addition ? null : optionalPayment(p);
+      // Environment 103: never on a bill that loses the game unpaid. "no" loses anyway, so refusing "yes" could only turn a
+      // mana count we got wrong into a loss.
+      const pay = addition || fatalBill(p) ? null : optionalPayment(p);
       if (pay && !pay.payable && !pay.mana.unknown) return { ok: false, error: `Visible mana cannot pay ${pay.cost}.` };
     }
     const unpaid = lower === 'no' ? defaultRefusal(p) : lower === 'yes' ? starvingRefusal(p) : null;
