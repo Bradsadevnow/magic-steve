@@ -71,3 +71,23 @@ export function blockError(p, pairs) {
   }
   return null;
 }
+
+/**
+ * The block he wrote outside "blockers", or null (environment 97). Read only when it can mean one thing: blocker:attacker
+ * pairs in "choice", "blocker" or "block", or bare blocker ids when a single creature attacks. blockError still judges it.
+ * Game 2026-12-26_01-10-38 #86: {"blocker": "p13:p91"} refused twice, no block, dead to two 7/7s from 14 life.
+ */
+export function writtenBlocks(reply, p) {
+  const ids = new Set(blockerChoices(p).map(c => String(c.id ?? c.index)));
+  const attackers = blockAttackers(p).map(a => String(a.id));
+  const read = value => {
+    const parts = (Array.isArray(value) ? value : String(value ?? '').split(',')).map(x => String(x).trim()).filter(Boolean);
+    if (!parts.length) return null;
+    if (parts.every(x => /^\S+\s*:\s*\S+$/u.test(x) && ids.has(x.split(':')[0].trim()))) return parts.map(x => x.replace(/\s+/gu, '')).join(',');
+    if (attackers.length === 1 && parts.every(x => ids.has(x))) return parts.map(x => `${x}:${attackers[0]}`).join(',');
+    return null;
+  };
+  // "blockers" is the field for it: anything there is his answer, and only bare ids need the attacker added.
+  if (reply.blockers != null) return read(reply.blockers);
+  return read(reply.blocker) ?? read(reply.block) ?? read(reply.choice);
+}

@@ -18,6 +18,9 @@ export class BridgeError extends Error {}
 // A whole opponent turn can pass inside one blocking call, so allow a long wait.
 const BLOCKING_TIMEOUT_MS = 30 * 60 * 1000;
 
+/** How long each try of a read waits: about a minute in all. */
+const READ_TIMEOUTS_MS = [2000, 5000, 15000, 40000];
+
 /** POST with node:http. Node's fetch drops a reply that takes over 5 minutes to start, which a
  * blocking pass_priority can easily do, so this uses plain http with only our own timeout. */
 function httpPost(url, body, timeoutMs) {
@@ -94,8 +97,21 @@ export function createBridge({ url = 'http://localhost:19000/mcp', post = httpPo
     }
   }
 
+  /**
+   * A read that changes nothing, asked again when the bridge is slow. One 2-second silence at 2026-12-26 10:04 UTC ended
+   * game 129 and the 63 after it; the bridge was still running 30 seconds later. Moves are never sent twice, and a bridge
+   * that refuses the connection is gone, so neither is retried.
+   */
+  async function read(name, args) {
+    for (const [i, timeout] of READ_TIMEOUTS_MS.entries()) {
+      try { return await call(name, args, { timeout }); } catch (error) {
+        if (i === READ_TIMEOUTS_MS.length - 1 || !/: no reply within /u.test(error.message)) throw error;
+      }
+    }
+  }
+
   return { call, url,
-    readObservation: (snapshotId) => call('get_game_state', snapshotId == null ? {} : { snapshot_id: snapshotId, include_transitions: true }, { timeout: 2000 }),
-    readChoice: () => call('get_action_choices', {}, { timeout: 2000 }),
+    readObservation: (snapshotId) => read('get_game_state', snapshotId == null ? {} : { snapshot_id: snapshotId, include_transitions: true }),
+    readChoice: () => read('get_action_choices', {}),
   };
 }

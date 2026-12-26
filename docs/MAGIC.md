@@ -135,6 +135,20 @@ Since 2026-12-21 (environment 63, Brad's greenlight), Commander in Setup deals a
     - *Two safeguards* (Brad). Failures are kept on the ledger by what the step does, so a new sequence with a new id finds them; the same step failing twice in a turn (or three times in a game) ends sequences for that turn. Finishing a sequence never completes its objective; only the board does.
     - *Timing.* The turn's plan is made in his own main phase, after the draw. When something is playable, the prompt ends by asking for the sequence, and names what each fetchland can find in his own deck.
     - *Off switch.* `MAGIC_SEQUENCES=off`, or `sequences: false` on a run, gives the plan-and-task ledger and its prompts back. Each game's meta records `sequences`.
+  - **Loop accounting** (environment 98; [loops.mjs](../server/magic/loops.mjs), [D-054](DECISIONS.md)). A lap runs from one activation of an ability to the next with the same things waiting on the stack, so unpaid triggers never count against it.
+    - *Productive.* The opponent's life, the board, his objective, or a counter that something in reach uses. A storm count nothing uses is not progress.
+    - *Draining.* Two laps that moved nothing he can use, or two activations that did nothing. The next one is refused and the planner gets the numbers. He may go on by naming the card or objective in `laps_for`; two more laps without a result end that.
+    - *Unclear.* A card or effect that can't be read, or resources gained. Shown, never stopped.
+    - *Winning.* Laps to win, laps he can afford and the pieces, worked out from the board at every prompt. When a piece leaves, the claim is dropped and he plans again.
+    - *Combo pieces.* Sacrificing one is asked about once per piece each turn, with the trade shown. Choosing it again goes through and his reason is kept.
+    - *Off switch.* `MAGIC_LOOPS=off`. Each game's meta records `loops`; events are `loop` receipts.
+  - **Card naming** (environment 97; [card-names.mjs](../server/magic/card-names.mjs)). "Choose a card name" offers the opponent's decklist and the cards they have shown, never every card in Magic. This includes games against Brad.
+  - **Obligations** (environment 96; [obligations.mjs](../server/magic/obligations.mjs), D-053). What an action now makes him owe later: Pacts, echo, cumulative upkeep, "pay or sacrifice" upkeeps, and end-step exiles or sacrifices. The runtime keeps the list; Steve can't add, reword or close one.
+    - *Affordability.* `PAYABLE`, `UNPAYABLE` or `UNCERTAIN`, from the sources he will have, their colors and what stops them untapping, with all debts due together added up. Mana creatures, untapped effects and cards still in hand make it uncertain; only a proven shortfall is `UNPAYABLE`.
+    - *Created and closed by the game.* A spell on the stack is pending, a countered one owes nothing, and a counter XMage doesn't name leaves it unconfirmed. "Yes" is a submitted payment until its trigger is gone.
+    - *Refused.* Casting into a fatal debt that is `UNPAYABLE`, unless an attack on the board is already lethal; "no" to a fatal bill he might be able to pay; and paying a smaller bill with the mana a fatal one due the same upkeep needs. Everything else is only priced.
+    - *Not covered.* Skipped untaps and turns, Sagas, and which lands a payment taps.
+    - *Off switch.* `MAGIC_OBLIGATIONS=off`. Each game's meta records `obligations`; changes are `obligation` receipts.
   - **Payment plans and kickers** (environment 94, `hasExtraCost` in mana-payment.mjs). A spell with a kicker or similar extra cost may name sources past its printed cost, and the bridge keeps auto-tap on to finish the payment.
   - **Whole lines of play** (environment 95, [line-facts.mjs](../server/magic/line-facts.mjs)). Facts are shown only when the board proves them:
     - **Life:** a yes that would take him to 0 is refused, as is an activation whose printed life cost would.

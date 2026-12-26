@@ -226,8 +226,11 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
     run.games.push(record);
     run.current = null;
     write(run);
-    // A launch failure usually affects every remaining game. Keep the trace and let the operator retry.
-    const halt = game.status === 'failed' || end === 'numeric_recovery_stopped';
+    // A launch failure usually affects every remaining game, so the run stops and keeps the trace. A game that broke after
+    // it was under way (2026-12-26_09-38-16, decision 465) is recorded and the run goes on, unless the next breaks too.
+    const broke = game.status === 'failed';
+    const previous = run.games.at(-2);
+    const halt = end === 'numeric_recovery_stopped' || (broke && (!(record.decisions > 0) || previous?.status === 'interrupted'));
     return { record, halt };
   }
 

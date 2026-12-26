@@ -4,6 +4,30 @@ Updated December 25, 2026. Resume in the **Magic Steve** checkout on branch `mag
 
 ## Next session
 
+Environment 98, loop accounting (December 26; from run `040b41a8`; [MAGIC.md](MAGIC.md#magic-table), [D-054](DECISIONS.md)). Needs a server restart; no bridge change.
+- **Why:** in 6 of 20 Golgari Sacrifice games Steve paid 10 or more life in one turn to Warren Soultrader and Gravecrawler. Twice he had Marionette Apprentice, which makes the same loop win, and sacrificed it.
+- **Built:** `loops.mjs`: net change per lap (resources, life, board, counters, triggers, objective), a win worked out again at every prompt, a stop and a planning call after two laps that only cost, and one question before a combo piece is given up. Wired into moves, the planner and sequences.
+- **Recorded games (December 24-26, read-only):** 36,559 decisions, no errors, about 0.1 ms each. It stops laps in 9 games: Soultrader in 6, Phoenix Fleet Airship crews that did nothing in 3 (one game has both), Glint Hawk Idol in 1. It warns in 2, both the sacrificed Apprentices. Those two are the only wins it shows.
+- **Found on the way:** the first version counted cancelled activations as laps and three Treetop Villages as one loop. Fixed before any use.
+- **Gemma, replayed twice each:** at both Apprentice sacrifices he picked it again 4 of 4 times, was asked, and backed out 4 of 4. At three draining turns he passed 5 of 6 times unprompted; the sixth was refused and he passed.
+- **Live, scratch XMage games:** with a deck of only the combo and an opponent of 60 Mountains, Gemma ran the loop on turn 5 from 10 life to 2 (four laps, 4 life paid), then attacked for the win. An earlier game showed combo pieces were not protected during combat; they are now. With a deck that has no payoff, a scripted pilot that always repeats was stopped after two empty laps each turn and the planner got the numbers.
+- **By design:** paying for Gravecrawler with lands while keeping the Treasures counts as `unclear`, not draining, so those laps are allowed; they cost 1 life per Treasure kept.
+- **Not known:** whether he wins more; `laps_for` has only been used in tests; the win math reads one shape of loop (sacrifice for mana, recast from the graveyard, something that hits when things die).
+
+Environment 97, card naming and misplaced blocks (December 26; from run `040b41a8`). Needs a server restart; no bridge change.
+- **Card naming:** "Choose a nonland card name" listed 31,683 cards (440,000 tokens). All nine Phyrexian Revoker prompts failed and the runtime named "Ach! Hans, Run!". `card-names.mjs` now lists the opponent's decklist and shown cards, quotes what the naming card does, and leaves out names without an activated ability when only those can be stopped. Replayed on Gemma once each: 9 of 9 name a card the Revoker affects.
+- **Blocks:** 15 of 103 block answers were refused on the first try, 9 of them to the end. Re-read by `writtenBlocks`, 14 of the 15 are accepted; the last sends one creature to block two.
+- **Steven:** his seat now gets his own decklist, not Steve's.
+- **Not known:** no live game yet with either fix.
+
+Environment 96, obligations, and a slow bridge no longer ends a batch (December 26; [MAGIC.md](MAGIC.md#magic-table), [D-053](DECISIONS.md)). Needs a server restart; no bridge change.
+- **Why:** in overnight run `040b41a8` Steve lost 12 games to Summoner's Pact, cast on turns 1-3 with 0-3 lands. The run then ended in game 129 of 192 because one read of the bridge got no answer in 2 seconds.
+- **Built:** `obligations.mjs` (terms, joint affordability, tracker, refusals, prompt lines), wired into moves, the planner and sequences. Bridge reads are retried for about a minute; moves are never sent twice. A game that breaks under way is recorded as interrupted and the run goes on; a failed launch, or two breaks in a row, still stops it.
+- **Recorded games (December 24-26, read-only):** 36,559 decisions, no errors, about 0.07 ms each. The only card refused was Summoner's Pact, in 11 games. The twelfth (`2026-12-26_07-36-10`) is `UNCERTAIN` and allowed: the Pact could find a land creature. Both Pacts he could afford stay allowed.
+- **Gemma, replayed:** with `UNPAYABLE` in the prompt he still chose the Pact 2 of 2 times, and the refusal stopped it. In the `UNCERTAIN` game he cast it 2 of 2 times.
+- **Live, scripted pilot, scratch XMage games:** refused on turns 1-3, allowed with four Forests, paid, and discharged only after XMage resolved the trigger; echo and cumulative upkeep followed their real costs. One game was lost by paying an echo with the mana a Pact needed the same upkeep. That is now refused, and the next game paid every Pact it took.
+- **Not known:** whether he wins more; why the bridge went quiet; Gemma playing a whole game with it.
+
 Environment 95, the environment-94 harness report (December 25; run `ec12459b`, 13 games, 6-7 against Boros Hammer; [MAGIC.md](MAGIC.md#magic-table)). Needs a server restart; no bridge change.
 - **Why:** both Splinter Twin losses were won games. In `2026-12-25_19-50-04` Steve skipped a lethal attack twice (#184, #208-#209), then paid 2 life six times to redirect a creature spell that has no target, the last time at 2 life (#219-#236). In `2026-12-25_19-36-26` he tapped the Mage's permanent instead of untapping his Twinned Exarch three times (#152, #177, #212).
 - **Built:** `line-facts.mjs` (life payments, dead redirects, lethal attacks, the untap combo, X = 0, Blood Moon for the planner), the convoke check in `startedCasting`, and fetch steps that accept a dual of the named type.

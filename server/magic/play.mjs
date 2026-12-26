@@ -272,6 +272,9 @@ export function startedCasting(p, move, why, by, n) {
 import { creatureTypeLines, modifierExcludes, mvThreshold, spellFacts } from './payment-context.mjs';
 import { createNarrator } from './narration.mjs';
 import { lethalAttackLines, moonLine, untapLoopLines } from './line-facts.mjs';
+import { withShortNames } from './card-names.mjs';
+import { createLoops, loopLines, loopRefusal } from './loops.mjs';
+import { createObligations, obligationLines, underwritingLines } from './obligations.mjs';
 import {
   createLedger, applyOps, closeSpentHolds, expireHolds, tableReadOut, tableReadText, raiseFlags, raisePolicyReviewFlags, raiseContradictionFlag, assessStrategyAssumptions, raiseMissedWindowFlag, expireTurnPolicies,
   renderLedger, renderFilteredLedger, renderPlanning, openFlags, checkAdherence, checkServes,
@@ -734,8 +737,9 @@ async function playGameLoop({
   control = null, recall = null, recallKnowledge = null, rules = null, deckMemory = '', captureVisibleState = false, commander = false, format = null, sideboard = [], promptMode = 'modular',
   retrievalMode = 'hybrid', policyMode = 'filtered', knowledgeRouting = 'both', deckMemoryRevision = null, knowledgeRevisions = null,
   context = null, scheduler = 'shadow', investigateHandlers = null, pinnedPrompts = null, calibration = false, readTerminal = null, readEnding = null, seatName = 'Steve',
-  matchup = null, designIntent = [], stackDelayMs = 0, deckIntel = false, deckList = null, deckId = null, deckRevision = null, tactical = null,
+  matchup = null, designIntent = [], stackDelayMs = 0, deckIntel = false, deckList = null, opponentCards = [], deckId = null, deckRevision = null, tactical = null,
   activationTransactions = process.env.MAGIC_ACTIVATION_TRANSACTIONS !== 'off', sequences = false,
+  obligations: obligationsOption = process.env.MAGIC_OBLIGATIONS !== 'off', loops: loopsOption = process.env.MAGIC_LOOPS !== 'off',
 }, keepObserver) {
   // matchup (environment 24, archetypes.mjs): both seats' archetypes and themes, the opponent's as disclosed to Steve.
   // It opens every prompt and gates which knowledge applies. Null for games without labelled decks.
@@ -744,7 +748,7 @@ async function playGameLoop({
   // The records go to the game folder, never into his decision rows' choices, and his next prompt names them.
   const interventions = createInterventions({ log,
     write: record?.folder ? data => fs.writeFileSync(path.join(record.folder, INTERVENTIONS_FILE), `${JSON.stringify(data, null, 2)}\n`) : undefined });
-  bridge = withInterventions(bridge, interventions);
+  bridge = withShortNames(withInterventions(bridge, interventions), { cards: opponentCards });
   // After Stop (2026-12-23) the match is ended in XMage and the bridge shuts down about a second later; a call in
   // flight then fails ("Bridge processor is shut down"). That is the stop, not a bridge failure: answer it as the game's
   // end, and the loop's stop check records 'stopped'.
@@ -982,6 +986,12 @@ async function playGameLoop({
   const sequencesOn = Boolean(planningOn && commander && sequences);
   let ledger = planningOn ? createLedger({ commander, sequences: sequencesOn }) : null;
   const runner = sequencesOn ? createSequenceRunner() : null;
+  // Environment 96: what he owes, kept by the runtime beside the ledger. Off (MAGIC_OBLIGATIONS=off), nothing is shown or refused.
+  const debts = commander && obligationsOption ? createObligations() : null;
+  // Environment 98: what each lap of a loop costs and gives. Off (MAGIC_LOOPS=off), nothing is shown or refused.
+  const laps = commander && loopsOption ? createLoops() : null;
+  let loopInterrupt = null;
+  const deckNames = Array.isArray(deckList?.cards) ? [...new Set(deckList.cards.map(c => c.name))] : null;
   const trajectory = createTrajectory();
   let passRun = { key: null, count: 0 };
   let attackRun = { turn: null, attackers: new Map() };
@@ -1042,9 +1052,12 @@ async function playGameLoop({
     // Whatever the reason for this call, pending opportunities are shown once and then cleared.
     const reviewText = opportunityText(trigger?.opportunities ?? opportunities?.pending() ?? []);
     // Environment 95: a win on the board belongs in the plan, not only in the choice after it.
-    const winning = commander ? [...untapLoopLines(p), ...lethalAttackLines(p)] : [];
+    const winning = commander ? [...loopLines(p), ...untapLoopLines(p), ...lethalAttackLines(p)] : [];
     const moon = commander ? moonLine(p) : null;
-    const boardText = [renderBoard(p.board, { choices: p.choices }), planningStack(p), moon, winning.length ? `=== WINNING LINE ===\n${winning.join('\n')}` : ''].filter(Boolean).join('\n\n');
+    const owed = obligationLines(p);
+    const prices = underwritingLines(p, { hand: true });
+    const boardText = [renderBoard(p.board, { choices: p.choices }), planningStack(p), owed.length ? `=== OBLIGATIONS ===\n${owed.join('\n')}\nPlan around these first: no goal, strategy or sequence may leave a fatal one unpayable.` : '',
+      prices.length ? `=== PAY LATER ===\n${prices.join('\n')}` : '', moon, winning.length ? `=== WINNING LINE ===\n${winning.join('\n')}` : ''].filter(Boolean).join('\n\n');
     let prompt = renderPlanning({ ledger, boardText, feasibilityText, recent: readableHistory(recentText, { you: p.board?.find(s => s.is_you)?.name }), turn, digest: digestText, review: reviewText,
       players, glance: tableGlance(p.board, evidence.hits, { players }).join('\n'),
       pressure: commander ? pressure(p.board, evidence.hits, { players }) : null, board: p.board,
@@ -1053,6 +1066,7 @@ async function playGameLoop({
         playable: [...new Set((p.choices ?? []).filter(c => c.action === 'land' || c.action === 'cast' || graveyardCast(c)).map(c => c.name))].slice(0, 12) } : null });
     // The first step of a new sequence has to be possible here (in his main phase; elsewhere it waits).
     const stepCheck = runner?.planningPoint(p) ? step => { const c = precondition(step, p); return c.status === 'cannot' ? c.text : null; } : null;
+    if (trigger?.loop) prompt = ['=== LOOP STOPPED ===', trigger.loop, 'Plan the rest of the turn from what you have now.', '', prompt].join('\n');
     if (trigger?.transaction_regressions?.length) {
       prompt = ['=== BLOCKED EXECUTION ===', JSON.stringify(trigger.transaction_regressions),
         'The board below and current stack are authoritative. Review the affected work using the observed result. Costs already paid remain spent.',
@@ -1381,6 +1395,15 @@ async function playGameLoop({
       if (Array.isArray(p.board)) p = { ...p, board: seatBoard(p.board) };
     }
     if (casting && !isPriority(p)) p = { ...p, casting };
+    if (debts) {
+      for (const item of debts.observe(p, { n: totals.decisions + 1, logText: evidence.logText })) record.receipt({ type: 'obligation', ...item });
+      p = { ...p, obligations: debts.open(), ...(deckNames && { deck_names: deckNames }) };
+    }
+    if (laps) {
+      for (const item of laps.observe(p, { n: totals.decisions + 1, ledger })) record.receipt({ type: 'loop', ...item });
+      p = { ...p, loops: laps.view, ...(deckNames && { deck_names: deckNames }) };
+      loopInterrupt = laps.takeInterrupt() ?? loopInterrupt;
+    }
     let activationPosition = p;
     if (activations?.awaiting() && isPriority(p) && !Array.isArray(p.stack)) {
       const observedPosition = situation?.current;
@@ -1485,6 +1508,11 @@ async function playGameLoop({
       if (regressions.length && isPriority(p)) {
         planningTrigger = { ...planningTrigger, status: 'triggered', reason: 'transaction_regression',
           transaction_regressions: regressions };
+      }
+      // A loop that only drains, or a win that just ended, goes back to the planner with the numbers.
+      if (loopInterrupt && isPriority(p) && mine) {
+        planningTrigger = { ...planningTrigger, status: 'triggered', reason: regressions.length ? planningTrigger.reason : loopInterrupt.reason, loop: loopInterrupt.text };
+        loopInterrupt = null;
       }
       const revision = situation?.current?.game_seq === p.game_seq ? situation?.current?.revision ?? null : null;
       const attemptKey = JSON.stringify([revision ?? p.context, turnNow, planningTrigger?.reason, flags.map(flag => flag.id), regressions.map(tx => tx.id)]);
@@ -1977,7 +2005,7 @@ async function playGameLoop({
           typeof id === 'string' && /^(?:p\d+|life|stack|combat)$/u.test(id)).slice(0, 8) : [];
         const freshness = situation.freshness(basedOn, { premises, serves: reply.serves });
         a.revalidation = { ...freshness, current_revision: situation.current?.revision ?? null,
-          legality: sameOpportunity ? (validateReply(reply, { ...current, casting: p.casting }).ok ? 'legal' : 'illegal') : 'opportunity_changed' };
+          legality: sameOpportunity ? (validateReply(reply, { ...current, casting: p.casting, obligations: p.obligations, loops: p.loops, deck_names: p.deck_names }).ok ? 'legal' : 'illegal') : 'opportunity_changed' };
         if (a.revalidation.legality !== 'legal') return { current };
         if (freshness.status === 'stale') return { current, reconsider: true };
         return null;
@@ -2063,6 +2091,11 @@ async function playGameLoop({
             if (!v.ok) {
               a.result = v.duplicate ? 'duplicate_activation' : 'illegal';
               a.error = v.error;
+              if ((v.loop || v.piece) && laps) record.receipt({ type: 'loop', ...laps.refused(v, { n: row.n }) });
+              if (v.obligation && debts) {
+                debts.totals.refused += 1;
+                record.receipt({ type: 'obligation', event: 'refused', n: row.n, turn: row.turn, choice: String(parsed.reply?.choice ?? ''), evidence: v.error });
+              }
               notePayment(a, parsed.reply, v);
             } else {
               a.move = { verb: v.verb, args: v.args };
@@ -2073,7 +2106,7 @@ async function playGameLoop({
               if (changed?.reconsider && !reconsideredState) {
                 a.result = 'situation_reconsider';
                 reconsideredState = true;
-                p = { ...changed.current, casting: p.casting, board: seatBoard(changed.current.board ?? situation.current.board) };
+                p = { ...changed.current, casting: p.casting, obligations: p.obligations, loops: p.loops, deck_names: p.deck_names, board: seatBoard(changed.current.board ?? situation.current.board) };
               } else if (changed) {
                 a.result = 'situation_superseded';
                 superseded = true;
@@ -2432,6 +2465,19 @@ async function playGameLoop({
         for (const c of picked.includes('all') ? attackers : attackers.filter(c => picked.includes(String(c.id)))) attackRun.attackers.set(String(c.id), { id: c.id, name: c.name });
       }
     }
+    if (debts) {
+      const sent = row.decided_by === 'brad' ? row.brad_move?.args : row.decided_by === 'steve' ? row.attempts.at(-1)?.move?.args : row.runtime_move?.args;
+      for (const item of debts.answered(p, sent, { n: row.n })) record.receipt({ type: 'obligation', ...item });
+      if (p.obligations?.length) row.obligations = p.obligations;   // whole, so a replay judges the same debts
+    }
+    if (laps) {
+      const steve = row.decided_by === 'steve';
+      const sent = row.decided_by === 'brad' ? row.brad_move?.args : steve ? row.attempts.at(-1)?.move?.args : row.runtime_move?.args;
+      const reply = steve ? row.attempts.at(-1)?.parsed ?? null : null;
+      const purpose = steve ? loopRefusal(p, { ...reply, choice: sent?.choice }, ledger)?.purpose : null;
+      if (purpose) record.receipt({ type: 'loop', ...laps.allow(purpose, { n: row.n }) });
+      for (const item of laps.answered(p, sent, { n: row.n, ledger, reply })) record.receipt({ type: 'loop', ...item });
+    }
     record.decision(row);
     emit('decision', { row, totals, ledger });
     log(`#${row.n} ${row.context || ''} | ${row.message || row.action_type} -> ${row.outcome}${row.attempts.at(-1)?.move ? ` ${JSON.stringify(row.attempts.at(-1).move.args)}` : ''}`);
@@ -2447,6 +2493,11 @@ async function playGameLoop({
   if ((lastBoard?.length ?? 0) > 2) totals.pod = { players: lastBoard.length, eliminated, placement: podPlacement({ winner, players: lastBoard.length, eliminated }) };
   finishLandEntries(landEntries);
   if (landEntries.list.length) totals.land_entries = landEntryMetrics(landEntries);
+  if (debts) {
+    for (const item of debts.finish({ winner, n: totals.decisions })) record.receipt({ type: 'obligation', ...item });
+    totals.obligations = { ...debts.totals };
+  }
+  if (laps) totals.loops = { ...laps.totals };
   if (runner) totals.sequences = structuredClone(runner.totals);
   if (taskRows.length || attempts.list.length) totals.tasks = { ...taskMetrics(taskRows, ledger), ...attemptMetrics(attempts) };
   if (totals.memory) {

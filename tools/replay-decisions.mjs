@@ -114,6 +114,7 @@ export function pendingFromRow(row) {
     action_pending: true, context: row.context, action_type: row.action_type, message: row.message,
     response_type: row.response_type, required: row.required, can_cancel: row.can_cancel, choices: row.choices || [],
     board: v.board ?? [], stack: v.stack ?? [], combat: v.combat ?? null,
+    obligations: row.obligations ?? [],
     incoming_attackers: v.incoming_attackers ?? row.incoming_attackers ?? [], min: v.min ?? null, max: v.max ?? null,
     ...(row.items ? { items: row.items, total_min: row.total_min, total_max: row.total_max } : {}),
   };

@@ -363,7 +363,7 @@ export function createMagicRuntime({
     const matchup = workshop ? buildMatchup({ format: workshop.format === 'modern' ? 'modern' : 'commander', deck: workshop.deck, opponent: workshop.opponent, pod: podSeats }) : null;
     if (opts.run_mode === 'benchmark') opts.file = false;
     const record = createGameRecord({
-      env_version: workshop ? ENV_VERSION : TABLE_ENV_VERSION, ...(workshop && { scheduler: 'shadow' }), ...(workshop && { deck_intel: deckIntel, sequences: workshop.sequences === true }), mode: opts.mode, run_mode: opts.run_mode, provider: workshop?.pilot?.provider ?? 'local', model, temperature: opts.temperature,
+      env_version: workshop ? ENV_VERSION : TABLE_ENV_VERSION, ...(workshop && { scheduler: 'shadow' }), ...(workshop && { deck_intel: deckIntel, sequences: workshop.sequences === true, obligations: process.env.MAGIC_OBLIGATIONS !== 'off', loops: process.env.MAGIC_LOOPS !== 'off' }), mode: opts.mode, run_mode: opts.run_mode, provider: workshop?.pilot?.provider ?? 'local', model, temperature: opts.temperature,
       tactical_review: opts.tactical_review,
       max_tokens: workshop?.pilot?.maxTokens ?? opts.max_tokens, thinking: workshop?.pilot?.thinking ?? false,
       opponent: opts.opponent, opponent_deck: oppLabel, deck: deckLabel, bridge: opts.bridge,
@@ -480,6 +480,8 @@ export function createMagicRuntime({
         recall: async () => ({ memories: [], branch: 'steven', revision: 0 }),
         designIntent: [], // Steve's deck design, not Steven's (environment 58).
         matchup: JSON.parse(fs.readFileSync(path.join(stevenRecord.folder, 'meta.json'), 'utf8')).matchup ?? null,
+        // His own list and Steve's as the opponent's (the shared ones are Steve's view).
+        deckList: workshop?.opponent?.draft ?? null, opponentCards: workshop?.deck?.draft?.cards ?? [],
         sideboard: workshop?.opponent?.draft?.sideboard ?? [], calibration: false,
         readTerminal: table.stevenTerminalFile ? () => readTerminalEvidence(table.stevenTerminalFile) : null,
         readEnding: (since) => readBridgeEnding(bridgeLogFile(STEVEN_PORT), { since }),
@@ -608,6 +610,8 @@ export function createMagicRuntime({
           sideboard: workshop?.deck?.draft?.sideboard ?? [],
           promptMode, retrievalMode, policyMode, knowledgeRouting,
           deckIntel, deckList: workshop?.deck?.draft ?? null,
+          // Environment 97: what a "choose a card name" prompt offers instead of every card in Magic.
+          opponentCards: [workshop?.opponent, ...(workshop?.pod ?? []).map(s => s.deck)].flatMap(d => [...(d?.draft?.cards ?? []), ...(d?.draft?.commander ? [{ name: d.draft.commander, count: 1 }] : [])]),
           tactical: tacticalMode(opts.tactical_review),
           deckId: workshop?.deck?.deckId ?? workshop?.deck?.id ?? null,
           deckRevision: workshop?.deck?.version ?? null,

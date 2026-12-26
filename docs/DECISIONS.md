@@ -528,3 +528,29 @@ A hand review of the batch found that every useful lesson came from setting the 
 - **A step is a plan, not an order.** Steve still chooses every opening move.
 
 **Consequence.** The older ledger and prompts stay behind a switch, so the two can be compared and old games stay readable. Whether he plays better is unmeasured until a batch runs.
+
+## D-053 Obligations are kept by the runtime and stand above plans (2026-12-26, status: accepted)
+
+**Context.** Steve lost 12 games in one batch to Summoner's Pact. A guard for that card alone would miss every other action that costs something later.
+
+**Decision** (Brad: "An action taken now can create a mandatory constraint on future actions").
+- **Projected payment capacity** counts colors, untap restrictions, mana creatures and what he already owes.
+- **Debts due together are judged together**, never each against the same mana.
+- **Only the game creates or discharges a debt.** A countered Pact owes nothing; a submitted payment isn't a paid one.
+- **Uncertainty is explicit.** Failing to show he can pay is not proof that he can't.
+- **A lethal exception needs evidence on the board**, not Steve's word that he will win.
+
+**Consequence.** Only fatal, provably unpayable debts are refused; the rest are priced and left to him. A risky Pact can still lose him the game.
+
+## D-054 Loops are judged by net change per lap (2026-12-26, status: accepted)
+
+**Context.** Steve burned 10 or more life a turn on a sacrifice loop with no payoff, and twice sacrificed the card that made it win. Refusing loops that look unchanged would also stop storm, death-trigger and counter decks.
+
+**Decision** (Brad: "Don't equate activity with productivity").
+- **Net change per completed lap** is what counts, after its triggers resolve.
+- **A counter is progress only if something he can reach uses it.** In the library is mentioned, not counted.
+- **Nothing is carried over.** A win is worked out again at every prompt; a missing piece ends it.
+- **Pieces are protected by a question, not a ban.** Sometimes giving one up is right.
+- **What can't be read is never stopped.**
+
+**Consequence.** Two wasted laps are always possible before a stop, and a loop outside the shape `readLoop` knows gets lap numbers but no win math.

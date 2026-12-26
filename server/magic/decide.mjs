@@ -6,11 +6,14 @@
  * Steve, with its structure informed by mage-bench's pilot prompt (MIT,
  * github.com/GregorStocks/mage-bench, puppeteer/prompts/default.md).
  */
+import { billLines, defaultRefusal, obligationLines, obligationRefusal, starvingRefusal, threatLines, underwritingLines } from './obligations.mjs';
 import { deadRedirect, fatalActivation, fatalLife, lethalAttackLines, lifePaymentLines, pendingActivationLines, untapLoopLines, uselessUntap, zeroXNote } from './line-facts.mjs';
 import { noTargetNote, revealedHandLine } from './target-facts.mjs';
 import { tableGlance, readableHistory, recentNote, pressureLines } from './table-view.mjs';
 import fs from 'node:fs';
-import { blockAttackers, blockerChoices, blockError, blockOptions } from './block-assignment.mjs';
+import { blockAttackers, blockerChoices, blockError, blockOptions, writtenBlocks } from './block-assignment.mjs';
+import { namedChoice, nameLines } from './card-names.mjs';
+import { loopLines, loopRefusal, pieceWarning } from './loops.mjs';
 import { pendingDamageLines, compactDamageStack } from './pending-damage.mjs';
 import { cardByName, loadCatalog } from './catalog.mjs';
 import { attachmentFacts, cardManaValue, combatRestriction, landLabel, landTypes, permanentFacts, RESTRICTION_ICON } from './static-facts.mjs';
@@ -383,7 +386,16 @@ export const TABLE_ENV_VERSION = 40;
 // An attack with everything that wins through every block says so, as does a creature whose copies untap it (Splinter
 // Twin on Deceiver Exarch, missed three times). X = 0 says when it does nothing, and convoke no longer hides the most X
 // can be with no creature to tap. A dual fetched for "Forest" is that step done, and Blood Moon's lands aren't fetches.
-export const ENV_VERSION = 95;
+// Environment 96: obligations (obligations.mjs, Brad's design 2026-12-26). What an action now makes him owe later is
+// written down by the runtime, priced with everything else due then, and shown above his plans. A cast that makes a fatal
+// debt he provably can't pay is refused unless an attack on the board already wins. Steve lost 12 of 128 games to
+// Summoner's Pact on environment 95.
+// Environment 97: "choose a card name" lists the opponent's deck instead of all 31,683 cards (card-names.mjs), and a
+// block written in "choice" or "blocker" counts. In the overnight batch nine good blocks were refused twice and lost.
+// Environment 98: loop accounting (loops.mjs, Brad's design 2026-12-26). What each lap of a repeated ability costs and
+// gives, wins worked out from the board at every prompt, drains sent back to the planner, and one question before a
+// combo piece is sacrificed.
+export const ENV_VERSION = 98;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -2627,6 +2639,9 @@ export function renderDecision(position, { recent = '', feasibility = false, pay
     if (you && !isMulligan && ((fullContext && !isAttackTarget) || isMana)) {
       out.push('', '=== MANA AVAILABLE ===', manaBlock(you, p.board));
     }
+    // Environment 96: what he already owes stands above anything he wants to do.
+    const owed = isMulligan ? [] : obligationLines(p);
+    if (owed.length) out.push('', '=== OBLIGATIONS ===', ...owed);
     if (you && isMulligan) {
       const commander = commanderLines(you);
       if (commander.length) out.push('', '=== YOUR COMMANDER ===', ...commander);
@@ -2685,6 +2700,7 @@ export function renderDecision(position, { recent = '', feasibility = false, pay
     } else {
       for (const c of p.choices) out.push(choiceLine(c, owners, exileCast(p, c), rulesById, pay, commandZoneCast(p, c), attackAll(p, c)).replace(/(?= -> "[^"]*"$)/u, () => noTargetNote(c, rulesById.get(String(c.id)), p.board)) + (isBlocker && c.choice_type === 'blocker' ? blockOptions(p, c) : '') + cancelledMark(cancelledChoices, c));
     }
+    out.push(...nameLines(p));
     const cannot = cannotAttackLine(p);
     if (cannot) out.push(cannot);
     const canAttack = p.choices.filter(c => c.choice_type === 'attacker' && c.id != null);
@@ -2716,7 +2732,7 @@ export function renderDecision(position, { recent = '', feasibility = false, pay
       out.push(...fetchColorLines(p, search.fits, { isLand: isLandCard, landTypes, landMana, catalogCard }));
     }
     out.push(...landSacrificeLines(p, isLandCard), ...dividedLines(p));
-    out.push(...pendingActivationLines(p), ...untapLoopLines(p), ...lethalAttackLines(p));
+    out.push(...pendingActivationLines(p), ...underwritingLines(p), ...threatLines(p), ...loopLines(p), ...untapLoopLines(p), ...lethalAttackLines(p));
   } else if (isNumericDecision(p)) {
     out.push('', p.response_type === 'multi_amount'
       ? 'Submit an amounts list for this decision.' : 'Submit a whole number in the JSON field "amount".');
@@ -2734,7 +2750,7 @@ export function renderDecision(position, { recent = '', feasibility = false, pay
   if (passIsLegal(p) && (isPriority(p) || p.response_type !== 'boolean')) out.push('You may pass with choice "no".');
   const meaning = yesNoMeaning(p);
   if (meaning) out.push(meaning);
-  out.push(...lifePaymentLines(p));
+  out.push(...lifePaymentLines(p), ...billLines(p));
   if (isBlocker) {
     out.push('Assign each blocker ID once at most. Several different blockers may share an attacker ID. A blocker cannot cover two attackers in this assignment.');
     out.push('For blocks, use the JSON field "blockers" with a comma-separated list of blocker:attacker IDs. Use "choice" only for "no" (no blocks).');
@@ -2949,6 +2965,8 @@ export function validateReply(reply, p) {
   // Environment 83: a choice XMage lets him name ("Choose a creature type": the bridge lists the deck's types, any type
   // is legal) takes "text": "Eldrazi", "choice": "text=Eldrazi", or the name itself. A name in the list goes by index.
   if (p.action_type === 'GAME_CHOOSE_CHOICE') {
+    const written = keys.has(choice) ? null : namedChoice(p, reply.text ?? choice);
+    if (written != null) return { ok: true, verb: 'mtg_choose', args: { choice: written }, passed: false, why };
     const named = reply.text != null ? String(reply.text) : /^text\s*=\s*(.+)$/iu.exec(choice ?? '')?.[1]
       ?? (choice && !keys.has(choice) && !PASS_WORDS.has(lower) && /^[A-Za-z][A-Za-z' -]{1,30}$/u.test(choice) ? choice : null);
     if (named != null) {
@@ -2995,6 +3013,8 @@ export function validateReply(reply, p) {
       const pay = addition ? null : optionalPayment(p);
       if (pay && !pay.payable && !pay.mana.unknown) return { ok: false, error: `Visible mana cannot pay ${pay.cost}.` };
     }
+    const unpaid = lower === 'no' ? defaultRefusal(p) : lower === 'yes' ? starvingRefusal(p) : null;
+    if (unpaid) return { ok: false, error: unpaid };
     if (lower === 'yes' || lower === 'no') return { ok: true, verb: 'mtg_choose', args: { choice: lower }, passed: false, why };
     return { ok: false, error: `this is a yes/no question; answer "yes" or "no", not ${JSON.stringify(reply.choice ?? null)}` };
   }
@@ -3016,6 +3036,11 @@ export function validateReply(reply, p) {
     return { ok: true, verb: 'mtg_choose', args: { attackers: ids.join(',') }, passed: false, why };
   }
 
+  // Environment 97: a complete block in the wrong field is still that block (block-assignment.mjs).
+  if (blockerChoices(p).length) {
+    const blocks = writtenBlocks(reply, p);
+    if (blocks) reply = { ...reply, blockers: blocks };
+  }
   if (reply.blockers != null) {
     const pairs = String(reply.blockers).split(',').map((x) => x.trim()).filter(Boolean);
     const error = blockError(p, pairs);
@@ -3093,6 +3118,13 @@ export function validateReply(reply, p) {
           : '';
     return { ok: false, error: `"${choice}" is not one of the legal choices (${legal}).${why}` };
   }
+  // Environment 98: a lap that only drains him, or a sacrifice that ends a win he has, is asked about first (loops.mjs).
+  const lap = loopRefusal(p, { ...reply, choice });
+  if (lap?.error) return { ok: false, error: lap.error, loop: lap.loop };
+  const piece = pieceWarning(p, { ...reply, choice });
+  if (piece) return { ok: false, ...piece };
+  const owes = obligationRefusal(p, choice);
+  if (owes) return { ok: false, error: owes, obligation: true };
   const dead = deadActivation(p, (p.choices ?? []).find(c => String(c.id ?? c.index) === choice));
   if (dead) return { ok: false, error: `${choice} does nothing now: ${dead}.${passIsLegal(p) ? ' Pick another choice, or answer "no" to pass.' : ''}` };
   const idle = uselessUntap(p, choice);
@@ -3116,6 +3148,8 @@ export function validateReply(reply, p) {
  */
 export function fallbackMove(p) {
   if (p.response_type === 'boolean' && !isPriority(p)) {
+    // A fatal bill he could still pay: "no" would be the runtime losing his game for him (environment 96).
+    if (defaultRefusal(p)) return { verb: 'mtg_choose', args: { choice: 'yes' }, label: 'runtime_forced' };
     // "no" keeps a hand / declines an optional effect, the least committal answer.
     return { verb: 'mtg_choose', args: { choice: 'no' }, label: passIsLegal(p) ? 'invalid_fallback' : 'runtime_forced' };
   }

@@ -193,6 +193,10 @@ function gauntletDeps(root, script) {
         assert.equal(table.emptyMemory, true, 'deck memory empty');
         const outcome = script.shift();
         played.push(`${table.deck.id === 'jund' ? '' : table.deck.id + '>'}${table.opponent.id}:${outcome}`);
+        if (outcome === 'broke' || outcome === 'no launch') {
+          game = { id: `g${played.length}`, busy: false, status: 'failed', error: 'no reply', totals: { decisions: outcome === 'broke' ? 465 : 0 }, done: Promise.resolve() };
+          return;
+        }
         const result = outcome === 'stalled' ? { end_reason: 'stalled', winner: 'unknown', events: 1 }
           : { end_reason: outcome === 'win' ? 'game_over' : 'player_dead', winner: outcome === 'win' ? 'steve' : 'opponent', events: 1 };
         game = { id: `g${played.length}`, busy: false, status: 'finished', result, totals: { decisions: 3 }, done: Promise.resolve() };
@@ -221,6 +225,25 @@ test('a gauntlet plays each opponent best of three, stops a match at two wins, a
   assert.equal(stored.games[3].opponent, 'tempo');
   assert.deepEqual(stored.settings.seats.opponents.map(s => s.name), ['Scales', 'Tempo', 'Burn']);
   assert.equal(stored.settings.deck_memory.mode, 'empty');
+});
+
+test('a game that breaks under way is replayed and the run goes on; a failed launch or two breaks in a row stop it', async t => {
+  const go = async script => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'steve-gauntlet-'));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const { played, deps } = gauntletDeps(root, script);
+    const runs = createCommanderRuns(deps);
+    await runs.start({ format: 'modern', steve: 'jund', opponents: ['scales', 'tempo'], best_of: 3, run: 'benchmark', deck_memory: 'empty', provider: 'local', temperature: 0.2, count: 10 });
+    for (let i = 0; i < 100 && runs.busy(); i++) await delay(50);
+    return { played, stored: createCommanderRuns(deps).list()[0] };
+  };
+  const kept = await go(['win', 'broke', 'win', 'win', 'broke', 'win']);
+  assert.equal(kept.stored.status, 'finished');
+  assert.deepEqual(kept.stored.matches.map(m => [m.steve, m.status, m.games.length]), [[2, 'won', 3], [2, 'won', 3]]);
+  assert.equal((await go(['win', 'broke', 'broke', 'win'])).stored.status, 'interrupted');
+  const launch = await go(['no launch', 'win']);
+  assert.equal(launch.stored.status, 'interrupted');
+  assert.equal(launch.played.length, 1);
 });
 
 test('a gauntlet refuses an even match length, a pod and the mirror', async t => {

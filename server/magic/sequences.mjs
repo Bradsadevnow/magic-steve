@@ -8,6 +8,8 @@
 // the target he named) are given for him, and nothing else is. An opponent's action doesn't stop a sequence; the next
 // step is just checked again. Finishing a sequence never completes its objective: only the board does that.
 import { graveyardCast } from './action-kinds.mjs';
+import { loopRefusal } from './loops.mjs';
+import { obligationRefusal } from './obligations.mjs';
 import { requestKind } from './request-kind.mjs';
 import { landTypes, nonbasicOverride } from './static-facts.mjs';
 import { abilityMatches } from './scheduler.mjs';
@@ -117,6 +119,11 @@ export function precondition(step, p) {
   if (when === 'combat' && ownTurn(p) && phase !== 'combat') {
     return phase === 'main1' || phase === 'beginning' ? { status: 'waiting', text: 'comes in combat' } : { status: 'cannot', reason: 'combat_passed', text: 'combat is over this turn.' };
   }
+  // Environment 96: a step that would make a debt he can't pay is refused at the cast, so the sequence stops here instead.
+  const owes = step.do === 'cast' && found.length ? found.map(c => obligationRefusal(p, c.id ?? c.index)) : [];
+  if (owes.length && owes.every(Boolean)) return { status: 'cannot', reason: 'unpayable_debt', text: owes[0] };
+  const drains = step.do === 'activate' ? found.map(c => loopRefusal(p, { choice: c.id ?? c.index })?.error) : [];
+  if (drains.length && drains.every(Boolean)) return { status: 'cannot', reason: 'draining_loop', text: drains[0] };
   if (found.length) return { status: 'ready', choices: found.map(c => String(c.id ?? c.index)) };
   if (step.do === 'fetch') return { status: 'cannot', reason: 'no_search', text: `no search is waiting for ${step.card}.` };
   if (!inMyMain(p) || stack(p).length || when === 'opponent_turn') return { status: 'waiting', text: stack(p).length ? 'waits for the stack to clear' : 'waits for your main phase' };
