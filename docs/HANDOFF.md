@@ -4,6 +4,11 @@ Updated December 25, 2026. Resume in the **Magic Steve** checkout on branch `mag
 
 ## Next session
 
+Environment 102, Pacts on the opponent's turn and X against affinity (December 26; [MAGIC.md](MAGIC.md#magic-table)). **Needs a server restart; no bridge change.** From run `72a3d790`, 1-6 against Affinity on environment 100; Kappa Cannoneer finished five of the six losses.
+- **The Pact:** refused three times on his own turns, then allowed on the Mage's turn at 20 life (`18-37-48` #23), because the guard counted a land drop and sorcery-speed cards he couldn't use before his upkeep.
+- **The X:** Emry's affinity on the Mage's side made his own Indomitable Creativity "unverified", so X = 3 with three lands went through and was cancelled (`18-29-36` #75).
+- **Next batch:** `e3850f47` (the same three decks against Azorius Control, Jund and Urza Tron) runs on environment 100, without 101 or 102.
+
 Environment 101, conditional Moxen (December 26; [MAGIC.md](MAGIC.md#magic-table)). **Needs a server restart; no bridge change.** Mox Amber and Mox Opal were unread, so a spell one mana short said "maybe payable".
 - **Why:** in run `72a3d790`, Kappa Cannoneer was cancelled twice with five mana's worth on the table (`18-11-19` #132, #148), and Urza's Saga's token once with only a Mox Amber left (`18-04-37` #77).
 - **Replayed:** games since December 23 with an untapped Mox. No cast that went through now reads "not payable". Pinnacle Emissary did, because XMage offers its warp cast with the full cost attached; the line now shows and checks the warp cost, and the payment steps owe that.

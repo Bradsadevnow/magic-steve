@@ -147,6 +147,13 @@ export function capacity(p, { now = false, casting = null } = {}) {
     // Everything he could still add before then, counted generously, so "can't pay" is only said when it is so.
     const mine = String(p.context ?? '').includes(`(${seat.name})`);
     const hand = Array.isArray(seat.hand) ? seat.hand : [];
+    // Environment 102: on an opponent's turn his upkeep comes before he can play a land or cast at sorcery speed, so only
+    // instants and flash can still add mana. In 2026-12-26_18-37-48 #23 a land drop he didn't have let a fatal Pact through.
+    const turnOf = /\(([^()]+)\)/u.exec(String(p.context ?? ''))?.[1];
+    const away = turnOf != null && turnOf !== seat.name && (p.board ?? []).some(s => s !== seat && s.name === turnOf);
+    const anytime = field.some(c => rulesOf(c).some(r => /as though (?:it|they) had flash/iu.test(r)));
+    const inTime = (types, rules) => !away || anytime || /\bInstant\b/u.test(types) || /(?:^|\n|, )flash\b/iu.test(rules);
+    const catalogInTime = c => inTime(String(c.type ?? '').split(' // ')[0], plain(c.text));
     const offered = (p.choices ?? []).filter(c => c.action === 'land').map(c => String(c.id));
     const settled = isPriority(p) && /YOUR_MAIN/u.test(p.context ?? '') && !(p.stack ?? []).length;
     const lands = !mine ? [] : settled ? hand.filter(c => offered.includes(String(c.id))) : hand.filter(isLand);
@@ -154,7 +161,7 @@ export function capacity(p, { now = false, casting = null } = {}) {
     const readyMana = total([...ready.sure, ...ready.maybe]);
     const extra = [...field, ...hand.filter(c => !isLand(c) && (cardManaValue(c) ?? 0) <= readyMana + 1)].filter(c => rulesOf(c).some(r => /\badditional lands?\b/iu.test(r))).length;
     // Lands he has already played this turn (from the game log); unknown counts as none, so nothing is refused on a guess.
-    const free = Math.max(0, 1 + extra - (Number(p.lands_played) || 0));
+    const free = away ? 0 : Math.max(0, 1 + extra - (Number(p.lands_played) || 0));
     const drops = lands.length ? Math.min(hand.filter(isLand).length, free) : 0;
     for (let i = 0; i < drops; i++) {
       const options = lands.flatMap(c => {
@@ -176,13 +183,14 @@ export function capacity(p, { now = false, casting = null } = {}) {
     const fetches = (text, mv) => /\bsearch your library for [^.]*\bcard\b[^.]*\binto your hand\b/iu.test(text) && !PACT.test(text)
       && (!Array.isArray(p.deck_names) || !/\bfor an? creature card\b/iu.test(text) || p.deck_names.some(name => {
         const c = catalogCard(name);
-        return !c || (/\bCreature\b/u.test(String(c.type ?? '')) && (cardManaValue({ name }) ?? 0) <= budget - mv
+        return !c || (/\bCreature\b/u.test(String(c.type ?? '')) && (/\bLand\b/u.test(String(c.type ?? '')) || catalogInTime(c)) && (cardManaValue({ name }) ?? 0) <= budget - mv
           && ((free > 0 && /\bLand\b/u.test(String(c.type ?? ''))) || /\badd (?:\{|one|two|three|x\b)/iu.test(plain(c.text))));
       }));
     for (const c of hand) {
       if (isLand(c)) continue;
       const text = rulesOf(c).join('\n');
       const pitched = /\bexile [^:]*from your hand: add\b/iu.test(text);
+      if (!pitched && !inTime((c.card_types ?? [catalogCard(c.name)?.type ?? 'Instant']).join(' '), text)) continue;
       if (EVERY_TYPE.test(text) && (cardManaValue(c) ?? 0) <= budget) {
         for (const s of [...sure]) if (s.id != null && isLand(field.find(x => x.id === s.id))) maybe.push({ id: s.id, options: ANY(Math.max(...s.options.map(o => o.length))), from: s.from, why: `${c.id} ${c.name} is in play and your lands make any color` });
       }
@@ -202,7 +210,7 @@ export function capacity(p, { now = false, casting = null } = {}) {
       const finds = green && Array.isArray(p.deck_names) ? p.deck_names.filter(name => {
         const c = catalogCard(name);
         if (!c) return true;
-        if (/\bLand\b/u.test(String(c.type ?? '')) && !free) return false;
+        if (/\bLand\b/u.test(String(c.type ?? '')) ? !free : !catalogInTime(c)) return false;
         if (stranded(plain(c.text))) return EVERY_TYPE.test(plain(c.text)) && (cardManaValue({ name }) ?? 0) <= budget;
         return /\bCreature\b/u.test(String(c.type ?? '')) && (/G/u.test(String(c.cost ?? '')) || /\bForest\b/u.test(String(c.type ?? ''))) && (cardManaValue({ name }) ?? 0) <= budget
           && (/\badd (?:\{|one|two|three|x\b)/iu.test(plain(c.text)) || FINDS_LAND.test(plain(c.text)) || /\badditional lands?\b/iu.test(plain(c.text)) || /\bForest\b/u.test(String(c.type ?? '')) || fetches(plain(c.text), cardManaValue({ name }) ?? 0));

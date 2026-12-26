@@ -256,9 +256,12 @@ export function startedCasting(p, move, why, by, n) {
     || (/^improvise\b/iu.test(rule) && Array.isArray(you?.battlefield) && !manaSources.some(x => !x.tapped && (x.card_types ?? []).includes('Artifact')))
     || (/^delve\b/iu.test(rule) && Array.isArray(you?.graveyard) && !you.graveyard.length);
   const changing = permanents.flatMap(permanent => (permanent.rules ?? []).filter(rule => /\b(?:affinity|convoke|delve|improvise|emerge|offering|escalate|bargain)\b/iu.test(rule)
-    && !(permanent === card && idle(rule))).map(rule => ({ rule, own: permanent === card })));
+    && !(permanent === card && idle(rule))
+    // Environment 102: a keyword line is about its own card. Emry's affinity on the Mage's side made Indomitable Creativity's
+    // cost "unverified", and X = 3 with three lands was cancelled (2026-12-26_18-29-36 #75).
+    && !(permanent !== card && /^(?:affinity for|convoke|delve|improvise|emerge|escalate|bargain|[\w ]*offering)\b/iu.test(String(rule).trim()))).map(rule => ({ rule, own: permanent === card })));
   const keyword = changing.length > 0;
-  const modifiers = permanents.flatMap(permanent => (permanent.rules ?? []).filter(rule => /costs? .*\b(?:less|more)\b/iu.test(rule)
+  const modifiers = permanents.flatMap(permanent => (permanent.rules ?? []).filter(rule => /costs? .*\b(?:less|more)\b/iu.test(rule) && !(permanent !== card && /\bthis spell costs\b/iu.test(rule))
     && !(permanent !== card && modifierExcludes(rule, spell))).map(rule => ({ rule, own: permanent === card })));
   const thresholds = spell?.xBaseMv != null && modifiers.length && modifiers.every(m => !m.own && mvThreshold(m.rule) != null)
     ? modifiers.map(m => mvThreshold(m.rule)) : null;

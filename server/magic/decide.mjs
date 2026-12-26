@@ -402,7 +402,9 @@ export const TABLE_ENV_VERSION = 40;
 // the creatures or graveyard cards the bridge will use, and say what that costs him (no blockers, an emptier graveyard).
 // Environment 101: Mox Amber's and Mox Opal's mana is read from his board, so a spell or ability one mana short says so
 // instead of "maybe payable" (Kappa Cannoneer twice in 2026-12-26_18-11-19, Urza's Saga's token once in 18-04-37).
-export const ENV_VERSION = 101;
+// Environment 102: a Pact on an opponent's turn no longer counts a land drop or sorcery-speed cards he can't use before his
+// upkeep (lost at 20 life, 2026-12-26_18-37-48), and another permanent's affinity no longer makes his X unverified.
+export const ENV_VERSION = 102;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
