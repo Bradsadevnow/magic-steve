@@ -255,19 +255,22 @@ export function startedCasting(p, move, why, by, n) {
   const idle = rule => (/^convoke\b/iu.test(rule) && Array.isArray(you?.battlefield) && !manaSources.some(x => !x.tapped && (x.card_types ?? []).includes('Creature')))
     || (/^improvise\b/iu.test(rule) && Array.isArray(you?.battlefield) && !manaSources.some(x => !x.tapped && (x.card_types ?? []).includes('Artifact')))
     || (/^delve\b/iu.test(rule) && Array.isArray(you?.graveyard) && !you.graveyard.length);
-  const keyword = permanents.some(permanent => permanent.rules?.some(rule => /\b(?:affinity|convoke|delve|improvise|emerge|offering|escalate|bargain)\b/iu.test(rule)
-    && !(permanent === card && idle(rule))));
+  const changing = permanents.flatMap(permanent => (permanent.rules ?? []).filter(rule => /\b(?:affinity|convoke|delve|improvise|emerge|offering|escalate|bargain)\b/iu.test(rule)
+    && !(permanent === card && idle(rule))).map(rule => ({ rule, own: permanent === card })));
+  const keyword = changing.length > 0;
   const modifiers = permanents.flatMap(permanent => (permanent.rules ?? []).filter(rule => /costs? .*\b(?:less|more)\b/iu.test(rule)
     && !(permanent !== card && modifierExcludes(rule, spell))).map(rule => ({ rule, own: permanent === card })));
   const thresholds = spell?.xBaseMv != null && modifiers.length && modifiers.every(m => !m.own && mvThreshold(m.rule) != null)
     ? modifiers.map(m => mvThreshold(m.rule)) : null;
   const costUncertain = keyword || (modifiers.length > 0 && !thresholds);
+  // Environment 100: uncertain only because he can pay part of it with creatures, artifacts or his graveyard (decide.mjs xCost).
+  const helped = keyword && !modifiers.length && changing.every(c => c.own && /^(?:convoke|improvise|delve)\b/iu.test(c.rule));
   const xThreshold = !keyword && thresholds ? { mv: Math.min(...thresholds), base: spell.xBaseMv } : null;
   return { id: c.id != null ? String(c.id) : null, name: c.name || c.description || 'spell', action: fromExile || commander ? 'cast' : c.action,
     ...(spell?.type_line && { spell }),
     ...(fromExile && { fromExile }), zone, started_at: n, why: String(why || '').slice(0, 200), by,
     ...(cost && { cost, untapped, manaSources: manaSources.filter(x => untapped.includes(String(x.id))),
-      initialMana: floatingMana(you), ...(costUncertain && { costUncertain }), ...(xThreshold && { xThreshold }) }) };
+      initialMana: floatingMana(you), ...(costUncertain && { costUncertain }), ...(helped && { helped }), ...(xThreshold && { xThreshold }) }) };
 }
 import { creatureTypeLines, modifierExcludes, mvThreshold, spellFacts } from './payment-context.mjs';
 import { createNarrator } from './narration.mjs';

@@ -4,6 +4,10 @@ Updated December 25, 2026. Resume in the **Magic Steve** checkout on branch `mag
 
 ## Next session
 
+Environment 100, convoke and delve (December 26; [MAGIC.md](MAGIC.md#magic-table)). **Needs a server restart.** The bridge is mage-bench `1b8584bf`, built on the desktop; the laptop has to pull both repositories and run `python scripts/build-bridge.py` before it restarts. This covers environment 99 too. The bridge pays convoke (lands first, then the weakest creatures) and delve (graveyard first, cards he can still use last), and the cast line, the plan check and the most X can be count them. In scratch games on XMage, Stoke the Flames resolved on turn 2 with one Mountain and three creatures, Murktide Regent and Treasure Cruise resolved for their colored mana, and March of the Multitudes resolved at X = 2 with every land tapped. Recorded games say little: one had a castable convoke spell and none a delve one. Not tried: a real game with Gemma choosing, and convoke or delve given by another card.
+
+The batch started at 16:21 UTC on December 26 is a mix: environment 98's server with environment 99's bridge (`5475df84`), so improvise is paid but the cast line and the Pact pick guard are the old ones. Don't score it as environment 99. Brad had it stopped early.
+
 Environment 99, improvise and the Pact pick (December 26; from run `01838331`, 0-6 against Affinity; [MAGIC.md](MAGIC.md#magic-table)). **Needs a server restart.** The bridge is mage-bench `5475df84`, built on the desktop; the laptop has to pull both repositories and run `python scripts/build-bridge.py` before it restarts, or the cast line will promise payments its old bridge cancels.
 - **Why:** Kappa Cannoneer was cancelled 4 of 4 times with artifacts untapped, because the bridge never sent XMage's "special" payment. In `15-21-27` he cast Summoner's Pact with a way to pay (fetch Dryad Arbor), took Primeval Titan, and lost at 20 life.
 - **Built, bridge:** `ImprovisePayment.java` plans mana and artifacts together. Artifacts that make no mana go first, creatures last, a Treasure is tapped instead of sacrificed unless its color is needed, and nothing is tapped unless it all pays.

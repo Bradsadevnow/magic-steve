@@ -39,6 +39,9 @@ export function spellFacts(name, card = null) {
     ...(card?.id != null && { id: String(card.id) }),
     // Environment 99: his untapped artifacts can pay its generic mana; the bridge taps them.
     ...(/^improvise\b/imu.test(String(known?.text ?? '')) && { improvise: true }),
+    // Environment 100: his untapped creatures (convoke) or his graveyard (delve) can.
+    ...(/^convoke\b/imu.test(String(known?.text ?? '')) && { convoke: true }),
+    ...(/^delve\b/imu.test(String(known?.text ?? '')) && { delve: true }),
   };
 }
 

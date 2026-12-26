@@ -398,7 +398,9 @@ export const TABLE_ENV_VERSION = 40;
 // Environment 99: improvise. The bridge taps his artifacts for it (it never had: Kappa Cannoneer cancelled 4 of 4), and
 // the cast line counts them. While he owes a Pact, a search says which cards leave him able to pay and refuses the ones
 // that don't, and "put a land from your hand" counts only with a land in his hand.
-export const ENV_VERSION = 99;
+// Environment 100: convoke and delve, the same bridge gap. The cast line, the plan check and the most X can be all count
+// the creatures or graveyard cards the bridge will use, and say what that costs him (no blockers, an emptier graveyard).
+export const ENV_VERSION = 100;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -913,7 +915,10 @@ function xCost(p) {
   const printed = attached ? p.casting.cost : !p.casting && source ? catalogCard(source)?.cost : null;
   // Environment 85: mana judged against the spell, so a land's restricted mana counts or not instead of "unverified".
   const mana = liveMana(seat, null, attached ? p.casting.spell ?? null : null);
-  if (p.casting?.costUncertain) mana.unknown = true;
+  // Environment 100: creatures, artifacts or graveyard cards that can pay count toward X, so a cost uncertain only because of
+  // them (casting.helped) is checked again: Chord of Calling at an X past everything he has is refused, not cancelled.
+  mana.helpers = attached ? helperOptions(p.casting.spell, seat) : null;
+  if ((p.casting?.costUncertain && !(p.casting.helped && mana.helpers)) || mana.helpers?.unread) mana.unknown = true;
   const xs = m[1].length / 3;
   // Environment 85: below the X where a "mana value N or greater" modifier starts to apply, the shown cost is exact.
   const threshold = attached ? p.casting.xThreshold : null;
@@ -926,7 +931,7 @@ function xAffordability(printed, mana, limit = Infinity) {
   if (!xs) return null;
   const rest = printed.replace(/\{X\}/gu, '');
   if (rest && !/^(?:\{(?:\d+|[WUBRGC])\})+$/u.test(rest)) return null;
-  const options = manaOptions(mana.sources);
+  const options = [...manaOptions(mana.sources), ...(mana.helpers?.options ?? [])];
   const have = mana.pool.length + options.reduce((total, source) => total + Math.max(...source.map(o => o.length)), 0);
   const pays = x => coverManaOptions(rest + (x ? '{' + x * xs + '}' : ''), mana.pool, options);
   if (!pays(0)) return { max: -1, exact: !mana.unknown, have };
@@ -938,6 +943,11 @@ function xAffordability(printed, mana, limit = Infinity) {
     else high = mid - 1;
   }
   return { max: low, exact: !mana.unknown || low === limit, have };
+}
+
+function withHelpers(pay, spell) {
+  const helpers = pay?.mana && helperOptions(spell, pay.seat);
+  return helpers ? { ...pay.mana, helpers, unknown: pay.mana.unknown || Boolean(helpers.unread) } : pay?.mana;
 }
 
 function xChoiceNote(cost, mana, name = null) {
@@ -962,7 +972,8 @@ export function xCostLines(p) {
   const lines = [`${notation}${source ? ` (${source}${printed ? `, ${printed}` : ''})` : ''}: each point of X costs ${xs} mana${xs > 1 ? `, so X = 1 is ${xs} mana and X = 2 is ${xs * 2}` : ''}${restMana ? `, on top of ${owedText(parts)} for the rest` : ''}.`];
   const result = xAffordability(printed, mana, p.max ?? Infinity);
   if (result) {
-    lines.push(`Mana you can see: ${result.have}. ${describeLiveMana(mana)}`);
+    const helpers = mana.helpers?.options.length;
+    lines.push(`Mana you can see: ${result.have}${helpers ? `, counting ${helpers} ${mana.helpers.word}${helpers > 1 ? 's' : ''} that can each pay {1}` : ''}. ${describeLiveMana(mana)}`);
     if (!result.exact) lines.push(result.max < 0 ? 'Affordability is unverified.' : `Mana verified through X = ${result.max}. Higher values are unverified.`);
     else lines.push(result.max >= 0 ? `So X can be at most ${result.max} at the shown cost.` : 'Visible mana does not cover even X = 0 at the shown cost.');
   }
@@ -1303,7 +1314,7 @@ export function livePaymentError(reply, p, casting = p.casting) {
   if (Number.isInteger(reply.amount)) {
     const spell = xCost(p);
     const bounds = spell && xAffordability(spell.printed, spell.mana, p.max ?? Infinity);
-    if (bounds?.exact && !casting?.costUncertain && reply.amount > bounds.max && !(spell.certainUpTo != null && reply.amount > spell.certainUpTo)) {
+    if (bounds?.exact && (!casting?.costUncertain || (casting.helped && spell.mana.helpers)) && reply.amount > bounds.max && !(spell.certainUpTo != null && reply.amount > spell.certainUpTo)) {
       return bounds.max < 0 ? 'Visible mana does not cover the cost even at X = 0.' : `Visible mana can pay for X up to ${bounds.max}; X = ${reply.amount} cannot be paid.`;
     }
     const storage = storagePayment(p, casting);
@@ -1519,8 +1530,8 @@ export function turnFeasibility(p, { recent = '' } = {}) {
       return { id: card.id, name: card.name, cost, status: 'available_now',
         text: `${card.id} ${card.name} ${cost}: visible payment uses ${live}.` };
     }
-    if (spell.improvise) {
-      const paid = paymentCheck(bf, you.mana_pool)(cost, spell);
+    if (spell.improvise || spell.convoke || spell.delve) {
+      const paid = paymentCheck(bf, you.mana_pool, you.graveyard)(cost, spell);
       if (paid.state === 'payable') return { id: card.id, name: card.name, cost, status: 'available_now', text: `${card.id} ${card.name} ${cost}${paid.note}. Leave mana_plan out.` };
     }
     for (const drop of legalBasicLandDrops) {
@@ -1907,7 +1918,58 @@ function improviseCheck(cost, battlefield, mana, rocks) {
   return { gap, count: Math.min(generic, idle.length) };
 }
 
-export function paymentCheck(battlefield = [], manaPool = {}) {
+/** Untapped creatures that make no mana right now (one that does is counted as mana), weakest first, as the bridge taps them. */
+function convokers(battlefield) {
+  return battlefield.filter(c => !c.tapped && c.card_types?.includes('Creature') && !landMana(c, battlefield))
+    .sort((a, b) => (Number(a.power) || 0) - (Number(b.power) || 0));
+}
+
+/** A creature's colors: from the bridge, else the catalog; null for a token whose color isn't known. */
+function creatureColors(card) {
+  const colors = card.colors ?? (card.token ? null : catalogCard(card.name)?.colors);
+  return colors == null ? null : [...String(colors).toUpperCase()].filter(c => /[WUBRG]/u.test(c));
+}
+
+/** Convoke (environment 100): a creature pays {1} or one mana of its color. A tapped creature can't block, so he is told which. */
+function convokeCheck(cost, battlefield, mana) {
+  const bodies = convokers(battlefield);
+  const paid = used => landPaymentGap(cost, [...mana, ...used.map(c => ({ id: c.id, name: c.name, amount: 1, colors: ['C', ...(creatureColors(c) ?? [])] }))]);
+  const gap = paid(bodies);
+  if (gap.length) return { gap, count: bodies.length, unread: gap.some(g => g !== 'generic') ? bodies.filter(c => !creatureColors(c)) : [] };
+  let used = bodies;
+  for (const c of [...bodies].reverse()) if (!paid(used.filter(x => x !== c)).length) used = used.filter(x => x !== c);
+  return used.length ? { note: ` — payable with convoke: ${used.length} of your creatures tap${used.length === 1 ? 's' : ''} (${used.map(c => c.name).join(', ')}) and can't block until you untap` } : { gap, count: 0, unread: [] };
+}
+
+const FROM_GRAVEYARD = /^\s*(?:flashback|escape|disturb|jump-start|retrace|aftermath|unearth|embalm|eternalize|encore|dredge|scavenge|recover|harmonize|mayhem)\b|(?:\{this\}|this card) from your graveyard/iu;
+
+/** Delve (environment 100): each graveyard card exiled pays {1} of generic. The bridge exiles before it taps lands, and cards he can still use last. */
+function delveCheck(cost, graveyard, mana) {
+  const generic = [...String(cost).matchAll(/\{(\d+)\}/gu)].reduce((n, m) => n + Number(m[1]), 0);
+  const left = n => `${String(cost).replace(/\{\d+\}/gu, '')}${generic > n ? `{${generic - n}}` : ''}`;
+  let gap = [];
+  const free = graveyard.filter(c => !(c.rules ?? []).some(r => FROM_GRAVEYARD.test(r)));
+  for (const cards of [free, graveyard]) {
+    const n = Math.min(generic, cards.length);
+    gap = landPaymentGap(left(n), mana);
+    if (n && !gap.length) return { note: ` — payable with delve: exiles ${n} of the ${graveyard.length} card${graveyard.length > 1 ? 's' : ''} in your graveyard for {${n}}${cards !== free && n > free.length ? ', some of which you could still use from there' : ''}${left(n) ? `, your mana pays ${left(n)}` : ''}` };
+  }
+  return { gap, count: Math.min(generic, graveyard.length) };
+}
+
+/** What can pay {1} besides mana for this spell, as mana options, so X counts it (Chord of Calling). `unread`: a creature's color is unknown. */
+function helperOptions(spell, seat) {
+  const field = seat?.battlefield ?? [];
+  if (spell?.convoke) {
+    const bodies = convokers(field);
+    return { word: 'creature', options: bodies.map(c => [['C'], ...(creatureColors(c) ?? []).map(col => [col])]), unread: bodies.some(c => !creatureColors(c)) };
+  }
+  if (spell?.improvise) return { word: 'artifact', options: field.filter(c => !c.tapped && c.card_types?.includes('Artifact') && !landMana(c, field)).map(() => [['C']]) };
+  if (spell?.delve) return { word: 'graveyard card', options: (seat?.graveyard ?? []).map(() => [['C']]) };
+  return null;
+}
+
+export function paymentCheck(battlefield = [], manaPool = {}, graveyard = []) {
   const pool = landManaPool(battlefield);
   const lands = pool.sources.reduce((n, s) => n + s.amount, 0);
   // 2026-12-23 (harness report): mana already floating counts. Game 2026-12-23_22-39-11 had {R}x6 in the pool and every
@@ -1941,12 +2003,21 @@ export function paymentCheck(battlefield = [], manaPool = {}) {
     const gap = landPaymentGap(cost, [...sources, ...floating]);
     const unjudged = sources.filter(s => s.restricted?.length);
     const extra = gap.length ? others.map(c => landMana(c, battlefield, spell)).filter(Boolean) : [];
+    // Environment 100: delve exiles before lands are tapped, so it is said even when the lands alone could pay.
+    const all = spell?.delve || spell?.convoke ? [...sources, ...floating, ...others.map(c => landMana(c, battlefield, spell)).filter(Boolean)] : [];
+    const delve = spell?.delve && graveyard?.length ? delveCheck(cost, graveyard, all) : null;
+    if (delve?.note) return { state: 'payable', note: delve.note, uncounted };
     const improvise = gap.length && spell?.improvise ? improviseCheck(cost, battlefield, [...sources, ...floating], extra) : null;
     if (improvise?.note) return { state: 'payable', note: improvise.note, uncounted };
     if (extra.length && !landPaymentGap(cost, [...sources, ...floating, ...extra]).length) {
       const used = extra.filter(s => landPaymentGap(cost, [...sources, ...floating, ...extra.filter(x => x !== s)]).length);
       return { state: 'payable', note: ` — payable from ${from} plus ${used.length ? used.map(s => s.name).join(' and ') : `one of ${[...new Set(extra.map(s => s.name))].join(', ')}`}`, uncounted };
     }
+    const convoke = gap.length && spell?.convoke ? convokeCheck(cost, battlefield, all) : null;
+    if (convoke?.note) return { state: 'payable', note: convoke.note, uncounted };
+    if (convoke?.unread.length) return { state: 'unchecked', note: ` — maybe payable with convoke: the color of ${convoke.unread.map(c => c.name).join(', ')} isn't read here`, uncounted };
+    const helper = improvise ?? convoke ?? delve;
+    const tried = improvise ? [`artifact`, 'tapping', 'improvise'] : convoke ? ['creature', 'tapping', 'convoke'] : ['graveyard card', 'exiling', 'delve'];
     if (gap.length && unreadSources.length) {
       return { state: 'unchecked', note: ` — maybe payable: ${unreadSources.map(c => `${c.id} ${c.name}`).join(', ')}'s mana isn't read here`, uncounted };
     }
@@ -1954,13 +2025,13 @@ export function paymentCheck(battlefield = [], manaPool = {}) {
       return { state: 'unchecked', note: ` — maybe payable: ${unjudged.map(s => `${s.id} ${s.name}'s ${s.restricted[0]}`).join('; ')} isn't counted here`, uncounted };
     }
     return gap.length
-      ? { state: 'not_payable', note: ` — not payable from ${from}${extra.length ? ` and ${extra.map(s => s.name).join(', ')}` : ''} (${extra.length ? `${make}, plus ${extra.reduce((n, s) => n + s.amount, 0)} from those` : make}; missing ${(improvise ? improvise.gap : extra.length ? landPaymentGap(cost, [...sources, ...floating, ...extra]) : gap).map(col => (col === 'generic' ? 'more mana' : `{${col}}`)).join(', ')}${improvise?.count ? `, even tapping ${improvise.count} artifact${improvise.count > 1 ? 's' : ''} for improvise` : ''})${improvise ? '' : caveat}`, uncounted }
+      ? { state: 'not_payable', note: ` — not payable from ${from}${extra.length ? ` and ${extra.map(s => s.name).join(', ')}` : ''} (${extra.length ? `${make}, plus ${extra.reduce((n, s) => n + s.amount, 0)} from those` : make}; missing ${(helper ? helper.gap : extra.length ? landPaymentGap(cost, [...sources, ...floating, ...extra]) : gap).map(col => (col === 'generic' ? 'more mana' : `{${col}}`)).join(', ')}${helper?.count ? `, even ${tried[1]} ${helper.count} ${tried[0]}${helper.count > 1 ? 's' : ''} for ${tried[2]}` : ''})${helper ? '' : caveat}`, uncounted }
       : { state: 'payable', note: ` — payable from ${from}${spell && landPaymentGap(cost, [...pool.sources, ...floating]).length ? ' (using restricted mana this spell qualifies for)' : ''}`, uncounted };
   };
 }
 
-export function paymentNote(battlefield = [], manaPool = {}) {
-  const check = paymentCheck(battlefield, manaPool);
+export function paymentNote(battlefield = [], manaPool = {}, graveyard = []) {
+  const check = paymentCheck(battlefield, manaPool, graveyard);
   return (cost, spell = null) => { const r = check(cost, spell); return r.state === 'unchecked' && !/maybe payable/u.test(r.note) ? '' : r.note; };
 }
 
@@ -2054,7 +2125,7 @@ function choiceLine(c, owners, exiled, rulesById, pay = null, commander = null, 
   // Environment 45: with another way to cast it, each cost says whether his lands pay it.
   const modes = c.action === 'cast' ? castModes(rulesById?.get(String(c.id)) ?? [], pay) : [];
   // Environment 80: every cast says whether his lands pay it, not only a card with a second way to cast (env 45).
-  if (c.mana_cost) detail.push(`${c.mana_cost}${(modes.length || c.action === 'cast') && pay ? pay(c.mana_cost, c.action === 'cast' ? spellFacts(c.name, c) : null) : ''}${c.action === 'cast' ? xChoiceNote(c.mana_cost, pay.mana, c.name) : ''}`);
+  if (c.mana_cost) detail.push(`${c.mana_cost}${(modes.length || c.action === 'cast') && pay ? pay(c.mana_cost, c.action === 'cast' ? spellFacts(c.name, c) : null) : ''}${c.action === 'cast' ? xChoiceNote(c.mana_cost, withHelpers(pay, spellFacts(c.name, c)), c.name) : ''}`);
   detail.push(...modes);
   // Environment 91: the other things a card in hand can do (cycling).
   if (c.also?.length) detail.push(...c.also.map(a => `or use its ability instead: ${a}`));
@@ -2721,7 +2792,7 @@ export function renderDecision(position, { recent = '', feasibility = false, pay
       .map(card => [String(card.id), cleanRules(card.rules)]));
     const seat = p.board?.find(pl => pl.is_you);
     const myField = seat?.battlefield ?? [];
-    const pay = Object.assign(paymentNote(myField, seat?.mana_pool), { battlefield: myField, pool: seat?.mana_pool ?? {}, mana: liveMana(seat), stack: p.stack ?? [], board: p.board });
+    const pay = Object.assign(paymentNote(myField, seat?.mana_pool, seat?.graveyard), { seat, battlefield: myField, pool: seat?.mana_pool ?? {}, mana: liveMana(seat), stack: p.stack ?? [], board: p.board });
     // Environment 50: a "choose one or more" spell's mode loop says what is chosen and what Done does.
     const modes = modeChoice(p, catalogCard(/^Choose mode .*?:\s*(.+)$/u.exec(String(p.message ?? ''))?.[1])?.text, { mvOf: cardManaValue });
     if (modes) {

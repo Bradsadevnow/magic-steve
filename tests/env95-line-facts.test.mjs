@@ -133,7 +133,9 @@ test('convoke with no creature to tap no longer hides the most X can be', () => 
     return validateReply({ amount: 4 }, { ...p, action_type: 'GAME_GET_AMOUNT', response_type: 'amount', message: 'Announce the value for {X} (source: Chord of Calling)', choices: [], min: 0, max: 99, casting });
   };
   assert.match(cast(forests).error, /X up to 1; X = 4 cannot be paid/u);
-  assert.equal(cast([...forests, creature('p5', 'Young Wolf', 1, 1)]).ok, true);
+  // Environment 100: one creature is one more mana, not an unknown.
+  assert.match(cast([...forests, creature('p5', 'Young Wolf', 1, 1)]).error, /X up to 2; X = 4 cannot be paid/u);
+  assert.equal(cast([...forests, creature('p5', 'Young Wolf', 1, 1), creature('p6', 'Young Wolf', 1, 1), creature('p7', 'Young Wolf', 1, 1)]).ok, true);
 });
 
 const crack = '{T}, Pay 1 life, Sacrifice {this}: Search your library for a Swamp or Forest card, put it onto the battlefield, then shuffle.';
