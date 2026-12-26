@@ -32,7 +32,7 @@ import { readShift } from './table-read.mjs';
 import { requestKind } from './request-kind.mjs';
 import { createTrajectory } from './trajectory.mjs';
 import { combatHits, lastTurns, pressure, readableHistory, seatFacts, tableGlance } from './table-view.mjs';
-import { castChoice, commandZoneCast, describeSources, floatingMana, hasPayment, paymentFields, planFromSources, strictSources } from './mana-payment.mjs';
+import { castChoice, commandZoneCast, describeSources, floatingMana, hasPayment, paymentFields, planFromSources, strictSources, warpCost, warpOnly } from './mana-payment.mjs';
 import { acceptSequence, observeSequence, tacticalIncludes, tacticalMode } from './tactical-sequence.mjs';
 import { dividedPick } from './land-facts.mjs';
 import { graveyardCast } from './action-kinds.mjs';
@@ -266,7 +266,9 @@ export function startedCasting(p, move, why, by, n) {
   // Environment 100: uncertain only because he can pay part of it with creatures, artifacts or his graveyard (decide.mjs xCost).
   const helped = keyword && !modifiers.length && changing.every(c => c.own && /^(?:convoke|improvise|delve)\b/iu.test(c.rule));
   const xThreshold = !keyword && thresholds ? { mv: Math.min(...thresholds), base: spell.xBaseMv } : null;
-  return { id: c.id != null ? String(c.id) : null, name: c.name || c.description || 'spell', action: fromExile || commander ? 'cast' : c.action,
+  const warp = warpOnly(c) ? warpCost(card?.rules) : null;
+  return { id: c.id != null ? String(c.id) : null, name: c.name || c.description || 'spell',
+    ...(warp && { alt: { label: 'warp (alternative cost)', cost: warp } }), action: fromExile || commander ? 'cast' : c.action,
     ...(spell?.type_line && { spell }),
     ...(fromExile && { fromExile }), zone, started_at: n, why: String(why || '').slice(0, 200), by,
     ...(cost && { cost, untapped, manaSources: manaSources.filter(x => untapped.includes(String(x.id))),

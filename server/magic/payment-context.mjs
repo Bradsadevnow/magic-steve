@@ -42,6 +42,8 @@ export function spellFacts(name, card = null) {
     // Environment 100: his untapped creatures (convoke) or his graveyard (delve) can.
     ...(/^convoke\b/imu.test(String(known?.text ?? '')) && { convoke: true }),
     ...(/^delve\b/imu.test(String(known?.text ?? '')) && { delve: true }),
+    // Environment 101: each artifact he controls takes {1} off (Emry, Krang), tapped or not.
+    ...(/^affinity for artifacts\b/imu.test(String(known?.text ?? '')) && { affinity: true }),
   };
 }
 

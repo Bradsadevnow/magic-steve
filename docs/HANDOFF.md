@@ -4,6 +4,12 @@ Updated December 25, 2026. Resume in the **Magic Steve** checkout on branch `mag
 
 ## Next session
 
+Environment 101, conditional Moxen (December 26; [MAGIC.md](MAGIC.md#magic-table)). **Needs a server restart; no bridge change.** Mox Amber and Mox Opal were unread, so a spell one mana short said "maybe payable".
+- **Why:** in run `72a3d790`, Kappa Cannoneer was cancelled twice with five mana's worth on the table (`18-11-19` #132, #148), and Urza's Saga's token once with only a Mox Amber left (`18-04-37` #77).
+- **Replayed:** games since December 23 with an untapped Mox. No cast that went through now reads "not payable". Pinnacle Emissary did, because XMage offers its warp cast with the full cost attached; the line now shows and checks the warp cost, and the payment steps owe that.
+- **Not tried:** a live game. A cast that reads "not payable" is still allowed, because a cost reduction the reader misses may pay it; an activation that can't be paid is refused.
+- **Also seen:** both times he could have cast the Cannoneer, and cast Tamiyo or Emry first. Nothing was built for that.
+
 Environment 100, convoke and delve (December 26; [MAGIC.md](MAGIC.md#magic-table)). **Needs a server restart.** The bridge is mage-bench `1b8584bf`, built on the desktop; the laptop has to pull both repositories and run `python scripts/build-bridge.py` before it restarts. This covers environment 99 too. The bridge pays convoke (lands first, then the weakest creatures) and delve (graveyard first, cards he can still use last), and the cast line, the plan check and the most X can be count them. In scratch games on XMage, Stoke the Flames resolved on turn 2 with one Mountain and three creatures, Murktide Regent and Treasure Cruise resolved for their colored mana, and March of the Multitudes resolved at X = 2 with every land tapped. Recorded games say little: one had a castable convoke spell and none a delve one. Not tried: a real game with Gemma choosing, and convoke or delve given by another card.
 
 The batch started at 16:21 UTC on December 26 is a mix: environment 98's server with environment 99's bridge (`5475df84`), so improvise is paid but the cast line and the Pact pick guard are the old ones. Don't score it as environment 99. Brad had it stopped early.

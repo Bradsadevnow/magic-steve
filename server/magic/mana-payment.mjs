@@ -1,3 +1,4 @@
+import { cardByName, loadCatalog } from './catalog.mjs';
 import { restrictionAllows } from './payment-context.mjs';
 
 const SOURCE_ENTRY = /^p\d+(?::[WUBRGC])?$/u;
@@ -26,6 +27,14 @@ export function hasExtraCost(cast, board) {
   const card = [...(seat?.hand ?? []), ...(seat?.graveyard ?? []), ...(seat?.exile ?? [])].find(c => c.id === cast?.id);
   return EXTRA_COST.test((cast?.rules ?? card?.rules ?? []).join('\n').replace(/<[^>]+>/gu, ''));
 }
+
+/**
+ * Environment 101: XMage offers only the Warp cast ("Cast Pinnacle Emissary with Warp") when the full cost can't be paid,
+ * and sends the full cost with it. The cast line said "not payable" for casts that went through (2026-12-26_16-29-08 #44, #48, #66).
+ */
+export const warpOnly = choice => choice?.action === 'cast' && choice.playable_abilities?.length > 0
+  && choice.playable_abilities.every(ability => /^Cast .+ with Warp$/u.test(String(ability)));
+export const warpCost = rules => (rules ?? []).map(rule => /^Warp ((?:\{[^}]+\})+)/u.exec(String(rule))?.[1]).find(Boolean) ?? null;
 
 export function commandZoneCast(p, choice) {
   if (p?.action_type !== 'GAME_SELECT' || choice?.id == null) return null;
@@ -58,7 +67,8 @@ const BASIC_MANA = { Plains: 'W', Island: 'U', Swamp: 'B', Mountain: 'R', Forest
 const MANA_COLORS = ['W', 'U', 'B', 'R', 'G'];
 const symbols = text => [...text.matchAll(/\{([WUBRGC])\}/gu)].map(match => match[1]);
 const permanentName = name => String(name ?? '').toLowerCase().replace(/[-\u2010-\u2015]/gu, ' ');
-const normalizeAbility = (line, card) => String(line).trim().replaceAll('{this}', card.name).replace(/\.$/u, '');
+const normalizeAbility = (line, card) => String(line).trim().replaceAll('{this}', card.name).replace(/\.$/u, '')
+  .replace(/^Metalcraft (?:&mdash;|—) (?=\{T\})/u, '');
 const manaRules = card => (card.rules ?? []).map(line => normalizeAbility(line, card))
   .filter(line => !/^\(/u.test(line) && ACTIVATED_MANA.test(line));
 
@@ -69,6 +79,28 @@ export function hasActivatedMana(card) {
 export const floatingMana = seat => Object.entries(seat?.mana_pool ?? {})
   .flatMap(([color, count]) => /^[WUBRGC]$/u.test(color) && Number.isSafeInteger(Number(count)) && count > 0
     ? Array(Number(count)).fill(color) : []);
+
+const catalogCard = name => { try { return cardByName(loadCatalog(), name); } catch { return null; } };
+
+/**
+ * Environment 101: the colors among his legendary creatures and planeswalkers (Mox Amber), or null when one of them
+ * can't be read. A double-faced card's catalog colors cover both faces, so only the bridge's color counts for it.
+ */
+function legendaryColors(battlefield) {
+  const colors = new Set();
+  for (const card of battlefield) {
+    const walker = card.card_types.includes('Planeswalker');
+    if (!walker && !card.card_types.includes('Creature')) continue;
+    const known = catalogCard(card.name);
+    if (!walker && !known && card.token) continue;
+    if (!walker && !known) return null;
+    if (!walker && !/\bLegendary\b/u.test(String(known.type).split(' // ')[0])) continue;
+    const own = card.colors ?? (known && !/ \/\/ /u.test(known.name) ? known.colors : null);
+    if (own == null) return null;
+    for (const color of String(own).toUpperCase()) if (MANA_COLORS.includes(color)) colors.add(color);
+  }
+  return [...colors];
+}
 
 /**
  * Production options for one activation of each ability, using only facts present in the seat snapshot. With `spell`
@@ -111,6 +143,18 @@ export function liveManaAbilities(card, battlefield = [], spell = null) {
       return base;
     }
     if (cost !== '{T}' && !sacrifice) return base;
+    // Environment 101: Mox Amber and Mox Opal. Unread, a {5}{U} Kappa Cannoneer said "maybe payable" with five mana's worth
+    // on the table and was cancelled twice (2026-12-26_18-11-19 #132, #148).
+    const seen = battlefield.length > 0 && battlefield.every(permanent => Array.isArray(permanent.card_types));
+    if (/^one mana of any color among legendary creatures and planeswalkers you control$/iu.test(effect)) {
+      const made = seen ? legendaryColors(battlefield) : null;
+      return made == null ? base : made.length ? { ...base, options: made.map(color => [color]) } : { ...base, options: [], unavailable: true };
+    }
+    if (/^one mana of any color\. Activate only if you control three or more artifacts$/iu.test(effect)) {
+      if (!seen) return base;
+      return battlefield.filter(permanent => permanent.card_types.includes('Artifact')).length >= 3
+        ? { ...base, options: MANA_COLORS.map(color => [color]) } : { ...base, options: [], unavailable: true };
+    }
     if (/Activate only if you control seven or more lands/iu.test(effect) &&
       battlefield.filter(permanent => permanent.is_land || permanent.card_types?.includes('Land') ||
         Object.hasOwn(BASIC_MANA, permanent.name)).length < 7) return { ...base, options: [], unavailable: true };
@@ -368,6 +412,7 @@ export function checkPayment(reply, p) {
   if (new Set(ids).size !== ids.length) return bad('illegal', 'Each mana source can be tapped only once.');
   // Environment 91: with a second ability on offer the bridge would pick the first one for a plan.
   if (cast.also?.length) return bad('unsupported', `${cast.name} can also be used another way (${cast.also.join('; ')}), so the game asks which first. Leave mana_plan out.`);
+  if (warpOnly(cast)) return bad('unsupported', `${cast.name} is offered for its warp cost only. Leave mana_plan out.`);
   const cost = cast.mana_cost ?? '';
   if (!fixedCost(cost)) return bad('unsupported', `Strict payment covers a fixed printed cost only; ${cast.name} costs ${cost || 'nothing printed'} (X, hybrid or alternative costs are legal, but leave mana_plan out for them).`);
   if (Object.values(own(p.board)?.mana_pool ?? {}).some(value => Number(value) > 0)) {

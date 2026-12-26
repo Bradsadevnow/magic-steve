@@ -17,7 +17,7 @@ import { loopLines, loopRefusal, pieceWarning } from './loops.mjs';
 import { pendingDamageLines, compactDamageStack } from './pending-damage.mjs';
 import { cardByName, loadCatalog } from './catalog.mjs';
 import { attachmentFacts, cardManaValue, combatRestriction, landLabel, landTypes, permanentFacts, RESTRICTION_ICON } from './static-facts.mjs';
-import { commandZoneCast, coverManaOptions, hasActivatedMana, liveMana, liveManaAbilities, livePaymentPlan, manaOptions, pendingMana } from './mana-payment.mjs';
+import { commandZoneCast, coverManaOptions, hasActivatedMana, liveMana, liveManaAbilities, livePaymentPlan, manaOptions, pendingMana, warpCost, warpOnly } from './mana-payment.mjs';
 
 /**
  * Contextual MDFC land-back info from the local catalog. Never changes isLandCard(): a card like
@@ -400,7 +400,9 @@ export const TABLE_ENV_VERSION = 40;
 // that don't, and "put a land from your hand" counts only with a land in his hand.
 // Environment 100: convoke and delve, the same bridge gap. The cast line, the plan check and the most X can be all count
 // the creatures or graveyard cards the bridge will use, and say what that costs him (no blockers, an emptier graveyard).
-export const ENV_VERSION = 100;
+// Environment 101: Mox Amber's and Mox Opal's mana is read from his board, so a spell or ability one mana short says so
+// instead of "maybe payable" (Kappa Cannoneer twice in 2026-12-26_18-11-19, Urza's Saga's token once in 18-04-37).
+export const ENV_VERSION = 101;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -1068,6 +1070,11 @@ export function noteManaChoice(casting, p, args = {}) {
   if (alt) {
     if (/^no$/iu.test(alt[1])) delete casting.alt;
     else casting.alt = { label: `${alt[1].toLowerCase()} (alternative cost)`, cost: alt[2] };
+    return;
+  }
+  const warp = /^Cast .+ with Warp: Warp ((?:\{[^}]+\})+)/u.exec(String(picked?.description ?? ''));
+  if (warp) {
+    casting.alt = { label: 'warp (alternative cost)', cost: warp[1] };
     return;
   }
   // The modes he picked (2026-12-21), so a silent cancel can be explained with them (play.mjs silentCancel).
@@ -1887,8 +1894,22 @@ export function castModes(rules = [], pay = null) {
     else if ((m = new RegExp(`^Overload ${COST}`, 'u').exec(r))) out.push(`or overload for ${m[1]}${note(m[1])}: "each" instead of "target"`);
     else if ((m = new RegExp(`^Blitz ${COST}`, 'u').exec(r))) out.push(`or blitz for ${m[1]}${note(m[1])}: haste, sacrificed at the end step, draws a card when it dies`);
     else if ((m = new RegExp(`^Emerge ${COST}`, 'u').exec(r))) out.push(`or emerge for ${m[1]}${note(m[1])} by sacrificing a creature, less its mana value`);
+    else if ((m = new RegExp(`^Warp ${COST}`, 'u').exec(r))) out.push(`or warp for ${m[1]}${pay ? hybridNote(m[1], pay) : ''}: exiled at the end step, and you can cast it from exile on a later turn`);
   }
   return out;
+}
+
+/** A payment note for a cost with two-color hybrid mana ({U/R}): payable if one way of reading it is (environment 101). */
+function hybridNote(cost, pay) {
+  let ways = [''];
+  for (const pip of String(cost).match(/\{[^}]+\}/gu) ?? []) {
+    const sides = /^\{([WUBRG])\/([WUBRG])\}$/u.exec(pip)?.slice(1).map(color => `{${color}}`) ?? [pip];
+    ways = ways.flatMap(way => sides.map(side => way + side));
+    if (ways.length > 16) return '';
+  }
+  const notes = ways.map(way => pay(way));
+  return notes.find(note => note.startsWith(' — payable')) ?? (notes.every(note => note.startsWith(' — not payable'))
+    ? (notes.length === 1 ? notes[0] : ' — not payable now') : '');
 }
 
 /**
@@ -1903,8 +1924,9 @@ export function castModes(rules = [], pay = null) {
  */
 function improviseCheck(cost, battlefield, mana, rocks) {
   const generic = [...String(cost).matchAll(/\{(\d+)\}/gu)].reduce((n, m) => n + Number(m[1]), 0);
-  const idle = battlefield.filter(c => !c.tapped && c.card_types?.includes('Artifact') && !landMana(c, battlefield) );
-  const still = idle.filter(c => !c.card_types.includes('Creature'));
+  const artifacts = battlefield.filter(c => !c.tapped && c.card_types?.includes('Artifact') && !landMana(c, battlefield));
+  const still = artifacts.filter(c => !c.card_types.includes('Creature'));
+  const idle = [...still, ...artifacts.filter(c => c.card_types.includes('Creature'))];
   const left = n => { const g = generic - Math.min(generic, n); return `${String(cost).replace(/\{\d+\}/gu, '')}${g ? `{${g}}` : ''}` || '{0}'; };
   let gap = [];
   for (const used of [still, idle]) {
@@ -1991,7 +2013,15 @@ export function paymentCheck(battlefield = [], manaPool = {}, graveyard = []) {
   const uncounted = [...others.filter(c => !landMana(c, battlefield) && !liveManaAbilities(c, battlefield).every(a => a.unavailable)).map(c => c.name),
     ...(pool.unread ? ['lands whose mana is unread'] : [])];
   const caveat = uncounted.length ? `; ${uncounted.join(', ')} not counted` : '';
-  return (cost, spell = null) => {
+  const check = (cost, spell = null) => {
+    // Environment 101: affinity comes off the generic part first. Emry read "not payable" at {2}{U} with two artifacts out.
+    const generic = Number(/\{(\d+)\}/u.exec(String(cost))?.[1] ?? 0);
+    const off = spell?.affinity ? Math.min(generic, battlefield.filter(c => c.card_types?.includes('Artifact')).length) : 0;
+    if (off) {
+      const now = String(cost).replace(/\{\d+\}/u, generic > off ? `{${generic - off}}` : '') || '{0}';
+      const result = check(now, { ...spell, affinity: false });
+      return { ...result, note: ` — costs ${now} now, with {${off}} off for your artifacts${result.note}` };
+    }
     const pips = String(cost).match(/\{([^}]+)\}/gu) ?? [];
     if (!pips.length || pips.some(p => /[X/]|P\}/u.test(p) || !/^\{(\d+|[WUBRGC])\}$/u.test(p))) {
       return { state: 'unchecked', note: ' — not checked: the cost has X, hybrid or Phyrexian mana', uncounted };
@@ -2028,6 +2058,7 @@ export function paymentCheck(battlefield = [], manaPool = {}, graveyard = []) {
       ? { state: 'not_payable', note: ` — not payable from ${from}${extra.length ? ` and ${extra.map(s => s.name).join(', ')}` : ''} (${extra.length ? `${make}, plus ${extra.reduce((n, s) => n + s.amount, 0)} from those` : make}; missing ${(helper ? helper.gap : extra.length ? landPaymentGap(cost, [...sources, ...floating, ...extra]) : gap).map(col => (col === 'generic' ? 'more mana' : `{${col}}`)).join(', ')}${helper?.count ? `, even ${tried[1]} ${helper.count} ${tried[0]}${helper.count > 1 ? 's' : ''} for ${tried[2]}` : ''})${helper ? '' : caveat}`, uncounted }
       : { state: 'payable', note: ` — payable from ${from}${spell && landPaymentGap(cost, [...pool.sources, ...floating]).length ? ' (using restricted mana this spell qualifies for)' : ''}`, uncounted };
   };
+  return check;
 }
 
 export function paymentNote(battlefield = [], manaPool = {}, graveyard = []) {
@@ -2071,7 +2102,8 @@ export function activationNote(c, ability, pay) {
   }
   const cost = /^((?:\{(?:\d+|[WUBRGC])\})+)[,:]/u.exec(ability)?.[1];
   if (!cost || card.tapped || paymentCheck(pay.battlefield, pay.pool)(cost).state !== 'payable') return '';
-  return paymentCheck(pay.battlefield.filter(x => x !== card), pay.pool)(cost).state === 'not_payable'
+  // Environment 101: tapped, not gone, so it still counts toward Mox Opal's three artifacts.
+  return paymentCheck(pay.battlefield.map(x => (x === card ? { ...x, tapped: true } : x)), pay.pool)(cost).state === 'not_payable'
     ? ` — can't be paid now: ${cost} needs ${c.name} itself tapped, and it can't pay for its own ability here` : '';
 }
 
@@ -2125,8 +2157,10 @@ function choiceLine(c, owners, exiled, rulesById, pay = null, commander = null, 
   // Environment 45: with another way to cast it, each cost says whether his lands pay it.
   const modes = c.action === 'cast' ? castModes(rulesById?.get(String(c.id)) ?? [], pay) : [];
   // Environment 80: every cast says whether his lands pay it, not only a card with a second way to cast (env 45).
-  if (c.mana_cost) detail.push(`${c.mana_cost}${(modes.length || c.action === 'cast') && pay ? pay(c.mana_cost, c.action === 'cast' ? spellFacts(c.name, c) : null) : ''}${c.action === 'cast' ? xChoiceNote(c.mana_cost, withHelpers(pay, spellFacts(c.name, c)), c.name) : ''}`);
-  detail.push(...modes);
+  const warped = warpOnly(c) && modes.find(mode => mode.startsWith('or warp for '));
+  if (warped) detail.push(`${warped.replace(/^or /u, '')}; the full cost ${c.mana_cost} isn't offered now`);
+  else if (c.mana_cost) detail.push(`${c.mana_cost}${(modes.length || c.action === 'cast') && pay ? pay(c.mana_cost, c.action === 'cast' ? spellFacts(c.name, c) : null) : ''}${c.action === 'cast' ? xChoiceNote(c.mana_cost, withHelpers(pay, spellFacts(c.name, c)), c.name) : ''}`);
+  detail.push(...modes.filter(mode => mode !== warped));
   // Environment 91: the other things a card in hand can do (cycling).
   if (c.also?.length) detail.push(...c.also.map(a => `or use its ability instead: ${a}`));
   if (c.power != null && c.toughness != null) detail.push(`${c.power}/${c.toughness}`);
