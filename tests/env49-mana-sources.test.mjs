@@ -42,12 +42,13 @@ test('Worn Powerstone pays two generic, or one with {C} left in the pool', () =>
   assert.deepEqual(one.excess, ['C'], 'the extra mana is accounted for, not refused');
 });
 
-test("a source with several mana abilities, for generic mana, stays unsupported until the ability order is verified live", () => {
+test("a source with several plain mana abilities pays generic mana (environment 104), with the ability order still unverified", () => {
   assert.equal(ABILITY_ORDER_VERIFIED, false);
   const terminate = { id: 'p80', name: 'Bloodghast Bolt', action: 'cast', mana_cost: '{1}' };
   const v = validateReply({ choice: 'p80', mana_plan: 'p12:B', auto_tap: false }, priority([crypt], [terminate]));
-  assert.equal(v.ok, false);
-  assert.match(v.error, /^Legal, but not supported by strict payment yet: p12 Blood Crypt has 2 mana abilities/u);
+  assert.equal(v.ok, true, v.error);
+  assert.equal(v.plan_set_aside, undefined);
+  assert.equal(v.args.mana_plan, 'p12:B');
 });
 
 test('a summoning-sick mana creature is refused as not legal; one that can tap pays', () => {
@@ -120,11 +121,12 @@ test('a multi-ability land pays when exactly one of its abilities fits a colored
     'Blood Crypt for {B}: the case the 2026-12-19 fixture showed');
 });
 
-test('a multi-ability land that would pay generic, or that two unpaid pips both fit, stays unsupported', () => {
-  const generic = validateReply({ choice: 'p17', mana_plan: 'p97,p13,p35:G', auto_tap: false }, priority([swamp, forest, forest2, glade], [swarm]));
-  assert.equal(generic.ok, false);
-  assert.match(generic.error, /^Legal, but not supported by strict payment yet: p35 Cinder Glade/u);
-  assert.match(generic.error, /A plan that pays Scouring Swarm: "mana_plan": "(?=[^"]*p97)(?=[^"]*p13)(?=[^"]*p48)[p0-9,]+"/u, '#49: the retry is handed a plan that works');
+test('a multi-ability land that two unpaid pips both fit, or that names the wrong pip, stays unsupported', () => {
+  const generic = checkPayment({ choice: 'p17', mana_plan: 'p97,p13,p35:G', auto_tap: false }, priority([swamp, forest, forest2, glade], [swarm]));
+  assert.equal(generic.ok, true, 'environment 104: the last land pays the {1}');
+  assert.equal(generic.wire, 'p97,p13,p35:1');
+  const retry = validateReply({ choice: 'p17', mana_plan: 'p35,p97,p13', auto_tap: false }, priority([swamp, forest, forest2, { ...glade, rules: ['{T}: Add {C}.', '{T}, Pay 1 life: Add {R} or {G}.'] }], [swarm]));
+  assert.match(retry.error, /A plan that pays Scouring Swarm: "mana_plan": "(?=[^"]*p97)(?=[^"]*p13)(?=[^"]*p48)[p0-9,]+"/u, '#49: the retry is handed a plan that works');
   const both = checkPayment({ choice: 'p90', mana_plan: 'p35:R,p13', auto_tap: false }, priority([glade, forest], [gruul]));
   assert.equal(both.kind, 'unsupported');
   const wrong = checkPayment({ choice: 'p15', mana_plan: 'p97,p35:G,p13', auto_tap: false }, priority([swamp, glade, forest], [devil]));

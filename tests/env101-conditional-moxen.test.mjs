@@ -91,7 +91,10 @@ test('a cast offered only for warp shows the warp cost, not the full one', () =>
   assert.doesNotMatch(line(p), /not payable/u);
   const casting = startedCasting(p, { args: { choice: 'p13' } }, 'x', 'steve', 1);
   assert.equal(casting.alt.cost, '{U/R}', 'the payment steps count what he really owes');
-  assert.match(validateReply({ choice: 'p13', mana_plan: 'p61', auto_tap: false, why: 'x' }, p).error, /warp cost only/u);
+  // Environment 104: the plan is set aside for auto-tap instead of costing him the cast.
+  const move = validateReply({ choice: 'p13', mana_plan: 'p61', auto_tap: false, why: 'x' }, p);
+  assert.deepEqual(move.args, { choice: 'p13' });
+  assert.match(move.plan_set_aside.reason, /warp cost only/u);
 });
 
 test('with both casts offered each cost is checked, and the pick decides what is owed', () => {

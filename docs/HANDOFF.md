@@ -4,6 +4,14 @@ Updated December 25, 2026. Resume in the **Magic Steve** checkout on branch `mag
 
 ## Next session
 
+Environment 104, mana plans that cost him the spell (December 26; [MAGIC.md](MAGIC.md#magic-table)). **Needs a server restart; no bridge change.** From GPT's set `d96cc3d4` on 103 (6-1 against Azorius Control): 42 payment refusals, and seven decisions lost to them (Persist, Bitter Triumph, Krang, Emry).
+- **Built:** two-color lands pay generic mana in a plan. A payable cast whose plan strict payment can't carry goes to auto-tap; it is recorded, counted apart in the model bench, and told to him.
+- **Kept:** when a working strict plan exists he is still handed that one, because a plan may be keeping a land untapped.
+- **Replayed:** all 42. 39 now go through (16 with his plan, 23 set aside), including all seven lost decisions; 3 stay refused. No plan accepted before changed, over 376 games.
+- **Live, scratch XMage games:** two-color plans matched in every order, with nothing cancelled, and Emry was cast at her affinity cost. Not tried: a game with a model.
+- **Bench:** GPT's set ran on 103; Gemma and OSS run on 104. Freeze 104 until both are done.
+- **Still open:** Castle Garenbrig's six mana costs {2}{G}{G}, and the bridge taps the other lands first (Primeval Titan cancelled eight times since December 23).
+
 Model bench: failure evidence and thinking levels (December 26; [MAGIC.md](MAGIC.md#model-bench)). **Needs a server restart; no environment number, no bridge change.** Built before freezing 103 to compare GPT, Gemma and OSS.
 - **Checked:** with no thinking setting, the planner and executor requests are byte for byte the ones 103 sent, on both the local and OpenAI paths.
 - **Not tried:** a live call with thinking on, whether Gemma obeys Unsloth's thinking limit, and OSS at any level.

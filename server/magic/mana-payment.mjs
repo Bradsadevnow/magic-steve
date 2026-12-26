@@ -442,6 +442,17 @@ export function checkPayment(reply, p) {
         wire.push(`${id}:${fits[0].index}`);
         continue;
       }
+      // Environment 104: for generic mana every "{T}: Add one mana" ability pays the same, so the unverified order can't
+      // matter. Only when no unpaid pip takes any of them, and only when every ability is that plain: a pain land's
+      // second ability costs life. (GPT lost Persist and Bitter Triumph to this, 2026-12-26_22-07-47 #87, #89, #192-194.)
+      const plain = source.abilities.every(a => a.supported && a.produces.length === 1);
+      const named = color ? source.abilities.find(a => a.produces?.[0] === color) : source.abilities[0];
+      if (!fits.length && plain && named) {
+        produced.push(...named.produces);
+        perEntry.push(named.produces);
+        wire.push(`${id}:${named.index}`);
+        continue;
+      }
       const pip = fits.length === 1 ? ` At this point in the plan it can only pay {${fits[0].produces[0]}}: name it "${id}:${fits[0].produces[0]}".` : '';
       return bad('unsupported', `${source.reason}.${pip} Move it to where it pays an unpaid colored pip, name other sources, or leave mana_plan out to let auto-tap use it.`);
     }
@@ -454,7 +465,7 @@ export function checkPayment(reply, p) {
     wire.push(source.abilities.length > 1 ? `${id}:${pick[0].index}` : id);
   }
   const paid = coverCost(cost, produced);
-  if (!paid.ok) return bad('illegal', `${entries.join(',')} makes {${produced.join('}{')}}, which doesn't pay ${cast.name} ${cost}: missing ${paid.short.map(x => /^[WUBRGC]$/u.test(x) ? `{${x}}` : x).join(', ')}.`);
+  if (!paid.ok) return { short: true, ...bad('illegal', `${entries.join(',')} makes {${produced.join('}{')}}, which doesn't pay ${cast.name} ${cost}: missing ${paid.short.map(x => /^[WUBRGC]$/u.test(x) ? `{${x}}` : x).join(', ')}.`) };
   // Each source the bridge taps answers one payment prompt; once the cost is paid there is no prompt left for the rest.
   // With an optional extra cost the rest of the plan pays that, and auto-tap covers whatever the plan leaves out.
   const topUp = hasExtraCost(cast, p.board);
@@ -466,6 +477,24 @@ export function checkPayment(reply, p) {
     }
   }
   return { ok: true, kind: 'ok', entries, produced, excess: topUp ? [] : paid.excess, wire: wire.join(','), ...(topUp && { topUp: true }) };
+}
+
+/**
+ * Environment 104: why his plan can be set aside and the cast paid by auto-tap, or null when the refusal stands.
+ * `state` is what the cast line says about paying ("payable", "unchecked", "not_payable"). A plan is set aside only when
+ * strict payment can't pay this cast at all: with a working plan in reach he is still handed that one, because a plan may
+ * be keeping a land untapped. A plan naming a tapped or missing source is his mistake and stays refused; one that is only
+ * short of the printed cost is set aside when the cast is payable, because the check doesn't read discounts.
+ */
+export function setAsidePlan(reply, p, state) {
+  const check = checkPayment(reply, p);
+  if (check.ok || !['unsupported', 'illegal'].includes(check.kind)) return null;
+  const cast = castChoice(p, reply.choice);
+  if (!cast) return null;
+  if (check.kind === 'illegal' ? !(check.short && state === 'payable') : state === 'not_payable') return null;
+  const unreadable = cast.also?.length || warpOnly(cast);
+  if (!unreadable && planFromSources(cast.mana_cost ?? '', p.board)) return null;
+  return { plan: reply.mana_plan, name: cast.name, kind: check.kind, reason: check.short ? `it was checked against the printed cost, ${cast.mana_cost}, not the lower cost you pay now` : check.message };
 }
 
 /** The refusal text Steve sees, with his usable sources when the plan itself was the problem. */

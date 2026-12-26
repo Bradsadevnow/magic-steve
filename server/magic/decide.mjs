@@ -57,7 +57,7 @@ const handFacts = (c, board) => {
   return out;
 };
 import { lessonLine } from './lessons.mjs';
-import { hasExtraCost, hasPayment, paymentError, paymentFields, planFromSources } from './mana-payment.mjs';
+import { castChoice, hasExtraCost, hasPayment, paymentError, paymentFields, planFromSources, setAsidePlan } from './mana-payment.mjs';
 import { addCosts, additionalCostAsk, costParts as castingParts, describeSpell, partsText, spellFacts, totalCost } from './payment-context.mjs';
 import { magicIdentity } from './identity.mjs';
 import { mulliganLines, openingManaLines } from './opening-mana.mjs';
@@ -406,7 +406,10 @@ export const TABLE_ENV_VERSION = 40;
 // upkeep (lost at 20 life, 2026-12-26_18-37-48), and another permanent's affinity no longer makes his X unverified.
 // Environment 103: "yes" to a bill that loses the game unpaid (a Pact) is always sent to XMage, whatever his visible mana
 // adds up to. Brad's rule: weigh what a guard takes away; this one could only hurt him.
-export const ENV_VERSION = 103;
+// Environment 104: a mana plan he can't use no longer costs him the spell. A land with two plain mana abilities pays generic
+// in a plan, and a payable cast whose plan strict payment can't carry goes to auto-tap, recorded and told to him (GPT,
+// run d96cc3d4: 42 refusals, seven decisions lost).
+export const ENV_VERSION = 104;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -2065,6 +2068,16 @@ export function paymentCheck(battlefield = [], manaPool = {}, graveyard = []) {
   return check;
 }
 
+/** What the cast line says about paying this choice: "payable", "unchecked" or "not_payable". */
+export function castPayState(p, choice) {
+  const cast = castChoice(p, choice);
+  const seat = (p?.board ?? []).find(s => s?.is_you);
+  if (!cast || !seat) return 'unchecked';
+  const card = [...(seat.hand ?? []), ...(seat.graveyard ?? []), ...(seat.exile ?? [])].find(c => String(c.id) === String(cast.id)) ?? cast;
+  const cost = (warpOnly(cast) && warpCost(card.rules)) || cast.mana_cost || '';
+  return paymentCheck(seat.battlefield, seat.mana_pool ?? {}, seat.graveyard ?? [])(cost, spellFacts(cast.name, card)).state;
+}
+
 export function paymentNote(battlefield = [], manaPool = {}, graveyard = []) {
   const check = paymentCheck(battlefield, manaPool, graveyard);
   return (cost, spell = null) => { const r = check(cost, spell); return r.state === 'unchecked' && !/maybe payable/u.test(r.note) ? '' : r.note; };
@@ -3136,7 +3149,15 @@ export function validateReply(reply, p) {
       return { ok: false, error: 'A payment cannot be combined with another action.' };
     }
     const error = paymentError({ ...reply, choice }, p);
-    if (error) return { ok: false, error };
+    if (error) {
+      // Environment 104: a cast he can pay isn't lost to a plan strict payment can't carry. The rest of the checks run as if
+      // he had left the plan out, the move says what was set aside, and play.mjs tells him.
+      const aside = setAsidePlan({ ...reply, choice }, p, castPayState(p, choice));
+      if (!aside) return { ok: false, error };
+      const { mana_plan: _, auto_tap: __, ...rest } = reply;
+      const move = validateReply(rest, p);
+      return move.ok ? { ...move, plan_set_aside: aside } : move;
+    }
     return { ok: true, verb: 'mtg_choose', args: { choice, ...paymentFields(reply) }, passed: false, why };
   }
 

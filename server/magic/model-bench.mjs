@@ -29,7 +29,7 @@ export function decisionKind(row) {
 const GOOD = new Set(['ok', 'reconsider', 'overridden', 'situation_reconsider', 'situation_superseded', 'stale_state']);
 
 function emptyPhase() {
-  return { asked: 0, first_try: 0, never: 0, calls: 0, seconds: [], thinking: [], answer: [], sources: {}, limits: {}, observed: {}, attributed: {}, repaired: 0, examples: [] };
+  return { asked: 0, first_try: 0, never: 0, calls: 0, seconds: [], thinking: [], answer: [], sources: {}, limits: {}, observed: {}, attributed: {}, repaired: 0, plans_set_aside: 0, examples: [] };
 }
 
 function addRow(phase, row, game, settled) {
@@ -51,6 +51,8 @@ function addRow(phase, row, game, settled) {
   for (const attempt of attempts) {
     // Readable only after our repair: a format slip by the model, counted apart from a clean answer.
     if (attempt.repaired) phase.repaired += 1;
+    // Environment 104: a legal cast whose mana plan our strict payment couldn't carry. The harness's limit, not a slip.
+    if (attempt.plan_set_aside) phase.plans_set_aside += 1;
     const call = attempt.call != null ? row.calls?.[attempt.call] : null;
     const failure = observedFailure(attempt, call);
     if (!failure) continue;
@@ -96,6 +98,7 @@ export function benchMarkdown(arms) {
     for (const { name, bench } of arms) {
       const p = bench[phase];
       out.push('', `**${name}**`, `- Configured: ${counts(p.limits)}`, `- Thinking counted by: ${counts(p.sources)}`, `- Observed failures: ${counts(p.observed)}`, `- Probable causes: ${counts(p.attributed)}`);
+      if (p.plans_set_aside) out.push(`- Mana plans we couldn't use, so the game picked the lands: ${p.plans_set_aside}`);
     }
   }
   out.push('', '## Executor by kind of decision', '', '| Arm | Kind | Asked | Clean first try | Never usable | Median seconds | Median thinking tokens |', '|---|---|---:|---:|---:|---:|---:|');

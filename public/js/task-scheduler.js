@@ -109,6 +109,7 @@ export function renderWireSteve(document, trace, { decisionN = null, turn = null
       const value = Array.isArray(evidence) ? evidence.map(card => nameOf(card.id)).join(', ') : evidence?.mana_plan?.split(',').map(nameOf).join(', ');
       details.append(el('p', 'ws-text', `${name} · ${value || '—'}`));
     }
+    if (payment.set_aside) details.append(el('p', 'ws-text', `Plan set aside, the game picked the lands · ${payment.set_aside.reason}`));
     if (payment.transmitted) details.append(el('p', 'ws-text',
       `Automatic payment · ${payment.transmitted.auto_tap === false ? 'Disabled' : 'Allowed'}`));
     for (const [label, ids] of [['Missing sources', observed?.missing], ['Unexpected sources', observed?.unexpected?.map(card => card.id)]]) {

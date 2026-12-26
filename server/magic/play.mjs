@@ -231,6 +231,11 @@ export function lostBlockLine(b) {
   return `Your block "${b.blockers}" was refused by the game (${b.error}), and the declare-blockers step closed with it: no block was declared that combat.`;
 }
 
+/** Environment 104: his plan was set aside and the game picked the sources. */
+export function asidePlanLine(b) {
+  return `Your mana plan "${b.plan}" for ${b.name} couldn't be used (${String(b.reason).split(/(?<=\.)\s/u)[0].replace(/\.$/u, '')}), so the game picked which sources to tap. The spell was still sent.`;
+}
+
 export function startedCasting(p, move, why, by, n) {
   if (!isPriority(p) || move?.args?.choice == null) return null;
   const c = (p.choices || []).find((x) => String(x.id ?? x.index) === String(move.args.choice));
@@ -1322,6 +1327,7 @@ async function playGameLoop({
   let altCostWatch = null;          // an alternative cost he picked, until XMage accepts or cancels it (environment 46)
   let cancelled = null;             // a spell he started and passed inside, for the next priority prompt (environment 48)
   let cancelledNote = null;
+  let asidePlan = null;   // a mana plan set aside for auto-tap, told at his next prompt (environment 104)
   let lostBlock = null;   // a block the game refused after its step had closed, told at his next prompt
   const cancelCounts = new Map();
   const cancelWhy = new Map();
@@ -1865,6 +1871,11 @@ async function playGameLoop({
           prompt = `=== PAYING ===\n${paying.join('\n')}\n\n${prompt}`;
         }
         if (cancelledNote) prompt = `=== LAST ATTEMPT ===\n${cancelledCastLine(cancelledNote)}\n\n${prompt}`;
+        if (asidePlan) {
+          prompt = `=== LAST PAYMENT ===\n${asidePlanLine(asidePlan)}\n\n${prompt}`;
+          row.told_plan_set_aside = asidePlan.n;
+          asidePlan = null;
+        }
         if (lostBlock) {
           prompt = `=== LAST ATTEMPT ===\n${lostBlockLine(lostBlock)}\n\n${prompt}`;
           row.told_block_not_declared = lostBlock.n;
@@ -1977,7 +1988,8 @@ async function playGameLoop({
 
       function notePayment(attempt, reply, validated, execution) {
         if (!hasPayment(reply) && !execution) return;
-        const payment = { requested: paymentFields(reply), validated: validated?.ok ? paymentFields(validated.args) : null,
+        const payment = { requested: paymentFields(reply), validated: validated?.ok && hasPayment(validated.args) ? paymentFields(validated.args) : null,
+          ...(validated?.plan_set_aside && { set_aside: validated.plan_set_aside }),
           authorized: null, transmitted: null, observed: null, ...execution };
         attempt.payment = payment;
         (row.delegated_payments ||= []).push({ ...payment, attempt: attempt.n ?? null, choice: reply.choice });
@@ -2110,6 +2122,8 @@ async function playGameLoop({
               notePayment(a, parsed.reply, v);
             } else {
               a.move = { verb: v.verb, args: v.args };
+              // Counted apart from a clean payment: our limit, not a repaired reply (model bench).
+              if (v.plan_set_aside) a.plan_set_aside = v.plan_set_aside;
               let changed = await revalidate(parsed.reply, a);
               // Coaching only: Brad sees the legal proposal before it goes in.
               const verdict = !changed && control?.review ? await control.review({ p, row, attempt: a, move: a.move, why: v.why }) : null;
@@ -2162,6 +2176,7 @@ async function playGameLoop({
                   } else {
                     a.result = 'ok';
                     moved = { passed: v.passed, next: r.fetched };
+                    if (v.plan_set_aside) asidePlan = { ...v.plan_set_aside, n: row.n };
                     // Environment 79: a keep list starts a run; a single keep-pick choice still counts toward what's kept.
                     if (v.keep) keepRun = { fromList: true, queue: v.keep.slice(1), kept: [v.keep[0]], ending: false };
                     else if (keepPick(p) && !v.passed && v.args?.choice != null) {
