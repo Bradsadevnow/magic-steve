@@ -1,0 +1,803 @@
+{
+ "about": "60 main-phase decisions from GPT's six winning games (run d96cc3d4, env 103), picked at random with a fixed seed before any Gemma run. Right means the same play as GPT, not a verified best play.",
+ "scenarios": [
+  {
+   "id": "2026-12-26_22-00-38_knowledge#21",
+   "kind": "gpt",
+   "game": "2026-12-26_22-00-38_knowledge",
+   "n": 21,
+   "label": "22-00-38",
+   "why": "GPT chose activate Misty Rainforest",
+   "correct": [
+    {
+     "choice": "p20"
+    }
+   ]
+  },
+  {
+   "id": "2026-12-26_21-41-28_knowledge#329",
+   "kind": "gpt",
+   "game": "2026-12-26_21-41-28_knowledge",
+   "n": 329,
+   "label": "21-41-28",
+   "why": "GPT chose cast Mox Opal",
+   "correct": [
+    {
+     "choice": "p64"
+    }
+   ]
+  },
+  {
+   "id": "2026-12-26_22-07-47_knowledge#201",
+   "kind": "gpt",
+   "game": "2026-12-26_22-07-47_knowledge",
+   "n": 201,
+   "label": "22-07-47",
+   "why": "GPT chose to pass",
+   "correct": [
+    {
+     "verb": "mtg_pass"
+    }
+   ]
+  },
+  {
+   "id": "2026-12-26_22-07-47_knowledge#28",
+   "kind": "gpt",
+   "game": "2026-12-26_22-07-47_knowledge",
+   "n": 28,
+   "label": "22-07-47",
+   "why": "GPT chose cast Bitter Reunion",
+   "correct": [
+    {
+     "choice": "p12"
+    },
+    {
+     "choice": "p25"
+    }
+   ]
+  },
+  {
+   "id": "2026-12-26_22-07-47_knowledge#6",
+   "kind": "gpt",
+   "game": "2026-12-26_22-07-47_knowledge",
+   "n": 6,
+   "label": "22-07-47",
+   "why": "GPT chose land Bloodstained Mire",
+   "correct": [
+    {
+     "choice": "p13"
+    },
+    {
+     "choice": "p14"
+    }
+   ]
+  },
+  {
+   "id": "2026-12-26_22-00-38_knowledge#7",
+   "kind": "gpt",
+   "game": "2026-12-26_22-00-38_knowledge",
+   "n": 7,
+   "label": "22-00-38",
+   "why": "GPT chose land Steam Vents",
+   "correct": [
+    {
+     "choice": "p23"
+    }
+   ]
+  },
+  {
+   "id": "2026-12-26_22-00-38_knowledge#63",
+   "kind": "gpt",
+   "game": "2026-12-26_22-00-38_knowledge",
+   "n": 63,
+   "label": "22-00-38",
+   "why": "GPT chose cast Mox Opal",
+   "correct": [
+    {
+     "choice": "p21"
+    }
+   ]
+  },
+  {
+   "id": "2026-12-26_21-41-28_knowledge#92",
+   "kind": "gpt",
+   "game": "2026-12-26_21-41-28_knowledge",
+   "n": 92,
+   "label": "21-41-28",
+   "why": "GPT chose cast Mox Amber",
+   "correct": [
+    {
+     "choice": "p62"
+    }
+   ]
+  },
+  {
+   "id": "2026-12-26_22-14-47_knowledge#139",
+   "kind": "gpt",
+   "game": "2026-12-26_22-14-47_knowledge",
+   "n": 139,
+   "label": "22-14-47",
+   "why": "GPT chose to pass",
+   "correct": [
+    {
+     "verb": "mtg_pass"
+    }
+   ]
+  },
+  {
+   "id": "2026-12-26_22-07-47_knowledge#94",
+   "kind": "gpt",
+   "game": "2026-12-26_22-07-47_knowledge",
+   "n": 94,
+   "label": "22-07-47",
+   "why": "GPT chose land Dwarven Mine",
+   "correct": [
+    {
+     "choice": "p39"
+    }
+   ]
+  },
+  {
+   "id": "2026-12-26_21-41-28_knowledge#60",
+   "kind": "gpt",
+   "game": "2026-12-26_21-41-28_knowledge",
+   "n": 60,
+   "label": "21-41-28",
+   "why": "GPT chose cast Engineered Explosives",
+   "correct": [
+    {
+     "choice": "p40"
+    }
+   ]
+  },
+  {
+   "id": "2026-12-26_21-41-28_knowledge#335",
+   "kind": "gpt",
+   "game": "2026-12-26_21-41-28_knowledge",
+   "n": 335,
+   "label": "21-41-28",
+   "why": "GPT chose to pass",
+   "correct": [
+    {
+     "verb": "mtg_pass"
+    }
+   ]
+  },
+  {
+   "id": "2026-12-26_22-00-38_knowledge#53",
+   "kind": "gpt",
+   "game": "2026-12-26_22-00-38_knowledge",
+   "n": 53,
+   "label": "22-00-38",
+   "why": "GPT chose cast Mox Opal",
+   "correct": [
+    {
+     "choice": "p57"
+    }
+   ]
+  },
+  {
+   "id": "2026-12-26_22-18-15_knowledge#32",
+   "kind": "gpt",
+   "game": "2026-12-26_22-18-15_knowledge",
+   "n": 32,
+   "label": "22-18-15",
+   "why": "GPT chose to pass",
+   "correct": [
+    {
+     "verb": "mtg_pass"
+    }
+   ]
+  },
+  {
+   "id": "2026-12-26_22-07-47_knowledge#142",
+   "kind": "gpt",
+   "game": "2026-12-26_22-07-47_knowledge",
+   "n": 142,
+   "label": "22-07-47",
+   "why": "GPT chose to pass",
+   "correct": [
+    {
+     "verb": "mtg_pass"
+    }
+   ]
+  },
+  {
+   "id": "2026-12-26_22-07-47_knowledge#151",
+   "kind": "gpt",
+   "game": "2026-12-26_22-07-47_knowledge",
+   "n": 151,
+   "label": "22-07-47",
+   "why": "GPT chose activate Bitter Reunion",
+   "correct": [
+    {
+     "choice": "p25"
+    }
+   ]
+  },
+  {
+   "id": "2026-12-26_22-00-38_knowledge#107",
+   "kind": "gpt",
+   "game": "2026-12-26_22-00-38_knowledge",
+   "n": 107,
+   "label": "22-00-38",
+   "why": "GPT chose cast Engineered Explosives",
+   "correct": [
+    {
+     "choice": "p41"
+    },
+    {
+     "choice": "p43"
+    }
+   ]
+  },
+  {
+   "id": "2026-12-26_22-14-47_knowledge#9",
+   "kind": "gpt",
+   "game": "2026-12-26_22-14-47_knowledge",
+   "n": 9,
+   "label": "22-14-47",
+   "why": "GPT chose cast Green Sun's Zenith",
+   "correct": [
+    {
+     "choice": "p11"
+    }
+   ]
+  },
+  {
+   "id": "2026-12-26_21-41-28_knowledge#274",
+   "kind": "gpt",
+   "game": "2026-12-26_21-41-28_knowledge",
+   "n": 274,
+   "label": "21-41-28",
+   "why": "GPT chose cast Mox Amber",
+   "correct": [
+    {
+     "choice": "p62"
+    }
+   ]
+  },
+  {
+   "id": "2026-12-26_22-04-09_knowledge#74",
+   "kind": "gpt",
+   "game": "2026-12-26_22-04-09_knowledge",
+   "n": 74,
+   "label": "22-04-09",
+   "why": "GPT chose to pass",
+   "correct": [
+    {
+     "verb": "mtg_pass"
+    }
+   ]
+  },
+  {
+   "id": "2026-12-26_21-41-28_knowledge#102",
+   "kind": "gpt",
+   "game": "2026-12-26_21-41-28_knowledge",
+   "n": 102,
+   "label": "21-41-28",
+   "why": "GPT chose cast Claws of Gix",
+   "correct": [
+    {
+     "choice": "p11"
+    }
+   ]
+  },
+  {
+   "id": "2026-12-26_22-04-09_knowledge#84",
+   "kind": "gpt",
+   "game": "2026-12-26_22-04-09_knowledge",
+   "n": 84,
+   "label": "22-04-09",
+   "why": "GPT chose activate Wrenn and Six",
+   "correct": [
+    {
+     "choice": "p15"
+    }
+   ]
+  },
+  {
+   "id": "2026-12-26_22-07-47_knowledge#134",
+   "kind": "gpt",
+   "game": "2026-12-26_22-07-47_knowledge",
+   "n": 134,
+   "label": "22-07-47",
+   "why": "GPT chose activate Wooded Foothills",
+   "correct": [
+    {
+     "choice": "p73"
+    }
+   ]
+  },
+  {
+   "id": "2026-12-26_22-18-15_knowledge#29",
+   "kind": "gpt",
+   "game": "2026-12-26_22-18-15_knowledge",
+   "n": 29,
+   "label": "22-18-15",
+   "why": "GPT chose land Simic Growth Chamber",
+   "correct": [
+    {
+     "choice": "p12"
+    }
+   ]
+  },
+  {
+   "id": "2026-12-26_22-04-09_knowledge#69",
+   "kind": "gpt",
+   "game": "2026-12-26_22-04-09_knowledge",
+   "n": 69,
+   "label": "22-04-09",
+   "why": "GPT chose activate Wrenn and Six",
+   "correct": [
+    {
+     "choice": "p15"
+    }
+   ]
+  },
+  {
+   "id": "2026-12-26_22-07-47_knowledge#153",
+   "kind": "gpt",
+   "game": "2026-12-26_22-07-47_knowledge",
+   "n": 153,
+   "label": "22-07-47",
+   "why": "GPT chose activate Reflection of Kiki-Jiki",
+   "correct": [
+    {
+     "choice": "p133"
+    }
+   ]
+  },
+  {
+   "id": "2026-12-26_22-07-47_knowledge#147",
+   "kind": "gpt",
+   "game": "2026-12-26_22-07-47_knowledge",
+   "n": 147,
+   "label": "22-07-47",
+   "why": "GPT chose activate Wrenn and Six",
+   "correct": [
+    {
+     "choice": "p77"
+    }
+   ]
+  },
+  {
+   "id": "2026-12-26_22-14-47_knowledge#7",
+   "kind": "gpt",
+   "game": "2026-12-26_22-14-47_knowledge",
+   "n": 7,
+   "label": "22-14-47",
+   "why": "GPT chose to pass",
+   "correct": [
+    {
+     "verb": "mtg_pass"
+    }
+   ]
+  },
+  {
+   "id": "2026-12-26_22-18-15_knowledge#103",
+   "kind": "gpt",
+   "game": "2026-12-26_22-18-15_knowledge",
+   "n": 103,
+   "label": "22-18-15",
+   "why": "GPT chose land Sunken Citadel",
+   "correct": [
+    {
+     "choice": "p14"
+    },
+    {
+     "choice": "p76"
+    }
+   ]
+  },
+  {
+   "id": "2026-12-26_21-41-28_knowledge#3",
+   "kind": "gpt",
+   "game": "2026-12-26_21-41-28_knowledge",
+   "n": 3,
+   "label": "21-41-28",
+   "why": "GPT chose land Breeding Pool",
+   "correct": [
+    {
+     "choice": "p10"
+    }
+   ]
+  },
+  {
+   "id": "2026-12-26_21-41-28_knowledge#181",
+   "kind": "gpt",
+   "game": "2026-12-26_21-41-28_knowledge",
+   "n": 181,
+   "label": "21-41-28",
+   "why": "GPT chose activate Engineered Explosives",
+   "correct": [
+    {
+     "choice": "p58"
+    }
+   ]
+  },
+  {
+   "id": "2026-12-26_21-41-28_knowledge#54",
+   "kind": "gpt",
+   "game": "2026-12-26_21-41-28_knowledge",
+   "n": 54,
+   "label": "21-41-28",
+   "why": "GPT chose to pass",
+   "correct": [
+    {
+     "verb": "mtg_pass"
+    }
+   ]
+  },
+  {
+   "id": "2026-12-26_22-07-47_knowledge#62",
+   "kind": "gpt",
+   "game": "2026-12-26_22-07-47_knowledge",
+   "n": 62,
+   "label": "22-07-47",
+   "why": "GPT chose land Raucous Theater",
+   "correct": [
+    {
+     "choice": "p65"
+    }
+   ]
+  },
+  {
+   "id": "2026-12-26_21-41-28_knowledge#47",
+   "kind": "gpt",
+   "game": "2026-12-26_21-41-28_knowledge",
+   "n": 47,
+   "label": "21-41-28",
+   "why": "GPT chose cast Tormod's Crypt",
+   "correct": [
+    {
+     "choice": "p34"
+    }
+   ]
+  },
+  {
+   "id": "2026-12-26_22-04-09_knowledge#73",
+   "kind": "gpt",
+   "game": "2026-12-26_22-04-09_knowledge",
+   "n": 73,
+   "label": "22-04-09",
+   "why": "GPT chose land Wooded Foothills",
+   "correct": [
+    {
+     "choice": "p14"
+    }
+   ]
+  },
+  {
+   "id": "2026-12-26_22-00-38_knowledge#12",
+   "kind": "gpt",
+   "game": "2026-12-26_22-00-38_knowledge",
+   "n": 12,
+   "label": "22-00-38",
+   "why": "GPT chose cast Haywire Mite",
+   "correct": [
+    {
+     "choice": "p19"
+    }
+   ]
+  },
+  {
+   "id": "2026-12-26_21-41-28_knowledge#107",
+   "kind": "gpt",
+   "game": "2026-12-26_21-41-28_knowledge",
+   "n": 107,
+   "label": "21-41-28",
+   "why": "GPT chose cast Engineered Explosives",
+   "correct": [
+    {
+     "choice": "p58"
+    }
+   ]
+  },
+  {
+   "id": "2026-12-26_22-04-09_knowledge#91",
+   "kind": "gpt",
+   "game": "2026-12-26_22-04-09_knowledge",
+   "n": 91,
+   "label": "22-04-09",
+   "why": "GPT chose cast Indomitable Creativity",
+   "correct": [
+    {
+     "choice": "p57"
+    }
+   ]
+  },
+  {
+   "id": "2026-12-26_22-07-47_knowledge#197",
+   "kind": "gpt",
+   "game": "2026-12-26_22-07-47_knowledge",
+   "n": 197,
+   "label": "22-07-47",
+   "why": "GPT chose activate Wrenn and Six",
+   "correct": [
+    {
+     "choice": "p77"
+    }
+   ]
+  },
+  {
+   "id": "2026-12-26_22-00-38_knowledge#9",
+   "kind": "gpt",
+   "game": "2026-12-26_22-00-38_knowledge",
+   "n": 9,
+   "label": "22-00-38",
+   "why": "GPT chose cast Mox Opal",
+   "correct": [
+    {
+     "choice": "p21"
+    }
+   ]
+  },
+  {
+   "id": "2026-12-26_22-04-09_knowledge#138",
+   "kind": "gpt",
+   "game": "2026-12-26_22-04-09_knowledge",
+   "n": 138,
+   "label": "22-04-09",
+   "why": "GPT chose cast Thoughtseize",
+   "correct": [
+    {
+     "choice": "p70"
+    }
+   ]
+  },
+  {
+   "id": "2026-12-26_22-14-47_knowledge#20",
+   "kind": "gpt",
+   "game": "2026-12-26_22-14-47_knowledge",
+   "n": 20,
+   "label": "22-14-47",
+   "why": "GPT chose land Simic Growth Chamber",
+   "correct": [
+    {
+     "choice": "p14"
+    }
+   ]
+  },
+  {
+   "id": "2026-12-26_22-04-09_knowledge#141",
+   "kind": "gpt",
+   "game": "2026-12-26_22-04-09_knowledge",
+   "n": 141,
+   "label": "22-04-09",
+   "why": "GPT chose to pass",
+   "correct": [
+    {
+     "verb": "mtg_pass"
+    }
+   ]
+  },
+  {
+   "id": "2026-12-26_22-04-09_knowledge#151",
+   "kind": "gpt",
+   "game": "2026-12-26_22-04-09_knowledge",
+   "n": 151,
+   "label": "22-04-09",
+   "why": "GPT chose to pass",
+   "correct": [
+    {
+     "verb": "mtg_pass"
+    }
+   ]
+  },
+  {
+   "id": "2026-12-26_22-04-09_knowledge#127",
+   "kind": "gpt",
+   "game": "2026-12-26_22-04-09_knowledge",
+   "n": 127,
+   "label": "22-04-09",
+   "why": "GPT chose cast Persist",
+   "correct": [
+    {
+     "choice": "p66"
+    }
+   ]
+  },
+  {
+   "id": "2026-12-26_22-14-47_knowledge#6",
+   "kind": "gpt",
+   "game": "2026-12-26_22-14-47_knowledge",
+   "n": 6,
+   "label": "22-14-47",
+   "why": "GPT chose land Boseiju, Who Endures",
+   "correct": [
+    {
+     "choice": "p10"
+    },
+    {
+     "choice": "p20"
+    }
+   ]
+  },
+  {
+   "id": "2026-12-26_22-04-09_knowledge#58",
+   "kind": "gpt",
+   "game": "2026-12-26_22-04-09_knowledge",
+   "n": 58,
+   "label": "22-04-09",
+   "why": "GPT chose activate Wooded Foothills",
+   "correct": [
+    {
+     "choice": "p14"
+    }
+   ]
+  },
+  {
+   "id": "2026-12-26_22-18-15_knowledge#6",
+   "kind": "gpt",
+   "game": "2026-12-26_22-18-15_knowledge",
+   "n": 6,
+   "label": "22-18-15",
+   "why": "GPT chose land Castle Garenbrig",
+   "correct": [
+    {
+     "choice": "p18"
+    }
+   ]
+  },
+  {
+   "id": "2026-12-26_22-00-38_knowledge#68",
+   "kind": "gpt",
+   "game": "2026-12-26_22-00-38_knowledge",
+   "n": 68,
+   "label": "22-00-38",
+   "why": "GPT chose cast Emry, Lurker of the Loch",
+   "correct": [
+    {
+     "choice": "p39"
+    }
+   ]
+  },
+  {
+   "id": "2026-12-26_22-00-38_knowledge#72",
+   "kind": "gpt",
+   "game": "2026-12-26_22-00-38_knowledge",
+   "n": 72,
+   "label": "22-00-38",
+   "why": "GPT chose to pass",
+   "correct": [
+    {
+     "verb": "mtg_pass"
+    }
+   ]
+  },
+  {
+   "id": "2026-12-26_22-04-09_knowledge#57",
+   "kind": "gpt",
+   "game": "2026-12-26_22-04-09_knowledge",
+   "n": 57,
+   "label": "22-04-09",
+   "why": "GPT chose land Wooded Foothills",
+   "correct": [
+    {
+     "choice": "p14"
+    }
+   ]
+  },
+  {
+   "id": "2026-12-26_22-00-38_knowledge#47",
+   "kind": "gpt",
+   "game": "2026-12-26_22-00-38_knowledge",
+   "n": 47,
+   "label": "22-00-38",
+   "why": "GPT chose cast Mishra's Bauble",
+   "correct": [
+    {
+     "choice": "p52"
+    }
+   ]
+  },
+  {
+   "id": "2026-12-26_22-00-38_knowledge#77",
+   "kind": "gpt",
+   "game": "2026-12-26_22-00-38_knowledge",
+   "n": 77,
+   "label": "22-00-38",
+   "why": "GPT chose to pass",
+   "correct": [
+    {
+     "verb": "mtg_pass"
+    }
+   ]
+  },
+  {
+   "id": "2026-12-26_22-14-47_knowledge#75",
+   "kind": "gpt",
+   "game": "2026-12-26_22-14-47_knowledge",
+   "n": 75,
+   "label": "22-14-47",
+   "why": "GPT chose land Forest",
+   "correct": [
+    {
+     "choice": "p41"
+    }
+   ]
+  },
+  {
+   "id": "2026-12-26_22-14-47_knowledge#61",
+   "kind": "gpt",
+   "game": "2026-12-26_22-14-47_knowledge",
+   "n": 61,
+   "label": "22-14-47",
+   "why": "GPT chose land Castle Garenbrig",
+   "correct": [
+    {
+     "choice": "p32"
+    }
+   ]
+  },
+  {
+   "id": "2026-12-26_22-18-15_knowledge#61",
+   "kind": "gpt",
+   "game": "2026-12-26_22-18-15_knowledge",
+   "n": 61,
+   "label": "22-18-15",
+   "why": "GPT chose land Vesuva",
+   "correct": [
+    {
+     "choice": "p79"
+    }
+   ]
+  },
+  {
+   "id": "2026-12-26_22-14-47_knowledge#62",
+   "kind": "gpt",
+   "game": "2026-12-26_22-14-47_knowledge",
+   "n": 62,
+   "label": "22-14-47",
+   "why": "GPT chose cast Arboreal Grazer",
+   "correct": [
+    {
+     "choice": "p27"
+    }
+   ]
+  },
+  {
+   "id": "2026-12-26_22-14-47_knowledge#71",
+   "kind": "gpt",
+   "game": "2026-12-26_22-14-47_knowledge",
+   "n": 71,
+   "label": "22-14-47",
+   "why": "GPT chose cast Green Sun's Zenith",
+   "correct": [
+    {
+     "choice": "p43"
+    },
+    {
+     "choice": "p45"
+    }
+   ]
+  },
+  {
+   "id": "2026-12-26_22-18-15_knowledge#14",
+   "kind": "gpt",
+   "game": "2026-12-26_22-18-15_knowledge",
+   "n": 14,
+   "label": "22-18-15",
+   "why": "GPT chose land Simic Growth Chamber",
+   "correct": [
+    {
+     "choice": "p12"
+    }
+   ]
+  },
+  {
+   "id": "2026-12-26_22-14-47_knowledge#96",
+   "kind": "gpt",
+   "game": "2026-12-26_22-14-47_knowledge",
+   "n": 96,
+   "label": "22-14-47",
+   "why": "GPT chose land Vesuva",
+   "correct": [
+    {
+     "choice": "p75"
+    }
+   ]
+  }
+ ]
+}

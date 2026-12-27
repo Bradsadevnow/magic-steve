@@ -652,6 +652,15 @@ async function main() {
       if (args.brain !== 'openai') stream = () => {};
       modelName += ` (thinking ${thinking == null ? 'as recorded' : thinking ? 'on' : 'off'}${cap ? `, ${cap} tokens` : ''})`;
     }
+    // --temperature N overrides the recorded one: a thinking model run too cold can repeat itself until its tokens run out.
+    if (args.temperature != null) {
+      const temperature = Number(args.temperature);
+      if (args.brain === 'openai') throw new Error('--temperature is for the local model.');
+      if (String(args.temperature).trim() === '' || !(temperature >= 0 && temperature <= 2)) throw new Error('Give --temperature a number from 0 to 2.');
+      const base = callModel;
+      callModel = request => base({ ...request, temperature });
+      modelName += ` (temperature ${temperature})`;
+    }
     console.log(`Model: ${modelName}`);
     const recallOverride = args['recall-config'] ? JSON.parse(fs.readFileSync(args['recall-config'], 'utf8')) : {};
     const { readScores, scoresFile } = await import('../server/magic/scores.mjs');

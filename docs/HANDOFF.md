@@ -1,17 +1,55 @@
 # Handoff
 
-Updated December 25, 2026. Resume in the **Magic Steve** checkout on branch `magic-steve`. Verify the Git root and preserve the working tree. Read [AGENTS.md](../AGENTS.md) and use the [documentation map](README.md) to find the owning guide.
+Updated December 27, 2026. Resume in the **Magic Steve** checkout on branch `magic-steve`. Verify the Git root and preserve the working tree. Read [AGENTS.md](../AGENTS.md) and use the [documentation map](README.md) to find the owning guide.
 
 ## Next session
+
+**Pinned December 27: Brad is away for a few days with the laptop.** The desktop is off the job, so no Gemma or OSS until he is back. OpenAI games work from the laptop. This section has the state; a longer copy with the desktop's notes, decklists and test results is on his flash drive, in `magic-steve-handoff-2026-12-27`.
+
+*Before playing on the laptop:* pull both repositories (Magic Steve from `github`, mage-bench `magic-steve` from Brad's fork, at `1b8584bf`), run `python scripts/build-bridge.py` if that bridge isn't built there yet, then start with `Start Steve.bat`. Git carries neither the Workshop decks (`data/`) nor the OpenAI key (`.env.local`), so check that the laptop has both. Memory stays off for these games.
+
+*Gemma's set on 104* (`1f46de9f`, thinking off, temperature 0.2): 3-6 in matches, 7-14 in games.
+
+| Opponent | Song of Creation | Indomitable Creativity | Valakut Titan | Games |
+|---|---|---|---|---|
+| Azorius Control | 2-1 | 2-0 | 2-1 | 6-2 (GPT on 103: 6-1) |
+| Jund | 0-2 | 0-2 | 0-2 | 0-6 |
+| Urza Tron | 1-2 | 0-2 | 0-2 | 1-6 |
+
+GPT has not played Jund or Tron. Playing them would show how much of those losses is the matchup and how much is Gemma.
+
+*Thinking test* (26 recorded decisions, most picked because he missed them, so read it as a comparison and not as his skill):
+
+| Setup | Right | Typical time | Ran out of tokens |
+|---|---|---|---|
+| Gemma, thinking off (four runs, 676 answers) | 64% | 1-2 s | 0 |
+| Gemma, thinking on, temperature 1.0 | 55 of 78 (71%) | 90 s | 10 |
+| OSS low | 47 of 78 (60%) | 1 s | 0 |
+| OSS medium | 53 of 78 (68%) | 9 s | 0 |
+| OSS high | 51 of 78 (65%) | 36 s | 5 |
+
+- **No setup is a proven improvement.** Every gap to Gemma without thinking is within what luck could do with 26 decisions.
+- **Temperature:** 1.0 and 0.2 came out even with thinking off (168 and 166 of 260; same play as GPT 256 and 262 of 300). Gemma stays at 0.2. Thinking at 0.2 repeated itself until its tokens ran out.
+- **OSS** also gave answers the game couldn't use: 5 on low, 7 on medium, 7 on high (five of those ran out of tokens). Two each on low and medium named the right card and wrote the answer or payment wrong.
+- **Next on the desktop:** one best-of-three with OSS on medium, Song of Creation against Azorius, then its full set. After that, maybe Ministral 3 14B Reasoning (Brad downloads it; nothing about it is tried).
+
+*Environment 105, written down and not built.* 104 was frozen so Gemma and OSS play the same version. Brad decides whether to patch before OSS has played; commit `cf553fa` is 104 if OSS needs it later.
+- **Agreed:** warn him when a draw would empty his library. Gemma (`2026-12-26_23-17-31`) and GPT (`21-52-45`) both decked themselves with Song of Creation.
+- **Proposed:** permanents marked "Can't use activated abilities" (Karn, the Great Creator) still count as mana. Two casts were cancelled by it in `2026-12-26_23-42-38` (#139, #165).
+- **Proposed:** a Pact bill shows no payment section, and mana that only pays for land abilities (Sunken Citadel) isn't flagged. It cost him `2026-12-27_00-35-54` (#52).
+- **Recheck first:** the eight cancels in `2026-12-26_21-02-21` were put down to Castle Garenbrig (its six mana costs {2}{G}{G}, and the bridge taps the other lands first); Karn and Sunken Citadel are now suspects too.
+- **Smaller:** say what Indomitable Creativity's targets are; a clearer note for Claws of Gix loops; the prompt's history counts turns while the decision counts rounds; Setup doesn't refresh when a batch starts elsewhere.
+
+*A seat for Claude* (Brad's idea, December 27; nothing built or tried). The Play Steve seat already takes moves over HTTP, so a Claude session on the same machine can sit in it: deal from `/play.html`, read `GET /api/play/state`, answer with `POST /api/play/act` `{id, reply}`. The reply shapes are in `answerArgs` ([human-seat.mjs](../server/magic/human-seat.mjs)).
+- **Fair play:** no `GET /api/play/peek`, no Planner, and no reading that game's folder until it ends. All of them show Steve's hand or plan.
+- **To add if it sticks:** the seat is always called "Brad" and its games are saved as `opponent: "brad"`. Claude's games need their own name so they aren't read as Brad's play.
 
 Environment 104, mana plans that cost him the spell (December 26; [MAGIC.md](MAGIC.md#magic-table)). **Needs a server restart; no bridge change.** From GPT's set `d96cc3d4` on 103 (6-1 against Azorius Control): 42 payment refusals, and seven decisions lost to them (Persist, Bitter Triumph, Krang, Emry).
 - **Built:** two-color lands pay generic mana in a plan. A payable cast whose plan strict payment can't carry goes to auto-tap; it is recorded, counted apart in the model bench, and told to him.
 - **Kept:** when a working strict plan exists he is still handed that one, because a plan may be keeping a land untapped.
 - **Replayed:** all 42. 39 now go through (16 with his plan, 23 set aside), including all seven lost decisions; 3 stay refused. No plan accepted before changed, over 376 games.
 - **Live, scratch XMage games:** two-color plans matched in every order, with nothing cancelled, and Emry was cast at her affinity cost. Not tried: a game with a model.
-- **Bench:** GPT's set ran on 103; Gemma's (`1f46de9f`, thinking off) and OSS's run on 104. Freeze 104 until both are done.
-- **Next on the card, one at a time:** when Gemma's set ends, the thinking test on 26 recorded decisions ([MAGIC.md](MAGIC.md#model-bench)), off then on, then full matches at the better setting. Then OSS. Ministral 3 14B Reasoning is a candidate after that; nothing about it is tried.
-- **Still open:** Castle Garenbrig's six mana costs {2}{G}{G}, and the bridge taps the other lands first (Primeval Titan cancelled eight times since December 23).
+- **Bench:** GPT's set ran on 103; Gemma's (`1f46de9f`, thinking off) ran on 104. OSS has not played.
 
 Model bench: failure evidence and thinking levels (December 26; [MAGIC.md](MAGIC.md#model-bench)). **Needs a server restart; no environment number, no bridge change.** Built before freezing 103 to compare GPT, Gemma and OSS.
 - **Checked:** with no thinking setting, the planner and executor requests are byte for byte the ones 103 sent, on both the local and OpenAI paths.
