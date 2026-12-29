@@ -417,7 +417,13 @@ export const TABLE_ENV_VERSION = 40;
 // answers only for the source it tapped, so a mode or ability is always asked. A warp card in exile counts as a spell in
 // the planner's costs and the pay-life-or-tapped question. Casting a card whose ability is the sweep says casting it
 // destroys nothing. Sunburst is named while paying, a Vehicle shows its crewed size, and a revealed hand is shown whole.
-export const ENV_VERSION = 106;
+// Environment 107: what Claude found over three games against Codex (match c7513965, 2026-12-29), with a bridge change. A name
+// with a comma can attack in a sequence, and a refused sequence says so at the next decision. A mana plan names the color
+// of a two-color land or a Mox Opal. "no" while paying offers the card once more, and "no" to which mana a land makes is
+// refused, because it only looped. "yes" ends an attack. The lethal line lets a hasty attacker come first when one removal
+// spell would stop the win. A card only he looked at is shown (Mishra's Bauble), Drones block only fliers, the legend rule
+// says the pick stays, and a card with one thing to do isn't asked about.
+export const ENV_VERSION = 107;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -863,6 +869,12 @@ export function landManaPool(battlefield = [], spell = null) {
   const sources = battlefield.filter(c => isLandCard(c) && !c.tapped && !c.card_types?.includes('Creature'))
     .map(c => landMana(c, battlefield, spell));
   return { sources: sources.filter(Boolean), unread: sources.filter(x => !x).length };
+}
+
+/** Why lands miss these colors: nothing makes them, or the only land that does is needed for another color (Thundering Falls). */
+function landColorGap(colors, sources) {
+  const made = colors.filter(color => sources.some(source => source.colors.includes(color)));
+  return made.length ? ` — they can't make every color at once: a land that makes ${made.join('/')} is needed for another part of the cost` : ` — none of them make ${colors.join('/')}`;
 }
 
 /** Can these land sources pay a fixed cost? Returns the colors still missing, or [] when it can. */
@@ -1611,7 +1623,7 @@ export function turnFeasibility(p, { recent = '' } = {}) {
       const colors = gap.filter(col => col !== 'generic');
       if (!untappedOtherMana.length && !untappedCreatureMana.length && !pool.unread) {
         return { id: card.id, name: card.name, cost, status: 'unpayable_now',
-          text: `${card.id} ${card.name} ${cost}: not payable from your lands${colors.length ? ` — none of them make ${colors.join('/')}` : ` — they make ${total} mana`}.` };
+          text: `${card.id} ${card.name} ${cost}: not payable from your lands${colors.length ? landColorGap(colors, pool.sources) : ` — they make ${total} mana`}.` };
       }
     }
     if (untappedNonbasics.length || untappedOtherMana.length || untappedCreatureMana.length) {
@@ -2918,6 +2930,7 @@ export function renderDecision(position, { recent = '', feasibility = false, pay
   if (paying.length) out.push(...paying);
   const revealed = revealedHandLine(p, name => catalogCard(name)?.text);
   if (revealed) out.push(revealed);
+  for (const r of p.looked_at ?? []) if (r?.card) out.push(`Only you looked at this card this turn (${r.from}): ${r.card}.`);
   for (const r of p.revealed ?? []) if (r?.cards?.length) out.push(`Revealed (${r.from}): ${r.cards.join(', ')}.`);
   if (mine) out.push(`You are choosing the target for your own ${mine.name || 'spell'}.`, ...damageTargetLines(p, mine), ...pendingDamageLines(p, mine));
   if (p.combat?.length) out.push(`Combat: ${JSON.stringify(p.combat)}`);
@@ -3002,6 +3015,7 @@ export function renderDecision(position, { recent = '', feasibility = false, pay
       out.push(`Double-block format: ${JSON.stringify({ blockers: example, why: 'Both creatures block the menace attacker.' })}`);
     }
   } else if (keepPick(p)) out.push('Answer format: {"keep": [ids to keep], "why": "..."}');
+  else if ((p.choices ?? []).some(c => c.choice_type === 'attacker')) out.push(`Answer format: ${p.already_attacking?.length ? '"attackers": "p1,p2" to add more, or "choice": "no" when your attack is complete (the ones declared still attack)' : '"attackers": "p1,p2" or "all", or "choice": "no" for no attack'}`);
   else if (p.respond_with) out.push(`Answer format: ${p.respond_with}`);
   if (p.action_type === 'GAME_SELECT' && p.choices?.some(card => card.action === 'cast')) {
     out.push('Optional explicit payment for a fixed-cost spell: include "mana_plan" as an ordered comma-separated list of the untapped mana sources to tap (lands, mana rocks, creatures that can tap) and "auto_tap": false. A source with several mana abilities takes its color, like "p12:R". Mana beyond the cost stays in your pool.');
@@ -3134,6 +3148,9 @@ export function isNumericDecision(p) {
   return isSingleAmount(p) || p.response_type === 'multi_amount';
 }
 
+/** "Choose which mana to produce from Thundering Falls (tapping to pay for a spell)". */
+const whichMana = p => p.action_type === 'GAME_CHOOSE_ABILITY' && /^Choose which mana to produce\b/iu.test(String(p.message ?? ''));
+
 /** XMage's numeric actions accept numbers. Optionality flags on them do not authorize a pass. */
 export function passIsLegal(p) {
   if (isNumericDecision(p)) return false;
@@ -3142,6 +3159,9 @@ export function passIsLegal(p) {
   // or string 'text' required" (13 decisions, 26 refusals, game 2026-12-23_22-39-11). An unpayable pick is cancelled
   // by XMage at payment, so picking is always safe.
   if (p.action_type === 'GAME_CHOOSE_CHOICE') return false;
+  // Environment 107: "no" to which mana a tapped land makes never cancels anything. XMage taps the land again and asks
+  // again until the bridge's loop guard picks the first ability (2026-12-29_16-28-34 #103-110: Song of Creation lost).
+  if (whichMana(p)) return false;
   return p.required !== true || p.can_cancel === true;
 }
 
@@ -3276,6 +3296,11 @@ export function validateReply(reply, p) {
     const offered = new Set((p.choices ?? []).filter(c => c.choice_type === 'attacker').map(c => String(c.id)));
     const ids = choice.split(',').map(x => x.trim()).filter(Boolean);
     if (offered.size && ids.length > 1 && ids.every(id => offered.has(id))) return validateReply({ ...reply, choice: null, attackers: [...new Set(ids)].join(',') }, p);
+  }
+
+  // Environment 107: the bridge offered "yes (confirm)" here and it was refused; with attackers declared it can only mean done.
+  if (reply.attackers == null && lower === 'yes' && p.already_attacking?.length && (p.choices ?? []).some(c => c.choice_type === 'attacker')) {
+    return validateReply({ ...reply, choice: 'no' }, p);
   }
 
   if (reply.attackers != null) {

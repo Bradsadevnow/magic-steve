@@ -121,14 +121,15 @@ test('a multi-ability land pays when exactly one of its abilities fits a colored
     'Blood Crypt for {B}: the case the 2026-12-19 fixture showed');
 });
 
-test('a multi-ability land that two unpaid pips both fit, or that names the wrong pip, stays unsupported', () => {
+test('a multi-ability land that two unpaid pips both fit needs its color named, and the wrong pip stays unsupported', () => {
   const generic = checkPayment({ choice: 'p17', mana_plan: 'p97,p13,p35:G', auto_tap: false }, priority([swamp, forest, forest2, glade], [swarm]));
   assert.equal(generic.ok, true, 'environment 104: the last land pays the {1}');
   assert.equal(generic.wire, 'p97,p13,p35:1');
   const retry = validateReply({ choice: 'p17', mana_plan: 'p35,p97,p13', auto_tap: false }, priority([swamp, forest, forest2, { ...glade, rules: ['{T}: Add {C}.', '{T}, Pay 1 life: Add {R} or {G}.'] }], [swarm]));
   assert.match(retry.error, /A plan that pays Scouring Swarm: "mana_plan": "(?=[^"]*p97)(?=[^"]*p13)(?=[^"]*p48)[p0-9,]+"/u, '#49: the retry is handed a plan that works');
   const both = checkPayment({ choice: 'p90', mana_plan: 'p35:R,p13', auto_tap: false }, priority([glade, forest], [gruul]));
-  assert.equal(both.kind, 'unsupported');
+  assert.equal(both.wire, 'p35:R,p13', 'environment 107: the bridge picks the ability by the color he named');
+  assert.equal(checkPayment({ choice: 'p90', mana_plan: 'p35,p13', auto_tap: false }, priority([glade, forest], [gruul])).kind, 'unsupported', 'no color named: still not guessed');
   const wrong = checkPayment({ choice: 'p15', mana_plan: 'p97,p35:G,p13', auto_tap: false }, priority([swamp, glade, forest], [devil]));
   assert.equal(wrong.kind, 'unsupported');
   assert.match(wrong.message, /it can only pay \{R\}: name it "p35:R"/u);

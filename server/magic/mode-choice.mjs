@@ -121,6 +121,8 @@ export function modeChoice(p, cardText, { mvOf = null } = {}) {
 export function ownTargetsLine(p) {
   // A target pick XMage marks required (environment 78: by its flags, not the word "Select", which blocks share).
   if (!requiredTarget(p)) return null;
+  // Environment 107: the legend rule asks which one to KEEP, so the pick is not the one he loses.
+  if (/\bto keep\b/iu.test(String(p.message ?? ''))) return 'The one you pick stays; the others with that name go to the graveyard. Keep an untapped one if you still need it this turn.';
   const choices = (p.choices ?? []).filter(c => c.id != null);
   if (!choices.length) return null;
   const yours = new Set((p.board ?? []).filter(pl => pl.is_you).flatMap(pl => pl.battlefield ?? []).map(c => String(c.id)));

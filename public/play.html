@@ -33,13 +33,15 @@
   <section class="row" id="steve-lands"></section><section class="row" id="steve-field"></section>
   <section class="row" id="mid"><div id="hint" aria-live="polite"></div><div id="phases"></div></section>
   <section class="row" id="your-field"></section><section class="row" id="your-lands"></section><section class="row" id="hand"></section>
-  <section id="corner"><button class="mini" id="logbtn">📜 Log</button><button class="mini" id="concede">🏳 Concede</button><button class="mini" id="extra" hidden></button></section>
+  <section id="corner"><button class="mini" id="talkbtn" aria-expanded="false" hidden>💬 Talk <b></b></button><button class="mini" id="logbtn">📜 Log</button><button class="mini" id="concede">🏳 Concede</button><button class="mini" id="extra" hidden></button></section>
   <section id="side-you"><div class="piles" id="piles-you"></div><div class="life" id="life-you"><b></b><small>You</small><span class="pool"></span></div></section>
   <section id="tools"><button class="tool" id="flag">🚩 Flag that <kbd>F</kbd></button><button class="tool" id="freeze" aria-pressed="false"><span>❄ Freeze Steve</span> <kbd>Z</kbd></button><button class="tool" id="peek" aria-pressed="false">🧠 Peek <kbd>P</kbd></button></section>
   <section id="stack"></section>
   <section id="act"><label class="full" title="On: you're asked at every chance to respond, even with nothing to play."><input type="checkbox" id="every" /> Stop me every time</label><label class="full" title="On: after you click a card, you click the lands that pay for it. Off: the game picks lands for you."><input type="checkbox" id="bylands" /> I'll pick my lands</label><button id="alt" hidden></button><button id="go" disabled></button></section>
 </div>
-<svg id="wires"></svg><div id="zoom" hidden></div><div id="tray" hidden></div><aside id="drawer" hidden></aside><aside id="logbox" hidden></aside><div id="frost" hidden></div>
+<svg id="wires"></svg><div id="zoom" hidden></div><div id="tray" hidden></div><aside id="drawer" hidden></aside><aside id="logbox" hidden></aside>
+<aside id="talk" aria-label="Table talk" hidden><h3><span>💬 Table talk <small id="talkwho"></small></span><button class="x" id="talkclose" aria-label="Close">✕</button></h3><div id="talklines" role="log" aria-live="polite"></div><form id="talkform"><input id="talkinput" maxlength="280" autocomplete="off" placeholder="Say something…" aria-label="Say something to Steve" /><button aria-label="Send">✦</button></form></aside>
+<div id="frost" hidden></div>
 <div id="panel" role="dialog" aria-live="polite" hidden></div><button class="mini" id="peekboard" hidden>▾ Back to the question</button>
 <div id="flagbox" hidden></div><div id="toast" role="status" hidden></div><div id="over" hidden></div>
 <section id="lobby">

@@ -213,3 +213,30 @@ test('the script answers over HTTP from a sandbox that keeps no temp files, and 
   assert.match(await run(forgetful, 'play', 'p1', '--q', '2'), /QUESTION 3:/);
   assert.deepEqual(got, [{ id: 1, reply: { choice: 'p1' } }, { id: 2, reply: { choice: 'p1' } }]);
 });
+
+test('table talk stays out of Steve’s prompts and does not stop the clock on a quiet seat', async t => {
+  const g = await table(t, { agentQuietMs: 400 });
+  await g.runs.startMatch({ ...g.input, best_of: 1 });
+  g.runs.checkIn({ seat: 'steve', ready: true });
+  g.runs.checkIn({ seat: 'guest', ready: true });
+  const ask = await until(() => g.magic.across.brain().ask, 'a question for Steve');
+  g.runs.say({ seat: 'guest', text: 'BLUFFING ABOUT A COUNTERSPELL' });
+  assert.equal(g.magic.across.brain().ask.id, ask.id, 'his question is still the open one');
+  g.magic.across.think(ask.id, ask.phase === 'planner' ? '{"ops":[]}' : 'not json');
+  const next = await until(() => { const q = g.magic.across.brain().ask; return q && q.id !== ask.id ? q : null; }, 'his next question');
+  assert.ok(!JSON.stringify(next.messages).includes('BLUFFING'), 'the harness prompt never carries it');
+  const talking = setInterval(() => g.runs.say({ seat: 'steve', text: 'thinking…' }), 40);
+  await g.magic.current().done;
+  clearInterval(talking);
+  assert.equal(g.magic.across.brain().game.quiet, 'steve', 'talking while not answering is still quiet');
+  assert.ok(g.runs.matchView().talk.length > 3);
+  g.runs.stop();
+});
+
+test('nobody can talk to a Steve who has his own brain', async t => {
+  const g = await table(t);
+  await g.runs.startMatch({ ...g.input, provider: 'local', model: undefined, best_of: 1 }).catch(() => null);
+  assert.equal(g.runs.matchView().talk, null);
+  assert.throws(() => g.runs.say({ seat: 'guest', text: 'hi' }), /own brain|no match/);
+  if (g.runs.busy()) g.runs.stop();
+});

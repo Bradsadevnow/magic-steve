@@ -8,6 +8,7 @@
  *     time he tapped something of the Mage's instead.
  * Pure functions over the position. Each says something only when the board proves it, and stays silent otherwise.
  */
+import { UNBLOCKABLE, fliersOnly } from './block-assignment.mjs';
 import { cardByName, loadCatalog } from './catalog.mjs';
 import { combatRestriction, landwalkLine, nonbasicOverride, reportedAttackRestriction } from './static-facts.mjs';
 
@@ -95,7 +96,6 @@ export function pendingActivationLines(p) {
 // ---- lethal attacks ------------------------------------------------------------------------------------------------
 
 const phaseIsMain1 = p => /precombat main/iu.test(p?.context ?? '') && /YOUR_MAIN/u.test(p?.context ?? '');
-const UNBLOCKABLE = /^(?:\{this\}|this creature)?\s*can't be blocked(?: this turn)?\.?$/iu;
 // Anything here makes "the damage gets through" unprovable, so nothing is claimed.
 const STOPS_DAMAGE = /\bprevent\b[^.]*\bdamage\b|\bcan't lose the game\b|\blife total can't change\b|\bcan't attack you\b|\bcan't attack\b[^.]*\bunless\b|\bdamage (?:that )?would (?:be dealt to|reduce)\b|\bcan block (?:an additional|any number|two|up to)\b|\battacking creatures? gets? -/iu;
 const BY_TOUGHNESS = /\bassigns? combat damage equal to (?:its|their) toughness\b/iu;
@@ -124,7 +124,9 @@ export function leastDamage(attackers, defender, board) {
       free: Boolean(walk) || animated || rulesOf(c).some(r => UNBLOCKABLE.test(plain(r).trim())) };
   });
   if (list.some(a => !a)) return null;
-  const blockers = permanents.filter(c => !c.tapped).flatMap(c => {
+  // A Drone blocks only fliers, so it stops nothing when none of the attackers fly.
+  const flyers = list.some(a => a?.flying);
+  const blockers = permanents.filter(c => !c.tapped && (flyers || !typed(c, 'creature') || !fliersOnly(rulesOf(c)))).flatMap(c => {
     if (typed(c, 'creature')) return combatRestriction(c, board)?.canBlock === false ? [] : [{ toughness: Number(c.toughness), air: has(c, 'flying') || has(c, 'reach'), first: has(c, 'first strike') || has(c, 'double strike'), gain: has(c, 'lifelink') ? Math.max(0, Number(c.power) || 0) * 2 : 0 }];
     return rulesOf(c).some(r => BECOMES_CREATURE.test(plain(r)) || /^crew \d/iu.test(plain(r).trim())) ? [{ toughness: Infinity, air: true, first: true, gain: 0 }] : [];
   });
@@ -154,6 +156,20 @@ export function leastDamage(attackers, defender, board) {
   return { damage: Math.max(0, total - Math.max(...best.values())), total, blockers: blockers.length };
 }
 
+/** What to say when one removal spell would stop the win and he can add an attacker this turn first; otherwise null. */
+function safetyFirst(p, seat, foe, attackers) {
+  const cards = Number(foe.hand_size ?? foe.hand?.length ?? 0);
+  const open = (foe.battlefield ?? []).filter(c => !c.tapped && (typed(c, 'land') || c.is_land)).length;
+  if (!cards || !open || !attackers.some(a => (leastDamage(attackers.filter(c => c !== a), foe, p.board)?.damage ?? 0) < foe.life)) return null;
+  const hand = new Map([...(seat.hand ?? []), ...(seat.battlefield ?? [])].map(c => [String(c.id), c]));
+  const offered = (p.choices ?? []).map(c => ({ ...c, card: hand.get(String(c.id)) })).filter(c => c.card);
+  const creatures = offered.filter(c => c.action === 'cast' && typed(c.card, 'creature'));
+  const gear = offered.find(c => c.action === 'activate' && rulesOf(c.card).some(r => /\bequipped creature\b[^.]*\bhaste\b/iu.test(plain(r))));
+  const first = creatures.find(c => has(c.card, 'haste')) ?? (gear ? creatures[0] : null);
+  if (!first) return null;
+  return `${foe.name} has ${cards} card${cards === 1 ? '' : 's'} in hand and ${open} untapped land${open === 1 ? '' : 's'}: one removal spell could stop this. If you can pay for ${first.id} ${first.card.name}${has(first.card, 'haste') ? '' : ` and then ${gear.id} ${gear.card.name} on it`}, that adds an attacker this turn, so do it first. Otherwise attack now: pass priority to move to combat, then send all of them.`;
+}
+
 /** At his attack, or in his first main phase with an empty stack: attacking with everything wins through every block. */
 export function lethalAttackLines(p) {
   const seats = (p?.board ?? []).filter(s => !s?.has_left);
@@ -169,11 +185,14 @@ export function lethalAttackLines(p) {
   if (!attackers.length || attackers.some(c => !c)) return [];
   const least = leastDamage(attackers, foe, p.board);
   if (!least || least.damage < foe.life) return [];
+  // Environment 107: with a card in their hand, mana up and one attacker carrying the win, "attack before you play anything"
+  // was the losing line (2026-12-29_16-43-47: Fatal Push and a chump would have stopped all of it; a hasty third got there).
+  const spare = declaring ? null : safetyFirst(p, seat, foe, attackers);
   const names = attackers.length > 8 ? `all ${attackers.length} of your creatures that can attack` : attackers.map(c => `${c.id} ${c.name}`).join(', ');
   const through = `at least ${least.damage} damage ${least.blockers ? `through every block ${foe.name}'s ${least.blockers} possible blocker${least.blockers === 1 ? '' : 's'} can make` : `(${foe.name} has nothing that can block)`}`;
   return [declaring
     ? `⚔ LETHAL NOW: attacking with everything ("all") deals ${through}. ${foe.name} is at ${foe.life} life. Only a trick they still have could stop it.`
-    : `⚔ LETHAL THIS TURN: attacking with ${names} deals ${through}. ${foe.name} is at ${foe.life} life. Attack before you play or activate anything else: pass priority to move to combat, then send all of them.`];
+    : `⚔ LETHAL THIS TURN: attacking with ${names} deals ${through}. ${foe.name} is at ${foe.life} life. ${spare ?? 'Attack before you play or activate anything else: pass priority to move to combat, then send all of them.'}`];
 }
 
 // ---- untap loops ---------------------------------------------------------------------------------------------------

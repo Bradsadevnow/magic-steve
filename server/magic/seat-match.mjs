@@ -29,6 +29,23 @@ export function quietSeat({ log = '', guest = 'Brad', asked = {}, at = Date.now(
   return waited[0] ?? null;
 }
 
+/** Who starts the next game: the seat that lost the last one that counted, 'steve' or 'guest'. Null before any has. */
+export function starts(games) {
+  const last = (games ?? []).filter(g => g.winner).at(-1);
+  return last ? last.winner === 'steve' ? 'guest' : 'steve' : null;
+}
+
+/**
+ * XMage deals each game as a new table, so it picks at random who chooses the starting player (Codex won game 2 and was
+ * asked for game 3, 2026-12-29). The loser chooses. When the other chair is asked instead, this is the answer for it: the
+ * loser starts, the usual choice. Null when `me` should answer for itself.
+ */
+export function startingPick(p, me, first) {
+  if (!first || first === me || p?.action_type !== 'GAME_TARGET' || !/^select a starting player\b/iu.test(String(p.message ?? ''))) return null;
+  const pick = (p.choices ?? []).find(c => c.name === first);
+  return pick ? String(pick.id ?? pick.index) : null;
+}
+
 /** Why a finished game doesn't count, or null when it does: 'quiet', 'stopped', 'broken' or 'no_winner'. */
 export function voidReason(record, quiet) {
   if (quiet) return 'quiet';

@@ -28,6 +28,7 @@
  * text (read-only observation; it makes no move, so it doesn't go through the
  * Warden).
  */
+import { startingPick } from './seat-match.mjs';
 import { readShift } from './table-read.mjs';
 import { requestKind } from './request-kind.mjs';
 import { createTrajectory } from './trajectory.mjs';
@@ -175,7 +176,8 @@ export function targetCancel(casting, p, { n, turn } = {}) {
   const mine = new Set(((p.board ?? []).find(pl => pl.is_you)?.battlefield ?? []).map(c => String(c.id)));
   const offered = p.choices.map(c => ({ id: String(c.id ?? c.index), name: c.name || c.description || String(c.id),
     ...(mine.has(String(c.id)) && { yours: true }) }));
-  return { id: casting.id ?? null, name: casting.name, action: casting.action, message: p.message ?? '', offered, n, turn };
+  return { id: casting.id ?? null, name: casting.name, action: casting.action, message: p.message ?? '', offered, n, turn,
+    ...(/^GAME_PLAY_X?MANA$/u.test(p.action_type ?? '') && { paying: true }) };
 }
 
 export function cancelledCastLine(c) {
@@ -191,7 +193,9 @@ export function cancelledCastLine(c) {
   }
   const shown = c.offered.map(o => `${o.id} ${o.name}${o.yours ? ' (your permanent)' : ''}`).join(', ');
   return `You started ${verb} ${what} and passed at "${c.message}", so it was cancelled. `
-    + `${c.offered.length === 1 ? 'The only choice offered was' : 'The choices offered were'} ${shown}.${times}`;
+    + `${c.offered.length === 1 ? 'The only choice offered was' : 'The choices offered were'} ${shown}.${times}`
+    // The bridge offers a card he called off while paying once more, then not until the next turn (environment 107).
+    + (!c.paying ? '' : c.times > 1 ? ` ${c.name} isn't offered again until the next turn.` : ' You can try it once more this turn; a second "no" while paying takes it away until the next turn.');
 }
 
 /**
@@ -753,7 +757,7 @@ async function playGameLoop({
   control = null, recall = null, recallKnowledge = null, rules = null, deckMemory = '', captureVisibleState = false, commander = false, format = null, sideboard = [], promptMode = 'modular',
   retrievalMode = 'hybrid', policyMode = 'filtered', knowledgeRouting = 'both', deckMemoryRevision = null, knowledgeRevisions = null,
   context = null, scheduler = 'shadow', investigateHandlers = null, pinnedPrompts = null, calibration = false, readTerminal = null, readEnding = null, seatName = 'Steve',
-  matchup = null, designIntent = [], stackDelayMs = 0, deckIntel = false, deckList = null, opponentCards = [], deckId = null, deckRevision = null, tactical = null,
+  matchup = null, designIntent = [], first = null, stackDelayMs = 0, deckIntel = false, deckList = null, opponentCards = [], deckId = null, deckRevision = null, tactical = null,
   activationTransactions = process.env.MAGIC_ACTIVATION_TRANSACTIONS !== 'off', sequences = false,
   obligations: obligationsOption = process.env.MAGIC_OBLIGATIONS !== 'off', loops: loopsOption = process.env.MAGIC_LOOPS !== 'off',
 }, keepObserver) {
@@ -1296,6 +1300,8 @@ async function playGameLoop({
     row.applied = result?.applied ?? [];
     row.rejected = last.rejected ?? [];
     row.ledger_after = ledger;
+    const refusedSequence = row.rejected.find(r => r.op?.type === 'sequence');
+    lostSequence = refusedSequence && !row.applied.some(a => a.type === 'sequence') ? { n: row.n, error: refusedSequence.error } : null;
     // Environment 39: duplicate active tasks are flagged, not merged.
     const twins = ledger.commander ? duplicateTasks(ledger) : [];
     if (twins.length) row.duplicate_tasks = twins;
@@ -1329,6 +1335,7 @@ async function playGameLoop({
   let altCostWatch = null;          // an alternative cost he picked, until XMage accepts or cancels it (environment 46)
   let cancelled = null;             // a spell he started and passed inside, for the next priority prompt (environment 48)
   let cancelledNote = null;
+  let lostSequence = null;   // a sequence the ledger refused after its retry, told at his next prompt (environment 107)
   let asidePlan = null;   // a mana plan set aside for auto-tap, told at his next prompt (environment 104)
   let lostBlock = null;   // a block the game refused after its step had closed, told at his next prompt
   const cancelCounts = new Map();
@@ -1763,6 +1770,18 @@ async function playGameLoop({
         next = r.decision === 'ACCEPT' && !bridgeRejected(r.fetched) ? r.fetched : null;
       }
       row.first_attempt_valid = null;
+    } else if (startingPick(p, 'Steve', first)) {
+      // Environment 107: the loser of the last game chooses, and Steve won it.
+      const move = validateReply({ choice: startingPick(p, 'Steve', first) }, p);
+      const why = `${first} lost the last game, so ${first} starts.`;
+      const r = await warden.act('table_runtime', move.verb, move.args, why);
+      captureExecution('runtime', r, null, move);
+      record.receipt(r.receipt);
+      row.outcome = 'loser_starts';
+      row.decided_by = 'runtime';
+      row.runtime_move = { verb: move.verb, args: move.args, why, warden: r.decision, bridge_error: bridgeRejected(r.fetched) };
+      next = r.decision === 'ACCEPT' && !bridgeRejected(r.fetched) ? r.fetched : null;
+      row.first_attempt_valid = null;
     } else if (dividedPick(p)?.done && passIsLegal(p)) {
       // Environment 92: every point is assigned, so nothing is left to pick. XMage reads "no" here as done and divides it.
       const move = validateReply({ choice: 'no' }, p);
@@ -1873,6 +1892,11 @@ async function playGameLoop({
           prompt = `=== PAYING ===\n${paying.join('\n')}\n\n${prompt}`;
         }
         if (cancelledNote) prompt = `=== LAST ATTEMPT ===\n${cancelledCastLine(cancelledNote)}\n\n${prompt}`;
+        if (lostSequence) {
+          prompt = `=== YOUR SEQUENCE WASN'T SAVED ===\n${lostSequence.error}\nNothing is planned step by step for now, so choose each play from the board.\n\n${prompt}`;
+          row.told_sequence_refused = lostSequence.n;
+          lostSequence = null;
+        }
         if (asidePlan) {
           prompt = `=== LAST PAYMENT ===\n${asidePlanLine(asidePlan)}\n\n${prompt}`;
           row.told_plan_set_aside = asidePlan.n;

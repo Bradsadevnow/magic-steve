@@ -768,6 +768,8 @@ const server = http.createServer(async (req, res) => {
       const answer = play => sendJson(res, 200, { ok: true, play: withMatch(play) });
       // A match's seats (2026-12-29): I read the ending, I'm ready for the next game, or something looked wrong.
       if (action === 'checkin') { commanderRuns.checkIn(body); return answer(magic.across.snapshot()); }
+      // What one seat says to the other (2026-12-29). Never a move.
+      if (action === 'say') return sendJson(res, 200, { ok: true, ...commanderRuns.say(body) });
       if (action === 'note') return sendJson(res, 200, { ok: true, ...commanderRuns.note(body) });
       if (action === 'act') return answer(magic.across.act(body.id, body.reply));
       if (action === 'prefs') return answer(magic.across.prefs(body));

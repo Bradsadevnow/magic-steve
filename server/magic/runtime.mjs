@@ -542,7 +542,9 @@ export function createMagicRuntime({
     /** Steve's loop and Brad's chair, side by side. Brad's thinking time is never a stall. */
     async function playAcross({ shared, table, patient }) {
       let lost = null;
-      g.brad = createHumanSeat({ bridge: bridgeFactory(table.stevenUrl, ...patient), name: guest, prefs: playPrefs, onChange: playChanged, number,
+      // A match says which seat lost the last game (seat-match.mjs); XMage knows the players by name.
+      const firstName = workshop?.first === 'steve' ? 'Steve' : workshop?.first === 'guest' ? guest : null;
+      g.brad = createHumanSeat({ bridge: bridgeFactory(table.stevenUrl, ...patient), name: guest, prefs: playPrefs, onChange: playChanged, number, first: firstName,
         onMove: row => fs.appendFileSync(path.join(g.folder, 'brad-moves.jsonl'), `${JSON.stringify(row)}\n`) });
       const chair = g.brad.run().catch(error => { lost = error; log(error.message); return table.endMatch?.().catch(() => {}); });
       let res, open = null;
@@ -560,7 +562,7 @@ export function createMagicRuntime({
         g.mailbox?.cancel('This seat went quiet, so the game is over.');
       }, Math.min(5000, agentQuietMs / 4));
       void chair.then(() => { note(); g.mailbox?.cancel('The game is over.'); });
-      try { res = await playGame(shared); } finally {
+      try { res = await playGame({ ...shared, first: firstName }); } finally {
         clearInterval(clock);
         note();
         g.brad.finish();

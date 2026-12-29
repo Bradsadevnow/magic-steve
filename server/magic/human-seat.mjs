@@ -5,6 +5,7 @@
  * player may see. It reads the seat's pending decision, passes the windows where there is nothing to decide, publishes
  * the rest, and sends Brad's answer. It never calls pass_priority: that tool answers a pending window by itself.
  */
+import { startingPick } from './seat-match.mjs';
 import { historyChunk, gameEnded } from './play.mjs';
 
 /** The turn strip on the Play page, in order. */
@@ -105,7 +106,7 @@ export function guestName(value) {
   return name;
 }
 
-export function createHumanSeat({ bridge, name = 'Brad', prefs = {}, onChange = () => {}, onMove = () => {}, number = null, pollMs = 350, beatMs = 900, startMs = 120000 }) {
+export function createHumanSeat({ bridge, name = 'Brad', prefs = {}, onChange = () => {}, onMove = () => {}, number = null, first = null, pollMs = 350, beatMs = 900, startMs = 120000 }) {
   let prompt = null;      // { id, why, p }: what Brad is being asked now
   let waiter = null;
   let nextId = 0;
@@ -167,8 +168,9 @@ export function createHumanSeat({ bridge, name = 'Brad', prefs = {}, onChange = 
     try {
       let p = await waitForPrompt();
       while (p && !over) {
-        const why = stopReason(p, { name, ...prefs, skip_turn: skipTurn });
-        let args = { choice: 'no' };
+        const starter = startingPick(p, name, first);
+        const why = starter ? null : stopReason(p, { name, ...prefs, skip_turn: skipTurn });
+        let args = { choice: starter ?? 'no' };
         if (why) {
           await look();
           args = await ask(p, why);
@@ -213,7 +215,9 @@ export function createHumanSeat({ bridge, name = 'Brad', prefs = {}, onChange = 
     act(id, reply) {
       if (!prompt || !waiter || prompt.id !== id) throw new Error('That moment has passed.');
       const args = answerArgs(reply, prompt.p);
-      if (reply.end_turn === true) skipTurn = momentOf(prompt.p.context).turn;
+      // A round holds both players' turns, so pressed on the other's turn this used to skip his own next one (Codex, 2026-12-29).
+      const at = momentOf(prompt.p.context);
+      if (reply.end_turn === true && at.active === name) skipTurn = at.turn;
       const w = waiter;
       waiter = null;
       sending = true;
@@ -236,7 +240,7 @@ export function createHumanSeat({ bridge, name = 'Brad', prefs = {}, onChange = 
         board, stack: p?.stack ?? table?.stack ?? [], combat: p?.combat ?? table?.combat ?? [], log,
         prompt: p && !sending ? { id: prompt.id, why: prompt.why, action_type: p.action_type, response_type: p.response_type, message: p.message ?? '',
           detail: p.detail ?? null, yes_label: p.yes_label ?? null, no_label: p.no_label ?? null, note: p.note ?? null, respond_with: p.respond_with ?? null,
-          choices: p.choices ?? [], revealed: p.revealed ?? [], incoming: p.incoming_attackers ?? [], your_hand: p.your_hand ?? null, required: p.required ?? null, can_cancel: p.can_cancel ?? null,
+          choices: p.choices ?? [], revealed: p.revealed ?? [], looked_at: p.looked_at ?? [], incoming: p.incoming_attackers ?? [], your_hand: p.your_hand ?? null, required: p.required ?? null, can_cancel: p.can_cancel ?? null,
           min: p.min ?? null, max: p.max ?? null, total_min: p.total_min ?? null, total_max: p.total_max ?? null, items: p.items ?? null,
           pile1: p.pile1 ?? null, pile2: p.pile2 ?? null } : null,
       };

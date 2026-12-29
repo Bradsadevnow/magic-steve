@@ -9,7 +9,8 @@ import { getMagicRecallConfig } from '../memory.mjs';
 import { ENV_VERSION, pinCommanderPrompts } from './decide.mjs';
 import { DEFAULT_TACTICAL_REVIEW, tacticalMode } from './tactical-sequence.mjs';
 import { guestName } from './human-seat.mjs';
-import { BEST_OF, createSeatMatch, voidReason } from './seat-match.mjs';
+import { BEST_OF, createSeatMatch, starts, voidReason } from './seat-match.mjs';
+import { addLine } from './seat-talk.mjs';
 
 /** What Windows answers when another program (antivirus, a backup) has the file open for a moment. */
 const LOCKED = new Set(['EPERM', 'EACCES', 'EBUSY']);
@@ -32,6 +33,8 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
   let openingCalibration = false;
   let table = null;   // the seats' match, kept after it ends so both can read how it went
   const heard = { steve: null, guest: null };   // the last game each seat was told the ending of
+  let talking = null;      // the newest match's run: its talk stays open after the last game
+  const talkHeard = { steve: 0, guest: 0 };   // the last line each seat's command printed
   const runDir = () => path.join(directory(), 'commander-runs');
   const busy = () => opening || Boolean(active) || Boolean(magic.current()?.busy);
 
@@ -216,8 +219,8 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
   const INCOMPLETE_ENDS = ['stopped', 'decision_cap', 'bridge_errors', 'numeric_recovery_stopped', 'stalled'];
 
   /** One game of a run: plays it, records it in run.games, and returns the record plus whether the run must halt. */
-  async function playOne(run, match, extra = {}) {
-    await magic.start(match.input, { ...match.table, batchId: run.id });
+  async function playOne(run, match, extra = {}, first = null) {
+    await magic.start(match.input, { ...match.table, batchId: run.id, ...(first && { first }) });
     const game = magic.current();
     run.current = game.id;
     if (run.kind === 'seats') table.playing(game.id);
@@ -374,13 +377,15 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
       const run = { id: randomUUID(), kind: 'seats', status: 'running', started_at: new Date().toISOString(), current: null,
         setup: { ...pinned.setup, best_of: bestOf, count: bestOf, steves: [steve.ref], opponents: [opponent.ref] },
         settings: { ...pinned.settings, seats: { ...pinned.settings.seats, steves: [steve], opponents: [opponent] } },
-        matches: [score], games: [], notes: [] };
+        matches: [score], games: [], notes: [], talk: [] };
       const seats = createSeatMatch({ id: run.id, bestOf, onChange: () => { try { onMatch(); } catch { /* a viewer never stops a match */ } },
         // Brad just pressed Deal, so he is here for the first game. After that his page asks him, as an agent is asked.
         seats: { steve: { name: 'Steve', plays: pinned.settings.model, deck: steve.name, auto: !agent }, guest: { name: guest, deck: opponent.name, here: guest === 'Brad' } } });
       write(run);
       active = run;
       table = seats;
+      talking = run;
+      Object.assign(talkHeard, { steve: 0, guest: 0 });
       void finishRun(run, () => playSeats(run, pinned, seats, score)).catch(console.error).finally(() => seats.over(run.error ?? null));
       return run;
     } finally { opening = false; }
@@ -390,7 +395,7 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
     let broken = 0;
     while (run.status === 'running' && !seats.decided()) {
       if (!await seats.seated() || run.status !== 'running') break;
-      const { record } = await playOne(run, pinned, { steve_deck: score.steve_ref, opponent: score.ref, match: 1 });
+      const { record } = await playOne(run, pinned, { steve_deck: score.steve_ref, opponent: score.ref, match: 1 }, starts(seats.view().games));
       const quiet = magic.current()?.quiet ?? null;
       const why = voidReason(record, quiet);
       if (why) Object.assign(record, { status: 'interrupted', winner: null, void: why, ...(quiet && { quiet }) });
@@ -408,8 +413,9 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
   }
 
   /** A seat says it has read how a game ended, or that it is ready for the next one. */
-  function checkIn({ seat, heard: game = null, ready = false } = {}) {
+  function checkIn({ seat, heard: game = null, ready = false, talk = null } = {}) {
     if (!(seat in heard)) throw new Error('Say which seat is checking in: steve or guest.');
+    if (Number.isInteger(talk) && talking) talkHeard[seat] = Math.max(talkHeard[seat], Math.min(talk, talking.talk.length));
     if (game != null) heard[seat] = String(game);
     if (ready === true) table?.checkIn(seat);
     return matchView();
@@ -426,7 +432,20 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
     return { flagged: active.notes.length };
   }
 
-  const matchView = () => ({ match: table?.view() ?? null, heard: { ...heard } });
+  /** One seat says something to the other (seat-talk.mjs). It works between games and after the match, so both can say gg. */
+  function say({ seat, text } = {}) {
+    if (!(seat in heard)) throw new Error('Say which seat is talking: steve or guest.');
+    if (!talking) throw new Error('There is no match to talk in.');
+    const match = table.view();
+    if (talking.setup.provider !== 'agent') throw new Error('Steve is on his own brain in this match, and it can\'t hear the table.');
+    const line = addLine(talking.talk, { seat, name: match.seats[seat].name, text, game: match.current, number: match.number, round: match.current ? magic.across?.snapshot?.().seat?.turn ?? null : null });
+    write(talking);
+    try { onMatch(); } catch { /* a viewer never stops a match */ }
+    return { said: line };
+  }
+
+  /** `talk` is the newest lines, or null when nobody in Steve's chair can hear them. */
+  const matchView = () => ({ match: table?.view() ?? null, heard: { ...heard }, talk: talking?.setup.provider === 'agent' ? talking.talk.slice(-80) : null, talk_heard: { ...talkHeard } });
 
   function stop() {
     if (!active) throw new Error('There is no active batch.');
@@ -450,7 +469,7 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
     return { cwd: directory(), names: [path.join('commander-runs', id + '.json'), ...games], label: `run-${run.started_at.slice(0, 16).replace(/[:T]/gu, '-')}-${id.slice(0, 8)}` };
   }
 
-  return { deal, start, startMatch, checkIn, note, matchView, stop, list, busy, exportFiles, isActive: () => Boolean(active) || opening,
+  return { deal, start, startMatch, checkIn, note, say, matchView, stop, list, busy, exportFiles, isActive: () => Boolean(active) || opening,
     isCalibrating() {
       const game = magic.current();
       return openingCalibration || Boolean(game?.busy && game.opts?.calibration);
