@@ -715,6 +715,8 @@ export function commanderPlanningTrigger(p, { ready = false, lastReview = 0, fla
   if (sequences?.open) return { status: 'deferred', reason: 'step_in_progress' };
   if (!ready && sequences && !sequences.point) return { status: 'deferred', reason: 'own_main_phase' };
   if (!ready) return { status: 'triggered', reason: 'required_context_available' };
+  // Environment 105: attackers are declared and only "whom" is left. Every review waits one question for the attack.
+  if (requestKind(p).kind === 'attack_target') return { status: 'deferred', reason: 'attack_in_progress' };
   if (coachMessages.length) {
     return { status: 'triggered', reason: 'coach_chat', coach_messages: coachMessages.slice(0, 5) };
   }

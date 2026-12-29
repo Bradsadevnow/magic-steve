@@ -46,7 +46,7 @@
   <h1>Play Steve</h1><p class="sub">Pick a deck for each of you. Click a seat, then a deck.</p>
   <div class="seats"><button class="seatpick" id="pick-steve" aria-pressed="false"><i>🐾 Steve plays</i><b>Pick a deck</b></button><div class="orb">VS</div><button class="seatpick" id="pick-you" aria-pressed="true"><i>⚔️ You play</i><b>Pick a deck</b></button></div>
   <button id="dealme" disabled>Deal me in</button><p id="lobbynote" role="status"></p>
-  <div class="lobbybar"><div class="seg" id="format"><button data-f="modern">Modern</button><button data-f="commander">Commander</button></div><input id="search" type="search" placeholder="Search decks…" aria-label="Search decks" /><button class="mini" id="random">🎲 Random</button><select id="brain" aria-label="Steve's brain"><option value="local">Steve on local Gemma</option><option value="openai">Steve on GPT</option></select></div>
+  <div class="lobbybar"><div class="seg" id="format"><button data-f="modern">Modern</button><button data-f="commander">Commander</button></div><input id="search" type="search" placeholder="Search decks…" aria-label="Search decks" /><button class="mini" id="random">🎲 Random</button><select id="brain" aria-label="Steve's brain"><option value="local">Steve on local Gemma</option><option value="openai">Steve on GPT</option><option value="agent">Steve on Claude (you ask Claude to sit down)</option></select></div>
   <div id="decks"></div>
 </section>
 <script type="module" src="/js/play.js"></script>

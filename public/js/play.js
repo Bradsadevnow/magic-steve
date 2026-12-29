@@ -360,7 +360,7 @@ async function deal() {
   const pick = chosen(); dealing = true; dismissed = play?.game?.id ?? null; $('#over').hidden = true; note(''); lobby();
   try {
     // The same settings as the runs he's measured on: no memory, no shared knowledge, both tactical reads.
-    await api('/api/commander/deal', { format, steve: pick.steve, opponent: pick.you, opponent_pilot: 'brad', provider: $('#brain').value, run: 'benchmark', temperature: 0.2, shared: false, deck_memory: 'empty', tactical_review: 'both' });
+    await api('/api/commander/deal', { format, steve: pick.steve, opponent: pick.you, opponent_pilot: 'brad', provider: $('#brain').value, ...($('#brain').value === 'agent' && { model: 'claude' }), run: 'benchmark', temperature: 0.2, shared: false, deck_memory: 'empty', tactical_review: 'both' });
     els.clear(); shown = {}; $('#over').hidden = true;
   } catch (e) { note(e.message, true); } finally { dealing = false; await refresh(); lobby(); }
 }

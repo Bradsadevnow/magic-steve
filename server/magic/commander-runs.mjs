@@ -8,6 +8,7 @@ import { getDeckMemoryRevision } from '../deck-memory.mjs';
 import { getMagicRecallConfig } from '../memory.mjs';
 import { ENV_VERSION, pinCommanderPrompts } from './decide.mjs';
 import { DEFAULT_TACTICAL_REVIEW, tacticalMode } from './tactical-sequence.mjs';
+import { guestName } from './human-seat.mjs';
 
 /** What Windows answers when another program (antivirus, a backup) has the file open for a moment. */
 const LOCKED = new Set(['EPERM', 'EACCES', 'EBUSY']);
@@ -111,6 +112,9 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
     // Brad's own seat (2026-12-24) is dealt from the Play page, one game at a time.
     const brad = input.opponent_pilot === 'brad';
     if (brad && (batch || pod || run !== 'benchmark')) throw new Error('A game against you is a single duel, dealt from the Play page.');
+    // An agent answers one question at a time, by hand: never a batch, and only across from a seat that waits for it.
+    if (input.provider === 'agent' && !brad) throw new Error('An agent can only play Steve in a single duel against the other chair.');
+    const guest = brad ? guestName(input.opponent_name) : null;
     if (pod && input.opponent_pilot === 'steven') throw new Error('A four-player pod seats XMage bots only.');
     let podDecks = [];
     if (pod) {
@@ -162,7 +166,7 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
     // Steve vs. Steven (2026-12-18): the opponent seat is a second instance of Steve's loop instead of XMage's AI.
     const opponentPilot = brad ? 'brad' : input.opponent_pilot === 'steven' ? 'steven' : 'xmage';
     const tactical = tacticalMode(input.tactical_review ?? DEFAULT_TACTICAL_REVIEW) ?? 'off';
-    const setup = { format, steve: input.steve, opponent: input.opponent, opponent_pilot: opponentPilot,
+    const setup = { format, steve: input.steve, opponent: input.opponent, opponent_pilot: opponentPilot, ...(guest && guest !== 'Brad' && { opponent_name: guest }),
       ...(pod && { pod: true, pod_opponents: podSeats.map(p => p.ref) }), provider: pilot.provider, count, run, temperature, rules, shared,
       deck_memory: emptyChosen ? 'empty' : 'latest', review: input.review !== false,
       tactical_review: tactical,
@@ -172,7 +176,7 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
       settings: {
         seats: { steve: seat(steve, files.deck, setup.steve), opponent: seat(opponent, files.opponent, setup.opponent),
           ...(pod && { pod: podSeats.map(p => ({ ...seat(p.deck, p.file, p.ref), player: p.name })) }) },
-        format: pod ? COMMANDER_POD_GAME : formatSpec.gameType, players: pod ? 4 : 2, game_format: format, starting_life: formatSpec.startingLife, opponent_pilot: { steven: 'Steven', brad: 'Brad' }[opponentPilot] ?? 'XMage',
+        format: pod ? COMMANDER_POD_GAME : formatSpec.gameType, players: pod ? 4 : 2, game_format: format, starting_life: formatSpec.startingLife, opponent_pilot: { steven: 'Steven', brad: guest }[opponentPilot] ?? 'XMage',
         env_version: ENV_VERSION,
         prompt_sha256: promptSha, prompt_library_version: pinnedPrompts.library.version,
         inference_endpoint: pilot.endpoint ?? null,
@@ -189,7 +193,7 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
         knowledge_revisions: library.map(({ id, revision }) => ({ id, revision })),
         rules: rules ? { effective: rulesData.effective } : null,
       },
-      input: { mode: 'knowledge', run_mode: run, launch: true, file, rules, temperature, ...(opponentPilot !== 'xmage' && { opponent: opponentPilot }),
+      input: { mode: 'knowledge', run_mode: run, launch: true, file, rules, temperature, ...(opponentPilot !== 'xmage' && { opponent: opponentPilot }), ...(guest && guest !== 'Brad' && { opponent_name: guest }),
         tactical_review: tactical,
         calibration, paused: calibration || input.paused === true, review: calibration || input.review !== false },
       table: { format, deck: steve, opponent, files, ...(pod && { pod: podSeats.map(p => ({ deck: p.deck, file: p.file.file, name: p.name })), opponentName: botName(opponent, 1) }), pilot, rulesData, library, emptyMemory: memoryMode === 'empty', memoryBranch, pinnedRevision, recallConfig, promptMode, retrievalMode, policyMode, knowledgeRouting, pinnedPrompts, promptSha, sequences },

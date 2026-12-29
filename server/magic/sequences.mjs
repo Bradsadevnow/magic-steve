@@ -105,6 +105,12 @@ export function precondition(step, p) {
   const kind = requestKind(p).kind;
   if (step.do === 'attack') {
     if (kind === 'attackers') return { status: 'ready', choices: [], text: 'choose these attackers now' };
+    // Environment 105: XMage asks whom they attack when there is a planeswalker (or more than one opponent). Same step.
+    if (kind === 'attack_target') {
+      const t = step.target;
+      const named = t ? (p.choices ?? []).filter(c => (t.id ? String(c.id) === String(t.id) : sameCard(c.name, t.name) && !(t.player && c.target_type !== 'player'))) : [];
+      return { status: 'ready', choices: named.map(c => String(c.id ?? c.index)), text: 'choose whom it attacks now' };
+    }
     if (ownTurn(p) && ['main2', 'end'].includes(phase)) return { status: 'cannot', reason: 'combat_passed', text: 'combat is over this turn.' };
     return { status: 'waiting', text: ownTurn(p) && phase === 'main1' && isPriority(p) ? 'pass priority to move to combat' : 'comes in your combat' };
   }
@@ -264,7 +270,10 @@ export function createSequenceRunner() {
     if (tx) return events;
     // Attacks and blocks are one declaration: accepted, then judged when the game moves past it.
     const pending = steps[progress.cursor];
-    if (blocksDone && blocksDone.sequence === entry.id && requestKind(p).kind !== blocksDone.kind) {
+    if (blocksDone && blocksDone.sequence === entry.id && requestKind(p).kind !== blocksDone.kind
+      // Environment 105: "whom to attack" is part of the declaration. Settling before it ended the sequence, and a planning
+      // call ran in the middle of the attack (2026-12-27_16-00-05 #90).
+      && !(blocksDone.kind === 'attackers' && requestKind(p).kind === 'attack_target')) {
       const done = blocksDone;
       blocksDone = null;
       // Environment 94: one declaration covers every attack (or block) step in a row. Settling only the first left the

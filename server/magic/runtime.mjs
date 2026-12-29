@@ -12,7 +12,7 @@
  *
  * The runtime provides the environment, observations, controls and records; Steve provides the decisions.
  */
-import { PHASES, createHumanSeat } from './human-seat.mjs';
+import { PHASES, createHumanSeat, guestName } from './human-seat.mjs';
 import { buildMatchup } from './archetypes.mjs';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -328,6 +328,8 @@ export function createMagicRuntime({
     const versusBrad = opts.opponent === 'brad';
     if (versusBrad && !(workshop && opts.launch)) throw new Error('Deal this game from the Play page.');
     if (versusBrad) Object.assign(opts, { run_mode: 'benchmark', file: false, calibration: false });
+    // Another agent may hold that chair (2026-12-27). The game stays opponent "brad", so no pooled number counts it.
+    const guest = versusBrad ? guestName(opts.opponent_name) : null;
     const rulesData = rulesWanted ? (workshop?.rulesData ?? loadRules()) : null;
     if (opts.rules === true && !rulesData) throw new Error('The rules aren\'t built yet: run node scripts/build-rules.mjs, or deal without them.');
     opts.rules = Boolean(rulesData);
@@ -366,7 +368,7 @@ export function createMagicRuntime({
       env_version: workshop ? ENV_VERSION : TABLE_ENV_VERSION, ...(workshop && { scheduler: 'shadow' }), ...(workshop && { deck_intel: deckIntel, sequences: workshop.sequences === true, obligations: process.env.MAGIC_OBLIGATIONS !== 'off', loops: process.env.MAGIC_LOOPS !== 'off' }), mode: opts.mode, run_mode: opts.run_mode, provider: workshop?.pilot?.provider ?? 'local', model, temperature: opts.temperature,
       tactical_review: opts.tactical_review,
       max_tokens: workshop?.pilot?.maxTokens ?? opts.max_tokens, thinking: workshop?.pilot?.thinking ?? false,
-      opponent: opts.opponent, opponent_deck: oppLabel, deck: deckLabel, bridge: opts.bridge,
+      opponent: opts.opponent, ...(guest && guest !== 'Brad' && { opponent_name: guest }), opponent_deck: oppLabel, deck: deckLabel, bridge: opts.bridge,
       ...(workshop?.batchId && { batch_id: workshop.batchId }),
       ...(workshop?.pilot?.endpoint && { inference_endpoint: workshop.pilot.endpoint }),
       ...(workshop?.pilot?.plannerCacheMode && { planner_cache_mode: workshop.pilot.plannerCacheMode }),
@@ -424,6 +426,7 @@ export function createMagicRuntime({
     const g = game;
     const format = workshop?.format === 'modern' ? 'modern' : (opts.format === 'modern' ? 'modern' : 'commander');
     const formatSpec = FORMAT_SPECS[format] ?? FORMAT_SPECS.commander;
+    if (workshop?.pilot?.mailbox) g.mailbox = workshop.pilot.mailbox;
     if (workshop) g.workshop = { id: workshop.deck.id, deck_id: workshop.deck.deckId ?? null, format, version: workshop.deck.version, name: workshop.deck.name,
       commanders, deck_memory: deckMemoryMeta, ...(matchup && { matchup }),
       // Four-player Commander (2026-12-21): each seat's commander by player name, for the pod board.
@@ -534,11 +537,13 @@ export function createMagicRuntime({
     /** Steve's loop and Brad's chair, side by side. Brad's thinking time is never a stall. */
     async function playAcross({ shared, table, patient }) {
       let lost = null;
-      g.brad = createHumanSeat({ bridge: bridgeFactory(table.stevenUrl, ...patient), prefs: playPrefs, onChange: playChanged,
+      g.brad = createHumanSeat({ bridge: bridgeFactory(table.stevenUrl, ...patient), name: guest, prefs: playPrefs, onChange: playChanged,
         onMove: row => fs.appendFileSync(path.join(g.folder, 'brad-moves.jsonl'), `${JSON.stringify(row)}\n`) });
       const chair = g.brad.run().catch(error => { lost = error; log(error.message); return table.endMatch?.().catch(() => {}); });
       let res;
-      try { res = await playGame(shared); } finally { g.brad.finish(); }
+      // Once that chair sees the game end, an agent still thinking as Steve would be answering nobody.
+      void chair.then(() => g.mailbox?.cancel('The game is over.'));
+      try { res = await playGame(shared); } finally { g.brad.finish(); g.mailbox?.cancel('The game is over.'); }
       await Promise.race([chair, delay(3000)]);
       // Without his chair the game had one player: keep the trace, never a winner.
       if (lost && !g.stop_requested) throw lost;
@@ -556,7 +561,7 @@ export function createMagicRuntime({
             deckType: formatSpec.deckType, gameType: formatSpec.gameType,
             terminalFile: path.resolve(record.folder, 'terminal-evidence.json'),
             stevenTerminalFile: stevenRecord ? path.resolve(stevenRecord.folder, 'terminal-evidence.json') : '',
-            ...(versusBrad && { guest: 'Brad' }),
+            ...(versusBrad && { guest }),
             deckFile: workshop.files?.deck.file ?? prepareWorkshopDeck(workshop.deck, lists),
             opponentFile: workshop.files?.opponent.file ?? prepareWorkshopDeck(workshop.opponent, lists),
             log: (m) => { g.starting = m; changed(); },
@@ -678,7 +683,7 @@ export function createMagicRuntime({
     return {
       seq: playSeq = Math.max(playSeq + 1, Date.now()), busy: Boolean(game?.busy), prefs: { ...playPrefs },
       game: g ? { id: g.id, status: g.status, error: g.error, starting: g.starting ?? null, result: g.result, model: g.model,
-        deck: g.opts.deck, brad_deck: g.opts.opponent_deck, format: g.workshop?.format ?? null, conceded: Boolean(g.conceded) } : null,
+        deck: g.opts.deck, brad_deck: g.opts.opponent_deck, format: g.workshop?.format ?? null, conceded: Boolean(g.conceded), ...(g.mailbox && { agent: true }), ...(g.opts.opponent_name && { opponent_name: g.opts.opponent_name }) } : null,
       seat: g?.brad?.view() ?? null,
       steve: g ? { thinking: g.status === 'running' && (g.pending_n != null || Boolean(g.upcoming)), frozen: Boolean(g.frozen), held: g.upcoming?.held ? g.upcoming.n : null,
         last: g.decisions.findLast(row => row.decided_by !== 'auto')?.n ?? null, flags: g.flags ?? [] } : null,
@@ -691,6 +696,19 @@ export function createMagicRuntime({
   }
   const across = {
     snapshot: playSnapshot,
+    /** Steve's own question, for the agent answering as him. It holds his hand, so it is never part of the page's view. */
+    brain() {
+      const g = game?.opts.opponent === 'brad' ? game : null;
+      const mailbox = g?.mailbox;
+      return { game: g ? { id: g.id, status: g.status, error: g.error, starting: g.starting ?? null, result: g.result, deck: g.opts.deck, opponent_deck: g.opts.opponent_deck,
+        opponent_name: g.opts.opponent_name ?? 'Brad', agent: Boolean(mailbox) } : null, ask: mailbox?.pending() ?? null };
+    },
+    think(id, content) {
+      const mailbox = needAcross().mailbox;
+      if (!mailbox) throw new Error('Steve has his own brain in this game.');
+      mailbox.answer(id, content);
+      return { answered: id };
+    },
     act(id, reply) { const g = needAcross(); if (!g.brad) throw new Error('Your seat isn’t ready yet.'); g.brad.act(id, reply); return playSnapshot(); },
     prefs({ every, stops } = {}) {
       if (every != null) playPrefs.every = every === true;
@@ -762,6 +780,7 @@ export function createMagicRuntime({
       release();
       { const w = thaw; thaw = null; w?.(); }
       game.brad?.finish();
+      game.mailbox?.cancel();
       reviewWaiter?.({ action: 'approve' });
       changed();
       return snapshot();

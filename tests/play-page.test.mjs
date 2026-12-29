@@ -89,7 +89,7 @@ test('the seat skips empty windows, re-asks after a refusal, and never calls pas
   assert.equal(again.error, 'not now');
   seat.act(again.prompt.id, { choice: 'no' });
   await done;
-  assert.deepEqual(calls, [{ choice: 'no' }, { choice: 'p9' }, { choice: 'no' }]);
+  assert.deepEqual(calls, [{ choice: 'no' }, { choice: 'p9', auto_tap: true }, { choice: 'no' }]);
   assert.deepEqual(moves.map(m => m.auto), [true, false, false]);
   assert.equal(seat.view().over, true);
 });

@@ -1,0 +1,242 @@
+// A seat at the Magic table for an agent with a shell (2026-12-27, Brad): Claude, Codex, Gemini.
+//
+//   node tools/seat.mjs deal --steve "Song of Creation" --guest Jund --brain claude-opus-5-6 --name Codex
+//   node tools/seat.mjs steve                 wait for Steve's next question and print it
+//   node tools/seat.mjs steve answer.json     answer it (or - for stdin), then wait for the next one
+//   node tools/seat.mjs guest                 wait for the other seat's next question and print the table
+//   node tools/seat.mjs guest play p12 --mana p1,p2
+//   node tools/seat.mjs guest yes | no | endturn | attack p1,p2 | block p3:p1 | amount 2 | amounts 1,2 | pile 1 | text Goblin | concede
+//
+// Add "--full yes" to see everything again (the system prompt, card text), for instance after the agent's context was cut.
+// Every command that answers also waits for the next question, so an agent runs one command per decision. After --wait
+// seconds (90) it says so and exits, because agent apps cut off long commands: run it again to go on waiting.
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const name = c => c.name ?? c.description ?? c.text ?? c.id ?? c.index;
+/** XMage's hint icons arrive glued to the text ("ICON_GOODIt's your turn"): a tick or a cross for a condition, now. */
+const plain = text => String(text).replace(/ICON_GOOD/gu, '[yes] ').replace(/ICON_BAD/gu, '[no] ').replace(/ICON_(?:RESTRICT|REQUIRE|DUNGEON_ROOM_CURRENT|DUNGEON_ROOM_NEXT)/gu, '');
+
+export function cardLine(c) {
+  const counters = Object.entries(c.counters ?? {}).map(([k, n]) => `${n} ${k}`).join(', ');
+  const body = c.power != null && c.power !== '' && c.toughness != null ? ` ${c.power}/${c.toughness}` : c.crewed_size ? ` ${c.crewed_size} when crewed` : '';
+  const notes = [c.tapped && 'tapped', c.summoning_sick && body && 'summoning sick', c.loyalty != null && `loyalty ${c.loyalty}`, counters, c.damage ? `${c.damage} damage` : '', c.token && 'token'].filter(Boolean);
+  return `${c.id ?? '-'} ${c.name}${c.mana_cost ? ` ${c.mana_cost}` : ''}${body}${notes.length ? ` (${notes.join('; ')})` : ''}`;
+}
+
+/** Rules text for cards the agent hasn't been shown yet, so each card is explained once a game. */
+export function newRules(cards, seen) {
+  const out = [];
+  for (const c of cards) {
+    const text = (c.rules ?? []).map(r => plain(r).trim()).filter(r => r && r !== ':').join(' / ') || c.text || '';
+    if (!c.name || !text || seen.includes(c.name)) continue;
+    seen.push(c.name);
+    out.push(`  ${c.name}: ${text}`);
+  }
+  return out;
+}
+
+const HOW = {
+  attack: 'attack p1,p2   or   no', block: 'block p3:p1 (blocker:attacker, more with commas)   or   no',
+};
+export function howTo(p) {
+  if (HOW[p.why]) return HOW[p.why];
+  if (p.items?.length) return `amounts ${p.items.map(() => 'N').join(',')}${p.total_min != null ? `   (total ${p.total_min} to ${p.total_max})` : ''}`;
+  if (p.pile1 || p.pile2) return 'pile 1   or   pile 2';
+  if (p.min != null && p.max != null && !p.choices?.length) return `amount N   (${p.min} to ${p.max})`;
+  if (p.action_type === 'GAME_ASK' || p.response_type === 'boolean') return 'yes   or   no';
+  if (p.action_type === 'GAME_SELECT') return 'play <id> [--mana p1,p2]   or   no (pass)   or   endturn';
+  return `play <id or index>${p.required ? '' : '   or   no (done / none)'}`;
+}
+
+/** One thing on the stack: a spell or an ability, whose, what the ability does, and what it is aimed at. */
+export function stackLine(s) {
+  const targets = (s.targets ?? []).map(t => t.name ?? t.id).filter(Boolean).join(', ');
+  return `  ${s.id ?? '-'} ${s.source_card ?? name(s)} (${s.owner ? `${s.owner}'s ` : ''}${s.ability_text ? 'ability' : 'spell'})${targets ? ` → ${targets}` : ''}${s.ability_text ? `: ${plain(s.ability_text)}` : ''}`;
+}
+
+/** What the history says since the agent last looked, or ''. */
+function news(seat, memory) {
+  const fresh = String(seat?.log ?? '').slice(-12000);
+  const from = memory.log && fresh.includes(memory.log) ? fresh.lastIndexOf(memory.log) + memory.log.length : 0;
+  if (fresh) memory.log = fresh.slice(-400);
+  return fresh.slice(from).trim().slice(-3500);
+}
+
+/** The end of the game for the other seat: how it happened, then who won (Codex never saw the last attack, 2026-12-27). */
+export function guestEnding(now, memory) {
+  const last = news(now.seat, memory);
+  return [last && `SINCE YOU LAST LOOKED\n${last}`, now.seat?.error && `YOUR LAST ANSWER WAS REFUSED: ${now.seat.error}`, ending(now.game)].filter(Boolean).join('\n\n');
+}
+
+/** The other seat's whole view as text. `memory` carries what it was already shown: { rules: [names], log: n }. */
+export function guestText(seat, memory) {
+  const p = seat.prompt, out = [];
+  out.push(`ROUND ${seat.turn ?? '?'} · ${seat.step ?? seat.phase ?? ''} · ${seat.active === seat.name ? 'your turn' : `${seat.active || '?'}'s turn`}`);
+  const since = news(seat, memory);
+  if (since) out.push('', 'SINCE YOU LAST LOOKED (here each player\'s turn counts: round N is turns 2N-1 and 2N)', since);
+  const players = seat.board ?? [], shown = [];
+  for (const who of players) {
+    const mine = who.is_you ?? who.name === seat.name;
+    const pool = Object.entries(who.mana_pool ?? {}).filter(([, n]) => n > 0).map(([k, n]) => `${n} ${k}`).join(', ');
+    out.push('', `${mine ? 'YOU' : 'OPPONENT'} (${who.name}): ${who.life} life, ${who.hand_size ?? who.hand?.length ?? '?'} in hand, ${who.library_size ?? '?'} in library${pool ? `, mana: ${pool}` : ''}`);
+    const hand = mine ? p?.your_hand ?? who.hand ?? [] : [];
+    if (hand.length) out.push('  Hand:', ...hand.map(c => `    ${cardLine(c)}`));
+    if (who.battlefield?.length) out.push('  Battlefield:', ...who.battlefield.map(c => `    ${cardLine(c)}`));
+    if (who.graveyard?.length) out.push(`  Graveyard: ${who.graveyard.map(name).join(', ')}`);
+    if (who.exile?.length) out.push(`  Exile: ${who.exile.map(name).join(', ')}`);
+    shown.push(...hand, ...(who.battlefield ?? []), ...(who.graveyard ?? []));
+  }
+  if (seat.stack?.length) { out.push('', 'STACK (top first)', ...seat.stack.map(stackLine)); shown.push(...seat.stack.filter(s => !s.ability_text)); }
+  if (seat.combat?.length) out.push('', 'COMBAT', `  ${JSON.stringify(seat.combat).slice(0, 2000)}`);
+  if (p?.incoming?.length) out.push('', 'ATTACKING YOU', ...p.incoming.map(c => `  ${cardLine(c)}`));
+  shown.push(...(p?.choices ?? []));
+  const rules = newRules(shown, memory.rules ??= []);
+  if (rules.length) out.push('', 'CARD TEXT (each card is explained once)', ...rules);
+  if (p) {
+    if (seat.error) out.push('', `YOUR LAST ANSWER WAS REFUSED: ${seat.error}`);
+    out.push('', `QUESTION ${p.id}: ${p.message || p.why}`, p.detail && `  ${typeof p.detail === 'string' ? p.detail : JSON.stringify(p.detail)}`, p.note && `  ${p.note}`, p.required && '  You have to choose.');
+    for (const r of p.revealed ?? []) out.push(`  Revealed (${r.from}): ${r.cards.join(', ')}`);
+    if (p.yes_label || p.no_label) out.push(`  yes = ${p.yes_label ?? 'yes'}; no = ${p.no_label ?? 'no'}`);
+    for (const c of p.choices ?? []) {
+      const extra = [c.action, c.choice_type, c.target_type, c.mana_cost ?? c.cost, c.is_you && 'you', c.playable_abilities?.length && c.playable_abilities.map(a => typeof a === 'string' ? a : a.text ?? JSON.stringify(a)).join(' | ')].filter(Boolean).join(', ');
+      out.push(`  [${c.id ?? c.index}] ${name(c)}${extra ? ` (${extra})` : ''}`);
+    }
+    for (const [i, item] of (p.items ?? []).entries()) out.push(`  ${i + 1}. ${typeof item === 'string' ? item : JSON.stringify(item)}`);
+    for (const k of ['pile1', 'pile2']) if (p[k]) out.push(`  ${k}: ${p[k].map(name).join(', ')}`);
+    out.push('', `ANSWER WITH: guest ${howTo(p)}`, `Add --q ${p.id} to the answer, so it can only reach this question.`);
+  }
+  return out.filter(x => x != null && x !== false).join('\n');
+}
+
+/** A guest command as the seat's reply. */
+export function guestReply([verb, value, ...rest], { mana } = {}) {
+  const need = () => { if (value == null) throw new Error(`"${verb}" needs a value.`); return value; };
+  const nums = () => need().split(',').map(Number);
+  switch (verb) {
+    case 'play': case 'choose': return { choice: need(), ...(mana && { mana_plan: mana }) };
+    case 'yes': case 'no': return { choice: verb };
+    case 'pass': return { choice: 'no' };
+    case 'endturn': return { choice: 'no', end_turn: true };
+    case 'attack': return { attackers: need() };
+    case 'block': return { blockers: need() };
+    case 'amount': return { amount: Number(need()) };
+    case 'amounts': return { amounts: nums() };
+    case 'pile': return { pile: Number(need()) };
+    case 'text': return { text: [need(), ...rest].join(' ') };
+    default: throw new Error(`I don't know "${verb}". Try play, yes, no, endturn, attack, block, amount, amounts, pile, text or concede.`);
+  }
+}
+
+/** Steve's question as text. A message the agent was already shown (the long system prompt, a retry's history) is named, not repeated. */
+export function steveText(ask, memory) {
+  memory.messages ??= [];
+  const out = [`STEVE'S QUESTION ${ask.id} (${ask.phase})`];
+  for (const m of ask.messages) {
+    const text = typeof m.content === 'string' ? m.content : JSON.stringify(m.content);
+    const key = createHash('sha256').update(`${m.role}\n${text}`).digest('hex').slice(0, 12);
+    if (memory.messages.includes(key)) { out.push('', `[${m.role}, shown before: ${key}]`); continue; }
+    memory.messages.push(key);
+    out.push('', `===== ${m.role} ${key} =====`, text);
+  }
+  return out.join('\n');
+}
+
+export function ending(game) {
+  if (!game) return 'NO GAME: nothing has been dealt.';
+  if (game.status === 'failed') return `THE GAME BROKE: ${game.error}`;
+  const r = game.result;
+  return `GAME OVER: ${r?.winner === 'steve' ? 'Steve won' : r?.winner === 'opponent' ? 'the other seat won' : 'no winner'}${r?.end_reason ? ` (${r.end_reason})` : ''}. Game ${game.id}.`;
+}
+
+function options(argv) {
+  const flags = {}, words = [];
+  for (let i = 0; i < argv.length; i++) argv[i].startsWith('--') ? flags[argv[i].slice(2)] = argv[++i] : words.push(argv[i]);
+  return { flags, words };
+}
+
+async function main() {
+  const { flags, words: [who, ...words] } = options(process.argv.slice(2));
+  const base = `http://127.0.0.1:${flags.port ?? 3740}`;
+  const api = async (url, body) => {
+    const res = await fetch(base + url, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      .catch(() => { throw new Error(`Steve isn't answering on ${base}. Is Start Steve.bat running? If your app blocks local connections, allow them.`); });
+    const data = await res.json();
+    if (!data.ok) throw new Error(data.error);
+    return data;
+  };
+  const until = Date.now() + Number(flags.wait ?? 90) * 1000;
+
+  if (who === 'deal') {
+    const format = flags.format ?? 'modern';
+    const { choices } = await api(`/api/commander/decks?format=${format}`);
+    const find = want => {
+      const hits = choices.filter(c => c.ref === want || c.name?.toLowerCase() === String(want ?? '').toLowerCase());
+      if (hits.length !== 1) throw new Error(`${hits.length ? 'More than one' : 'No'} ${format} deck is called "${want}". ${hits.length ? `Use a ref: ${hits.map(h => h.ref).join(', ')}` : `Decks: ${choices.map(c => c.name).join(', ')}`}`);
+      return hits[0].ref;
+    };
+    // The same settings the Play page deals with: no memory, no shared knowledge, both tactical reads.
+    await api('/api/commander/deal', { format, steve: find(flags.steve), opponent: find(flags.guest), opponent_pilot: 'brad', ...(flags.name && { opponent_name: flags.name }),
+      ...(flags.brain === 'openai' || flags.brain === 'local' ? { provider: flags.brain } : { provider: 'agent', model: flags.brain ?? 'agent' }),
+      run: 'benchmark', temperature: 0.2, shared: false, deck_memory: 'empty', tactical_review: 'both' });
+    console.log('Dealt. The table takes a minute or so to open.');
+    return;
+  }
+  if (who !== 'steve' && who !== 'guest') throw new Error('Start with deal, steve or guest. The top of tools/seat.mjs shows the commands.');
+
+  const look = async () => {
+    if (who === 'steve') { const b = await api('/api/play/brain'); return { game: b.game, ask: b.ask, id: b.ask?.id }; }
+    const { play } = await api('/api/play/state');
+    return { game: play.game, seat: play.seat, id: play.seat?.prompt?.id };
+  };
+  let now = await look();
+  // Codex's sandbox gives every command a fresh temp folder (2026-12-27, the first live game: no answer was ever accepted),
+  // so the guest's memory sits in the folder its agent works in. Inside this checkout it stays in temp, out of Git.
+  const inside = !path.relative(path.dirname(path.dirname(fileURLToPath(import.meta.url))), process.cwd()).startsWith('..') && path.parse(process.cwd()).root === path.parse(fileURLToPath(import.meta.url)).root;
+  const file = path.join(who === 'guest' && !inside ? process.cwd() : os.tmpdir(), `${who === 'guest' && !inside ? '.' : ''}magic-seat-${who}-${String(now.game?.id ?? 'none').replace(/[^\w-]/gu, '_')}.json`);
+  let memory = {};
+  try { memory = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { /* the first look, or a folder that doesn't keep files */ }
+  const keep = () => { try { fs.writeFileSync(file, JSON.stringify(memory)); } catch { /* the question number still guards the answer */ } };
+
+  if (words.length) {
+    if (words[0] === 'concede' && who === 'guest') await api('/api/play/concede', {});
+    else {
+      if (now.id == null) throw new Error('Nothing is being asked right now. Run it without an answer to wait.');
+      // Answer only the question that was read: another copy of this agent may have answered it already.
+      const read = flags.q != null ? Number(flags.q) : memory.read;
+      if (read == null) throw new Error(`Say which question this answers: add --q and its number, such as --q ${now.id}, after reading it.`);
+      if (read !== now.id) throw new Error('There is a newer question than the one you read. Run it without an answer first.');
+      if (who === 'steve') await api('/api/play/brain', { id: now.id, content: words[0] === '-' ? fs.readFileSync(0, 'utf8') : fs.readFileSync(words[0], 'utf8') });
+      else await api('/api/play/act', { id: now.id, reply: guestReply(words, flags) });
+      memory.read = null;
+      keep();
+    }
+    await sleep(150);
+  }
+  for (;;) {
+    now = await look();
+    if (now.game && !['running', 'starting'].includes(now.game.status)) {
+      console.log(who === 'guest' ? guestEnding(now, memory) : ending(now.game));
+      keep(); return;
+    }
+    if (who === 'steve' && now.game && !now.game.agent) throw new Error('Steve has his own brain in this game, so there is nothing to answer for him.');
+    if (now.id != null) {
+      if (flags.full !== undefined) { memory.messages = []; memory.rules = []; }
+      const text = who === 'steve' ? steveText(now.ask, memory) : guestText(now.seat, memory);
+      memory.read = now.id;
+      keep();
+      console.log(text);
+      return;
+    }
+    if (Date.now() > until) { console.log(now.game ? 'STILL WAITING: the other seat is thinking. Run the same command again without an answer.' : 'STILL WAITING: no game has been dealt yet. Run this again.'); return; }
+    await sleep(500);
+  }
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch(error => { console.error(`PROBLEM: ${error.message}`); process.exitCode = 1; });
+}

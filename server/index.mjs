@@ -754,6 +754,12 @@ const server = http.createServer(async (req, res) => {
     try {
       if (req.method === 'GET' && action === 'state') return sendJson(res, 200, { ok: true, play: { ...magic.across.snapshot(), busy: commanderRuns.busy() } });
       if (req.method === 'GET' && action === 'peek') return sendJson(res, 200, { ok: true, ...magic.across.peek() });
+      // An agent as Steve's brain (2026-12-27): his next question, and its answer. A plan runs longer than a move.
+      if (action === 'brain' && req.method === 'GET') return sendJson(res, 200, { ok: true, ...magic.across.brain() });
+      if (action === 'brain' && req.method === 'POST') {
+        const said = await readJsonBody(req, 64 * 1024);
+        return sendJson(res, 200, { ok: true, ...magic.across.think(said.id, said.content) });
+      }
       if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'Method unavailable.' });
       const body = await readJsonBody(req, 8 * 1024);
       const answer = play => sendJson(res, 200, { ok: true, play });

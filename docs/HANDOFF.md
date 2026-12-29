@@ -33,14 +33,33 @@ GPT has not played Jund or Tron. Playing them would show how much of those losse
 - **OSS** also gave answers the game couldn't use: 5 on low, 7 on medium, 7 on high (five of those ran out of tokens). Two each on low and medium named the right card and wrote the answer or payment wrong.
 - **Next on the desktop:** one best-of-three with OSS on medium, Song of Creation against Azorius, then its full set. After that, maybe Ministral 3 14B Reasoning (Brad downloads it; nothing about it is tried).
 
-*Environment 105, written down and not built.* 104 was frozen so Gemma and OSS play the same version. Brad decides whether to patch before OSS has played; commit `cf553fa` is 104 if OSS needs it later.
+*Environment 106, built December 27 on the laptop* (branch `agent-table`; from [the game 2 notes](../notes/agent-table-2026-12-27-game-2.md)). **Live on the laptop; one full game played on it** (Claude as Steve, Jund, beat Codex's Izzet Tempo 17 to -1 on round 9; findings, not patched, in [the match notes](../notes/agent-table-2026-12-27-match-1.md)). The best-of-three stopped at 1-0: Brad moved on to four-player Commander on December 29. The bridge is mage-bench `3edda588`, pushed to Brad's fork on `magic-steve`. The desktop needs both repositories pulled (this one on `agent-table`), then `python scripts/build-bridge.py` and a restart.
+- **Bridge:** a kept mana plan answers only for the source it just tapped. It used to answer every ability question with the first option: Codex's Spymaster's Vault made mana instead of conniving, and Shambling Ghast's mode was probably chosen the same way. Steve's seat uses the same bridge. The bridge also sends revealed cards and a Vehicle's crewed size.
+- **Prompts:** warp costs and a warped card in exile are priced; casting Engineered Explosives no longer reads as destroying his board; sunburst and converge say a new color adds one; a tapped creature isn't "can still block"; a revealed hand is shown whole.
+- **The other chair:** the last attack is printed before GAME OVER, and the revealed hand is shown.
+- **Compared** with 105 on 34,555 recorded decisions: only those lines changed, and no spell's payable status moved. **Not tried:** Gemma's answers to the new text.
+- **Left alone:** a mana plan on an activated ability isn't refused for the other chair, since the bridge now asks which ability. Phyrexian Tower's sacrifice is still hidden from both chairs.
+
+*Environment 105, built December 27 on the laptop* (branch `agent-table`). **Live on the laptop since game 2 (restarted December 27); no bridge change.** Brad lifted the 104 freeze. OSS has not played 104; commit `e65dc27` still has it.
+- **Four wrong facts** from Claude's first game as Steve: affinity in the planner's costs, what a mana-value sweep really hits, fetchlands and Urza's Saga in opening hands, and an attack marked done before its target was chosen. No play is refused or added.
+- **The other chair** (found by Codex): a used mana plan made the bridge pick a planeswalker's first ability by itself, a refused block was never shown, one event printed twice, stack targets were missing, and rounds were labeled as turns. Brad's own chair on the Play page had the first three.
+- **Compared** on 247 recorded games: 153 of 257 opening hands show more mana and none less. Affinity and sweep lines changed only in the new game. **Not tried:** Gemma's answers to the new text (Tuesday at the earliest), or a live game on 105.
+
+*Written down and not built.*
 - **Agreed:** warn him when a draw would empty his library. Gemma (`2026-12-26_23-17-31`) and GPT (`21-52-45`) both decked themselves with Song of Creation.
 - **Proposed:** permanents marked "Can't use activated abilities" (Karn, the Great Creator) still count as mana. Two casts were cancelled by it in `2026-12-26_23-42-38` (#139, #165).
 - **Proposed:** a Pact bill shows no payment section, and mana that only pays for land abilities (Sunken Citadel) isn't flagged. It cost him `2026-12-27_00-35-54` (#52).
 - **Recheck first:** the eight cancels in `2026-12-26_21-02-21` were put down to Castle Garenbrig (its six mana costs {2}{G}{G}, and the bridge taps the other lands first); Karn and Sunken Citadel are now suspects too.
+- **Proposed:** XMage marks a condition true or false (`ICON_GOOD`, `ICON_BAD`), and the harness strips the mark and the first word. Fatal Push's "A permanent left the battlefield this turn" reads the same either way.
+- **Proposed:** show the card a look or a surveil revealed (Mishra's Bauble), and fix "must pick a target" on trigger ordering. Both probably need the bridge.
 - **Smaller:** say what Indomitable Creativity's targets are; a clearer note for Claws of Gix loops; the prompt's history counts turns while the decision counts rounds; Setup doesn't refresh when a batch starts elsewhere.
 
-*A seat for Claude* (Brad's idea, December 27; nothing built or tried). The Play Steve seat already takes moves over HTTP, so a Claude session on the same machine can sit in it: deal from `/play.html`, read `GET /api/play/state`, answer with `POST /api/play/act` `{id, reply}`. The reply shapes are in `answerArgs` ([human-seat.mjs](../server/magic/human-seat.mjs)).
+*Agents at the table* (built December 27 on the laptop, branch `agent-table`; [AGENT-SEAT.md](AGENT-SEAT.md)). **Needs a server restart; no environment number, no bridge change.** Claude answers as Steve through his own harness, and Codex or Gemini plays the other chair.
+- **Why this way:** the agent feels the guards from inside, so a good line the harness blocks shows up as one. Brad's worry is that guards tuned on Gemma cost frontier models options; patches from these games must not make local play worse either.
+- **Played:** game `2026-12-27_16-00-05_knowledge`, Claude as Steve (Song of Creation) beat Codex (Jund) 16 to -2 on turn 5. Findings from both chairs are in [the notes](../notes/agent-table-2026-12-27.md). **Not tried:** Antigravity.
+- **Played:** game `2026-12-27_16-30-43_knowledge` on environment 105, Claude as Steve (Song of Creation) beat Codex (Golgari Sacrifice) 16 to -5 on round 8. Findings, and what became environment 106, are in [the game 2 notes](../notes/agent-table-2026-12-27-game-2.md).
+
+*A seat for Claude* (Brad's idea, December 27; the section above replaces it, and named seats are built). The Play Steve seat already takes moves over HTTP, so a Claude session on the same machine can sit in it: deal from `/play.html`, read `GET /api/play/state`, answer with `POST /api/play/act` `{id, reply}`. The reply shapes are in `answerArgs` ([human-seat.mjs](../server/magic/human-seat.mjs)).
 - **Fair play:** no `GET /api/play/peek`, no Planner, and no reading that game's folder until it ends. All of them show Steve's hand or plan.
 - **To add if it sticks:** the seat is always called "Brad" and its games are saved as `opponent: "brad"`. Claude's games need their own name so they aren't read as Brad's play.
 
