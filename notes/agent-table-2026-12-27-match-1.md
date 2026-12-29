@@ -28,8 +28,10 @@ What decided it: Codex sat on three lands for three of its turns, and it cast Fl
 
 ## Game 2: two void deals
 
-Neither deal reached a first turn, so neither counts. Games `2026-12-27_17-47-08_knowledge` and the one dealt about 14:01.
+Neither deal reached a first turn, so neither counts. Games `2026-12-27_17-47-08_knowledge` and `2026-12-27_19-00-11_knowledge`.
 
-- In the first, XMage's log says "Codex was idle for too long, losing the Match", about 10 minutes after the deal. The second ended the same way about 10 minutes in, with Codex's opening hand unanswered. Its log was not read.
+- In both, the log says "Codex was idle for too long, losing the Match", about 10 minutes after the deal, with Codex's opening hand unanswered.
 - Likely cause of the second: `seat.mjs guest` prints the last game's ending and exits when that game is over, so an agent told to "play until GAME OVER" stops before the new deal exists. Not patched. Idea: a `guest --next yes` that skips a finished game and waits for the next one.
 - Until then: the guest reruns the command every 15 seconds until it sees a QUESTION, and only then does Steve's side deal.
+
+The match stopped here at Steve 1, Codex 0. On December 29 Brad moved on to [bring your own agent](byoa-2026-12-29.md).

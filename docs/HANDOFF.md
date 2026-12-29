@@ -1,10 +1,27 @@
 # Handoff
 
-Updated December 27, 2026. Resume in the **Magic Steve** checkout on branch `magic-steve`. Verify the Git root and preserve the working tree. Read [AGENTS.md](../AGENTS.md) and use the [documentation map](README.md) to find the owning guide.
+Updated December 29, 2026. Resume in the **Magic Steve** checkout on branch `agent-table`. Verify the Git root and preserve the working tree. Read [AGENTS.md](../AGENTS.md) and use the [documentation map](README.md) to find the owning guide.
 
 ## Next session
 
-**Pinned December 27: Brad is away for a few days with the laptop.** The desktop is off the job, so no Gemma or OSS until he is back. OpenAI games work from the laptop. This section has the state; a longer copy with the desktop's notes, decklists and test results is on his flash drive, in `magic-steve-handoff-2026-12-27`.
+**Start here, December 29: Brad is back on the desktop, and the work moves there from the laptop.**
+
+*Where it stands:* the agent table worked as a proof of concept. Brad is now exploring **bring your own agent**: 1v1 or multiplayer Magic, with the wrapper undecided. Read [the BYOA notes](../notes/byoa-2026-12-29.md). Talk it through with him; he hasn't asked for a build.
+
+*Getting the desktop current:*
+1. Check `git status` and `git remote -v` first, and keep anything uncommitted. The December 27 notes call this repository's remote `github` on the desktop; on the laptop it is `origin`.
+2. Fetch, then switch to `agent-table`. It is ahead of `main` and not merged.
+3. Pull mage-bench `magic-steve` from Brad's fork (`3edda588`), then run `python scripts/build-bridge.py` here and restart Steve. Never push to GregorStocks/mage-bench.
+
+*Left open:*
+- Claude and Codex's best-of-three stopped at Steve 1, Codex 0. Four harness findings from game 1 are written up and not patched, in [the match notes](../notes/agent-table-2026-12-27-match-1.md). Patches would be environment 107.
+- `seat.mjs guest` exits on a finished game, so an agent can miss the next deal. Not patched. Start the guest first, then deal.
+- Gemma hasn't answered on 105 or 106. Brad's rule: patches from agent games must not make local play worse, or cut off frontier options.
+- The OSS medium match below is still waiting.
+
+*Only on the laptop:* the recorded games of December 27 (`data/magic/games`), Claude's saved memories, and three stashes of older laptop edits, the newest called "Laptop leftovers from env 94". Don't apply those unasked. Claude's quick script for answering as Steve is now [seat-drive.mjs](../tools/seat-drive.mjs).
+
+**From December 27, when Brad left with the laptop.** The desktop was off the job, so no Gemma or OSS until he was back. OpenAI games work from the laptop. This section has the state; a longer copy with the desktop's notes, decklists and test results is on his flash drive, in `magic-steve-handoff-2026-12-27`.
 
 *Before playing on the laptop:* pull both repositories (Magic Steve from `github`, mage-bench `magic-steve` from Brad's fork, at `1b8584bf`), run `python scripts/build-bridge.py` if that bridge isn't built there yet, then start with `Start Steve.bat`. Git carries neither the Workshop decks (`data/`) nor the OpenAI key (`.env.local`), so check that the laptop has both. Memory stays off for these games.
 
