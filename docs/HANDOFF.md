@@ -13,9 +13,17 @@ Updated December 29, 2026. Resume in the **Magic Steve** checkout on branch `age
 2. Fetch, then switch to `agent-table`. It is ahead of `main` and not merged.
 3. Pull mage-bench `magic-steve` from Brad's fork (`3edda588`), then run `python scripts/build-bridge.py` here and restart Steve. Never push to GregorStocks/mage-bench.
 
+*Matches between seats, built December 29 on the desktop* (branch `agent-table`; [MAGIC.md](MAGIC.md#agents-at-the-table)). **Needs a server restart; no environment number, no bridge change.** This is part 1 of Brad's order: a solid two-player loop, then table talk with a shared ledger, then four seats.
+- **Built:** best of 1, 3, 5 or 7 with an agent or Brad in the chairs, a check-in before every deal, void games replayed, question numbers that never repeat, and `flag`.
+- **Played** on scratch XMage games with two brainless scripts using only `seat.mjs`: a best of 3 finished 2-1 with no help. The Play page's score, ending and "Ready for game 2" were checked in the browser.
+- **Going quiet:** XMage never dropped a seat that ignored "Select a starting player", so agents have our own twelve-minute clock. Set to 45 seconds, it voided a game whose guest vanished at its opening hand; the guest came back, and the replay was scored.
+- **Idle limit:** XMage's went from five minutes to ten (`maxSecondsIdle` in mage-bench's `Mage.Server/config/config.xml`), so hard thinking isn't taken for silence. It is a server setting: restart XMage, and the bridge needs no rebuild.
+- **`seat-drive.mjs` hides parts of Steve's prompt unless `FULL=1`**, such as the mana list and what his moves do. Use the full view for any game meant to measure the harness.
+- **Not tried:** a match between real agents, or against Gemma or GPT.
+- **Next, agreed in outline:** talk as its own path (never a move, never needs priority), and an append-only ledger of what was said, kept apart from what an agent believes about the other player.
+
 *Left open:*
 - Claude and Codex's best-of-three stopped at Steve 1, Codex 0. Four harness findings from game 1 are written up and not patched, in [the match notes](../notes/agent-table-2026-12-27-match-1.md). Patches would be environment 107.
-- `seat.mjs guest` exits on a finished game, so an agent can miss the next deal. Not patched. Start the guest first, then deal.
 - Gemma hasn't answered on 105 or 106. Brad's rule: patches from agent games must not make local play worse, or cut off frontier options.
 - The OSS medium match below is still waiting.
 

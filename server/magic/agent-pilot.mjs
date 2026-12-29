@@ -9,14 +9,15 @@
  */
 export const AGENT_MODEL = /^[A-Za-z0-9][A-Za-z0-9._ -]{0,59}$/u;
 
-export function createAgentMailbox({ now = Date.now } = {}) {
+/** `number` gives each question its number. The runtime's never repeat, so a late answer can't reach the next game. */
+export function createAgentMailbox({ now = Date.now, number = null } = {}) {
   let next = 0;
   let closed = null;   // why no more questions are taken: a retry after the game ended must not wait forever
   const waiting = new Map();
   const ask = ({ messages, phase, signal } = {}) => new Promise((resolve, reject) => {
     if (closed) return reject(new Error(closed));
     if (signal?.aborted) return reject(signal.reason ?? new Error('Game stopped'));
-    const id = ++next;
+    const id = number ? number() : ++next;
     waiting.set(id, { id, phase: phase === 'planning' ? 'planner' : 'executor', messages: structuredClone(messages), asked_at: now(), resolve, reject });
     signal?.addEventListener('abort', () => { if (waiting.delete(id)) reject(signal.reason ?? new Error('Game stopped')); }, { once: true });
   });

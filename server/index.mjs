@@ -237,7 +237,7 @@ const gameLearning = createGameLearning({
 
 const magic = createMagicRuntime({
   onUpdate: table => broadcast({ type: 'magic_update', table }),
-  onPlay: play => broadcast({ type: 'play_update', play }),
+  onPlay: play => broadcast({ type: 'play_update', play: withMatch(play) }),
   // Environment 58: the pinned revision's items, read-only, for the planner's deck design intent (design-intent.mjs).
   deckMemoryItems: ({ deckId, branch, revision }) => getDeckMemoryRevision({ deckId, branch, revision })?.items ?? [],
   fileGame: (id, { recap = false } = {}) => fileMagicGame(id, { recap }),
@@ -290,7 +290,10 @@ const magic = createMagicRuntime({
   },
 });
 
+/** The Play page's view, with the match around the game. */
+const withMatch = play => ({ ...play, busy: commanderRuns.busy(), ...commanderRuns.matchView() });
 const commanderRuns = createCommanderRuns({
+  onMatch: () => broadcast({ type: 'play_update', play: withMatch(magic.across.snapshot()) }),
   magic, workshop, directory: gamesDir, snapshotKnowledge: () => listKnowledge({ domain: 'mtg' }),
   pinPilot: (provider = magicBrain, requestedModel, thinking) => pinCommanderPilot(provider, requestedModel, thinking),
 });
@@ -752,17 +755,20 @@ const server = http.createServer(async (req, res) => {
     }
     const action = pathname.slice('/api/play/'.length);
     try {
-      if (req.method === 'GET' && action === 'state') return sendJson(res, 200, { ok: true, play: { ...magic.across.snapshot(), busy: commanderRuns.busy() } });
+      if (req.method === 'GET' && action === 'state') return sendJson(res, 200, { ok: true, play: withMatch(magic.across.snapshot()) });
       if (req.method === 'GET' && action === 'peek') return sendJson(res, 200, { ok: true, ...magic.across.peek() });
       // An agent as Steve's brain (2026-12-27): his next question, and its answer. A plan runs longer than a move.
-      if (action === 'brain' && req.method === 'GET') return sendJson(res, 200, { ok: true, ...magic.across.brain() });
+      if (action === 'brain' && req.method === 'GET') return sendJson(res, 200, { ok: true, ...magic.across.brain(), ...commanderRuns.matchView() });
       if (action === 'brain' && req.method === 'POST') {
         const said = await readJsonBody(req, 64 * 1024);
         return sendJson(res, 200, { ok: true, ...magic.across.think(said.id, said.content) });
       }
       if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'Method unavailable.' });
       const body = await readJsonBody(req, 8 * 1024);
-      const answer = play => sendJson(res, 200, { ok: true, play });
+      const answer = play => sendJson(res, 200, { ok: true, play: withMatch(play) });
+      // A match's seats (2026-12-29): I read the ending, I'm ready for the next game, or something looked wrong.
+      if (action === 'checkin') { commanderRuns.checkIn(body); return answer(magic.across.snapshot()); }
+      if (action === 'note') return sendJson(res, 200, { ok: true, ...commanderRuns.note(body) });
       if (action === 'act') return answer(magic.across.act(body.id, body.reply));
       if (action === 'prefs') return answer(magic.across.prefs(body));
       if (action === 'freeze') return answer(magic.across.freeze(body.on));
@@ -838,6 +844,7 @@ const server = http.createServer(async (req, res) => {
           return answer({ table: await commanderRuns.deal(body) });
         }
         if (action === 'runs') return answer({ run: await commanderRuns.start(body) });
+        if (action === 'match') return answer({ run: await commanderRuns.startMatch(body) });
         if (action === 'stop') return answer({ run: commanderRuns.stop() });
         if (action === 'workshop') return answer({ id: workshop.openStock(body.ref, { format: body.format }).id });
       }

@@ -13,7 +13,7 @@
 <body>
 <div id="game" role="main">
   <div id="felt"></div>
-  <section id="side-steve"><div class="life" id="life-steve"><img src="/assets/steve-sticker.png" alt="Steve" /><b></b><small></small></div><div class="piles" id="piles-steve"></div></section>
+  <section id="side-steve"><div class="life" id="life-steve"><img src="/assets/steve-sticker.png" alt="Steve" /><b></b><small></small></div><div class="piles" id="piles-steve"></div><div id="matchbar" role="status" hidden></div></section>
   <section class="row" id="steve-seat"><div id="bubble" hidden></div>
     <svg class="chibi" data-face="idle" viewBox="0 0 120 132" role="img" aria-label="Steve">
       <defs><linearGradient id="hair" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3b2a50"/><stop offset="1" stop-color="#8b4fb0"/></linearGradient></defs>
@@ -46,7 +46,7 @@
   <h1>Play Steve</h1><p class="sub">Pick a deck for each of you. Click a seat, then a deck.</p>
   <div class="seats"><button class="seatpick" id="pick-steve" aria-pressed="false"><i>🐾 Steve plays</i><b>Pick a deck</b></button><div class="orb">VS</div><button class="seatpick" id="pick-you" aria-pressed="true"><i>⚔️ You play</i><b>Pick a deck</b></button></div>
   <button id="dealme" disabled>Deal me in</button><p id="lobbynote" role="status"></p>
-  <div class="lobbybar"><div class="seg" id="format"><button data-f="modern">Modern</button><button data-f="commander">Commander</button></div><input id="search" type="search" placeholder="Search decks…" aria-label="Search decks" /><button class="mini" id="random">🎲 Random</button><select id="brain" aria-label="Steve's brain"><option value="local">Steve on local Gemma</option><option value="openai">Steve on GPT</option><option value="agent">Steve on Claude (you ask Claude to sit down)</option></select></div>
+  <div class="lobbybar"><div class="seg" id="bestof" role="group" aria-label="Match length"><button data-n="1">One game</button><button data-n="3">Best of 3</button><button data-n="5">Best of 5</button></div><div class="seg" id="format"><button data-f="modern">Modern</button><button data-f="commander">Commander</button></div><input id="search" type="search" placeholder="Search decks…" aria-label="Search decks" /><button class="mini" id="random">🎲 Random</button><select id="brain" aria-label="Steve's brain"><option value="local">Steve on local Gemma</option><option value="openai">Steve on GPT</option><option value="agent">Steve on Claude (you ask Claude to sit down)</option></select></div>
   <div id="decks"></div>
 </section>
 <script type="module" src="/js/play.js"></script>

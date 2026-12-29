@@ -13,6 +13,8 @@
  * The runtime provides the environment, observations, controls and records; Steve provides the decisions.
  */
 import { PHASES, createHumanSeat, guestName } from './human-seat.mjs';
+import { createAgentMailbox } from './agent-pilot.mjs';
+import { AGENT_QUIET_MS, quietSeat } from './seat-match.mjs';
 import { buildMatchup } from './archetypes.mjs';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -100,7 +102,7 @@ export function brief(row) {
  *                        governed pipeline (table-talk.mjs talkAtTable). Chat never acts and never touches the ledger.
  */
 export function createMagicRuntime({
-  onUpdate = () => {}, onPlay = () => {}, fileGame = null, callModel, resolveModel = async () => 'unknown', bridgeFactory = (url, opts = {}) => createBridge({ url, ...opts }),
+  onUpdate = () => {}, onPlay = () => {}, agentQuietMs = AGENT_QUIET_MS, fileGame = null, callModel, resolveModel = async () => 'unknown', bridgeFactory = (url, opts = {}) => createBridge({ url, ...opts }),
   dir = null, log = () => {}, openTable = defaultOpenTable, openPair = defaultOpenPair, pairStallMs = 15 * 60 * 1000, talk = null, recall = null, recallKnowledge = null, snapshotKnowledge = null, lessonsFile = null, prepareWorkshopDeck = workshopDeckFile,
   deckMemoryItems = null,
 } = {}) {
@@ -110,6 +112,8 @@ export function createMagicRuntime({
   let waiter = null;        // resolves when a paused game may go on
   let reviewWaiter = null;  // resolves with Brad's verdict on a proposal
   let thaw = null;          // resolves when Brad lets a frozen Steve go on (a game against Brad)
+  let asked = 0;   // question numbers for both chairs, never used twice while the server runs
+  const number = () => ++asked;
   const playPrefs = { every: false, stops: [] };   // where Brad's own seat stops, kept from game to game
 
   const release = () => { const w = waiter; waiter = null; w?.(); };
@@ -426,7 +430,8 @@ export function createMagicRuntime({
     const g = game;
     const format = workshop?.format === 'modern' ? 'modern' : (opts.format === 'modern' ? 'modern' : 'commander');
     const formatSpec = FORMAT_SPECS[format] ?? FORMAT_SPECS.commander;
-    if (workshop?.pilot?.mailbox) g.mailbox = workshop.pilot.mailbox;
+    // A box of its own for each game: a match deals one pinned pilot many times, and a closed box stays closed.
+    if (workshop?.pilot?.mailbox) g.mailbox = createAgentMailbox({ number });
     if (workshop) g.workshop = { id: workshop.deck.id, deck_id: workshop.deck.deckId ?? null, format, version: workshop.deck.version, name: workshop.deck.name,
       commanders, deck_memory: deckMemoryMeta, ...(matchup && { matchup }),
       // Four-player Commander (2026-12-21): each seat's commander by player name, for the pod board.
@@ -537,14 +542,32 @@ export function createMagicRuntime({
     /** Steve's loop and Brad's chair, side by side. Brad's thinking time is never a stall. */
     async function playAcross({ shared, table, patient }) {
       let lost = null;
-      g.brad = createHumanSeat({ bridge: bridgeFactory(table.stevenUrl, ...patient), name: guest, prefs: playPrefs, onChange: playChanged,
+      g.brad = createHumanSeat({ bridge: bridgeFactory(table.stevenUrl, ...patient), name: guest, prefs: playPrefs, onChange: playChanged, number,
         onMove: row => fs.appendFileSync(path.join(g.folder, 'brad-moves.jsonl'), `${JSON.stringify(row)}\n`) });
       const chair = g.brad.run().catch(error => { lost = error; log(error.message); return table.endMatch?.().catch(() => {}); });
-      let res;
+      let res, open = null;
+      // Which questions were still open when the game ended, read before anything lets go of them.
+      const note = () => { open ??= { at: Date.now(), asked: { guest: g.brad.askedAt(), steve: g.mailbox?.pending()?.asked_at ?? null } }; };
       // Once that chair sees the game end, an agent still thinking as Steve would be answering nobody.
-      void chair.then(() => g.mailbox?.cancel('The game is over.'));
-      try { res = await playGame(shared); } finally { g.brad.finish(); g.mailbox?.cancel('The game is over.'); }
-      await Promise.race([chair, delay(3000)]);
+      const clock = setInterval(() => {
+        const open = { steve: g.mailbox?.pending()?.asked_at, guest: guest === 'Brad' ? null : g.brad.askedAt() };
+        const seat = ['steve', 'guest'].find(s => open[s] && Date.now() - open[s] >= agentQuietMs);
+        if (!seat || g.quiet || g.conceded || g.stop_requested) return;
+        g.quiet = seat;
+        log(`${seat === 'steve' ? 'Steve' : guest} left a question open too long; ending this game.`);
+        table.endMatch?.().catch(() => {});
+        g.brad.finish();
+        g.mailbox?.cancel('This seat went quiet, so the game is over.');
+      }, Math.min(5000, agentQuietMs / 4));
+      void chair.then(() => { note(); g.mailbox?.cancel('The game is over.'); });
+      try { res = await playGame(shared); } finally {
+        clearInterval(clock);
+        note();
+        g.brad.finish();
+        g.mailbox?.cancel('The game is over.');
+        await Promise.race([chair, delay(3000)]);
+        if (!g.quiet && !g.conceded && !g.stop_requested) g.quiet = quietSeat({ log: g.brad.view().log, guest, ...open });
+      }
       // Without his chair the game had one player: keep the trace, never a winner.
       if (lost && !g.stop_requested) throw lost;
       return res;
@@ -609,7 +632,7 @@ export function createMagicRuntime({
         }
         const shared = {
           designIntent,
-          bridge, callModel: workshop?.pilot?.call ?? callModel, record, mode: opts.mode, temperature: opts.temperature, maxTokens: opts.max_tokens, log, control, recall: gameRecall,
+          bridge, callModel: g.mailbox?.ask ?? workshop?.pilot?.call ?? callModel, record, mode: opts.mode, temperature: opts.temperature, maxTokens: opts.max_tokens, log, control, recall: gameRecall,
           captureVisibleState: Boolean(workshop), commander: Boolean(workshop), format,
           stackDelayMs: opts.run_mode === 'benchmark' ? 0 : 500,
           sideboard: workshop?.deck?.draft?.sideboard ?? [],
@@ -636,7 +659,7 @@ export function createMagicRuntime({
         if (!res.events && res.endReason === 'game_over') {
           throw new Error('The game ended before XMage recorded anything: the bridge answered for a game that was already over. Not recorded or filed; deal again.');
         }
-        g.result = { end_reason: res.endReason, winner: res.winner, events: res.events, ...(res.terminal && { terminal: res.terminal }) };
+        g.result = { end_reason: res.endReason, winner: res.winner, events: res.events, ...(res.terminal && { terminal: res.terminal }), ...(g.quiet && { quiet: g.quiet }) };
         g.ledger = res.ledger;
         record.finish({ ...g.result, totals: finishTotals(res.totals), ...(res.ledger ? { ledger: res.ledger } : {}), ...(res.attempts && { attempts: res.attempts }) });
         g.totals = res.totals;
@@ -682,7 +705,7 @@ export function createMagicRuntime({
     const g = game?.opts.opponent === 'brad' ? game : null;
     return {
       seq: playSeq = Math.max(playSeq + 1, Date.now()), busy: Boolean(game?.busy), prefs: { ...playPrefs },
-      game: g ? { id: g.id, status: g.status, error: g.error, starting: g.starting ?? null, result: g.result, model: g.model,
+      game: g ? { id: g.id, status: g.status, error: g.error, starting: g.starting ?? null, result: g.result, ...(g.quiet && { quiet: g.quiet }), model: g.model,
         deck: g.opts.deck, brad_deck: g.opts.opponent_deck, format: g.workshop?.format ?? null, conceded: Boolean(g.conceded), ...(g.mailbox && { agent: true }), ...(g.opts.opponent_name && { opponent_name: g.opts.opponent_name }) } : null,
       seat: g?.brad?.view() ?? null,
       steve: g ? { thinking: g.status === 'running' && (g.pending_n != null || Boolean(g.upcoming)), frozen: Boolean(g.frozen), held: g.upcoming?.held ? g.upcoming.n : null,
@@ -700,7 +723,7 @@ export function createMagicRuntime({
     brain() {
       const g = game?.opts.opponent === 'brad' ? game : null;
       const mailbox = g?.mailbox;
-      return { game: g ? { id: g.id, status: g.status, error: g.error, starting: g.starting ?? null, result: g.result, deck: g.opts.deck, opponent_deck: g.opts.opponent_deck,
+      return { game: g ? { id: g.id, status: g.status, error: g.error, starting: g.starting ?? null, result: g.result, ...(g.quiet && { quiet: g.quiet }), deck: g.opts.deck, opponent_deck: g.opts.opponent_deck,
         opponent_name: g.opts.opponent_name ?? 'Brad', agent: Boolean(mailbox) } : null, ask: mailbox?.pending() ?? null };
     },
     think(id, content) {

@@ -9,6 +9,7 @@ import { getMagicRecallConfig } from '../memory.mjs';
 import { ENV_VERSION, pinCommanderPrompts } from './decide.mjs';
 import { DEFAULT_TACTICAL_REVIEW, tacticalMode } from './tactical-sequence.mjs';
 import { guestName } from './human-seat.mjs';
+import { BEST_OF, createSeatMatch, voidReason } from './seat-match.mjs';
 
 /** What Windows answers when another program (antivirus, a backup) has the file open for a moment. */
 const LOCKED = new Set(['EPERM', 'EACCES', 'EBUSY']);
@@ -25,10 +26,12 @@ export function botName(deck, seatNumber) {
 
 export function createCommanderRuns({ magic, workshop, directory, pinPilot, snapshotKnowledge, random = Math.random,
   prepare = workshopDeckFile, readDeckMemory = getDeckMemoryRevision, getRecallConfig = getMagicRecallConfig, pause = delay,
-  rename = fs.renameSync, saveRetryMs = 500 }) {
+  rename = fs.renameSync, saveRetryMs = 500, onMatch = () => {} }) {
   let active = null;
   let opening = false;
   let openingCalibration = false;
+  let table = null;   // the seats' match, kept after it ends so both can read how it went
+  const heard = { steve: null, guest: null };   // the last game each seat was told the ending of
   const runDir = () => path.join(directory(), 'commander-runs');
   const busy = () => opening || Boolean(active) || Boolean(magic.current()?.busy);
 
@@ -217,6 +220,7 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
     await magic.start(match.input, { ...match.table, batchId: run.id });
     const game = magic.current();
     run.current = game.id;
+    if (run.kind === 'seats') table.playing(game.id);
     write(run);
     await game.done;
     const end = game.result?.end_reason;
@@ -351,10 +355,85 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
     return run;
   }
 
+  /**
+   * A match for two seats (seat-match.mjs): deal, score, and deal again until one has the majority. It is saved like any
+   * other run, so Run Setup lists it. Void games stay in the record with the reason and are played again.
+   */
+  async function startMatch(input) {
+    if (busy()) throw new Error('The Table is busy.');
+    const bestOf = Number(input.best_of ?? 1);
+    if (!BEST_OF.includes(bestOf)) throw new Error('A match is best of 1, 3, 5 or 7.');
+    if (input.opponent_pilot !== 'brad') throw new Error('A match needs someone in the chair across from Steve.');
+    opening = true;
+    try {
+      const pinned = await pin({ ...input, run: 'benchmark' }, false);
+      const { steve, opponent } = pinned.settings.seats;
+      const guest = pinned.setup.opponent_name ?? 'Brad';
+      const agent = pinned.setup.provider === 'agent';
+      const score = { ref: opponent.ref, name: opponent.name, steve_ref: steve.ref, steve_name: steve.name, steve: 0, opponent: 0, games: [], status: 'playing', round: 1 };
+      const run = { id: randomUUID(), kind: 'seats', status: 'running', started_at: new Date().toISOString(), current: null,
+        setup: { ...pinned.setup, best_of: bestOf, count: bestOf, steves: [steve.ref], opponents: [opponent.ref] },
+        settings: { ...pinned.settings, seats: { ...pinned.settings.seats, steves: [steve], opponents: [opponent] } },
+        matches: [score], games: [], notes: [] };
+      const seats = createSeatMatch({ id: run.id, bestOf, onChange: () => { try { onMatch(); } catch { /* a viewer never stops a match */ } },
+        // Brad just pressed Deal, so he is here for the first game. After that his page asks him, as an agent is asked.
+        seats: { steve: { name: 'Steve', plays: pinned.settings.model, deck: steve.name, auto: !agent }, guest: { name: guest, deck: opponent.name, here: guest === 'Brad' } } });
+      write(run);
+      active = run;
+      table = seats;
+      void finishRun(run, () => playSeats(run, pinned, seats, score)).catch(console.error).finally(() => seats.over(run.error ?? null));
+      return run;
+    } finally { opening = false; }
+  }
+
+  async function playSeats(run, pinned, seats, score) {
+    let broken = 0;
+    while (run.status === 'running' && !seats.decided()) {
+      if (!await seats.seated() || run.status !== 'running') break;
+      const { record } = await playOne(run, pinned, { steve_deck: score.steve_ref, opponent: score.ref, match: 1 });
+      const quiet = magic.current()?.quiet ?? null;
+      const why = voidReason(record, quiet);
+      if (why) Object.assign(record, { status: 'interrupted', winner: null, void: why, ...(quiet && { quiet }) });
+      seats.scored({ id: record.id, winner: record.winner, why, quiet, error: record.error });
+      score.games.push(record.id);
+      if (record.winner === 'steve') score.steve++;
+      else if (record.winner === 'opponent') score.opponent++;
+      write(run);
+      if (why === 'stopped') { run.status = 'stopped'; break; }
+      // One broken game is dealt again. Two in a row means the table itself needs a look.
+      broken = why === 'broken' || why === 'no_winner' ? broken + 1 : 0;
+      if (broken >= 2) { run.status = 'interrupted'; run.error = `Two games in a row broke: ${record.error ?? record.end ?? 'no winner'}`; }
+    }
+    score.status = seats.decided() ? (score.steve > score.opponent ? 'won' : 'lost') : 'undecided';
+  }
+
+  /** A seat says it has read how a game ended, or that it is ready for the next one. */
+  function checkIn({ seat, heard: game = null, ready = false } = {}) {
+    if (!(seat in heard)) throw new Error('Say which seat is checking in: steve or guest.');
+    if (game != null) heard[seat] = String(game);
+    if (ready === true) table?.checkIn(seat);
+    return matchView();
+  }
+
+  /** An agent's word that something in the game or its prompts looked wrong. It changes no score. */
+  function note({ seat, text } = {}) {
+    if (!(seat in heard)) throw new Error('Say which seat is flagging: steve or guest.');
+    const said = String(text ?? '').trim().slice(0, 1000);
+    if (!said) throw new Error('Say what looked wrong.');
+    if (active?.kind !== 'seats') throw new Error('There is no match to flag.');
+    active.notes.push({ at: new Date().toISOString(), seat, game: active.current, text: said });
+    write(active);
+    return { flagged: active.notes.length };
+  }
+
+  const matchView = () => ({ match: table?.view() ?? null, heard: { ...heard } });
+
   function stop() {
     if (!active) throw new Error('There is no active batch.');
     active.status = 'stopping';
     write(active);
+    // Between games nobody is playing, so a match waiting for a seat ends now.
+    if (active.kind === 'seats' && !active.current && table?.view().phase === 'waiting') table.over('Stopped.');
     return active;
   }
 
@@ -371,7 +450,7 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
     return { cwd: directory(), names: [path.join('commander-runs', id + '.json'), ...games], label: `run-${run.started_at.slice(0, 16).replace(/[:T]/gu, '-')}-${id.slice(0, 8)}` };
   }
 
-  return { deal, start, stop, list, busy, exportFiles, isActive: () => Boolean(active) || opening,
+  return { deal, start, startMatch, checkIn, note, matchView, stop, list, busy, exportFiles, isActive: () => Boolean(active) || opening,
     isCalibrating() {
       const game = magic.current();
       return openingCalibration || Boolean(game?.busy && game.opts?.calibration);

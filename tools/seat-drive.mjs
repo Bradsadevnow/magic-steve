@@ -13,11 +13,14 @@
 //
 // It stops and prints the question when an answer doesn't fit. The other seat's name is written in as Codex.
 import fs from 'node:fs';
+import { standing } from './seat.mjs';
 const url='http://127.0.0.1:3740/api/play/brain';const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const get=async()=>(await fetch(url)).json();
 const post=async(id,content)=>{const r=await(await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,content})})).json();if(!r.ok)throw new Error(r.error)};
+const say=async body=>{await fetch('http://127.0.0.1:3740/api/play/checkin',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({seat:'steve',...body})})};
 const end=Date.now()+Number(process.env.W??560)*1000;
-async function next(last){for(;;){const s=await get();if(s.game&&!['running','starting'].includes(s.game.status)){console.log('GAME ENDED',s.game.status,s.game.error??'',JSON.stringify(s.game.result)?.slice(0,1500));process.exit()}if(s.ask&&s.ask.id!==last){const t=s.ask.messages.at(-1).content;const st=/^Stack: (.*)$/m.exec(t)?.[1]??'';
+async function next(last){for(;;){const s=await get();if(s.game&&!['running','starting'].includes(s.game.status)&&s.heard?.steve!==s.game.id&&s.match?.current!==s.game.id){console.log('GAME ENDED',s.game.status,s.game.error??'',JSON.stringify(s.game.result)?.slice(0,1500));if(s.match)console.log(standing(s.match,'steve'));await say({heard:s.game.id});process.exit()}
+ if(s.match?.phase==='waiting'&&!s.match.seats.steve.ready)await say({ready:true});if(s.ask&&s.ask.id!==last){const t=s.ask.messages.at(-1).content;const st=/^Stack: (.*)$/m.exec(t)?.[1]??'';
  // my own trigger or spell on the stack and only instants to play: let it resolve
  if(!process.env.NOAUTO&&s.ask.phase==='executor'&&s.ask.messages.length===2&&t.includes('Decision: Play instants')&&/ability \(yours\)|^[^|]*\(yours\)/.test(st)&&!/\(Codex/.test(st)&&!/^Urza's Saga.* III - /.test(st)){console.log('Q'+s.ask.id+' auto: resolve '+st.slice(0,60));await post(s.ask.id,JSON.stringify({why:'Let my own ability or spell resolve.',choice:'no',serves:'none'}));last=s.ask.id;continue}
  return s.ask}if(Date.now()>end){console.log('STILL WAITING');process.exit()}await sleep(300)}}

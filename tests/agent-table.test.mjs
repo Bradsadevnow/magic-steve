@@ -60,7 +60,7 @@ const cards = [
 const catalog = { cards, byName: new Map(cards.map(card => [card.name.toLowerCase(), card])) };
 const printings = new Map(cards.map((card, index) => [card.name.toLowerCase(), { name: card.name, set: 'FIX', number: index + 1 }]));
 
-async function table(t) {
+async function table(t, runtime = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-table-'));
   const db = new DatabaseSync(path.join(dir, 'deck.sqlite'));
   t.after(() => { db.close(); fs.rmSync(dir, { recursive: true, force: true }); });
@@ -93,7 +93,7 @@ async function table(t) {
   const magic = createMagicRuntime({ dir, prepareWorkshopDeck: (item, folder) => workshopDeckFile(item, folder, printings),
     openPair: async o => { opened.push(o); return { url: 'http://localhost:19000/mcp', stevenUrl: `http://localhost:${STEVEN_PORT}/mcp`, terminalFile: null, close: async () => {}, endMatch: async () => release() }; },
     bridgeFactory: url => url.includes(String(STEVEN_PORT)) ? guest : steve,
-    callModel: async () => assert.fail('the server’s own model must not be asked'), fileGame: async () => {} });
+    callModel: async () => assert.fail('the server’s own model must not be asked'), fileGame: async () => {}, ...runtime });
   const ref = workshopRef(saved.id, 1);
   const runs = createCommanderRuns({ magic, workshop: home, directory: () => dir, pinPilot: pinCommanderPilot, snapshotKnowledge: () => [],
     prepare: (deck, folder) => workshopDeckFile(deck, folder, printings), readDeckMemory: () => ({ revision: 0 }), getRecallConfig: () => null });
@@ -131,6 +131,16 @@ test('a whole game with an agent in each chair', async t => {
   assert.equal(g.sent.steve[0].choice, 'p8');
   const meta = JSON.parse(fs.readFileSync(path.join(g.dir, end.id, 'meta.json'), 'utf8'));
   assert.deepEqual([meta.provider, meta.model, meta.opponent, meta.opponent_name], ['agent', 'claude-opus-5-6', 'brad', 'Codex']);
+});
+
+test('an agent that never answers: our own clock ends the game and names the quiet seat', async t => {
+  const g = await table(t, { agentQuietMs: 150 });
+  await g.runs.deal(g.input);
+  await until(() => g.magic.across.brain().ask, 'a question for Steve');
+  await g.magic.current().done;
+  assert.equal(g.magic.current().busy, false);
+  assert.equal(g.magic.across.brain().game.quiet, 'steve');
+  assert.match(ending(g.magic.across.brain().game), /GAME VOID: Steve went quiet/);
 });
 
 test('stopping while the agent is thinking as Steve ends the game', async t => {

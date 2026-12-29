@@ -170,6 +170,7 @@ function lay(id, cards, zone) {
 
 // ---------- the whole table ----------
 function render() {
+  matchbar();
   lobby();
   const seat = play?.seat, B = me(), S = him();
   if (!B || !S) return;
@@ -205,7 +206,7 @@ function render() {
   $('#every').checked = play.prefs.every;
   const go = $('#go'), alt = $('#alt'), g = q && !busy ? ctl.go : null;
   go.innerHTML = g ? `${esc(g.label)}${g.space ? '<small>Space</small>' : ''}` : busy ? '…' : steve.held != null ? 'Steve is frozen' : 'Steve is thinking…'; go.disabled = !g || Boolean(g.off);
-  if (!live()) { go.textContent = 'New game'; go.disabled = false; }
+  if (!live()) { go.textContent = match()?.phase === 'waiting' ? 'Next game' : 'New game'; go.disabled = false; }
   alt.hidden = !(q && !busy && ctl.alt); alt.textContent = ctl.alt?.label ?? '';
   panel(q); wires(); log(seat.log); ending();
 }
@@ -354,29 +355,46 @@ function lobby() {
   box.hidden = table || (g != null && !live() && watched === g.id && dismissed !== g.id && Boolean(me()));
   const opening = dealing || live(); $('#dealme').disabled = !play || !ready || Boolean(other) || opening; $('#dealme').textContent = opening ? 'Shuffling…' : 'Deal me in';
   if (!play) note('This page needs a newer Steve than the one running. Restart Start Steve.bat once he’s done with his games.');
-  else if (opening) note(g?.starting ? `${g.starting}…` : 'Opening the table. This takes a minute.'); else if (other) note('Steve is busy with another game or run. Stop it on the Setup screen, or come back when it’s done.'); else if (g?.status === 'failed' && watched === g.id) note(`The last game fell over: ${g.error}`, true); else if (!$('#lobbynote').classList.contains('bad')) note('');
+  else if (opening) note(g?.starting ? `${g.starting}…` : 'Opening the table. This takes a minute.'); else if (play.match?.phase === 'waiting') note(`Waiting for ${Object.values(play.match.seats).filter(s => !s.ready).map(s => s.name).join(' and ') || 'the dealer'} to sit down for game ${play.match.number}.`); else if (other) note('Steve is busy with another game or run. Stop it on the Setup screen, or come back when it’s done.'); else if (g?.status === 'failed' && watched === g.id) note(`The last game fell over: ${g.error}`, true); else if (!$('#lobbynote').classList.contains('bad')) note('');
 }
+/** The match around the game: a paw for each win, his on one side and yours on the other. */
+const match = () => play?.match ?? null;
+const paws = (n, need) => Array.from({ length: need }, (_, i) => `<i class="paw${i < n ? ' won' : ''}">🐾</i>`).join('');
+const other = m => m.seats.guest.name === 'Brad' ? 'You' : m.seats.guest.name;
+function matchbar() {
+  const m = match(), bar = $('#matchbar'), show = m && m.best_of > 1 && (live() || m.phase !== 'over'); bar.hidden = !show; if (!show) { bar.dataset.of = ''; return; }
+  const of = JSON.stringify([m.id, m.score, m.number, m.phase]); if (bar.dataset.of === of) return; const won = bar.dataset.of && bar.dataset.of !== of && m.phase === 'waiting'; bar.dataset.of = of;
+  bar.innerHTML = `<b>Game ${m.number}</b><small>best of ${m.best_of}</small><span>Steve</span><em>${paws(m.score.steve, m.need)}</em><span>${esc(other(m))}</span><em>${paws(m.score.guest, m.need)}</em>`; if (won) sparkle(bar);
+}
+const VOID = { quiet: 'Someone went quiet, so this one doesn’t count.', broken: 'The table broke, so this one doesn’t count.', no_winner: 'Nobody won, so this one doesn’t count.', stopped: 'Stopped, so this one doesn’t count.' };
+async function sitDown() { const g = play.game; els.clear(); shown = {}; $('#over').hidden = true; dismissed = g?.id ?? null; await post('checkin', { seat: 'guest', ready: true, ...(g && { heard: g.id }) }); }
+let bestOf = [1, 3, 5].includes(+localStorage.playBestOf) ? +localStorage.playBestOf : 1;
+function drawBestOf() { document.querySelectorAll('#bestof button').forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.n === bestOf))); }
 async function deal() {
   const pick = chosen(); dealing = true; dismissed = play?.game?.id ?? null; $('#over').hidden = true; note(''); lobby();
   try {
     // The same settings as the runs he's measured on: no memory, no shared knowledge, both tactical reads.
-    await api('/api/commander/deal', { format, steve: pick.steve, opponent: pick.you, opponent_pilot: 'brad', provider: $('#brain').value, ...($('#brain').value === 'agent' && { model: 'claude' }), run: 'benchmark', temperature: 0.2, shared: false, deck_memory: 'empty', tactical_review: 'both' });
+    await api(bestOf > 1 ? '/api/commander/match' : '/api/commander/deal', { ...(bestOf > 1 && { best_of: bestOf }), format, steve: pick.steve, opponent: pick.you, opponent_pilot: 'brad', provider: $('#brain').value, ...($('#brain').value === 'agent' && { model: 'claude' }), run: 'benchmark', temperature: 0.2, shared: false, deck_memory: 'empty', tactical_review: 'both' });
     els.clear(); shown = {}; $('#over').hidden = true;
   } catch (e) { note(e.message, true); } finally { dealing = false; await refresh(); lobby(); }
 }
 function ending() {
   const g = play.game, box = $('#over'); if (!g || live() || watched !== g.id || dismissed === g.id || box.dataset.seen === g.id || !me()) { box.hidden = true; return; }
-  if (!box.hidden && box.dataset.game === `${g.id}${play.steve.flags.length}`) return;
+  const m = match()?.games.some(x => x.id === g.id) ? match() : null; if (match()?.current === g.id) return;   // not scored yet
+  const key = `${g.id}${play.steve.flags.length}${m ? m.phase + m.seats.guest.ready : ''}`;
+  if (!box.hidden && box.dataset.game === key) return;
   const w = g.result?.winner, stopped = g.status === 'failed' || g.result?.end_reason === 'stopped', flags = play.steve.flags.length;
-  box.dataset.game = `${g.id}${flags}`; if (!stopped) face(w === 'steve' ? 'smug' : 'oops', 6000);
-  box.innerHTML = `<h1>${stopped ? 'Game stopped' : w === 'opponent' ? 'You got him! 🎉' : w === 'steve' ? 'Steve wins 😼' : 'It’s over'}</h1><p>${esc(g.status === 'failed' ? g.error : flags ? `${flags} flagged move${flags > 1 ? 's' : ''} saved with this game.` : 'No moves flagged.')}</p><div class="answers"><button data-again>Deal again</button>${flags ? '<button class="quiet" data-flags>Copy flags for Claude</button>' : ''}<button class="quiet" data-look>Look at the table</button><button class="quiet" data-lobby>Change decks</button></div>`;
+  box.dataset.game = key; if (!stopped && !g.quiet) face(w === 'steve' ? 'smug' : 'oops', 6000);
+  box.innerHTML = `<h1>${m && m.phase === 'over' && m.score.guest >= m.need ? 'You took the match! 🏆' : m && m.phase === 'over' && m.score.steve >= m.need ? 'Steve takes the match 😼' : g.quiet ? 'No contest' : stopped ? 'Game stopped' : w === 'opponent' ? 'You got him! 🎉' : w === 'steve' ? 'Steve wins 😼' : 'It’s over'}</h1>${m ? `<p class="score"><b>Steve</b>${paws(m.score.steve, m.need)}<span>${m.score.steve}–${m.score.guest}</span>${paws(m.score.guest, m.need)}<b>${esc(other(m))}</b></p>` : ''}<p>${esc(m?.games.at(-1)?.void ? VOID[m.games.at(-1).void] : g.status === 'failed' ? g.error : flags ? `${flags} flagged move${flags > 1 ? 's' : ''} saved with this game.` : 'No moves flagged.')}</p><div class="answers">${m && m.phase !== 'over' ? `<button data-next ${m.seats.guest.ready ? 'disabled' : ''}>${m.seats.guest.ready ? 'Shuffling…' : `Ready for game ${m.number}`}</button>` : '<button data-again>Deal again</button>'}${flags ? '<button class="quiet" data-flags>Copy flags for Claude</button>' : ''}<button class="quiet" data-look>Look at the table</button>${m && m.phase !== 'over' ? '<button class="quiet" data-endmatch>End the match</button>' : '<button class="quiet" data-lobby>Change decks</button>'}</div>`;
   box.hidden = false;
-  box.querySelector('[data-again]').onclick = deal; box.querySelector('[data-lobby]').onclick = () => { dismissed = g.id; box.hidden = true; lobby(); };
+  box.querySelector('[data-next]')?.addEventListener('click', sitDown);
+  box.querySelector('[data-endmatch]')?.addEventListener('click', async () => { try { await api('/api/commander/stop', {}); } catch (e) { toast(e.message); } dismissed = g.id; box.hidden = true; await refresh(); lobby(); });
+  if (box.querySelector('[data-again]')) box.querySelector('[data-again]').onclick = deal; if (box.querySelector('[data-lobby]')) box.querySelector('[data-lobby]').onclick = () => { dismissed = g.id; box.hidden = true; lobby(); };
   box.querySelector('[data-look]').onclick = () => { box.hidden = true; box.dataset.seen = g.id; }; box.querySelector('[data-flags]')?.addEventListener('click', () => copy(flagText()));
 }
 
 // ---------- wiring ----------
-$('#go').onclick = () => { if (play && !live()) { dismissed = play.game?.id; lobby(); } else press('go'); };
+$('#go').onclick = () => { if (play && !live() && match()?.phase === 'waiting') { delete $('#over').dataset.seen; ending(); } else if (play && !live()) { dismissed = play.game?.id; lobby(); } else press('go'); };
 $('#alt').onclick = () => press('alt');
 $('#flag').onclick = () => openFlag(); $('#freeze').onclick = toggleFreeze; $('#peek').onclick = () => togglePeek();
 $('#logbtn').onclick = () => { const b = $('#logbox'); b.hidden = !b.hidden; if (!b.hidden) { togglePeek(false); b.dataset.len = ''; log(play?.seat?.log); } };
@@ -388,6 +406,7 @@ $('#life-steve').onclick = () => clickPlayer('him'); $('#life-you').onclick = ()
 $('#peekboard').onclick = () => { local.hidden = false; panelFor = null; render(); };
 $('#dealme').onclick = deal; $('#search').oninput = drawDecks; $('#random').onclick = () => { if (decks.length) choose(decks[Math.floor(Math.random() * decks.length)].ref); };
 for (const who of ['steve', 'you']) $(`#pick-${who}`).onclick = () => { seatPick = who; drawDecks(); };
+document.querySelectorAll('#bestof button').forEach(b => { b.onclick = () => { bestOf = +b.dataset.n; localStorage.playBestOf = bestOf; drawBestOf(); }; }); drawBestOf();
 document.querySelectorAll('#format button').forEach(b => { b.onclick = () => { format = b.dataset.f; localStorage.playFormat = format; void loadDecks(); }; });
 document.addEventListener('click', e => {
   const t = e.target, ph = t.closest('[data-ph]'), z = t.closest('[data-zone]'), dec = t.closest('[data-dec]');

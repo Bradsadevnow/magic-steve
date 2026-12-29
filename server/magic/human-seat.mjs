@@ -94,6 +94,7 @@ export function answerArgs(reply, p) {
  * createHumanSeat({ bridge, name, prefs, onChange, onMove })
  *   prefs     { every, stops } shared with the runtime, so they last from game to game
  *   onChange  called whenever what Brad sees has changed
+ *   number    gives each question its number; the runtime's never repeat, so a late answer can't reach the next game
  *   onMove    called with each answer sent, his own and the automatic passes, for the game folder
  */
 /** The name in the chair: Brad, or the agent playing it (2026-12-27). XMage names are letters, and Steve's are taken. */
@@ -104,7 +105,7 @@ export function guestName(value) {
   return name;
 }
 
-export function createHumanSeat({ bridge, name = 'Brad', prefs = {}, onChange = () => {}, onMove = () => {}, pollMs = 350, beatMs = 900, startMs = 120000 }) {
+export function createHumanSeat({ bridge, name = 'Brad', prefs = {}, onChange = () => {}, onMove = () => {}, number = null, pollMs = 350, beatMs = 900, startMs = 120000 }) {
   let prompt = null;      // { id, why, p }: what Brad is being asked now
   let waiter = null;
   let nextId = 0;
@@ -156,7 +157,7 @@ export function createHumanSeat({ bridge, name = 'Brad', prefs = {}, onChange = 
   }
 
   function ask(p, why) {
-    prompt = { id: ++nextId, why, p };
+    prompt = { id: number ? number() : ++nextId, why, p, asked_at: Date.now() };
     changed();
     return new Promise(resolve => { waiter = resolve; });
   }
@@ -220,6 +221,8 @@ export function createHumanSeat({ bridge, name = 'Brad', prefs = {}, onChange = 
       changed();
       w(args);
     },
+    /** When the open question was asked, or null: how a match tells that this chair went quiet. */
+    askedAt: () => (waiter && prompt?.asked_at) || null,
     concede: () => bridge.call('concede', {}, { timeout: 10000 }),
     /** Everything the page may show. All of it came through Brad's own seat. */
     view() {
