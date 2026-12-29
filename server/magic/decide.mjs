@@ -423,7 +423,10 @@ export const TABLE_ENV_VERSION = 40;
 // refused, because it only looped. "yes" ends an attack. The lethal line lets a hasty attacker come first when one removal
 // spell would stop the win. A card only he looked at is shown (Mishra's Bauble), Drones block only fliers, the legend rule
 // says the pick stays, and a card with one thing to do isn't asked about.
-export const ENV_VERSION = 107;
+// Environment 108: what Claude and Codex found in match 5b9bb043 (2026-12-29); no bridge change. Attackers named together all
+// attack when each is asked whom it attacks. Counters on a player (energy, poison) are shown for every seat. A card's
+// condition says [yes] or [no]. "Has haste" is said only of a creature that has it.
+export const ENV_VERSION = 108;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -651,7 +654,9 @@ function cleanRules(rules) {
   return (rules || [])
     .map((r) => {
       const line = decodeEntities(String(r));
-      return (line.startsWith(RESTRICTION_ICON) ? line.slice(RESTRICTION_ICON.length) : line.replace(/^ICON_\w+/, '')).trim();
+      // Environment 108: the tick or cross is the news. Without it a false condition read as a true one (Fatal Push).
+      return (line.startsWith(RESTRICTION_ICON) ? line.slice(RESTRICTION_ICON.length)
+        : line.replace(/^ICON_GOOD/u, '[yes] ').replace(/^ICON_BAD/u, '[no] ').replace(/^ICON_(?:REQUIRE|DUNGEON_ROOM_CURRENT|DUNGEON_ROOM_NEXT)/u, '')).trim();
     })
     .filter((r) => r && r !== ':');
 }
@@ -680,7 +685,8 @@ function cardStatusFlags(c, { showTapState = false, side = null } = {}) {
   // Environment 65: what sickness stops. On his side it stops attacking (Lathril "attacked" while sick at
   // 2026-12-21_22-03-20 #216); on an opponent's it stops nothing he must plan around: it still blocks.
   if (c.summoning_sick) {
-    const haste = (c.rules ?? []).some(r => /\bhaste\b/iu.test(String(r)));
+    // Environment 108: haste it has, not haste its text gives (Ragavan's Dash, Emperor of Bones). XMage adds a "Haste" line when it has it.
+    const haste = (c.rules ?? []).some(r => String(r).replace(/\([^)]*\)/gu, '').split(/[,;]/u).some(word => /^\s*haste\s*$/iu.test(word)));
     flags.push(haste ? 'SUMMONING SICK, but has haste'
       : side === 'you' ? "SUMMONING SICK: can't attack or use {T} abilities this turn"
         : side === 'opponent' && !c.tapped ? 'SUMMONING SICK: can still block' : 'SUMMONING SICK');
@@ -875,6 +881,16 @@ export function landManaPool(battlefield = [], spell = null) {
 function landColorGap(colors, sources) {
   const made = colors.filter(color => sources.some(source => source.colors.includes(color)));
   return made.length ? ` — they can't make every color at once: a land that makes ${made.join('/')} is needed for another part of the cost` : ` — none of them make ${colors.join('/')}`;
+}
+
+/** What the lands lack for this card: a color nothing makes, or enough mana, or a color another part of the cost uses up. */
+function shortOf(colors, judged, card, total) {
+  const makes = judged.reduce((n, source) => n + source.amount, 0);
+  const absent = colors.filter(color => !judged.some(source => source.colors.includes(color)));
+  if (absent.length) return landColorGap(absent, judged);
+  const wanted = new Set(String(card.mana_cost ?? '').toUpperCase().match(/[WUBRG]/gu));
+  if (wanted.size < 2 && makes < cardManaValue(card)) return ` — they make ${makes} mana`;
+  return colors.length ? landColorGap(colors, judged) : ` — they make ${total} mana`;
 }
 
 /** Can these land sources pay a fixed cost? Returns the colors still missing, or [] when it can. */
@@ -1610,7 +1626,8 @@ export function turnFeasibility(p, { recent = '' } = {}) {
       }
     }
     if (pool.sources.length > untappedBasics.length) {
-      const gap = landPaymentGap(cost, landManaPool(bf, spell).sources);
+      const judged = landManaPool(bf, spell).sources;
+      const gap = landPaymentGap(cost, judged);
       if (!gap.length) {
         return { id: card.id, name: card.name, cost, status: 'available_now',
           text: `${card.id} ${card.name} ${cost}: payable now from untapped lands.` };
@@ -1623,7 +1640,9 @@ export function turnFeasibility(p, { recent = '' } = {}) {
       const colors = gap.filter(col => col !== 'generic');
       if (!untappedOtherMana.length && !untappedCreatureMana.length && !pool.unread) {
         return { id: card.id, name: card.name, cost, status: 'unpayable_now',
-          text: `${card.id} ${card.name} ${cost}: not payable from your lands${colors.length ? landColorGap(colors, pool.sources) : ` — they make ${total} mana`}.` };
+          // Environment 108: judged against this card, so Cavern of Souls on Merfolk makes U for a Merfolk. One Cavern
+          // for a three-drop is short of mana, not of blue (2026-12-29_18-26-52, turn 2).
+          text: `${card.id} ${card.name} ${cost}: not payable from your lands${shortOf(colors, judged, card, total)}.` };
       }
     }
     if (untappedNonbasics.length || untappedOtherMana.length || untappedCreatureMana.length) {
@@ -1847,7 +1866,9 @@ function playerBlock(p, { includeHand = true, board = null, choices = null } = {
   const controller = p.is_you ? null : p.name;
   // Four-player Commander (2026-12-21): a player who lost stays on XMage's board; nothing of theirs can matter now.
   if (seatOut(p) && !p.is_you) return [`${who} OUT OF THE GAME (lost${Number(p.life) <= 0 ? ` at ${p.life} life` : ''}).`].join('\n');
-  const lines = [`${who} life ${p.life}, library ${p.library_size}, hand ${p.hand_size ?? (p.hand || []).length}${p.is_active ? (p.is_you ? ', active player (your turn)' : ', active player (their turn)') : ''}`];
+  // Environment 108: energy, poison and the like sit on the player. Energy decides what Galvanic Discharge can kill.
+  const held = Object.entries(p.counters ?? {}).filter(([, n]) => Number(n) > 0).map(([kind, n]) => `, ${kind} ${n}`).join('');
+  const lines = [`${who} life ${p.life}${held}, library ${p.library_size}, hand ${p.hand_size ?? (p.hand || []).length}${p.is_active ? (p.is_you ? ', active player (your turn)' : ', active player (their turn)') : ''}`];
   const permanentLines = (cards) => groupedLines(cards, c => ({ showTapState: true, permanent: true, side, controller, facts: board ? permanentFacts(c, board, p) : [] }));
   const commander = commanderLines(p, { choices });
   if (commander.length) lines.push(' Commander:', ...commander);
@@ -2846,7 +2867,7 @@ export function landDropLine(p, holds = []) {
   return `Land drop: unused this turn. Playing ${lands.map(c => `${c.id} ${c.name}`).join(' or ')} costs no mana.${last}${held ? ` (${held}.)` : ''}`;
 }
 
-export function renderDecision(position, { recent = '', feasibility = false, paymentGuidance = null, landHolds = [], cancelledChoices = null, hits = null, pressure = null, repeatPasses = 0, declaredAttackers = null, intents = null, keepPicked = null } = {}) {
+export function renderDecision(position, { recent = '', feasibility = false, paymentGuidance = null, landHolds = [], cancelledChoices = null, hits = null, pressure = null, repeatPasses = 0, attackNow = null, declaredAttackers = null, intents = null, keepPicked = null } = {}) {
   const blockers = blockerChoices(position);
   const isBlocker = blockers.length > 0;
   // The bridge can list playable spells and abilities alongside blockers.
@@ -2963,7 +2984,10 @@ export function renderDecision(position, { recent = '', feasibility = false, pay
     // attacking, and both combat prompts carry his intents. He chose "All attack", then, asked whom, wrote "I am
     // choosing not to attack anyone yet" and had to pick LeinoreMage1: the prompt showed three players and nothing else.
     const isAttackerPick = (p.choices ?? []).some(c => c.choice_type === 'attacker');
-    if (isAttackTarget && declaredAttackers?.length) {
+    if (isAttackTarget && attackNow) {
+      const named = id => `${id} ${(p.board ?? []).flatMap(s => s.battlefield ?? []).find(c => String(c.id) === id)?.name ?? ''}`.trim();
+      out.push(`This asks whom ${named(attackNow.asking)} attacks. ${attackNow.then.map(named).join(', ')} ${attackNow.then.length === 1 ? 'follows' : 'follow'} next, and you choose for each. Not attacking is no longer an option here.`);
+    } else if (isAttackTarget && declaredAttackers?.length) {
       out.push(`Your attack is already declared: ${declaredAttackers.map(c => `${c.id} ${c.name}`).join(', ')} ${declaredAttackers.length === 1 ? 'is' : 'are'} attacking. This only picks which player ${declaredAttackers.length === 1 ? 'it attacks' : 'they attack'}; not attacking is no longer an option here.`);
     }
     if ((isAttackTarget || isAttackerPick) && intents && Object.keys(intents).length) {

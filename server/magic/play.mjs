@@ -29,6 +29,7 @@
  * Warden).
  */
 import { startingPick } from './seat-match.mjs';
+import { createAttackList } from './split-attack.mjs';
 import { readShift } from './table-read.mjs';
 import { requestKind } from './request-kind.mjs';
 import { createTrajectory } from './trajectory.mjs';
@@ -1015,6 +1016,7 @@ async function playGameLoop({
   const trajectory = createTrajectory();
   let passRun = { key: null, count: 0 };
   let attackRun = { turn: null, attackers: new Map() };
+  const attackList = createAttackList();
   const tracksSituation = commander && typeof bridge.readObservation === 'function';
   const situation = tracksSituation ? createSituation(observation => {
     const updated = structuredClone(ledger);
@@ -1770,6 +1772,22 @@ async function playGameLoop({
         next = r.decision === 'ACCEPT' && !bridgeRejected(r.fetched) ? r.fetched : null;
       }
       row.first_attempt_valid = null;
+    } else if (attackList.next(p)) {
+      // Environment 108: he named these attackers together; the game stopped in between to ask whom one of them attacks.
+      const move = validateReply(attackList.next(p), p);
+      const why = `The rest of Steve's attack: ${attackList.next(p).attackers}.`;
+      if (!move.ok) attackList.drop();
+      else {
+        const r = await warden.act('table_runtime', move.verb, move.args, why);
+        captureExecution('runtime', r, null, move);
+        record.receipt(r.receipt);
+        next = r.decision === 'ACCEPT' && !bridgeRejected(r.fetched) ? r.fetched : null;
+        row.runtime_move = { verb: move.verb, args: move.args, why, warden: r.decision, bridge_error: bridgeRejected(r.fetched) };
+        if (!next) attackList.drop();
+      }
+      row.outcome = next ? 'attack_continues' : 'attack_continue_failed';
+      row.decided_by = 'runtime';
+      row.first_attempt_valid = null;
     } else if (startingPick(p, 'Steve', first)) {
       // Environment 107: the loser of the last game chooses, and Steve won it.
       const move = validateReply({ choice: startingPick(p, 'Steve', first) }, p);
@@ -1856,6 +1874,7 @@ async function playGameLoop({
         const paymentGuidance = commander ? protectedManaGuidance(p, activeTrace) : null;
         const landHolds = planningOn ? landDropHolds(ledger, (p.choices ?? []).filter(c => c.action === 'land').map(c => c.id)) : [];
         let prompt = renderDecision(withSuspends(p, suspended), { recent: decisionRecent(p), hits: evidence.hits, pressure: commander ? pressure(p.board, evidence.hits, { players: p.board?.length }) : null, feasibility: commander, paymentGuidance, landHolds, cancelledChoices: cancelledThisTurn(row.turn), repeatPasses: passRun.key && passRun.key === repeatKey(p) ? passRun.count : 0,
+          attackNow: attackList.now(),
           declaredAttackers: attackRun.turn === row.turn ? [...attackRun.attackers.values()] : null,
           intents: commander && ledger?.table ? Object.fromEntries(Object.entries(ledger.table).filter(([, r]) => r.intent && !r.out).map(([who, r]) => [who, r.intent.intent])) : null,
           keepPicked: keepRun?.kept ?? null });
@@ -2506,6 +2525,9 @@ async function playGameLoop({
     // 2026-12-22_00-37-24 the note fired through Y'shtola's whole turn (#250-#259), and at #430 it pushed him into
     // growing her commander with Tyrite Sanctum.
     { const key = repeatKey(p); passRun = row.outcome === 'passed' && key ? { key, count: passRun.key === key ? passRun.count + 1 : 1 } : { key: null, count: 0 }; }
+    // Environment 108: what is left of an attack he named in one answer, whoever sent the last part of it.
+    if (next) attackList.answered(p, row.decided_by === 'brad' ? row.brad_move?.args : row.decided_by === 'steve' ? row.attempts?.findLast(x => x.move)?.move?.args : row.runtime_move?.args);
+    else attackList.drop();
     // Environment 70: the attackers he declared this turn, for the "whom to attack" prompt that follows.
     {
       // Environment 74: a multi-attacker answer comes as {"attackers": "p6,p156"}, not {"choice": ...}.

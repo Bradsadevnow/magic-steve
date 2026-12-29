@@ -15,7 +15,7 @@ export function promptKind(p) {
 }
 
 /** The game's text without its markup: no tags, no internal icon codes. */
-export const plain = text => String(text ?? '').replace(/<br\s*\/?>/giu, '\n').replace(/<[^>]+>/gu, '').replace(/\bICON_[A-Z]+/gu, '').replace(/[ \t]+/gu, ' ').trim();
+export const plain = text => String(text ?? '').replace(/<br\s*\/?>/giu, '\n').replace(/<[^>]+>/gu, '').replace(/\bICON_GOOD/gu, '✅ ').replace(/\bICON_BAD/gu, '❌ ').replace(/\bICON_(?:RESTRICT|REQUIRE|DUNGEON_ROOM_CURRENT|DUNGEON_ROOM_NEXT)/gu, '').replace(/[ \t]+/gu, ' ').trim();
 
 /** A card's rules as the table has them now, naming the card and dropping the engine's blank separators. */
 export const rulesOf = c => (c.rules ?? []).map(r => plain(r).replaceAll('{this}', c.name)).filter(r => r && r !== ':');

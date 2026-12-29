@@ -5,9 +5,9 @@ export function seatBoard(players) {
   return players.map(player => {
     if (player.is_you === true) return structuredClone(player);
     const { name, life, hand_size, library_size, battlefield, graveyard, exile, command_zone,
-      commanders, commander_tax, commander_damage_received, commander_damage_from, mana_pool, is_active } = player;
+      commanders, commander_tax, commander_damage_received, commander_damage_from, mana_pool, counters, is_active } = player;
     return structuredClone({ name, life, hand_size, library_size, battlefield, graveyard, exile, command_zone,
-      commanders, commander_tax, commander_damage_received, commander_damage_from, mana_pool, is_active });
+      commanders, commander_tax, commander_damage_received, commander_damage_from, mana_pool, counters, is_active });
   });
 }
 

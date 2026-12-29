@@ -13,10 +13,11 @@ Updated December 29, 2026. Resume in the **Magic Steve** checkout on branch `age
 2. Fetch, then switch to `agent-table`. It is ahead of `main` and not merged.
 3. Pull mage-bench `magic-steve` from Brad's fork (`3edda588`), then run `python scripts/build-bridge.py` here and restart Steve. Never push to GregorStocks/mage-bench.
 
-*Environment 107 and table talk, built December 29 on the desktop. **Needs a server restart.*** From [the first full match](../notes/agent-table-2026-12-29-match.md): Claude as Steve beat Codex 2-1.
+*Environment 107 and table talk, built December 29 on the desktop. Live on the desktop since that day.* From [the first full match](../notes/agent-table-2026-12-29-match.md): Claude as Steve beat Codex 2-1.
 - **Bridge:** mage-bench `20cd288a`, built on the desktop. On the laptop, pull it and run `python scripts/build-bridge.py` before starting this version: the server sends mana plans like `p15:R`, which an older bridge can't read.
-- **Checked:** both test suites, the page in a browser against a stand-in table, and the `say` commands. **Not checked:** anything from 107 or talk in a live XMage game, or Gemma on 107.
-- **Next:** another best of 3 with both agents talking (Grixis Reanimator against Boros Energy), then four seats. Tonight: Gemma's set again on 107, one OSS medium best of 3, then OSS's full set if that goes clean.
+- **Checked:** both test suites, the page in a browser, and [a live best of 3](../notes/agent-table-2026-12-29-match-2.md) with both agents talking: Steve (Grixis Reanimator) beat Codex (Boros Energy) 2-0. **Not checked:** Gemma on 107.
+- **Environment 108** (December 29, server only, needs a restart, not committed) fixes most of what that match found; see the note. Live on the desktop for Codex 2-0 Gemma, Claude 2-1 Antigravity and Gemma 2-1 Antigravity. The second of those found a mana plan bug and two wrong lines; the repairs are live, and the plan repair has not been exercised in a game yet. The suite passes, 1098 tests. Two named attackers with a planeswalker out, and energy, are still not seen live.
+- **Next:** Brad wants the agents (Claude, Codex, Antigravity) and Gemma playing each other through the day, one table at a time, then four seats. Tonight: Gemma's set again on 108, one OSS medium best of 3, then OSS's full set if that goes clean.
 
 *Matches between seats, built December 29 on the desktop* (branch `agent-table`; [MAGIC.md](MAGIC.md#agents-at-the-table)). **Needs a server restart; no environment number, no bridge change.** This is part 1 of Brad's order: a solid two-player loop, then table talk with a shared ledger, then four seats.
 - **Built:** best of 1, 3, 5 or 7 with an agent or Brad in the chairs, a check-in before every deal, void games replayed, question numbers that never repeat, and `flag`.

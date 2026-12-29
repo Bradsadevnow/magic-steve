@@ -95,7 +95,8 @@ export function guestText(seat, memory) {
   for (const who of players) {
     const mine = who.is_you ?? who.name === seat.name;
     const pool = Object.entries(who.mana_pool ?? {}).filter(([, n]) => n > 0).map(([k, n]) => `${n} ${k}`).join(', ');
-    out.push('', `${mine ? 'YOU' : 'OPPONENT'} (${who.name}): ${who.life} life, ${who.hand_size ?? who.hand?.length ?? '?'} in hand, ${who.library_size ?? '?'} in library${pool ? `, mana: ${pool}` : ''}`);
+    const held = Object.entries(who.counters ?? {}).filter(([, n]) => n > 0).map(([k, n]) => `${n} ${k}`).join(', ');   // energy, poison
+    out.push('', `${mine ? 'YOU' : 'OPPONENT'} (${who.name}): ${who.life} life${held ? `, ${held}` : ''}, ${who.hand_size ?? who.hand?.length ?? '?'} in hand, ${who.library_size ?? '?'} in library${pool ? `, mana: ${pool}` : ''}`);
     const hand = mine ? p?.your_hand ?? who.hand ?? [] : [];
     if (hand.length) out.push('  Hand:', ...hand.map(c => `    ${cardLine(c)}`));
     if (who.battlefield?.length) out.push('  Battlefield:', ...who.battlefield.map(c => `    ${cardLine(c)}`));
@@ -121,7 +122,8 @@ export function guestText(seat, memory) {
     if (blocks && slippery.length) out.push(`  ${slippery.map(a => `${a.id} ${a.name}`).join(', ')} may be unblockable this turn: its text can do that, and the history shows whether it happened.`);
     for (const c of p.choices ?? []) {
       const extra = [c.action, c.choice_type, c.target_type, c.mana_cost ?? c.cost, c.is_you && 'you', c.playable_abilities?.length && c.playable_abilities.map(a => typeof a === 'string' ? a : a.text ?? JSON.stringify(a)).join(' | ')].filter(Boolean).join(', ');
-      out.push(`  [${c.id ?? c.index}] ${name(c)}${extra ? ` (${extra})` : ''}${blocks && c.choice_type === 'blocker' ? blockOptions(blocks, c) || ` — can block ${p.incoming.map(a => `${a.id} ${a.name}`).join(', ')}` : ''}`);
+      const source = c.source_card && c.source_card !== c.name ? `${c.source_card}: ${plain(c.ability_text ?? 'ability').trim()}` : null;   // two triggers were both "Ability"
+      out.push(`  [${c.id ?? c.index}] ${source ?? name(c)}${extra ? ` (${extra})` : ''}${blocks && c.choice_type === 'blocker' ? blockOptions(blocks, c) || ` — can block ${p.incoming.map(a => `${a.id} ${a.name}`).join(', ')}` : ''}`);
     }
     for (const [i, item] of (p.items ?? []).entries()) out.push(`  ${i + 1}. ${typeof item === 'string' ? item : JSON.stringify(item)}`);
     for (const k of ['pile1', 'pile2']) if (p[k]) out.push(`  ${k}: ${p[k].map(name).join(', ')}`);
@@ -170,7 +172,10 @@ export function ending(game, who = 'steve') {
   if (game.quiet) return `GAME VOID: ${game.quiet === 'steve' ? 'Steve' : guest} went quiet and the table dropped it. Nobody lost. Game ${game.id}.`;
   if (game.status === 'failed') return `THE GAME BROKE: ${game.error}`;
   const r = game.result;
-  return `GAME OVER: ${r?.winner === 'steve' ? 'Steve won' : r?.winner === 'opponent' ? `${guest} won` : 'no winner'}${r?.end_reason ? ` (${r.end_reason})` : ''}. Game ${game.id}.`;
+  // The last blow lands after a seat's last question, so without this a loss in combat looks like the game just stopping
+  // (Antigravity's flag, 2026-12-29_19-19-06).
+  const how = (r?.terminal?.ending?.events ?? []).filter(e => !/ has (?:won|lost) the game/u.test(e)).slice(-8).map(e => e.replace(/ \[[0-9a-f]{3}\]/gu, '').replace(/\.$/u, ''));
+  return `GAME OVER: ${r?.winner === 'steve' ? 'Steve won' : r?.winner === 'opponent' ? `${guest} won` : 'no winner'}${r?.end_reason ? ` (${r.end_reason})` : ''}. Game ${game.id}.${how.length ? `\nHow it ended: ${how.join('; ')}.` : ''}`;
 }
 
 /** What the other seat said since this one last looked, or ''. Quoted, so a line can't pass for part of the question. */

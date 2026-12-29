@@ -119,7 +119,8 @@ export function landwalkLine(card, board, ownerSeat) {
   if (!walks.length) return null;
   const defender = (Array.isArray(board) ? board : []).find(s => s !== ownerSeat);
   if (!defender) return null;
-  const lands = (defender.battlefield ?? []).filter(c => BASIC[c.name] || c.is_land || landTypes(c, board).length);
+  // Environment 108: Leyline of the Guildpact names every land type and is no land itself.
+  const lands = (defender.battlefield ?? []).filter(c => BASIC[c.name] || c.is_land || (c.card_types?.length ? c.card_types.includes('Land') : landTypes(c, board).length));
   const who = defender.is_you ? 'you' : defender.name;
   const parts = [];
   for (const w of walks) {

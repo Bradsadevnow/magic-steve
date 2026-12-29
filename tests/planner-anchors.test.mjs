@@ -334,7 +334,8 @@ test('attackers declared as a list reach the whom-to-attack prompt', async (t) =
     return { content: '{"attackers": "p6,p156", "why": "both"}' };
   } });
   record.finish({ winner: null });
-  assert.match(targetPrompt, /Your attack is already declared: p6 Sliver Gravemother, p156 Sliver Gravemother are attacking/u);
+  // Environment 108: XMage has only the first one here, and asks again for the second.
+  assert.match(targetPrompt, /This asks whom p6 Sliver Gravemother attacks\. p156 Sliver Gravemother follows next/u);
 });
 
 // Environment 75 (Brad, 2026-12-22, from the overnight Abzan Armor batch): what each answer does, never which to give.
