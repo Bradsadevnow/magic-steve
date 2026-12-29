@@ -1354,7 +1354,10 @@ export function livePaymentError(reply, p, casting = p.casting) {
     const ability = pending.choices.find(c => c.key === String(reply.choice))?.ability;
     if (ability?.options && !ability.options.length) return `${pending.name}'s selected mana ability is unavailable.`;
     const state = ability && paymentState(p, casting, pending);
-    if (ability && manaModeVerdict(casting, state, ability) === 'short') {
+    // Environment 108: refuse a mode only while another one might still pay. When none can, any answer lets XMage cancel the
+    // spell; refusing them all ended the game (Force of Negation with one Sacred Foundry left, 2026-12-29_21-09-42).
+    const wayOut = () => pending.choices.some(c => c.ability && manaModeVerdict(casting, state, c.ability) !== 'short');
+    if (ability && manaModeVerdict(casting, state, ability) === 'short' && wayOut()) {
       if (!ability.options) return `${pending.name}'s selected mode spends {1} to make one mana, leaving the cast short on total mana`;
       // Environment 85: name what is still owed and the mode that keeps the spell payable.
       const keeps = pending.choices.filter(c => manaModeVerdict(casting, state, c.ability) === 'payable').map(c => `"${c.key}"`);

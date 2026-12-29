@@ -172,6 +172,8 @@ export function ending(game, who = 'steve') {
   if (game.quiet) return `GAME VOID: ${game.quiet === 'steve' ? 'Steve' : guest} went quiet and the table dropped it. Nobody lost. Game ${game.id}.`;
   if (game.status === 'failed') return `THE GAME BROKE: ${game.error}`;
   const r = game.result;
+  if (r?.end_reason === 'stopped') return `GAME STOPPED: it was called off and counts for nobody. Game ${game.id}.`;
+  if (r?.end_reason === 'model_unreachable') return `GAME VOID: the model playing Steve stopped answering${r.model_error ? ` (${r.model_error.slice(0, 200)})` : ''}. It counts for nobody. Game ${game.id}.`;
   // The last blow lands after a seat's last question, so without this a loss in combat looks like the game just stopping
   // (Antigravity's flag, 2026-12-29_19-19-06).
   const how = (r?.terminal?.ending?.events ?? []).filter(e => !/ has (?:won|lost) the game/u.test(e)).slice(-8).map(e => e.replace(/ \[[0-9a-f]{3}\]/gu, '').replace(/\.$/u, ''));

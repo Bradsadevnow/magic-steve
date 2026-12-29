@@ -23,7 +23,7 @@ export const STATUSES = ['used', 'suspected', 'confirmed', 'strategic', 'unclass
 /** Fine audit categories → Brad's buckets. unknown stays visible as unbucketed; no_op is not a problem. */
 export const BUCKET_OF = { observation: 'observation', expression: 'execution', validation: 'execution', execution: 'execution',
   reasoning: 'reasoning', continuity: 'reasoning', consequence: 'runtime' };
-const RUNTIME_ENDS = ['stalled', 'bridge_errors', 'decision_cap', 'numeric_recovery_stopped'];
+const RUNTIME_ENDS = ['stalled', 'bridge_errors', 'decision_cap', 'numeric_recovery_stopped', 'model_unreachable'];
 
 // His stated reason, read for two things only. A claim of no mana is checked against what the game offered; a reason
 // that names a plan (holding, waiting, no target) makes a pass a strategic choice. Anything else is unclassifiable.

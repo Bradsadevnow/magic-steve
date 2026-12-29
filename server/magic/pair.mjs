@@ -23,6 +23,7 @@ export function classifyFailure({ error = null, endReason = null } = {}) {
   }
   if (!endReason || LEGIT_ENDS.has(endReason)) return null;
   if (endReason === 'bridge_errors') return 'bridge';
+  if (endReason === 'model_unreachable') return 'model';
   if (endReason === 'stopped') return 'stopped';
   return 'harness';   // decision_cap, numeric_recovery_stopped and anything else the loop gave up on
 }

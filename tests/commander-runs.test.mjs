@@ -197,7 +197,7 @@ function gauntletDeps(root, script) {
           game = { id: `g${played.length}`, busy: false, status: 'failed', error: 'no reply', totals: { decisions: outcome === 'broke' ? 465 : 0 }, done: Promise.resolve() };
           return;
         }
-        const result = outcome === 'stalled' ? { end_reason: 'stalled', winner: 'unknown', events: 1 }
+        const result = outcome === 'dead' ? { end_reason: 'model_unreachable', winner: null, events: 1, model_error: 'Your API key has expired.' } : outcome === 'stalled' ? { end_reason: 'stalled', winner: 'unknown', events: 1 }
           : { end_reason: outcome === 'win' ? 'game_over' : 'player_dead', winner: outcome === 'win' ? 'steve' : 'opponent', events: 1 };
         game = { id: `g${played.length}`, busy: false, status: 'finished', result, totals: { decisions: 3 }, done: Promise.resolve() };
       },
@@ -241,6 +241,14 @@ test('a game that breaks under way is replayed and the run goes on; a failed lau
   assert.equal(kept.stored.status, 'finished');
   assert.deepEqual(kept.stored.matches.map(m => [m.steve, m.status, m.games.length]), [[2, 'won', 3], [2, 'won', 3]]);
   assert.equal((await go(['win', 'broke', 'broke', 'win'])).stored.status, 'interrupted');
+  // A model that stops answering (2026-12-29): one such game is replayed and scores nothing, two in a row stop the run and say why.
+  const blip = await go(['win', 'dead', 'win', 'win', 'dead', 'win']);
+  assert.equal(blip.stored.status, 'finished');
+  assert.deepEqual(blip.stored.matches.map(m => [m.steve, m.opponent, m.status]), [[2, 0, 'won'], [2, 0, 'won']]);
+  const gone = await go(['win', 'dead', 'dead', 'win']);
+  assert.equal(gone.stored.status, 'interrupted');
+  assert.equal(gone.played.length, 3);
+  assert.match(gone.stored.error, /stopped answering in two games in a row: Your API key has expired/u);
   const launch = await go(['no launch', 'win']);
   assert.equal(launch.stored.status, 'interrupted');
   assert.equal(launch.played.length, 1);

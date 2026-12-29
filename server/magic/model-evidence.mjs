@@ -77,6 +77,29 @@ export function observedFailure(attempt, call) {
   return null;
 }
 
+/** Dead model calls in a row that end a game (2026-12-29: an expired key had the runtime passing whole turns for GPT). */
+export const DEAD_CALLS = 6;
+
+/**
+ * Counts calls that came back with nothing. A model that was thinking or answering when its time ran out is playing badly,
+ * not gone, and so is one that declined; either starts the count over. The wait before the next call grows, about half a
+ * minute in all, so a short outage doesn't cost a game.
+ */
+export function createCallWatch({ limit = DEAD_CALLS, baseMs = 1000 } = {}) {
+  let dead = 0, error = null;
+  return {
+    get gone() { return dead >= limit; },
+    get error() { return error; },
+    answered() { dead = 0; error = null; },
+    failed(e) {
+      if (e?.partial?.content || e?.partial?.reasoning || /declined to generate/iu.test(String(e?.message))) { this.answered(); return 0; }
+      dead += 1;
+      error = String(e?.message ?? e);
+      return dead >= limit ? 0 : baseMs * 2 ** (dead - 1);
+    },
+  };
+}
+
 const STALL_MS = 20000;
 
 /**

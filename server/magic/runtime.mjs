@@ -661,7 +661,7 @@ export function createMagicRuntime({
         if (!res.events && res.endReason === 'game_over') {
           throw new Error('The game ended before XMage recorded anything: the bridge answered for a game that was already over. Not recorded or filed; deal again.');
         }
-        g.result = { end_reason: res.endReason, winner: res.winner, events: res.events, ...(res.terminal && { terminal: res.terminal }), ...(g.quiet && { quiet: g.quiet }) };
+        g.result = { end_reason: res.endReason, winner: res.winner, events: res.events, ...(res.modelError && { model_error: res.modelError }), ...(res.terminal && { terminal: res.terminal }), ...(g.quiet && { quiet: g.quiet }) };
         g.ledger = res.ledger;
         record.finish({ ...g.result, totals: finishTotals(res.totals), ...(res.ledger ? { ledger: res.ledger } : {}), ...(res.attempts && { attempts: res.attempts }) });
         g.totals = res.totals;
@@ -670,7 +670,7 @@ export function createMagicRuntime({
         changed();
         const canFile = workshop
           ? res.events > 0 && ['game_over', 'player_dead'].includes(res.endReason)
-          : !['stopped', 'numeric_recovery_stopped'].includes(res.endReason);
+          : !['stopped', 'numeric_recovery_stopped', 'model_unreachable'].includes(res.endReason);
         if (opts.file && fileGame && canFile) {
           try { g.filed = await fileGame(g.id, { recap: !workshop?.batchId, automatic: true }); } catch (e) { g.filed = { ok: false, error: e.message }; }
           changed();

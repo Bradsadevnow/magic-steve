@@ -66,7 +66,7 @@ import {
   SPENDS_CREATURES,
   keepPick,
 } from './decide.mjs';
-import { observeCall } from './model-evidence.mjs';
+import { createCallWatch, observeCall } from './model-evidence.mjs';
 import { canRepair, ownOps, provenance, refusalGroups, repairPrompt, sortRepairOps } from './plan-repair.mjs';
 import { createInvestigationService, MAX_INVESTIGATION_HOPS, parseInvestigationRequest } from './investigate.mjs';
 import { createDeckIntel } from './deck-intel.mjs';
@@ -754,7 +754,7 @@ export function commanderPlanningTrigger(p, { ready = false, lastReview = 0, fla
 
 async function playGameLoop({
   bridge, callModel, record, mode = 'planning', temperature = 0.2, maxTokens = 300,
-  log = () => {}, clock = () => performance.now(), startRetries = 150, startRetryMs = 2000, planMaxTokens = 600,
+  log = () => {}, clock = () => performance.now(), startRetries = 150, startRetryMs = 2000, callRetryMs = 1000, planMaxTokens = 600,
   control = null, recall = null, recallKnowledge = null, rules = null, deckMemory = '', captureVisibleState = false, commander = false, format = null, sideboard = [], promptMode = 'modular',
   retrievalMode = 'hybrid', policyMode = 'filtered', knowledgeRouting = 'both', deckMemoryRevision = null, knowledgeRevisions = null,
   context = null, scheduler = 'shadow', investigateHandlers = null, pinnedPrompts = null, calibration = false, readTerminal = null, readEnding = null, seatName = 'Steve',
@@ -1159,6 +1159,7 @@ async function playGameLoop({
       let lastCost = null;
       try {
         const res = await callModel({ messages, temperature, maxTokens: planMaxTokens, phase: 'planning' });
+        calls.answered();
         content = res?.content ?? '';
         const usage = res?.usage || {};
         lastCost = { ...modelCallCost({ usage, messages, content, latency: clock() - callStart }), observed: observeCall({ res }) };
@@ -1169,6 +1170,7 @@ async function playGameLoop({
         row.calls.push({ latency_ms: Math.round(clock() - callStart), error: e.message, observed: observeCall({ error: e }) });
         a.result = 'model_error';
         a.error = `the model call failed (${e.message})`;
+        await callFailed(e);
       }
       totals.planning.model_calls += 1;
       a.raw = content;
@@ -1327,6 +1329,9 @@ async function playGameLoop({
     await sleep(startRetryMs);
   }
 
+  // A model that stops answering ends the game instead of having it passed away for him (environment 108).
+  const calls = createCallWatch({ baseMs: callRetryMs });
+  const callFailed = async e => { const wait = calls.failed(e); if (wait && !control?.shouldStop?.()) await sleep(wait); };
   let bridgeErrors = 0;
   let endReason = null;
   let terminal = null;
@@ -1404,6 +1409,7 @@ async function playGameLoop({
     if (interventions.stalled) { endReason = 'stalled'; log('The bridge reported the game stalled: the same prompts kept returning after it answered them.'); break; }
     if (totals.decisions >= MAX_DECISIONS) { endReason = 'decision_cap'; break; }
     if (control?.shouldStop?.()) { endReason = 'stopped'; break; }
+    if (calls.gone) { endReason = 'model_unreachable'; log(`The model stopped answering: ${calls.error}`); break; }
     if (p?.error && !p.action_pending) {
       if (++bridgeErrors > 10) { endReason = 'bridge_errors'; break; }
       log(`bridge error: ${p.error}`);
@@ -2086,6 +2092,7 @@ async function playGameLoop({
         let lastCost = null;
         try {
           const res = await callModel({ messages, temperature, maxTokens });
+          calls.answered();
           content = res?.content ?? '';
           const usage = res?.usage || {};
           lastCost = { ...modelCallCost({ usage, messages, content, latency: clock() - callStart }), observed: observeCall({ res }) };
@@ -2102,6 +2109,7 @@ async function playGameLoop({
           totals.model_calls += 1;
           a.result = 'model_error';
           a.error = `the model call failed (${e.message})`;
+          await callFailed(e);
         }
         a.raw = content;
         a.call = row.calls.length - 1;
@@ -2562,7 +2570,7 @@ async function playGameLoop({
     p = next ?? await bridge.call('pass_priority', {});
   }
 
-  const winner = endReason === 'stalled' ? null : decideWinner({ endReason, last: p, lastBoard, seatName, finalLife: terminal?.final_life?.life ?? null, eliminated,
+  const winner = ['stalled', 'model_unreachable'].includes(endReason) ? null : decideWinner({ endReason, last: p, lastBoard, seatName, finalLife: terminal?.final_life?.life ?? null, eliminated,
     logText: `${evidence.logText}${terminal?.ending?.events?.length ? `\n${terminal.ending.events.join('\n')}` : ''}` });
   if (['game_over', 'player_dead'].includes(endReason)) finishCommanderGoal(ledger, { winner, turn: totals.turns, decision: totals.decisions, endReason });
   if ((lastBoard?.length ?? 0) > 2) totals.pod = { players: lastBoard.length, eliminated, placement: podPlacement({ winner, players: lastBoard.length, eliminated }) };
@@ -2589,7 +2597,7 @@ async function playGameLoop({
   const acted = interventions.list();
   if (acted.length) totals.bridge_interventions = { count: acted.length, stalled: interventions.stalled,
     by_reason: acted.reduce((m, r) => ({ ...m, [r.reason_code]: (m[r.reason_code] ?? 0) + 1 }), {}) };
-  return { endReason, last: p, totals, winner, events: evidence.events, ledger, ...(attempts.list.length && { attempts: attempts.list }), ...(terminal && { terminal }) };
+  return { endReason, ...(endReason === 'model_unreachable' && { modelError: calls.error }), last: p, totals, winner, events: evidence.events, ledger, ...(attempts.list.length && { attempts: attempts.list }), ...(terminal && { terminal }) };
 }
 
 function median(xs) {

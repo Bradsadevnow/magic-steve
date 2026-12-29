@@ -6,12 +6,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { landwalkLine } from '../server/magic/static-facts.mjs';
 import { createTableWarden } from '../server/magic/table-boundary.mjs';
-import { ENV_VERSION, renderDecision, renderTurnFeasibility } from '../server/magic/decide.mjs';
+import { ENV_VERSION, fallbackMove, renderDecision, renderTurnFeasibility, validateReply } from '../server/magic/decide.mjs';
 import { createHumanSeat } from '../server/magic/human-seat.mjs';
 import { seatBoard } from '../server/magic/situation.mjs';
 import { createAttackList } from '../server/magic/split-attack.mjs';
 import { createGameRecord } from '../server/magic/record.mjs';
 import { playGame } from '../server/magic/play.mjs';
+import { createCallWatch, DEAD_CALLS } from '../server/magic/model-evidence.mjs';
 import { plain } from '../public/js/play-prompt.js';
 import { ending, guestText } from '../tools/seat.mjs';
 
@@ -186,4 +187,66 @@ test('the end of a game says how it ended, because the last blow comes after the
     'Antigravity loses 5 life at combat from Orc Army Token [432]', 'Antigravity lost the game due life is 0 or less', 'Antigravity has lost the game.', 'Steve has won the game'] } } } };
   assert.equal(ending(game, 'guest'), 'GAME OVER: Steve won (game_over). Game g1.\nHow it ended: Antigravity loses 4 life at combat from Nethergoyf; Antigravity loses 5 life at combat from Orc Army Token; Antigravity lost the game due life is 0 or less.');
   assert.equal(ending({ id: 'g2', status: 'finished', result: { winner: 'steve', end_reason: 'game_over' } }, 'guest'), 'GAME OVER: Steve won (game_over). Game g2.');
+});
+
+test('a payment no mana choice can finish still takes an answer, so XMage can cancel the spell', () => {
+  const foundry = { id: 'p59', name: 'Sacred Foundry', is_land: true, card_types: ['Land'], tapped: false, rules: ['{T}: Add {R}.', '{T}: Add {W}.'] };
+  const ask = cost => ({ action_pending: true, action_type: 'GAME_CHOOSE_ABILITY', response_type: 'index', message: 'Choose which mana to produce from Sacred Foundry (tapping to pay for a spell)',
+    choices: [{ index: 0, description: '{T}: Add {R}.' }, { index: 1, description: '{T}: Add {W}.' }], board: [{ name: 'Steve', is_you: true, life: 15, battlefield: [foundry] }],
+    casting: { id: 'p35', name: 'Force of Negation', cost } });
+  assert.equal(validateReply({ choice: '0' }, ask('{U}{U}')).ok, true);
+  assert.equal(validateReply({ choice: '1' }, ask('{U}{U}')).ok, true);
+  assert.ok(fallbackMove(ask('{U}{U}')), 'and the runtime has a move, so the game goes on');
+  assert.match(validateReply({ choice: '0' }, ask('{W}')).error, /cannot finish paying/u, 'a choice that spoils a payable spell is still refused');
+  assert.equal(validateReply({ choice: '1' }, ask('{W}')).ok, true);
+});
+
+test('a game that was called off is not told as a win', () => {
+  assert.equal(ending({ id: 'g3', status: 'finished', result: { winner: 'opponent', end_reason: 'stopped' } }, 'guest'), 'GAME STOPPED: it was called off and counts for nobody. Game g3.');
+});
+
+test('six dead calls in a row mean the model is gone; thinking, an answer or a refusal starts the count over', () => {
+  const watch = createCallWatch({ baseMs: 1000 }), expired = new Error('Your API key has expired.');
+  assert.deepEqual(Array.from({ length: DEAD_CALLS }, () => watch.failed(expired)), [1000, 2000, 4000, 8000, 16000, 0]);
+  assert.equal(watch.gone, true);
+  assert.equal(watch.error, 'Your API key has expired.');
+  for (const alive of [Object.assign(new Error('timed out'), { partial: { content: '', reasoning: 'If I attack' } }), new Error('OpenAI declined to generate this reply.'), null]) {
+    const w = createCallWatch();
+    for (let i = 0; i < DEAD_CALLS - 1; i++) w.failed(expired);
+    alive ? w.failed(alive) : w.answered();
+    w.failed(expired);
+    assert.equal(w.gone, false);
+  }
+});
+
+const deadGame = async (t, callModel) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dead-model-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const record = createGameRecord({ mode: 'planning' }, { dir });
+  const ask = n => ({ action_pending: true, action_type: 'GAME_ASK', response_type: 'boolean', message: `Question ${n}?`, context: 'T1 Precombat Main/Precombat Main (Steve)', game_seq: n, required: false, can_cancel: true, choices: [], board: [] });
+  let n = 1;
+  const bridge = { async call(name) {
+    if (name === 'pass_priority') return ask(n);
+    if (name === 'choose_action') return n < 12 ? ask(++n) : { game_over: true };
+    if (name === 'get_game_history') return { history: '', cursor: 1, event_count: 0 };
+    if (name === 'get_game_log') return { log: '', cursor: 1 };
+    return {};
+  } };
+  return playGame({ bridge, record, commander: true, callRetryMs: 0, callModel });
+};
+
+test('a game whose model stops answering ends with no winner instead of being passed away', async t => {
+  let asked = 0;
+  const gone = await deadGame(t, async () => { asked++; throw new Error('Your API key has expired.'); });
+  assert.equal(gone.endReason, 'model_unreachable');
+  assert.equal(gone.winner, null);
+  assert.equal(gone.modelError, 'Your API key has expired.');
+  assert.ok(asked <= DEAD_CALLS + 3, `${asked} calls`);
+  assert.match(ending({ id: 'g4', status: 'finished', result: { winner: null, end_reason: 'model_unreachable', model_error: gone.modelError } }, 'guest'), /^GAME VOID: the model playing Steve stopped answering \(Your API key has expired\.\)/u);
+});
+
+test('a model that only plays badly, or fails now and then, still plays its game to the end', async t => {
+  assert.equal((await deadGame(t, async () => ({ content: 'no idea' }))).endReason, 'game_over');
+  let n = 0;
+  assert.equal((await deadGame(t, async () => { if (++n % 4) throw new Error('fetch failed'); return { content: '{"choice":"no"}' }; })).endReason, 'game_over');
 });
