@@ -86,7 +86,7 @@ export function answerArgs(reply, p) {
   const choice = String(reply.choice ?? '');
   if (choice !== 'yes' && choice !== 'no' && !ids.has(choice)) throw new Error('That isn’t one of the choices any more.');
   if (reply.mana_plan != null) {
-    if (!/^p\d+(:\d+)?(,p\d+(:\d+)?)*$/u.test(reply.mana_plan)) throw new Error('Pick the lands to pay with.');
+    if (!/^p\d+(:(\d+|[WUBRGC]))?(,p\d+(:(\d+|[WUBRGC]))?)*$/u.test(reply.mana_plan)) throw new Error('Pick the lands to pay with.');
     return { choice, mana_plan: reply.mana_plan };
   }
   return { choice };

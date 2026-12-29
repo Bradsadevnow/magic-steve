@@ -1,3 +1,4 @@
+import { combatRestriction } from './static-facts.mjs';
 /**
  * Environment 65 (Brad, 2026-12-21): the table made plain for the model. The first finished four-player game
  * (2026-12-21_22-03-20_knowledge) showed Steve could not see who attacked whom: the history read "PerrieMage3 lost 5
@@ -164,7 +165,7 @@ export function pressure(board, hits = [], { players = board?.length ?? 2 } = {}
     power: (s.battlefield ?? []).filter(isCreature).reduce((sum, c) => sum + (Number(c.power) || 0), 0),
   })).filter(o => o.power > 0).sort((a, b) => b.power - a.power);
   const incoming = byOpponent.reduce((sum, o) => sum + o.power, 0);
-  const blockers = (me.battlefield ?? []).filter(c => isCreature(c) && !c.tapped);
+  const blockers = (me.battlefield ?? []).filter(c => isCreature(c) && !c.tapped && combatRestriction(c, board)?.canBlock !== false);
   const lastTurn = hits.reduce((m, h) => Math.max(m, h.turn ?? 0), 0);
   const taken = since => hits.filter(h => h.to === me.name && h.turn > lastTurn - since);
   const lastRound = taken(players).reduce((s, h) => s + h.amount, 0);

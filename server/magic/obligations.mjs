@@ -202,8 +202,13 @@ export function capacity(p, { now = false, casting = null } = {}) {
       if (mv > budget) continue;
       if (/\bfor each\b/iu.test(text) && /\badd\b/iu.test(text)) unknown = true;
       if (HAND_LAND.test(text) && !OTHER_ROUTE.test(text)) handLands -= 1;
-      adds.push({ mv, n: /\bthree\b/iu.test(text) ? 3 : /\btwo\b/iu.test(text) ? 2 : 1, name: `${c.id} ${c.name}` });
+      adds.push({ mv, n: /\bthree\b/iu.test(text) ? 3 : /\btwo\b/iu.test(text) ? 2 : 1, name: `${c.id} ${c.name}`, cost: pitched ? null : c.mana_cost });
     }
+    // The colors have to be there too, counting a land drop and whatever the other cards could make (2026-12-29_22-11-12
+    // #35: Planar Genesis, {G}{U}, counted as a way out with one green or blue source and a red one).
+    const payable = add => !/^(?:\{(?:\d+|[WUBRGC])\})+$/u.test(String(add.cost ?? '')) || covers(add.cost, [...ready.sure, ...ready.maybe,
+      ...maybe.filter(m => m.drop), ...adds.filter(x => x !== add).map(x => ({ options: ANY(x.n) }))]);
+    if (!ready.unknown && !unknown) adds.splice(0, adds.length, ...adds.filter(payable));
     // The card a Pact finds could itself add mana. His own decklist says whether it can.
     if (casting && /\bsearch your library for [^.]*\bcard\b/iu.test(rulesOf(casting).join('\n')) && budget >= 1) {
       const green = /\ba green creature card\b/iu.test(rulesOf(casting).join('\n'));
@@ -283,6 +288,19 @@ export function assess(debts, p, options = {}) {
   if (!unknown && (most < need || !covers(cost, [...sure, ...maybe]))) {
     return { verdict: 'UNPAYABLE', cost, why: most >= need
       ? `you owe ${need} mana (${cost}) and the colors fall short${options.now ? '' : ', even counting everything you could add'}` : `you owe ${need} mana (${cost}) and can have at most ${most} ${when}${options.now ? '' : ', even counting a land drop and everything in your hand that could add mana'}` };
+  }
+  // One land is about to go back to his hand: say which one that has to be, not that none of them goes.
+  if (returns === 1 && !unknown) {
+    const lands = maybe.filter(s => s.id != null && / isn't the land you return to your hand$/u.test(s.why ?? '') && isLand((yours(p).battlefield ?? []).find(c => c.id === s.id)));
+    const without = land => [...sure, ...maybe.filter(s => s.id !== land.id)];
+    const back = lands.filter(land => covers(cost, without(land)));
+    if (lands.length && !back.length) return { verdict: 'UNPAYABLE', cost, why: `you owe ${need} mana (${cost}), and whichever land you return to your hand, the rest can't pay it ${when}, even counting everything you could add` };
+    if (back.length) {
+      const rest = maybe.filter(s => !lands.includes(s) && s.id !== back[0].id);
+      const kept = [...sure, ...lands.filter(s => s !== back[0])];
+      for (let i = rest.length - 1; i >= 0; i--) if (covers(cost, [...kept, ...rest.filter((_, j) => j !== i)])) rest.splice(i, 1);
+      return { verdict: 'UNCERTAIN', cost, why: `${read} until you pick the land that goes back to your hand. It works only if the land you return to your hand is ${back.map(s => s.from).join(' or ')}${rest.length ? `, and ${[...new Set(rest.slice(0, 4).map(s => s.why))].join(', and ')}` : ''}` };
+    }
   }
   // The fewest conditions that make it work, so he knows what it hangs on.
   const needed = [...maybe];

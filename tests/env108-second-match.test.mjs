@@ -250,3 +250,18 @@ test('a model that only plays badly, or fails now and then, still plays its game
   let n = 0;
   assert.equal((await deadGame(t, async () => { if (++n % 4) throw new Error('fetch failed'); return { content: '{"choice":"no"}' }; })).endReason, 'game_over');
 });
+
+test('a creature that can\'t block is not offered or counted as a blocker (Carrion Feeder, 2026-12-29_22-29-13 #70)', async () => {
+  const { blockError, blockOptions } = await import('../server/magic/block-assignment.mjs');
+  const { pressure } = await import('../server/magic/table-view.mjs');
+  const feeder = { id: 'p33', name: 'Carrion Feeder', power: '4', toughness: '4', tapped: false, card_types: ['Creature'], rules: ["{this} can't block.", 'Sacrifice a creature: Put a +1/+1 counter on {this}.'] };
+  const bear = { id: 'p34', name: 'Bear', power: '2', toughness: '2', tapped: false, card_types: ['Creature'], rules: [] };
+  const monk = { id: 'p159', name: 'Monk Token', power: '4', toughness: '4', card_types: ['Creature'], rules: ['Trample'] };
+  const p = { choices: [feeder, bear].map(c => ({ id: c.id, name: c.name, choice_type: 'blocker' })), incoming_attackers: [monk],
+    board: [{ name: 'Steve', is_you: true, life: 14, battlefield: [feeder, bear] }, { name: 'Claude', life: 16, battlefield: [monk] }] };
+  assert.equal(blockOptions(p, p.choices[0]), " — can't block");
+  assert.equal(blockOptions(p, p.choices[1]), '');
+  assert.match(blockError(p, ['p33:p159']), /Carrion Feeder can't block/u);
+  assert.equal(blockError(p, ['p34:p159']), null);
+  assert.deepEqual(pressure(p.board).blockers.map(c => c.id), ['p34']);
+});
