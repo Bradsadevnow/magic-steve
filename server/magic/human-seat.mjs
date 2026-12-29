@@ -5,6 +5,7 @@
  * player may see. It reads the seat's pending decision, passes the windows where there is nothing to decide, publishes
  * the rest, and sends Brad's answer. It never calls pass_priority: that tool answers a pending window by itself.
  */
+import { startingPick } from './seat-match.mjs';
 import { historyChunk, gameEnded } from './play.mjs';
 
 /** The turn strip on the Play page, in order. */
@@ -94,9 +95,18 @@ export function answerArgs(reply, p) {
  * createHumanSeat({ bridge, name, prefs, onChange, onMove })
  *   prefs     { every, stops } shared with the runtime, so they last from game to game
  *   onChange  called whenever what Brad sees has changed
+ *   number    gives each question its number; the runtime's never repeat, so a late answer can't reach the next game
  *   onMove    called with each answer sent, his own and the automatic passes, for the game folder
  */
-export function createHumanSeat({ bridge, name = 'Brad', prefs = {}, onChange = () => {}, onMove = () => {}, pollMs = 350, beatMs = 900, startMs = 120000 }) {
+/** The name in the chair: Brad, or the agent playing it (2026-12-27). XMage names are letters, and Steve's are taken. */
+export function guestName(value) {
+  if (value == null || value === '') return 'Brad';
+  const name = String(value).trim();
+  if (!/^[A-Za-z]{3,14}$/u.test(name) || /^steven?$/iu.test(name)) throw new Error('Name the other seat with 3 to 14 letters, and not Steve.');
+  return name;
+}
+
+export function createHumanSeat({ bridge, name = 'Brad', prefs = {}, onChange = () => {}, onMove = () => {}, number = null, first = null, pollMs = 350, beatMs = 900, startMs = 120000 }) {
   let prompt = null;      // { id, why, p }: what Brad is being asked now
   let waiter = null;
   let nextId = 0;
@@ -110,7 +120,11 @@ export function createHumanSeat({ bridge, name = 'Brad', prefs = {}, onChange = 
   let historyCursor;
   const changed = () => { try { onChange(); } catch { /* a viewer never stops a game */ } };
 
-  async function look() {
+  // One look at a time (2026-12-27): the watcher and a new question read the history with the same cursor, and the page
+  // showed one Grist activation twice.
+  let looking = null;
+  const look = () => looking ??= lookOnce().finally(() => { looking = null; });
+  async function lookOnce() {
     const state = await bridge.call('get_game_state', snapshotId == null ? {} : { snapshot_id: snapshotId }, { timeout: 2000 }).catch(() => null);
     if (!state?.available || state.unchanged || !Array.isArray(state.players)) return false;
     snapshotId = state.snapshot_id ?? null;
@@ -144,7 +158,7 @@ export function createHumanSeat({ bridge, name = 'Brad', prefs = {}, onChange = 
   }
 
   function ask(p, why) {
-    prompt = { id: ++nextId, why, p };
+    prompt = { id: number ? number() : ++nextId, why, p, asked_at: Date.now() };
     changed();
     return new Promise(resolve => { waiter = resolve; });
   }
@@ -154,8 +168,9 @@ export function createHumanSeat({ bridge, name = 'Brad', prefs = {}, onChange = 
     try {
       let p = await waitForPrompt();
       while (p && !over) {
-        const why = stopReason(p, { name, ...prefs, skip_turn: skipTurn });
-        let args = { choice: 'no' };
+        const starter = startingPick(p, name, first);
+        const why = starter ? null : stopReason(p, { name, ...prefs, skip_turn: skipTurn });
+        let args = { choice: starter ?? 'no' };
         if (why) {
           await look();
           args = await ask(p, why);
@@ -165,7 +180,10 @@ export function createHumanSeat({ bridge, name = 'Brad', prefs = {}, onChange = 
           await sleep(beatMs);   // nothing to answer it with, but Brad still gets to see it
         }
         sending = true;
-        const sent = await bridge.call('choose_action', args).catch(e => {
+        // The bridge keeps a used-up mana plan until a selection says auto_tap: true, and with one kept it takes a card's
+        // first ability without asking (Grist's +1, twice, 2026-12-27). Steve's side does the same in table-boundary.mjs.
+        const wire = isPriority(p) && args.choice != null && !['yes', 'no'].includes(args.choice) && args.mana_plan == null ? { ...args, auto_tap: true } : args;
+        const sent = await bridge.call('choose_action', wire).catch(e => {
           if (over) return null;
           throw new Error(`Your seat lost the bridge: ${e.message}`);
         });
@@ -174,7 +192,8 @@ export function createHumanSeat({ bridge, name = 'Brad', prefs = {}, onChange = 
         if (!sent) break;
         const refused = sent.error ? String(sent.error) : sent.success === false ? sent.message || 'The game refused that.' : null;
         try { onMove({ at: new Date().toISOString(), context: p.context, message: p.message, auto: !why, args, ...(refused && { refused }) }); } catch { /* best effort */ }
-        error = why ? refused : null;
+        // A refusal stays up through the windows passed for him: an illegal block was refused, combat moved on, and nobody said.
+        error = why ? refused : refused ?? error;
         if (gameEnded(sent)) break;
         changed();
         // A refusal can carry a half-built copy of the prompt, so the pending decision is read again.
@@ -196,7 +215,9 @@ export function createHumanSeat({ bridge, name = 'Brad', prefs = {}, onChange = 
     act(id, reply) {
       if (!prompt || !waiter || prompt.id !== id) throw new Error('That moment has passed.');
       const args = answerArgs(reply, prompt.p);
-      if (reply.end_turn === true) skipTurn = momentOf(prompt.p.context).turn;
+      // A round holds both players' turns, so pressed on the other's turn this used to skip his own next one (Codex, 2026-12-29).
+      const at = momentOf(prompt.p.context);
+      if (reply.end_turn === true && at.active === name) skipTurn = at.turn;
       const w = waiter;
       waiter = null;
       sending = true;
@@ -204,6 +225,8 @@ export function createHumanSeat({ bridge, name = 'Brad', prefs = {}, onChange = 
       changed();
       w(args);
     },
+    /** When the open question was asked, or null: how a match tells that this chair went quiet. */
+    askedAt: () => (waiter && prompt?.asked_at) || null,
     concede: () => bridge.call('concede', {}, { timeout: 10000 }),
     /** Everything the page may show. All of it came through Brad's own seat. */
     view() {
@@ -217,7 +240,7 @@ export function createHumanSeat({ bridge, name = 'Brad', prefs = {}, onChange = 
         board, stack: p?.stack ?? table?.stack ?? [], combat: p?.combat ?? table?.combat ?? [], log,
         prompt: p && !sending ? { id: prompt.id, why: prompt.why, action_type: p.action_type, response_type: p.response_type, message: p.message ?? '',
           detail: p.detail ?? null, yes_label: p.yes_label ?? null, no_label: p.no_label ?? null, note: p.note ?? null, respond_with: p.respond_with ?? null,
-          choices: p.choices ?? [], incoming: p.incoming_attackers ?? [], your_hand: p.your_hand ?? null, required: p.required ?? null, can_cancel: p.can_cancel ?? null,
+          choices: p.choices ?? [], revealed: p.revealed ?? [], looked_at: p.looked_at ?? [], incoming: p.incoming_attackers ?? [], your_hand: p.your_hand ?? null, required: p.required ?? null, can_cancel: p.can_cancel ?? null,
           min: p.min ?? null, max: p.max ?? null, total_min: p.total_min ?? null, total_max: p.total_max ?? null, items: p.items ?? null,
           pile1: p.pile1 ?? null, pile2: p.pile2 ?? null } : null,
       };

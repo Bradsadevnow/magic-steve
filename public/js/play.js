@@ -1,6 +1,7 @@
 // The Play page (2026-12-24): Brad across the table from Steve. The server holds the game (human-seat.mjs); this draws
 // what Brad's seat sees and sends one answer per question. Look and feel: public/mockups/play.html.
 import { clickTargets, controlsFor, landPlan, manaLines, nextTap, offTable, plain, promptKind, rulesOf } from './play-prompt.js';
+import { createTalk } from './play-talk.js';
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -20,6 +21,10 @@ let watched = null;         // the game this page saw being played, so its endin
 let shown = {};             // life totals and ids last drawn
 let kind = 'wait', targets = new Map(), ctl = {};
 const els = new Map(), info = new Map();
+
+// What the seats say to each other. It shares its corner with the log and Peek, so opening one closes the others.
+const talk = createTalk({ sparkle, onOpen: () => { $('#logbox').hidden = true; if ($('#peek').getAttribute('aria-pressed') === 'true') togglePeek(false); },
+  send: async text => { try { await api('/api/play/say', { seat: 'guest', text }); return true; } catch (e) { toast(e.message); return false; } } });
 
 // ---------- the server ----------
 async function api(path, body) {
@@ -54,6 +59,7 @@ function take(next) {
     local = { id: q?.id ?? null, attackers: new Set(same ? [...local.attackers].filter(x => ok.has(x)) : []), blocks: new Map(), pick: null, paying: null, lands: [], hidden: false, at: Date.now() };
   }
   if (live()) watched = play.game.id;
+  talk.draw(play);
   if (play.seat?.error && play.seat.error !== before?.seat?.error) toast(play.seat.error);
   render();
   if ($('#peek').getAttribute('aria-pressed') === 'true') drawerSoon();
@@ -170,6 +176,7 @@ function lay(id, cards, zone) {
 
 // ---------- the whole table ----------
 function render() {
+  matchbar();
   lobby();
   const seat = play?.seat, B = me(), S = him();
   if (!B || !S) return;
@@ -205,7 +212,7 @@ function render() {
   $('#every').checked = play.prefs.every;
   const go = $('#go'), alt = $('#alt'), g = q && !busy ? ctl.go : null;
   go.innerHTML = g ? `${esc(g.label)}${g.space ? '<small>Space</small>' : ''}` : busy ? '…' : steve.held != null ? 'Steve is frozen' : 'Steve is thinking…'; go.disabled = !g || Boolean(g.off);
-  if (!live()) { go.textContent = 'New game'; go.disabled = false; }
+  if (!live()) { go.textContent = match()?.phase === 'waiting' ? 'Next game' : 'New game'; go.disabled = false; }
   alt.hidden = !(q && !busy && ctl.alt); alt.textContent = ctl.alt?.label ?? '';
   panel(q); wires(); log(seat.log); ending();
 }
@@ -324,7 +331,7 @@ async function drawer() {
     + `<div class="now" style="border-color:var(--border);background:#2b1c3799"><label>His hand</label>${(h?.hand ?? []).map(esc).join(', ') || 'Empty'}<label>His plan</label><div style="white-space:pre-wrap">${esc(h?.plan || 'No plan yet.')}</div></div>${d ? '<div class="btns"><button data-copy>Copy for Claude</button></div>' : ''}`
     + (rest.length ? '<label>Earlier · click one to flag it</label>' : '') + rest.map(x => `<button class="dec${flagOf(x.n) ? ' fl' : ''}" data-dec="${x.n}">${flagOf(x.n) ? '🚩 ' : ''}<b>#${x.n} ${esc(x.move)}</b><p>${esc(x.why)}</p></button>`).join(''); box.scrollTop = top;
 }
-function togglePeek(on) { const b = $('#peek'); b.setAttribute('aria-pressed', String(on ?? b.getAttribute('aria-pressed') !== 'true')); if (b.getAttribute('aria-pressed') === 'true') $('#logbox').hidden = true; void drawer(); }
+function togglePeek(on) { const b = $('#peek'); b.setAttribute('aria-pressed', String(on ?? b.getAttribute('aria-pressed') !== 'true')); if (b.getAttribute('aria-pressed') === 'true') { $('#logbox').hidden = true; talk.toggle(false); } void drawer(); }
 async function toggleFreeze() { if (!live()) return toast('Steve isn’t playing.'); const on = !play.steve?.frozen; if (await post('freeze', { on })) toast(on ? (play.steve.held != null ? 'Frozen. His move hasn’t happened yet.' : 'Frozen. He’ll hold at his next move.') : 'Steve is back.'); }
 async function openFlag(n) {
   const held = play?.steve?.held; n ??= held ?? play?.steve?.last;
@@ -354,32 +361,52 @@ function lobby() {
   box.hidden = table || (g != null && !live() && watched === g.id && dismissed !== g.id && Boolean(me()));
   const opening = dealing || live(); $('#dealme').disabled = !play || !ready || Boolean(other) || opening; $('#dealme').textContent = opening ? 'Shuffling…' : 'Deal me in';
   if (!play) note('This page needs a newer Steve than the one running. Restart Start Steve.bat once he’s done with his games.');
-  else if (opening) note(g?.starting ? `${g.starting}…` : 'Opening the table. This takes a minute.'); else if (other) note('Steve is busy with another game or run. Stop it on the Setup screen, or come back when it’s done.'); else if (g?.status === 'failed' && watched === g.id) note(`The last game fell over: ${g.error}`, true); else if (!$('#lobbynote').classList.contains('bad')) note('');
+  else if (opening) note(g?.starting ? `${g.starting}…` : 'Opening the table. This takes a minute.'); else if (play.match?.phase === 'waiting') note(`Waiting for ${Object.values(play.match.seats).filter(s => !s.ready).map(s => s.name).join(' and ') || 'the dealer'} to sit down for game ${play.match.number}.`); else if (other) note('Steve is busy with another game or run. Stop it on the Setup screen, or come back when it’s done.'); else if (g?.status === 'failed' && watched === g.id) note(`The last game fell over: ${g.error}`, true); else if (!$('#lobbynote').classList.contains('bad')) note('');
 }
+/** The match around the game: a paw for each win, his on one side and yours on the other. */
+const match = () => play?.match ?? null;
+const paws = (n, need) => Array.from({ length: need }, (_, i) => `<i class="paw${i < n ? ' won' : ''}">🐾</i>`).join('');
+const other = m => m.seats.guest.name === 'Brad' ? 'You' : m.seats.guest.name;
+function matchbar() {
+  const m = match(), bar = $('#matchbar'), show = m && m.best_of > 1 && (live() || m.phase !== 'over'); bar.hidden = !show; if (!show) { bar.dataset.of = ''; return; }
+  const of = JSON.stringify([m.id, m.score, m.number, m.phase]); if (bar.dataset.of === of) return; const won = bar.dataset.of && bar.dataset.of !== of && m.phase === 'waiting'; bar.dataset.of = of;
+  bar.innerHTML = `<b>Game ${m.number}</b><small>best of ${m.best_of}</small><span>Steve</span><em>${paws(m.score.steve, m.need)}</em><span>${esc(other(m))}</span><em>${paws(m.score.guest, m.need)}</em>`; if (won) sparkle(bar);
+}
+const VOID = { quiet: 'Someone went quiet, so this one doesn’t count.', broken: 'The table broke, so this one doesn’t count.', no_winner: 'Nobody won, so this one doesn’t count.', stopped: 'Stopped, so this one doesn’t count.' };
+async function sitDown() { const g = play.game; els.clear(); shown = {}; $('#over').hidden = true; dismissed = g?.id ?? null; await post('checkin', { seat: 'guest', ready: true, ...(g && { heard: g.id }) }); }
+let bestOf = [1, 3, 5].includes(+localStorage.playBestOf) ? +localStorage.playBestOf : 1;
+function drawBestOf() { document.querySelectorAll('#bestof button').forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.n === bestOf))); }
 async function deal() {
   const pick = chosen(); dealing = true; dismissed = play?.game?.id ?? null; $('#over').hidden = true; note(''); lobby();
   try {
     // The same settings as the runs he's measured on: no memory, no shared knowledge, both tactical reads.
-    await api('/api/commander/deal', { format, steve: pick.steve, opponent: pick.you, opponent_pilot: 'brad', provider: $('#brain').value, run: 'benchmark', temperature: 0.2, shared: false, deck_memory: 'empty', tactical_review: 'both' });
+    // An agent in Steve's chair can talk, and talk belongs to a match, so even one game is a match then.
+    const asMatch = bestOf > 1 || $('#brain').value === 'agent';
+    await api(asMatch ? '/api/commander/match' : '/api/commander/deal', { ...(asMatch && { best_of: bestOf }), format, steve: pick.steve, opponent: pick.you, opponent_pilot: 'brad', provider: $('#brain').value, ...($('#brain').value === 'agent' && { model: 'claude' }), run: 'benchmark', temperature: 0.2, shared: false, deck_memory: 'empty', tactical_review: 'both' });
     els.clear(); shown = {}; $('#over').hidden = true;
   } catch (e) { note(e.message, true); } finally { dealing = false; await refresh(); lobby(); }
 }
 function ending() {
   const g = play.game, box = $('#over'); if (!g || live() || watched !== g.id || dismissed === g.id || box.dataset.seen === g.id || !me()) { box.hidden = true; return; }
-  if (!box.hidden && box.dataset.game === `${g.id}${play.steve.flags.length}`) return;
+  const m = match()?.games.some(x => x.id === g.id) ? match() : null; if (match()?.current === g.id) return;   // not scored yet
+  const key = `${g.id}${play.steve.flags.length}${m ? m.phase + m.seats.guest.ready : ''}`;
+  if (!box.hidden && box.dataset.game === key) return;
   const w = g.result?.winner, stopped = g.status === 'failed' || g.result?.end_reason === 'stopped', flags = play.steve.flags.length;
-  box.dataset.game = `${g.id}${flags}`; if (!stopped) face(w === 'steve' ? 'smug' : 'oops', 6000);
-  box.innerHTML = `<h1>${stopped ? 'Game stopped' : w === 'opponent' ? 'You got him! 🎉' : w === 'steve' ? 'Steve wins 😼' : 'It’s over'}</h1><p>${esc(g.status === 'failed' ? g.error : flags ? `${flags} flagged move${flags > 1 ? 's' : ''} saved with this game.` : 'No moves flagged.')}</p><div class="answers"><button data-again>Deal again</button>${flags ? '<button class="quiet" data-flags>Copy flags for Claude</button>' : ''}<button class="quiet" data-look>Look at the table</button><button class="quiet" data-lobby>Change decks</button></div>`;
+  box.dataset.game = key; if (!stopped && !g.quiet) face(w === 'steve' ? 'smug' : 'oops', 6000);
+  box.innerHTML = `<h1>${m && m.phase === 'over' && m.score.guest >= m.need ? 'You took the match! 🏆' : m && m.phase === 'over' && m.score.steve >= m.need ? 'Steve takes the match 😼' : g.quiet ? 'No contest' : stopped ? 'Game stopped' : w === 'opponent' ? 'You got him! 🎉' : w === 'steve' ? 'Steve wins 😼' : 'It’s over'}</h1>${m ? `<p class="score"><b>Steve</b>${paws(m.score.steve, m.need)}<span>${m.score.steve}–${m.score.guest}</span>${paws(m.score.guest, m.need)}<b>${esc(other(m))}</b></p>` : ''}<p>${esc(m?.games.at(-1)?.void ? VOID[m.games.at(-1).void] : g.status === 'failed' ? g.error : flags ? `${flags} flagged move${flags > 1 ? 's' : ''} saved with this game.` : 'No moves flagged.')}</p><div class="answers">${m && m.phase !== 'over' ? `<button data-next ${m.seats.guest.ready ? 'disabled' : ''}>${m.seats.guest.ready ? 'Shuffling…' : `Ready for game ${m.number}`}</button>` : '<button data-again>Deal again</button>'}${flags ? '<button class="quiet" data-flags>Copy flags for Claude</button>' : ''}${play.talk ? '<button class="quiet" data-talk>💬 Say something</button>' : ''}<button class="quiet" data-look>Look at the table</button>${m && m.phase !== 'over' ? '<button class="quiet" data-endmatch>End the match</button>' : '<button class="quiet" data-lobby>Change decks</button>'}</div>`;
   box.hidden = false;
-  box.querySelector('[data-again]').onclick = deal; box.querySelector('[data-lobby]').onclick = () => { dismissed = g.id; box.hidden = true; lobby(); };
+  box.querySelector('[data-next]')?.addEventListener('click', sitDown);
+  box.querySelector('[data-endmatch]')?.addEventListener('click', async () => { try { await api('/api/commander/stop', {}); } catch (e) { toast(e.message); } dismissed = g.id; box.hidden = true; await refresh(); lobby(); });
+  if (box.querySelector('[data-again]')) box.querySelector('[data-again]').onclick = deal; if (box.querySelector('[data-lobby]')) box.querySelector('[data-lobby]').onclick = () => { dismissed = g.id; box.hidden = true; lobby(); };
+  box.querySelector('[data-talk]')?.addEventListener('click', () => talk.toggle(true));
   box.querySelector('[data-look]').onclick = () => { box.hidden = true; box.dataset.seen = g.id; }; box.querySelector('[data-flags]')?.addEventListener('click', () => copy(flagText()));
 }
 
 // ---------- wiring ----------
-$('#go').onclick = () => { if (play && !live()) { dismissed = play.game?.id; lobby(); } else press('go'); };
+$('#go').onclick = () => { if (play && !live() && match()?.phase === 'waiting') { delete $('#over').dataset.seen; ending(); } else if (play && !live()) { dismissed = play.game?.id; lobby(); } else press('go'); };
 $('#alt').onclick = () => press('alt');
 $('#flag').onclick = () => openFlag(); $('#freeze').onclick = toggleFreeze; $('#peek').onclick = () => togglePeek();
-$('#logbtn').onclick = () => { const b = $('#logbox'); b.hidden = !b.hidden; if (!b.hidden) { togglePeek(false); b.dataset.len = ''; log(play?.seat?.log); } };
+$('#logbtn').onclick = () => { const b = $('#logbox'); b.hidden = !b.hidden; if (!b.hidden) { togglePeek(false); talk.toggle(false); b.dataset.len = ''; log(play?.seat?.log); } };
 $('#concede').onclick = async e => { const b = e.currentTarget; if (!live()) return; if (b.dataset.sure) { delete b.dataset.sure; b.textContent = '🏳 Concede'; return post('concede'); } b.dataset.sure = 1; b.textContent = '🏳 Sure? Click again'; setTimeout(() => { delete b.dataset.sure; b.textContent = '🏳 Concede'; }, 3000); };
 $('#extra').onclick = () => tray('Also playable', $('#extra').cards, 'you');
 $('#every').onchange = e => post('prefs', { every: e.target.checked });
@@ -388,6 +415,7 @@ $('#life-steve').onclick = () => clickPlayer('him'); $('#life-you').onclick = ()
 $('#peekboard').onclick = () => { local.hidden = false; panelFor = null; render(); };
 $('#dealme').onclick = deal; $('#search').oninput = drawDecks; $('#random').onclick = () => { if (decks.length) choose(decks[Math.floor(Math.random() * decks.length)].ref); };
 for (const who of ['steve', 'you']) $(`#pick-${who}`).onclick = () => { seatPick = who; drawDecks(); };
+document.querySelectorAll('#bestof button').forEach(b => { b.onclick = () => { bestOf = +b.dataset.n; localStorage.playBestOf = bestOf; drawBestOf(); }; }); drawBestOf();
 document.querySelectorAll('#format button').forEach(b => { b.onclick = () => { format = b.dataset.f; localStorage.playFormat = format; void loadDecks(); }; });
 document.addEventListener('click', e => {
   const t = e.target, ph = t.closest('[data-ph]'), z = t.closest('[data-zone]'), dec = t.closest('[data-dec]');
@@ -399,11 +427,11 @@ document.addEventListener('click', e => {
   if (t.closest('[data-copy]') && head) { const u = head.upcoming, d = u ?? head.decisions[0]; copy(`Look at Steve's decision #${d.n} in game ${play.game.id}: ${u ? u.what : d.move}. He said: "${d.why}". He could have done: ${d.options.join(', ')}.`); }
 });
 document.addEventListener('keydown', e => {
-  if (e.target.matches('textarea, input:not([type=checkbox]), select')) { if (e.key === 'Escape') $('#flagbox').hidden = true; return; } if (e.ctrlKey || e.metaKey || e.altKey || !$('#lobby').hidden) return;
+  if (e.target.matches('textarea, input:not([type=checkbox]), select')) { if (e.key === 'Escape') { $('#flagbox').hidden = true; if (e.target.id === 'talkinput') talk.toggle(false); } return; } if (e.ctrlKey || e.metaKey || e.altKey || !$('#lobby').hidden) return;
   const k = e.key.toLowerCase();
   // Space only presses buttons that give nothing up, and never one that appeared under his thumb a moment ago.
   if (k === ' ') { e.preventDefault(); if (!e.repeat && ctl.go?.space && Date.now() - local.at > 350) press('go'); }
-  else if (k === 'f') { e.preventDefault(); void openFlag(); } else if (k === 'z') void toggleFreeze(); else if (k === 'p') togglePeek(); else if (k === 'l') $('#logbtn').click();
+  else if (k === 'f') { e.preventDefault(); void openFlag(); } else if (k === 'z') void toggleFreeze(); else if (k === 'p') togglePeek(); else if (k === 'l') $('#logbtn').click(); else if (k === 't' && !$('#talkbtn').hidden) { e.preventDefault(); talk.toggle(); }
   else if (k === 'escape') { if (local.paying) press('alt'); local.pick = null; $('#tray').hidden = $('#flagbox').hidden = true; render(); }
 });
 addEventListener('resize', () => render());

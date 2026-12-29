@@ -409,7 +409,21 @@ export const TABLE_ENV_VERSION = 40;
 // Environment 104: a mana plan he can't use no longer costs him the spell. A land with two plain mana abilities pays generic
 // in a plan, and a payable cast whose plan strict payment can't carry goes to auto-tap, recorded and told to him (GPT,
 // run d96cc3d4: 42 refusals, seven decisions lost).
-export const ENV_VERSION = 104;
+// Environment 105: four wrong facts from Claude's first game in Steve's seat (2026-12-27_16-00-05). The planner's cost list
+// takes affinity off (Emry read "not payable" while [playable]). A sweep whose mana value is known lists what it really
+// hits (Engineered Explosives named Kappa Cannoneer). Fetchlands and Urza's Saga count as mana in an opening hand. An
+// attack isn't done until whom it attacks is answered. No play is refused or added.
+// Environment 106: what Claude and Codex found in game 2 (2026-12-27_16-30-43), with a bridge change. A kept mana plan
+// answers only for the source it tapped, so a mode or ability is always asked. A warp card in exile counts as a spell in
+// the planner's costs and the pay-life-or-tapped question. Casting a card whose ability is the sweep says casting it
+// destroys nothing. Sunburst is named while paying, a Vehicle shows its crewed size, and a revealed hand is shown whole.
+// Environment 107: what Claude found over three games against Codex (match c7513965, 2026-12-29), with a bridge change. A name
+// with a comma can attack in a sequence, and a refused sequence says so at the next decision. A mana plan names the color
+// of a two-color land or a Mox Opal. "no" while paying offers the card once more, and "no" to which mana a land makes is
+// refused, because it only looped. "yes" ends an attack. The lethal line lets a hasty attacker come first when one removal
+// spell would stop the win. A card only he looked at is shown (Mishra's Bauble), Drones block only fliers, the legend rule
+// says the pick stays, and a card with one thing to do isn't asked about.
+export const ENV_VERSION = 107;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -669,7 +683,7 @@ function cardStatusFlags(c, { showTapState = false, side = null } = {}) {
     const haste = (c.rules ?? []).some(r => /\bhaste\b/iu.test(String(r)));
     flags.push(haste ? 'SUMMONING SICK, but has haste'
       : side === 'you' ? "SUMMONING SICK: can't attack or use {T} abilities this turn"
-        : side === 'opponent' ? 'SUMMONING SICK: can still block' : 'SUMMONING SICK');
+        : side === 'opponent' && !c.tapped ? 'SUMMONING SICK: can still block' : 'SUMMONING SICK');
   }
   if (c.playable) flags.push('playable');
   const counters = countedCounters(c);
@@ -692,6 +706,7 @@ function cardLine(c, { showRules = true, showTapState = false, facts = [], perma
   const mv = showMv ? cardManaValue(c) : null;
   if (mv != null) bits.push(`(MV ${mv})`);
   if (c.power != null && c.toughness != null) bits.push(`${c.power}/${c.toughness}`);
+  else if (c.crewed_size) bits.push(`${c.crewed_size} when crewed`);
   if (c.is_land) bits.push('land');
   const isBasicLand = /^(Plains|Island|Swamp|Mountain|Forest|Wastes)$/u.test(String(c.name || ''));
   const rules = showRules && !isBasicLand ? cleanRules(c.rules) : [];
@@ -854,6 +869,12 @@ export function landManaPool(battlefield = [], spell = null) {
   const sources = battlefield.filter(c => isLandCard(c) && !c.tapped && !c.card_types?.includes('Creature'))
     .map(c => landMana(c, battlefield, spell));
   return { sources: sources.filter(Boolean), unread: sources.filter(x => !x).length };
+}
+
+/** Why lands miss these colors: nothing makes them, or the only land that does is needed for another color (Thundering Falls). */
+function landColorGap(colors, sources) {
+  const made = colors.filter(color => sources.some(source => source.colors.includes(color)));
+  return made.length ? ` — they can't make every color at once: a land that makes ${made.join('/')} is needed for another part of the cost` : ` — none of them make ${colors.join('/')}`;
 }
 
 /** Can these land sources pay a fixed cost? Returns the colors still missing, or [] when it can. */
@@ -1349,6 +1370,14 @@ export function livePaymentError(reply, p, casting = p.casting) {
  * cancelled both casts. Game 2026-12-17_21-32-35 had him say yes to "Pay {B}" with every land tapped.
  * Untapped lands and the mana pool are counted; other sources are named as unknown rather than assumed.
  */
+/** Environment 106: sunburst and converge count the colors paid, so two answers that both "keep the spell payable" differ. */
+function colorCountLines(p, casting) {
+  const item = (p.stack ?? []).find(s => (s.source_card ?? s.name) === casting.name && !s.ability_text);
+  const rules = [...(item?.rules ?? []), catalogCard(casting.name)?.text ?? ''].join('\n');
+  return /\b(?:sunburst|converge)\b|for each color of mana spent to cast/iu.test(rules)
+    ? [`${casting.name} counts how many different colors of mana you spend on it: paying with a color you haven't used yet adds one, the same color again doesn't.`] : [];
+}
+
 export function paymentLines(p, casting = p.casting) {
   if (isPriority(p)) return [];
   const pending = pendingMana(p);
@@ -1363,7 +1392,7 @@ export function paymentLines(p, casting = p.casting) {
     // spell, whether the rest is payable from here, and which modes keep a payment path open.
     const lines = castingHeader(casting, state);
     const whole = paymentState(p, casting, pending, null);
-    if (casting) lines.push(...sourceLines(whole.mana));
+    if (casting) lines.push(...sourceLines(whole.mana), ...colorCountLines(p, casting));
     const floating = whole.mana.pool.length ? `Floating: ${manaText(whole.mana.pool)}.` : '';
     if (floating) lines.push(floating);
     if (whole.owed && !whole.unknown) {
@@ -1421,6 +1450,15 @@ function landPlayedInCurrentTurn(recent, playerName) {
  * Separates resources available now, conditional after a legal basic land drop, and unknowns.
  * Printed opposing power is reported strictly as raw board pressure, never as simulated/verified lethal.
  */
+/**
+ * Environment 106: nonland cards with warp in his exile. The board doesn't say who exiled them, so the prompt says when
+ * one can be cast. Pinnacle Emissary waited there while the prompts priced his hand alone (2026-12-27_16-30-43 #23).
+ */
+const WARPED = 'in exile; castable from there if you warped it on an earlier turn';
+const warpedCards = you => (Array.isArray(you?.exile) ? you.exile : [])
+  .filter(c => !isLandCard(c) && cleanRules(c.rules).some(r => /^Warp \{/u.test(r)))
+  .map(c => ({ ...c, mana_cost: c.mana_cost || catalogCard(c.name)?.cost || '' }));
+
 export function turnFeasibility(p, { recent = '' } = {}) {
   const board = Array.isArray(p?.board) ? p.board : [];
   const you = board.find(s => s?.is_you);
@@ -1520,11 +1558,24 @@ export function turnFeasibility(p, { recent = '' } = {}) {
     .filter(c => Object.hasOwn(basicMana, c.name))
     .map(c => ({ id: c.id, name: c.name, color: basicMana[c.name] }));
 
-  const spellChecks = handSpells.map(card => {
+  const modeNote = paymentNote(bf, you.mana_pool, you.graveyard);
+  const checkSpell = card => {
     const cost = String(card.mana_cost ?? '').toUpperCase();
     const fixed = Boolean(cost && /^(?:\{(?:\d+|[WUBRGC])\})+$/u.test(cost) && !/ \/\/ /u.test(card.name || ''));
     if (!fixed) {
       return { id: card.id, name: card.name, cost, status: 'unknown', text: `${card.id} ${card.name}${cost ? ` ${cost}` : ''}: unknown here (variable or alternate cost).` };
+    }
+    // Environment 105: with affinity the printed cost isn't the price. The cast line has known this since 101.
+    const facts = spellFacts(card.name, card);
+    if (facts.affinity) {
+      const paid = paymentCheck(bf, you.mana_pool, you.graveyard)(cost, facts);
+      if (paid.reduced) {
+        const text = `${card.id} ${card.name} ${cost}${paid.note}`;
+        if (paid.state === 'payable') return { id: card.id, name: card.name, cost, status: 'available_now', text: `${text}. Leave mana_plan out.` };
+        const drop = distinct.find(d => !landPaymentGap(paid.reduced, d.sources).length);
+        if (drop) return { id: card.id, name: card.name, cost, status: 'conditional_on_land_play', land: { id: drop.id, name: drop.name }, text: `${text}; payable from lands after playing ${drop.id} ${drop.name}.` };
+        return { id: card.id, name: card.name, cost, status: paid.state === 'unchecked' ? 'conditional_or_unknown' : 'unpayable_now', text: `${text}.` };
+      }
     }
     // Environment 49: a strict plan from any source strict payment can use (lands, rocks), not basic lands alone.
     // Untapped mana creatures are left out so the plan keeps them as blockers.
@@ -1538,7 +1589,7 @@ export function turnFeasibility(p, { recent = '' } = {}) {
         text: `${card.id} ${card.name} ${cost}: payable now with "mana_plan": "${direct.plan.join(',')}"${excessNote(direct)}${preserveNote}.`,
       };
     }
-    const spell = spellFacts(card.name, card);
+    const spell = facts;
     const live = paymentExample(cost, liveMana(you, null, spell));
     if (live) {
       return { id: card.id, name: card.name, cost, status: 'available_now',
@@ -1572,7 +1623,7 @@ export function turnFeasibility(p, { recent = '' } = {}) {
       const colors = gap.filter(col => col !== 'generic');
       if (!untappedOtherMana.length && !untappedCreatureMana.length && !pool.unread) {
         return { id: card.id, name: card.name, cost, status: 'unpayable_now',
-          text: `${card.id} ${card.name} ${cost}: not payable from your lands${colors.length ? ` — none of them make ${colors.join('/')}` : ` — they make ${total} mana`}.` };
+          text: `${card.id} ${card.name} ${cost}: not payable from your lands${colors.length ? landColorGap(colors, pool.sources) : ` — they make ${total} mana`}.` };
       }
     }
     if (untappedNonbasics.length || untappedOtherMana.length || untappedCreatureMana.length) {
@@ -1585,7 +1636,19 @@ export function turnFeasibility(p, { recent = '' } = {}) {
       id: card.id, name: card.name, cost, status: 'unpayable_now',
       text: `${card.id} ${card.name} ${cost}: unpayable from your untapped mana sources now.`,
     };
-  });
+  };
+  // Environment 106: warp and the like are ways to cast it too, and a warped card waits in exile with its full cost.
+  const spellChecks = [
+    ...handSpells.map(card => {
+      const check = checkSpell(card);
+      const modes = castModes(cleanRules(card.rules), modeNote);
+      return modes.length ? { ...check, text: `${check.text.replace(/\.$/u, '')}; ${modes.join('; ')}.` } : check;
+    }),
+    ...warpedCards(you).map(card => {
+      const check = checkSpell(card);
+      return { ...check, zone: 'exile', text: `${check.text.replace(/\.$/u, '')} (${WARPED}).` };
+    }),
+  ];
 
   const myUntappedCreatures = bf.filter(c => isCreatureCard(c) && !c.tapped);
   const myLife = Number(you.life);
@@ -2027,7 +2090,7 @@ export function paymentCheck(battlefield = [], manaPool = {}, graveyard = []) {
     if (off) {
       const now = String(cost).replace(/\{\d+\}/u, generic > off ? `{${generic - off}}` : '') || '{0}';
       const result = check(now, { ...spell, affinity: false });
-      return { ...result, note: ` — costs ${now} now, with {${off}} off for your artifacts${result.note}` };
+      return { ...result, reduced: now, note: ` — costs ${now} now, with {${off}} off for your artifacts${result.note}` };
     }
     const pips = String(cost).match(/\{([^}]+)\}/gu) ?? [];
     if (!pips.length || pips.some(p => /[X/]|P\}/u.test(p) || !/^\{(\d+|[WUBRGC])\}$/u.test(p))) {
@@ -2349,8 +2412,8 @@ export function copyAbilityLines(p) {
  * Environment 73 (Brad, 2026-12-22, from 2026-12-22_00-37-24 #375): a sweep counts both sides. He activated Perilous
  * Vault ("Exile all nonland permanents") to "clear Y'shtola's board", and his own 11 went with her 14: a 9/6
  * commander, a 5/5 wearing Kaldra Compleat, and his engines. His reasoning named only her side. Effects limited to
- * opponents ("your opponents control", "you don't control") are left alone; a mana-value condition is stated, not
- * resolved.
+ * opponents ("your opponents control", "you don't control") are left alone. A mana-value condition is worked out when
+ * its number and every mana value are known (environment 105), else stated, not resolved.
  */
 const SWEEP = /\b(exile|destroy|return)s? (?:all|each) (?:other )?((?:nonland |nontoken |nonartifact |noncreature )?(?:permanents?|creatures?|artifacts?|enchantments?|planeswalkers?)(?:(?:,| and| or|, and|, or) (?:nonland |nontoken )?(?:permanents?|creatures?|artifacts?|enchantments?|planeswalkers?))*)([^.]*)/iu;
 const ONLY_THEIRS = /\b(?:your opponents control|an opponent controls|you don['’]t control|target (?:player|opponent) controls|that player controls)\b/iu;
@@ -2373,6 +2436,24 @@ function sweptBy(sweep, c) {
   if (/nontoken/u.test(sweep.types) && /token/iu.test(c.name ?? '')) return false;
   return [...sweep.types.matchAll(/(permanents?|creatures?|artifacts?|enchantments?|planeswalkers?)/gu)].some(m => is(m[1]));
 }
+/**
+ * Environment 105: the mana values a sweep really hits, as { mv, words, hits(card) }, or null when its number isn't
+ * known now ("X or less", "the revealed card's mana value", a cast that will enter with counters).
+ */
+function sweepValue(sweep, card, activating) {
+  const m = /^with mana value (?:equal to the number of ([a-z+/0-9-]+) counters on (?:\{this\}|.+)|(\d+)(?: or (less|greater))?)$/iu.exec(sweep.tail);
+  if (!m) return null;
+  if (m[1]) {
+    if (!activating) return null;
+    const mv = Number(Object.entries(countedCounters(card) ?? {}).find(([k]) => k.toLowerCase() === m[1].toLowerCase())?.[1]);
+    return Number.isSafeInteger(mv) ? { words: `mana value ${mv}`, has: `has ${mv} ${m[1]} counter${mv === 1 ? '' : 's'}, so now it`, hits: n => n === mv } : null;
+  }
+  const mv = Number(m[2]);
+  return { words: `mana value ${mv}${m[3] ? ` or ${m[3]}` : ''}`, has: '', hits: n => (m[3] === 'less' ? n <= mv : m[3] === 'greater' ? n >= mv : n === mv) };
+}
+/** A permanent's mana value: a token has 0 unless it copies a card the catalog knows; null when it can't be told. */
+const permanentValue = c => cardManaValue(c) ?? (c.token ? 0 : null);
+
 export function sweepLines(p) {
   const board = p?.board ?? [];
   const me = board.find(s => s?.is_you);
@@ -2388,6 +2469,24 @@ export function sweepLines(p) {
     if (!sweep) continue;
     const mine = (me.battlefield ?? []).filter(x => String(x.id) !== String(c.id) && sweptBy(sweep, x));
     if (!mine.length) continue;
+    // Environment 106: "{2}, Sacrifice {this}: Destroy each..." is an ability. Casting the card destroys nothing.
+    if (c.action === 'cast' && /^[^.]*:\s*(?:exile|destroy|return)\b/iu.test(sweep.text)) {
+      out.push(`${c.id} ${c.name}: casting it ${sweep.verb === 'return' ? 'returns' : `${sweep.verb}s`} nothing. Its ability does that when you activate it, and can hit your own permanents too.`);
+      continue;
+    }
+    const value = sweepValue(sweep, card, c.action === 'activate');
+    const seats = board.filter(s => !s.is_you && !(Number(s.life) <= 0 || s.has_left))
+      .map(s => ({ name: s.name, cards: (s.battlefield ?? []).filter(x => sweptBy(sweep, x)) }));
+    if (value && [...mine, ...seats.flatMap(s => s.cards)].every(x => permanentValue(x) != null)) {
+      const list = cards => {
+        const hit = cards.filter(x => value.hits(permanentValue(x))).sort((a, b) => Number(b.power ?? -1) - Number(a.power ?? -1));
+        return { n: hit.length, names: hit.length ? ` (${hit.slice(0, 6).map(x => `${x.id} ${x.name}${x.power != null ? ` ${x.power}/${x.toughness}` : ''}`).join(', ')}${hit.length > 6 ? ', …' : ''})` : '' };
+      };
+      const own = list(mine);
+      const verb = sweep.verb === 'return' ? 'returns' : `${sweep.verb}s`;
+      out.push(`${c.id} ${c.name} ${value.has ? `${value.has} ` : ''}${verb} only what has ${value.words}: ${own.n ? `${own.n} of yours${own.names}` : 'none of yours'} and ${seats.map(s => { const l = list(s.cards); return l.n ? `${l.n} of ${s.name}'s${l.names}` : `none of ${s.name}'s`; }).join(', ') || 'none of theirs'}.`);
+      continue;
+    }
     const theirs = board.filter(s => !s.is_you && !(Number(s.life) <= 0 || s.has_left))
       .map(s => ({ name: s.name, n: (s.battlefield ?? []).filter(x => sweptBy(sweep, x)).length }));
     const show = [...mine].sort((a, b) => Number(b.power ?? -1) - Number(a.power ?? -1)).slice(0, 6)
@@ -2709,10 +2808,11 @@ export function landEntryLines(p) {
   const ownTurn = Boolean(you.is_active);
   const opponent = p.board.find(pl => !pl.is_you)?.name ?? 'the opponent';
   const onlyWith = [], either = [], neither = [], uncounted = [];
-  for (const c of you.hand ?? []) {
+  const warped = warpedCards(you);
+  for (const c of [...(you.hand ?? []), ...warped]) {
     if (isLandCard(c)) continue;
     const cost = String(c.mana_cost ?? catalogCard(c.name)?.cost ?? '').toUpperCase();
-    const label = `${c.name}${cost ? ` ${cost}` : ''}`;
+    const label = `${c.name}${cost ? ` ${cost}` : ''}${warped.includes(c) ? ` (${WARPED})` : ''}`;
     if (!cost || !/^(?:\{(?:\d+|[WUBRGC])\})+$/u.test(cost)) { uncounted.push(label); continue; }
     const type = String(catalogCard(c.name)?.type ?? '');
     const instant = /\bInstant\b/u.test(type) || (c.rules ?? []).some(r => /^Flash\b/u.test(String(r)));
@@ -2722,7 +2822,7 @@ export function landEntryLines(p) {
     if (castable && !already) onlyWith.push(card); else if (already) either.push(card); else neither.push(card);
   }
   const speed = c => (c.instant ? ' (instant speed)' : ownTurn ? '' : ' (sorcery speed: not before your next turn)');
-  lines.push(`Your hand's spells castable only if it enters untapped, from lands you have now: ${onlyWith.length ? onlyWith.map(c => c.label + speed(c)).join(', ') : 'none'}.`);
+  lines.push(`Your ${warped.length ? '' : "hand's "}spells castable only if it enters untapped, from lands you have now: ${onlyWith.length ? onlyWith.map(c => c.label + speed(c)).join(', ') : 'none'}.`);
   if (either.length) lines.push(`Castable either way: ${either.map(c => c.label).join(', ')}.`);
   if (neither.length) lines.push(`Not castable from these lands either way: ${neither.map(c => c.label).join(', ')}.`);
   if (uncounted.length) lines.push(`Variable or alternative costs, not counted: ${uncounted.join(', ')}.`);
@@ -2830,6 +2930,8 @@ export function renderDecision(position, { recent = '', feasibility = false, pay
   if (paying.length) out.push(...paying);
   const revealed = revealedHandLine(p, name => catalogCard(name)?.text);
   if (revealed) out.push(revealed);
+  for (const r of p.looked_at ?? []) if (r?.card) out.push(`Only you looked at this card this turn (${r.from}): ${r.card}.`);
+  for (const r of p.revealed ?? []) if (r?.cards?.length) out.push(`Revealed (${r.from}): ${r.cards.join(', ')}.`);
   if (mine) out.push(`You are choosing the target for your own ${mine.name || 'spell'}.`, ...damageTargetLines(p, mine), ...pendingDamageLines(p, mine));
   if (p.combat?.length) out.push(`Combat: ${JSON.stringify(p.combat)}`);
   if (p.incoming_attackers?.length) out.push(`Attacking you: ${blockAttackers(p).map(a => `${a.id} ${a.name}${a.power != null ? ` ${a.power}/${a.toughness}` : ''}${[a.menace && 'menace', a.flying && 'flying', a.shadow && 'shadow'].filter(Boolean).map(k => ` (${k})`).join('')}`).join(', ')}`);
@@ -2913,6 +3015,7 @@ export function renderDecision(position, { recent = '', feasibility = false, pay
       out.push(`Double-block format: ${JSON.stringify({ blockers: example, why: 'Both creatures block the menace attacker.' })}`);
     }
   } else if (keepPick(p)) out.push('Answer format: {"keep": [ids to keep], "why": "..."}');
+  else if ((p.choices ?? []).some(c => c.choice_type === 'attacker')) out.push(`Answer format: ${p.already_attacking?.length ? '"attackers": "p1,p2" to add more, or "choice": "no" when your attack is complete (the ones declared still attack)' : '"attackers": "p1,p2" or "all", or "choice": "no" for no attack'}`);
   else if (p.respond_with) out.push(`Answer format: ${p.respond_with}`);
   if (p.action_type === 'GAME_SELECT' && p.choices?.some(card => card.action === 'cast')) {
     out.push('Optional explicit payment for a fixed-cost spell: include "mana_plan" as an ordered comma-separated list of the untapped mana sources to tap (lands, mana rocks, creatures that can tap) and "auto_tap": false. A source with several mana abilities takes its color, like "p12:R". Mana beyond the cost stays in your pool.');
@@ -3045,6 +3148,9 @@ export function isNumericDecision(p) {
   return isSingleAmount(p) || p.response_type === 'multi_amount';
 }
 
+/** "Choose which mana to produce from Thundering Falls (tapping to pay for a spell)". */
+const whichMana = p => p.action_type === 'GAME_CHOOSE_ABILITY' && /^Choose which mana to produce\b/iu.test(String(p.message ?? ''));
+
 /** XMage's numeric actions accept numbers. Optionality flags on them do not authorize a pass. */
 export function passIsLegal(p) {
   if (isNumericDecision(p)) return false;
@@ -3053,6 +3159,9 @@ export function passIsLegal(p) {
   // or string 'text' required" (13 decisions, 26 refusals, game 2026-12-23_22-39-11). An unpayable pick is cancelled
   // by XMage at payment, so picking is always safe.
   if (p.action_type === 'GAME_CHOOSE_CHOICE') return false;
+  // Environment 107: "no" to which mana a tapped land makes never cancels anything. XMage taps the land again and asks
+  // again until the bridge's loop guard picks the first ability (2026-12-29_16-28-34 #103-110: Song of Creation lost).
+  if (whichMana(p)) return false;
   return p.required !== true || p.can_cancel === true;
 }
 
@@ -3187,6 +3296,11 @@ export function validateReply(reply, p) {
     const offered = new Set((p.choices ?? []).filter(c => c.choice_type === 'attacker').map(c => String(c.id)));
     const ids = choice.split(',').map(x => x.trim()).filter(Boolean);
     if (offered.size && ids.length > 1 && ids.every(id => offered.has(id))) return validateReply({ ...reply, choice: null, attackers: [...new Set(ids)].join(',') }, p);
+  }
+
+  // Environment 107: the bridge offered "yes (confirm)" here and it was refused; with attackers declared it can only mean done.
+  if (reply.attackers == null && lower === 'yes' && p.already_attacking?.length && (p.choices ?? []).some(c => c.choice_type === 'attacker')) {
+    return validateReply({ ...reply, choice: 'no' }, p);
   }
 
   if (reply.attackers != null) {

@@ -1,5 +1,6 @@
 import { getLlmConfig, saveLlmConfig } from './memory.mjs';
 import { readSseEvents } from '../public/js/sse.js';
+import { agentPilot } from './magic/agent-pilot.mjs';
 
 export function getOpenAiConfig() {
   const apiKey = process.env.STEVE_OPENAI_API_KEY?.trim();
@@ -150,6 +151,10 @@ export async function pinCommanderPilot(provider, requestedModel, thinkingInput 
       plannerCacheMode: explicitPlannerCache ? 'explicit' : 'implicit',
       call: request => callOpenAiChat({ ...request, ...options, json: true,
         cacheSystemPrefix: explicitPlannerCache && request.phase === 'planning' }, config) };
+  }
+  if (provider === 'agent') {
+    if (setting) throw new Error('Thinking levels are for the local model.');
+    return agentPilot(requestedModel ?? 'agent', { maxTokens: options.maxTokens });
   }
   if (provider !== 'local') throw new Error('Choose a supported pilot provider.');
   const config = getLlmConfig();

@@ -88,6 +88,27 @@ function landEntry(card) {
   return { untapped: null, why: `enters tapped unless ${unless}` };
 }
 
+/** The colors a fetchland's own text finds ("an Island or Mountain card"), or null for any other land. */
+function fetchedColors(card) {
+  for (const line of rulesOf(card)) {
+    const kinds = /^\{T\}, (?:Pay 1 life, )?Sacrifice This: Search your library for an? (.+?) card, put it onto the battlefield, then shuffle/iu.exec(line)?.[1];
+    if (!kinds) continue;
+    if (/^basic land$/iu.test(kinds)) return COLORS;
+    const colors = kinds.split(/,? or |, /u).map(k => COLORS.find(c => BASIC_TYPE[c] === k.replace(/^basic /iu, '')));
+    return colors.every(Boolean) ? colors : null;
+  }
+  return null;
+}
+
+/** A Saga land whose first chapter gives it a mana ability: that ability, and how many turns it taps before the last chapter. */
+function sagaMana(card, identity) {
+  const rules = rulesOf(card);
+  const line = rules.map(r => /^I\s*[-—–]\s*.+? gains "(\{T\}: Add [^"]+?)\.?"/u.exec(r)?.[1]).find(Boolean);
+  const ability = line && manaAbility(line, card, identity);
+  const chapters = rules.filter(r => /^[IVX]+(?:, [IVX]+)*\s*[-—–]/u.test(r)).length;
+  return ability && chapters > 1 ? { ability, lasts: chapters - 1 } : null;
+}
+
 /** A hand card's mana: a land, a rock (usable the turn it lands) or a mana creature (from the next turn). */
 function sourceOf(card, identity) {
   const land = isLand(card);
@@ -95,6 +116,15 @@ function sourceOf(card, identity) {
   if (land && entry.fetch) {
     return { card, land, entry, abilities: [{ taps: true, tax: 0, options: [...(identity ?? 'WUBRG')].map(c => [c]) }], fetch: true };
   }
+  // Environment 105: a fetchland is played as the basic it finds, and Urza's Saga taps for mana until its last chapter.
+  // Both used to count as no mana, so Island + Scalding Tarn + Urza's Saga read as one mana for four turns.
+  const found = land ? fetchedColors(card) : null;
+  if (found) {
+    return { card, land, entry, fetched: true, abilities: [{ taps: true, tax: 0, options: found.map(c => [c]) }],
+      variants: found.map(c => ({ card: { name: BASIC_TYPE[c], is_land: true }, land, entry, abilities: [{ taps: true, tax: 0, options: [[c]] }] })) };
+  }
+  const saga = land ? sagaMana(card, identity) : null;
+  if (saga) return { card, land, entry, abilities: [saga.ability], lasts: saga.lasts };
   const abilities = Object.hasOwn(BASIC, card.name) ? [{ taps: true, tax: 0, options: [[BASIC[card.name]]] }]
     : rulesOf(card).filter(r => /:\s*(?:Add\b|For each color among permanents you control, add)/iu.test(r)).map(r => manaAbility(r, card, identity));
   if (!land && !abilities.length) return null;
@@ -170,6 +200,8 @@ function leftovers(cost, sources) {
   return [...results.keys()].map(key => [...key].map(c => [{ c: [c], tax: 0 }]));
 }
 
+// Ways a spell gets cheaper than its printed cost. Named beside it, never counted: these turns only look at mana.
+const DISCOUNT = /^(?:affinity for \w+|improvise|convoke|delve)\b/imu;
 const genericOf = cost => [...cost.matchAll(/\{(\d+)\}/gu)].reduce((sum, m) => sum + Number(m[1]), 0);
 const coloredOf = cost => cost.replace(/\{\d+\}/gu, '');
 const withGeneric = (cost, n) => `${n || genericOf(cost) ? `{${genericOf(cost) + n}}` : ''}${coloredOf(cost)}`;
@@ -211,19 +243,21 @@ export function openingManaPlan(hand, commanders = []) {
       }
       return options.length ? options : null;
     };
-    function visit(turn, down, inPlay, handLeft) {
+    function visit(turn, before, inPlay, handLeft) {
       if (turn > TURNS) return;
-      const key = `${turn}|${down.map(d => d.s.card.name).sort().join(',')}|${inPlay.map(p => p.s.card.name + p.at).sort().join(',')}`;
+      const down = before.filter(d => !d.s.lasts || turn - d.at < d.s.lasts);
+      const key = `${turn}|${down.map(d => d.s.card.name + (d.s.lasts ? d.at : '')).sort().join(',')}|${inPlay.map(p => p.s.card.name + p.at).sort().join(',')}`;
       if (visited.has(key)) return;
       visited.add(key);
       const landsLeft = handLeft.filter(s => s.land);
       const tried = new Set();
-      for (const land of landsLeft.length ? landsLeft : [null]) {
-        if (land && tried.has(land.card.name)) continue;
-        if (land) tried.add(land.card.name);
+      for (const [land, held] of landsLeft.length ? landsLeft.flatMap(s => (s.variants ?? [s]).map(v => [v, s])) : [[null, null]]) {
+        const what = land && `${held.card.name}>${land.card.name}`;
+        if (land && tried.has(what)) continue;
+        if (land) tried.add(what);
         const ready = land ? (land.entry?.untapped ? land.entry.untapped(down.map(d => d.s.card)) : best) : false;
-        const nowDown = land ? [...down, { s: land, ready }] : down;
-        const rest = handLeft.filter(s => s !== land);
+        const nowDown = land ? [...down, { s: land, ready, at: turn }] : down;
+        const rest = handLeft.filter(s => s !== held);
         const board = [...nowDown.map(d => d.s.card), ...inPlay.map(p => p.s.card)];
         const base = [
           ...nowDown.filter(d => d !== nowDown.at(-1) || !land || d.ready).map(d => give(d.s, board, true)),
@@ -266,11 +300,11 @@ export function openingManaPlan(hand, commanders = []) {
     const cost = costOf(t);
     const sureTurn = sure.first.get(t) ?? null;
     const bestTurn = best.first.get(t) ?? null;
-    return { name: t.name, cost, commander: Boolean(t.commander), fixed: fixedCost(cost), turn: sureTurn,
+    return { name: t.name, cost, discount: DISCOUNT.exec(rulesOf(t).join('\n'))?.[0].toLowerCase() ?? null, commander: Boolean(t.commander), fixed: fixedCost(cost), turn: sureTurn,
       conditionalTurn: bestTurn != null && (sureTurn == null || bestTurn < sureTurn) ? bestTurn : null };
   });
   return {
-    lands: lands.map(s => ({ name: s.card.name, entry: s.entry?.untapped == null ? 'unread' : s.entry.why ?? (s.entry.untapped([]) ? 'untapped' : 'tapped'), note: s.entry?.note ?? null })),
+    lands: lands.map(s => ({ name: s.card.name, entry: s.entry?.untapped == null ? 'unread' : s.entry.why ?? (s.entry.untapped([]) ? 'untapped' : 'tapped'), note: s.entry?.note ?? (s.fetched ? 'counted as the basic it finds' : s.lasts ? `makes mana for ${s.lasts} turns, then is sacrificed` : null) })),
     rocks: pieces.filter(s => !s.creature).map(s => s.card.name),
     creatures: [...pieces.filter(s => s.creature).map(s => s.card.name)],
     manaByTurn: sure.manaByTurn,
@@ -291,7 +325,7 @@ export function openingManaLines(hand, commanders = []) {
   const sure = plan.spells.filter(s => s.turn != null);
   const conditional = plan.spells.filter(s => s.turn == null && s.conditionalTurn != null);
   const later = plan.spells.filter(s => s.turn == null && s.conditionalTurn == null);
-  const label = s => `${s.name}${s.commander ? ' (commander)' : ''} ${s.cost}`;
+  const label = s => `${s.name}${s.commander ? ' (commander)' : ''} ${s.cost}${s.discount ? ` (can cost less: ${s.discount}, not counted here)` : ''}`;
   out.push(`Guaranteed from these cards alone: ${sure.length ? sure.map(s => `${label(s)} on turn ${s.turn}`).join('; ') : 'nothing by turn 4'}.`);
   if (conditional.length) out.push(`Conditional, only through ${plan.because.join(' or ')}: ${conditional.map(s => `${label(s)} on turn ${s.conditionalTurn}`).join('; ')}.`);
   if (later.length) out.push(`Needs a land draw (or more mana) first: ${later.map(label).join('; ')}.`);

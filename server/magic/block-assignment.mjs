@@ -11,9 +11,16 @@ export function blockAttackers(p) {
     const permanent = permanents.get(card.id);
     const rules = [...(card.rules ?? []), ...(permanent?.rules ?? [])];
     return { ...card, name: card.name || permanent?.name || card.id, menace: keyword(rules, 'menace'),
-      flying: keyword(rules, 'flying'), shadow: keyword(rules, 'shadow') };
+      flying: keyword(rules, 'flying'), shadow: keyword(rules, 'shadow'),
+      unblockable: rules.some(rule => UNBLOCKABLE.test(String(rule ?? '').replace(/<[^>]*>/gu, '').trim())) };
   });
 }
+
+/** A line that says only this. "Can't be blocked by ..." and a trigger that grants it are left to XMage. */
+export const UNBLOCKABLE = /^(?:\{this\}|this creature)?\s*can't be blocked(?: this turn)?\.?$/iu;
+
+/** "This token can block only creatures with flying." */
+export const fliersOnly = rules => (rules ?? []).some(rule => /\bcan block only creatures with flying\b/iu.test(String(rule ?? '')));
 
 /**
  * Why this blocker can't block this attacker, from evasion printed in the rules text XMage sends (granted abilities
@@ -23,9 +30,12 @@ export function blockAttackers(p) {
  */
 export function evasionError(blocker, attacker) {
   const rules = blocker?.rules ?? [];
+  if (attacker.unblockable) return `${attacker.name} can't be blocked.`;
   if (attacker.flying && !keyword(rules, 'flying') && !keyword(rules, 'reach')) {
     return `${attacker.name} has flying: only a creature with flying or reach can block it, and ${blocker.name ?? blocker.id} has neither.`;
   }
+  // Environment 107: a Drone token. It was offered against ground attackers with nothing said (2026-12-29_16-28-34).
+  if (!attacker.flying && fliersOnly(rules)) return `${blocker.name ?? blocker.id} can block only creatures with flying, and ${attacker.name} doesn't have it.`;
   if (attacker.shadow && !keyword(rules, 'shadow')) return `${attacker.name} has shadow: only a creature with shadow can block it.`;
   return null;
 }
@@ -43,7 +53,7 @@ export function blockOptions(p, choice) {
   const label = a => `${a.id} ${a.name}`;
   const no = attackers.filter(a => evasionError(blocker, a));
   if (!no.length) return '';
-  const why = no.map(a => `${label(a)} (${a.shadow && !keyword(blocker.rules, 'shadow') ? 'shadow' : 'flying'})`).join(', ');
+  const why = no.map(a => `${label(a)} (${a.unblockable ? "can't be blocked" : a.shadow && !keyword(blocker.rules, 'shadow') ? 'shadow' : a.flying ? 'flying' : 'no flying'})`).join(', ');
   const can = attackers.filter(a => !no.includes(a));
   return can.length ? ` — can block ${can.map(label).join(', ')}; can't block ${why}` : ` — can't block any attacker: ${why}`;
 }

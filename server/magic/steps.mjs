@@ -55,6 +55,16 @@ function reference(value, board) {
   return { id, name };
 }
 
+/** "Kappa Cannoneer, Tamiyo, Inquisitive Student" as two names: a comma or "and" inside a card's own name doesn't split it. */
+function nameList(text, known) {
+  const whole = [];
+  let rest = String(text ?? '');
+  for (const name of [...new Set(known)].filter(n => /,|&|\band\b/iu.test(n)).sort((a, b) => b.length - a.length)) {
+    rest = rest.replace(new RegExp(name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), 'giu'), () => { whole.push(name); return `\u0001${whole.length - 1}\u0002`; });
+  }
+  return rest.split(/\s*(?:,|\band\b|&)\s*/iu).filter(Boolean).map(part => part.replace(/\u0001(\d+)\u0002/gu, (_, i) => whole[i]));
+}
+
 function parseText(text) {
   const m = /^(?:\d+[.)]\s*)?([a-z_]+)\s+(.+)$/iu.exec(squash(text));
   if (!m) return null;
@@ -128,7 +138,7 @@ export function readSteps(raw, board, { failures = null, turn = null } = {}) {
 
     if (verb === 'attack' || verb === 'block') {
       const given = o.cards ?? o.card ?? o.name ?? o.id;
-      const values = Array.isArray(given) ? given : String(given ?? '').split(/\s*(?:,|\band\b|&)\s*/iu).filter(Boolean);
+      const values = Array.isArray(given) ? given : nameList(given, [...(you?.battlefield ?? []), ...gained].map(c => String(c?.name ?? '')));
       if (!values.length) return { error: `${at}: name what ${verb}s in "card", or "all".` };
       const cards = [];
       for (const value of values) {

@@ -44,7 +44,9 @@ export function interventionLine(rec) {
   const asked = rec.message ? `"${String(rec.message).replace(/<[^>]*>/gu, '').trim()}"` : (rec.prompt ?? 'a prompt');
   const why = REASONS[rec.reason_code] ?? rec.reason_code ?? 'no reason given';
   const outcome = OUTCOMES[rec.outcome] ?? rec.outcome;
-  return `${where ? `${where}: ` : ''}at ${asked} the bridge ${rec.response_sent ?? 'answered'}, because ${why}${outcome ? ` (then ${outcome})` : ''}.`;
+  const sent = rec.response_sent ?? 'answered';
+  const reason = String(sent).includes(why) ? '' : `, because ${why}`;   // the cancel already says why
+  return `${where ? `${where}: ` : ''}at ${asked} the bridge ${sent}${reason}${outcome ? ` (then ${outcome})` : ''}.`;
 }
 
 /** The prompt section: these were done to him, not by him. */

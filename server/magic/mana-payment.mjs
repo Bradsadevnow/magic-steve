@@ -359,6 +359,13 @@ export function manaSource(card) {
   return { card, abilities, legal: true, usable };
 }
 
+/** The colors one free tap of this permanent can make by choice, read from the board now; null when that isn't all it does. */
+function anyColor(card, battlefield) {
+  const [ability, ...more] = liveManaAbilities(card, battlefield);
+  if (!ability || more.length || ability.cost !== '{T}' || ability.sacrifice || ability.condition || ability.uncertain || !ability.options?.length) return null;
+  return ability.options.every(option => option.length === 1) ? [...new Set(ability.options.flat())] : null;
+}
+
 /** Steve's untapped sources a strict plan can name, with what each makes: "p37 Sea Gate Wreckage {C}". */
 export function strictSources(board) {
   return lands(board).filter(c => c.id).map(manaSource).filter(s => s.usable?.length)
@@ -431,7 +438,7 @@ export function checkPayment(reply, p) {
     // A source with several mana abilities (Cinder Glade, Blood Crypt) when exactly one of them pays a colored pip
     // that is still unpaid at its turn in the plan. The 2026-12-19 payment fixture showed XMage then takes the ability
     // that fits the pip without asking, whatever index is sent; the ability order itself is still unverified, so a
-    // source that would pay generic, or that two unpaid pips both fit, stays unsupported. (2026-12-20_17-45-09 #35,
+    // index is sent only where it can't matter (environments 104 and 107 below cover the rest). (2026-12-20_17-45-09 #35,
     // #49, #64: Terra named "p35:G" and "p35:R" for Scouring Swarm and Mayhem Devil and lost all three casts.)
     if (!source.usable?.length && source.byPip?.length) {
       const unpaid = unpaidPips(cost, produced);
@@ -453,8 +460,27 @@ export function checkPayment(reply, p) {
         wire.push(`${id}:${named.index}`);
         continue;
       }
-      const pip = fits.length === 1 ? ` At this point in the plan it can only pay {${fits[0].produces[0]}}: name it "${id}:${fits[0].produces[0]}".` : '';
+      // Environment 107: two unpaid pips both fit (Thundering Falls for {1}{U}{R}), so XMage asks which ability, and the
+      // bridge now answers with the color he named instead of an index nobody has verified.
+      const chosen = color ? fits.filter(a => a.produces[0] === color) : [];
+      if (chosen.length === 1) {
+        produced.push(color);
+        perEntry.push([color]);
+        wire.push(`${id}:${color}`);
+        continue;
+      }
+      const pip = fits.length > 1 && !color ? ` Name the color it should make, like "${id}:${fits[0].produces[0]}".` : fits.length === 1 ? ` At this point in the plan it can only pay {${fits[0].produces[0]}}: name it "${id}:${fits[0].produces[0]}".` : '';
       return bad('unsupported', `${source.reason}.${pip} Move it to where it pays an unpaid colored pip, name other sources, or leave mana_plan out to let auto-tap use it.`);
+    }
+    // Environment 107: Mox Opal, Mox Amber and the like make a color he names. The bridge answers XMage's color question with it.
+    const colors = source.usable?.length ? null : anyColor(card, board);
+    if (colors) {
+      if (!color) return bad('unsupported', `${id} ${card.name} makes one mana of a color you choose: name it, like "${id}:${colors[0]}".`);
+      if (!colors.includes(color)) return bad('unsupported', `${id} ${card.name} can't make {${color}} now; it makes ${colors.map(c => `{${c}}`).join(' or ')}.`);
+      produced.push(color);
+      perEntry.push([color]);
+      wire.push(`${id}:${color}`);
+      continue;
     }
     if (!source.usable?.length) return bad('unsupported', `${source.reason}. Leave mana_plan out to let auto-tap use it, or name other sources.`);
     const pick = color ? source.usable.filter(a => a.produces.includes(color)) : source.usable;

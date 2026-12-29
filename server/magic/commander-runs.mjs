@@ -8,6 +8,9 @@ import { getDeckMemoryRevision } from '../deck-memory.mjs';
 import { getMagicRecallConfig } from '../memory.mjs';
 import { ENV_VERSION, pinCommanderPrompts } from './decide.mjs';
 import { DEFAULT_TACTICAL_REVIEW, tacticalMode } from './tactical-sequence.mjs';
+import { guestName } from './human-seat.mjs';
+import { BEST_OF, createSeatMatch, starts, voidReason } from './seat-match.mjs';
+import { addLine } from './seat-talk.mjs';
 
 /** What Windows answers when another program (antivirus, a backup) has the file open for a moment. */
 const LOCKED = new Set(['EPERM', 'EACCES', 'EBUSY']);
@@ -24,10 +27,14 @@ export function botName(deck, seatNumber) {
 
 export function createCommanderRuns({ magic, workshop, directory, pinPilot, snapshotKnowledge, random = Math.random,
   prepare = workshopDeckFile, readDeckMemory = getDeckMemoryRevision, getRecallConfig = getMagicRecallConfig, pause = delay,
-  rename = fs.renameSync, saveRetryMs = 500 }) {
+  rename = fs.renameSync, saveRetryMs = 500, onMatch = () => {} }) {
   let active = null;
   let opening = false;
   let openingCalibration = false;
+  let table = null;   // the seats' match, kept after it ends so both can read how it went
+  const heard = { steve: null, guest: null };   // the last game each seat was told the ending of
+  let talking = null;      // the newest match's run: its talk stays open after the last game
+  const talkHeard = { steve: 0, guest: 0 };   // the last line each seat's command printed
   const runDir = () => path.join(directory(), 'commander-runs');
   const busy = () => opening || Boolean(active) || Boolean(magic.current()?.busy);
 
@@ -111,6 +118,9 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
     // Brad's own seat (2026-12-24) is dealt from the Play page, one game at a time.
     const brad = input.opponent_pilot === 'brad';
     if (brad && (batch || pod || run !== 'benchmark')) throw new Error('A game against you is a single duel, dealt from the Play page.');
+    // An agent answers one question at a time, by hand: never a batch, and only across from a seat that waits for it.
+    if (input.provider === 'agent' && !brad) throw new Error('An agent can only play Steve in a single duel against the other chair.');
+    const guest = brad ? guestName(input.opponent_name) : null;
     if (pod && input.opponent_pilot === 'steven') throw new Error('A four-player pod seats XMage bots only.');
     let podDecks = [];
     if (pod) {
@@ -162,7 +172,7 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
     // Steve vs. Steven (2026-12-18): the opponent seat is a second instance of Steve's loop instead of XMage's AI.
     const opponentPilot = brad ? 'brad' : input.opponent_pilot === 'steven' ? 'steven' : 'xmage';
     const tactical = tacticalMode(input.tactical_review ?? DEFAULT_TACTICAL_REVIEW) ?? 'off';
-    const setup = { format, steve: input.steve, opponent: input.opponent, opponent_pilot: opponentPilot,
+    const setup = { format, steve: input.steve, opponent: input.opponent, opponent_pilot: opponentPilot, ...(guest && guest !== 'Brad' && { opponent_name: guest }),
       ...(pod && { pod: true, pod_opponents: podSeats.map(p => p.ref) }), provider: pilot.provider, count, run, temperature, rules, shared,
       deck_memory: emptyChosen ? 'empty' : 'latest', review: input.review !== false,
       tactical_review: tactical,
@@ -172,7 +182,7 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
       settings: {
         seats: { steve: seat(steve, files.deck, setup.steve), opponent: seat(opponent, files.opponent, setup.opponent),
           ...(pod && { pod: podSeats.map(p => ({ ...seat(p.deck, p.file, p.ref), player: p.name })) }) },
-        format: pod ? COMMANDER_POD_GAME : formatSpec.gameType, players: pod ? 4 : 2, game_format: format, starting_life: formatSpec.startingLife, opponent_pilot: { steven: 'Steven', brad: 'Brad' }[opponentPilot] ?? 'XMage',
+        format: pod ? COMMANDER_POD_GAME : formatSpec.gameType, players: pod ? 4 : 2, game_format: format, starting_life: formatSpec.startingLife, opponent_pilot: { steven: 'Steven', brad: guest }[opponentPilot] ?? 'XMage',
         env_version: ENV_VERSION,
         prompt_sha256: promptSha, prompt_library_version: pinnedPrompts.library.version,
         inference_endpoint: pilot.endpoint ?? null,
@@ -189,7 +199,7 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
         knowledge_revisions: library.map(({ id, revision }) => ({ id, revision })),
         rules: rules ? { effective: rulesData.effective } : null,
       },
-      input: { mode: 'knowledge', run_mode: run, launch: true, file, rules, temperature, ...(opponentPilot !== 'xmage' && { opponent: opponentPilot }),
+      input: { mode: 'knowledge', run_mode: run, launch: true, file, rules, temperature, ...(opponentPilot !== 'xmage' && { opponent: opponentPilot }), ...(guest && guest !== 'Brad' && { opponent_name: guest }),
         tactical_review: tactical,
         calibration, paused: calibration || input.paused === true, review: calibration || input.review !== false },
       table: { format, deck: steve, opponent, files, ...(pod && { pod: podSeats.map(p => ({ deck: p.deck, file: p.file.file, name: p.name })), opponentName: botName(opponent, 1) }), pilot, rulesData, library, emptyMemory: memoryMode === 'empty', memoryBranch, pinnedRevision, recallConfig, promptMode, retrievalMode, policyMode, knowledgeRouting, pinnedPrompts, promptSha, sequences },
@@ -209,10 +219,11 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
   const INCOMPLETE_ENDS = ['stopped', 'decision_cap', 'bridge_errors', 'numeric_recovery_stopped', 'stalled'];
 
   /** One game of a run: plays it, records it in run.games, and returns the record plus whether the run must halt. */
-  async function playOne(run, match, extra = {}) {
-    await magic.start(match.input, { ...match.table, batchId: run.id });
+  async function playOne(run, match, extra = {}, first = null) {
+    await magic.start(match.input, { ...match.table, batchId: run.id, ...(first && { first }) });
     const game = magic.current();
     run.current = game.id;
+    if (run.kind === 'seats') table.playing(game.id);
     write(run);
     await game.done;
     const end = game.result?.end_reason;
@@ -347,10 +358,101 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
     return run;
   }
 
+  /**
+   * A match for two seats (seat-match.mjs): deal, score, and deal again until one has the majority. It is saved like any
+   * other run, so Run Setup lists it. Void games stay in the record with the reason and are played again.
+   */
+  async function startMatch(input) {
+    if (busy()) throw new Error('The Table is busy.');
+    const bestOf = Number(input.best_of ?? 1);
+    if (!BEST_OF.includes(bestOf)) throw new Error('A match is best of 1, 3, 5 or 7.');
+    if (input.opponent_pilot !== 'brad') throw new Error('A match needs someone in the chair across from Steve.');
+    opening = true;
+    try {
+      const pinned = await pin({ ...input, run: 'benchmark' }, false);
+      const { steve, opponent } = pinned.settings.seats;
+      const guest = pinned.setup.opponent_name ?? 'Brad';
+      const agent = pinned.setup.provider === 'agent';
+      const score = { ref: opponent.ref, name: opponent.name, steve_ref: steve.ref, steve_name: steve.name, steve: 0, opponent: 0, games: [], status: 'playing', round: 1 };
+      const run = { id: randomUUID(), kind: 'seats', status: 'running', started_at: new Date().toISOString(), current: null,
+        setup: { ...pinned.setup, best_of: bestOf, count: bestOf, steves: [steve.ref], opponents: [opponent.ref] },
+        settings: { ...pinned.settings, seats: { ...pinned.settings.seats, steves: [steve], opponents: [opponent] } },
+        matches: [score], games: [], notes: [], talk: [] };
+      const seats = createSeatMatch({ id: run.id, bestOf, onChange: () => { try { onMatch(); } catch { /* a viewer never stops a match */ } },
+        // Brad just pressed Deal, so he is here for the first game. After that his page asks him, as an agent is asked.
+        seats: { steve: { name: 'Steve', plays: pinned.settings.model, deck: steve.name, auto: !agent }, guest: { name: guest, deck: opponent.name, here: guest === 'Brad' } } });
+      write(run);
+      active = run;
+      table = seats;
+      talking = run;
+      Object.assign(talkHeard, { steve: 0, guest: 0 });
+      void finishRun(run, () => playSeats(run, pinned, seats, score)).catch(console.error).finally(() => seats.over(run.error ?? null));
+      return run;
+    } finally { opening = false; }
+  }
+
+  async function playSeats(run, pinned, seats, score) {
+    let broken = 0;
+    while (run.status === 'running' && !seats.decided()) {
+      if (!await seats.seated() || run.status !== 'running') break;
+      const { record } = await playOne(run, pinned, { steve_deck: score.steve_ref, opponent: score.ref, match: 1 }, starts(seats.view().games));
+      const quiet = magic.current()?.quiet ?? null;
+      const why = voidReason(record, quiet);
+      if (why) Object.assign(record, { status: 'interrupted', winner: null, void: why, ...(quiet && { quiet }) });
+      seats.scored({ id: record.id, winner: record.winner, why, quiet, error: record.error });
+      score.games.push(record.id);
+      if (record.winner === 'steve') score.steve++;
+      else if (record.winner === 'opponent') score.opponent++;
+      write(run);
+      if (why === 'stopped') { run.status = 'stopped'; break; }
+      // One broken game is dealt again. Two in a row means the table itself needs a look.
+      broken = why === 'broken' || why === 'no_winner' ? broken + 1 : 0;
+      if (broken >= 2) { run.status = 'interrupted'; run.error = `Two games in a row broke: ${record.error ?? record.end ?? 'no winner'}`; }
+    }
+    score.status = seats.decided() ? (score.steve > score.opponent ? 'won' : 'lost') : 'undecided';
+  }
+
+  /** A seat says it has read how a game ended, or that it is ready for the next one. */
+  function checkIn({ seat, heard: game = null, ready = false, talk = null } = {}) {
+    if (!(seat in heard)) throw new Error('Say which seat is checking in: steve or guest.');
+    if (Number.isInteger(talk) && talking) talkHeard[seat] = Math.max(talkHeard[seat], Math.min(talk, talking.talk.length));
+    if (game != null) heard[seat] = String(game);
+    if (ready === true) table?.checkIn(seat);
+    return matchView();
+  }
+
+  /** An agent's word that something in the game or its prompts looked wrong. It changes no score. */
+  function note({ seat, text } = {}) {
+    if (!(seat in heard)) throw new Error('Say which seat is flagging: steve or guest.');
+    const said = String(text ?? '').trim().slice(0, 1000);
+    if (!said) throw new Error('Say what looked wrong.');
+    if (active?.kind !== 'seats') throw new Error('There is no match to flag.');
+    active.notes.push({ at: new Date().toISOString(), seat, game: active.current, text: said });
+    write(active);
+    return { flagged: active.notes.length };
+  }
+
+  /** One seat says something to the other (seat-talk.mjs). It works between games and after the match, so both can say gg. */
+  function say({ seat, text } = {}) {
+    if (!(seat in heard)) throw new Error('Say which seat is talking: steve or guest.');
+    if (!talking) throw new Error('There is no match to talk in.');
+    const match = table.view();
+    if (talking.setup.provider !== 'agent') throw new Error('Steve is on his own brain in this match, and it can\'t hear the table.');
+    const line = addLine(talking.talk, { seat, name: match.seats[seat].name, text, game: match.current, number: match.number, round: match.current ? magic.across?.snapshot?.().seat?.turn ?? null : null });
+    write(talking);
+    try { onMatch(); } catch { /* a viewer never stops a match */ }
+    return { said: line };
+  }
+
+  /** `talk` is the newest lines, or null when nobody in Steve's chair can hear them. */
+  const matchView = () => ({ match: table?.view() ?? null, heard: { ...heard }, talk: talking?.setup.provider === 'agent' ? talking.talk.slice(-80) : null, talk_heard: { ...talkHeard } });
+
   function stop() {
     if (!active) throw new Error('There is no active batch.');
     active.status = 'stopping';
     write(active);
+    // Between games nobody is playing, so a match waiting for a seat ends now.
+    if (active.kind === 'seats' && !active.current && table?.view().phase === 'waiting') table.over('Stopped.');
     return active;
   }
 
@@ -367,7 +469,7 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
     return { cwd: directory(), names: [path.join('commander-runs', id + '.json'), ...games], label: `run-${run.started_at.slice(0, 16).replace(/[:T]/gu, '-')}-${id.slice(0, 8)}` };
   }
 
-  return { deal, start, stop, list, busy, exportFiles, isActive: () => Boolean(active) || opening,
+  return { deal, start, startMatch, checkIn, note, say, matchView, stop, list, busy, exportFiles, isActive: () => Boolean(active) || opening,
     isCalibrating() {
       const game = magic.current();
       return openingCalibration || Boolean(game?.busy && game.opts?.calibration);
