@@ -77,3 +77,13 @@ test('a required target that is only his own says passing cancels the spell', ()
     choices: [{ id: 'p71', name: 'Food Token', choice_type: 'blocker' }] };
   assert.equal(ownTargetsLine(block), null);
 });
+
+test('a land that goes back to his hand is not called a loss (2026-12-30_00-07-58 #31)', () => {
+  const lands = [{ id: 'p11', name: 'Nykthos, Shrine to Nyx', card_types: ['Land'] }, { id: 'p32', name: 'Simic Growth Chamber', card_types: ['Land'] }];
+  const p = { message: 'Select a land you control', action_type: 'GAME_TARGET', required: true, can_cancel: false,
+    board: [{ name: 'Steve', is_you: true, life: 20, battlefield: lands }, { name: 'Mage', life: 20, battlefield: [] }],
+    choices: lands.map(c => ({ id: c.id, name: c.name, target_type: 'permanent', controller: 'Steve' })),
+    stack: [{ owner: 'Steve', name: 'Simic Growth Chamber', source_id: 'p32', ability_text: "When Simic Growth Chamber enters, return a land you control to its owner's hand." }] };
+  assert.equal(ownTargetsLine(p), "The one you pick goes back to your hand. It isn't lost: you can play it again on a later turn. Picking p32 Simic Growth Chamber itself undoes playing it.");
+  assert.match(ownTargetsLine({ ...p, stack: [{ owner: 'Steve', name: 'Village Rites' }] }), /Weigh losing this permanent/u);
+});

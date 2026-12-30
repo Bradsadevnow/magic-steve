@@ -259,3 +259,12 @@ test('a slow read of the game is asked again; a move never is', async () => {
   assert.equal(calls.length, 1);
   await assert.rejects(createBridge({ post: async () => { throw new Error('connect ECONNREFUSED'); } }).readChoice(), /ECONNREFUSED/u);
 });
+
+test('a card the Pact would find is no way out if his mana cannot cast it (2026-12-30_00-07-58 #56)', () => {
+  const growth = land('p32', 'Simic Growth Chamber', '', { tapped: true, rules: ["When {this} enters, return a land you control to its owner's hand.", '{T}: Add {G}{U}.'] });
+  const judge = untapped => assess([debt()], main([untapped, growth], { hand: [pact('p1'), land('p25', 'Tolaria West', 'U')], lands_played: 1, deck_names: ['Arboreal Grazer', 'Dryad Arbor', 'Primeval Titan'] }), { casting: pact('p1') });
+  assert.equal(judge(land('p11', 'Nykthos, Shrine to Nyx', 'C')).verdict, 'UNPAYABLE', 'colorless mana cannot cast a green creature');
+  const green = judge(forest('p11'));
+  assert.equal(green.verdict, 'UNCERTAIN');
+  assert.match(green.why, /Arboreal Grazer, found with Summoner's Pact/u);
+});

@@ -219,7 +219,9 @@ export function capacity(p, { now = false, casting = null } = {}) {
         if (stranded(plain(c.text))) return EVERY_TYPE.test(plain(c.text)) && (cardManaValue({ name }) ?? 0) <= budget;
         return /\bCreature\b/u.test(String(c.type ?? '')) && (/G/u.test(String(c.cost ?? '')) || /\bForest\b/u.test(String(c.type ?? ''))) && (cardManaValue({ name }) ?? 0) <= budget
           && (/\badd (?:\{|one|two|three|x\b)/iu.test(plain(c.text)) || FINDS_LAND.test(plain(c.text)) || /\badditional lands?\b/iu.test(plain(c.text)) || /\bForest\b/u.test(String(c.type ?? '')) || fetches(plain(c.text), cardManaValue({ name }) ?? 0));
-      }) : null;
+      // It has to be castable with the colors he has as well (2026-12-30_00-07-58 #56: Arboreal Grazer, {G}, with only
+      // Nykthos's {C} untapped, so the Pact went through and lost the game).
+      }).filter(name => ready.unknown || unknown || payable({ cost: /\bLand\b/u.test(String(catalogCard(name)?.type ?? '')) ? null : catalogCard(name)?.cost })) : null;
       if (!finds) adds.push({ mv: 1, n: 1, name: `the card ${casting.name} finds` });
       else if (finds.length) adds.push({ mv: Math.min(...finds.map(name => cardManaValue({ name }) ?? 0)), n: 1, name: `${finds.slice(0, 3).join(' or ')}, found with ${casting.name} and played this turn,` });
     }
