@@ -297,59 +297,34 @@
       <section id="table-panel" class="settings table-page" aria-labelledby="table-title">
         <header class="table-head">
           <div class="table-title-wrap">
-            <h2 id="table-title" class="table-title">The Table <span class="table-sparkle" aria-hidden="true">✦</span></h2>
+            <h2 id="table-title" class="table-title">Steve’s Mind <span class="table-sparkle" aria-hidden="true">✦</span></h2>
             <p id="table-status" class="table-status" role="status">No game yet.</p>
           </div>
           <div class="table-head-actions">
             <div class="table-screen-tabs" role="group" aria-label="Table screens">
-              <button id="table-screen-btn-game" class="btn sm active" type="button" data-table-screen="game" aria-pressed="true">🃏 Game Table</button>
-              <button id="table-screen-btn-mind" class="btn sm" type="button" data-table-screen="mind" aria-pressed="false">🧠 Mind &amp; Decisions</button>
-              <button id="table-screen-btn-coach" class="btn sm" type="button" data-table-screen="coach" aria-pressed="false">💬 Coach &amp; Score</button>
+              <button id="table-screen-btn-mind" class="btn sm active" type="button" data-table-screen="mind" aria-pressed="true">🧠 Decisions</button>
+              <button id="table-screen-btn-planner" class="btn sm" type="button" data-table-screen="planner" aria-pressed="false">🗺️ Planner</button>
               <button id="table-screen-btn-memory" class="btn sm" type="button" data-table-screen="memory" aria-pressed="false">🔮 Memory</button>
               <button id="table-screen-btn-setup" class="btn sm" type="button" data-table-screen="setup" aria-pressed="false">🎲 Setup</button>
               <button id="table-brain-toggle" class="btn sm" type="button" title="Switch Magic gameplay brain between Local (Unsloth) and OpenAI">🏠 Local</button>
-              <a id="table-popout-mind" class="btn sm quiet" href="?view=table&amp;table=mind" target="_blank" rel="noopener" title="Open Mind &amp; Scoring in a second window">↗ 2nd screen</a>
-              <a id="table-popout-coach" class="btn sm quiet" href="?view=table&amp;table=coach" target="steve-coach" rel="noopener" title="Open Coach &amp; Score in its own window" hidden>↗ Coach</a>
-              <button id="table-dock-planner" class="btn sm quiet" type="button" aria-controls="planner-dock-frame" aria-expanded="false" hidden>Dock Planner</button>
-              <a id="table-open-stream" class="btn sm" href="/stream.html" target="steve-stream" title="This same board on its own, ready to share in StreamYard">🎥 Stream tab</a>
+              <a id="table-open-stream" class="btn sm" href="/stream.html" target="steve-stream" title="Watch the game, live or the last one, ready to share in StreamYard">🎥 Watch the table</a>
               <a id="table-play-steve" class="btn sm glitter-btn" href="/play.html" target="steve-play" title="Sit across the table from Steve and play him yourself, in its own tab">⚔️ Play Steve</a>
-              <a id="table-popout-planner" class="btn sm quiet glitter-btn" href="/planner.html" target="steve-planner" rel="noopener" title="Open Steve's planner in its own live window (works as an OBS browser source)">↗ Planner</a>
             </div>
             <div id="table-controls" class="table-controls" role="toolbar" aria-label="Game controls">
-              <button id="table-pause" class="btn sm" type="button" hidden>⏸ Pause</button>
-              <button id="table-step" class="btn sm" type="button" hidden title="Let Steve make one decision, then pause again">⏭ One decision</button>
-              <button id="table-resume" class="btn sm" type="button" hidden>▶ Resume</button>
-              <label id="table-review-wrap" class="table-toggle" hidden><input id="table-review" type="checkbox"> Review each move</label>
               <button id="table-stop" class="btn sm quiet" type="button" hidden>■ Stop game</button>
-              <button id="table-exit-sample" class="btn sm quiet" type="button" hidden>↩ Return to live game</button>
             </div>
           </div>
         </header>
 
-        <div id="table-screen-game" class="table-screen">
-          <aside id="table-board-replay" class="table-board-replay" hidden>
-            <div>
-              <strong>Before Steve decided</strong>
-              <p id="table-board-replay-message" class="subtext" role="status"></p>
-            </div>
-            <div class="row">
-              <a id="table-board-replay-planner" class="btn sm quiet" target="steve-planner" rel="noopener">Open in Planner</a>
-              <button id="table-board-replay-exit" class="btn sm" type="button">Return to live game</button>
-            </div>
-          </aside>
-          <div id="table-empty" class="card table-empty">
-            <p class="subtext">No active game on the table.</p>
-            <button id="table-load-sample" class="btn sm quiet" type="button">🧪 Preview sample board (Turn 13)</button>
-          </div>
-          <div id="table-game" class="table-game" hidden>
-            <div class="table-board">
-              <div id="table-topline" class="table-topline">
-                <section id="table-turn-banner" class="table-turn-banner" aria-label="Turn and priority" aria-live="polite"></section>
-              </div>
-              <iframe id="table-board-frame" class="table-board-frame" src="/stream.html?embed=1" loading="lazy" title="The board: both hands, both battlefields, the stack and the last play"></iframe>
-            </div>
-          </div>
+        <div id="table-topline" class="table-topline" hidden>
+          <section id="table-turn-banner" class="table-turn-banner" aria-label="Turn and priority" aria-live="polite"></section>
         </div>
+        <section id="table-lock" class="card table-lock" hidden>
+          <p class="table-lock-face" aria-hidden="true">🙈</p>
+          <h3>You’re playing him</h3>
+          <p class="subtext">This page shows Steve’s hand and what he plans to do with it. It opens again when the game ends.</p>
+          <button id="table-unlock" class="btn sm quiet" type="button">Show it anyway</button>
+        </section>
 
         <div id="table-screen-mind" class="table-screen table-mind-screen" hidden>
           <section id="mind-pipeline" class="card mind-pipeline" aria-label="Decision pipeline" hidden></section>
@@ -364,6 +339,10 @@
               </section>
             </div>
           </div>
+        </div>
+
+        <div id="table-screen-planner" class="table-screen table-planner-screen" hidden>
+          <iframe id="table-planner-frame" class="table-planner-frame" title="Steve’s Planner"></iframe>
         </div>
 
         <div id="table-screen-memory" class="table-screen table-memory-screen" hidden>
@@ -494,10 +473,8 @@
               </div>
               <div class="rs-group">
                 <h4>🎮 Mode</h4>
-                <div class="rs-seg" id="run-mode" style="justify-self:start"><button type="button" data-m="autonomous">Auto</button><button type="button" data-m="coaching">Coach</button><button type="button" data-m="benchmark">Bench</button></div>
+                <div class="rs-seg" id="run-mode" style="justify-self:start"><button type="button" data-m="autonomous">Auto</button><button type="button" data-m="benchmark">Bench</button></div>
                 <p class="rs-sub" id="run-mode-note"></p>
-                <div class="rs-switch" id="run-review-wrap"><span>Review each move</span><button type="button" class="rs-toggle" data-k="review" aria-label="Review each move"></button></div>
-                <div class="rs-switch" id="run-calibration-wrap"><span>Calibrate retrieval<small>paused, memory held · single game</small></span><button type="button" class="rs-toggle" data-k="calibration" aria-label="Calibrate retrieval"></button></div>
               </div>
               <div class="rs-group">
                 <h4>💭 Mind <span class="rs-badge" id="run-mem-badge"></span></h4>
@@ -523,17 +500,6 @@
             <ul class="rs-past" id="run-list"></ul>
           </section>
           <div class="rs-summary"><div class="txt" id="run-summary"></div><span class="rs-msg" id="run-message" role="status"></span><button type="button" class="rs-run" id="run-go" disabled>▶ Run</button></div>
-        </div>
-        <div id="table-screen-coach" class="table-screen table-coach-screen" hidden>
-          <div class="table-coach-grid">
-            <section class="card table-coach-col table-coach-col--chat" aria-label="Talk to Steve">
-              <h3 class="table-coach-chat-title">Talk to Steve</h3>
-              <div id="table-coach-right"></div>
-            </section>
-            <section class="card table-coach-col table-coach-col--decision" aria-label="Decision and scoring">
-              <div id="table-coach-left"></div>
-            </section>
-          </div>
         </div>
       </section>
 
@@ -666,7 +632,7 @@
               <div id="workshop-playbook" class="workshop-playbook"></div>
               <div class="workshop-inline">
                 <label>Mage's deck <select id="workshop-opponent"></select></label>
-                <label>Run <select id="workshop-run"><option value="coaching">Coaching</option><option value="autonomous">Autonomous</option><option value="benchmark">Benchmark · empty deck memory</option></select></label>
+                <label>Run <select id="workshop-run"><option value="autonomous">Autonomous</option><option value="benchmark">Benchmark · empty deck memory</option></select></label>
                 <label><input type="checkbox" id="workshop-rules" checked> Rules on the table</label>
                 <button type="button" class="btn sm" id="workshop-deal">Deal version</button>
               </div>
@@ -679,6 +645,7 @@
       </section>
 
       <section id="knowledge-panel" class="settings knowledge-page" aria-labelledby="knowledge-title" hidden>
+        <p class="card cognition-lock">🙈 You’re playing Steve. This opens again when the game ends.</p>
         <div id="cognition-workspace-host"></div>
         <header class="table-head">
           <div class="table-title-wrap">
@@ -929,7 +896,6 @@
         <span class="dock-fold-label">Steve</span>
         <span id="dock-unread" class="dock-unread" hidden aria-label="New messages"></span>
       </button>
-      <iframe id="planner-dock-frame" class="planner-dock-frame" title="Steve’s Planner" hidden></iframe>
       <div id="steve-dock-body" class="steve-dock-body">
           <aside id="steve-sidebar" class="steve-sidebar" aria-labelledby="steve-sidebar-title">
             <button id="steve-sidebar-toggle" class="btn quiet steve-sidebar-toggle" type="button" aria-controls="steve-sidebar-body" aria-expanded="false">Steve</button>
@@ -1062,32 +1028,6 @@
           <div id="workshop-interview-progress" class="workshop-interview-progress" hidden aria-hidden="true"><span></span></div>
           <p id="workshop-chat-status" class="table-status" role="status"></p>
         </section>
-        <div class="dock-pane dock-pane--table" data-channel-pane="table" hidden>
-          <section class="card table-chat" aria-labelledby="table-chat-title">
-            <h3 id="table-chat-title">Talk to Steve</h3>
-            <div id="table-decision" class="table-decision table-decision--inline" aria-label="Decision and feedback">
-              <div id="table-decision-body"></div>
-              <div id="table-decision-feedback" class="decision-feedback" hidden></div>
-            </div>
-            <div id="table-proposal" class="table-proposal table-proposal--inline" aria-labelledby="table-proposal-title" hidden>
-              <h4 id="table-proposal-title">Steve wants to…</h4>
-              <div id="table-proposal-body"></div>
-              <div class="table-proposal-actions">
-                <button id="table-approve" class="btn primary sm" type="button">✓ Let him</button>
-                <button id="table-reconsider-btn" class="btn sm" type="button">↺ Reconsider</button>
-                <button id="table-override" class="btn sm" type="button" disabled>🫵 Play my pick instead</button>
-              </div>
-              <details class="table-raw"><summary>What he saw and said</summary><pre id="table-proposal-prompt"></pre><pre id="table-proposal-raw"></pre></details>
-              <p id="table-proposal-msg" class="table-msg" role="status"></p>
-            </div>
-            <ol id="table-chat-log" class="table-chat-log" aria-live="polite"></ol>
-            <form id="table-chat-form" class="table-chat-form">
-              <input id="table-chat-input" type="text" maxlength="1200" placeholder="Ask him to explain his play, talk it through, or coach him…" aria-label="Message Steve">
-              <button class="btn sm" type="submit" data-sticker="send">Send</button>
-            </form>
-            <p id="table-chat-hint" class="subtext">Talk to Steve here anytime; click ↺ Reconsider when you want him to pick a new move using what you discussed.</p>
-          </section>
-        </div>
         <div class="dock-pane dock-pane--talk" data-channel-pane="talk" hidden>
           <section id="table-talk" class="card table-talk" aria-labelledby="table-talk-title" hidden>
             <h3 id="table-talk-title">💬 Talking it through</h3>

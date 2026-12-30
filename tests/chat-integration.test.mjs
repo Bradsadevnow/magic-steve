@@ -129,7 +129,7 @@ test('cockpit API streams drafts, commits once, persists thinking, and aborts cl
   assert.match(blockModule.headers.get('content-type'), /javascript/);
   assert.match(await blockModule.text(), /export function blockError/);
   // Every module a page loads, and every module those load, is served.
-  const seen = new Set(), queue = ['/js/controls.js', '/js/shell.js', '/js/play.js', '/js/planner-popout.js'];
+  const seen = new Set(), queue = ['/js/controls.js', '/js/shell.js', '/js/play.js', '/js/planner-popout.js', '/js/stream-live.js'];
   while (queue.length) {
     const url = queue.pop();
     if (seen.has(url)) continue;
@@ -138,7 +138,7 @@ test('cockpit API streams drafts, commits once, persists thinking, and aborts cl
     assert.equal(res.status, 200, `${url} is imported by a page but not served`);
     for (const m of (await res.text()).matchAll(/^(?:import\s*|(?:import|export)\b[^'"`;=]*\bfrom\s*|\}\s*from\s*)['"]([./][^'"]+)['"]/gmu)) queue.push(new URL(m[1], base + url).pathname);
   }
-  assert.ok(seen.has('/server/magic/combat-restriction.mjs'));
+  assert.ok(seen.has('/js/permanents.js') && seen.has('/js/run-setup.js'), 'the walk really followed the imports');
   const migrated = new DatabaseSync(dbPath, { readOnly: true });
   const archived = migrated.prepare('SELECT content, mode, activity_id, activity_run_id, activity_context_id FROM stm_turns WHERE id = 1').get();
   migrated.close();

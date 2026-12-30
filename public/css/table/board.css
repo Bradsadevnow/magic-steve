@@ -22,7 +22,3 @@
   border-radius: 10px; background: #251830; box-shadow: 0 7px 22px #110719bb; overscroll-behavior: contain; overflow: auto;
 }
 .pod-zone-list { width: min(230px, 52cqw); max-height: 110px; bottom: 100%; }
-
-/* The board itself is /stream.html, embedded. It keeps the 16:9 picture a stream sees, as large as the window allows. */
-.table-board-frame { display: block; width: 100%; aspect-ratio: 16 / 9; max-height: calc(100dvh - 190px); border: 0; border-radius: 22px; background: transparent; }
-.table-page[data-board-replay] .table-board-frame { max-height: calc(100dvh - 250px); }

@@ -64,9 +64,9 @@ In Table Setup, **Pilot** is **Local · Unsloth** or **OpenAI**; there is no mod
 
 The older way still works: host a Two Player Duel (Constructed - Standard) in the XMage client with a Human seat open, run `C:/Users/bradl/dev/run-steve-bridge.sh`, then `play.mjs --opponent brad`.
 
-**Game Table** embeds the stream tab's board (`/stream.html?embed=1`), so duels and four-player games use one board. The Table sends it the position, live or recorded, with the cards Steve was offered; clicking a glowing card there makes your pick. For a four-player example, open `/stream.html#pod`.
+The board is one tab, `/stream.html`: live games, `?replay=<game id>` for a finished one, and `&decision=<n>` for the position a decision was made at. The cockpit draws no board. For a four-player example, open `/stream.html#pod`.
 
-When Game Table shows a game or a sample, **Dock Planner** opens the Planner beside the board. The right rail offers **Split screen**, **Side panel**, and **Hide**. **↗ Planner** opens the standalone Planner and folds the dock for a full-width board. The dock uses the same live and recorded Planner feed as the standalone view. Sample boards are static and do not create Planner decisions.
+The cockpit's game page has four screens: Decisions, Planner, Memory and Setup. While Brad plays Steve (`opponent: brad`, no agent name), all but Setup are covered until the game ends, and so is the Cognition page (`showScreen` in [magic-table.js](../public/js/magic-table.js)). An agent in that chair covers nothing.
 
 ## Run Setup
 
@@ -284,6 +284,8 @@ Priority stops with nothing playable are auto-passed (`auto_passed`) without ask
 With **📜 Rules on the table** ticked in Setup (on by default since 2026-12-20, when a rules index is built), each decision also opens with a RULES block: the official definition of every keyword on the cards in view (from `data/rules/rules.json`; since environment 80 a decision counts only the battlefield, the stack and its legal choices, and the planner the whole hand), plus the glossary's Target and Any Target when a target is being chosen or a card says "any target". The decision row records which rules it showed (`rules`), the game's meta says the switch was on, and the summary and Stats keep those games apart from games without it ([D-023](DECISIONS.md)). Dealing with it on fails fast if the rules aren't built.
 
 ## The Table, run modes and coaching
+
+**Coaching has no buttons since December 30, 2026** (Brad: it was "vicarious play"). The coaching run mode, reviews, lessons and their records are still in the server, parked for a per-player memory later. The coaching notes below describe that server side and the screens that used to drive it.
 
 In Commander, **Mind & Scoring → Plan** shows the ledger from the selected decision. Decision history shows linked endings and their evidence. Use **Feedback** to open the 0–4 editor. A task can be completed by a recorded cast, and a qualifying visible board can confirm an objective. An ending without qualifying evidence stays unverified. The same rating scale applies when a plan completes, fails, becomes infeasible, or is abandoned.
 
@@ -531,17 +533,17 @@ Open **Planner** to follow the latest recorded decision or pin a decision from t
 
 **Active plan** at the top shows the current game’s strategy and active or proposed ledger entries while a game is running, including while you inspect an earlier decision. When the table is idle it summarizes the selected game’s final ledger or last recorded plan and labels the source. **Intent at this decision** stays pinned to the decision below.
 
-Use **Send to open Game Table** under **Before Steve decided** to draw the recorded position on the Table’s board, with its hand, stack, and attack arrows. Keep **Game Table** selected in an idle cockpit tab. The most recently focused idle Game Table receives the snapshot and follows Planner selections. **Return to live game** stops following.
+Use **See it on the board** under **Before Steve decided** to open the recorded position in the stream tab. The next one you open reuses that tab.
 
 For the grounded extraction experiment, run one **Autonomous** game with **Deck memory → Empty** and shared knowledge enabled. Use a one-game **Batch** to preserve the Setup settings and game record. The finished game files automatically under the piloted deck in **Workshop → Deck Memory**. Select that game when you’re ready to extract. [Commander learning roadmap](COMMANDER-ROADMAP.md#phase-ii-calibration-game)
 
 Open **Extraction details** on the game to see the latest attempt’s candidates, checked decision numbers and reasons each candidate was sent to review or rejected. The report also shows when Steve proposed zero lessons or the run failed. Use **Extract again** on older games to record a report under the current prompts.
 
-For a per-move retrieval session, choose a **Single game**, **Coaching → Calibrate retrieval**, and **▶ Deal**. It starts paused and uses one deck memory revision, shared-knowledge snapshot, and prompt and recall configuration. **Step** asks Steve for the next model decision and holds the proposal before submitting a move. Forced passes still advance by themselves. **Mind & Scoring → Live** shows the held decision and its recall. Use **Coach & Score** to submit the reviewed move. Memory, knowledge and scoring changes are blocked while the session is active, and the session skips postgame filing.
+(No screen for this since December 30, 2026; the server still supports it.) For a per-move retrieval session, choose a **Single game**, **Coaching → Calibrate retrieval**, and **▶ Deal**. It starts paused and uses one deck memory revision, shared-knowledge snapshot, and prompt and recall configuration. **Step** asks Steve for the next model decision and holds the proposal before submitting a move. Forced passes still advance by themselves. **Mind & Scoring → Live** shows the held decision and its recall. Use **Coach & Score** to submit the reviewed move. Memory, knowledge and scoring changes are blocked while the session is active, and the session skips postgame filing.
 
 The `calibration.jsonl` record makes a held proposal available to the replay tool before XMage receives it. Use `--as-recorded --prompt recorded --memory recorded` to preserve the captured system prompt, board and legal choices while replacing deck recall. `--memories` compares context caps, and `--recall-config <file.json>` overlays retrieval settings such as the memory weights on the recorded configuration. The replay keeps the recorded shared-knowledge text. See the [calibration protocol](COMMANDER-ROADMAP.md#experience-and-retrieval-calibration).
 
-Rate a move in **Table ? Coach & Score** or use **Feedback** on a reviewable decision in history. The editor holds the move, reasoning and draft until you save or dismiss. If you draft on a proposal, save after XMage records the same attempt. If the proposal changes, dismiss that draft and rate the completed move. Notes come from the feedback fields.
+Ratings given before December 30, 2026 still show on their decisions. The editor went away with Coach & Score.
 
 **Table → Memory** follows the active match by default. The timeline puts new actions at the top as they arrive. Citations appear once Steve records his decision. Choosing a saved game holds that view open. Use **Live game** beside the dropdown to resume following play.
 

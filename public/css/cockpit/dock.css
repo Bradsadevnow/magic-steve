@@ -22,8 +22,6 @@
 @keyframes dock-glitter { from { transform: translateY(0); opacity: .35; } to { transform: translateY(-14px); opacity: .6; } }
 
 .steve-dock-body { display: flex; flex-direction: column; gap: 10px; flex: 1 1 auto; min-height: 0; padding: 10px 12px 12px; }
-[data-planner-dock] .steve-dock-body { display: none; }
-.planner-dock-frame:not([hidden]) { flex: 1 1 0; display: block; width: 100%; min-height: 0; border: 0; }
 
 /* The fold handle: a little Steve tab on the dock's edge. */
 .dock-fold {

@@ -177,3 +177,9 @@ export function replayTable(history, i) {
   return { game: { id: history.id, status: 'running', opponent: history.table?.opponent, deck: history.table?.deck, opponent_deck: history.table?.opponent_deck ?? history.table?.opponent, model: history.table?.model },
     seat_board: o.board, seat_state: { turn: o.turn, phase: o.phase, step: o.step, active_player: o.active_player, stack: o.stack, combat: o.combat }, speechHistory: told };
 }
+
+/** Where a decision happened in a recording: the last position seen by then. 0 when it isn't known. */
+export function boardAt(history, n) {
+  const revision = history.decisions?.find(d => d.n === n)?.state_revision;
+  return revision == null ? 0 : Math.max(0, history.observations.findLastIndex(o => o.revision <= revision));
+}

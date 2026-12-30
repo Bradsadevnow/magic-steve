@@ -18,10 +18,10 @@ import { describeSnapshot, snapshotCounts, snapshotTime, SnapshotsPanel } from '
 import { ToolsPanel } from '../public/js/tools-panel.js';
 import { MagicTable, readContext } from '../public/js/magic-table.js';
 import { classifyPermanent, settingPills, stackTargets } from '../public/js/permanents.js';
-import { findOpenGameTable, plannerBoardPacket, readBoardReplay, tableReplayHref } from '../public/js/table-replay.js';
+import { boardReplayRef, tableReplayHref } from '../public/js/table-replay.js';
+import { boardAt } from '../public/js/stream-live.js';
 import { renderBoard } from '../server/magic/decide.mjs';
 import { LiveRecall } from '../public/js/live-recall.js';
-import { DecisionFeedback } from '../public/js/decision-feedback.js';
 import { renderChatMarkdown } from '../public/js/chat-markdown.js';
 import { KnowledgeControls } from '../public/js/knowledge-controls.js';
 import { SteveDock } from '../public/js/steve-dock.js';
@@ -111,125 +111,40 @@ test('renderChatMarkdown turns LaTeX arrows and JSON-mangled carriage returns in
   assert.equal(text(node), 'In short: Ramp → Draw → Build → Overwhelm.');
 });
 
-test('DecisionFeedback targets the current proposal in the decision window before falling back to completed moves', () => {
-  const root = Object.assign(new Element(), { tag: 'div' });
-  const doc = {
-    createElement: tag => Object.assign(new Element(), { tag, setAttribute() {} }),
-  };
-  const fb = new DecisionFeedback(doc, root, { load: async () => null, save: async () => {} });
-  fb.update(
-    'game1',
-    [{ n: 215, turn: 13, message: 'Old decision', move: 'no', decided_by: 'steve' }],
-    { n: 216, attempt: 1, describe: 'Activate Timberwatch Elf', why: 'Pump Lathril.' },
-    { turn: 13, message: 'Play instants and activated abilities' },
-  );
-  assert.equal(fb.latest.decision.n, 216);
-  assert.equal(fb.latest.decision.isCurrentProposal, true);
-  assert.match(fb.status.textContent, /Proposed decision #216/);
-  fb.update('game1', [{ n: 216, turn: 13, message: 'Play instants and activated abilities', move: 'p112', decided_by: 'steve' }], null, null);
-  assert.equal(fb.latest.decision.n, 216);
-  assert.equal(fb.latest.decision.isCurrentProposal, undefined);
-  assert.match(fb.status.textContent, /Latest completed move/);
-});
-
-test('MagicTable Coach & Score screen hosts proposal, decision, and chat in two columns and hides the side dock', () => {
+test('the cockpit shows one screen at a time and covers Steve’s side while Brad plays him', () => {
   const els = new Map();
-  const make = id => {
-    const el = Object.assign(new Element(), { id, setAttribute() {} });
-    els.set(id, el);
-    return el;
-  };
-  for (const id of [
-    'table-panel', 'table-screen-game', 'table-screen-mind', 'table-screen-coach',
-    'table-screen-setup', 'table-screen-memory', 'table-coach-left', 'table-coach-right',
-    'table-decision', 'table-proposal', 'table-chat-log', 'table-chat-form', 'table-chat-hint',
-    'steve-dock', 'table-screen-btn-game', 'table-screen-btn-coach',
-    'table-pause', 'table-step', 'table-resume', 'table-stop', 'table-review', 'table-approve', 'table-override',
-  ]) make(id);
-  const dockChatCard = make('dock-chat-card');
-  dockChatCard.append(els.get('table-decision'), els.get('table-proposal'), els.get('table-chat-log'), els.get('table-chat-form'), els.get('table-chat-hint'));
-  const doc = {
-    getElementById: id => els.get(id) ?? null,
-    querySelector: sel => (sel === '.dock-pane--table .table-chat' ? dockChatCard : null),
-    createElement: tag => Object.assign(new Element(), { tag, setAttribute() {} }),
-  };
-  const plannerModes = [];
-  const table = new MagicTable(doc, { onPlannerDock: available => plannerModes.push(available) });
+  const names = ['mind', 'planner', 'memory', 'setup'];
+  for (const id of ['table-panel', 'table-status', 'table-stop', 'table-topline', 'table-turn-banner', 'table-history-list', 'table-lock', 'table-unlock', 'table-planner-frame',
+    ...names.flatMap(n => [`table-screen-${n}`, `table-screen-btn-${n}`])]) els.set(id, Object.assign(new Element(), { id }));
+  const table = new MagicTable({ getElementById: id => els.get(id) ?? null, createElement: () => new Element() });
+  table.loadScores = async () => {};
+  const open = () => names.filter(n => !els.get(`table-screen-${n}`).hidden);
+  const frame = els.get('table-planner-frame');
+  assert.deepEqual(open(), ['mind'], 'Decisions is home');
   table.setScreen('coach');
-  assert.equal(els.get('table-screen-coach').hidden, false);
-  assert.equal(els.get('steve-dock').hidden, true);
-  assert.equal(els.get('table-coach-left').children[0], els.get('table-proposal'));
-  assert.equal(els.get('table-coach-left').children[1], els.get('table-decision'));
-  assert.equal(els.get('table-coach-right').children[0], els.get('table-chat-log'));
-  assert.equal(els.get('table-coach-right').children[1], els.get('table-chat-form'));
+  assert.deepEqual(open(), ['mind'], 'an old link to a screen that is gone still lands somewhere');
+  els.get('table-screen-btn-planner').listeners.click();
+  assert.deepEqual(open(), ['planner']);
+  assert.equal(frame.src, '/planner.html?embed=1');
 
-  table.setScreen('game');
-  assert.equal(els.get('table-screen-coach').hidden, true);
-  assert.equal(els.get('steve-dock').hidden, true, 'Game Table hides the side dock for full-width board');
-  assert.equal(dockChatCard.children[0], els.get('table-decision'));
-  assert.equal(dockChatCard.children[1], els.get('table-proposal'));
-
+  const game = { id: 'g1', status: 'running', opponent: 'brad', mode: 'knowledge', run_mode: 'benchmark' };
+  table.render({ active: true, game });
+  assert.deepEqual(open(), [], 'nothing of his shows while Brad sits across from him');
+  assert.equal(frame.src, 'about:blank', 'and the covered Planner stops asking');
+  assert.equal(els.get('table-lock').hidden, false);
+  assert.equal(els.get('table-stop').hidden, false, 'the game can still be stopped');
+  table.setScreen('setup');
+  assert.deepEqual(open(), ['setup'], 'Setup gives nothing away');
+  assert.equal(els.get('table-lock').hidden, true);
   table.setScreen('mind');
-  assert.equal(els.get('steve-dock').hidden, false);
-
-  // Another page is showing while the Table sits on Game: the dock (chat for every page) stays.
-  table.setScreen('game');
-  els.get('table-panel').hidden = true;
-  table.syncCoachHost();
-  assert.equal(els.get('steve-dock').hidden, false, 'leaving the Table brings the dock back');
-  els.get('table-panel').hidden = false;
-  table.syncCoachHost();
-  assert.equal(els.get('steve-dock').hidden, true, 'and the Game Table puts it away again');
-  table.table = { active: true, game: { id: 'live' } };
-  table.syncTableDock();
-  assert.equal(els.get('steve-dock').hidden, false, 'an active Game Table can dock the Planner');
-  assert.equal(plannerModes.at(-1), true);
-  table.table.active = false;
-  table.syncTableDock();
-  assert.equal(plannerModes.at(-1), true, 'the finished board can keep the final plan beside it');
-  table.setScreen('coach');
-  assert.equal(plannerModes.at(-1), false);
-  table.table = { podPreview: 'attack', game: { id: 'sample' } };
-  table.setScreen('game');
-  assert.equal(plannerModes.at(-1), true, 'the sample can also dock the Planner');
-  table.boardReplay = {};
-  table.syncTableDock();
-  assert.equal(plannerModes.at(-1), false, 'archived board replay retains its full-width layout');
-});
-
-test('Mind & Scoring renders Commander endings with evidence and the associated decision', () => {
-  const table = new MagicTable({ getElementById: () => null, createElement: () => new Element() });
-  table.ledger = new Element();
-  table.ledgerBody = new Element();
-  const ending = { status: 'completed', verification: 'confirmed', decision: 8, why: 'The cast was recorded.',
-    evidence: [{ source: 'engine_history', line: 'Steve cast Elvish Mystic' }] };
-  table.drawLedger({ commander: true, entries: [
-    { id: 'goal1', type: 'goal', status: 'active', versions: [{ v: 1, text: 'Win the current game' }] },
-    { id: 'task1', parent: 'goal1', type: 'task', status: 'completed', versions: [{ v: 1, text: 'Cast Mystic' }], ending },
-  ] });
-  const text = node => typeof node === 'string' ? node : [node.textContent, ...node.children.map(text)].join(' ');
-  assert.match(text(table.ledgerBody), /Completed · confirmed · decision #8.*Steve cast Elvish Mystic/);
-});
-
-test('the Table assigns multiple blockers to a named attacker and moves a blocker between assignments', () => {
-  const table = new MagicTable({ getElementById: () => null, createElement: () => new Element() });
-  const p = {
-    choices: [{ id: 'p5', name: 'Elvish Mystic', choice_type: 'blocker' }, { id: 'p6', name: 'Lys Alana Scarblade', choice_type: 'blocker' }],
-    incoming_attackers: [{ id: 'p1', name: 'Abomination of Llanowar', rules: ['Menace'] }, { id: 'p2', name: 'Rhys the Exiled' }],
-  };
-  table.table = { pending: p };
-  table.picked = new Set();
-  const controls = table.drawBlockChoices(p, p.choices, {});
-  const [abomination, rhys] = controls.children;
-  assert.match(abomination.children[0].textContent, /Abomination of Llanowar.*Menace/);
-  assert.equal(abomination.children[1].children[1].textContent, 'Elvish Mystic');
-  abomination.children[1].children[0].listeners.change();
-  assert.equal(table.pickReply(), null);
-  abomination.children[2].children[0].listeners.change();
-  assert.deepEqual(table.pickReply(), { blockers: 'p5:p1,p6:p1' });
-  rhys.children[1].children[0].listeners.change();
-  assert.deepEqual([...table.picked], ['p6:p1', 'p5:p2']);
-  assert.equal(table.pickReply(), null);
+  els.get('table-unlock').listeners.click();
+  assert.deepEqual(open(), ['mind'], 'Brad may look anyway');
+  table.render({ active: true, game: { ...game, id: 'g2' } });
+  assert.deepEqual(open(), [], 'but only for that game');
+  table.render({ active: false, game: { ...game, id: 'g2', status: 'finished', result: { winner: 'opponent' } } });
+  assert.deepEqual(open(), ['mind'], 'the end of the game opens it again');
+  table.render({ active: true, game: { ...game, id: 'g3', opponent_name: 'Codex' } });
+  assert.deepEqual(open(), ['mind'], 'an agent in that chair hides nothing from Brad');
 });
 
 test('stack targets: cards by id, players by name, and hands under attack', () => {
@@ -263,37 +178,6 @@ test('Steve reads each exiled card with its id and rules, with no bare list of n
   assert.doesNotMatch(text, /Exile: /u, 'no bare list of names');
 });
 
-test('the Table hands the embedded stream board the position and the offered cards, and takes picks back from it', (t) => {
-  const heard = [];
-  globalThis.window = { addEventListener: (type, fn) => heard.push(fn) };
-  globalThis.location = { origin: 'http://localhost' };
-  t.after(() => { delete globalThis.window; delete globalThis.location; });
-  const sent = [];
-  const frame = Object.assign(new Element(), { contentWindow: { postMessage: (message, origin) => sent.push([message, origin]) } });
-  const table = new MagicTable({ getElementById: () => null, createElement: () => new Element() });
-  table.linkBoard(frame); table.picked = new Set();
-  table.drawMatchup = () => {}; table.drawSteven = () => {}; table.drawTurn = () => {};
-  const say = (data, more = {}) => heard.forEach(fn => fn({ data, source: frame.contentWindow, origin: 'http://localhost', ...more }));
-  table.table = { proposal: { n: 4 }, pending: { choices: [{ id: 'p61', name: 'Fatal Push' }] } };
-  table.drawBoard({ ...table.table, game: { id: 'g' }, seat_board: [{ name: 'Steve', is_you: true }], seat_state: { incoming_attackers: [{ id: 'a1' }] }, pending: { ...table.table.pending, context: 'T3 Declare Blockers (Mage)' } });
-  assert.equal(sent.length, 0, 'nothing is lost before the board has loaded');
-  say({ type: 'board-ready' });
-  assert.equal(sent[0][1], 'http://localhost');
-  assert.deepEqual([sent[0][0].can, sent[0][0].on], [['p61'], []]);
-  const state = sent[0][0].table.seat_state;
-  assert.deepEqual([state.turn, state.phase, state.combat[0].defending], [3, 'Declare Blockers', 'Steve'], 'old recordings still say who is attacked');
-  const picked = []; table.togglePick = id => picked.push(id);
-  say({ type: 'board-pick', id: 'p61' }, { origin: 'http://elsewhere' });
-  say({ type: 'board-pick', id: 'p61' }, { source: {} });
-  say({ type: 'board-pick', id: 'p7' });
-  assert.deepEqual(picked, [], 'another page, another frame and a card that was not offered are ignored');
-  say({ type: 'board-pick', id: 'p61' });
-  assert.deepEqual(picked, ['p61']);
-  table.boardReplay = { game: 'g', n: 1 };
-  say({ type: 'board-pick', id: 'p61' });
-  assert.equal(picked.length, 1, 'a replay is only for looking');
-});
-
 test('the turn banner uses the observed phase and priority, with an honest legacy fallback', () => {
   const table = new MagicTable({ getElementById: () => null, createElement: () => new Element() });
   table.turnBanner = new Element();
@@ -308,87 +192,14 @@ test('the turn banner uses the observed phase and priority, with an honest legac
   assert.equal(table.turnBanner.children[2].children[1].textContent, 'Not reported', 'a decision request is not proof of priority');
 });
 
-test('the Game Table draws the pinned Planner position and ignores stale fetches and live boards', async () => {
-  const table = new MagicTable({ getElementById: () => null, createElement: () => new Element() });
+test('a decision links to its board on the stream board, and the recording finds the position it was made at', () => {
   const game = '2026-12-17_20-12-45_knowledge';
-  const ref = n => readBoardReplay(new URL(tableReplayHref(game, n), 'http://localhost').search);
-  assert.deepEqual(ref(42), { game, n: 42 });
-  assert.equal(readBoardReplay('?replay=wrong:42'), null);
-  table.root = new Element();
-  for (const key of ['replayBanner', 'replayMessage', 'replayPlannerLink', 'status', 'emptyEl', 'gameEl']) table[key] = new Element();
-  table.setScreen = () => {};
-  const drawn = [];
-  table.drawBoard = view => drawn.push(view);
-  let resolveFirst;
-  const early = { board: [{ name: 'Mage', life: 18 }], stack: [{ name: 'Fatal Push' }], combat: [], observation: 'O139' };
-  const later = { board: [{ name: 'Mage', life: 8 }], stack: [], combat: [], observation: 'O389' };
-  table.api = async url => {
-    const n = Number(new URL(url, 'http://localhost').searchParams.get('n'));
-    if (n === 42) return new Promise(resolve => { resolveFirst = resolve; });
-    return { ok: true, frame: { n, before: n === 115 ? later : { board: null } } };
-  };
-  const first = table.openBoardReplay(ref(42));
-  await table.openBoardReplay(ref(115));
-  resolveFirst({ ok: true, frame: { n: 42, before: early } });
-  await first;
-  const live = { game: { id: 'live' }, seat_board: [{ name: 'Mage', life: 20 }] };
-  table.render(live);
-  assert.deepEqual(drawn.map(view => view.seat_board), [later.board]);
-  assert.equal(drawn[0].seat_state, later);
-  assert.match(table.replayMessage.textContent, /O389/);
-  assert.match((await table.post('stop')).error, /Return to the live game/);
-  await table.openBoardReplay(ref(116));
-  assert.equal(table.gameEl.hidden, true);
-  assert.match(table.replayMessage.textContent, /Board unavailable/);
-  let restored;
-  table.render = view => { restored = view; };
-  table.leaveBoardReplay();
-  assert.equal(restored, live);
-  assert.equal(table.replayBanner.hidden, true);
-});
-
-test('Planner sends its existing frame only to a targeted idle Game Table', async () => {
-  const table = new MagicTable({ getElementById: () => null, createElement: () => new Element() });
-  const messages = [];
-  table.channel = { postMessage: message => messages.push(message) };
-  table.root = new Element();
-  table.screen = 'mind';
-  table.table = { active: false };
-  table.plannerTableId = 'game-table';
-  table.plannerFocusedAt = 10;
-  table.renderBoardReplay = () => {};
-  table.api = () => assert.fail('A Planner push should reuse the snapshot already loaded');
-  const find = { type: 'planner-board-find', request: 'probe' };
-  table.receivePlannerBoard(find);
-  assert.deepEqual(messages, []);
-  table.screen = 'game';
-  table.receivePlannerBoard(find);
-  assert.deepEqual(messages.pop(), { type: 'planner-board-offer', request: 'probe', target: 'game-table', focusedAt: 10 });
-
-  const before = { board: [{ name: 'Mage', life: 18 }], stack: [{ name: 'Fatal Push' }] };
-  const packet = plannerBoardPacket('2026-12-17_20-12-45_knowledge', { n: 42, before, execution: [{}] });
-  const push = { type: 'planner-board', target: 'game-table', request: 'probe', ...packet };
-  table.receivePlannerBoard(push);
-  assert.equal(table.boardReplay, undefined, 'a following update requires an explicit initial send');
-  table.receivePlannerBoard({ ...push, activate: true, target: 'another-table' });
-  assert.equal(table.boardReplay, undefined);
-  table.receivePlannerBoard({ ...push, activate: true });
-  assert.equal(table.boardReplay.frame.before, before);
-  assert.equal(table.boardReplay.frame.execution, undefined);
-  assert.equal(messages.pop().type, 'planner-board-ack');
-  table.receivePlannerBoard({ ...push, frame: { n: 43, before } });
-  assert.equal(table.boardReplay.n, 43);
-  table.replayLiveTable = { active: true };
-  table.receivePlannerBoard({ ...push, activate: true });
-  assert.equal(table.boardReplay.n, 43, 'a live game does not accept a replay push');
-
-  const channel = new EventTarget();
-  channel.postMessage = ({ request }) => {
-    for (const [target, focusedAt] of [['older', 1], ['current', 10]]) {
-      channel.dispatchEvent(new MessageEvent('message', { data: { type: 'planner-board-offer', request, target, focusedAt } }));
-    }
-  };
-  assert.equal(await findOpenGameTable(channel, 'probe', 1), 'current');
+  assert.deepEqual(boardReplayRef(game, 42), { game, n: 42 });
+  assert.equal(boardReplayRef('wrong', 42), null);
+  assert.equal(tableReplayHref(game, 42), `/stream.html?replay=${game}&decision=42`);
+  const history = { observations: [{ revision: 1 }, { revision: 4 }, { revision: 9 }], decisions: [{ n: 42, state_revision: 6 }, { n: 43 }] };
+  assert.equal(boardAt(history, 42), 1, 'the last position seen by then');
+  assert.equal(boardAt(history, 43), 0, 'a decision that did not record one opens at the start');
 });
 
 test('history exposes Prompt & Raw and Talk it through without 0-4 rating buttons, and a late save cannot contaminate the next game scores', async () => {
@@ -1468,7 +1279,7 @@ test('Steve winning sets off the celebration once per game, never for a loss, an
     addEventListener: (type, fn) => listening.set(type, fn), removeEventListener: (type) => listening.delete(type),
   };
   const table = new MagicTable(fakeDoc);
-  table.gameEl = new Element();
+  table.root = new Element();
   table.topline = new Element();
   const won = { id: 'g1', status: 'finished', result: { winner: 'steve', end_reason: 'player_dead',
     totals: { turns: 8, asked: 77, prompt_tokens: 1000, completion_tokens: 200, planning: { prompt_tokens: 300, completion_tokens: 34 } },
@@ -1476,10 +1287,10 @@ test('Steve winning sets off the celebration once per game, never for a loss, an
   const board = [{ name: 'Steve', is_you: true, life: 13 }, { name: 'Mage', life: 0 }];
 
   table.celebrate({ game: { ...won, result: { ...won.result, winner: 'opponent' } }, seat_board: board });
-  assert.equal(table.gameEl.children.length, 0, 'a loss stays quiet');
+  assert.equal(table.root.children.length, 0, 'a loss stays quiet');
 
   table.celebrate({ game: won, seat_board: board });
-  const banner = table.gameEl.children.find(n => n.className === 'table-victory');
+  const banner = table.root.children.find(n => n.className === 'table-victory');
   assert.ok(banner, 'the banner drops in');
   assert.equal(banner.children[1].textContent, '✨ STEVE WINS! ✨');
   assert.equal(banner.children[2].textContent, 'Turn 8 · ❤ 13 to 0 · player dead');
@@ -1495,17 +1306,17 @@ test('Steve winning sets off the celebration once per game, never for a loss, an
   t.mock.timers.tick(700);
   assert.deepEqual([...listening.keys()].sort(), ['keydown', 'pointerdown'], 'any click or key ends it, without catching it');
   table.celebrate({ game: won, seat_board: board });
-  assert.equal(table.gameEl.children.filter(n => n.className === 'table-victory').length, 1, 'once per game');
+  assert.equal(table.root.children.filter(n => n.className === 'table-victory').length, 1, 'once per game');
 
   table.celebrate({ game: { id: 'g2', status: 'running' }, seat_board: board });
   assert.equal(listening.size, 0, 'a new game clears it');
   assert.equal(table.endVictory, null);
 
   const fresh = new MagicTable(fakeDoc);
-  fresh.gameEl = new Element();
+  fresh.root = new Element();
   fresh.topline = new Element();
   fresh.celebrate({ game: won, seat_board: board });
-  assert.equal(fresh.gameEl.children.length, 0, 'a reloaded page does not celebrate an old win again');
+  assert.equal(fresh.root.children.length, 0, 'a reloaded page does not celebrate an old win again');
   assert.equal(fresh.topline.children[0].textContent, '👑 Steve won', 'but keeps the crown');
 });
 

@@ -69,7 +69,6 @@ button, select, input { font-family: var(--label); color: var(--text); } button 
 .c.aim, .t.aim { box-shadow: 0 0 0 calc(var(--u) * .35) #7ff0e0, 0 0 calc(var(--u) * 2.4) #7ff0e0aa; } .c.can, .t.can { cursor: pointer; box-shadow: 0 0 0 calc(var(--u) * .3) #ffcf7a, 0 0 calc(var(--u) * 2.4) #ffcf7aaa; } .c.on, .t.on { box-shadow: 0 0 0 calc(var(--u) * .4) #ff74c8, 0 0 calc(var(--u) * 3) #ff74c8; } .c.cmd { --t: var(--gold); }
 .stackbox { flex: none; } .stackbox .it { display: grid; grid-template-columns: calc(var(--u) * 6) minmax(0, 1fr); gap: calc(var(--u) * 1); margin-top: calc(var(--u) * .9); align-items: start; font-size: calc(var(--u) * 1.75); line-height: 1.3; } .stackbox .art { height: calc(var(--u) * 5); border-radius: calc(var(--u) * .8); } .stackbox b { display: block; font-weight: 750; } .stackbox small { color: #f3dff0; font-size: calc(var(--u) * 1.6); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; } .stackbox .to { color: #7ff0e0; font-weight: 700; font-size: calc(var(--u) * 1.65); }
 #zoom { position: fixed; z-index: 40; pointer-events: none; } .counts span, .quad .ct { cursor: default; } .chip { color: var(--gold); font-weight: 700; font-size: calc(var(--u) * 1.7); line-height: 1.25; } .chip.hot { color: #7ff0e0; }
-.embed { background: none; } .embed #mock { display: none; }
 .mid { grid-column: 1 / -1; grid-row: 3; display: flex; gap: calc(var(--u) * 1); align-items: center; justify-content: center; } .turn { font: 760 calc(var(--u) * 2.7) var(--heading-font); color: var(--gold); margin-right: calc(var(--u) * 1.6); } .ph { padding: calc(var(--u) * .6) calc(var(--u) * 1.7); border-radius: 99px; background: #1c1226cc; color: var(--muted); font-weight: 650; font-size: calc(var(--u) * 1.75); } .ph.on { background: var(--glitter-gradient); color: var(--heading-ink); }
 .mid > * { position: relative; z-index: 7; }
 #beam { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 6; overflow: visible; } #beam path.g { stroke: #ff5fa8; opacity: .35; } #beam path { fill: none; stroke: url(#bg); stroke-linecap: round; } #beam path.f { stroke: #fff4d6; stroke-dasharray: 3 26; animation: flow .6s linear infinite; } @keyframes flow { to { stroke-dashoffset: -29; } }
@@ -121,7 +120,7 @@ button, select, input { font-family: var(--label); color: var(--text); } button 
 <nav id="mock" aria-label="Mockup controls"></nav>
 <script type="module">
 import { faceHtml, keywords, landChange, rich, trimText, zoomHtml } from './js/card-tile.js';
-import { liveFrame, replayTable } from './js/stream-live.js';
+import { boardAt, liveFrame, replayTable } from './js/stream-live.js';
 const $ = s => document.querySelector(s), esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const art = n => `style="background-image:url('/api/magic/art?name=${encodeURIComponent(n).replace(/'/g, '%27')}${/\s+token$/i.test(n) ? '&amp;face=2' : ''}')"`;
 // Saved players. Steve is one of them. A chair starts from a saved player and can change any part of it.
@@ -363,8 +362,8 @@ function draw(f) {
   trimText(stage);
   if (!drawn.quiet) for (const e of [...document.querySelectorAll('#stage :is(.c, .t).new')].filter(e => !drawn.seen.get(`!${e.dataset.k}`)).slice(0, 5)) { drawn.seen.set(`!${e.dataset.k}`, 1); burst(e, 9); }
   requestAnimationFrame(() => { if (F === f) beams(f.beams); });
-  if (!embed) pop(f.pop, who);
-  if (!embed && f.win && (drawn.ran || demo()) && !drawn.won) { drawn.won = true; const id = drawn.id; setTimeout(() => { if (drawn.id !== id || stage.hidden) return; const p = who(f.win.who); stage.insertAdjacentHTML('beforeend', `<div id="win" style="--c:${p.c}">${face(p)}<h1>${esc(p.name)} wins ${f.pod ? 'the pod' : f.win.match && f.score?.of > 1 ? 'the match' : 'the game'}!</h1><p>${esc(p.sub)}${f.score && f.score.of > 1 ? ` · ${f.score.won[f.win.who]}–${f.score.won[1 - f.win.who]}` : ''}</p></div>`); burst($('#win .face'), 46); if (!demo()) setTimeout(() => $('#win')?.remove(), 12000); }, 1500); }
+  pop(f.pop, who);
+  if (f.win && (drawn.ran || demo()) && !drawn.won) { drawn.won = true; const id = drawn.id; setTimeout(() => { if (drawn.id !== id || stage.hidden) return; const p = who(f.win.who); stage.insertAdjacentHTML('beforeend', `<div id="win" style="--c:${p.c}">${face(p)}<h1>${esc(p.name)} wins ${f.pod ? 'the pod' : f.win.match && f.score?.of > 1 ? 'the match' : 'the game'}!</h1><p>${esc(p.sub)}${f.score && f.score.of > 1 ? ` · ${f.score.won[f.win.who]}–${f.score.won[1 - f.win.who]}` : ''}</p></div>`); burst($('#win .face'), 46); if (!demo()) setTimeout(() => $('#win')?.remove(), 12000); }, 1500); }
   if (f.running) drawn.ran = true; drawn.quiet = false; bar();
 }
 /** A spell being cast pops up big, for as long as someone needs to read it. */
@@ -403,20 +402,19 @@ function bar() {
   m.classList.toggle('quiet', st); m.style.top = '10px'; m.style.bottom = 'auto';
 }
 /* The live game. The server sends the table and the other chair's view whenever they change; this only listens. */
-const embed = new URLSearchParams(location.search).has('embed') && parent !== window;
 let table = null, play = null, linked = false, due = null, replay = null, places = {};
 function live() { due = null; if (game !== 'live' || $('#stage').hidden) return; if (replay) return past(); draw(liveFrame(table, play, { hands: S.hands, seen: places })); }
 const soon = () => { due ??= setTimeout(live, 120); };
 function listen() {
   const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
   ws.onopen = () => { linked = true; fetch('/api/play/state').then(r => r.json()).then(r => { if (r.play && !(play?.seq > r.play.seq)) play = r.play; soon(); }).catch(() => {}); soon(); };
-  ws.onmessage = e => { const m = JSON.parse(e.data); if (m.type === 'init' && !embed) table = m.magic; else if (m.type === 'magic_update' && !embed) table = m.table; else if (m.type === 'play_update') play = m.play; else return; soon(); };
+  ws.onmessage = e => { const m = JSON.parse(e.data); if (m.type === 'init') table = m.magic; else if (m.type === 'magic_update') table = m.table; else if (m.type === 'play_update') play = m.play; else return; soon(); };
   ws.onclose = () => { linked = false; bar(); setTimeout(listen, 2000); };
 }
 /* ?replay=<game id> plays a finished game's recorded boards through the live drawing code. */
 function past() { clearTimeout(timer); const n = replay.observations.length; at = Math.max(0, Math.min(n - 1, at)); draw(liveFrame(replayTable(replay, at), null, { hands: S.hands, seen: places })); if (auto && at < n - 1) timer = setTimeout(() => { at++; past(); }, 700); }
 const show = n => { if (demo()) return frame(n); if (replay && game === 'live') { at = n; past(); } };
-const keep = () => { if (!embed) try { localStorage.setItem('magic-steve-stream', JSON.stringify({ hands: S.hands, cam: S.cam, talk: S.talk })); } catch { /* private window */ } };
+const keep = () => { try { localStorage.setItem('magic-steve-stream', JSON.stringify({ hands: S.hands, cam: S.cam, talk: S.talk })); } catch { /* private window */ } };
 const again = () => { keep(); demo() ? draw(demoFrame(at)) : live(); bar(); };
 document.addEventListener('click', e => { const d = e.target.closest('#mock [data-hands], #mock [data-camera], #mock [data-chatter]')?.dataset; if (!d) return; if (d.hands) S.hands = HANDS[S.hands] ?? 'auto'; if (d.camera) S.cam = !S.cam; if (d.chatter) S.talk = !S.talk; again(); });
 function go(v) { clearTimeout(timer); close(); const st = v !== 'setup'; $('#setup').hidden = $('#dealbar').hidden = st; $('#stage').hidden = !st; document.body.style.overflow = st ? 'hidden' : ''; history.replaceState(null, '', `${location.search}#${v}`); drawn.id = null; if (st) { game = v; at = 0; auto = true; if (demo()) frame(0); else live(); } else { if (S.board === 'bench') S.board = 'duel'; setup(); } bar(); }
@@ -430,18 +428,11 @@ function hover(e) {
 }
 $('#stage').addEventListener('mouseover', e => { const t = e.target.closest('[data-list], .c[data-k], .t[data-k], .stackbox [data-k]'); if (t !== over) hover(t); });
 $('#stage').addEventListener('mouseleave', () => hover(null));
-/* Inside the cockpit (?embed=1) the cockpit sends the table, live or recorded, and hears which offered card was clicked. */
-if (embed) {
-  document.body.classList.add('embed'); Object.assign(S, { hands: 'all', cam: false, talk: true });
-  addEventListener('message', e => { if (e.origin !== location.origin || e.source !== parent || e.data?.type !== 'board') return; table = e.data.table; picks = { can: new Set(e.data.can), on: new Set(e.data.on) }; live(); });
-  $('#stage').addEventListener('click', e => { const ids = e.target.closest('[data-ids]')?.dataset.ids.split(' ').filter(x => picks.can.has(x)); if (ids?.length) parent.postMessage({ type: 'board-pick', id: ids.find(x => !picks.on.has(x)) ?? ids[0] }, location.origin); });
-}
 let rs; addEventListener('resize', () => { clearTimeout(rs); rs = setTimeout(() => { if (!$('#stage').hidden && F && !F.waiting) draw(F); }, 200); });
-if (!embed) try { const kept = JSON.parse(localStorage.getItem('magic-steve-stream')); if (kept) Object.assign(S, { hands: kept.hands in HANDS ? kept.hands : 'auto', cam: kept.cam === true, talk: kept.talk !== false }); } catch { /* first visit */ }
+try { const kept = JSON.parse(localStorage.getItem('magic-steve-stream')); if (kept) Object.assign(S, { hands: kept.hands in HANDS ? kept.hands : 'auto', cam: kept.cam === true, talk: kept.talk !== false }); } catch { /* first visit */ }
 const old = new URLSearchParams(location.search).get('replay');
-if (old) fetch(`/api/magic/history?id=${encodeURIComponent(old)}`).then(r => r.json()).then(h => { if (h.observations?.length) replay = h; go('live'); const n = Number(new URLSearchParams(location.search).get('at')); if (n) { auto = false; show(n); } }); else listen();
+if (old) fetch(`/api/magic/history?id=${encodeURIComponent(old)}`).then(r => r.json()).then(h => { if (h.observations?.length) replay = h; go('live'); const q = new URLSearchParams(location.search), n = Number(q.get('at')) || (replay ? boardAt(replay, Number(q.get('decision'))) : 0); if (n) { auto = false; show(n); } }); else listen();
 go(TABS.some(([k]) => k === location.hash.slice(1)) ? location.hash.slice(1) : 'live');
-if (embed) parent.postMessage({ type: 'board-ready' }, location.origin);
 </script>
 </body>
 </html>

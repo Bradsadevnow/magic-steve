@@ -20,10 +20,7 @@ if (typeof document !== 'undefined') {
   bar.className = 'btn sm glitter-btn';
   bar.style.cssText = 'position:fixed;right:14px;bottom:14px;z-index:90;box-shadow:0 6px 22px #000a';
   bar.hidden = true;
-  // The Coach box lists his open choices, and Brad doesn't coach the one he's playing against.
-  const style = document.createElement('style');
-  style.textContent = 'body.hand-covered #pp-coach-panel, body.hand-covered #pp-coach-pill { display: none !important; }';
-  document.body.append(style, bar);
+  document.body.append(bar);
   let playing = false, shown = false, names = [], asked = 0;
   const said = new Map();   // node -> what it really says, and what it was changed to
 
