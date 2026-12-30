@@ -1831,9 +1831,9 @@ async function playGameLoop({
       row.outcome = next ? 'attack_continues' : 'attack_continue_failed';
       row.decided_by = 'runtime';
       row.first_attempt_valid = null;
-    } else if (startingPick(p, 'Steve', first)) {
+    } else if (startingPick(p, seatName, first)) {
       // Environment 107: the loser of the last game chooses, and Steve won it.
-      const move = validateReply({ choice: startingPick(p, 'Steve', first) }, p);
+      const move = validateReply({ choice: startingPick(p, seatName, first) }, p);
       const why = `${first} lost the last game, so ${first} starts.`;
       const r = await warden.act('table_runtime', move.verb, move.args, why);
       captureExecution('runtime', r, null, move);

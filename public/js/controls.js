@@ -183,13 +183,6 @@ const harnessLab = new HarnessLab(document, {
 });
 const magicTable = new MagicTable(document, {
   onTalk: open => steveDock.talk(open),
-  onWorkshop: async (id, version) => { showView('workshop', { skipWorkshopRefresh: true }); await workshop.open(id, version); },
-});
-document.getElementById('commander-replays')?.addEventListener('click', () => {
-  showView('nerdstats');
-  const picker = document.getElementById('stats-replay-game');
-  picker?.scrollIntoView({ block: 'center' });
-  picker?.focus({ preventScroll: true });
 });
 const workshopPanel = document.getElementById('workshop-panel');
 const workshopMemorySubview = document.getElementById('workshop-memory-subview');
@@ -530,11 +523,12 @@ function renderChatTitle(name) {
   heading.append(chip);
 }
 
-/** A deck or match card in the chat was clicked: fill the Table's setup and show it. Dealing stays Brad's. */
+/** A deck or match card in the chat was clicked: fill New game at the Table and show it. Dealing stays Brad's. */
 function setUpFromChat(pick) {
   if (magicTable.table?.active) { showView('table'); return; }
-  showView('table');
-  magicTable.applySuggestion(pick);
+  const want = new URLSearchParams();
+  for (const side of ['steve', 'opp']) if (pick[side]) want.set(side, pick[side].ref ?? pick[side].name ?? pick[side]);
+  window.open(`/stream.html?${want}#setup`, 'steve-stream');
 }
 
 let lastAssistantId = null;
@@ -1413,7 +1407,9 @@ syncMemorySettings();
 
 // The Table is home; ?view= opens another tab.
 const startParams = new URLSearchParams(window.location.search);
-showView(startParams.get('view') || 'table');
+const startDeck = startParams.get('view') === 'workshop' ? startParams.get('deck') : null;   // the Table's ✎ opens a deck here
+showView(startParams.get('view') || 'table', { skipWorkshopRefresh: Boolean(startDeck) });
 if (startParams.get('table')) magicTable.setScreen(startParams.get('table'));
+if (startDeck) void workshop.open(startDeck);
 
 connectWebSocket();

@@ -115,9 +115,9 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
     // Four-player Commander (2026-12-21): the chosen opponent plus two more XMage bots, named in pod_opponents or dealt
     // at random from the stock Commander decks, never Steve's deck or a deck already seated.
     const pod = input.pod === true && format === 'commander';
-    // Brad's own seat (2026-12-24) is dealt from the Play page, one game at a time.
+    // Brad's own seat (2026-12-24) is dealt from the Table, one game at a time.
     const brad = input.opponent_pilot === 'brad';
-    if (brad && (batch || pod || run !== 'benchmark')) throw new Error('A game against you is a single duel, dealt from the Play page.');
+    if (brad && (batch || pod || run !== 'benchmark')) throw new Error('A game against you is a single duel, dealt from the Table.');
     // An agent answers one question at a time, by hand: never a batch, and only across from a seat that waits for it.
     if (input.provider === 'agent' && !brad) throw new Error('An agent can only play Steve in a single duel against the other chair.');
     const guest = brad ? guestName(input.opponent_name) : null;
@@ -133,6 +133,11 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
       podDecks = refs.map(ref => ({ ref, deck: workshop.resolveDeck ? workshop.resolveDeck(ref, choices, format) : workshop.resolveCommander(ref, choices) }));
     }
     const pilot = await pinPilot(input.provider, input.model, input.thinking);
+    // The other chair's own brain (2026-12-30, Brad: Gemma against GPT). Without one it plays on Steve's, as it always did.
+    const across = input.opponent_pilot === 'steven' && input.opponent_brain ? input.opponent_brain : null;
+    if (across && !['local', 'openai'].includes(across.provider)) throw new Error('The other chair needs a local model or GPT.');
+    const acrossPilot = across ? await pinPilot(across.provider, across.model, across.thinking) : null;
+    if (acrossPilot && pilot.provider === 'local' && acrossPilot.provider === 'local' && pilot.model !== acrossPilot.model) throw new Error('Unsloth keeps one local model loaded at a time, so two different local models can\'t share a table.');
     // On by default (2026-12-20): Brad wants built features running, not parked behind switches nobody flips. Rules on the Table ran in 1 of 145 games.
     const rulesData = input.rules === false ? null : loadRules();
     if (input.rules === true && !rulesData) throw new Error('Build the rules index in Workshop or turn off Rules on the Table.');
@@ -150,6 +155,9 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
     const emptyChosen = input.deck_memory === 'empty';
     const pinnedRevision = steve.deckId && !emptyChosen ? readDeckMemory({ deckId: steve.deckId, branch: memoryBranch }).revision : 0;
     const memoryMode = pinnedRevision > 0 ? 'pinned' : 'empty';
+    // His memory is his deck's, read and never written. Leaving it out means none, like the Steven of before.
+    const acrossRevision = across?.deck_memory === 'latest' && opponent.deckId ? readDeckMemory({ deckId: opponent.deckId, branch: memoryBranch }).revision : 0;
+    const acrossSeat = across && { pilot: acrossPilot, emptyMemory: !(acrossRevision > 0), pinnedRevision: acrossRevision, library: across.shared === true ? structuredClone(snapshotKnowledge()) : [] };
     const recallConfig = structuredClone(input.recall_config ?? getRecallConfig());
     const promptMode = input.prompt_mode ?? recallConfig?.promptMode ?? 'modular';
     const retrievalMode = input.retrieval_mode ?? recallConfig?.retrievalMode ?? 'hybrid';
@@ -173,6 +181,7 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
     const opponentPilot = brad ? 'brad' : input.opponent_pilot === 'steven' ? 'steven' : 'xmage';
     const tactical = tacticalMode(input.tactical_review ?? DEFAULT_TACTICAL_REVIEW) ?? 'off';
     const setup = { format, steve: input.steve, opponent: input.opponent, opponent_pilot: opponentPilot, ...(guest && guest !== 'Brad' && { opponent_name: guest }),
+      ...(across && { opponent_brain: { provider: acrossPilot.provider, model: acrossPilot.model, deck_memory: across.deck_memory === 'latest' ? 'latest' : 'empty', shared: across.shared === true } }),
       ...(pod && { pod: true, pod_opponents: podSeats.map(p => p.ref) }), provider: pilot.provider, count, run, temperature, rules, shared,
       deck_memory: emptyChosen ? 'empty' : 'latest', review: input.review !== false,
       tactical_review: tactical,
@@ -189,6 +198,9 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
         model: pilot.model, provider: pilot.provider, temperature: pilot.provider === 'local' ? temperature : null,
         thinking: pilot.thinking, max_tokens: pilot.maxTokens,
         deck_memory: { mode: memoryMode, deck_id: steve.deckId ?? null, branch: memoryBranch, revision: pinnedRevision },
+        ...(acrossSeat && { opponent_brain: { provider: acrossPilot.provider, model: acrossPilot.model, inference_endpoint: acrossPilot.endpoint ?? null, temperature: acrossPilot.provider === 'local' ? temperature : null,
+          thinking: acrossPilot.thinking, max_tokens: acrossPilot.maxTokens, deck_memory: { mode: acrossSeat.emptyMemory ? 'empty' : 'pinned', deck_id: opponent.deckId ?? null, branch: memoryBranch, revision: acrossRevision },
+          knowledge_revisions: acrossSeat.library.map(({ id, revision }) => ({ id, revision })) } }),
         recall_config: recallConfig,
         prompt_mode: promptMode,
         retrieval_mode: retrievalMode,
@@ -202,7 +214,7 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
       input: { mode: 'knowledge', run_mode: run, launch: true, file, rules, temperature, ...(opponentPilot !== 'xmage' && { opponent: opponentPilot }), ...(guest && guest !== 'Brad' && { opponent_name: guest }),
         tactical_review: tactical,
         calibration, paused: calibration || input.paused === true, review: calibration || input.review !== false },
-      table: { format, deck: steve, opponent, files, ...(pod && { pod: podSeats.map(p => ({ deck: p.deck, file: p.file.file, name: p.name })), opponentName: botName(opponent, 1) }), pilot, rulesData, library, emptyMemory: memoryMode === 'empty', memoryBranch, pinnedRevision, recallConfig, promptMode, retrievalMode, policyMode, knowledgeRouting, pinnedPrompts, promptSha, sequences },
+      table: { format, deck: steve, opponent, files, ...(pod && { pod: podSeats.map(p => ({ deck: p.deck, file: p.file.file, name: p.name })), opponentName: botName(opponent, 1) }), pilot, ...(acrossSeat && { across: acrossSeat }), rulesData, library, emptyMemory: memoryMode === 'empty', memoryBranch, pinnedRevision, recallConfig, promptMode, retrievalMode, policyMode, knowledgeRouting, pinnedPrompts, promptSha, sequences },
     };
   }
 
@@ -216,7 +228,7 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
     } finally { openingCalibration = false; opening = false; }
   }
 
-  const INCOMPLETE_ENDS = ['stopped', 'decision_cap', 'bridge_errors', 'numeric_recovery_stopped', 'stalled', 'model_unreachable'];
+  const INCOMPLETE_ENDS = ['stopped', 'decision_cap', 'bridge_errors', 'numeric_recovery_stopped', 'stalled', 'model_unreachable', 'seat_failed'];
 
   /** One game of a run: plays it, records it in run.games, and returns the record plus whether the run must halt. */
   async function playOne(run, match, extra = {}, first = null) {
@@ -226,14 +238,17 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
     if (run.kind === 'seats') table.playing(game.id);
     write(run);
     await game.done;
-    const end = game.result?.end_reason;
+    // One seat's failure stops the other's loop too, so its own ending reads "stopped". The match block says what really broke.
+    const broken = game.match?.status === 'incomplete' && game.match.failure_kind !== 'stopped' ? game.match.failure_kind : null;
+    const end = broken ? broken === 'model' ? 'model_unreachable' : 'seat_failed' : game.result?.end_reason;
     const completed = game.status === 'finished' && Boolean(game.result?.winner) && Boolean(game.result?.events) &&
       !INCOMPLETE_ENDS.includes(end);
     const usage = totals => (totals?.prompt_tokens ?? 0) + (totals?.completion_tokens ?? 0);
     const record = { id: game.id, ...extra, status: completed ? 'completed' : 'interrupted',
       winner: completed ? game.result.winner : null, end: end ?? null, error: game.error,
       ...(game.filed && { filed: game.filed }),
-      decisions: game.totals?.decisions ?? null, decision_tokens: usage(game.totals), planning_tokens: usage(game.totals?.planning) };
+      decisions: game.totals?.decisions ?? null, decision_tokens: usage(game.totals), planning_tokens: usage(game.totals?.planning),
+      ...(game.steven && { opponent_decisions: game.steven.totals?.decisions ?? null, opponent_tokens: usage(game.steven.totals) + usage(game.steven.totals?.planning) }) };
     run.games.push(record);
     run.current = null;
     write(run);
@@ -243,7 +258,7 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
     const previous = run.games.at(-2);
     // A model that stopped answering gets one more game, in case it was an outage; twice in a row ends the run.
     const gone = end === 'model_unreachable' && previous?.end === end;
-    if (gone) run.error = `The model stopped answering in two games in a row: ${game.result?.model_error ?? 'no reply'}`;
+    if (gone) run.error = `The model stopped answering in two games in a row: ${game.result?.model_error ?? game.match?.reason ?? 'no reply'}`;
     const halt = gone || end === 'numeric_recovery_stopped' || (broke && (!(record.decisions > 0) || previous?.status === 'interrupted'));
     return { record, halt };
   }
@@ -363,18 +378,19 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
 
   /**
    * A match for two seats (seat-match.mjs): deal, score, and deal again until one has the majority. It is saved like any
-   * other run, so Run Setup lists it. Void games stay in the record with the reason and are played again.
+   * other run, so the Table's Bench lists it. Void games stay in the record with the reason and are played again.
    */
   async function startMatch(input) {
     if (busy()) throw new Error('The Table is busy.');
     const bestOf = Number(input.best_of ?? 1);
     if (!BEST_OF.includes(bestOf)) throw new Error('A match is best of 1, 3, 5 or 7.');
-    if (input.opponent_pilot !== 'brad') throw new Error('A match needs someone in the chair across from Steve.');
+    if (!['brad', 'steven'].includes(input.opponent_pilot)) throw new Error('A match needs someone in the chair across from Steve.');
+    const twin = input.opponent_pilot === 'steven';   // Steve's reasoning in both chairs, so nobody has to sit down
     opening = true;
     try {
       const pinned = await pin({ ...input, run: 'benchmark' }, false);
       const { steve, opponent } = pinned.settings.seats;
-      const guest = pinned.setup.opponent_name ?? 'Brad';
+      const guest = twin ? 'Steven' : pinned.setup.opponent_name ?? 'Brad';
       const agent = pinned.setup.provider === 'agent';
       const score = { ref: opponent.ref, name: opponent.name, steve_ref: steve.ref, steve_name: steve.name, steve: 0, opponent: 0, games: [], status: 'playing', round: 1 };
       const run = { id: randomUUID(), kind: 'seats', status: 'running', started_at: new Date().toISOString(), current: null,
@@ -383,7 +399,7 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
         matches: [score], games: [], notes: [], talk: [] };
       const seats = createSeatMatch({ id: run.id, bestOf, onChange: () => { try { onMatch(); } catch { /* a viewer never stops a match */ } },
         // Brad just pressed Deal, so he is here for the first game. After that his page asks him, as an agent is asked.
-        seats: { steve: { name: 'Steve', plays: pinned.settings.model, deck: steve.name, auto: !agent }, guest: { name: guest, deck: opponent.name, here: guest === 'Brad' } } });
+        seats: { steve: { name: 'Steve', plays: pinned.settings.model, deck: steve.name, auto: !agent }, guest: { name: guest, deck: opponent.name, here: guest === 'Brad', ...(twin && { auto: true, plays: pinned.settings.opponent_brain?.model ?? pinned.settings.model }) } } });
       write(run);
       active = run;
       table = seats;

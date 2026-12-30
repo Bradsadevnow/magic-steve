@@ -1,4 +1,4 @@
-// What the game is asking Brad, in the page's words. No drawing here, so it can be tested on its own.
+// What the game is asking Brad, in the Table's words. No drawing here, so it can be tested on its own.
 
 /** Which way the page asks this prompt. */
 export function promptKind(p) {
@@ -8,7 +8,8 @@ export function promptKind(p) {
   if (p.response_type === 'multi_amount') return 'split';
   if (p.response_type === 'amount') return 'amount';
   if (/^GAME_PLAY_X?MANA$/u.test(p.action_type)) return 'mana';
-  if (p.action_type === 'GAME_TARGET') return 'target';
+  // XMage asks this as a target, and with no words on the board nobody knew to click a name (Brad, 2026-12-30).
+  if (p.action_type === 'GAME_TARGET') return /starting player/iu.test(p.message) && (p.choices ?? []).length === 2 && p.choices.every(c => c.target_type === 'player') ? 'start' : 'target';
   if (p.action_type === 'GAME_ASK' && /^Mulligan/iu.test(p.message)) return 'mulligan';
   if (p.response_type === 'boolean') return 'ask';
   return 'pick';

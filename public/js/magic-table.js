@@ -1,8 +1,8 @@
 /** Steve's side of the Table, in the cockpit: every decision, his Planner, his memory and the setup. The board is its own
  * tab (/stream.html), so a game is only ever drawn in one place (2026-12-30). This renders the server's snapshot and owns
  * no game state. */
+import { shortModel } from './table-plan.js';
 import { burstFrom, victory } from './sparkle.js';
-import { RunSetup } from './run-setup.js';
 import { LiveRecall, RecallTuning } from './live-recall.js';
 import { MemoryInspector } from './memory-inspector.js';
 import { outcomeText } from './task-scheduler.js';
@@ -29,12 +29,12 @@ const OUTCOME_LABEL = {
   invalid_fallback: 'runtime passed', runtime_forced: 'runtime picked', auto_passed: 'auto-pass', brad_chose: 'your pick', brad_passed: 'you passed',
 };
 
-const SCREENS = ['mind', 'planner', 'memory', 'setup'];
+const SCREENS = ['mind', 'planner', 'memory'];
 
 export class MagicTable {
   /** hooks (2026-12-13, the Steve dock): onLive(running) when a game starts or stops running, onTalk(open) when a
    * talk-through opens or is put away. */
-  constructor(document, { onLive = null, onTalk = null, onWorkshop = async () => {} } = {}) {
+  constructor(document, { onLive = null, onTalk = null } = {}) {
     doc = document;
     this.hooks = { onLive, onTalk };
     this.wasLive = false;
@@ -63,7 +63,6 @@ export class MagicTable {
     this.lock = get('table-lock');
     this.unlocked = null;   // the game he chose to look inside anyway
     get('table-unlock')?.addEventListener('click', () => { this.unlocked = this.table?.game?.id ?? null; this.showScreen(); });
-    this.screenSetup = get('table-screen-setup');
     this.screenMemory = get('table-screen-memory');
     this.screenBtnMemory = get('table-screen-btn-memory');
     const inspectorRoot = get('memory-inspector');
@@ -74,18 +73,11 @@ export class MagicTable {
     }) : null;
     this.screenBtnMind = get('table-screen-btn-mind');
     this.screenBtnPlanner = get('table-screen-btn-planner');
-    this.screenBtnSetup = get('table-screen-btn-setup');
     this.brainBtn = get('table-brain-toggle');
     this.brain = 'local';
     this.hasOpenAi = false;
     this.brainBtn?.addEventListener('click', () => void this.toggleBrain());
     void this.loadBrain();
-    this.commanderSetup = get('run-shapes') ? new RunSetup(document, {
-      request: (...args) => this.api(...args),
-      onDeal: table => { this.render(table); this.setScreen('mind'); },
-      onWorkshop,
-      onWatch: () => globalThis.open?.('/stream.html', 'steve-stream'),
-    }) : null;
     this.stopBtn = get('table-stop');
     this.table = null;
     this.lastDecision = 0;
@@ -132,7 +124,7 @@ export class MagicTable {
     return data;
   }
 
-  screenButton(name) { return { mind: this.screenBtnMind, planner: this.screenBtnPlanner, memory: this.screenBtnMemory, setup: this.screenBtnSetup }[name]; }
+  screenButton(name) { return { mind: this.screenBtnMind, planner: this.screenBtnPlanner, memory: this.screenBtnMemory }[name]; }
 
   setScreen(screen) {
     this.screen = SCREENS.includes(screen) ? screen : 'mind';
@@ -144,8 +136,8 @@ export class MagicTable {
 
   /** One screen at a time. While Brad plays Steve, the ones that would give his hand away are covered (2026-12-30). */
   showScreen() {
-    const locked = this.screen !== 'setup' && this.playingHim() && this.unlocked !== this.table.game.id;
-    const panels = { mind: this.screenMind, planner: this.screenPlanner, memory: this.screenMemory, setup: this.screenSetup };
+    const locked = this.playingHim() && this.unlocked !== this.table.game.id;
+    const panels = { mind: this.screenMind, planner: this.screenPlanner, memory: this.screenMemory };
     for (const name of SCREENS) {
       const on = name === this.screen;
       if (panels[name]) panels[name].hidden = !on || locked;
@@ -155,17 +147,9 @@ export class MagicTable {
     if (this.lock) this.lock.hidden = !locked;
     doc.body?.classList?.toggle('playing-steve', this.playingHim() && this.unlocked !== this.table.game.id);   // Cognition shows the same things
     this.memoryInspector?.setVisible(this.screen === 'memory' && !locked);
-    this.commanderSetup?.setVisible(this.screen === 'setup');
     // The Planner's own page. Away from it the frame is empty, so nothing keeps asking the server.
     const planner = this.screen === 'planner' && !locked && !this.root?.hidden;
     if (this.plannerFrame && planner !== this.plannerOpen) { this.plannerOpen = planner; this.plannerFrame.src = planner ? '/planner.html?embed=1' : 'about:blank'; }
-  }
-
-  async applySuggestion({ steve, opp, run } = {}) {
-    this.setScreen('setup');
-    const setup = this.commanderSetup;
-    if (!setup) return;
-    try { await setup.suggest({ steve, opp, run }); } catch (error) { setup.say(error.message); }
   }
 
   applyBrainUpdate({ brain, hasOpenAi, openai_model, local_model } = {}) {
@@ -178,7 +162,7 @@ export class MagicTable {
 
   /**
    * The brain button names the model actually playing (2026-12-22: it read "✨ OpenAI" while a batch played on
-   * Gemma, because a batch pins its own pilot from Setup). During a game it shows that game's model; between games,
+   * Gemma, because a run pins its own pilot when it is dealt). During a game it shows that game's model; between games,
    * the model the toggle will deal with next. Clicking still flips the toggle, which only affects the next game.
    */
   renderBrain() {
@@ -227,7 +211,6 @@ export class MagicTable {
     const live = table.active;
     const running = Boolean(live && g?.status === 'running');
     if (running !== this.wasLive) { this.wasLive = running; this.hooks.onLive?.(running); }
-    this.commanderSetup?.setLive(Boolean(live));
     if (this.topline) this.topline.hidden = !g;
     if (this.stopBtn) this.stopBtn.hidden = !live;
     this.status.textContent = this.statusText(table);
@@ -377,7 +360,7 @@ export class MagicTable {
 
   statusText(table) {
     const g = table.game;
-    if (!g) return 'No game yet. Deal one in Setup.';
+    if (!g) return 'No game yet. Deal one at the Table.';
     const ctx = readContext(table.pending?.context);
     const where = ctx.turn ? `Turn ${ctx.turn} · ${ctx.phase}${ctx.player ? ` (${ctx.player})` : ''}` : '';
     const how = g.calibration ? 'Calibration · memory and knowledge held' : `${g.mode} · ${g.run_mode}`;
@@ -385,9 +368,9 @@ export class MagicTable {
     if (g.status === 'failed') return `The game failed: ${g.error}`;
     if (g.status === 'finished') {
       const r = g.result || {};
-      const who = r.winner === 'steve' ? 'Steve won! 🎉' : r.winner === 'opponent' ? 'Steve lost.' : 'Game over.';
+      const who = r.end_reason === 'stopped' ? 'The game was stopped.' : r.winner === 'steve' ? 'Steve won! 🎉' : r.winner === 'opponent' ? 'Steve lost.' : 'Game over.';
       const filed = g.filed ? (g.filed.ok === false ? ` Not filed: ${g.filed.error}` : ` Filed for learning (conversation #${g.filed.exchangeId}).`) : '';
-      return `${who} (${r.end_reason}) · ${how}.${filed}`;
+      return `${who}${r.end_reason === 'stopped' ? '' : ` (${r.end_reason})`} · ${how}.${filed}`;
     }
     const paused = table.controls?.paused
       ? (g.run_mode === 'autonomous' && table.controls.paused_at == null ? ' · pause queued' : ' · ⏸ paused')
@@ -453,7 +436,7 @@ export class MagicTable {
     strip.dataset.key = key;
     strip.classList.toggle('is-thinking', s.status === 'running' && Boolean(s.pending));
     strip.classList.toggle('is-incomplete', match?.status === 'incomplete' || s.status === 'failed');
-    const chip = el('a', 'mtg-steven-chip', '✦ vs Steven');
+    const chip = el('a', 'mtg-steven-chip', `✦ vs Steven${s.model && s.model !== table.game?.model ? ` · ${shortModel(s.model)}` : ''}`);
     chip.href = '/planner.html?split=1';
     chip.target = 'steve-planner-split';
     chip.rel = 'noopener';

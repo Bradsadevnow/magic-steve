@@ -1,7 +1,8 @@
 {
   "name": "steve-v2",
   "version": "1.0.0",
-  "description": "",
+  "description": "A Magic: The Gathering table where the players can be AI.",
+  "license": "MIT",
   "main": "server/index.mjs",
   "scripts": {
     "start": "node --env-file-if-exists=.env.local server/index.mjs",

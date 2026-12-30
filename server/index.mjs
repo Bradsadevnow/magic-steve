@@ -743,12 +743,13 @@ const server = http.createServer(async (req, res) => {
       local_models: local.models ?? [],
       local_default: defaultLocalModel(local.models ?? [], getPublicLlmConfig().model),
       openai_model: getOpenAiConfig()?.chatModel ?? null,
+      seat_script: path.join(ROOT_DIR, 'tools', 'seat.mjs').replaceAll('\\', '/'),   // for the Table's agent invites
     };
     if (reqUrl.searchParams.get('ready') === '1') return sendJson(res, 200, readiness);
     // No page reads a scorecard or recent games from here, so no old game is opened (2026-12-26: it took the server down).
     return sendJson(res, 200, { ...readiness, scores: summarizeScores(readScores()) });
   }
-  // Brad's seat across from Steve (2026-12-24): what /play.html shows and sends.
+  // Brad's seat across from Steve (2026-12-24): what the Table (/stream.html) shows and sends when he plays.
   if (pathname.startsWith('/api/play/')) {
     if (!isLocalRequest(req) || (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`)) {
       return sendJson(res, 403, { ok: false, error: 'The table is local only.' });
@@ -783,7 +784,7 @@ const server = http.createServer(async (req, res) => {
   }
   if (pathname.startsWith('/api/commander/')) {
     if (!isLocalRequest(req) || (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`)) {
-      return sendJson(res, 403, { ok: false, error: 'Commander Setup is local only.' });
+      return sendJson(res, 403, { ok: false, error: 'The table is local only.' });
     }
     const action = pathname.slice('/api/commander/'.length);
     const answer = fields => sendJson(res, 200, { ok: true, ...fields });
@@ -1102,7 +1103,7 @@ const server = http.createServer(async (req, res) => {
       }
       if (req.method === 'POST' && pathname === '/api/magic/harness/import') {
         const name = String(req.headers['x-file-name'] ?? 'import.zip').replace(/[^\w.-]+/gu, '-');
-        if (!/\.zip$/iu.test(name)) return sendJson(res, 400, { ok: false, error: 'Bring a .zip from Run Setup\'s Export.' });
+        if (!/\.zip$/iu.test(name)) return sendJson(res, 400, { ok: false, error: 'Bring a .zip from a run\'s Export at the Table.' });
         const zip = path.join(tmpdir(), `steve-import-${Date.now()}-${name}`);
         let total = 0;
         const out = fsSync.createWriteStream(zip);

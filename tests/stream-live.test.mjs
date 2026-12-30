@@ -38,10 +38,20 @@ test('a duel shows both agents by their own names, both hands, one stack of toke
 
 test('when Brad plays, his opponent’s hand and reasons stay off the screen', () => {
   const { table, play } = duel({ opponent: 'Brad' });
-  const f = liveFrame(table, play);
-  assert.deepEqual(f.players[0].hand, [null]);
-  assert.deepEqual(f.players[1].hand.map(c => c.n), ['Stone Rain', 'Boom']);
+  play.seat.board[0] = { ...table.seat_board[0], is_you: true, hand: play.seat.board[0].hand };
+  play.seat.board.push({ ...table.seat_board[1], is_you: undefined, hand: undefined });
+  play.talk.push({ n: 2, seat: 'steve', text: 'It is.' });
+  const seen = {};
+  assert.deepEqual(liveFrame(table, null, { seen }).players.map(p => p.name), ['Claude', 'Brad'], 'before his seat reports');
+  const f = liveFrame(table, play, { seen, marks: new Map([['p1', { can: true }], ['p11', { on: true }], ['him', { aim: true }]]) });
+  assert.deepEqual(f.players.map(p => [p.name, p.seat]), [['Brad', 'me'], ['Claude', 'him']], 'he sits at the bottom');
+  assert.deepEqual(f.players[0].hand.map(c => c.n), ['Stone Rain', 'Boom']);
+  assert.deepEqual(f.players[1].hand, [null]);
   assert.ok(!JSON.stringify(f).includes('Pestermite'));
+  assert.deepEqual([f.score.won, f.talk.map(l => l.who)], [[0, 1], [0, 1]], 'the score and the talk follow the chairs');
+  assert.equal(f.players[0].cr[0].mark.can, true);
+  assert.deepEqual(f.players[1].cr.map(c => [c.x, Boolean(c.mark)]).sort(), [[1, true], [21, false]].sort(), 'a picked token steps out of its pile');
+  assert.equal(f.players[1].mark.aim, true);
   assert.deepEqual(liveFrame(table, play, { hands: 'none' }).players.flatMap(p => p.hand), [null, null, null]);
 });
 
@@ -57,6 +67,14 @@ test('the other chair’s view is ignored when it belongs to another game', () =
 test('draws are never told, repeats are counted', () => {
   const text = ['Turn 1:', '    - Codex drew Lightning Bolt', '    - Steve cast Opt', '    - Steve activated Exarch', '    - Steve activated Exarch', '    - Codex drew Boom'].join('\n');
   assert.deepEqual(deeds(text, ['Steve', 'Codex']).map(d => [d.did, d.x]), [['cast Opt', 1], ['activated Exarch', 2]]);
+});
+
+test('a stopped game has no winner', () => {
+  const { table, play } = duel({ running: false });
+  table.game.result = { winner: 'opponent', end_reason: 'stopped' };
+  const f = liveFrame(table, play);
+  assert.equal(f.win, null);
+  assert.equal(f.now.why, 'The game stopped early.');
 });
 
 test('a finished game names the winner; a new match shows who is sitting down', () => {
@@ -91,4 +109,30 @@ test('small pieces', () => {
   assert.equal(phaseIndex({ phase: 'End', step: 'End Turn' }), 4);
   assert.equal(identity('Steve', { steve: true, model: 'gpt-5.6-terra' }).name, 'Steve');
   assert.equal(tiles([creature('1', 'Bear'), creature('2', 'Bear', { tapped: true })]).length, 2);
+});
+
+test('the names and faces picked at New game go on the board, and the chair on the left sits at the bottom', () => {
+  const { table, play } = duel();
+  const cast = { faces: { steve: { name: 'Gemma', face: '🐰', c: '#cfaeff' }, guest: { name: 'Codex', face: '🐸', c: '#a6e88f' } }, flip: true };
+  const f = liveFrame(table, play, { cast });
+  assert.deepEqual(f.players.map(p => `${p.face} ${p.name}`), ['🐸 Codex', '🐰 Gemma']);
+  assert.equal(f.players[1].sub, 'Twins', 'the deck stays with its player');
+  assert.deepEqual(f.beams.map(b => b.to), [0], 'and so do the arrow and the score');
+  assert.deepEqual(f.score.won, [0, 1]);
+  assert.match(f.now.do, /attacked with Deceiver Exarch/u);
+  const wait = liveFrame({ game: null }, { match: { id: 'm', phase: 'waiting', games: [], seats: { steve: { name: 'Steve', ready: true }, guest: { name: 'Codex', ready: false } } } }, { cast });
+  assert.deepEqual(wait.players.map(p => [p.name, p.ready]), [['Codex', false], ['Gemma', true]]);
+});
+
+test('two models: both hands and both players’ reasons, each named for its brain', () => {
+  const { table, play } = duel({ opponent: 'Steven' });
+  Object.assign(table.game, { opponent: 'steven', model: 'x/gemma-4-12B' });
+  table.steven = { model: 'gpt-5.6-terra', hand: [{ name: 'Stone Rain' }, { name: 'Boom' }], narration: [{ line: 'Steven cast Boom', why: 'Two lands for one.' }] };
+  table.speechHistory.push({ text: '    - Steven cast Boom' });
+  const f = liveFrame(table, { match: play.match });
+  assert.deepEqual(f.players.map(p => p.name), ['Claude', 'GPT']);
+  assert.deepEqual(f.players[1].hand.map(c => c.n), ['Stone Rain', 'Boom']);
+  assert.deepEqual([f.now.who, f.now.do, f.now.why], [1, 'cast Boom', 'Two lands for one.']);
+  table.steven.model = table.game.model;
+  assert.equal(liveFrame(table, {}).players[1].name, 'Steven', 'the same brain twice keeps his own name');
 });

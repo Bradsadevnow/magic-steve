@@ -1,0 +1,271 @@
+/**
+ * New game, at the Table (/stream.html, 2026-12-30, Brad: "we don't need three places"). The only place a game or a run is
+ * dealt from: pick a board, fill the chairs, deal. The rules about who can sit where are in table-plan.js.
+ */
+import { castFor, chair, CONTROLLERS, formatOf, fresh, inviteFor, planGame, PLAYERS, playsMagic, podBatch, reasons, room, SEATS, SHAPES, shortModel } from './table-plan.js';
+import { liveRun, pastRuns, progress } from './run-results.js';
+
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const FACES = ['🐱', '🦊', '🦉', '🐬', '🐙', '🐰', '🎧', '🤖', '🐸', '🐼', '🦄', '🐉', '👻', '🦇'], COLORS = ['#ff8fce', '#ff9f7a', '#7be8cf', '#8fb6ff', '#a6e88f', '#cfaeff', '#ffd37a', '#ff8296', '#b9b3c9'];
+const read = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }, write = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* private window */ } };
+const PIPS = { W: 'White', U: 'Blue', B: 'Black', R: 'Red', G: 'Green', C: 'Colorless' }, STARS = 'magic_commander_favs';
+const LENGTH = [[1, 'One game'], [3, 'Best of 3'], [5, 'Best of 5'], [7, 'Best of 7']];
+
+/** page: { root, sheet, morph(a, b), toast(text), burst(el, n), go(view), stream: { hands, cam, talk }, changed() } */
+export function createSetup(page) {
+  const { root, sheet } = page, $ = s => root.querySelector(s);
+  let s = tidy(read('magic-table-setup', null)), players = { ...PLAYERS, ...read('magic-table-players', {}) }, cast = read('magic-table-cast', null);
+  let decks = { modern: [], commander: [] }, ready = null, runs = [], runBusy = false, play = null, table = null, dealing = false, trouble = '', offline = '', picked = null, invited = new Set(), poll = null, find = { text: '', arch: '', colors: new Set() }, target = 0;
+
+  /** What was saved, with anything a newer page doesn't know put back to normal. */
+  function tidy(old) {
+    const base = fresh();
+    if (!old?.chairs) return base;
+    const out = { ...base, ...old, format: { ...base.format, ...old.format }, test: { ...base.test, ...old.test } };
+    if (!SEATS[out.board]) out.board = 'duel';
+    if (!SHAPES[out.shape]) out.shape = 'gauntlet';
+    out.chairs = Object.fromEntries(Object.entries(base.chairs).map(([b, seats]) => [b, seats.map((c, i) => { const was = old.chairs[b]?.[i]; return was && CONTROLLERS[was.ctl] ? { ...c, ...was, decks: { modern: was.decks?.modern ?? [], commander: was.decks?.commander ?? [] } } : c; })]));
+    return out;
+  }
+  const chairs = () => s.chairs[s.board], format = () => formatOf(s), legal = () => decks[format()], byRef = ref => legal().find(d => d.ref === ref);
+  const art = d => `style="background-image:url('${esc(d.art || `/api/magic/art?name=${encodeURIComponent(d.cover || d.commander || d.name).replace(/'/g, '%27')}`)}')"`;
+  const save = () => write('magic-table-setup', s), changed = () => { trouble = ''; save(); draw(); };
+  const showing = () => !root.hidden;
+
+  async function api(path, body) {
+    const res = await fetch(path, body === undefined ? undefined : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const data = await res.json().catch(() => ({ ok: false, error: 'The server didn’t answer.' }));
+    if (!data.ok) throw new Error(data.error || 'That didn’t work.');
+    return data;
+  }
+  async function loadDecks() {
+    const [modern, commander] = await Promise.all(['modern', 'commander'].map(f => api(`/api/commander/decks?format=${f}`)));
+    decks = { modern: modern.choices.filter(d => d.legal !== false), commander: commander.choices.filter(d => d.legal !== false) };
+    for (const seats of Object.values(s.chairs)) for (const c of seats) for (const f of ['modern', 'commander']) c.decks[f] = c.decks[f].filter(ref => decks[f].some(d => d.ref === ref));
+  }
+  const loadReady = async () => { ready = await api('/api/magic/setup-status?ready=1'); };
+  const loadRuns = async () => { const r = await api('/api/commander/runs'); runs = r.runs; runBusy = r.busy; };
+  const each = async (...jobs) => { const failed = (await Promise.allSettled(jobs.map(j => j()))).find(r => r.status === 'rejected'); offline = failed ? 'The server isn’t answering. Is Steve running?' : ''; if (failed && !(failed.reason instanceof TypeError)) offline = failed.reason.message; draw(); };
+
+  // ---------- what is happening at the table ----------
+  const gameOn = () => ['starting', 'running'].includes(play?.game?.status ?? '') || Boolean(table?.active);
+  const waiting = () => (play?.match?.phase === 'waiting' ? play.match : null);
+  /** A match this page dealt, whose agents are still sitting down. Its chairs stay as they were dealt. */
+  const ours = () => (waiting() && cast?.match === waiting().id && s.board === 'duel' ? waiting() : null);
+  const busy = () => dealing || gameOn() || Boolean(waiting()) || runBusy;
+
+  /** Two models may both use Steve's reasoning. An agent can't yet, so when chair i takes it, an agent across plays on its own. `asked`: he pressed the button himself, so it isn't undone. */
+  function settle(i, asked = false) {
+    const c = chairs()[i], other = chairs()[1 - i];
+    if (s.board !== 'duel' || !reasons(c) || !reasons(other)) return;
+    const flip = other.ctl === 'agent' ? 1 - i : c.ctl === 'agent' && !asked ? i : null;
+    if (flip != null) { chairs()[flip].harness = 'direct'; invited.delete(flip); }
+  }
+
+  // ---------- drawing ----------
+  const seg = (key, value, opts, extra = '') => `<span class="seg" role="group">${opts.map(([v, l, tip]) => `<button data-set="${key}" data-v="${v}"${extra} aria-pressed="${String(value) === String(v)}"${tip ? ` title="${esc(tip)}"` : ''}>${l}</button>`).join('')}</span>`;
+  const face = c => `<span class="face" style="--c:${c.c}" aria-hidden="true">${c.face}</span>`;
+  const plays = c => (c.ctl === 'api' ? ready?.openai_model ?? 'OpenAI' : c.ctl === 'local' ? shortModel(c.model ?? ready?.local_default ?? 'Local model') : c.ctl === 'xmage' ? 'Its own built-in AI' : c.ctl === 'human' ? 'You, at this table' : 'Joins with an invite');
+  const pips = colors => `<span class="pips">${[...(colors || 'C')].filter(x => PIPS[x]).map(x => `<i class="pip ${x}"></i>`).join('')}</span>`;
+
+  function deckPart(c, i) {
+    const list = c.decks[format()].map(byRef).filter(Boolean).slice(0, room(s, i));
+    if (room(s, i) > 1) return `<div class="many"><div class="line"><b>${list.length} deck${list.length === 1 ? '' : 's'}</b><span><button class="pill" data-some="${i}">🎲 Random 8</button> <button class="pill" data-clear="${i}"${list.length ? '' : ' disabled'}>Clear</button></span></div>
+      <div class="chips">${list.map(d => `<button class="dk" data-drop="${i}" data-ref="${esc(d.ref)}" title="Take ${esc(d.name)} out"><span class="art" ${art(d)}></span><b>${esc(d.name)}</b></button>`).join('')}<button class="dk add" data-deck="${i}">＋ Add decks</button></div></div>`;
+    const dealt = ours() && cast.decks[cast.at_chair.steve === i ? 'steve' : 'guest'][0];   // a surprise is known once it's dealt
+    const d = list[0] ?? (dealt && legal().find(x => x.name === dealt)), bench = s.board === 'bench';
+    return `<div class="deckline"><button class="deck${d ? '' : ' none'}" data-deck="${i}"><span class="art" ${d ? art(d) : ''}>${d ? pips(d.colors) : '🎲'}</span><span><b>${d ? esc(d.name) : bench ? 'Pick a deck' : 'Surprise me'}</b><small>${d ? esc(d.commander || d.archetype || d.strategy || 'Click to change') : bench ? 'Click to choose' : 'A random deck. Click to choose one.'}</small></span></button>
+      ${d?.id ? `<a class="pill" href="/controls?view=workshop&amp;deck=${encodeURIComponent(d.id)}" target="magic-cockpit" title="Open this deck in the Workshop" aria-label="Open ${esc(d.name)} in the Workshop">✎</a>` : ''}</div>`;
+  }
+  function chairHtml(c, i, seatOf) {
+    const locked = Boolean(ours()) || dealing, off = locked ? ' disabled' : '', can = SEATS[s.board][i], agent = c.ctl === 'agent';
+    const models = (ready?.local_models ?? []).filter(playsMagic), pick = c.ctl === 'local' && models.length > 1;
+    const seat = ours()?.seats[seatOf(i)], state = !agent ? '' : seat?.ready ? 'ok' : seat || invited.has(i) ? 'sits' : '';
+    const mem = reasons(c) && c.ctl !== 'agent' ? seg('mem', c.mem, [['off', 'Off', 'Plays with nothing saved'], ['deck', 'Deck notes', 'What was learned playing this deck'], ['shared', 'Shared', 'The shared Magic knowledge'], ['both', 'Both']], ` data-i="${i}"${off}`)
+      : `<span class="na">${reasons(c) ? 'Off. It brings what it knows.' : 'Not used'}</span>`;
+    return `<article class="chair${locked ? ' locked' : ''}" data-k="${s.board}${i}" style="--c:${c.c}"><div class="top"><button class="face" data-look="${i}"${off} title="Change picture and color" aria-label="Change picture and color for chair ${i + 1}">${c.face}</button><div class="who"><input class="name" data-name="${i}" value="${esc(c.name)}" maxlength="14"${off} aria-label="Name for chair ${i + 1}"><div class="kind">${esc(plays(c))}</div></div><button class="pill" data-swap="${i}"${off}>Players</button></div>
+      <fieldset${off}>${deckPart(c, i)}</fieldset>
+      <div class="rowset"><label for="ctl${i}">Who plays</label><span class="${pick ? 'two' : ''}"><select id="ctl${i}" data-sel="ctl" data-i="${i}"${off}>${Object.entries(CONTROLLERS).map(([k, l]) => `<option value="${k}"${c.ctl === k ? ' selected' : ''}${can.includes(k) ? '' : ' disabled'}>${l}${can.includes(k) ? '' : s.board === 'pod' ? ' · soon' : ' · not on the bench'}</option>`).join('')}</select>${pick ? `<select data-sel="model" data-i="${i}"${off} aria-label="Which local model"><option value="">${esc(shortModel(ready.local_default ?? 'Pick a model'))}</option>${models.filter(m => m !== ready.local_default).map(m => `<option value="${esc(m)}"${c.model === m ? ' selected' : ''}>${esc(shortModel(m))}</option>`).join('')}</select>` : ''}</span>
+        <span class="l">Thinks with</span>${agent ? seg('harness', c.harness, [['steve', '🧠 Steve’s reasoning', 'His planner, checks and payment help'], ['direct', 'On its own', 'Reads the table and plays, with no help']], ` data-i="${i}"${off}`) : `<span class="${reasons(c) ? 'brain' : 'na'}">${reasons(c) ? '🧠 Steve’s reasoning' : c.ctl === 'human' ? 'Your own head' : 'XMage’s own AI'}</span>`}
+        <span class="l">Memory</span>${mem}</div>
+      ${agent ? `<div class="status ${state}"><span><i class="dot"></i>${state === 'ok' ? `${esc(c.name)} is seated` : seat ? `Waiting for ${esc(c.name)} to sit down…` : state ? `Invite copied. ${esc(c.name)} sits down once you deal.` : 'Needs an invite'}</span>${state === 'ok' ? '' : `<button class="${state ? 'pill' : 'glow'}" data-invite="${i}">📋 ${state ? 'Copy again' : 'Copy invite'}</button>`}</div>` : ''}</article>`;
+  }
+  /** Rough minutes a game, from the December 23 Gemma gauntlet; Commander and pods run longer, GPT faster. */
+  function estimate(plan) {
+    const n = plan.pairs, batch = s.shape === 'batch', low = n * (batch ? s.games : { 1: 1, 3: 2.5, 5: 4, 7: 5.5 }[s.best]), high = n * (batch ? s.games : s.best);
+    const h = low * (format() === 'commander' ? 12 : 6) * (podBatch(s) ? 2 : 1) * (plan.body.provider === 'openai' ? 0.6 : 1) / 60;
+    return `${n > 1 ? `${n} pairings · ` : ''}${Math.round(low) === high ? `${high} game${high === 1 ? '' : 's'}` : `${Math.round(low)} to ${high} games`} · about ${h < 1 ? `${Math.max(5, Math.round(h * 12) * 5)} minutes` : `${h.toFixed(h < 10 ? 1 : 0)} hours`}${s.repeat && !podBatch(s) ? ' a round, until you stop it' : ''}`;
+  }
+  const onoff = (key, on, text, tip) => `<button class="switch" data-flip="${key}" aria-pressed="${Boolean(on)}"${tip ? ` title="${esc(tip)}"` : ''}><i></i>${text}</button>`;
+  function options() {
+    const t = s.test, st = page.stream;
+    if (s.board === 'bench') return `<section data-k="opts"><h2>Run</h2><div class="opts three">
+      <div class="opt wide"><b>Shape</b><div class="shapes">${Object.entries(SHAPES).map(([k, x]) => `<button data-set="shape" data-v="${k}" aria-pressed="${s.shape === k}"><i>${x.ico}</i><b>${x.name}</b><small>${x.note}</small></button>`).join('')}</div></div>
+      <div class="opt"><b>How many</b>${s.shape === 'batch' ? `<label class="knob">Games <input id="games" type="number" min="1" max="100" value="${s.games}"></label>` : `<span>Each pairing</span>${seg('best', s.best, LENGTH.map(([n]) => [n, n === 1 ? '1' : `Bo${n}`]))}`}${podBatch(s) ? '' : onoff('repeat', s.repeat, 'Repeat until I stop it')}${s.shape === 'batch' && format() === 'commander' && s.chairs.bench[1].ctl === 'xmage' ? onoff('podBatch', s.podBatch, 'Four-player pods', 'Two more XMage bots with random decks') : ''}</div>
+      <div class="opt"><b>Mode</b>${seg('mode', t.mode, [['benchmark', 'Benchmark'], ['autonomous', 'Learning']])}<p>${t.mode === 'benchmark' ? 'Plays to be measured and saves nothing to memory.' : 'Saves what each game taught to the deck’s memory.'}</p></div>
+      <div class="opt"><b>Test settings</b><label class="knob">Temperature <input id="temp" type="number" min="0" max="2" step="0.05" value="${t.temperature}"></label><label class="knob">Tactical review <select id="tactical">${[['both', 'Order and value'], ['sequence', 'Order of plays'], ['valuation', 'Value of resources'], ['off', 'Off']].map(([v, l]) => `<option value="${v}"${t.tactical === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label>${onoff('rules', t.rules, 'Rules on the table')}</div></div></section>`;
+    return `<section data-k="opts"><h2>Match and stream</h2><div class="opts">
+      <div class="opt"><b>Match length</b>${s.board === 'pod' ? '<p>A pod is one game. Last player standing wins.</p>' : seg('best', s.best, LENGTH.map(([n, l]) => [n, n === 1 ? l : `Bo${n}`, l]))}</div>
+      <div class="opt"><b>Hands on stream</b>${seg('hands', st.hands, [['auto', 'Auto'], ['all', 'Show all'], ['none', 'Hide all']])}<p>${{ auto: 'Shows every hand, but hides your opponent’s when you’re playing.', all: 'Viewers see everything. So do you, if you’re playing.', none: 'Card backs only.' }[st.hands]}</p></div>
+      <div class="opt"><b>Camera corner</b>${seg('cam', st.cam, [[false, 'Off'], [true, 'Leave room']])}<p>Keeps the bottom right clear for your camera in StreamYard.</p></div>
+      <div class="opt"><b>Table talk</b>${seg('talk', st.talk, [[true, 'On stream'], [false, 'Hidden']])}</div></div></section>`;
+  }
+  const MINI = { duel: '<div class="mini-b"><i></i><i style="--c:#7be8cf"></i></div>', pod: '<div class="mini-b pod"><i></i><i style="--c:#7be8cf"></i><i style="--c:#8fb6ff"></i><i style="--c:#cfaeff"></i></div>', bench: `<div class="mini-b bench">${[3, 9, 5, 7, 2, 8, 4, 10, 6, 1, 5, 9, 3, 7, 8].map(n => `<i style="--o:${n / 10}"></i>`).join('')}</div>` };
+  const pill = (name, ok, yes, no) => `<span class="state ${ok == null ? '' : ok ? 'ok' : 'bad'}">${name} · ${ok == null ? 'checking' : ok ? yes : no}</span>`;
+  function nowHtml() {
+    const run = liveRun(runs), m = ours();
+    if (m || (!run && !gameOn())) return '';
+    const p = run ? progress(run) : { title: `${table?.game?.deck ?? play?.game?.deck ?? 'A game'} vs ${table?.game?.opponent_deck ?? play?.game?.brad_deck ?? 'the other chair'}`, sub: 'A game is going at the table.', pct: null };
+    return `<section class="now-on" data-k="now"><i class="beat"></i><div><b>${esc(p.title)}</b><small>${esc(p.sub)}</small>${p.pct == null || run.setup.count === 1 ? '' : `<div class="bar"><i style="width:${p.pct}%"></i></div>`}</div><button class="glow" data-watch="1">👀 Watch</button><button class="pill" data-stop="${run ? 'run' : 'game'}"${run?.status === 'stopping' ? ' disabled' : ''}>■ ${run ? 'Stop after this game' : 'Stop the game'}</button></section>`;
+  }
+  function draw() {
+    if (!showing()) return;
+    const plan = planGame(s, { decks: legal(), ready }), m = ours(), b = s.board, cs = chairs(), at = m ? cast.at_chair : plan.at, seatOf = i => (at?.steve === i ? 'steve' : 'guest');
+    const B = [['duel', 'Duel', 'Two chairs, Modern or Commander'], ['pod', 'Commander pod', 'Four chairs, one table'], ['bench', 'Bench', 'Lots of games, nobody watching']], html = cs.map((c, i) => chairHtml(c, i, seatOf));
+    const next = root.cloneNode(false);
+    next.innerHTML = `<header><div><h1>New game</h1><p>Pick a board, fill the chairs, deal.</p></div><div class="states">${pill('XMage', ready?.xmage, 'ready', 'not running')}${pill(esc(ready?.local_default ? shortModel(ready.local_default) : 'Local model'), ready && Boolean(ready.unsloth && ready.local_default), 'ready', 'not loaded')}${pill('GPT', ready?.hasOpenAi, 'ready', 'no key')}</div></header>
+      ${nowHtml()}<section data-k="boards"><div class="boards">${B.map(([k, n, t]) => `<button class="boardpick" data-board="${k}" aria-pressed="${b === k}"${m || dealing ? ' disabled' : ''}>${MINI[k]}<span><b>${n}</b><small>${t}</small></span></button>`).join('')}</div></section>
+      <section data-k="chairs"><div class="line"><h2>Chairs</h2>${b === 'pod' ? '<span class="hint">Commander</span>' : seg('format', format(), [['modern', '⚡ Modern'], ['commander', '👑 Commander']], m || dealing ? ' disabled' : '')}</div><div class="chairs${b === 'pod' ? ' four' : ''}">${b === 'pod' ? html.join('') : `${html[0]}<div class="orb" data-k="vs">VS</div>${html[1]}`}</div></section>${options()}
+      ${b === 'bench' ? `<section data-k="results"><h2>Results</h2>${pastRuns(runs, picked)}</section>` : ''}<div class="dealbar" data-k="bar"><div><span id="dealsay" role="status"></span>${m ? '<button class="pill" data-stop="match">Call it off</button>' : ''}<button class="glow" id="deal" data-deal="1"></button></div></div>`;
+    const typing = document.activeElement; page.morph(root, next);
+    // What was typed lives beside the markup, so put it back in step, except where he is typing now.
+    for (const e of root.querySelectorAll('input[value]')) if (e !== typing) e.value = e.getAttribute('value');
+    for (const e of root.querySelectorAll('select')) { const on = [...e.options].findIndex(o => o.hasAttribute('selected')); e.selectedIndex = Math.max(0, on); }
+    const missing = m ? Object.values(m.seats).filter(x => !x.ready) : [], agents = cs.filter(c => c.ctl === 'agent'), say = trouble || offline || (dealing ? 'Opening the table. This takes a minute.' : m ? missing.length ? `Waiting for ${missing.map(x => castName(x)).join(' and ')}. The cards go out when everyone’s seated.` : 'Everyone’s seated. Shuffling…'
+      : busy() ? 'The table is taken. Watch it, or wait for it to finish.' : plan.why ?? (b === 'bench' ? estimate(plan) : agents.length ? `Deal, and the game starts once ${agents.map(c => c.name).join(' and ')} sit${agents.length === 1 ? 's' : ''} down.` : 'Everyone’s here. Ready to deal.'));
+    $('#dealsay').textContent = say; $('#dealsay').classList.toggle('bad', Boolean(trouble || offline || (plan.why && legal().length && !busy())));
+    $('#deal').disabled = busy() || Boolean(plan.why) || (!play && !table); $('#deal').textContent = dealing || m ? '🎴 Dealing…' : b === 'bench' ? '▶ Run' : '✨ Deal';
+  }
+  const castName = seat => (seat.name === 'Steve' ? cast?.faces.steve.name : cast?.faces.guest?.name) ?? seat.name;
+
+  // ---------- the sheets ----------
+  const open = html => { sheet.innerHTML = `<div>${html}</div>`; sheet.hidden = false; (sheet.querySelector('input') ?? sheet.querySelector('button'))?.focus(); }, close = () => { if (sheet.hidden) return; sheet.hidden = true; };
+  const head = t => `<header><h2>${t}</h2><button class="pill" data-close="1">Close</button></header>`;
+  const look = () => { const c = chairs()[target]; open(`${head('Picture and color')}<div class="big">${face(c)}${esc(c.name)}</div><div class="swatches">${FACES.map(f => `<button data-face="${f}" aria-pressed="${c.face === f}" aria-label="Picture ${f}">${f}</button>`).join('')}</div><div class="swatches">${COLORS.map(x => `<button data-color="${x}" style="background:${x}" aria-pressed="${c.c === x}" aria-label="Color ${x}"></button>`).join('')}</div>`); };
+  function swap() {
+    const c = chairs()[target], can = SEATS[s.board][target], key = c.name.trim().toLowerCase();
+    open(`${head('Saved players')}<p>A player is a name, a picture and who plays it. Change anything once they’re in the chair.</p><div class="regs">${Object.entries(players).map(([k, p]) => `<div class="regwrap"><button class="reg" style="--c:${esc(p.c)}" data-reg="${esc(k)}"${can.includes(p.ctl) ? '' : ' disabled'}>${face(p)}<b>${esc(p.name)}</b><small>${CONTROLLERS[p.ctl]}</small><small>${reasons({ harness: 'steve', ...p }) ? '🧠 Steve’s reasoning' : 'On their own'}</small></button>${PLAYERS[k] ? '' : `<button class="forget" data-forget="${esc(k)}" aria-label="Forget ${esc(p.name)}" title="Forget this player">✕</button>`}</div>`).join('')}<button class="reg" data-keep="1"><span class="face">＋</span><b>Save ${esc(c.name)}</b><small>${players[key] ? 'Updates the saved player' : 'As a new player'}</small></button></div>`);
+  }
+  function deckSheet() {
+    const kinds = [...new Set(legal().map(d => d.archetype).filter(Boolean))].sort();
+    open(`<header><h2>${room(s, target) > 1 ? 'Add decks for' : 'A deck for'} ${esc(chairs()[target].name)}</h2><button class="pill" data-close="1">Done</button></header><div class="finder"><input id="find" type="search" placeholder="Search decks or commanders…" aria-label="Search decks" value="${esc(find.text)}"><span class="pipf">${Object.entries(PIPS).map(([k, n]) => `<button data-pip="${k}" aria-pressed="${find.colors.has(k)}" title="${n}" aria-label="${n}"><i class="pip ${k}"></i></button>`).join('')}</span>${kinds.length ? `<select id="arch" aria-label="Kind of deck"><option value="">Any kind</option>${kinds.map(k => `<option${find.arch === k ? ' selected' : ''}>${esc(k)}</option>`).join('')}</select>` : ''}</div><div class="decks" id="decklist"></div>`);
+    deckList();
+  }
+  function deckList() {
+    const stars = read(STARS, []), want = find.text.trim().toLowerCase(), held = chairs()[target].decks[format()], many = room(s, target) > 1;
+    const list = legal().filter(d => (!want || [d.name, d.commander, d.subtitle, d.archetype, d.strategy].join(' ').toLowerCase().includes(want)) && (!find.arch || d.archetype === find.arch) && [...find.colors].every(x => (d.colors || 'C').includes(x))).sort((a, b) => stars.includes(b.ref) - stars.includes(a.ref));
+    sheet.querySelector('#decklist').innerHTML = `${many || s.board === 'bench' || want || find.arch || find.colors.size ? '' : `<div class="dkwrap"><button class="dk add" data-dk="">🎲 Surprise me</button></div>`}${list.map(d => `<div class="dkwrap"><button class="dk${held.includes(d.ref) ? ' on' : ''}" data-dk="${esc(d.ref)}" title="${esc([d.name, d.commander || d.subtitle].filter(Boolean).join(' · '))}"><span class="art" ${art(d)}></span>${pips(d.colors)}<b>${esc(d.name)}<small>${esc(d.commander || d.archetype || d.strategy || '')}</small></b></button><button class="star" data-star="${esc(d.ref)}" aria-pressed="${stars.includes(d.ref)}" aria-label="Star ${esc(d.name)}" title="Starred decks come first">${stars.includes(d.ref) ? '★' : '☆'}</button></div>`).join('') || '<p class="hint">No decks match.</p>'}`;
+  }
+  async function invite(i) {
+    const c = chairs()[i], other = chairs()[1 - i];
+    if (!ready?.seat_script) return page.toast('Restart Steve once, so the invite knows where to find him.');
+    const text = inviteFor(reasons(c) ? 'steve' : 'guest', { name: c.name, other: other.name, script: ready.seat_script, port: location.port || '3740', game: s.best > 1 ? `a best of ${s.best} match` : 'a game' });
+    invited.add(i);
+    try { await navigator.clipboard.writeText(text); page.toast(`Copied. Paste it to ${c.name}.`); } catch { page.toast('Copy it from the box.'); }
+    draw(); open(`${head(`${esc(c.name)}’s invite`)}<p>Paste this into the app ${esc(c.name)} runs in. Start it in an empty folder, not in Steve’s.</p><pre>${esc(text)}</pre>`);
+  }
+
+  // ---------- doing ----------
+  async function deal(el) {
+    const plan = planGame(s, { decks: legal(), ready });
+    if (plan.why || busy()) return;
+    const at = Date.now(); dealing = true; trouble = ''; page.burst(el, 30); draw();
+    try {
+      const r = await api(`/api/commander/${plan.action}`, plan.body);
+      cast = { ...plan.cast, at, at_chair: plan.at, match: plan.action === 'match' ? r.run.id : null }; write('magic-table-cast', cast);
+      if (r.run) { runs = [r.run, ...runs.filter(x => x.id !== r.run.id)]; runBusy = true; picked = r.run.id; }
+      dealing = false;
+      if (s.board !== 'bench' && !chairs().some(c => c.ctl === 'agent')) page.go('live');
+      else if (s.board === 'bench') page.toast('Running.');
+    } catch (e) { trouble = e.message; } finally { dealing = false; draw(); page.changed(); }
+  }
+  async function stop(what) {
+    if (what === 'game' && !confirm('Stop this game? It’s saved as stopped.')) return;
+    try { await api(what === 'game' ? '/api/magic/stop' : '/api/commander/stop', {}); if (what === 'match') invited.clear(); } catch (e) { page.toast(e.message); }
+    await each(loadRuns);
+  }
+  /** Puts a saved run's chairs and decks back, older records included. */
+  function again(run) {
+    const x = run.setup, f = x.format === 'modern' ? 'modern' : 'commander', a = x.steves ?? [x.steve].filter(Boolean), b = x.opponents ?? [x.opponent === 'mirror' ? x.steve : x.opponent].filter(Boolean);
+    if (![...a, ...b].every(ref => decks[f].some(d => d.ref === ref))) return page.toast('A deck from that run has changed since. Pick the decks again.');
+    const seats = run.kind === 'seats', board = seats ? 'duel' : 'bench', pilot = { openai: 'gpt', local: 'gemma', agent: 'claude' }[x.provider] ?? 'gemma', who = b => ({ openai: 'gpt', local: 'gemma' })[b.provider] ?? 'gemma', mem = b => (b.deck_memory === 'empty' ? b.shared === false ? 'off' : 'shared' : b.shared === false ? 'deck' : 'both'), twin = x.opponent_pilot === 'steven', guest = x.opponent_name && Object.keys(players).find(k => players[k].name === x.opponent_name);
+    s.board = board; s.format[board] = f; s.best = x.best_of ?? s.best;
+    const one = chair(pilot, players), two = twin ? chair(who(x.opponent_brain ?? x), players) : seats ? chair(guest || (x.opponent_name ? 'codex' : 'brad'), players) : chair('xmage', players);
+    if (x.opponent_name && !guest) Object.assign(two, { name: x.opponent_name, who: null }); if (seats && x.opponent_name) Object.assign(two, { ctl: 'agent', harness: 'direct' });
+    one.mem = mem(x); if (x.provider === 'local' && x.model) one.model = x.model;
+    if (twin) { two.mem = x.opponent_brain ? mem(x.opponent_brain) : 'off'; if (two.ctl === 'local') two.model = (x.opponent_brain ?? x).model ?? null; if (two.name === one.name) Object.assign(two, { who: 'steve', name: PLAYERS.steve.name, face: PLAYERS.steve.face, c: PLAYERS.steve.c }); }
+    one.decks = { modern: [], commander: [], [f]: a }; two.decks = { modern: [], commander: [], [f]: b }; s.chairs[board] = [one, two];
+    if (!seats) { s.shape = a.length > 1 && b.length > 1 ? 'matrix' : a.length > 1 ? 'roulette' : b.length > 1 || x.best_of ? 'gauntlet' : 'batch'; s.games = x.games ?? (x.best_of ? s.games : x.count) ?? s.games; s.repeat = x.repeat === true; s.podBatch = x.pod === true;
+      s.test = { mode: x.run === 'autonomous' ? 'autonomous' : 'benchmark', temperature: x.temperature ?? 0.2, rules: x.rules !== false, tactical: x.tactical_review ?? 'both' }; }
+    changed(); scrollTo({ top: 0, behavior: 'smooth' }); page.toast('Set up. Deal when you’re ready.');
+  }
+  /** From a deck or match card in the chat: Steve's deck, the other one's, or both. */
+  function suggest(want) {
+    if (!want.steve && !want.opp) return;
+    const at = x => { for (const f of ['modern', 'commander']) { const d = decks[f].find(d => [d.ref, d.id, d.name.toLowerCase()].includes(x) || d.name.toLowerCase() === String(x).toLowerCase()); if (d) return { f, d }; } return null; };
+    const a = want.steve && at(want.steve), b = want.opp && at(want.opp), f = a?.f ?? b?.f; if (!f) return page.toast('That deck isn’t on the shelf anymore.');
+    s.board = 'duel'; s.format.duel = f; const i = Math.max(0, s.chairs.duel.findIndex(reasons));
+    if (a) s.chairs.duel[i].decks[f] = [a.d.ref]; if (b?.f === f) s.chairs.duel[1 - i].decks[f] = [b.d.ref]; changed();
+  }
+
+  // ---------- wiring ----------
+  const cast1 = v => (v === 'true' ? true : v === 'false' ? false : /^\d+$/.test(v) ? +v : v);
+  root.addEventListener('click', e => {
+    const el = e.target.closest('button'), d = el?.dataset; if (!d || el.disabled) return; const f = format();
+    if (d.board) { s.board = d.board; return changed(); }
+    if (d.set) {
+      const v = cast1(d.v);
+      if (d.i != null) { chairs()[+d.i][d.set] = v; if (d.set === 'harness') { invited.delete(+d.i); settle(+d.i, true); } } else if (d.set in page.stream) { page.stream[d.set] = v; page.changed(); return draw(); } else if (d.set === 'format') s.format[s.board] = v; else if (d.set === 'mode') s.test.mode = v; else s[d.set] = v;
+      return changed();
+    }
+    if (d.flip) { if (d.flip === 'rules') s.test.rules = !s.test.rules; else s[d.flip] = !s[d.flip]; return changed(); }
+    if (d.look) { target = +d.look; return look(); } if (d.swap) { target = +d.swap; return swap(); } if (d.deck) { target = +d.deck; return deckSheet(); }
+    if (d.drop) { const c = chairs()[+d.drop]; c.decks[f] = c.decks[f].filter(r => r !== d.ref); return changed(); }
+    if (d.clear) { chairs()[+d.clear].decks[f] = []; return changed(); }
+    if (d.some) { const i = +d.some, used = new Set(chairs()[1 - i].decks[f]); chairs()[i].decks[f] = legal().filter(x => !used.has(x.ref)).map(x => [Math.random(), x.ref]).sort((a, b) => a[0] - b[0]).slice(0, 8).map(x => x[1]); page.burst(el, 14); return changed(); }
+    if (d.invite) return void invite(+d.invite); if (d.deal) return void deal(el); if (d.stop) return void stop(d.stop); if (d.watch) return page.go('live');
+    if (d.grid) { picked = d.grid; return draw(); } if (d.again) return again(runs.find(r => r.id === d.again));
+  });
+  root.addEventListener('change', e => {
+    const t = e.target, i = t.dataset.i, name = t.dataset.name;
+    if (t.dataset.sel) { const c = chairs()[+i]; if (t.dataset.sel === 'model') c.model = t.value || null;
+      else { const was = Object.values(players).find(p => p.name === c.name && p.ctl === c.ctl), fits = Object.entries(players).filter(([, p]) => p.ctl === t.value), free = fits.filter(([k, p]) => !chairs().some(x => x.name === p.name) && k !== 'steve'), alone = chairs().some(x => x !== c && reasons(x)), next = free.find(([, p]) => (p.harness === 'direct') === alone) ?? free[0] ?? fits[0]; c.ctl = t.value; c.model = null; invited.delete(+i); if (c.ctl === 'agent') c.harness = next?.[1].harness ?? 'direct'; if (was && next) Object.assign(c, { who: next[0], name: next[1].name, face: next[1].face, c: next[1].c }); settle(+i); } return changed(); }
+    if (name != null) { chairs()[+name].name = t.value.trim() || PLAYERS[chairs()[+name].who]?.name || 'Player'; t.value = chairs()[+name].name; invited.delete(+name); return changed(); }
+    if (t.id === 'games') { s.games = Math.max(1, Math.min(100, Math.round(+t.value) || 1)); t.value = s.games; } if (t.id === 'temp') { s.test.temperature = Math.max(0, Math.min(2, +t.value || 0)); t.value = s.test.temperature; } if (t.id === 'tactical') s.test.tactical = t.value; changed();
+  });
+  sheet.addEventListener('click', e => {
+    if (e.target === sheet) return close(); const el = e.target.closest('button'), d = el?.dataset; if (!d) return; const c = chairs()[target], f = format();
+    if (d.close) return close();
+    if (d.face) { c.face = d.face; changed(); return look(); } if (d.color) { c.c = d.color; changed(); return look(); }
+    if (d.reg) { chairs()[target] = { ...chair(d.reg, players), decks: c.decks }; invited.delete(target); settle(target); close(); return changed(); }
+    const mine = () => write('magic-table-players', Object.fromEntries(Object.entries(players).filter(([k, p]) => p !== PLAYERS[k])));
+    if (d.keep) { const k = c.name.trim().toLowerCase(); players[k] = { name: c.name.trim(), face: c.face, c: c.c, ctl: c.ctl, harness: c.harness, mem: c.mem, ...(c.model && { model: c.model }) }; c.who = k; mine(); save(); page.toast(`Saved ${c.name}.`); return swap(); }
+    if (d.forget) { delete players[d.forget]; mine(); return swap(); }
+    if (d.pip) { find.colors.has(d.pip) ? find.colors.delete(d.pip) : find.colors.add(d.pip); el.setAttribute('aria-pressed', String(find.colors.has(d.pip))); return deckList(); }
+    if (d.star) { const st = read(STARS, []); write(STARS, st.includes(d.star) ? st.filter(x => x !== d.star) : [d.star, ...st].slice(0, 24)); return deckList(); }
+    if (d.dk != null) {
+      const held = c.decks[f], many = room(s, target) > 1;
+      if (!many) { c.decks[f] = d.dk ? [d.dk] : []; page.burst(el, 14); close(); return changed(); }
+      if (!held.includes(d.dk) && held.length >= room(s, target)) return page.toast(`A chair holds ${room(s, target)} decks.`);
+      c.decks[f] = held.includes(d.dk) ? held.filter(x => x !== d.dk) : [...held, d.dk]; el.classList.toggle('on'); return changed();
+    }
+  });
+  sheet.addEventListener('input', e => { if (e.target.id === 'find') { find.text = e.target.value; deckList(); } if (e.target.id === 'arch') { find.arch = e.target.value; deckList(); } });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
+
+  let loaded = false, beat = 0;
+  return {
+    close,
+    /** Newer views of the table and the other chair. */
+    take(nextTable, nextPlay) { table = nextTable; play = nextPlay; draw(); },
+    /** The faces to draw this game with, or null for the usual ones. */
+    cast: (game, match) => castFor(cast, { game, match }),
+    /** True when the game that just started was dealt from the Bench, which nobody asked to watch. */
+    quiet: () => s.board === 'bench' && runBusy,
+    open(want = {}) {
+      draw(); clearInterval(poll);
+      void each(...(loaded ? [] : [loadDecks]), loadReady, loadRuns).then(() => { loaded = legal().length > 0; suggest(want); });
+      poll = setInterval(() => { if (!showing()) return clearInterval(poll); beat++; void each(...(!loaded ? [async () => { await loadDecks(); loaded = true; }] : []), ...(runBusy || beat % 4 === 0 ? [loadRuns] : []), ...(beat % 4 === 0 ? [loadReady] : [])); }, 2500);
+    },
+  };
+}

@@ -238,7 +238,7 @@ async function main() {
       if (hits.length !== 1) throw new Error(`${hits.length ? 'More than one' : 'No'} ${format} deck is called "${want}". ${hits.length ? `Use a ref: ${hits.map(h => h.ref).join(', ')}` : `Decks: ${choices.map(c => c.name).join(', ')}`}`);
       return hits[0].ref;
     };
-    // The same settings the Play page deals with: no memory, no shared knowledge, both tactical reads.
+    // The same settings the Table deals with: no memory, no shared knowledge, both tactical reads.
     await api('/api/commander/match', { best_of: Number(flags.best ?? 1), format, steve: find(flags.steve), opponent: find(flags.guest), opponent_pilot: 'brad', ...(flags.name && { opponent_name: flags.name }),
       ...(flags.brain === 'openai' || flags.brain === 'local' ? { provider: flags.brain } : { provider: 'agent', model: flags.brain ?? 'agent' }),
       run: 'benchmark', temperature: 0.2, shared: false, deck_memory: 'empty', tactical_review: 'both' });

@@ -1,5 +1,5 @@
 /**
- * Covers Steve's hand in the planner while Brad is the one playing him (2026-12-24, play.html). His plan and reasons
+ * Covers Steve's hand in the planner while Brad is the one playing him (2026-12-24). His plan and reasons
  * name cards he's holding, so every name in his hand is covered wherever it appears, until "Show me everything".
  * In any other game this does nothing. The planner itself is untouched: only text on screen changes.
  */

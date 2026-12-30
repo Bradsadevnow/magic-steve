@@ -61,7 +61,7 @@ test('question numbers go on from game to game, for both chairs', async () => {
 });
 
 /** Runs whose games are scripted: each deal takes the next result. */
-function runs(t, script, { provider = 'agent' } = {}) {
+function runs(t, script, { provider = 'agent', pinPilot = null } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'seat-match-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const list = path.join(dir, 'deck.dck');
@@ -76,21 +76,21 @@ function runs(t, script, { provider = 'agent' } = {}) {
       const g = game = { id: `g${n}`, busy: true, status: 'running', opts: input, table, quiet: null, totals: { decisions: 9 } };
       firsts.push(table.first ?? null);
       g.done = new Promise(resolve => { finish = () => {
-        Object.assign(g, step === 'broken' ? { status: 'failed', error: 'the bridge died' }
+        Object.assign(g, step.match && { match: step.match }, step === 'broken' ? { status: 'failed', error: 'the bridge died' }
           : { status: 'finished', quiet: step.quiet ?? null, result: { winner: step.winner ?? 'steve', events: 5, end_reason: step.end ?? 'game_over' } });
         g.busy = false; resolve();
       }; });
     },
   };
   const pilot = { provider, model: 'claude', endpoint: null, thinking: false, maxTokens: 10 };
-  const table = createCommanderRuns({ magic, directory: () => dir, pinPilot: async () => pilot, snapshotKnowledge: () => [], prepare: () => list, pause: async () => {},
+  const table = createCommanderRuns({ magic, directory: () => dir, pinPilot: pinPilot ?? (async () => pilot), snapshotKnowledge: () => [], prepare: () => list, pause: async () => {},
     workshop: { deckChoices: () => [], resolveDeck: () => deck }, readDeckMemory: () => ({ revision: 0 }), getRecallConfig: () => null });
   const input = { format: 'modern', steve: 'a', opponent: 'b', opponent_pilot: 'brad', opponent_name: 'Codex', provider, rules: false, shared: false };
   const view = () => table.matchView().match;
   const sit = (...seats) => seats.forEach(seat => table.checkIn({ seat, ready: true }));
   /** Seats both, waits for the deal, and plays the scripted game out. */
   const play = async () => { const before = n; sit('steve', 'guest'); await until(() => n > before && view().phase === 'playing', 'a deal'); finish(); await until(() => view().phase !== 'playing', 'the score'); };
-  return { firsts, table, input, view, sit, play, dealt: () => n, saved: id => JSON.parse(fs.readFileSync(path.join(dir, 'commander-runs', `${id}.json`), 'utf8')) };
+  return { finish: () => finish(), firsts, table, input, view, sit, play, dealt: () => n, saved: id => JSON.parse(fs.readFileSync(path.join(dir, 'commander-runs', `${id}.json`), 'utf8')) };
 }
 
 test('a best of three: seats check in before every deal, and it stops at two wins', async t => {
@@ -257,4 +257,21 @@ test('the loser of the last game that counted starts the next one', async t => {
   assert.equal(startingPick(p, 'Steve', 'Steve'), null, 'the loser chooses for itself');
   assert.equal(startingPick(p, 'Codex', null), null, 'game 1');
   assert.equal(startingPick({ ...p, message: 'Select a creature' }, 'Codex', 'Steve'), null);
+});
+
+test('two models need nobody to sit down, and each is pinned with its own brain and memory', async t => {
+  const pinPilot = async (provider, model) => ({ provider, model: provider === 'openai' ? 'gpt-5.6-terra' : model ?? 'gemma', endpoint: null, thinking: false, maxTokens: 10 });
+  const m = runs(t, [{ winner: 'steve' }, { winner: null, end: 'stopped', match: { status: 'incomplete', failure_kind: 'bridge', reason: 'gone' } }, { winner: 'opponent' }, { winner: 'opponent' }], { pinPilot });
+  const input = { ...m.input, opponent_name: undefined, provider: 'local', opponent_pilot: 'steven', opponent_brain: { provider: 'openai', shared: false } };
+  await assert.rejects(m.table.startMatch({ ...input, opponent_brain: { provider: 'agent' } }), /local model or GPT/u);
+  await assert.rejects(m.table.startMatch({ ...input, opponent_brain: { provider: 'local', model: 'oss' } }), /one local model/u);
+  const run = await m.table.startMatch({ ...input, best_of: 3 });
+  assert.deepEqual([run.settings.model, run.settings.opponent_brain.model, run.settings.opponent_brain.deck_memory.mode], ['gemma', 'gpt-5.6-terra', 'empty']);
+  assert.deepEqual([m.view().seats.steve.plays, m.view().seats.guest.plays], ['gemma', 'gpt-5.6-terra']);
+  for (let i = 1; i <= 4; i++) { await until(() => m.dealt() === i, `game ${i}`); m.finish(); }
+  await until(() => !m.table.busy(), 'the match to end');
+  const saved = m.saved(run.id);
+  assert.deepEqual([saved.status, saved.matches[0].steve, saved.matches[0].opponent, saved.games[1].void], ['finished', 1, 2, 'broken'], 'a seat that broke is dealt again, never read as Brad stopping the match');
+  assert.deepEqual(m.firsts, [null, 'guest', 'guest', 'steve'], 'the loser starts');
+  assert.deepEqual(saved.setup.opponent_brain, { provider: 'openai', model: 'gpt-5.6-terra', deck_memory: 'empty', shared: false });
 });

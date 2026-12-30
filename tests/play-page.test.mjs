@@ -1,4 +1,4 @@
-// Brad's chair (2026-12-24): a person in Steven's seat, clicking on /play.html. What must hold: he is asked exactly when
+// Brad's chair (2026-12-24): a person in Steven's seat, clicking on the Table. What must hold: he is asked exactly when
 // there is something to decide, his screen never carries Steve's hand, Freeze holds a move before it goes in, a flag
 // lands on the right decision, thinking for a long time is not a stall, and his games stay out of the pooled numbers.
 import test from 'node:test';
@@ -12,6 +12,7 @@ import { createWorkshop, workshopDeckFile, workshopRef } from '../server/magic/w
 import { createMagicRuntime } from '../server/magic/runtime.mjs';
 import { pairSeatLaunch, STEVEN_PORT } from '../server/magic/launch.mjs';
 import { clickTargets, controlsFor, landPlan, nextTap, offTable, promptKind } from '../public/js/play-prompt.js';
+import { isBrads, marksFor, newPicks } from '../public/js/table-seat.js';
 import { cover, handPattern } from '../public/js/planner-cover.js';
 
 const until = async (check, what) => {
@@ -205,6 +206,9 @@ test('the page: every kind of question gets its own way of asking, and Space nev
   assert.equal(kind('GAME_GET_MULTI_AMOUNT', 'multi_amount'), 'split');
   assert.equal(kind('GAME_CHOOSE_PILE', 'pile', { pile1: [] }), 'pile');
   assert.equal(kind('GAME_CHOOSE_CHOICE', 'index'), 'pick');
+  const people = [{ id: 'p1', target_type: 'player', is_you: true }, { id: 'p2', target_type: 'player' }];
+  assert.equal(kind('GAME_TARGET', 'index', { message: 'Select a starting player', choices: people }), 'start', 'two plain buttons, not a target to find');
+  assert.equal(kind('GAME_TARGET', 'index', { message: 'Select target player', choices: people }), 'target');
   const search = { action_type: 'GAME_TARGET', response_type: 'index', required: false, message: 'Select up to one card' };
   assert.equal(controlsFor(search).go.label, 'Done');
   assert.ok(!controlsFor(search).go.space, 'Space must not throw away a search');
@@ -218,6 +222,26 @@ test('the page: choices that are not on the table go to the panel, and players a
   const p = { choices: [{ index: 0, id: 'p5', name: 'Kird Ape', target_type: 'permanent' }, { index: 1, id: 'p9', name: 'Forest', target_type: 'card' }, { index: 2, id: 'p1', target_type: 'player', is_you: true }, { id: 'all', choice_type: 'special' }] };
   assert.deepEqual(offTable(p, new Set(['p5'])).map(c => c.name), ['Forest']);
   assert.deepEqual([...clickTargets(p).keys()], ['p5', 'p9', 'me']);
+});
+
+test('the Table lights up what the question offers, and shows what is picked', () => {
+  const card = (id, name, more = {}) => ({ id, name, card_types: ['Creature'], rules: [], ...more });
+  const mountain = card('l1', 'Mountain', { card_types: ['Land'], rules: ['{T}: Add {R}.'] });
+  const play = prompt => ({ game: { id: 'g', status: 'running' }, seat: { name: 'Brad', active: 'Brad', stack: [{ id: 'k1', name: 'Shock' }], prompt: { id: 1, message: '', choices: [], ...prompt },
+    board: [{ is_you: true, name: 'Brad', hand: [card('h1', 'Bolt', { mana_cost: '{R}' }), card('h2', 'Wrath of God', { mana_cost: '{2}{W}{W}' })], battlefield: [card('a1', 'Ape'), card('a2', 'Ape'), mountain] }, { name: 'Steve', battlefield: [card('b1', 'Goyf'), card('b2', 'Goyf')] }] } });
+  const main = play({ action_type: 'GAME_SELECT', why: 'main', choices: [{ id: 'h1', action: 'cast' }] });
+  assert.deepEqual(Object.fromEntries(marksFor(main)), { h1: { can: true }, h2: { why: 'No white mana' } });
+  assert.equal(marksFor(main, newPicks(), { busy: true }).size, 0, 'nothing is clickable while an answer is on its way');
+  // Paying by hand: only lands light up, and the tapped one says its color.
+  const paying = marksFor(main, { ...newPicks(), paying: { key: 'h1', name: 'Bolt' }, lands: [{ id: 'l1', at: 0, label: '{R}' }] });
+  assert.deepEqual([paying.get('l1'), paying.get('h1').on, paying.has('a1')], [{ can: true, on: true, own: '{R}' }, true, false]);
+  // Blocks name both sides, and an unblocked twin stays apart from the blocked one.
+  const block = play({ action_type: 'GAME_SELECT', why: 'block', incoming: [{ id: 'b1' }, { id: 'b2' }], choices: [{ id: 'a1', choice_type: 'blocker' }, { id: 'a2', choice_type: 'blocker' }] });
+  const marks = marksFor(block, { ...newPicks(), blocks: new Map([['a1', 'b1']]), pick: 'a2' });
+  assert.deepEqual([marks.get('a1').note, marks.get('b1').note, marks.get('b2')], ['🛡 Blocks Goyf', '🛡 Blocked by Ape', { aim: true }]);
+  const bolt = play({ action_type: 'GAME_TARGET', message: 'Select any target', choices: [{ id: 'p1', target_type: 'player', is_you: true }, { id: 'p2', target_type: 'player' }, { id: 'b1' }, { id: 'k1' }] });
+  assert.deepEqual([...marksFor(bolt).keys()].sort(), ['b1', 'him', 'k1', 'me']);
+  assert.ok(isBrads(main) && !isBrads({ game: { opponent_name: 'Codex' } }), 'an agent in the chair gives Brad no buttons');
 });
 
 test('the page: clicking a two-color land steps through its colors, then lets it go', () => {

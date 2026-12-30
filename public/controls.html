@@ -43,7 +43,6 @@
     <link rel="stylesheet" href="/css/workshop/analysis.css" />
     <link rel="stylesheet" href="/css/table/commander.css" />
     <link rel="stylesheet" href="/css/memory/proposals.css" />
-    <link rel="stylesheet" href="/css/table/run-setup.css" />
     <link rel="stylesheet" href="/css/sticker-controls.css" />
     <link rel="stylesheet" href="/css/shell.css" />
     <link rel="stylesheet" href="/css/cognition.css" />
@@ -305,10 +304,8 @@
               <button id="table-screen-btn-mind" class="btn sm active" type="button" data-table-screen="mind" aria-pressed="true">🧠 Decisions</button>
               <button id="table-screen-btn-planner" class="btn sm" type="button" data-table-screen="planner" aria-pressed="false">🗺️ Planner</button>
               <button id="table-screen-btn-memory" class="btn sm" type="button" data-table-screen="memory" aria-pressed="false">🔮 Memory</button>
-              <button id="table-screen-btn-setup" class="btn sm" type="button" data-table-screen="setup" aria-pressed="false">🎲 Setup</button>
               <button id="table-brain-toggle" class="btn sm" type="button" title="Switch Magic gameplay brain between Local (Unsloth) and OpenAI">🏠 Local</button>
-              <a id="table-open-stream" class="btn sm" href="/stream.html" target="steve-stream" title="Watch the game, live or the last one, ready to share in StreamYard">🎥 Watch the table</a>
-              <a id="table-play-steve" class="btn sm glitter-btn" href="/play.html" target="steve-play" title="Sit across the table from Steve and play him yourself, in its own tab">⚔️ Play Steve</a>
+              <a id="table-open" class="btn sm glitter-btn" href="/stream.html" target="steve-stream" title="The Table in its own tab: start a game, play, or watch one">🎴 Open the Table</a>
             </div>
             <div id="table-controls" class="table-controls" role="toolbar" aria-label="Game controls">
               <button id="table-stop" class="btn sm quiet" type="button" hidden>■ Stop game</button>
@@ -415,92 +412,6 @@
           </section>
         </div>
 
-        <div id="table-screen-setup" class="table-screen table-setup-screen run-setup" hidden>
-          <header class="rs-card rs-head">
-            <div>
-              <h2 class="rs-title">✦ Run Setup</h2>
-              <p class="rs-sub">Pick who Steve plays, how he thinks, and press go.</p>
-            </div>
-            <div class="rs-pills">
-              <div class="rs-seg" id="run-format" role="tablist" aria-label="Format"><button type="button" data-f="modern">⚡ Modern</button><button type="button" data-f="commander">👑 Commander</button></div>
-              <span id="run-xmage" class="rs-pill">XMage · checking</span>
-              <span id="run-model" class="rs-pill">Pilot · checking</span>
-              <button id="commander-replays" class="rs-mini" type="button">Recorded games</button>
-              <button id="run-refresh" class="rs-mini" type="button">Refresh</button>
-            </div>
-          </header>
-          <section class="rs-card" aria-labelledby="run-matchups-title">
-            <h3 class="rs-h" id="run-matchups-title"><span class="n">1</span> Matchups</h3>
-            <div class="rs-shapes" id="run-shapes" role="group" aria-label="Run shape"></div>
-            <div class="rs-lanes">
-              <div class="rs-lane steve">
-                <div class="rs-lane-head"><span>🐾 Steve plays</span><small id="run-steve-count"></small></div>
-                <div class="rs-chips" id="run-chips-steve"></div>
-                <div class="rs-lane-tools"><button type="button" class="rs-mini" data-fill="steve" data-n="1">🎲 Random</button><button type="button" class="rs-mini" data-fill="steve" data-n="8">🎲 Random 8</button><button type="button" class="rs-mini" data-clear="steve">Clear</button></div>
-              </div>
-              <div class="rs-vs"><div class="rs-orb">VS</div><small id="run-pair-note"></small><div class="rs-pairgrid" id="run-pairgrid"></div></div>
-              <div class="rs-lane opp">
-                <div class="rs-lane-head"><span>⚔️ Against</span><small id="run-opp-count"></small></div>
-                <div class="rs-chips" id="run-chips-opp"></div>
-                <div class="rs-lane-tools"><button type="button" class="rs-mini" data-fill="opp" data-n="1">🎲 Random</button><button type="button" class="rs-mini" data-fill="opp" data-n="8">🎲 Random 8</button><button type="button" class="rs-mini" data-clear="opp">Clear</button></div>
-              </div>
-            </div>
-            <div class="rs-drawer" id="run-drawer" hidden>
-              <div class="rs-drawer-head">
-                <b id="run-drawer-target"></b>
-                <input id="run-search" class="rs-inp" type="search" placeholder="Search decks or commanders…" aria-label="Search decks">
-                <div class="rs-pipf" id="run-pipf" role="group" aria-label="Filter by color"></div>
-                <select id="run-arch" class="rs-inp" aria-label="Filter by archetype"><option value="">Any archetype</option></select>
-                <button type="button" class="rs-mini" id="run-drawer-close">Done</button>
-              </div>
-              <div class="rs-grid" id="run-grid"></div>
-            </div>
-            <div class="rs-row">
-              <label id="run-per-wrap">Each pairing <span class="rs-seg" id="run-bestof"><button type="button" data-b="1">Bo1</button><button type="button" data-b="3">Bo3</button><button type="button" data-b="5">Bo5</button><button type="button" data-b="7">Bo7</button></span></label>
-              <label id="run-games-wrap">Games <input class="rs-inp" id="run-games" type="number" min="1" max="100" value="10" style="width:72px"></label>
-              <label>Opponent pilot <span class="rs-seg" id="run-pilot"><button type="button" data-p="xmage">XMage AI</button><button type="button" data-p="steven" title="A second instance of Steve plays the opponent's deck.">Steven ✦</button></span></label>
-              <label id="run-pod-wrap"><button type="button" class="rs-toggle" id="run-pod" aria-label="Four-player pod"></button> Four-player pod <small class="rs-sub">(two more random precons)</small></label>
-              <label id="run-repeat-wrap"><button type="button" class="rs-toggle" id="run-repeat" aria-label="Repeat until stopped"></button> Repeat until stopped</label>
-            </div>
-          </section>
-          <section class="rs-card" aria-labelledby="run-how-title">
-            <div class="rs-head"><h3 class="rs-h" id="run-how-title"><span class="n">2</span> How Steve plays</h3><button type="button" class="rs-preset" id="run-clean">✨ Clean benchmark</button></div>
-            <div class="rs-groups">
-              <div class="rs-group">
-                <h4>🧠 Brain</h4>
-                <label class="rs-field">Pilot <select class="rs-inp" id="run-provider"><option value="local">Local · Unsloth</option><option value="openai">OpenAI</option></select></label>
-                <label class="rs-field">Local temperature <input class="rs-inp" id="run-temp" type="number" value="0.2" step="0.05" min="0" max="2"></label>
-              </div>
-              <div class="rs-group">
-                <h4>🎮 Mode</h4>
-                <div class="rs-seg" id="run-mode" style="justify-self:start"><button type="button" data-m="autonomous">Auto</button><button type="button" data-m="benchmark">Bench</button></div>
-                <p class="rs-sub" id="run-mode-note"></p>
-              </div>
-              <div class="rs-group">
-                <h4>💭 Mind <span class="rs-badge" id="run-mem-badge"></span></h4>
-                <label class="rs-field" title="Latest: the deck's newest Deck Memory revision, pinned for the run. Empty: no deck memory, for a play-to-learn baseline.">Deck memory <select class="rs-inp" id="run-memory"><option value="empty">Empty · learn from zero</option><option value="latest">Latest revision</option></select></label>
-                <div class="rs-switch"><span>Shared Magic knowledge</span><button type="button" class="rs-toggle" data-k="shared" aria-label="Shared Magic knowledge"></button></div>
-                <div class="rs-switch"><span>Rules on the Table</span><button type="button" class="rs-toggle" data-k="rules" aria-label="Rules on the Table"></button></div>
-                <label class="rs-field">Tactical review <select class="rs-inp" id="run-tactical"><option value="both">Sequencing and valuation</option><option value="sequence">Sequencing</option><option value="valuation">Resource valuation</option><option value="off">Off</option></select></label>
-              </div>
-              <div class="rs-group">
-                <h4>📼 Records</h4>
-                <p class="rs-sub">Every game saves its folder under data/magic/games. 📦 Export on any run in Results zips its record and games for the flash drive.</p>
-              </div>
-            </div>
-          </section>
-          <section class="rs-card" aria-labelledby="run-results-title">
-            <div class="rs-head"><h3 class="rs-h" id="run-results-title"><span class="n">3</span> Results</h3></div>
-            <div class="rs-live" id="run-live" hidden>
-              <span class="dot"></span>
-              <div><b id="run-live-title"></b><div class="rs-sub" id="run-live-sub"></div><div class="rs-bar"><i id="run-live-bar" style="width:0"></i></div></div>
-              <div style="display:flex;gap:6px"><button type="button" class="rs-mini" id="run-watch">👀 Watch</button><button type="button" class="rs-mini" id="run-stop">⏸ Stop after this game</button></div>
-            </div>
-            <div class="rs-matrix" id="run-matrix"></div>
-            <ul class="rs-past" id="run-list"></ul>
-          </section>
-          <div class="rs-summary"><div class="txt" id="run-summary"></div><span class="rs-msg" id="run-message" role="status"></span><button type="button" class="rs-run" id="run-go" disabled>▶ Run</button></div>
-        </div>
       </section>
 
       <section id="workshop-panel" class="settings workshop-page" aria-label="Workshop" hidden>

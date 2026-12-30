@@ -1,5 +1,5 @@
 /**
- * Brad's chair (2026-12-24): the seat across the table from Steve, played by clicking on /play.html.
+ * Brad's chair (2026-12-24): the seat across the table from Steve, played by clicking on the Table (/stream.html).
  *
  * It sits on its own bridge, exactly where Steven's loop sits in Steve vs. Steven, so it only ever holds what Brad's
  * player may see. It reads the seat's pending decision, passes the windows where there is nothing to decide, publishes

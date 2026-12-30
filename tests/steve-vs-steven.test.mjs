@@ -53,7 +53,7 @@ function seatBridge({ me, them, secret, fail = false, endless = false, log = '' 
   } };
 }
 
-function runtimeFor(dir, { bridges, prompts, filed }) {
+function runtimeFor(dir, { bridges, prompts, filed, ...more }) {
   return createMagicRuntime({
     dir, prepareWorkshopDeck: (item, folder) => workshopDeckFile(item, folder, printings),
     openTable: async () => { throw new Error('a Steven game opens a pair, never a single table'); },
@@ -68,6 +68,7 @@ function runtimeFor(dir, { bridges, prompts, filed }) {
       return { content: messages[0].content.includes('goals and plans') ? '{"ops":[]}' : '{"choice":"p8","why":"Land drop"}' };
     },
     fileGame: async (id) => { filed.push(id); return { ok: true }; },
+    ...more,
     pairStallMs: 60000,
   });
 }
@@ -251,4 +252,37 @@ test('Stop ends a Steve vs. Steven match whose seats are both waiting on the bri
     const g = games.find(x => x.meta.match?.seat === seat);
     assert.equal(g.result.end_reason, 'stopped', `${seat}'s record says stopped, not a game result`);
   }
+});
+
+// Gemma against GPT (Brad, 2026-12-30).
+test('two brains at one table: each chair asks its own model, remembers only its own deck, and is recorded as itself', async (t) => {
+  const { dir, home, saved } = setup(t);
+  const deck = home.resolve(workshopRef((await saved).id, 1));
+  const opponent = { ...deck, deckId: 'workshop:his' };
+  const asked = { gemma: [], gpt: [] }, recalls = [], items = [];
+  const brain = (provider, model) => ({ provider, model, endpoint: `http://${model}`, thinking: false, maxTokens: 4096, call: async ({ messages }) => {
+    asked[model].push(messages.map(m => m.content).join('\n'));
+    return { content: messages[0].content.includes('goals and plans') ? '{"ops":[]}' : '{"choice":"p8","why":"Land drop"}' };
+  } });
+  const runtime = runtimeFor(dir, { prompts: [], filed: [], bridges: {
+    steve: seatBridge({ me: 'Steve', them: 'Steven', secret: 'Steves Secret Card', log: 'Steven has lost the game.' }),
+    steven: seatBridge({ me: 'Steven', them: 'Steve', secret: 'Stevens Secret Card', log: 'Steven has lost the game.' }) },
+    callModel: async () => assert.fail('the default brain is never asked'),
+    recall: async (_, extra) => { recalls.push([extra.deckId, extra.pinnedRevision]); return { memories: [], branch: 'main', revision: extra.pinnedRevision }; },
+    deckMemoryItems: ask => { items.push([ask.deckId, ask.revision]); return []; } });
+  await runtime.start({ mode: 'knowledge', run_mode: 'benchmark', launch: true, opponent: 'steven' }, { deck, opponent, library: [], emptyMemory: true, pilot: brain('local', 'gemma'),
+    across: { pilot: brain('openai', 'gpt'), emptyMemory: false, pinnedRevision: 7, library: [] } });
+  await runtime.current().done;
+  assert.equal(runtime.current().error, null);
+  assert.ok(asked.gemma.length && asked.gpt.length);
+  assert.ok(asked.gemma.every(p => !p.includes('Stevens Secret Card')) && asked.gpt.every(p => !p.includes('Steves Secret Card')), 'neither brain is shown the other hand');
+  assert.ok(asked.gpt.some(p => p.includes('Stevens Secret Card')));
+  assert.ok(recalls.length && recalls.every(([id, revision]) => id === 'workshop:his' && revision === 7), 'only his chair asked for memory, and it is his deck’s');
+  assert.deepEqual(items, [['workshop:his', 7]]);
+  const games = readGames(dir), seat = s => games.find(g => g.meta.match?.seat === s).meta;
+  assert.deepEqual([seat('steve').model, seat('steve').opponent_model, seat('steve').provider], ['gemma', 'gpt', 'local']);
+  assert.deepEqual([seat('steven').model, seat('steven').opponent_model, seat('steven').provider, seat('steven').inference_endpoint], ['gpt', 'gemma', 'openai', 'http://gpt']);
+  assert.deepEqual([seat('steven').deck_memory.mode, seat('steven').deck_memory.revision], ['pinned', 7]);
+  const snap = runtime.snapshot().steven;
+  assert.equal(snap.model, 'gpt');
 });

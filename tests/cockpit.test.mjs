@@ -113,7 +113,7 @@ test('renderChatMarkdown turns LaTeX arrows and JSON-mangled carriage returns in
 
 test('the cockpit shows one screen at a time and covers Steve’s side while Brad plays him', () => {
   const els = new Map();
-  const names = ['mind', 'planner', 'memory', 'setup'];
+  const names = ['mind', 'planner', 'memory'];
   for (const id of ['table-panel', 'table-status', 'table-stop', 'table-topline', 'table-turn-banner', 'table-history-list', 'table-lock', 'table-unlock', 'table-planner-frame',
     ...names.flatMap(n => [`table-screen-${n}`, `table-screen-btn-${n}`])]) els.set(id, Object.assign(new Element(), { id }));
   const table = new MagicTable({ getElementById: id => els.get(id) ?? null, createElement: () => new Element() });
@@ -133,9 +133,6 @@ test('the cockpit shows one screen at a time and covers Steve’s side while Bra
   assert.equal(frame.src, 'about:blank', 'and the covered Planner stops asking');
   assert.equal(els.get('table-lock').hidden, false);
   assert.equal(els.get('table-stop').hidden, false, 'the game can still be stopped');
-  table.setScreen('setup');
-  assert.deepEqual(open(), ['setup'], 'Setup gives nothing away');
-  assert.equal(els.get('table-lock').hidden, true);
   table.setScreen('mind');
   els.get('table-unlock').listeners.click();
   assert.deepEqual(open(), ['mind'], 'Brad may look anyway');
