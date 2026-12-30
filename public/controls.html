@@ -307,11 +307,11 @@
               <button id="table-screen-btn-coach" class="btn sm" type="button" data-table-screen="coach" aria-pressed="false">💬 Coach &amp; Score</button>
               <button id="table-screen-btn-memory" class="btn sm" type="button" data-table-screen="memory" aria-pressed="false">🔮 Memory</button>
               <button id="table-screen-btn-setup" class="btn sm" type="button" data-table-screen="setup" aria-pressed="false">🎲 Setup</button>
-              <label id="table-card-size-wrap" class="table-card-size" title="Card size on the battlefield and in the hand">🔍 <input id="table-card-size" type="range" min="35" max="100" step="5" value="50" aria-label="Card size"></label>
               <button id="table-brain-toggle" class="btn sm" type="button" title="Switch Magic gameplay brain between Local (Unsloth) and OpenAI">🏠 Local</button>
               <a id="table-popout-mind" class="btn sm quiet" href="?view=table&amp;table=mind" target="_blank" rel="noopener" title="Open Mind &amp; Scoring in a second window">↗ 2nd screen</a>
               <a id="table-popout-coach" class="btn sm quiet" href="?view=table&amp;table=coach" target="steve-coach" rel="noopener" title="Open Coach &amp; Score in its own window" hidden>↗ Coach</a>
               <button id="table-dock-planner" class="btn sm quiet" type="button" aria-controls="planner-dock-frame" aria-expanded="false" hidden>Dock Planner</button>
+              <a id="table-open-stream" class="btn sm" href="/stream.html" target="steve-stream" title="This same board on its own, ready to share in StreamYard">🎥 Stream tab</a>
               <a id="table-play-steve" class="btn sm glitter-btn" href="/play.html" target="steve-play" title="Sit across the table from Steve and play him yourself, in its own tab">⚔️ Play Steve</a>
               <a id="table-popout-planner" class="btn sm quiet glitter-btn" href="/planner.html" target="steve-planner" rel="noopener" title="Open Steve's planner in its own live window (works as an OBS browser source)">↗ Planner</a>
             </div>
@@ -340,29 +340,13 @@
           <div id="table-empty" class="card table-empty">
             <p class="subtext">No active game on the table.</p>
             <button id="table-load-sample" class="btn sm quiet" type="button">🧪 Preview sample board (Turn 13)</button>
-            <button id="table-load-pod" class="btn sm quiet" type="button">✦ Preview 4-player board</button>
           </div>
           <div id="table-game" class="table-game" hidden>
-            <aside id="table-stack-rail" class="table-stack-rail" aria-label="Stack" aria-live="polite" aria-hidden="true"></aside>
             <div class="table-board">
               <div id="table-topline" class="table-topline">
                 <section id="table-turn-banner" class="table-turn-banner" aria-label="Turn and priority" aria-live="polite"></section>
               </div>
-              <section id="table-them" class="table-side table-side--them" aria-label="Opponent"></section>
-              <section id="table-middle" class="table-middle" aria-label="Stack"></section>
-              <section id="table-me" class="table-side table-side--me" aria-label="Steve"></section>
-              <div id="table-pod-board" class="pod-board" hidden></div>
-              <svg id="table-combat-arrows" class="table-combat-arrows" aria-hidden="true" focusable="false">
-                <defs>
-                  <marker id="table-attack-tip" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="4" markerHeight="4" orient="auto">
-                    <path d="M0 0 10 5 0 10Z" class="table-attack-tip"></path>
-                  </marker>
-                  <marker id="table-block-tip" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="4" markerHeight="4" orient="auto">
-                    <path d="M0 0 10 5 0 10Z" class="table-block-tip"></path>
-                  </marker>
-                </defs>
-                <g></g>
-              </svg>
+              <iframe id="table-board-frame" class="table-board-frame" src="/stream.html?embed=1" loading="lazy" title="The board: both hands, both battlefields, the stack and the last play"></iframe>
             </div>
           </div>
         </div>

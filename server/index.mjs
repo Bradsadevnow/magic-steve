@@ -1569,8 +1569,10 @@ const server = http.createServer(async (req, res) => {
   if (req.method === 'GET' && pathname === '/vendor/workshop/cytoscape.mjs') {
     return serveFile(res, path.join(ROOT_DIR, 'node_modules', 'cytoscape', 'dist'), 'cytoscape.esm.min.mjs');
   }
-  if (req.method === 'GET' && pathname === '/server/magic/block-assignment.mjs') {
-    return serveFile(res, path.join(__dirname, 'magic'), 'block-assignment.mjs');
+  // The server files the cockpit imports. One missing file stops every cockpit page (2026-12-29 to 30).
+  const BROWSER_MODULES = ['block-assignment.mjs', 'combat-restriction.mjs'];
+  if (req.method === 'GET' && BROWSER_MODULES.some(file => pathname === `/server/magic/${file}`)) {
+    return serveFile(res, path.join(__dirname, 'magic'), path.basename(pathname));
   }
 
   if (req.method === 'GET') {

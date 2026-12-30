@@ -16,10 +16,9 @@ import { feelingLabel } from '../public/js/feelings.js';
 import { applyMoodTint, chatMascot, MASCOT_LINES, moodTint, newIds, PRESSURE_CAT_TITLES, pressureCatState } from '../public/js/cockpit-charm.js';
 import { describeSnapshot, snapshotCounts, snapshotTime, SnapshotsPanel } from '../public/js/memory-snapshots.js';
 import { ToolsPanel } from '../public/js/tools-panel.js';
-import { MagicTable, buildCombatMap, classifyPermanent, readContext, settingPills, stackTargets } from '../public/js/magic-table.js';
+import { MagicTable, readContext } from '../public/js/magic-table.js';
+import { classifyPermanent, settingPills, stackTargets } from '../public/js/permanents.js';
 import { findOpenGameTable, plannerBoardPacket, readBoardReplay, tableReplayHref } from '../public/js/table-replay.js';
-import { drawPodBoard } from '../public/js/pod-board.js';
-import { podSample } from '../public/js/pod-sample.js';
 import { renderBoard } from '../server/magic/decide.mjs';
 import { LiveRecall } from '../public/js/live-recall.js';
 import { DecisionFeedback } from '../public/js/decision-feedback.js';
@@ -233,46 +232,6 @@ test('the Table assigns multiple blockers to a named attacker and moves a blocke
   assert.equal(table.pickReply(), null);
 });
 
-test('the stack slides into a left rail while it holds anything, with ability, owner and target', () => {
-  const table = new MagicTable({ getElementById: () => null, createElement: () => new Element() });
-  table.middle = new Element();
-  table.stackRail = new Element();
-  table.tableGame = new Element();
-  table.picked = new Set();
-  const ability = 'Tap four untapped creatures you control: Destroy target artifact or enchantment.';
-  table.drawMiddle({ stack: [{
-    name: 'Nullmage Shepherd', source_card: 'Nullmage Shepherd', ability_text: ability, rules: [ability],
-    owner: 'Mage', targets: [{ name: 'Prowess of the Fair' }],
-  }, {
-    name: 'Putrefy', rules: ['Destroy target artifact or creature.'],
-  }] });
-  assert.equal(table.tableGame.dataset.stack, 'open');
-  assert.equal(table.stackRail['aria-hidden'], 'false');
-  assert.equal(table.middle.children.length, 0, 'nothing pops up in the middle strip');
-  assert.equal(table.stackRail.children[0].textContent, '⚡ Stack · 2 pending');
-  const entries = table.stackRail.children[1].children;
-  const [trigger, spell] = entries.map(item => item.children[0]);
-  assert.equal(trigger.title, `Nullmage Shepherd\nAbility: ${ability}\nOwner: Mage\nTargets: Prowess of the Fair`);
-  assert.equal(spell.title, 'Putrefy\nDestroy target artifact or creature.');
-  assert.equal(entries[0].children[1].children[0].textContent, '✦ Next to resolve');
-  assert.equal(entries[1].children[1].children[0].textContent, '2 · Then');
-  const targetBox = entries[0].children[1].children.at(-1);
-  assert.equal(targetBox.children[0].textContent, '🎯 Prowess of the Fair', 'with no board drawn, a target shows as a pill');
-  assert.equal(entries[1].children[1].children.at(-1).children[0].textContent, 'No target');
-
-  table.drawMiddle({ stack: [] });
-  assert.equal(table.tableGame.dataset.stack, 'closed', 'an empty stack slides the rail away');
-  assert.equal(table.stackRail['aria-hidden'], 'true');
-  assert.equal(table.stackRail.children.length, 2, 'the old entries stay while the rail slides out');
-  table.drawMiddle(null);
-  assert.equal(table.tableGame.dataset.stack, 'closed');
-
-  table.boardReplay = { game: 'g', n: 1 };
-  table.drawMiddle({ board: [] });
-  assert.equal(table.tableGame.dataset.stack, 'open', 'a recording without a stack says so in the rail');
-  assert.equal(table.stackRail.children[1].textContent, 'Stack unavailable in this recording');
-});
-
 test('stack targets: cards by id, players by name, and hands under attack', () => {
   const board = [
     { name: 'Steve', is_you: true, battlefield: [{ id: 'p7', name: 'Tarmogoyf' }], hand: [{ id: 'p9', name: 'Fatal Push' }] },
@@ -294,38 +253,45 @@ test('stack targets: cards by id, players by name, and hands under attack', () =
   assert.deepEqual(t.hands.get('Steve'), [{ index: 3, source: 'Raven\'s Crime' }], 'each opponent of its owner');
   assert.equal(t.hands.has('Mage') && t.hands.get('Mage').some(e => e.index === 3), false, 'not its owner');
   assert.equal(t.cards.has('p30'), false);
-
-  const table = new MagicTable({ getElementById: () => null, createElement: () => new Element() });
-  table.targets = t;
-  const chips = table.targetChips(stack[1]);
-  assert.equal(chips.children.length, 1);
-  assert.equal(chips.children[0].children[1].textContent, 'Tarmogoyf', 'a card target is an art chip with its board name');
-  assert.equal(table.targetChips(stack[0]).children[0].textContent, '🎯 Mage');
-
-  const lit = [];
-  const node = { classList: { toggle: (cls, on) => lit.push([cls, on]) } };
-  table.gameEl = { querySelectorAll: selector => (selector === '[data-target-of~="s1"]' ? [node] : []) };
-  table.lightTargets(1, true);
-  table.lightTargets(1, false);
-  assert.deepEqual(lit, [['is-hot', true], ['is-hot', false]], 'hovering a stack item brightens its targets');
 });
 
-test('Steve reads each exiled card with its id and rules, and casts from exile are choices on the board', () => {
+test('Steve reads each exiled card with its id and rules, with no bare list of names', () => {
   const cauldronFood = { id: 'p88', name: 'Zabaz, the Glimmerwasp', rules: ['Modular 1', '{R}: Destroy target artifact you control.'] };
   const text = renderBoard([{ name: 'Steve', is_you: true, battlefield: [] }, { name: 'Mage', battlefield: [], exile: [cauldronFood] }]);
   assert.match(text, /^ Exile \(1\):$/mu);
   assert.match(text, /^  p88 Zabaz, the Glimmerwasp(?: \{1\})? — Modular 1 \/ \{R\}: Destroy target artifact you control\.$/mu);
   assert.doesNotMatch(text, /Exile: /u, 'no bare list of names');
+});
 
+test('the Table hands the embedded stream board the position and the offered cards, and takes picks back from it', (t) => {
+  const heard = [];
+  globalThis.window = { addEventListener: (type, fn) => heard.push(fn) };
+  globalThis.location = { origin: 'http://localhost' };
+  t.after(() => { delete globalThis.window; delete globalThis.location; });
+  const sent = [];
+  const frame = Object.assign(new Element(), { contentWindow: { postMessage: (message, origin) => sent.push([message, origin]) } });
   const table = new MagicTable({ getElementById: () => null, createElement: () => new Element() });
-  table.table = { pending: { choices: [{ id: 'p61', name: 'Return Upon the Tide' }] }, proposal: { choice: 'x' } };
-  table.picked = new Set();
-  table.choiceIds = () => new Set(['p61']);
-  const root = new Element();
-  table.drawSide(root, { name: 'Steve', life: 20, library_size: 40, exile: [{ id: 'p61', name: 'Foretell: Return Upon the Tide' }], hand: [] }, true, null);
-  const field = root.children.find(n => n.className === 'table-row table-battlefield');
-  const card = field.children.find(n => n.className.includes('table-type-group--exile')).children[1].children[0];
-  assert.ok(card.className.includes('is-choice'), 'a card offered from exile is pickable');
+  table.linkBoard(frame); table.picked = new Set();
+  table.drawMatchup = () => {}; table.drawSteven = () => {}; table.drawTurn = () => {};
+  const say = (data, more = {}) => heard.forEach(fn => fn({ data, source: frame.contentWindow, origin: 'http://localhost', ...more }));
+  table.table = { proposal: { n: 4 }, pending: { choices: [{ id: 'p61', name: 'Fatal Push' }] } };
+  table.drawBoard({ ...table.table, game: { id: 'g' }, seat_board: [{ name: 'Steve', is_you: true }], seat_state: { incoming_attackers: [{ id: 'a1' }] }, pending: { ...table.table.pending, context: 'T3 Declare Blockers (Mage)' } });
+  assert.equal(sent.length, 0, 'nothing is lost before the board has loaded');
+  say({ type: 'board-ready' });
+  assert.equal(sent[0][1], 'http://localhost');
+  assert.deepEqual([sent[0][0].can, sent[0][0].on], [['p61'], []]);
+  const state = sent[0][0].table.seat_state;
+  assert.deepEqual([state.turn, state.phase, state.combat[0].defending], [3, 'Declare Blockers', 'Steve'], 'old recordings still say who is attacked');
+  const picked = []; table.togglePick = id => picked.push(id);
+  say({ type: 'board-pick', id: 'p61' }, { origin: 'http://elsewhere' });
+  say({ type: 'board-pick', id: 'p61' }, { source: {} });
+  say({ type: 'board-pick', id: 'p7' });
+  assert.deepEqual(picked, [], 'another page, another frame and a card that was not offered are ignored');
+  say({ type: 'board-pick', id: 'p61' });
+  assert.deepEqual(picked, ['p61']);
+  table.boardReplay = { game: 'g', n: 1 };
+  say({ type: 'board-pick', id: 'p61' });
+  assert.equal(picked.length, 1, 'a replay is only for looking');
 });
 
 test('the turn banner uses the observed phase and priority, with an honest legacy fallback', () => {
@@ -340,55 +306,6 @@ test('the turn banner uses the observed phase and priority, with an honest legac
   table.drawTurn({ active: true, pending });
   assert.equal(table.turnBanner.children[0].children[1].textContent, 'Steve’s turn');
   assert.equal(table.turnBanner.children[2].children[1].textContent, 'Not reported', 'a decision request is not proof of priority');
-});
-
-test('combat arrows connect the recorded cards and clear without a combat panel', () => {
-  const table = new MagicTable({
-    getElementById: () => null, createElement: () => new Element(), createElementNS: () => new Element(),
-  });
-  table.middle = new Element();
-  const paths = new Element();
-  const rect = (left, top, width, height) => ({ left, top, width, height, bottom: top + height });
-  const anchor = (key, id, x, y) => ({ dataset: { [key]: id }, getBoundingClientRect: () => rect(x, y, 40, 30) });
-  const cards = [
-    anchor('permanentId', 'a1', 100, 100), anchor('permanentId', 'a3', 200, 200),
-    anchor('permanentId', 'b1', 160, 200), anchor('permanentId', 'b2', 250, 200),
-  ];
-  table.combatOverlay = new Element();
-  Object.assign(table.combatOverlay, {
-    querySelector: () => paths, getBoundingClientRect: () => rect(10, 30, 400, 260),
-    parentElement: { querySelectorAll: selector => selector === '[data-permanent-id]'
-      ? cards : [anchor('defender', 'Wrenn and Six', 200, 100)] },
-  });
-  const combat = [
-    { attackers: [{ id: 'a1', name: 'Attacker' }],
-      blockers: [{ id: 'b1', name: 'Elf' }, { id: 'b2', name: 'Elf' }], defending: 'Steve', blocked: true },
-    { attackers: [{ id: 'a2', name: 'Second attacker' }], blocked: true, defending: 'Mage' },
-    { attackers: [{ id: 'a3', name: 'Third attacker' }], blocked: false, defending: 'Wrenn and Six' },
-    { attackers: [{ id: 'a4', name: 'Fourth attacker' }], blocked: false, defending: 'Mage' },
-  ];
-  const map = buildCombatMap({ combat });
-  assert.equal(map.byId.get('a2').blocked, true);
-  assert.equal(map.byName.has('Elf'), false, 'a same-name permanent outside the group must stay out of combat');
-  assert.deepEqual(map.arrows, [
-    { kind: 'block', from: 'b1', to: 'a1' }, { kind: 'block', from: 'b2', to: 'a1' },
-    { kind: 'attack', from: 'a3', defender: 'Wrenn and Six' }, { kind: 'attack', from: 'a4', defender: 'Mage' },
-  ]);
-  table.combatArrows = map.arrows;
-  table.drawCombatArrows();
-  assert.deepEqual(paths.children.map(path => path['marker-end']), [
-    'url(#table-block-tip)', 'url(#table-block-tip)', 'url(#table-attack-tip)',
-  ]);
-  assert.equal(paths.children[0].d, 'M 170 170 C 170 137, 110 137, 110 104');
-  assert.notEqual(paths.children[0].d, paths.children[1].d);
-  table.drawMiddle({ stack: [], combat });
-  assert.equal(table.middle.children.length, 0, 'the middle strip stays empty; the stack has its own rail');
-  table.combatArrows = buildCombatMap({ combat: [], incoming_attackers: combat[0].attackers }).arrows;
-  table.drawCombatArrows();
-  assert.equal(paths.children.length, 0, 'empty observed combat clears the overlay');
-  const legacy = buildCombatMap({ incoming_attackers: combat[0].attackers });
-  assert.equal(legacy.byId.get('a1').blockersUnreported, true);
-  assert.deepEqual(legacy.arrows, []);
 });
 
 test('the Game Table draws the pinned Planner position and ignores stale fetches and live boards', async () => {
@@ -491,156 +408,6 @@ test('history exposes Prompt & Raw and Talk it through without 0-4 rating button
   table.api = async () => ({ ok: true, entry: { n: 1, score: 0 }, scores: { 1: { n: 1, score: 0 } } });
   await table.saveScore({ game: 'old-game', n: 1, score: 0 });
   assert.deepEqual(table.scores, {}, 'old game feedback stays out of the current game cache');
-});
-
-test('Commander Table shows public zone presence on the battlefield and only displays supplied counters', () => {
-  const table = new MagicTable({ getElementById: () => null, createElement: () => new Element() });
-  table.table = { pending: { choices: [] } };
-  table.picked = new Set();
-  const root = new Element();
-  table.drawSide(root, { name: 'Mage', life: 40, library_size: 92, commanders: ['Lathril'], commander_tax: 0 }, false, 'Lathril');
-  const field = root.children.find(node => node.className === 'table-row table-battlefield');
-  const resourcesBand = root.children.find(node => node.className.includes('table-resources-band'));
-  const cmdGroup = resourcesBand.children.find(node => node.className.includes('table-type-group--command'));
-  const cmdrCard = cmdGroup.children[1].children[0];
-  assert.ok(cmdrCard.className.includes('is-commander-zone'));
-  assert.ok(cmdrCard.children.some(n => n.textContent === '👑 Cmdr'));
-  assert.ok(!field.children.some(node => node.className.includes('table-type-group--command')), 'command zone stays anchored to resources, not battlefield');
-  assert.ok(!field.children.some(node => node.className.includes('table-type-group--creature')), 'command zone card stays out of Creatures');
-  table.drawSide(root, { name: 'Mage', life: 38, library_size: 90, battlefield: [{ name: 'Lathril', power: 2, toughness: 3 }] }, false, 'Lathril');
-  const castField = root.children.find(node => node.className === 'table-row table-battlefield');
-  const castResources = root.children.find(node => node.className.includes('table-resources-band'));
-  const castCmdGroup = castResources.children.find(node => node.className.includes('table-type-group--command'));
-  assert.ok(castCmdGroup.children[1].children[0].children[0].textContent.includes('Lathril · on battlefield'));
-  const castCreatures = castField.children.find(node => node.className.includes('table-type-group--creature'));
-  assert.ok(castCreatures.children[1].children[0].className.includes('is-commander-zone'), 'battlefield commander also gets commander badge');
-  table.drawSide(root, { name: 'Steve', life: 40, library_size: 92, commanders: ['Lathril'], hand: [{ id: 'h1', name: 'Sol Ring' }] }, true, 'Lathril');
-  const handBand = root.children.find(node => node.className.includes('table-hand-band'));
-  assert.ok(handBand.children.some(node => node.className.includes('table-type-group--command')), 'Steve command zone is anchored to Hand');
-  assert.ok(handBand.children.some(node => node.className === 'table-hand-group'));
-  table.drawSide(root, { name: 'Mage', life: 20, library_size: 50 }, false);
-  assert.equal(root.children.find(node => node.className === 'table-row table-battlefield').children.length, 0);
-});
-
-test('Table highlights combat attackers/blockers, card state flags, and exile/library drawers', () => {
-  const table = new MagicTable({ getElementById: () => null, createElement: () => new Element() });
-  table.table = { pending: { choices: [] } };
-  table.picked = new Set();
-  const combatMap = buildCombatMap({
-    combat: [{ attackers: [{ id: 'a1', name: 'Llanowar Tribe' }], blockers: [{ id: 'b1', name: 'Timberwatch Elf' }], defending: 'Steve' }],
-  });
-  const root = new Element();
-  table.drawSide(root, {
-    name: 'Mage',
-    life: 18,
-    library_size: 79,
-    exile: [{ name: 'Sol Ring' }],
-    battlefield: [{
-      id: 'a1', name: 'Llanowar Tribe', power: 5, toughness: 5, base_power: 3, base_toughness: 3,
-      summoning_sick: true, counters: { '+1/+1': 2 }, attachments: [{ name: 'Skullclamp' }],
-    }],
-  }, false, null, combatMap);
-  const head = root.children.find(n => n.className === 'table-side-head');
-  assert.ok(!head.children.some(n => n.className === 'table-zone-drawer' && n.children[0].textContent === '✨ 1'), 'exile is a zone now, not a pill');
-  assert.ok(head.children.some(n => n.className === 'table-zone-drawer' && n.children[0].textContent === '📚 79'));
-  const field = root.children.find(n => n.className === 'table-row table-battlefield');
-  const exile = field.children.find(n => n.className === 'table-type-group table-type-group--exile');
-  assert.equal(exile.children[0].textContent, '✨ Exile (1)');
-  assert.equal(exile.children[1].children[0].children[1].textContent, 'Sol Ring', 'exiled cards are drawn with art');
-  const attackerCard = field.children[0].children[1].children[0];
-  assert.ok(attackerCard.className.includes('is-attacker'));
-  assert.ok(attackerCard.children.some(n => n.className === 'mtg-card-combat is-attacker' && n.textContent === '⚔ → Steve'));
-  const flags = attackerCard.children.find(n => n.className === 'mtg-card-flags');
-  assert.equal(flags.textContent, '💤 · +1/+1 ×2 · 🔗1 · +2/+2');
-
-  const myRoot = new Element();
-  table.drawSide(myRoot, {
-    name: 'Steve', life: 38, library_size: 76,
-    battlefield: [{ id: 'b1', name: 'Timberwatch Elf', power: 1, toughness: 2 }],
-  }, true, null, combatMap);
-  const myField = myRoot.children.find(n => n.className === 'table-row table-battlefield');
-  const blockerCard = myField.children[0].children[1].children[0];
-  assert.ok(blockerCard.className.includes('is-blocker'));
-  assert.ok(blockerCard.children.some(n => n.className === 'mtg-card-combat is-blocker' && n.textContent === '🛡 Llanowar Tribe'));
-});
-
-test('Table groups a cross-controller Aura with its exact host and preserves both card IDs', () => {
-  const table = new MagicTable({ getElementById: () => null, createElement: () => new Element() });
-  table.table = { proposal: {}, pending: { choices: [{ id: 'p3' }, { id: 'p4' }, { id: 'p5' }] } };
-  table.picked = new Set();
-  const battlefield = [
-    { id: 'p2', name: 'Elf Token', power: 1, toughness: 1 },
-    { id: 'p3', name: 'Elf Token', power: 1, toughness: 1, attachments: [{ id: 'p4', name: 'Vow of Flight' }] },
-    { id: 'p6', name: 'Elf Token', power: 1, toughness: 1 },
-  ];
-  const aura = { id: 'p4', name: 'Vow of Flight', card_types: ['Enchantment'], rules: ['Enchant creature'] };
-  const unattached = { id: 'p5', name: 'Rancor', type: 'Enchantment — Aura', attached_to_id: 'p99' };
-  const steve = { name: 'Steve', is_you: true, life: 20, battlefield };
-  const mage = { name: 'Mage', life: 20, battlefield: [aura, unattached] };
-  const auras = table.groupAuras([steve, mage]);
-  const ours = new Element();
-  const theirs = new Element();
-  table.drawSide(ours, steve, true, null, null, auras);
-  table.drawSide(theirs, mage, false, null, null, auras);
-  const field = root => root.children.find(node => node.className === 'table-row table-battlefield');
-  const [otherElves, group] = field(ours).children[0].children[1].children;
-  assert.match(otherElves.className, /is-stacked/);
-  assert.equal(group.className, 'table-aura-group');
-  assert.equal(group.children[0].dataset.permanentId, 'p3');
-  const auraCard = group.children[1].children[0];
-  assert.equal(auraCard.dataset.permanentId, 'p4');
-  assert.match(auraCard.className, /is-choice/);
-  assert.match(auraCard.title, /Controlled by Mage/);
-  assert.deepEqual(field(theirs).children[0].children[1].children.map(node => node.dataset.permanentId), ['p5']);
-
-  const moved = { ...aura, attached_to_id: 'p2' };
-  assert.equal(table.groupAuras([steve, { ...mage, battlefield: [moved] }]).hosts.get('p4'), 'p2');
-});
-
-test('pod samples show three fixed opponent seats, focus in place and keep the stack order visible', async () => {
-  const recorded = podSample();
-  const crowded = podSample('pod-crowded');
-  assert.deepEqual(recorded.seat_board.map(seat => seat.name), ['GolgariMage', 'DemonMage', 'JundMage', 'Steve']);
-  assert.equal(recorded.seat_state.combat[0].defending, 'DemonMage');
-  assert.equal(recorded.seat_state.stack[0].source_id, 'p8');
-  assert.ok(crowded.seat_board.every(seat => seat.battlefield.length >= 15));
-  assert.ok(crowded.seat_board.filter(seat => !seat.is_you).every(seat => !seat.hand));
-
-  const table = new MagicTable({ getElementById: () => null, createElement: () => new Element() });
-  table.render = (sample, options) => {
-    assert.equal(sample.podPreview, 'attack');
-    assert.equal(options.fromSample, true);
-  };
-  assert.equal(await table.loadSample('pod'), true);
-  const root = new Element();
-  root.ownerDocument = { createElement: tag => Object.assign(new Element(), { tagName: tag.toUpperCase() }) };
-  const combat = buildCombatMap(crowded.seat_state);
-  let nextSample = null;
-  let redraws = 0;
-  drawPodBoard(root, crowded, {
-    combat, auras: table.groupAuras(crowded.seat_board), targets: stackTargets(crowded.seat_state.stack, crowded.seat_board),
-    isLand: card => card.card_types?.includes('Land'), renderCards: () => [], renderCard: () => new Element(),
-    highlight() {}, onSample: value => { nextSample = value; }, onLayout: () => { redraws++; },
-  });
-  const [toolbar, away, stack, home] = root.children;
-  const heads = away.children.slice(0, 3);
-  assert.deepEqual(heads.map(head => head.dataset.defender), ['GolgariMage', 'DemonMage', 'JundMage']);
-  assert.equal(home.children[0].dataset.defender, 'Steve');
-  assert.equal(heads[2].dataset.priority, 'true');
-  heads[0].listeners.click();
-  assert.equal(root.dataset.focus, 'GolgariMage');
-  assert.equal(heads[0]['aria-pressed'], 'true');
-  assert.equal(away.children[3].dataset.featured, 'true');
-  assert.equal(away.children[4].dataset.featured, 'false');
-  heads[0].listeners.click();
-  assert.equal(root.dataset.focus, '');
-  assert.equal(away.children[4].dataset.featured, 'true');
-  assert.equal(redraws, 3);
-  assert.match(stack.children[1].children[0].textContent, /Goblin Bombardment/);
-  assert.match(stack.children[1].children[1].textContent, /JundMage → Beast Whisperer/);
-  assert.equal(stack.children[2].children[1].children.length, 3);
-  toolbar.children[1].children[0].listeners.click();
-  assert.equal(nextSample, 'attack');
 });
 
 test('classifyPermanent assigns one primary display group from card types without duplicating', () => {
@@ -1703,7 +1470,6 @@ test('Steve winning sets off the celebration once per game, never for a loss, an
   const table = new MagicTable(fakeDoc);
   table.gameEl = new Element();
   table.topline = new Element();
-  table.me = new Element();
   const won = { id: 'g1', status: 'finished', result: { winner: 'steve', end_reason: 'player_dead',
     totals: { turns: 8, asked: 77, prompt_tokens: 1000, completion_tokens: 200, planning: { prompt_tokens: 300, completion_tokens: 34 } },
     ledger: { entries: [{ type: 'objective', status: 'completed' }, { type: 'objective', status: 'failed' }, { type: 'objective', status: 'completed' }] } } };

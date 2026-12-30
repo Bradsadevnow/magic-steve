@@ -1,15 +1,12 @@
 // The Play page (2026-12-24): Brad across the table from Steve. The server holds the game (human-seat.mjs); this draws
 // what Brad's seat sees and sends one answer per question. Look and feel: public/mockups/play.html.
-import { clickTargets, controlsFor, landPlan, manaLines, nextTap, offTable, plain, promptKind, rulesOf } from './play-prompt.js';
+import { clickTargets, controlsFor, landPlan, manaLines, nextTap, offTable, plain, promptKind } from './play-prompt.js';
 import { createTalk } from './play-talk.js';
+import { counterWords, faceHtml, grown, keywords, landChange, landLines, landMana, missingMana, pip, rich, rulesText, trimText, untold, zoomHtml } from './card-tile.js';
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const TINT = { R: '#ec7d68', G: '#79bd86', B: '#9a86a8', W: '#e9dcae', U: '#7fb8e0' };
 const PHASES = ['Upkeep', 'Main', 'Combat', 'Main 2', 'End'];
-const symbols = cost => [...String(cost ?? '').matchAll(/\{([^}]+)\}/g)].map(m => m[1]);
-const pip = s => `<i class="pip ${esc(s)}">${esc(s === 'T' ? '↷' : s)}</i>`;
-const rich = t => esc(t).replace(/\{([^{}]{1,4})\}/g, (_, s) => pip(s));
 const still = matchMedia('(prefers-reduced-motion: reduce)');
 const art = n => `url("/api/magic/art?name=${encodeURIComponent(n)}")`;
 
@@ -132,45 +129,59 @@ const isType = (c, t) => (c.card_types ?? []).some(x => String(x).toLowerCase() 
 const isLand = c => (isType(c, 'land') || c.is_land) && !isType(c, 'creature');
 const inFight = side => new Set((play?.seat?.combat ?? []).flatMap(g => g[side] ?? []).map(x => String(x.id)));
 
-function tagFor(c, zone) {
+/** The line under a card's words: what it wears, its counters, and why it can't be used yet. */
+function noteFor(c, zone) {
   if (zone === 'hand' && c.commander) return '👑 Commander';
   if (zone !== 'field') return '';
-  const counters = Object.entries(c.counters ?? {}).filter(([k]) => !/^(p1p1|\+1\/\+1|loyalty)$/i.test(k)).map(([k, n]) => `${n} ${k}`);
-  return [c.loyalty != null && `◆ ${c.loyalty}`, isType(c, 'creature') && c.summoning_sick && '💤 new', c.attachments?.length && `📎 ${c.attachments.length}`, ...counters].filter(Boolean).join(' · ');
+  return [isType(c, 'creature') && c.summoning_sick && '💤 New', ...counterWords(c), c.attachments?.length && `✨ ${c.attachments.map(a => a.name).join(', ')}`, c.copy && 'Copy'].filter(Boolean).join(' · ');
 }
-function cardEl(c, zone, key = String(c.id)) {
+const bodyOf = c => c.power != null && c.toughness != null && c.power !== '' ? `${c.power}/${c.toughness}` : c.loyalty != null ? `♦${c.loyalty}` : '';
+/** A card in hand that isn't offered says so when the reason is mana of a color you don't have. On his turn that is only news for something you could cast then. */
+function whyNot(c, f) {
+  if (!['main', 'respond'].includes(kind) || targets.has(String(c.id)) || (!isMain() && !/\bInstant\b/u.test(f?.type_line ?? '') && !/^flash\b/imu.test((c.rules ?? []).join('\n')))) return '';
+  return missingMana({ ...c, mana_cost: c.mana_cost ?? f?.mana_cost }, me() ?? {});
+}
+const isMain = () => kind === 'main' && yours();
+function cardEl(c, zone, key = String(c.id), level = 'full') {
   let e = els.get(key);
   if (!e || e.dataset.name !== c.name) {
     e = document.createElement('button'); els.set(key, e); e.dataset.name = c.name;
-    e.innerHTML = `<div class="art"></div><div class="nm"><span>${esc(c.name.split(',')[0])}</span><span class="pips"></span></div><div class="own"></div><div class="tag"></div><div class="pt"></div>`;
-    e.querySelector('.art').style.backgroundImage = art(c.name);
+    e.innerHTML = '<div class="inside"></div><div class="own"></div>';
     e.onmouseenter = () => showZoom(e); e.onmouseleave = hideZoom;
-    void Promise.resolve(facts(c.name)).then(() => dress(e));
+    void Promise.resolve(facts(c.name)).then(() => { if (!e.isConnected) return; if (isLand(e.card)) return relay(); dress(e); trimText(e); });
   }
-  e.card = c; e.zone = zone;
+  e.card = c; e.zone = zone; e.level = level;
   e.onclick = () => clickCard(e.card, e);
-  const id = String(c.id), how = zone === 'stack' ? (kind === 'target' && targets.has(id) ? 'aim' : '') : clickable(c), isBody = c.power != null && c.toughness != null && c.power !== '' && zone !== 'pile';
+  const id = String(c.id), how = zone === 'stack' ? (kind === 'target' && targets.has(id) ? 'aim' : '') : clickable(c), body = zone === 'pile' ? '' : bodyOf(c);
   const attacking = local.attackers.has(id) || inFight('attackers').has(id);
   e.className = ['card', isLand(c) && 'land', how, c.tapped && zone === 'field' && 'tapped', zone === 'field' && isType(c, 'creature') && c.summoning_sick && 'sick', attacking && zone === 'field' && 'attacking',
     (local.blocks.has(id) || local.pick === id || local.lands.some(l => l.id === id) || local.paying?.key === id) && 'on'].filter(Boolean).join(' ');
-  e.setAttribute('aria-label', `${c.name}${isBody ? ` ${c.power}/${c.toughness}` : ''}${c.tapped ? ', tapped' : ''}${how ? ', can be clicked' : ''}`);
-  const pt = e.querySelector('.pt'); pt.hidden = !isBody; if (isBody) { pt.textContent = `${c.power}/${c.toughness}`; pt.classList.toggle('up', c.base_toughness != null && (+c.power > c.base_power || +c.toughness > c.base_toughness)); }
-  const tag = e.querySelector('.tag'), text = tagFor(c, zone); tag.textContent = text; tag.hidden = !text;
   const tap = local.lands.find(l => l.id === id), own = e.querySelector('.own'); own.hidden = !tap?.label; own.innerHTML = tap?.label ? rich(tap.label) : '';
-  dress(e); return e;
+  dress(e);
+  e.setAttribute('aria-label', `${c.name}${body ? ` ${body}` : ''}${c.tapped ? ', tapped' : ''}${how ? ', can be clicked' : ''}${e.why ? `, ${e.why}` : ''}`);
+  return e;
 }
-/** Cost and color, once the catalog has answered. */
+/** A land's tile can turn out wider once the catalog says what it used to tap for, so the rows are laid out again. */
+let relaying; function relay() { clearTimeout(relaying); relaying = setTimeout(render, 60); }
+/** What a land has to say on its tile, once the catalog can tell what it used to tap for. */
+const saysOf = c => { const lines = rulesText(c.rules, c.name), said = landLines(untold(lines, c.counters?.lore), c.name); return said.length ? said : [landChange(landMana(lines), known(c.name)), noteFor(c, 'field')].filter(Boolean); };
+/** Draws the face. Its words are the game's own; the catalog has the printed ones for a card the game said nothing about. */
 function dress(e) {
-  const cost = e.card?.mana_cost ?? known(e.dataset.name)?.mana_cost, s = symbols(cost);
-  const html = s.map(pip).join(''), box = e.querySelector('.pips'); if (box.innerHTML !== html) box.innerHTML = html;
-  const tint = s.map(x => TINT[x[0]] ?? TINT[x.at(-1)]).find(Boolean) ?? TINT[/Add \{([WUBRG])\}/.exec((e.card?.rules ?? []).join(' '))?.[1]]; if (tint) e.style.setProperty('--tint', tint);
+  const c = e.card, f = known(e.dataset.name), live = rulesText(c.rules, c.name), printed = String(f?.oracle_text ?? '').split('\n').filter(Boolean), land = e.level === 'land' || e.level === 'wide';
+  const lines = live.length || c.modified ? live : printed; e.why = e.zone === 'hand' ? whyNot(c, f) : '';
+  const html = faceHtml({ name: c.name, cost: e.level === 'land' ? landMana(live) : land ? '' : c.mana_cost ?? f?.mana_cost ?? '', lines: e.level === 'wide' ? saysOf(c) : untold(lines, c.counters?.lore), kw: keywords(lines),
+    pt: e.zone === 'pile' ? '' : bodyOf(c), up: grown(c), note: land && !live.length ? '' : e.level === 'wide' && !landLines(live, c.name).length ? '' : noteFor(c, e.zone), why: e.why }, e.level);
+  const box = e.querySelector('.inside'); if (e.html !== html) { e.html = html; box.innerHTML = html; }
 }
-/** Every card in a row at the largest size that fits; past a readable minimum they overlap instead of scrolling. */
+/** Every card in a row at the largest size that fits; past a readable minimum they overlap instead of scrolling. Lands stay
+ * small, and one with something to say is wider while there's room. */
 function lay(id, cards, zone) {
-  const box = $(id), W = box.clientWidth, H = box.clientHeight - (zone === 'hand' ? 12 : 10), n = cards.length, gap = 10, big = Math.min(H / 1.4, 190);
-  const w = Math.max(big * .74, Math.min(big, (W - gap * (n - 1)) / Math.max(n, 1))), step = n > 1 ? Math.min(w + gap, (W - w) / (n - 1)) : 0, nodes = cards.map(c => cardEl(c, zone));
+  const box = $(id), W = box.clientWidth, H = Math.min(260, box.clientHeight - (zone === 'hand' ? 12 : 10)), n = cards.length, gap = 10, lands = id.endsWith('-lands');
+  const big = lands ? Math.min(H, 120) : Math.min(H * .92, 210), w = Math.max(big * (lands ? .74 : .62), Math.min(big, (W - gap * (n - 1)) / Math.max(n, 1)));
+  let room = W - n * (w + gap); const wide = cards.map(c => { const extra = w * 1.15; if (!lands || room < extra || !saysOf(c).length) return false; room -= extra; return true; });
+  const step = n > 1 ? Math.min(w + gap, (W - w) / (n - 1)) : 0, nodes = cards.map((c, i) => cardEl(c, zone, String(c.id), wide[i] ? 'wide' : lands ? 'land' : zone === 'hand' || (w >= 122 && step >= w) ? 'full' : 'words'));
   box.classList.toggle('tight', step > 0 && step < w);
-  nodes.forEach((e, i) => { e.style.setProperty('--w', `${w}px`); e.style.marginLeft = i ? `${step - w}px` : '0'; });
+  nodes.forEach((e, i) => { e.style.setProperty('--w', `${wide[i] ? w * 2.15 : w}px`); e.style.setProperty('--h', `${H}px`); if (lands) e.style.setProperty('--fs', `${Math.max(10, H * .118)}px`); else e.style.removeProperty('--fs'); e.style.marginLeft = i ? `${step - w}px` : '0'; });
   if (nodes.length !== box.children.length || nodes.some((e, i) => box.children[i] !== e)) box.replaceChildren(...nodes);
 }
 
@@ -194,9 +205,10 @@ function render() {
   lay('#hand', [...(Array.isArray(B.command_zone) ? B.command_zone.filter(c => c?.id && c.name).map(c => ({ ...c, commander: true })) : []), ...(B.hand ?? [])], 'hand');
 
   const st = $('#stack'), items = (seat.stack ?? []).slice(0, 4);
-  st.replaceChildren(...items.toReversed().map(s => { const e = cardEl({ ...s, name: s.source_card ?? s.name, rules: s.rules ?? (s.ability_text ? [s.ability_text] : []) }, 'stack', `s${s.id ?? s.source_id}`); e.style.setProperty('--w', `${Math.min(st.clientWidth * .74, 140)}px`); return e; }));
+  st.replaceChildren(...items.toReversed().map(s => { const e = cardEl({ ...s, name: s.source_card ?? s.name, rules: s.rules ?? (s.ability_text ? [s.ability_text] : []) }, 'stack', `s${s.id ?? s.source_id}`); e.style.setProperty('--w', `${Math.min(st.clientWidth * .82, 170)}px`); return e; }));
   if (items.length) { const top = items[0], cap = document.createElement('div'); cap.className = 'stackcap'; cap.textContent = `${top.owner === seat.name ? 'You' : top.owner}: ${plain(top.ability_text ?? top.name).replaceAll('{this}', top.source_card ?? top.name)}${items.length > 1 ? ` (+${seat.stack.length - 1} more)` : ''}`; st.append(cap); }
 
+  trimText($('#game'));
   if (!still.matches) for (const [id, r] of old) { const e = els.get(id); if (!e?.isConnected) continue; const n = e.getBoundingClientRect(), dx = r.left - n.left, dy = r.top - n.top; if (Math.abs(dx) + Math.abs(dy) > 3) e.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'none' }], { duration: 260, easing: 'cubic-bezier(.2,.8,.3,1)' }); }
   players(B, S, seat);
 
@@ -258,7 +270,7 @@ function panel(q) {
   box.innerHTML = `<h3><span>${rich(title)}</span><button class="mini" data-hide>👁 Table</button></h3>${q.detail ? `<p>${rich(plain(q.detail))}</p>` : ''}`;
   const add = html => { const d = document.createElement('div'); d.innerHTML = html; const n = d.firstElementChild; box.append(n); return n; };
   const answers = list => { const row = add('<div class="answers"></div>'); for (const [label, reply, yes] of list) { const b = document.createElement('button'); b.innerHTML = rich(label); if (yes) b.className = 'yes'; b.onclick = () => answer(typeof reply === 'function' ? reply() : reply); row.append(b); } return row; };
-  const cards = (list, into, onPick) => list.forEach((c, i) => { const e = cardEl({ ...c, id: c.id ?? `x${i}` }, 'pile', `q${q.id}-${c.id ?? i}`); if (onPick) { e.classList.add('aim'); e.onclick = () => { hideZoom(); onPick(c); }; } into.append(e); });
+  const cards = (list, into, onPick) => list.forEach((c, i) => { const e = cardEl({ ...c, id: c.id ?? `x${i}` }, 'pile', `q${q.id}-${c.id ?? i}`, 'words'); if (onPick) { e.classList.add('aim'); e.onclick = () => { hideZoom(); onPick(c); }; } into.append(e); });
   const key = c => ({ choice: String(c.id ?? c.index) });
   if (kind === 'mulligan') { box.classList.add('wide'); cards(q.your_hand ?? me()?.hand ?? [], add('<div class="deck"></div>')); const down = /down to (\d+)/i.exec(q.message)?.[1]; answers([[down ? `Mulligan to ${down}` : 'Mulligan', { choice: 'yes' }], ['Keep it', { choice: 'no' }, true]]); }
   else if (kind === 'ask') answers([[plain(q.no_label) || 'No', { choice: 'no' }], [plain(q.yes_label) || 'Yes', { choice: 'yes' }, true]]);
@@ -290,7 +302,7 @@ function panel(q) {
 }
 function tray(title, list, near) {
   const t = $('#tray'); t.innerHTML = `<h3>${esc(title)} <button class="x" aria-label="Close">✕</button></h3>`;
-  for (const c of list) { const e = cardEl(c, 'pile', `t${c.id}`); e.style.marginLeft = 0; e.style.setProperty('--w', '92px'); t.append(e); }
+  for (const c of list) { const e = cardEl(c, 'pile', `t${c.id}`, 'words'); e.style.marginLeft = 0; e.style.setProperty('--w', '92px'); t.append(e); }
   if (!list.length) t.append('Empty'); t.style.top = near === 'you' ? 'auto' : '24vh'; t.style.bottom = near === 'you' ? '32vh' : 'auto'; t.style.maxHeight = '50vh'; t.style.overflow = 'auto'; t.hidden = false; t.querySelector('.x').onclick = () => { t.hidden = true; };
 }
 
@@ -298,13 +310,12 @@ function tray(title, list, near) {
 let zoomTimer; function hideZoom() { clearTimeout(zoomTimer); $('#zoom').hidden = true; }
 function showZoom(e) {
   clearTimeout(zoomTimer); zoomTimer = setTimeout(async () => {
-    const f = await facts(e.dataset.name); if (!e.matches(':hover')) return; const c = e.card, z = $('#zoom'), notes = [], rules = rulesOf(c).join('\n') || f?.oracle_text || '';
+    const f = await facts(e.dataset.name); if (!e.matches(':hover')) return; const c = e.card, z = $('#zoom'), notes = [];
     if (c.summoning_sick && isType(c, 'creature') && e.zone === 'field') notes.push('Just arrived: can’t attack yet'); if (c.attachments?.length) notes.push(`Wearing ${c.attachments.map(a => a.name).join(', ')}`); if (c.attached_to) notes.push(`On ${c.attached_to}`);
     const counters = Object.entries(c.counters ?? {}).map(([k, n]) => `${n} ${k}`).join(', '); if (counters) notes.push(`Counters: ${counters}`); if (c.copy) notes.push('A copy');
     for (const x of targets.get(String(c.id))?.choices ?? []) for (const a of x.playable_abilities ?? []) notes.push(`✦ ${plain(a)}`);
-    const body = c.power != null && c.power !== '' ? `${c.power}/${c.toughness}` : '';
-    z.innerHTML = `<div class="pic"></div><div class="txt"><h3><span>${esc(c.name)}</span><span class="pips" style="font-size:.85rem">${symbols(c.mana_cost ?? f?.mana_cost).map(pip).join('')}</span></h3><div class="ty">${esc([f?.type_line ?? (c.card_types ?? []).join(' '), body].filter(Boolean).join(' · '))}</div>${rich(rules)}${notes.map(n => `<div class="note">${rich(n)}</div>`).join('')}</div>`;
-    z.querySelector('.pic').style.backgroundImage = art(c.name); z.style.zIndex = 60; z.hidden = false; const r = e.getBoundingClientRect(), side = !$('#drawer').hidden || !$('#logbox').hidden;
+z.innerHTML = zoomHtml({ name: c.name, cost: c.mana_cost, lines: rulesText(c.rules, c.name), types: c.card_types, pt: bodyOf(c), notes: [...notes, e.why && `Can’t cast it: ${e.why.toLowerCase()}`] }, f);
+    z.style.zIndex = 60; z.hidden = false; const r = e.getBoundingClientRect(), side = !$('#drawer').hidden || !$('#logbox').hidden;
     z.style.left = side || r.left + r.width / 2 < innerWidth / 2 ? `${innerWidth - z.offsetWidth - 10}px` : '10px'; z.style.top = `${Math.max(8, Math.min(innerHeight - z.offsetHeight - 8, innerHeight * .46 - z.offsetHeight / 2))}px`;
   }, 260);
 }
@@ -368,7 +379,8 @@ const match = () => play?.match ?? null;
 const paws = (n, need) => Array.from({ length: need }, (_, i) => `<i class="paw${i < n ? ' won' : ''}">🐾</i>`).join('');
 const other = m => m.seats.guest.name === 'Brad' ? 'You' : m.seats.guest.name;
 function matchbar() {
-  const m = match(), bar = $('#matchbar'), show = m && m.best_of > 1 && (live() || m.phase !== 'over'); bar.hidden = !show; if (!show) { bar.dataset.of = ''; return; }
+  // A single game dealt after a match is not part of it, so the old score stays away.
+  const m = match(), bar = $('#matchbar'), show = m && m.best_of > 1 && (live() ? m.current === play.game.id || m.games.some(g => g.id === play.game.id) : m.phase !== 'over'); bar.hidden = !show; if (!show) { bar.dataset.of = ''; return; }
   const of = JSON.stringify([m.id, m.score, m.number, m.phase]); if (bar.dataset.of === of) return; const won = bar.dataset.of && bar.dataset.of !== of && m.phase === 'waiting'; bar.dataset.of = of;
   bar.innerHTML = `<b>Game ${m.number}</b><small>best of ${m.best_of}</small><span>Steve</span><em>${paws(m.score.steve, m.need)}</em><span>${esc(other(m))}</span><em>${paws(m.score.guest, m.need)}</em>`; if (won) sparkle(bar);
 }

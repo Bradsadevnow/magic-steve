@@ -673,7 +673,7 @@ function cleanRules(rules) {
 // on {this}"): Chalice of the Void, Engineered Explosives, Aether Vial. The bridge sends "counters" only when a permanent
 // has some (BridgeGameStateBuilder), so a missing count here is zero, and it is shown as 0, not left out. Added
 // 2026-12-17: Mage's Chalice entered with X = 0 and neither Steve nor the Table showed what it was set to.
-// The same helper is in public/js/magic-table.js and server/magic/decide.mjs.
+// The same helper is in public/js/permanents.js and server/magic/decide.mjs.
 export function countedCounters(card) {
   const rules = Array.isArray(card?.rules) ? card.rules.join('\n') : '';
   const kinds = new Set();

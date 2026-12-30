@@ -64,7 +64,7 @@ In Table Setup, **Pilot** is **Local · Unsloth** or **OpenAI**; there is no mod
 
 The older way still works: host a Two Player Duel (Constructed - Standard) in the XMage client with a Human seat open, run `C:/Users/bradl/dev/run-steve-bridge.sh`, then `play.mjs --opponent brad`.
 
-From the idle **Game Table**, use **Preview 4-player board** or open `/controls?view=table&sample=pod`. **Lathril attack** comes from the recorded four-player smoke, and **Crowded table** fills the same seats with a synthetic late-game board. Click an opponent to expand that battlefield across the row, while the other life totals stay visible. On smaller board widths an opponent is focused automatically. Inspect the full stack from the stack strip. This preview reads the browser fixture and works independently of the duel launcher.
+**Game Table** embeds the stream tab's board (`/stream.html?embed=1`), so duels and four-player games use one board. The Table sends it the position, live or recorded, with the cards Steve was offered; clicking a glowing card there makes your pick. For a four-player example, open `/stream.html#pod`.
 
 When Game Table shows a game or a sample, **Dock Planner** opens the Planner beside the board. The right rail offers **Split screen**, **Side panel**, and **Hide**. **↗ Planner** opens the standalone Planner and folds the dock for a full-width board. The dock uses the same live and recorded Planner feed as the standalone view. Sample boards are static and do not create Planner decisions.
 
@@ -531,7 +531,7 @@ Open **Planner** to follow the latest recorded decision or pin a decision from t
 
 **Active plan** at the top shows the current game’s strategy and active or proposed ledger entries while a game is running, including while you inspect an earlier decision. When the table is idle it summarizes the selected game’s final ledger or last recorded plan and labels the source. **Intent at this decision** stays pinned to the decision below.
 
-Use **Send to open Game Table** under **Before Steve decided** to draw the recorded position with the Table’s card art, hand, stack, and combat arrows. Keep **Game Table** selected in an idle cockpit tab. The most recently focused idle Game Table receives the snapshot and follows Planner selections. **Return to live game** stops following.
+Use **Send to open Game Table** under **Before Steve decided** to draw the recorded position on the Table’s board, with its hand, stack, and attack arrows. Keep **Game Table** selected in an idle cockpit tab. The most recently focused idle Game Table receives the snapshot and follows Planner selections. **Return to live game** stops following.
 
 For the grounded extraction experiment, run one **Autonomous** game with **Deck memory → Empty** and shared knowledge enabled. Use a one-game **Batch** to preserve the Setup settings and game record. The finished game files automatically under the piloted deck in **Workshop → Deck Memory**. Select that game when you’re ready to extract. [Commander learning roadmap](COMMANDER-ROADMAP.md#phase-ii-calibration-game)
 
