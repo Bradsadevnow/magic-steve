@@ -6,10 +6,13 @@ Updated December 30, 2026. Resume in the **Magic Steve** checkout on branch `age
 
 **Newest, December 30: the night bench is done.** Claude played Gemma and OSS by hand on environment 108 instead of the XMage AI. Gemma went 0-9 in matches (1-18 in games), OSS 0-9 (0-18) after losing a trial match. Results, misplays and the bug list: [the night bench](../notes/night-bench-2026-12-30.md).
 - **Don't compare it with Gemma's 3-6 on 104:** that opponent was the XMage AI.
-- **Environment 109, built and installed December 30 on the desktop; live once XMage and Steve restart.** It fixes the first three bugs in that note: a Pact he could pay, answers refused over extra quotes, and Ugin's Labyrinth and Eldrazi Temple miscounted. It changes this repository, the bridge and XMage's engine.
+- **Environment 109, built and installed December 30 on the desktop; live since that morning's restart.** It fixes the first three bugs in that note: a Pact he could pay, answers refused over extra quotes, and Ugin's Labyrinth and Eldrazi Temple miscounted. It changes this repository, the bridge and XMage's engine.
   - **On the laptop:** pull both repositories (mage-bench `74a9e129`), close the XMage server, run `mvn -o -pl Mage install -DskipTests` there, then `python scripts/build-bridge.py` here, then restart both.
   - **Checked:** this suite, the bridge's tests, and 6,250 of XMage's card tests. **Not checked:** a live game.
-- **Next: a brew match, Claude against Codex** (Brad's idea). Each builds three Modern decks without showing the other, then three best-of-threes. [check-brew.mjs](../tools/check-brew.mjs) checks a list and prints a fingerprint, so a deck can be locked unseen. All six are locked and in the Workshop, and the pairings are drawn; no match is dealt yet.
+- **Brew match, Claude against Codex** (Brad's idea), finished. Each built three Modern decks without showing the other, then played three best-of-threes. [check-brew.mjs](../tools/check-brew.mjs) checks a list and prints a fingerprint, so a deck can be locked unseen. All six are locked and in the Workshop, and the pairings are drawn. Claude won all three 2–0. Results: [the brew match](../notes/brew-match-2026-12-30.md).
+- **Environment 110, pushed December 30 (mage-bench `d5a25d5b`); live after the next server restart.** It fixes the ten bugs from the brew match; the eleventh was Claude's own viewing script. It changes this repository and the bridge, not XMage's engine.
+  - **To go live:** on the desktop, restart the server. On the laptop, pull both, run `python scripts/build-bridge.py`, then restart. XMage can stay open.
+  - **Checked:** both test suites, and the recorded decisions of all six brew games read again through the new code. **Not checked:** a live game, so the bridge no longer listing half-cards twice is proven only in its unit tests.
 - **Unsloth** is back on Gemma 4 12B (Q4_K_M, 81,408 context, 4 slots).
 
 **Start here, December 29: Brad is back on the desktop, and the work moves there from the laptop.**

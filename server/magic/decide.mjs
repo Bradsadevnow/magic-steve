@@ -6,6 +6,8 @@
  * Steve, with its structure informed by mage-bench's pilot prompt (MIT,
  * github.com/GregorStocks/mage-bench, puppeteer/prompts/default.md).
  */
+import { decodeEntities } from './entities.mjs';
+import { askedAbout, sourceLabel } from './same-name.mjs';
 import { billLines, defaultRefusal, fatalBill, obligationLines, obligationRefusal, pickLines, pickRefusal, starvingRefusal, threatLines, underwritingLines } from './obligations.mjs';
 import { deadRedirect, fatalActivation, fatalLife, lethalAttackLines, lifePaymentLines, pendingActivationLines, untapLoopLines, uselessUntap, zeroXNote } from './line-facts.mjs';
 import { noTargetNote, revealedHandLine } from './target-facts.mjs';
@@ -430,7 +432,13 @@ export const TABLE_ENV_VERSION = 40;
 // tax say what is being paid, and mana that can't pay it isn't put to him when only one ability can. Sunken Citadel's chosen
 // color is read. Extra quotes around an answer, and a land's color written as its own plan entry, are taken off instead of
 // refused. XMage counts a loaded Ugin's Labyrinth as two, and Eldrazi Temple's second mana only for colorless Eldrazi.
-export const ENV_VERSION = 109;
+// Environment 110: what Claude and Codex found in their brew match (2026-12-30), with a bridge change. A spell with a free
+// way to be cast (Solitude's evoke, Force of Negation) says so and names the cards that can pay for it; it read only "not
+// payable". Two permanents of one name say which one an ability or question is about. A question with one possible answer
+// isn't asked: the ability he just chose, or the only cost his mana can pay. An Aether Vial with no counters has 0, and a
+// creature that can't block isn't called a blocker. XMage's text codes are decoded everywhere. The bridge no longer offers
+// half of a two-part card beside the whole card, and names a target token that has left.
+export const ENV_VERSION = 110;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -648,11 +656,7 @@ export function renderRecall(memories) {
 
 // ---- rendering ---------------------------------------------------------------
 
-// Environment 65: XMage's rules text carries HTML entities ("Landfall &mdash; Whenever", "&bull Put"): plain text.
-const ENTITIES = { mdash: '—', ndash: '–', bull: '•', amp: '&', quot: '"', apos: "'", lt: '<', gt: '>', nbsp: ' ', rsquo: '’', lsquo: '‘', minus: '−' };
-export function decodeEntities(text) {
-  return String(text).replace(/&(#\d+|[a-z]+);?/giu, (m, e) => (e[0] === '#' ? String.fromCodePoint(Number(e.slice(1))) : ENTITIES[e.toLowerCase()] ?? m));
-}
+export { decodeEntities };
 
 function cleanRules(rules) {
   return (rules || [])
@@ -682,7 +686,7 @@ export function countedCounters(card) {
   return counters;
 }
 
-function cardStatusFlags(c, { showTapState = false, side = null } = {}) {
+function cardStatusFlags(c, { showTapState = false, side = null, canBlock = true } = {}) {
   const flags = [];
   if (showTapState) flags.push(c.tapped ? 'TAPPED' : 'UNTAPPED');
   else if (c.tapped) flags.push('TAPPED');
@@ -693,7 +697,7 @@ function cardStatusFlags(c, { showTapState = false, side = null } = {}) {
     const haste = (c.rules ?? []).some(r => String(r).replace(/\([^)]*\)/gu, '').split(/[,;]/u).some(word => /^\s*haste\s*$/iu.test(word)));
     flags.push(haste ? 'SUMMONING SICK, but has haste'
       : side === 'you' ? "SUMMONING SICK: can't attack or use {T} abilities this turn"
-        : side === 'opponent' && !c.tapped ? 'SUMMONING SICK: can still block' : 'SUMMONING SICK');
+        : side === 'opponent' && !c.tapped && canBlock ? 'SUMMONING SICK: can still block' : 'SUMMONING SICK');
   }
   if (c.playable) flags.push('playable');
   const counters = countedCounters(c);
@@ -703,7 +707,7 @@ function cardStatusFlags(c, { showTapState = false, side = null } = {}) {
 
 function cardLine(c, { showRules = true, showTapState = false, facts = [], permanent = false, side = null, controller = null, ids = null } = {}) {
   // facts (environment 35): what the board makes true of this card now, worked out for him (static-facts.mjs).
-  const flags = [...cardStatusFlags(c, { showTapState, side }), ...facts];
+  const flags = [...cardStatusFlags(c, { showTapState, side, canBlock: !facts.some(f => /^can't (?:attack or )?block\b/u.test(f)) }), ...facts];
   // Environment 65: an opponent's permanent names its controller on its own line, so a long board never leaves
   // whose it is to the heading 30 lines up.
   const prefix = `${controller ? `(${controller}) ` : ''}${flags.length ? `[${flags.join(', ')}] ` : ''}`;
@@ -1683,7 +1687,7 @@ export function turnFeasibility(p, { recent = '' } = {}) {
   const spellChecks = [
     ...handSpells.map(card => {
       const check = checkSpell(card);
-      const modes = castModes(cleanRules(card.rules), modeNote);
+      const modes = castModes(cleanRules(card.rules), modeNote, { hand: hand?.filter(c => c !== card), yourTurn: you.is_active });
       return modes.length ? { ...check, text: `${check.text.replace(/\.$/u, '')}; ${modes.join('; ')}.` } : check;
     }),
     ...warpedCards(you).map(card => {
@@ -1993,8 +1997,8 @@ const COST = '((?:\\{[^}]+\\})+)';
  * (cast, {2}{R})" though XMage offered it for suspend's {R}: Gemma passed twice on turn 1 with "cannot cast Rift Bolt",
  * and later said casting it "will win the game immediately" when it was suspended to the next upkeep.
  */
-export function castModes(rules = [], pay = null) {
-  const out = [];
+export function castModes(rules = [], pay = null, { hand = null, yourTurn = null } = {}) {
+  const out = freeModes(rules, hand, yourTurn);
   const note = (cost) => (pay ? pay(cost) : '');
   for (const raw of rules) {
     const r = String(raw).replace(/&mdash;|—|–/gu, '-');
@@ -2009,6 +2013,32 @@ export function castModes(rules = [], pay = null) {
     else if ((m = new RegExp(`^Blitz ${COST}`, 'u').exec(r))) out.push(`or blitz for ${m[1]}${note(m[1])}: haste, sacrificed at the end step, draws a card when it dies`);
     else if ((m = new RegExp(`^Emerge ${COST}`, 'u').exec(r))) out.push(`or emerge for ${m[1]}${note(m[1])} by sacrificing a creature, less its mana value`);
     else if ((m = new RegExp(`^Warp ${COST}`, 'u').exec(r))) out.push(`or warp for ${m[1]}${pay ? hybridNote(m[1], pay) : ''}: exiled at the end step, and you can cast it from exile on a later turn`);
+  }
+  return out;
+}
+
+const COLOR_WORDS = { white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G' };
+/**
+ * Ways to cast a card by exiling others from hand (environment 110): "Evoke-Exile a white card from your hand" (Solitude)
+ * and "you may exile a blue card from your hand rather than pay this spell's mana cost" (Force of Negation). Both were
+ * offered as "not payable from your untapped lands" and nothing more. `hand` is the rest of his hand.
+ */
+function freeModes(rules, hand, yourTurn) {
+  const out = [];
+  for (const raw of rules) {
+    const r = decodeEntities(String(raw));
+    const m = /^(Evoke)\s*[—–-]\s*Exile (an?|two) (white|blue|black|red|green) cards? from your hand/iu.exec(r)
+      ?? /^(If it's not your turn, )?you may (?:pay (\d+) life and )?exile (an?|two) (white|blue|black|red|green) cards? from your hand rather than pay this spell's mana cost/iu.exec(r);
+    if (!m) continue;
+    const evoke = m.length === 4;
+    const [life, count, color] = evoke ? [null, m[2], m[3]] : [m[2], m[3], m[4]];
+    const n = count.toLowerCase() === 'two' ? 2 : 1;
+    const what = `${life ? `paying ${life} life and ` : ''}exiling ${count} ${color} card${n > 1 ? 's' : ''} from your hand`;
+    const can = hand?.filter(c => creatureColors(c)?.includes(COLOR_WORDS[color.toLowerCase()]));
+    const wrongTurn = !evoke && m[1] && yourTurn === true;
+    const note = wrongTurn ? ", but only on another player's turn: not now"
+      : !can ? '' : can.length < n ? `, but you hold ${can.length ? `only ${can.length}` : 'no other one'}: not now` : ` (you hold ${can.map(c => `${c.id} ${c.name}`).join(', ')})`;
+    out.push(`or ${evoke ? 'evoke' : 'cast'} for no mana by ${what}${note}${evoke ? ': sacrificed as it enters' : ''}`);
   }
   return out;
 }
@@ -2200,6 +2230,39 @@ export function altCostCheck(choice, battlefield = [], manaPool = {}) {
   return m ? { cost: m[1], ...paymentCheck(battlefield, manaPool)(m[1]) } : null;
 }
 
+/** What he picked at a priority stop when it had one ability to use, so the next question can be checked against it. */
+export function pickedAbility(p, choice, n) {
+  if (!isPriority(p) || choice == null) return null;
+  const c = (p.choices ?? []).find(x => String(x.id ?? x.index) === String(choice));
+  return c?.action === 'activate' && c.playable_abilities?.length === 1 ? { n, name: c.name, ability: String(c.playable_abilities[0]) } : null;
+}
+
+/**
+ * A question with one possible answer (environment 110), as { choice, why }, or null when there is something to decide.
+ * Ghost Quarter was picked for its sacrifice ability and then asked whether to tap for mana (2026-12-30_14-21-04 #91);
+ * Ragavan asked for dash or not with mana for only one of them (13-56-24 #43). `picked` is pickedAbility of the last decision.
+ */
+export function onlyAnswer(p, picked = null) {
+  const choices = p?.choices ?? [];
+  if (choices.length < 2) return null;
+  const about = /^choose spell or ability to play:\s*(.+)$/iu.exec(String(p.message ?? ''))?.[1];
+  if (about && picked?.name === about) {
+    const text = value => decodeEntities(String(value ?? '')).replaceAll('{this}', about).trim();
+    const ability = text(picked.ability), head = ability.replace(/\.\.\.$/u, '');
+    const same = choices.filter(c => (ability.endsWith('...') ? text(c.description).startsWith(head) : text(c.description) === ability));
+    return same.length === 1 ? { choice: String(same[0].id ?? same[0].index), why: `The ability of ${about} chosen just before.` } : null;
+  }
+  if (!/^You may choose an alternative cost/iu.test(String(p.message ?? ''))) return null;
+  // Only when the cost is what it says: something that changes costs, or mana made from hand, could pay the other one.
+  const seat = (p.board ?? []).find(s => s?.is_you);
+  if (!seat || !p.casting?.cost || p.casting.costUncertain || p.casting.xThreshold) return null;
+  if ((seat.hand ?? []).some(c => (c.rules ?? []).some(r => /exile .*from your hand: add/iu.test(String(r))))) return null;
+  const costs = choices.map(c => ({ c, check: altCostCheck(c, seat.battlefield, seat.mana_pool ?? {}) }));
+  const payable = costs.filter(x => x.check?.state === 'payable');
+  if (payable.length !== 1 || costs.some(x => x !== payable[0] && x.check?.state !== 'not_payable')) return null;
+  return { choice: String(payable[0].c.id ?? payable[0].c.index), why: `${payable[0].check.cost} is the only cost of ${p.casting.name} your mana can pay.` };
+}
+
 /**
  * Environment 89: what an activated ability's option hides. He activated Treetop Village, was asked again with it on the
  * stack, and activated it again; the bridge cancelled 17 of those for no mana (environment-88 harness report). A second
@@ -2279,7 +2342,8 @@ function choiceLine(c, owners, exiled, rulesById, pay = null, commander = null, 
   if (abilities.length) detail.push(`activate: ${abilities.map(ability => `${ability}${activationNote(c, ability, pay)}`).join(' · ')}`);
   else if (c.action && !c.description) detail.push(ACTION_WORDS[c.action] || c.action);
   // Environment 45: with another way to cast it, each cost says whether his lands pay it.
-  const modes = c.action === 'cast' ? castModes(rulesById?.get(String(c.id)) ?? [], pay) : [];
+  const modes = c.action === 'cast' ? castModes(rulesById?.get(String(c.id)) ?? [], pay,
+    { hand: pay?.seat?.hand?.filter(card => String(card.id) !== String(c.id)), yourTurn: pay?.seat?.is_active }) : [];
   // Environment 80: every cast says whether his lands pay it, not only a card with a second way to cast (env 45).
   const warped = warpOnly(c) && modes.find(mode => mode.startsWith('or warp for '));
   if (warped) detail.push(`${warped.replace(/^or /u, '')}; the full cost ${c.mana_cost} isn't offered now`);
@@ -2345,9 +2409,9 @@ function stackLine(s, board) {
   // only legal target was his own Nethergoyf (2026-12-18_21-12-41, #80-#101). XMage also lists the controller as the
   // target of an ability whose text targets nothing; that "target" is left out.
   if (s.ability_text) {
-    const source = s.source_card || name;
+    const source = sourceLabel(s, board);
     const targeted = /\btarget/iu.test(s.ability_text);
-    const aimed = (s.targets ?? []).filter(t => targeted || t.name !== s.owner);
+    const aimed = (s.targets ?? []).filter(t => targeted || String(t.name).replace(/ \(you\)$/u, '') !== s.owner);
     const aimsAt = aimed.length ? ` → ${aimed.map((t) => t.name || t.id).join(', ')}` : '';
     return `${source}'s ability${whose ? ` (${whose})` : ''}${aimsAt} — ${String(s.ability_text).trim()}`;
   }
@@ -2360,8 +2424,8 @@ function stackLine(s, board) {
 
 export function planningStack(p) {
   if (!p.stack?.length) return '';
-  return `=== STACK ===\n${p.stack.map(s => s.ability_text
-    ? stackLine(s, p.board) : `Spell: ${stackLine(s, p.board)}`).join('\n')}`;
+  return decodeEntities(`=== STACK ===\n${p.stack.map(s => s.ability_text
+    ? stackLine(s, p.board) : `Spell: ${stackLine(s, p.board)}`).join('\n')}`);
 }
 
 function damageTargetLines(p, spell) {
@@ -2756,7 +2820,7 @@ function orderedBoard(board) {
 /** The board on its own, as the decision shows it: for the planning call. */
 export function renderBoard(board, { choices = null } = {}) {
   if (!board) return '';
-  return ['Board:', ...orderedBoard(board).map(player => playerBlock(player, { board, choices }))].join('\n');
+  return decodeEntities(['Board:', ...orderedBoard(board).map(player => playerBlock(player, { board, choices }))].join('\n'));
 }
 
 /**
@@ -2916,6 +2980,7 @@ export function renderDecision(position, { recent = '', feasibility = false, pay
   const head = [
     '=== DECISION ===',
     `Decision: ${p.bill && !p.casting ? String(p.message ?? '').replace('(tapping to pay for a spell)', `(paying ${p.bill.cost} for ${p.bill.name})`) || p.action_type : p.message || p.action_type}`,
+    ...[askedAbout(p)].filter(Boolean),
     `When: ${whenLine(p.context)}`,
   ];
   const out = [];
@@ -3072,7 +3137,7 @@ export function renderDecision(position, { recent = '', feasibility = false, pay
     if (guidance) out.push(guidance);
   }
   while (out[0] === '') out.shift();
-  return out.join('\n');
+  return decodeEntities(out.join('\n'));
 }
 
 // ---- reading the reply ---------------------------------------------------------

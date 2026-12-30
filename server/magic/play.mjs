@@ -62,7 +62,7 @@ import { boardFacts, inferDecisionType, renderKnowledgeBlock, situationTags } fr
 import { lessonLine } from './lessons.mjs';
 import {
   MODES, PLANNING_MODES, MEMORY_MODES, KNOWLEDGE_MODES, RECALL_SHOWN, renderRecall, systemPrompt, planningSystemPrompt, assembleDecisionSystemPrompt, renderBoard, renderDecision, landEntryChoice, renderTurnFeasibility, protectedManaGuidance, continuedOps, parseReply, repairJson, validateReply,
-  fallbackMove, onlyPass, passIsLegal, isPriority, isLandCard, isNumericDecision, exileCast, paymentLines, noteManaChoice, altCostCheck, onlyManaForBill, requiredManaPickerChoice, planningStack, seatOut,
+  fallbackMove, onlyPass, passIsLegal, isPriority, isLandCard, isNumericDecision, exileCast, paymentLines, noteManaChoice, altCostCheck, onlyManaForBill, onlyAnswer, pickedAbility, requiredManaPickerChoice, planningStack, seatOut,
   SPENDS_CREATURES,
   keepPick,
 } from './decide.mjs';
@@ -1336,6 +1336,7 @@ async function playGameLoop({
   let endReason = null;
   let terminal = null;
   let bill = null;      // a payment outside a cast (a Pact's upkeep cost), from its question to the next priority stop
+  let picked = null;    // the one ability he chose at the last decision (environment 110)
   let casting = null;   // his spell or ability being put together, and why he started it
   let sequence = null;
   let sequenceTransition = null;
@@ -1777,6 +1778,25 @@ async function playGameLoop({
       next = r.decision === 'ACCEPT' && !bridgeRejected(r.fetched) ? r.fetched : null;
       if (next) noteManaChoice(bill, p, move.args);
       else if (bridge.readChoice) next = await bridge.readChoice().catch(() => null);
+      row.first_attempt_valid = null;
+    } else if (onlyAnswer({ ...p, casting }, picked?.n === row.n - 1 ? picked : null)) {
+      // Environment 110: one of the answers is the ability he just chose, or the only cost his mana can pay.
+      const only = onlyAnswer({ ...p, casting }, picked?.n === row.n - 1 ? picked : null);
+      const move = { verb: 'mtg_choose', args: { choice: only.choice } };
+      const r = await warden.act('table_runtime', move.verb, move.args, only.why);
+      captureExecution('runtime', r, null, move);
+      record.receipt(r.receipt);
+      row.outcome = 'only_answer';
+      row.decided_by = 'runtime';
+      row.runtime_move = { ...move, why: only.why, warden: r.decision, bridge_error: bridgeRejected(r.fetched) };
+      next = r.decision === 'ACCEPT' && !bridgeRejected(r.fetched) ? r.fetched : null;
+      const alt = next ? altCostPick(p, only.choice, { n: row.n, spell: casting?.name, logOffset: evidence.logText.length }) : null;
+      if (alt) {
+        altCostWatch = alt;
+        row.alt_cost = { cost: alt.cost, label: alt.label };
+        if (casting) casting.cost = alt.cost;
+      }
+      if (!next && bridge.readChoice) next = await bridge.readChoice().catch(() => null);
       row.first_attempt_valid = null;
     } else if (onlyPass(p)) {
       const current = situation?.current?.game_seq > p.game_seq && bridge.readChoice ? await bridge.readChoice() : p;
@@ -2359,6 +2379,7 @@ async function playGameLoop({
         if (row.decided_by === 'steve') {
           if (!moved.passed) narrator.intend({ decision: row.n, turn, p, args: ok?.move?.args, why: ok?.parsed?.why });
           casting = startedCasting(p, ok?.move, ok?.parsed?.why, 'steve', row.n) ?? casting;
+          picked = pickedAbility(p, ok?.move?.args?.choice, row.n);
           if (casting && casting.logOffset == null) casting.logOffset = evidence.logText.length;
         }
         suspendWatch = watchSuspend(p, ok?.move?.args?.choice, { n: row.n, turn }) ?? suspendWatch;

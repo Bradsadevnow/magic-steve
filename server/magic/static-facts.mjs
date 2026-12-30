@@ -164,7 +164,7 @@ export function isCreatureCard(card) {
 
 /**
  * Aether Vial (and equivalents putting a creature with MV == charge counters from hand onto the battlefield).
- * Uses the controlling seat (not owner), distinguishes missing counter data from a verified 0, separates
+ * Uses the controlling seat (not owner), reads no counters sent as 0 and an unreadable count as unknown, separates
  * activation availability (untapped vs tapped) from creature eligibility, and never peeks into hidden hands.
  */
 export function aetherVialStatus(card, controllerSeat) {
@@ -174,7 +174,9 @@ export function aetherVialStatus(card, controllerSeat) {
   if (!isVial) return null;
   const hasCounters = Boolean(card?.counters && typeof card.counters === 'object'
     && Object.prototype.hasOwnProperty.call(card.counters, 'charge'));
-  const rawCharge = hasCounters ? card.counters.charge : undefined;
+  // Environment 110: the bridge sends counters only when a permanent has some, so none sent is 0. The line said both
+  // "charge":0 and "charge counters unknown" (2026-12-30_14-15-58 #6). A count that can't be read is still unknown.
+  const rawCharge = hasCounters ? card.counters.charge : 0;
   const charge = rawCharge !== null && rawCharge !== undefined && rawCharge !== '' && Number.isFinite(Number(rawCharge))
     ? Number(rawCharge) : null;
   const available = card?.tapped === true ? false : card?.tapped === false ? true : null;

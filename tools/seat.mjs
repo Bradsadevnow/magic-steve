@@ -23,17 +23,20 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { blockOptions } from '../server/magic/block-assignment.mjs';
+import { decodeEntities } from '../server/magic/entities.mjs';
+import { askedAbout, sourceLabel } from '../server/magic/same-name.mjs';
+import { attachmentFacts } from '../server/magic/static-facts.mjs';
 import { unread } from '../server/magic/seat-talk.mjs';
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const name = c => c.name ?? c.description ?? c.text ?? c.id ?? c.index;
 /** XMage's hint icons arrive glued to the text ("ICON_GOODIt's your turn"): a tick or a cross for a condition, now. */
-const plain = text => String(text).replace(/ICON_GOOD/gu, '[yes] ').replace(/ICON_BAD/gu, '[no] ').replace(/ICON_(?:RESTRICT|REQUIRE|DUNGEON_ROOM_CURRENT|DUNGEON_ROOM_NEXT)/gu, '');
+const plain = text => decodeEntities(text).replace(/ICON_GOOD/gu, '[yes] ').replace(/ICON_BAD/gu, '[no] ').replace(/ICON_(?:RESTRICT|REQUIRE|DUNGEON_ROOM_CURRENT|DUNGEON_ROOM_NEXT)/gu, '');
 
 export function cardLine(c) {
   const counters = Object.entries(c.counters ?? {}).map(([k, n]) => `${n} ${k}`).join(', ');
   const body = c.power != null && c.power !== '' && c.toughness != null ? ` ${c.power}/${c.toughness}` : c.crewed_size ? ` ${c.crewed_size} when crewed` : '';
-  const notes = [c.tapped && 'tapped', c.summoning_sick && body && 'summoning sick', c.loyalty != null && `loyalty ${c.loyalty}`, counters, c.damage ? `${c.damage} damage` : '', c.token && 'token'].filter(Boolean);
+  const notes = [c.tapped && 'tapped', c.summoning_sick && body && 'summoning sick', c.loyalty != null && `loyalty ${c.loyalty}`, counters, c.damage ? `${c.damage} damage` : '', c.token && 'token', ...attachmentFacts(c)].filter(Boolean);
   // Pithing Needle's named card: rules are explained once, but this is news about this one (Codex, 2026-12-29).
   notes.push(...(c.rules ?? []).map(r => plain(r).trim()).filter(r => /^(?:chosen|named)\b[^:]*: \S/iu.test(r)));
   return `${c.id ?? '-'} ${c.name}${c.mana_cost ? ` ${c.mana_cost}` : ''}${body}${notes.length ? ` (${notes.join('; ')})` : ''}`;
@@ -66,9 +69,9 @@ export function howTo(p, mine = true) {
 }
 
 /** One thing on the stack: a spell or an ability, whose, what the ability does, and what it is aimed at. */
-export function stackLine(s) {
+export function stackLine(s, board = null) {
   const targets = (s.targets ?? []).map(t => t.name ?? t.id).filter(Boolean).join(', ');
-  return `  ${s.id ?? '-'} ${s.source_card ?? name(s)} (${s.owner ? `${s.owner}'s ` : ''}${s.ability_text ? 'ability' : 'spell'})${targets ? ` → ${targets}` : ''}${s.ability_text ? `: ${plain(s.ability_text)}` : ''}`;
+  return `  ${s.id ?? '-'} ${s.ability_text ? sourceLabel(s, board) : s.source_card ?? name(s)} (${s.owner ? `${s.owner}'s ` : ''}${s.ability_text ? 'ability' : 'spell'})${targets ? ` → ${targets}` : ''}${s.ability_text ? `: ${plain(s.ability_text)}` : ''}`;
 }
 
 /** What the history says since the agent last looked, or ''. */
@@ -104,7 +107,7 @@ export function guestText(seat, memory) {
     if (who.exile?.length) out.push(`  Exile: ${who.exile.map(name).join(', ')}`);
     shown.push(...hand, ...(who.battlefield ?? []), ...(who.graveyard ?? []));
   }
-  if (seat.stack?.length) { out.push('', 'STACK (top first)', ...seat.stack.map(stackLine)); shown.push(...seat.stack.filter(s => !s.ability_text)); }
+  if (seat.stack?.length) { out.push('', 'STACK (top first)', ...seat.stack.map(s => stackLine(s, players))); shown.push(...seat.stack.filter(s => !s.ability_text)); }
   if (seat.combat?.length) out.push('', 'COMBAT', `  ${JSON.stringify(seat.combat).slice(0, 2000)}`);
   if (p?.incoming?.length) out.push('', 'ATTACKING YOU', ...p.incoming.map(c => `  ${cardLine(c)}`));
   shown.push(...(p?.choices ?? []));
@@ -112,7 +115,7 @@ export function guestText(seat, memory) {
   if (rules.length) out.push('', 'CARD TEXT (each card is explained once)', ...rules);
   if (p) {
     if (seat.error) out.push('', `YOUR LAST ANSWER WAS REFUSED: ${seat.error}`);
-    out.push('', `QUESTION ${p.id}: ${p.message || p.why}`, p.detail && `  ${typeof p.detail === 'string' ? p.detail : JSON.stringify(p.detail)}`, p.note && `  ${p.note}`, p.required && '  You have to choose.');
+    out.push('', `QUESTION ${p.id}: ${p.message || p.why}`, p.detail && `  ${typeof p.detail === 'string' ? p.detail : JSON.stringify(p.detail)}`, p.note && `  ${p.note}`, askedAbout({ ...p, board: players, stack: seat.stack }) && `  ${askedAbout({ ...p, board: players, stack: seat.stack })}`, p.required && '  You have to choose.');
     for (const r of p.looked_at ?? []) out.push(`  Only you looked at (${r.from}): ${r.card}`);
     for (const r of p.revealed ?? []) out.push(`  Revealed (${r.from}): ${r.cards.join(', ')}`);
     if (p.yes_label || p.no_label) out.push(`  yes = ${p.yes_label ?? 'yes'}; no = ${p.no_label ?? 'no'}`);
