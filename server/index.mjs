@@ -53,6 +53,8 @@ import { trackedDecks, trackRecords } from './magic/track-records.mjs';
 import { createMagicRuntime } from './magic/runtime.mjs';
 import { MAGIC_IDENTITY, magicIdentity } from './magic/identity.mjs';
 import { createCommanderRuns } from './magic/commander-runs.mjs';
+import { createTables } from './magic/tables.mjs';
+import { pinTable } from './magic/table-deal.mjs';
 import { createWorkshop, workshopRef } from './magic/workshop.mjs';
 import { catalogFile } from './magic/catalog.mjs';
 import { rulesFile } from './magic/rules.mjs';
@@ -235,11 +237,14 @@ const gameLearning = createGameLearning({
   },
 });
 
+// Everything on the XMage server shares its ports, so a duel and a shared table never run at once.
+const deckMemoryItems = ({ deckId, branch, revision }) => getDeckMemoryRevision({ deckId, branch, revision })?.items ?? [];
 const magic = createMagicRuntime({
+  busyElsewhere: () => tables.busy() ? 'A shared table is being played. Wait for it to finish, or stop it.' : null,
   onUpdate: table => broadcast({ type: 'magic_update', table }),
   onPlay: play => broadcast({ type: 'play_update', play: withMatch(play) }),
   // Environment 58: the pinned revision's items, read-only, for the planner's deck design intent (design-intent.mjs).
-  deckMemoryItems: ({ deckId, branch, revision }) => getDeckMemoryRevision({ deckId, branch, revision })?.items ?? [],
+  deckMemoryItems,
   fileGame: (id, { recap = false } = {}) => fileMagicGame(id, { recap }),
   resolveModel: () => (magicBrain === 'openai' ? (getOpenAiConfig()?.chatModel || 'gpt-5.6-terra') : resolveActiveModel()),
   callModel: ({ messages, temperature, maxTokens }) => {
@@ -264,17 +269,7 @@ const magic = createMagicRuntime({
   snapshotKnowledge: () => listKnowledge({ domain: 'mtg' }),
   // Situated (M-17): with the decision's situated context, knowledge is gated and scored like memory; without one
   // (an investigation's free-text search), the older topic and keyword match.
-  recallKnowledge: async ({ p, ledger, row, gameId, library, limit, situated, weights }) => {
-    const query = buildMtgKnowledgeQuery({ p, ledger });
-    const found = recallKnowledge({ ...query, ...(Number.isInteger(limit) ? { limit } : {}),
-      ...(situated && { situated: knowledgeSituation(p, situated), weights }) }, { library });
-    for (const n of found.nodes) {
-      try {
-        recordApplication({ node_id: n.id, revision: n.revision, domain: 'mtg', ref_id: `${gameId}:${row.at_decision ? 'p' : 'd'}${row.n}`, retrieved: 1 });
-      } catch { /* best-effort tracking */ }
-    }
-    return found;
-  },
+  recallKnowledge: situatedKnowledge,
   talk: async ({ id, game, message, table, workshop: activeDeck }) => {
     if (activeDeck) {
       const result = await workshopModel({ messages: [
@@ -297,11 +292,30 @@ const commanderRuns = createCommanderRuns({
   magic, workshop, directory: gamesDir, snapshotKnowledge: () => listKnowledge({ domain: 'mtg' }),
   pinPilot: (provider = magicBrain, requestedModel, thinking) => pinCommanderPilot(provider, requestedModel, thinking),
 });
+// Two to four equal chairs, each with its own brain, plan, hand, record and key (2026-12-30).
+let dealingTable = false;
+const tables = createTables({
+  busyElsewhere: () => magic.current()?.busy || commanderRuns.busy() ? 'A game is already being played at the Table.' : null,
+  recall: recallMagicMemory, recallKnowledge: situatedKnowledge, deckMemoryItems, log: m => console.log(`[table] ${m}`),
+});
 let feedbackTarget = null;
 
 function broadcastBehavior(id, quickRating = null) {
   const event = JSON.stringify({ type: 'behavior_update', id, feedbackTarget, quickRating });
   for (const client of clients) if (client.role === 'controls' && client.readyState === 1) client.send(event);
+}
+
+/** MTG knowledge for one prompt, from the library its game pinned. */
+async function situatedKnowledge({ p, ledger, row, gameId, library, limit, situated, weights }) {
+  const query = buildMtgKnowledgeQuery({ p, ledger });
+  const found = recallKnowledge({ ...query, ...(Number.isInteger(limit) ? { limit } : {}),
+    ...(situated && { situated: knowledgeSituation(p, situated), weights }) }, { library });
+  for (const n of found.nodes) {
+    try {
+      recordApplication({ node_id: n.id, revision: n.revision, domain: 'mtg', ref_id: `${gameId}:${row.at_decision ? 'p' : 'd'}${row.n}`, retrieved: 1 });
+    } catch { /* best-effort tracking */ }
+  }
+  return found;
 }
 
 function getClientCounts() {
@@ -777,6 +791,32 @@ const server = http.createServer(async (req, res) => {
       if (action === 'freeze') return answer(magic.across.freeze(body.on));
       if (action === 'flag') return answer(magic.across.flag(body));
       if (action === 'concede') return answer(await magic.across.concede());
+      return sendJson(res, 404, { ok: false, error: 'No such move.' });
+    } catch (error) {
+      return sendJson(res, 400, { ok: false, error: error.message });
+    }
+  }
+  // A shared table (2026-12-30). A seat's key goes in the x-table-key header, never the address, and without one only what
+  // everybody at the table can see comes back. The deal hands out the keys once.
+  if (pathname.startsWith('/api/table/')) {
+    if (!isLocalRequest(req) || (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`)) {
+      return sendJson(res, 403, { ok: false, error: 'The table is local only.' });
+    }
+    const action = pathname.slice('/api/table/'.length), key = req.headers['x-table-key'] || null;
+    try {
+      if (req.method === 'GET' && action === 'state') { if (key && tables.view().table) tables.sit(key); return sendJson(res, 200, { ok: true, ...tables.view(key, { since: Number(reqUrl.searchParams.get('since')) || 0 }) }); }
+      if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'Method unavailable.' });
+      if (action === 'act') { await tables.act(key, await readJsonBody(req, 64 * 1024)); return sendJson(res, 200, { ok: true }); }
+      if (action === 'stop') { await tables.stop(key); return sendJson(res, 200, { ok: true }); }
+      if (action === 'deal') {
+        if (dealingTable) throw new Error('A table is already being dealt.');
+        dealingTable = true;
+        try {
+          const pinned = await pinTable(await readJsonBody(req, 16 * 1024), { workshop, directory: gamesDir, snapshotKnowledge: () => listKnowledge({ domain: 'mtg' }), pinPilot: pinCommanderPilot });
+          const { id, operator_key, keys } = tables.start(pinned);
+          return sendJson(res, 200, { ok: true, id, operator_key, keys });
+        } finally { dealingTable = false; }
+      }
       return sendJson(res, 404, { ok: false, error: 'No such move.' });
     } catch (error) {
       return sendJson(res, 400, { ok: false, error: error.message });

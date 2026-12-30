@@ -18,7 +18,7 @@
  * unless Brad flips it on.
  */
 import { Boundary, Gate } from '../tools/gate.mjs';
-import { castChoice, checkPayment, hasPayment, observePayment, paymentError, paymentFields } from './mana-payment.mjs';
+import { checkPayment, hasPayment, observePayment, paidChoice, paymentError, paymentFields } from './mana-payment.mjs';
 import { Coordinator } from '../tools/coordinator.mjs';
 
 const ID = 'p[0-9]+';
@@ -116,7 +116,7 @@ async function executeChoice(bridge, args, mana = {}) {
     const error = paymentError(payload, { ...live, board: before?.players }) ||
       (!live?.action_pending || !before?.available || !Number.isSafeInteger(before.snapshot_id) || before.game_seq !== live.game_seq ? 'No matching live payment snapshot.' : null);
     if (error) return { success: false, error, payment: { ...payment, live_validation: error } };
-    const source = castChoice(live, payload.choice);
+    const source = paidChoice(live, payload.choice);
     const sources = before.players.find(player => player.is_you === true)?.battlefield ?? [];
     payment.source_names = Object.fromEntries(sources.filter(card => card.id).map(card => [card.id, card.name]));
     // Environment 49: "p12:R" goes to the bridge as the ability's index ("p12:1"); mana beyond the cost is expected.

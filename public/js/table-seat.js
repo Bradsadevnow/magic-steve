@@ -194,7 +194,7 @@ export function createSeat(page) {
     panelFor = p.id;
     const k = kind(); box.className = k === 'mana' ? 'side' : '';
     const title = k === 'start' ? 'Who goes first?' : k === 'mulligan' ? 'Keep this hand?' : plain(p.message) || 'Choose one';
-    box.innerHTML = `<h3><span>${rich(title)}</span>${k === 'start' ? '' : '<button class="s-mini" data-act="hide">👁 See the table</button>'}</h3>${p.detail ? `<p>${rich(plain(p.detail))}</p>` : ''}`;
+    box.innerHTML = `<h3><span>${rich(title)}</span>${k === 'start' ? '' : '<button class="s-mini" data-act="hide">👁 See the table</button>'}</h3>${/^This asks whom/u.test(p.note ?? '') ? `<p>${rich(plain(p.note))}</p>` : ''}${p.detail ? `<p>${rich(plain(p.detail))}</p>` : ''}`;
     const add = html => { const d = document.createElement('div'); d.innerHTML = html; const n = d.firstElementChild; box.append(n); return n; };
     const answers = list => { const row = add('<div class="s-answers"></div>'); for (const [label, reply, yes] of list) { const b = document.createElement('button'); b.innerHTML = rich(label); if (yes) b.className = 'yes'; b.onclick = () => answer(typeof reply === 'function' ? reply() : reply); row.append(b); } return row; };
     const key = c => ({ choice: String(c.id ?? c.index) });

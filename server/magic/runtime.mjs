@@ -104,7 +104,7 @@ export function brief(row) {
 export function createMagicRuntime({
   onUpdate = () => {}, onPlay = () => {}, agentQuietMs = AGENT_QUIET_MS, fileGame = null, callModel, resolveModel = async () => 'unknown', bridgeFactory = (url, opts = {}) => createBridge({ url, ...opts }),
   dir = null, log = () => {}, openTable = defaultOpenTable, openPair = defaultOpenPair, pairStallMs = 15 * 60 * 1000, talk = null, recall = null, recallKnowledge = null, snapshotKnowledge = null, lessonsFile = null, prepareWorkshopDeck = workshopDeckFile,
-  deckMemoryItems = null,
+  deckMemoryItems = null, busyElsewhere = () => null,
 } = {}) {
 
   let game = null;          // the live game, or the last one to finish
@@ -319,6 +319,7 @@ export function createMagicRuntime({
   }
 
   async function start(input = {}, workshop = null) {
+    if (busyElsewhere()) throw new Error(busyElsewhere());
     if (game?.busy) throw new Error(`Game ${game.id} is still running or filing.`);
     const opts = { ...defaultOpts, ...input };
     if (!MODES.includes(opts.mode)) throw new Error(`mode must be one of ${MODES.join(', ')}`);

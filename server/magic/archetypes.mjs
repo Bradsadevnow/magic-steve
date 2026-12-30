@@ -170,7 +170,9 @@ export function matchupLine(matchup) {
   if (matchup.pod?.opponents?.length) {
     const list = matchup.pod.opponents.map(o => `${o.player} plays ${podDescribe(o.disclosed ?? {})}`).join('; ');
     const yours = me.archetype ? mine : `${me.deck ?? 'your deck'}${themePhrase(me.themes)}`;
-    return `${FORMAT_LINES.pod}You are playing ${yours}. Your opponents: ${list}.`;
+    // The bots' pod is always four. A shared table may be three (2026-12-30).
+    const line = matchup.pod.opponents.length === 2 ? FORMAT_LINES.pod.replace('four-player', 'three-player').replace('three opponents', 'two opponents') : FORMAT_LINES.pod;
+    return `${line}You are playing ${yours}. Your opponents: ${list}.`;
   }
   const theirs = them.archetype || them.deck ? describe(them) : 'an opponent whose deck you have not been told';
   return `${FORMAT_LINES[matchup.format] ?? ''}You are playing ${mine} against ${theirs}.`;

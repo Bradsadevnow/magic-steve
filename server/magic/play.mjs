@@ -1919,6 +1919,7 @@ async function playGameLoop({
         let prompt = renderDecision(withSuspends(p, suspended), { recent: decisionRecent(p), hits: evidence.hits, pressure: commander ? pressure(p.board, evidence.hits, { players: p.board?.length }) : null, feasibility: commander, paymentGuidance, landHolds, cancelledChoices: cancelledThisTurn(row.turn), repeatPasses: passRun.key && passRun.key === repeatKey(p) ? passRun.count : 0,
           attackNow: attackList.now(),
           declaredAttackers: attackRun.turn === row.turn ? [...attackRun.attackers.values()] : null,
+          attackWhy: attackRun.turn === row.turn ? attackRun.why ?? null : null,
           intents: commander && ledger?.table ? Object.fromEntries(Object.entries(ledger.table).filter(([, r]) => r.intent && !r.out).map(([who, r]) => [who, r.intent.intent])) : null,
           keepPicked: keepRun?.kept ?? null });
         const pendingActivations = activations?.guidance(p);
@@ -2582,6 +2583,7 @@ async function playGameLoop({
       const attackers = (row.choices ?? []).filter(c => c.choice_type === 'attacker');
       if (attackers.length && picked.length) {
         if (attackRun.turn !== row.turn) attackRun = { turn: row.turn, attackers: new Map() };
+        attackRun.why = row.attempts?.findLast(x => x.move)?.parsed?.why ?? null;   // environment 113
         for (const c of picked.includes('all') ? attackers : attackers.filter(c => picked.includes(String(c.id)))) attackRun.attackers.set(String(c.id), { id: c.id, name: c.name });
       }
     }

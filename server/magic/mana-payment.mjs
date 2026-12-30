@@ -12,6 +12,25 @@ export function castChoice(p, choice) {
     card.action === 'cast' && [card.id, card.index].some(key => key != null && String(key) === String(choice)));
 }
 
+/**
+ * Environment 112: an activated ability's mana cost can be paid with named lands too. Formidable Speaker's {1} was refused a
+ * plan twice, which passed the main phase, and auto-tap then took Sunken Citadel instead of the basic Forest: one mana
+ * short of Primeval Titan (2026-12-30_19-59-51, round 6). Only where one ability is on offer, because the bridge would
+ * take the first of several. `taps` says the source taps itself for the ability, so it can't also pay for it.
+ */
+export function abilityChoice(p, choice) {
+  const card = p?.action_type === 'GAME_SELECT' && (p.choices ?? []).find(card =>
+    card.action === 'activate' && [card.id, card.index].some(key => key != null && String(key) === String(choice)));
+  if (!card || card.playable_abilities?.length !== 1 || card.also?.length) return null;
+  const text = String(card.playable_abilities[0]).replace(/<[^>]*>/gu, '');
+  const colon = text.search(/:(?!\/\/)/u);
+  if (colon < 0 || /^cast\s/iu.test(text)) return null;
+  const paid = text.slice(0, colon), cost = (paid.match(/\{[^}]+\}/gu) ?? []).filter(s => !/^\{[TQE]\}$/u.test(s)).join('');
+  return cost ? { ...card, mana_cost: cost, ability: true, taps: /\{T\}/u.test(paid) } : null;
+}
+/** The spell or ability a mana plan would pay for. */
+export const paidChoice = (p, choice) => castChoice(p, choice) || abilityChoice(p, choice);
+
 const own = board => board?.find(player => player.is_you === true);
 const lands = board => own(board)?.battlefield ?? [];
 const isUntapped = card => card?.tapped === false;
@@ -111,6 +130,10 @@ function legendaryColors(battlefield) {
 const COLOR_LETTERS = { white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G' };
 const chosenColor = card => COLOR_LETTERS[(card.rules ?? []).map(rule => /^Chosen color:\s*(\w+)/iu.exec(String(rule))?.[1]).find(Boolean)?.toLowerCase()] ?? null;
 
+// Environment 113: the bridge writes the commander's colors under Command Tower and Arcane Signet. Unread, a spell they could
+// pay for was only "maybe payable" to every brain in a Commander game (table bb07, 2026-12-30).
+const commanderColors = card => symbols((card.rules ?? []).map(rule => /^Your commander's colors: (.+)$/iu.exec(String(rule))?.[1]).find(Boolean) ?? '');
+
 export function liveManaAbilities(card, battlefield = [], spell = null) {
   const rules = manaRules(card);
   const basic = Object.hasOwn(BASIC_MANA, card.name) ? BASIC_MANA[card.name] : null;
@@ -196,6 +219,10 @@ export function liveManaAbilities(card, battlefield = [], spell = null) {
       const production = names?.every(name => battlefield.some(permanent => permanentName(permanent.name) === name))
         ? fixed[3] : fixed[1];
       return { ...base, options: [symbols(production)], sacrifice, ...(damage && { condition: damage[1] }) };
+    }
+    if (/^one mana of any color in your commander's color identity$/iu.test(effect)) {
+      const colors = commanderColors(card);
+      return colors.length ? { ...base, options: colors.map(color => [color]), sacrifice } : base;
     }
     const any = /^(one|two|three) mana of any (?:one )?color$/iu.exec(effect);
     if (any) {
@@ -434,7 +461,7 @@ export function coverCost(cost, mana) {
  */
 export function checkPayment(reply, p) {
   const bad = (kind, message) => ({ ok: false, kind, message });
-  const cast = castChoice(p, reply.choice);
+  const cast = paidChoice(p, reply.choice);
   if (!cast) return bad('malformed', 'Explicit mana payment requires a legal cast choice.');
   if (typeof reply.mana_plan !== 'string' || reply.mana_plan.length > 120) {
     return bad('malformed', 'mana_plan lists your mana sources\' ids separated by commas, like "p37,p38" (add ":G" to say which color a source with several makes).');
@@ -446,6 +473,9 @@ export function checkPayment(reply, p) {
   }
   const ids = entries.map(e => e.split(':')[0]);
   if (new Set(ids).size !== ids.length) return bad('illegal', 'Each mana source can be tapped only once.');
+  if (cast.taps && ids.includes(String(cast.id))) return bad('illegal', `${cast.name} taps itself for this ability, so it can't also pay for it.`);
+  // Inkmoth and Blinkmoth Nexus paying to animate themselves were cancelled by the bridge (scripted table, 2026-12-30).
+  if (cast.ability && ids.includes(String(cast.id))) return bad('unsupported', `a plan can't name ${cast.name} to pay for its own ability.`);
   // Environment 91: with a second ability on offer the bridge would pick the first one for a plan.
   if (cast.also?.length) return bad('unsupported', `${cast.name} can also be used another way (${cast.also.join('; ')}), so the game asks which first. Leave mana_plan out.`);
   if (warpOnly(cast)) return bad('unsupported', `${cast.name} is offered for its warp cost only. Leave mana_plan out.`);
@@ -544,11 +574,11 @@ export function checkPayment(reply, p) {
 export function setAsidePlan(reply, p, state) {
   const check = checkPayment(reply, p);
   if (check.ok || !['unsupported', 'illegal'].includes(check.kind)) return null;
-  const cast = castChoice(p, reply.choice);
+  const cast = paidChoice(p, reply.choice);
   if (!cast) return null;
   if (check.kind === 'illegal' ? !(check.short && state === 'payable') : state === 'not_payable') return null;
   const unreadable = cast.also?.length || warpOnly(cast);
-  if (!unreadable && planFromSources(cast.mana_cost ?? '', p.board)) return null;
+  if (!unreadable && planFromSources(cast.mana_cost ?? '', p.board, { exclude: cast.ability ? [String(cast.id)] : [] })) return null;
   return { plan: reply.mana_plan, name: cast.name, kind: check.kind, reason: check.short ? `it was checked against the printed cost, ${cast.mana_cost}, not the lower cost you pay now` : check.message };
 }
 
@@ -557,11 +587,11 @@ export function paymentError(reply, p) {
   const check = checkPayment(reply, p);
   if (check.ok) return null;
   const label = check.kind === 'unsupported' ? 'Legal, but not supported by strict payment yet: ' : check.kind === 'illegal' ? 'Not legal: ' : '';
-  const sources = check.kind === 'malformed' && /cast choice|auto_tap/u.test(check.message) ? [] : strictSources(p.board);
+  const sources = check.kind === 'malformed' && /cast choice|auto_tap/u.test(check.message) ? [] : strictSources(p.board).filter(s => String(s.id) !== String(abilityChoice(p, reply.choice)?.id));
   // A plan that works, so a retry isn't a second guess (2026-12-20_17-45-09 #49: the retry dropped Cinder Glade and
   // left Forest p48 unused, one mana short, and the cast was lost).
-  const cast = check.kind === 'malformed' ? null : castChoice(p, reply.choice);
-  const working = cast ? planFromSources(cast.mana_cost ?? '', p.board) : null;
+  const cast = check.kind === 'malformed' ? null : paidChoice(p, reply.choice);
+  const working = cast ? planFromSources(cast.mana_cost ?? '', p.board, { exclude: cast.ability ? [String(cast.id)] : [] }) : null;
   const suggestion = working ? ` A plan that pays ${cast.name}: "mana_plan": "${working.plan.join(',')}".`
     : cast && fixedCost(String(cast.mana_cost ?? '')) && sources.length ? ` No plan from those sources pays ${cast.name}; leave mana_plan out and auto-tap pays it.` : '';
   return `${label}${check.message}${sources.length ? ` Sources strict payment can use now: ${describeSources(sources)}.` : ''}${suggestion}`;
@@ -603,7 +633,7 @@ export function observePayment(before, after, choice, source, transmitted, reply
   const states = after.transitions.filter(step => step.game_seq > before.game_seq);
   const caster = own(before.players)?.name;
   const cast = states.findIndex(step => step.events?.some(event =>
-    event.type === 'SPELL_CAST' && event.player === caster && event.card === source.name));
+    event.type === (source.ability ? 'ACTIVATED_ABILITY' : 'SPELL_CAST') && event.player === caster && event.card === source.name));
   const last = cast >= 0 ? states[cast] : after;
   const tapped = (start, end) => lands(start).filter(card => isUntapped(card) &&
     lands(end).some(later => later.id === card.id && later.tapped === true)).map(card => ({ id: card.id, name: card.name }));

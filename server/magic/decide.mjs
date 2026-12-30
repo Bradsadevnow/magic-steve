@@ -59,7 +59,7 @@ const handFacts = (c, board) => {
   return out;
 };
 import { lessonLine } from './lessons.mjs';
-import { castChoice, hasExtraCost, hasPayment, paymentError, paymentFields, planFromSources, setAsidePlan } from './mana-payment.mjs';
+import { abilityChoice, castChoice, hasExtraCost, hasPayment, paidChoice, paymentError, paymentFields, planFromSources, setAsidePlan } from './mana-payment.mjs';
 import { addCosts, additionalCostAsk, costParts as castingParts, describeSpell, partsText, spellFacts, totalCost } from './payment-context.mjs';
 import { magicIdentity } from './identity.mjs';
 import { mulliganLines, openingManaLines } from './opening-mana.mjs';
@@ -440,7 +440,13 @@ export const TABLE_ENV_VERSION = 40;
 // half of a two-part card beside the whole card, and names a target token that has left.
 // Environment 111: every seat is stopped at an opponent's end step, with a bridge change (Brad, 2026-12-30: he couldn't flash in
 // Tishana's Tidebinder). XMage's default skips that step when the stack is empty. With nothing to play it is still passed for him.
-export const ENV_VERSION = 111;
+// Environment 112: an activated ability's cost can be paid with named lands, like a spell's (Brad against Claude, 2026-12-30:
+// Formidable Speaker's {1} took Sunken Citadel instead of a Forest, one mana short of Primeval Titan). A payment named on
+// something that costs no mana is dropped instead of refused.
+// Environment 113: the "whom to attack" question carries the reason given for the attack, and with several opponents the attack
+// question asks for the player by name (Brad, table bb07, 2026-12-30). Command Tower and Arcane Signet are read, with a bridge
+// change that also lets auto-tap plan with them.
+export const ENV_VERSION = 113;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -2956,7 +2962,7 @@ export function landDropLine(p, holds = []) {
   return `Land drop: unused this turn. Playing ${lands.map(c => `${c.id} ${c.name}`).join(' or ')} costs no mana.${last}${held ? ` (${held}.)` : ''}`;
 }
 
-export function renderDecision(position, { recent = '', feasibility = false, paymentGuidance = null, landHolds = [], cancelledChoices = null, hits = null, pressure = null, repeatPasses = 0, attackNow = null, declaredAttackers = null, intents = null, keepPicked = null } = {}) {
+export function renderDecision(position, { recent = '', feasibility = false, paymentGuidance = null, landHolds = [], cancelledChoices = null, hits = null, pressure = null, repeatPasses = 0, attackNow = null, declaredAttackers = null, attackWhy = null, intents = null, keepPicked = null } = {}) {
   const blockers = blockerChoices(position);
   const isBlocker = blockers.length > 0;
   // The bridge can list playable spells and abilities alongside blockers.
@@ -3080,6 +3086,10 @@ export function renderDecision(position, { recent = '', feasibility = false, pay
     } else if (isAttackTarget && declaredAttackers?.length) {
       out.push(`Your attack is already declared: ${declaredAttackers.map(c => `${c.id} ${c.name}`).join(', ')} ${declaredAttackers.length === 1 ? 'is' : 'are'} attacking. This only picks which player ${declaredAttackers.length === 1 ? 'it attacks' : 'they attack'}; not attacking is no longer an option here.`);
     }
+    // Environment 113 (Brad, table bb07, 2026-12-30): GPT chose its attacker to hit Antigravity's empty board, then was asked
+    // whom without that reason in front of it, and sent it into Claude's twelve blockers (#235-#236, and #178-#179).
+    if (isAttackTarget && attackWhy) out.push(`Your reason when you chose the attack: "${String(attackWhy).replace(/\s+/gu, ' ').trim().slice(0, 400)}". If it names a player, that is who you meant to attack; change it only if something is different now.`);
+    if (isAttackerPick && players > 2) out.push('You are asked whom they attack right after this. Say in "why" which player you mean, and whether that player can block.');
     if ((isAttackTarget || isAttackerPick) && intents && Object.keys(intents).length) {
       out.push(`Your intents from your table read: ${Object.entries(intents).map(([who, i]) => `${who} ${i}`).join(' · ')}.`);
     }
@@ -3131,8 +3141,8 @@ export function renderDecision(position, { recent = '', feasibility = false, pay
   } else if (keepPick(p)) out.push('Answer format: {"keep": [ids to keep], "why": "..."}');
   else if ((p.choices ?? []).some(c => c.choice_type === 'attacker')) out.push(`Answer format: ${p.already_attacking?.length ? '"attackers": "p1,p2" to add more, or "choice": "no" when your attack is complete (the ones declared still attack)' : '"attackers": "p1,p2" or "all", or "choice": "no" for no attack'}`);
   else if (p.respond_with) out.push(`Answer format: ${p.respond_with}`);
-  if (p.action_type === 'GAME_SELECT' && p.choices?.some(card => card.action === 'cast')) {
-    out.push('Optional explicit payment for a fixed-cost spell: include "mana_plan" as an ordered comma-separated list of the untapped mana sources to tap (lands, mana rocks, creatures that can tap) and "auto_tap": false. A source with several mana abilities takes its color, like "p12:R". Mana beyond the cost stays in your pool.');
+  if (p.action_type === 'GAME_SELECT' && p.choices?.some(card => card.action === 'cast' || abilityChoice(p, card.id ?? card.index))) {
+    out.push('Optional explicit payment for a fixed-cost spell or a single activated ability: include "mana_plan" as an ordered comma-separated list of the untapped mana sources to tap (lands, mana rocks, creatures that can tap) and "auto_tap": false. A source with several mana abilities takes its color, like "p12:R". Mana beyond the cost stays in your pool.');
     const extra = p.choices.filter(card => card.action === 'cast' && hasExtraCost(card, p.board)).map(card => card.name);
     if (extra.length) out.push(`${[...new Set(extra)].slice(0, 4).join(', ')}: to pay the kicker or other extra cost too, list its sources after the ones for the printed cost. Auto-tap pays whatever the plan leaves out.`);
     const guidance = typeof paymentGuidance === 'string' ? paymentGuidance : null;
@@ -3396,6 +3406,13 @@ export function validateReply(reply, p) {
   if (hasPayment(reply)) {
     if (reply.attackers != null || reply.blockers != null || reply.amount != null || reply.amounts != null) {
       return { ok: false, error: 'A payment cannot be combined with another action.' };
+    }
+    // Environment 112: payment named on something that costs no mana is dropped, not refused. Two such refusals passed a main phase.
+    if (isPriority(p) && !paidChoice(p, choice)) {
+      const { mana_plan: plan, auto_tap: __, ...rest } = reply;
+      const move = validateReply(rest, p);
+      const named = (p.choices ?? []).find(c => [c.id, c.index].some(k => k != null && String(k) === choice));
+      return move.ok && plan && named && !move.passed ? { ...move, plan_set_aside: { plan, name: named.name, kind: 'unsupported', reason: 'the game takes no named mana sources for this choice' } } : move;
     }
     const error = paymentError({ ...reply, choice }, p);
     if (error) {
