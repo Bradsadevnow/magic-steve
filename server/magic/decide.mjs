@@ -446,7 +446,10 @@ export const TABLE_ENV_VERSION = 40;
 // Environment 113: the "whom to attack" question carries the reason given for the attack, and with several opponents the attack
 // question asks for the player by name (Brad, table bb07, 2026-12-30). Command Tower and Arcane Signet are read, with a bridge
 // change that also lets auto-tap plan with them.
-export const ENV_VERSION = 113;
+// Environment 114, from the third pod (2026-12-30_22-21-54): an attacker with menace isn't offered to a lone blocker. A bridge
+// change leaves out attackers going at somebody else and lists the creature types in play; an engine change counts Hazel of the
+// Rootbloom's token mana as castable.
+export const ENV_VERSION = 114;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who

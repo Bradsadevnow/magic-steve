@@ -64,7 +64,8 @@ export function answerArgs(reply, p) {
   }
   if (reply.blockers != null) {
     const pairs = String(reply.blockers).split(',').filter(Boolean).map(x => x.split(':'));
-    const coming = new Set([...(p.incoming_attackers ?? []), ...(p.combat ?? []).flatMap(g => g.attackers ?? [])].map(a => String(a.id)));
+    // At a full table some attackers go at somebody else, so the whole combat counts only when nothing said which are ours.
+    const coming = new Set((p.incoming_attackers?.length ? p.incoming_attackers : (p.combat ?? []).flatMap(g => g.attackers ?? [])).map(a => String(a.id)));
     if (!offers(p, 'blocker') || !pairs.length || !pairs.every(([b, a]) => ids.has(b) && coming.has(a))) throw new Error('Those blocks can’t be made now.');
     return { blockers: pairs.map(x => x.join(':')).join(',') };
   }
@@ -85,6 +86,8 @@ export function answerArgs(reply, p) {
     return { text: reply.text };
   }
   const choice = String(reply.choice ?? '');
+  // A long list (creature types) shows only the likely ones: any other name goes to the game as text.
+  if (p.action_type === 'GAME_CHOOSE_CHOICE' && !['yes', 'no'].includes(choice) && !ids.has(choice) && /^[A-Za-z][A-Za-z' -]{2,30}$/u.test(choice)) return { text: choice };
   if (choice !== 'yes' && choice !== 'no' && !ids.has(choice)) throw new Error('That isn’t one of the choices any more.');
   if (reply.mana_plan != null) {
     if (!/^p\d+(:(\d+|[WUBRGC]))?(,p\d+(:(\d+|[WUBRGC]))?)*$/u.test(reply.mana_plan)) throw new Error('Pick the lands to pay with.');

@@ -67,6 +67,7 @@ export function howTo(p, mine = true) {
   if (p.min != null && p.max != null && !p.choices?.length) return `amount N   (${p.min} to ${p.max})`;
   if (p.action_type === 'GAME_ASK' || p.response_type === 'boolean') return 'yes   or   no';
   if (p.action_type === 'GAME_SELECT') return `play <id> [--mana p1,p2]   or   no (pass)${mine ? '   or   endturn' : ''}`;
+  if (p.action_type === 'GAME_CHOOSE_CHOICE' && /text=/u.test(p.note ?? '')) return 'play <index>   or   text <any name>';
   return `play <id or index>${p.required ? '' : '   or   no (done / none)'}`;
 }
 
