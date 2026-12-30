@@ -108,12 +108,18 @@ function legendaryColors(battlefield) {
  * colorless Eldrazi spell and is refused for anything else; a chosen-type land's colored mana counts only for a
  * creature spell of its chosen type. Without a spell, or a restriction it can't read, the ability stays unverified.
  */
+const COLOR_LETTERS = { white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G' };
+const chosenColor = card => COLOR_LETTERS[(card.rules ?? []).map(rule => /^Chosen color:\s*(\w+)/iu.exec(String(rule))?.[1]).find(Boolean)?.toLowerCase()] ?? null;
+
 export function liveManaAbilities(card, battlefield = [], spell = null) {
   const rules = manaRules(card);
   const basic = Object.hasOwn(BASIC_MANA, card.name) ? BASIC_MANA[card.name] : null;
   if (!rules.length && basic) rules.push(`{T}: Add {${basic}}`);
   return rules.map(line => {
-    const [, cost, effect] = ACTIVATED_MANA.exec(line);
+    const [, cost, written] = ACTIVATED_MANA.exec(line);
+    // Environment 109: "one mana of the chosen color" with its color on the card (Sunken Citadel).
+    const effect = written.replace(/^(one|two|three) mana of the chosen color/iu, (all, n) =>
+      chosenColor(card) ? `{${chosenColor(card)}}`.repeat({ one: 1, two: 2, three: 3 }[n.toLowerCase()]) : all);
     const base = { line, cost, options: null };
     if (/\{T\}/u.test(cost) && (card.tapped || sickCreature(card))) return { ...base, options: [], unavailable: true };
     if (STORAGE_MANA.test(line)) {
@@ -142,7 +148,12 @@ export function liveManaAbilities(card, battlefield = [], spell = null) {
       if (/^\{[WUBRGC]\}(?:,? (?:or )?\{[WUBRGC]\})+$/u.test(made)) return { ...base, options: symbols(made).map(color => [color]), condition: extra };
       return base;
     }
-    if (cost !== '{T}' && !sacrifice) return base;
+    if (cost !== '{T}' && !sacrifice) {
+      // Castle Garenbrig's six {G}: whatever it costs, creature-only mana can't pay a bill.
+      const only = spell?.bill && /^((?:\{[WUBRGC]\})+)\. Spend this mana only (.+)$/u.exec(effect);
+      return only && restrictionAllows(only[2], spell, card) === false
+        ? { ...base, options: [], refused: true, restriction: `only ${only[2]}`, allowed: false, production: [symbols(only[1])] } : base;
+    }
     // Environment 101: Mox Amber and Mox Opal. Unread, a {5}{U} Kappa Cannoneer said "maybe payable" with five mana's worth
     // on the table and was cancelled twice (2026-12-26_18-11-19 #132, #148).
     const seen = battlefield.length > 0 && battlefield.every(permanent => Array.isArray(permanent.card_types));
@@ -216,12 +227,30 @@ export function manaOptions(sources) {
     .filter(options => options.some(option => option.length));
 }
 
+/**
+ * A payment XMage asks for outside a cast (environment 109): "Pay {2}{G}{G}?" for a Pact, "Pay {1}?" for a tax. Kept from the
+ * question until the next priority stop, so the "which mana" questions that follow can say what they pay for. OSS thought
+ * its Pact's mana was for Leyline of the Guildpact and lost with exactly enough lands (2026-12-30_05-29-32 #91).
+ */
+export function billInProgress(bill, p) {
+  if (p?.action_type === 'GAME_SELECT' || p?.casting) return null;
+  const cost = p?.response_type === 'boolean' ? /^Pay ((?:\{[^}]+\})+)/u.exec(String(p.message ?? ''))?.[1] : null;
+  if (!cost) return bill ?? null;
+  const seat = (p.board ?? []).find(s => s?.is_you);
+  const top = (p.stack ?? [])[0];
+  const name = top?.source_card ?? top?.name ?? null;
+  const field = (seat?.battlefield ?? []).filter(c => !c.tapped && c.id != null);
+  return { name: name ?? 'this payment', action: 'bill', cost, spell: { name, bill: true },
+    fatal: /\bif you don't, you lose the game\b/iu.test(String(top?.ability_text ?? '')),
+    untapped: field.map(c => String(c.id)), manaSources: field, initialMana: floatingMana(seat) };
+}
+
 const MANA_PROMPT = /^Choose which mana to produce from (.+?) \(/u;
-export function pendingMana(p, casting = p?.casting) {
+export function pendingMana(p, casting = p?.casting ?? p?.bill) {
   const message = String(p?.message ?? '');
   const pickerName = /^Choose spell or ability to play: (.+)$/u.exec(message)?.[1];
   // Older bridge formatting misses descriptions such as "Add one mana of any color".
-  const picker = Boolean(p.action_type === 'GAME_CHOOSE_ABILITY' && pickerName && p.casting?.action === 'cast'
+  const picker = Boolean(p.action_type === 'GAME_CHOOSE_ABILITY' && pickerName && (p.casting ? p.casting.action === 'cast' : p.bill)
     && p.choices?.length && p.choices.every(choice => ACTIVATED_MANA.test(String(choice.description ?? ''))));
   const name = MANA_PROMPT.exec(message)?.[1] ?? (picker ? pickerName : null);
   if (!name) return null;

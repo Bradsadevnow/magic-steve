@@ -6,6 +6,7 @@
  * the rest, and sends Brad's answer. It never calls pass_priority: that tool answers a pending window by itself.
  */
 import { startingPick } from './seat-match.mjs';
+import { createAttackList } from './split-attack.mjs';
 import { historyChunk, gameEnded } from './play.mjs';
 
 /** The turn strip on the Play page, in order. */
@@ -85,7 +86,7 @@ export function answerArgs(reply, p) {
   const choice = String(reply.choice ?? '');
   if (choice !== 'yes' && choice !== 'no' && !ids.has(choice)) throw new Error('That isn’t one of the choices any more.');
   if (reply.mana_plan != null) {
-    if (!/^p\d+(:\d+)?(,p\d+(:\d+)?)*$/u.test(reply.mana_plan)) throw new Error('Pick the lands to pay with.');
+    if (!/^p\d+(:(\d+|[WUBRGC]))?(,p\d+(:(\d+|[WUBRGC]))?)*$/u.test(reply.mana_plan)) throw new Error('Pick the lands to pay with.');
     return { choice, mana_plan: reply.mana_plan };
   }
   return { choice };
@@ -107,6 +108,7 @@ export function guestName(value) {
 }
 
 export function createHumanSeat({ bridge, name = 'Brad', prefs = {}, onChange = () => {}, onMove = () => {}, number = null, first = null, pollMs = 350, beatMs = 900, startMs = 120000 }) {
+  const attackList = createAttackList();
   let prompt = null;      // { id, why, p }: what Brad is being asked now
   let waiter = null;
   let nextId = 0;
@@ -169,8 +171,9 @@ export function createHumanSeat({ bridge, name = 'Brad', prefs = {}, onChange = 
       let p = await waitForPrompt();
       while (p && !over) {
         const starter = startingPick(p, name, first);
-        const why = starter ? null : stopReason(p, { name, ...prefs, skip_turn: skipTurn });
-        let args = { choice: starter ?? 'no' };
+        const rest = attackList.next(p);   // attackers named together, after "whom?" for the one before
+        const why = starter || rest ? null : stopReason(p, { name, ...prefs, skip_turn: skipTurn });
+        let args = rest ?? { choice: starter ?? 'no' };
         if (why) {
           await look();
           args = await ask(p, why);
@@ -194,6 +197,7 @@ export function createHumanSeat({ bridge, name = 'Brad', prefs = {}, onChange = 
         try { onMove({ at: new Date().toISOString(), context: p.context, message: p.message, auto: !why, args, ...(refused && { refused }) }); } catch { /* best effort */ }
         // A refusal stays up through the windows passed for him: an illegal block was refused, combat moved on, and nobody said.
         error = why ? refused : refused ?? error;
+        if (refused) attackList.drop(); else attackList.answered(p, args);
         if (gameEnded(sent)) break;
         changed();
         // A refusal can carry a half-built copy of the prompt, so the pending decision is read again.

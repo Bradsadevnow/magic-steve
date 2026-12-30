@@ -6,6 +6,8 @@
  * Steve, with its structure informed by mage-bench's pilot prompt (MIT,
  * github.com/GregorStocks/mage-bench, puppeteer/prompts/default.md).
  */
+import { decodeEntities } from './entities.mjs';
+import { askedAbout, sourceLabel } from './same-name.mjs';
 import { billLines, defaultRefusal, fatalBill, obligationLines, obligationRefusal, pickLines, pickRefusal, starvingRefusal, threatLines, underwritingLines } from './obligations.mjs';
 import { deadRedirect, fatalActivation, fatalLife, lethalAttackLines, lifePaymentLines, pendingActivationLines, untapLoopLines, uselessUntap, zeroXNote } from './line-facts.mjs';
 import { noTargetNote, revealedHandLine } from './target-facts.mjs';
@@ -423,7 +425,20 @@ export const TABLE_ENV_VERSION = 40;
 // refused, because it only looped. "yes" ends an attack. The lethal line lets a hasty attacker come first when one removal
 // spell would stop the win. A card only he looked at is shown (Mishra's Bauble), Drones block only fliers, the legend rule
 // says the pick stays, and a card with one thing to do isn't asked about.
-export const ENV_VERSION = 107;
+// Environment 108: what Claude and Codex found in match 5b9bb043 (2026-12-29); no bridge change. Attackers named together all
+// attack when each is asked whom it attacks. Counters on a player (energy, poison) are shown for every seat. A card's
+// condition says [yes] or [no]. "Has haste" is said only of a creature that has it.
+// Environment 109: from the night bench (2026-12-30), with an XMage and a bridge change. The questions while paying a Pact or a
+// tax say what is being paid, and mana that can't pay it isn't put to him when only one ability can. Sunken Citadel's chosen
+// color is read. Extra quotes around an answer, and a land's color written as its own plan entry, are taken off instead of
+// refused. XMage counts a loaded Ugin's Labyrinth as two, and Eldrazi Temple's second mana only for colorless Eldrazi.
+// Environment 110: what Claude and Codex found in their brew match (2026-12-30), with a bridge change. A spell with a free
+// way to be cast (Solitude's evoke, Force of Negation) says so and names the cards that can pay for it; it read only "not
+// payable". Two permanents of one name say which one an ability or question is about. A question with one possible answer
+// isn't asked: the ability he just chose, or the only cost his mana can pay. An Aether Vial with no counters has 0, and a
+// creature that can't block isn't called a blocker. XMage's text codes are decoded everywhere. The bridge no longer offers
+// half of a two-part card beside the whole card, and names a target token that has left.
+export const ENV_VERSION = 110;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -641,17 +656,15 @@ export function renderRecall(memories) {
 
 // ---- rendering ---------------------------------------------------------------
 
-// Environment 65: XMage's rules text carries HTML entities ("Landfall &mdash; Whenever", "&bull Put"): plain text.
-const ENTITIES = { mdash: '—', ndash: '–', bull: '•', amp: '&', quot: '"', apos: "'", lt: '<', gt: '>', nbsp: ' ', rsquo: '’', lsquo: '‘', minus: '−' };
-export function decodeEntities(text) {
-  return String(text).replace(/&(#\d+|[a-z]+);?/giu, (m, e) => (e[0] === '#' ? String.fromCodePoint(Number(e.slice(1))) : ENTITIES[e.toLowerCase()] ?? m));
-}
+export { decodeEntities };
 
 function cleanRules(rules) {
   return (rules || [])
     .map((r) => {
       const line = decodeEntities(String(r));
-      return (line.startsWith(RESTRICTION_ICON) ? line.slice(RESTRICTION_ICON.length) : line.replace(/^ICON_\w+/, '')).trim();
+      // Environment 108: the tick or cross is the news. Without it a false condition read as a true one (Fatal Push).
+      return (line.startsWith(RESTRICTION_ICON) ? line.slice(RESTRICTION_ICON.length)
+        : line.replace(/^ICON_GOOD/u, '[yes] ').replace(/^ICON_BAD/u, '[no] ').replace(/^ICON_(?:REQUIRE|DUNGEON_ROOM_CURRENT|DUNGEON_ROOM_NEXT)/u, '')).trim();
     })
     .filter((r) => r && r !== ':');
 }
@@ -673,17 +686,18 @@ export function countedCounters(card) {
   return counters;
 }
 
-function cardStatusFlags(c, { showTapState = false, side = null } = {}) {
+function cardStatusFlags(c, { showTapState = false, side = null, canBlock = true } = {}) {
   const flags = [];
   if (showTapState) flags.push(c.tapped ? 'TAPPED' : 'UNTAPPED');
   else if (c.tapped) flags.push('TAPPED');
   // Environment 65: what sickness stops. On his side it stops attacking (Lathril "attacked" while sick at
   // 2026-12-21_22-03-20 #216); on an opponent's it stops nothing he must plan around: it still blocks.
   if (c.summoning_sick) {
-    const haste = (c.rules ?? []).some(r => /\bhaste\b/iu.test(String(r)));
+    // Environment 108: haste it has, not haste its text gives (Ragavan's Dash, Emperor of Bones). XMage adds a "Haste" line when it has it.
+    const haste = (c.rules ?? []).some(r => String(r).replace(/\([^)]*\)/gu, '').split(/[,;]/u).some(word => /^\s*haste\s*$/iu.test(word)));
     flags.push(haste ? 'SUMMONING SICK, but has haste'
       : side === 'you' ? "SUMMONING SICK: can't attack or use {T} abilities this turn"
-        : side === 'opponent' && !c.tapped ? 'SUMMONING SICK: can still block' : 'SUMMONING SICK');
+        : side === 'opponent' && !c.tapped && canBlock ? 'SUMMONING SICK: can still block' : 'SUMMONING SICK');
   }
   if (c.playable) flags.push('playable');
   const counters = countedCounters(c);
@@ -693,7 +707,7 @@ function cardStatusFlags(c, { showTapState = false, side = null } = {}) {
 
 function cardLine(c, { showRules = true, showTapState = false, facts = [], permanent = false, side = null, controller = null, ids = null } = {}) {
   // facts (environment 35): what the board makes true of this card now, worked out for him (static-facts.mjs).
-  const flags = [...cardStatusFlags(c, { showTapState, side }), ...facts];
+  const flags = [...cardStatusFlags(c, { showTapState, side, canBlock: !facts.some(f => /^can't (?:attack or )?block\b/u.test(f)) }), ...facts];
   // Environment 65: an opponent's permanent names its controller on its own line, so a long board never leaves
   // whose it is to the heading 30 lines up.
   const prefix = `${controller ? `(${controller}) ` : ''}${flags.length ? `[${flags.join(', ')}] ` : ''}`;
@@ -875,6 +889,16 @@ export function landManaPool(battlefield = [], spell = null) {
 function landColorGap(colors, sources) {
   const made = colors.filter(color => sources.some(source => source.colors.includes(color)));
   return made.length ? ` — they can't make every color at once: a land that makes ${made.join('/')} is needed for another part of the cost` : ` — none of them make ${colors.join('/')}`;
+}
+
+/** What the lands lack for this card: a color nothing makes, or enough mana, or a color another part of the cost uses up. */
+function shortOf(colors, judged, card, total) {
+  const makes = judged.reduce((n, source) => n + source.amount, 0);
+  const absent = colors.filter(color => !judged.some(source => source.colors.includes(color)));
+  if (absent.length) return landColorGap(absent, judged);
+  const wanted = new Set(String(card.mana_cost ?? '').toUpperCase().match(/[WUBRG]/gu));
+  if (wanted.size < 2 && makes < cardManaValue(card)) return ` — they make ${makes} mana`;
+  return colors.length ? landColorGap(colors, judged) : ` — they make ${total} mana`;
 }
 
 /** Can these land sources pay a fixed cost? Returns the colors still missing, or [] when it can. */
@@ -1183,7 +1207,7 @@ function paymentState(p, casting, pending, exclude = pending?.card) {
   for (const card of before) {
     const current = field.find(c => c.id === card.id);
     if (current && !current.tapped) continue;
-    const abilities = liveManaAbilities(card, before);
+    const abilities = liveManaAbilities(card, before, casting.action === 'bill' ? casting.spell : null);
     if (!abilities.length) continue;
     const options = abilities.flatMap(ability => ability.options ?? []);
     const seen = casting.chosen?.[card.id];
@@ -1234,7 +1258,7 @@ const verdictText = v => v.state === 'payable' ? `payable${v.example ? ` (${v.ex
  * Environment 83: which of his mana sources can pay for this spell, and which can't because of a spend restriction
  * ("p19 Secluded Courtyard: any color only for creature spells of the chosen type (Drone)").
  */
-function sourceLines(mana) {
+function sourceLines(mana, bill = false) {
   const can = [];
   const cannot = [];
   const unsure = [];
@@ -1250,13 +1274,18 @@ function sourceLines(mana) {
     }
   }
   return [can.length ? `Sources that can pay for it: ${can.join('; ')}.` : 'No untapped source can pay for it.',
-    ...(cannot.length ? [`Can't pay for this spell: ${cannot.join('; ')}.`] : []),
+    ...(cannot.length ? [`Can't pay for ${bill ? 'it' : 'this spell'}: ${cannot.join('; ')}.`] : []),
     ...(unsure.length ? [`Can't tell whether these can pay for it: ${unsure.join('; ')} (unverified).`] : [])];
 }
 
 /** Environment 83: the first lines of every payment decision. What is being cast, the cost so far, paid and owed. */
 function castingHeader(casting, state) {
   if (!casting) return [];
+  if (casting.action === 'bill') {
+    return [`You are paying ${casting.cost} for ${casting.name}. You are not casting a spell: this mana goes to that payment only.${casting.fatal ? ' If it isn\'t paid, you lose the game.' : ''}`,
+      ...(state?.available?.length ? [`Paid so far: ${manaText(state.available)}.`] : []),
+      ...(state?.owed ? [`Still owed: ${state.unknown ? 'unverified' : owedText(state.owed)}.`] : [])];
+  }
   const lines = [`Casting: ${describeSpell(casting.spell ?? { name: casting.name })}.`];
   const parts = castingParts(casting);
   const total = totalCost(casting);
@@ -1304,8 +1333,19 @@ function manaModeVerdict(casting, state, ability) {
   return optionPays(casting, state, ability?.options);
 }
 
+/**
+ * The one mana ability that can pay the bill being paid, when XMage offers others that can't (environment 109). Castle
+ * Garenbrig's creature-only mana was offered for a Pact and picked, which lost the game. Null when there is a real choice.
+ */
+export function onlyManaForBill(p) {
+  if (p.casting || !p.bill) return null;
+  const choices = pendingMana(p)?.choices ?? [];
+  const usable = choices.filter(c => !c.ability?.refused);
+  return usable.length === 1 && choices.length > 1 && usable[0].ability?.options?.length ? usable[0].key : null;
+}
+
 export function requiredManaPickerChoice(p) {
-  const casting = p.casting;
+  const casting = p.casting ?? p.bill;
   const pending = pendingMana(p);
   if (!pending?.picker || !pending.card) return null;
   const state = paymentState(p, casting, pending);
@@ -1327,18 +1367,21 @@ function storagePayment(p, casting) {
 function optionalPayment(p) {
   const cost = p.response_type === 'boolean' && /^Pay ((?:\{[^}]+\})+)/u.exec(String(p.message ?? ''))?.[1];
   if (!cost) return null;
-  const mana = liveMana(p.board?.find(pl => pl.is_you));
+  const mana = liveMana(p.board?.find(pl => pl.is_you), null, { bill: true });
   const payable = coverManaOptions(cost, mana.pool, manaOptions(mana.sources));
   return payable == null ? null : { cost, mana, payable };
 }
 
-export function livePaymentError(reply, p, casting = p.casting) {
+export function livePaymentError(reply, p, casting = p.casting ?? p.bill) {
   const pending = pendingMana(p);
   if (pending?.card) {
     const ability = pending.choices.find(c => c.key === String(reply.choice))?.ability;
     if (ability?.options && !ability.options.length) return `${pending.name}'s selected mana ability is unavailable.`;
     const state = ability && paymentState(p, casting, pending);
-    if (ability && manaModeVerdict(casting, state, ability) === 'short') {
+    // Environment 108: refuse a mode only while another one might still pay. When none can, any answer lets XMage cancel the
+    // spell; refusing them all ended the game (Force of Negation with one Sacred Foundry left, 2026-12-29_21-09-42).
+    const wayOut = () => pending.choices.some(c => c.ability && manaModeVerdict(casting, state, c.ability) !== 'short');
+    if (ability && manaModeVerdict(casting, state, ability) === 'short' && wayOut()) {
       if (!ability.options) return `${pending.name}'s selected mode spends {1} to make one mana, leaving the cast short on total mana`;
       // Environment 85: name what is still owed and the mode that keeps the spell payable.
       const keeps = pending.choices.filter(c => manaModeVerdict(casting, state, c.ability) === 'payable').map(c => `"${c.key}"`);
@@ -1378,7 +1421,7 @@ function colorCountLines(p, casting) {
     ? [`${casting.name} counts how many different colors of mana you spend on it: paying with a color you haven't used yet adds one, the same color again doesn't.`] : [];
 }
 
-export function paymentLines(p, casting = p.casting) {
+export function paymentLines(p, casting = p.casting ?? p.bill) {
   if (isPriority(p)) return [];
   const pending = pendingMana(p);
   // Environment 91: "Select a color of mana" named neither the spell nor its cost. He answered with Esper Charm's mode.
@@ -1392,12 +1435,12 @@ export function paymentLines(p, casting = p.casting) {
     // spell, whether the rest is payable from here, and which modes keep a payment path open.
     const lines = castingHeader(casting, state);
     const whole = paymentState(p, casting, pending, null);
-    if (casting) lines.push(...sourceLines(whole.mana), ...colorCountLines(p, casting));
+    if (casting) lines.push(...sourceLines(whole.mana, casting.action === 'bill'), ...colorCountLines(p, casting));
     const floating = whole.mana.pool.length ? `Floating: ${manaText(whole.mana.pool)}.` : '';
     if (floating) lines.push(floating);
     if (whole.owed && !whole.unknown) {
       const rest = costVerdict(owedText(whole.owed) === 'nothing' ? '{0}' : owedText(whole.owed), { ...whole.mana, pool: [] });
-      lines.push(`Payable from here: ${rest.state === 'payable' ? `yes${rest.example ? ` (${rest.example})` : ''}` : rest.state === 'short' ? `no (missing ${rest.missing}); the game will cancel the spell` : 'unverified'}.`);
+      lines.push(`Payable from here: ${rest.state === 'payable' ? `yes${rest.example ? ` (${rest.example})` : ''}` : rest.state === 'short' ? `no (missing ${rest.missing}); the game will ${casting?.action === 'bill' ? 'take the payment back' : 'cancel the spell'}` : 'unverified'}.`);
     }
     if (state.mana.unknown && !casting) lines.push('Some mana production or activation constraints are unverified.');
     const payable = [];
@@ -1406,10 +1449,10 @@ export function paymentLines(p, casting = p.casting) {
       if (verdict === 'payable') payable.push(key);
       const what = ability?.refused ? ` ${ability.cost} → ${describeProduction({ options: ability.production })} (${ability.restriction})`
         : ability?.options ? ` ${ability.cost} → ${describeProduction(ability)}` : ability ? ` ${ability.line} (production unverified)` : ': production unverified';
-      lines.push(`  "${key}"${what}.${verdict === 'payable' ? ' Keeps the spell payable.' : verdict === 'refused' ? ` This mana can't be spent on ${casting?.name ?? 'this spell'}.`
+      lines.push(`  "${key}"${what}.${verdict === 'payable' ? ` Keeps ${casting?.action === 'bill' ? 'it' : 'the spell'} payable.` : verdict === 'refused' ? ` This mana can't be spent on ${casting?.name ?? 'this spell'}.`
         : verdict === 'short' ? ' Leaves the cost unpayable.' : ' Payment is unverified.'}`);
     }
-    if (pending.picker) lines.push(`This is a payment choice for the spell already being cast. Passing skips this mana choice and the game may ask again.${payable.length ? ` To continue paying, choose ${payable.map(key => `"${key}"`).join(' or ')}.` : ''}`);
+    if (pending.picker) lines.push(`This is a payment choice for the ${casting?.action === 'bill' ? 'payment already started' : 'spell already being cast'}. Passing skips this mana choice and the game may ask again.${payable.length ? ` To continue paying, choose ${payable.map(key => `"${key}"`).join(' or ')}.` : ''}`);
     return lines;
   }
   const storage = storagePayment(p, casting);
@@ -1610,7 +1653,8 @@ export function turnFeasibility(p, { recent = '' } = {}) {
       }
     }
     if (pool.sources.length > untappedBasics.length) {
-      const gap = landPaymentGap(cost, landManaPool(bf, spell).sources);
+      const judged = landManaPool(bf, spell).sources;
+      const gap = landPaymentGap(cost, judged);
       if (!gap.length) {
         return { id: card.id, name: card.name, cost, status: 'available_now',
           text: `${card.id} ${card.name} ${cost}: payable now from untapped lands.` };
@@ -1623,7 +1667,9 @@ export function turnFeasibility(p, { recent = '' } = {}) {
       const colors = gap.filter(col => col !== 'generic');
       if (!untappedOtherMana.length && !untappedCreatureMana.length && !pool.unread) {
         return { id: card.id, name: card.name, cost, status: 'unpayable_now',
-          text: `${card.id} ${card.name} ${cost}: not payable from your lands${colors.length ? landColorGap(colors, pool.sources) : ` — they make ${total} mana`}.` };
+          // Environment 108: judged against this card, so Cavern of Souls on Merfolk makes U for a Merfolk. One Cavern
+          // for a three-drop is short of mana, not of blue (2026-12-29_18-26-52, turn 2).
+          text: `${card.id} ${card.name} ${cost}: not payable from your lands${shortOf(colors, judged, card, total)}.` };
       }
     }
     if (untappedNonbasics.length || untappedOtherMana.length || untappedCreatureMana.length) {
@@ -1641,7 +1687,7 @@ export function turnFeasibility(p, { recent = '' } = {}) {
   const spellChecks = [
     ...handSpells.map(card => {
       const check = checkSpell(card);
-      const modes = castModes(cleanRules(card.rules), modeNote);
+      const modes = castModes(cleanRules(card.rules), modeNote, { hand: hand?.filter(c => c !== card), yourTurn: you.is_active });
       return modes.length ? { ...check, text: `${check.text.replace(/\.$/u, '')}; ${modes.join('; ')}.` } : check;
     }),
     ...warpedCards(you).map(card => {
@@ -1847,7 +1893,9 @@ function playerBlock(p, { includeHand = true, board = null, choices = null } = {
   const controller = p.is_you ? null : p.name;
   // Four-player Commander (2026-12-21): a player who lost stays on XMage's board; nothing of theirs can matter now.
   if (seatOut(p) && !p.is_you) return [`${who} OUT OF THE GAME (lost${Number(p.life) <= 0 ? ` at ${p.life} life` : ''}).`].join('\n');
-  const lines = [`${who} life ${p.life}, library ${p.library_size}, hand ${p.hand_size ?? (p.hand || []).length}${p.is_active ? (p.is_you ? ', active player (your turn)' : ', active player (their turn)') : ''}`];
+  // Environment 108: energy, poison and the like sit on the player. Energy decides what Galvanic Discharge can kill.
+  const held = Object.entries(p.counters ?? {}).filter(([, n]) => Number(n) > 0).map(([kind, n]) => `, ${kind} ${n}`).join('');
+  const lines = [`${who} life ${p.life}${held}, library ${p.library_size}, hand ${p.hand_size ?? (p.hand || []).length}${p.is_active ? (p.is_you ? ', active player (your turn)' : ', active player (their turn)') : ''}`];
   const permanentLines = (cards) => groupedLines(cards, c => ({ showTapState: true, permanent: true, side, controller, facts: board ? permanentFacts(c, board, p) : [] }));
   const commander = commanderLines(p, { choices });
   if (commander.length) lines.push(' Commander:', ...commander);
@@ -1949,8 +1997,8 @@ const COST = '((?:\\{[^}]+\\})+)';
  * (cast, {2}{R})" though XMage offered it for suspend's {R}: Gemma passed twice on turn 1 with "cannot cast Rift Bolt",
  * and later said casting it "will win the game immediately" when it was suspended to the next upkeep.
  */
-export function castModes(rules = [], pay = null) {
-  const out = [];
+export function castModes(rules = [], pay = null, { hand = null, yourTurn = null } = {}) {
+  const out = freeModes(rules, hand, yourTurn);
   const note = (cost) => (pay ? pay(cost) : '');
   for (const raw of rules) {
     const r = String(raw).replace(/&mdash;|—|–/gu, '-');
@@ -1965,6 +2013,32 @@ export function castModes(rules = [], pay = null) {
     else if ((m = new RegExp(`^Blitz ${COST}`, 'u').exec(r))) out.push(`or blitz for ${m[1]}${note(m[1])}: haste, sacrificed at the end step, draws a card when it dies`);
     else if ((m = new RegExp(`^Emerge ${COST}`, 'u').exec(r))) out.push(`or emerge for ${m[1]}${note(m[1])} by sacrificing a creature, less its mana value`);
     else if ((m = new RegExp(`^Warp ${COST}`, 'u').exec(r))) out.push(`or warp for ${m[1]}${pay ? hybridNote(m[1], pay) : ''}: exiled at the end step, and you can cast it from exile on a later turn`);
+  }
+  return out;
+}
+
+const COLOR_WORDS = { white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G' };
+/**
+ * Ways to cast a card by exiling others from hand (environment 110): "Evoke-Exile a white card from your hand" (Solitude)
+ * and "you may exile a blue card from your hand rather than pay this spell's mana cost" (Force of Negation). Both were
+ * offered as "not payable from your untapped lands" and nothing more. `hand` is the rest of his hand.
+ */
+function freeModes(rules, hand, yourTurn) {
+  const out = [];
+  for (const raw of rules) {
+    const r = decodeEntities(String(raw));
+    const m = /^(Evoke)\s*[—–-]\s*Exile (an?|two) (white|blue|black|red|green) cards? from your hand/iu.exec(r)
+      ?? /^(If it's not your turn, )?you may (?:pay (\d+) life and )?exile (an?|two) (white|blue|black|red|green) cards? from your hand rather than pay this spell's mana cost/iu.exec(r);
+    if (!m) continue;
+    const evoke = m.length === 4;
+    const [life, count, color] = evoke ? [null, m[2], m[3]] : [m[2], m[3], m[4]];
+    const n = count.toLowerCase() === 'two' ? 2 : 1;
+    const what = `${life ? `paying ${life} life and ` : ''}exiling ${count} ${color} card${n > 1 ? 's' : ''} from your hand`;
+    const can = hand?.filter(c => creatureColors(c)?.includes(COLOR_WORDS[color.toLowerCase()]));
+    const wrongTurn = !evoke && m[1] && yourTurn === true;
+    const note = wrongTurn ? ", but only on another player's turn: not now"
+      : !can ? '' : can.length < n ? `, but you hold ${can.length ? `only ${can.length}` : 'no other one'}: not now` : ` (you hold ${can.map(c => `${c.id} ${c.name}`).join(', ')})`;
+    out.push(`or ${evoke ? 'evoke' : 'cast'} for no mana by ${what}${note}${evoke ? ': sacrificed as it enters' : ''}`);
   }
   return out;
 }
@@ -2156,6 +2230,39 @@ export function altCostCheck(choice, battlefield = [], manaPool = {}) {
   return m ? { cost: m[1], ...paymentCheck(battlefield, manaPool)(m[1]) } : null;
 }
 
+/** What he picked at a priority stop when it had one ability to use, so the next question can be checked against it. */
+export function pickedAbility(p, choice, n) {
+  if (!isPriority(p) || choice == null) return null;
+  const c = (p.choices ?? []).find(x => String(x.id ?? x.index) === String(choice));
+  return c?.action === 'activate' && c.playable_abilities?.length === 1 ? { n, name: c.name, ability: String(c.playable_abilities[0]) } : null;
+}
+
+/**
+ * A question with one possible answer (environment 110), as { choice, why }, or null when there is something to decide.
+ * Ghost Quarter was picked for its sacrifice ability and then asked whether to tap for mana (2026-12-30_14-21-04 #91);
+ * Ragavan asked for dash or not with mana for only one of them (13-56-24 #43). `picked` is pickedAbility of the last decision.
+ */
+export function onlyAnswer(p, picked = null) {
+  const choices = p?.choices ?? [];
+  if (choices.length < 2) return null;
+  const about = /^choose spell or ability to play:\s*(.+)$/iu.exec(String(p.message ?? ''))?.[1];
+  if (about && picked?.name === about) {
+    const text = value => decodeEntities(String(value ?? '')).replaceAll('{this}', about).trim();
+    const ability = text(picked.ability), head = ability.replace(/\.\.\.$/u, '');
+    const same = choices.filter(c => (ability.endsWith('...') ? text(c.description).startsWith(head) : text(c.description) === ability));
+    return same.length === 1 ? { choice: String(same[0].id ?? same[0].index), why: `The ability of ${about} chosen just before.` } : null;
+  }
+  if (!/^You may choose an alternative cost/iu.test(String(p.message ?? ''))) return null;
+  // Only when the cost is what it says: something that changes costs, or mana made from hand, could pay the other one.
+  const seat = (p.board ?? []).find(s => s?.is_you);
+  if (!seat || !p.casting?.cost || p.casting.costUncertain || p.casting.xThreshold) return null;
+  if ((seat.hand ?? []).some(c => (c.rules ?? []).some(r => /exile .*from your hand: add/iu.test(String(r))))) return null;
+  const costs = choices.map(c => ({ c, check: altCostCheck(c, seat.battlefield, seat.mana_pool ?? {}) }));
+  const payable = costs.filter(x => x.check?.state === 'payable');
+  if (payable.length !== 1 || costs.some(x => x !== payable[0] && x.check?.state !== 'not_payable')) return null;
+  return { choice: String(payable[0].c.id ?? payable[0].c.index), why: `${payable[0].check.cost} is the only cost of ${p.casting.name} your mana can pay.` };
+}
+
 /**
  * Environment 89: what an activated ability's option hides. He activated Treetop Village, was asked again with it on the
  * stack, and activated it again; the bridge cancelled 17 of those for no mana (environment-88 harness report). A second
@@ -2235,7 +2342,8 @@ function choiceLine(c, owners, exiled, rulesById, pay = null, commander = null, 
   if (abilities.length) detail.push(`activate: ${abilities.map(ability => `${ability}${activationNote(c, ability, pay)}`).join(' · ')}`);
   else if (c.action && !c.description) detail.push(ACTION_WORDS[c.action] || c.action);
   // Environment 45: with another way to cast it, each cost says whether his lands pay it.
-  const modes = c.action === 'cast' ? castModes(rulesById?.get(String(c.id)) ?? [], pay) : [];
+  const modes = c.action === 'cast' ? castModes(rulesById?.get(String(c.id)) ?? [], pay,
+    { hand: pay?.seat?.hand?.filter(card => String(card.id) !== String(c.id)), yourTurn: pay?.seat?.is_active }) : [];
   // Environment 80: every cast says whether his lands pay it, not only a card with a second way to cast (env 45).
   const warped = warpOnly(c) && modes.find(mode => mode.startsWith('or warp for '));
   if (warped) detail.push(`${warped.replace(/^or /u, '')}; the full cost ${c.mana_cost} isn't offered now`);
@@ -2301,9 +2409,9 @@ function stackLine(s, board) {
   // only legal target was his own Nethergoyf (2026-12-18_21-12-41, #80-#101). XMage also lists the controller as the
   // target of an ability whose text targets nothing; that "target" is left out.
   if (s.ability_text) {
-    const source = s.source_card || name;
+    const source = sourceLabel(s, board);
     const targeted = /\btarget/iu.test(s.ability_text);
-    const aimed = (s.targets ?? []).filter(t => targeted || t.name !== s.owner);
+    const aimed = (s.targets ?? []).filter(t => targeted || String(t.name).replace(/ \(you\)$/u, '') !== s.owner);
     const aimsAt = aimed.length ? ` → ${aimed.map((t) => t.name || t.id).join(', ')}` : '';
     return `${source}'s ability${whose ? ` (${whose})` : ''}${aimsAt} — ${String(s.ability_text).trim()}`;
   }
@@ -2316,8 +2424,8 @@ function stackLine(s, board) {
 
 export function planningStack(p) {
   if (!p.stack?.length) return '';
-  return `=== STACK ===\n${p.stack.map(s => s.ability_text
-    ? stackLine(s, p.board) : `Spell: ${stackLine(s, p.board)}`).join('\n')}`;
+  return decodeEntities(`=== STACK ===\n${p.stack.map(s => s.ability_text
+    ? stackLine(s, p.board) : `Spell: ${stackLine(s, p.board)}`).join('\n')}`);
 }
 
 function damageTargetLines(p, spell) {
@@ -2712,7 +2820,7 @@ function orderedBoard(board) {
 /** The board on its own, as the decision shows it: for the planning call. */
 export function renderBoard(board, { choices = null } = {}) {
   if (!board) return '';
-  return ['Board:', ...orderedBoard(board).map(player => playerBlock(player, { board, choices }))].join('\n');
+  return decodeEntities(['Board:', ...orderedBoard(board).map(player => playerBlock(player, { board, choices }))].join('\n'));
 }
 
 /**
@@ -2846,7 +2954,7 @@ export function landDropLine(p, holds = []) {
   return `Land drop: unused this turn. Playing ${lands.map(c => `${c.id} ${c.name}`).join(' or ')} costs no mana.${last}${held ? ` (${held}.)` : ''}`;
 }
 
-export function renderDecision(position, { recent = '', feasibility = false, paymentGuidance = null, landHolds = [], cancelledChoices = null, hits = null, pressure = null, repeatPasses = 0, declaredAttackers = null, intents = null, keepPicked = null } = {}) {
+export function renderDecision(position, { recent = '', feasibility = false, paymentGuidance = null, landHolds = [], cancelledChoices = null, hits = null, pressure = null, repeatPasses = 0, attackNow = null, declaredAttackers = null, intents = null, keepPicked = null } = {}) {
   const blockers = blockerChoices(position);
   const isBlocker = blockers.length > 0;
   // The bridge can list playable spells and abilities alongside blockers.
@@ -2871,7 +2979,8 @@ export function renderDecision(position, { recent = '', feasibility = false, pay
   // Its "Life:" line went: TABLE AT A GLANCE and each seat's BOARD line already say it (13 life mentions a prompt).
   const head = [
     '=== DECISION ===',
-    `Decision: ${p.message || p.action_type}`,
+    `Decision: ${p.bill && !p.casting ? String(p.message ?? '').replace('(tapping to pay for a spell)', `(paying ${p.bill.cost} for ${p.bill.name})`) || p.action_type : p.message || p.action_type}`,
+    ...[askedAbout(p)].filter(Boolean),
     `When: ${whenLine(p.context)}`,
   ];
   const out = [];
@@ -2963,7 +3072,10 @@ export function renderDecision(position, { recent = '', feasibility = false, pay
     // attacking, and both combat prompts carry his intents. He chose "All attack", then, asked whom, wrote "I am
     // choosing not to attack anyone yet" and had to pick LeinoreMage1: the prompt showed three players and nothing else.
     const isAttackerPick = (p.choices ?? []).some(c => c.choice_type === 'attacker');
-    if (isAttackTarget && declaredAttackers?.length) {
+    if (isAttackTarget && attackNow) {
+      const named = id => `${id} ${(p.board ?? []).flatMap(s => s.battlefield ?? []).find(c => String(c.id) === id)?.name ?? ''}`.trim();
+      out.push(`This asks whom ${named(attackNow.asking)} attacks. ${attackNow.then.map(named).join(', ')} ${attackNow.then.length === 1 ? 'follows' : 'follow'} next, and you choose for each. Not attacking is no longer an option here.`);
+    } else if (isAttackTarget && declaredAttackers?.length) {
       out.push(`Your attack is already declared: ${declaredAttackers.map(c => `${c.id} ${c.name}`).join(', ')} ${declaredAttackers.length === 1 ? 'is' : 'are'} attacking. This only picks which player ${declaredAttackers.length === 1 ? 'it attacks' : 'they attack'}; not attacking is no longer an option here.`);
     }
     if ((isAttackTarget || isAttackerPick) && intents && Object.keys(intents).length) {
@@ -3025,7 +3137,7 @@ export function renderDecision(position, { recent = '', feasibility = false, pay
     if (guidance) out.push(guidance);
   }
   while (out[0] === '') out.shift();
-  return out.join('\n');
+  return decodeEntities(out.join('\n'));
 }
 
 // ---- reading the reply ---------------------------------------------------------
@@ -3065,7 +3177,33 @@ export function repairJson(text) {
   return fixes;
 }
 
+/**
+ * Environment 109: marks around a right answer that aren't part of it. gpt-oss-20b wrote "choice": "\"0\"" 14 times in the
+ * night bench and was refused each time; one refusal turned into the wrong mana and a lost game (2026-12-30_05-29-32 #91).
+ * It also writes a land's color as its own entry ("p40,U,p68,U") or as "p10:pU". Only marks with one reading are taken off.
+ */
+function tidyReply(result) {
+  if (!result.ok) return result;
+  let tidied = null;
+  const reply = { ...result.reply };
+  for (const key of ['choice', 'attackers', 'blockers', 'mana_plan']) {
+    if (typeof reply[key] !== 'string') continue;
+    let value = reply[key].trim();
+    for (let m; (m = /^(["'`])([^"'`]+)\1$/u.exec(value)); tidied = 'extra_quotes') value = m[2].trim();
+    if (key === 'mana_plan') {
+      const plan = value.replace(/(^|,)(\s*p\d+)\s*(?:,|:p)\s*([WUBRGC])(?=\s*(?:,|$))/gu, '$1$2:$3');
+      if (plan !== value) { value = plan; tidied ??= 'plan_colors'; }
+    }
+    if (tidied) reply[key] = value;
+  }
+  return tidied ? { ...result, reply, repaired: result.repaired ?? tidied } : result;
+}
+
 export function parseReply(text) {
+  return tidyReply(readReply(text));
+}
+
+function readReply(text) {
   const strict = parseStrict(text);
   if (strict.ok) return strict;
   for (const fix of repairJson(text)) {

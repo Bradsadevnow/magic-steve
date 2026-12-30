@@ -29,11 +29,12 @@
  * Warden).
  */
 import { startingPick } from './seat-match.mjs';
+import { createAttackList } from './split-attack.mjs';
 import { readShift } from './table-read.mjs';
 import { requestKind } from './request-kind.mjs';
 import { createTrajectory } from './trajectory.mjs';
 import { combatHits, lastTurns, pressure, readableHistory, seatFacts, tableGlance } from './table-view.mjs';
-import { castChoice, commandZoneCast, describeSources, floatingMana, hasPayment, paymentFields, planFromSources, strictSources, warpCost, warpOnly } from './mana-payment.mjs';
+import { billInProgress, castChoice, commandZoneCast, describeSources, floatingMana, hasPayment, paymentFields, planFromSources, strictSources, warpCost, warpOnly } from './mana-payment.mjs';
 import { acceptSequence, observeSequence, tacticalIncludes, tacticalMode } from './tactical-sequence.mjs';
 import { dividedPick } from './land-facts.mjs';
 import { graveyardCast } from './action-kinds.mjs';
@@ -61,11 +62,11 @@ import { boardFacts, inferDecisionType, renderKnowledgeBlock, situationTags } fr
 import { lessonLine } from './lessons.mjs';
 import {
   MODES, PLANNING_MODES, MEMORY_MODES, KNOWLEDGE_MODES, RECALL_SHOWN, renderRecall, systemPrompt, planningSystemPrompt, assembleDecisionSystemPrompt, renderBoard, renderDecision, landEntryChoice, renderTurnFeasibility, protectedManaGuidance, continuedOps, parseReply, repairJson, validateReply,
-  fallbackMove, onlyPass, passIsLegal, isPriority, isLandCard, isNumericDecision, exileCast, paymentLines, noteManaChoice, altCostCheck, requiredManaPickerChoice, planningStack, seatOut,
+  fallbackMove, onlyPass, passIsLegal, isPriority, isLandCard, isNumericDecision, exileCast, paymentLines, noteManaChoice, altCostCheck, onlyManaForBill, onlyAnswer, pickedAbility, requiredManaPickerChoice, planningStack, seatOut,
   SPENDS_CREATURES,
   keepPick,
 } from './decide.mjs';
-import { observeCall } from './model-evidence.mjs';
+import { createCallWatch, observeCall } from './model-evidence.mjs';
 import { canRepair, ownOps, provenance, refusalGroups, repairPrompt, sortRepairOps } from './plan-repair.mjs';
 import { createInvestigationService, MAX_INVESTIGATION_HOPS, parseInvestigationRequest } from './investigate.mjs';
 import { createDeckIntel } from './deck-intel.mjs';
@@ -753,7 +754,7 @@ export function commanderPlanningTrigger(p, { ready = false, lastReview = 0, fla
 
 async function playGameLoop({
   bridge, callModel, record, mode = 'planning', temperature = 0.2, maxTokens = 300,
-  log = () => {}, clock = () => performance.now(), startRetries = 150, startRetryMs = 2000, planMaxTokens = 600,
+  log = () => {}, clock = () => performance.now(), startRetries = 150, startRetryMs = 2000, callRetryMs = 1000, planMaxTokens = 600,
   control = null, recall = null, recallKnowledge = null, rules = null, deckMemory = '', captureVisibleState = false, commander = false, format = null, sideboard = [], promptMode = 'modular',
   retrievalMode = 'hybrid', policyMode = 'filtered', knowledgeRouting = 'both', deckMemoryRevision = null, knowledgeRevisions = null,
   context = null, scheduler = 'shadow', investigateHandlers = null, pinnedPrompts = null, calibration = false, readTerminal = null, readEnding = null, seatName = 'Steve',
@@ -1015,6 +1016,7 @@ async function playGameLoop({
   const trajectory = createTrajectory();
   let passRun = { key: null, count: 0 };
   let attackRun = { turn: null, attackers: new Map() };
+  const attackList = createAttackList();
   const tracksSituation = commander && typeof bridge.readObservation === 'function';
   const situation = tracksSituation ? createSituation(observation => {
     const updated = structuredClone(ledger);
@@ -1157,6 +1159,7 @@ async function playGameLoop({
       let lastCost = null;
       try {
         const res = await callModel({ messages, temperature, maxTokens: planMaxTokens, phase: 'planning' });
+        calls.answered();
         content = res?.content ?? '';
         const usage = res?.usage || {};
         lastCost = { ...modelCallCost({ usage, messages, content, latency: clock() - callStart }), observed: observeCall({ res }) };
@@ -1167,6 +1170,7 @@ async function playGameLoop({
         row.calls.push({ latency_ms: Math.round(clock() - callStart), error: e.message, observed: observeCall({ error: e }) });
         a.result = 'model_error';
         a.error = `the model call failed (${e.message})`;
+        await callFailed(e);
       }
       totals.planning.model_calls += 1;
       a.raw = content;
@@ -1325,9 +1329,14 @@ async function playGameLoop({
     await sleep(startRetryMs);
   }
 
+  // A model that stops answering ends the game instead of having it passed away for him (environment 108).
+  const calls = createCallWatch({ baseMs: callRetryMs });
+  const callFailed = async e => { const wait = calls.failed(e); if (wait && !control?.shouldStop?.()) await sleep(wait); };
   let bridgeErrors = 0;
   let endReason = null;
   let terminal = null;
+  let bill = null;      // a payment outside a cast (a Pact's upkeep cost), from its question to the next priority stop
+  let picked = null;    // the one ability he chose at the last decision (environment 110)
   let casting = null;   // his spell or ability being put together, and why he started it
   let sequence = null;
   let sequenceTransition = null;
@@ -1402,6 +1411,7 @@ async function playGameLoop({
     if (interventions.stalled) { endReason = 'stalled'; log('The bridge reported the game stalled: the same prompts kept returning after it answered them.'); break; }
     if (totals.decisions >= MAX_DECISIONS) { endReason = 'decision_cap'; break; }
     if (control?.shouldStop?.()) { endReason = 'stopped'; break; }
+    if (calls.gone) { endReason = 'model_unreachable'; log(`The model stopped answering: ${calls.error}`); break; }
     if (p?.error && !p.action_pending) {
       if (++bridgeErrors > 10) { endReason = 'bridge_errors'; break; }
       log(`bridge error: ${p.error}`);
@@ -1420,6 +1430,8 @@ async function playGameLoop({
       if (Array.isArray(p.board)) p = { ...p, board: seatBoard(p.board) };
     }
     if (casting && !isPriority(p)) p = { ...p, casting };
+    bill = billInProgress(bill, p);
+    if (bill) p = { ...p, bill };
     if (debts) {
       for (const item of debts.observe(p, { n: totals.decisions + 1, logText: evidence.logText })) record.receipt({ type: 'obligation', ...item });
       p = { ...p, obligations: debts.open(), lands_played: landsPlayed(p, evidence.logText), ...(deckNames && { deck_names: deckNames }) };
@@ -1753,6 +1765,39 @@ async function playGameLoop({
       if (next) runner.auto(); else runner.refused();
       if (!next && bridge.readChoice) next = await bridge.readChoice().catch(() => null);
       row.first_attempt_valid = null;
+    } else if (onlyManaForBill(p) != null) {
+      // Environment 109: one of these abilities can pay the bill and the rest can't, so there is nothing to ask.
+      const move = { verb: 'mtg_choose', args: { choice: onlyManaForBill(p) } };
+      const why = `The only mana here that can pay ${p.bill.cost} for ${p.bill.name}.`;
+      const r = await warden.act('table_runtime', move.verb, move.args, why);
+      captureExecution('runtime', r, null, move);
+      record.receipt(r.receipt);
+      row.outcome = 'bill_mana';
+      row.decided_by = 'runtime';
+      row.runtime_move = { ...move, why, warden: r.decision, bridge_error: bridgeRejected(r.fetched) };
+      next = r.decision === 'ACCEPT' && !bridgeRejected(r.fetched) ? r.fetched : null;
+      if (next) noteManaChoice(bill, p, move.args);
+      else if (bridge.readChoice) next = await bridge.readChoice().catch(() => null);
+      row.first_attempt_valid = null;
+    } else if (onlyAnswer({ ...p, casting }, picked?.n === row.n - 1 ? picked : null)) {
+      // Environment 110: one of the answers is the ability he just chose, or the only cost his mana can pay.
+      const only = onlyAnswer({ ...p, casting }, picked?.n === row.n - 1 ? picked : null);
+      const move = { verb: 'mtg_choose', args: { choice: only.choice } };
+      const r = await warden.act('table_runtime', move.verb, move.args, only.why);
+      captureExecution('runtime', r, null, move);
+      record.receipt(r.receipt);
+      row.outcome = 'only_answer';
+      row.decided_by = 'runtime';
+      row.runtime_move = { ...move, why: only.why, warden: r.decision, bridge_error: bridgeRejected(r.fetched) };
+      next = r.decision === 'ACCEPT' && !bridgeRejected(r.fetched) ? r.fetched : null;
+      const alt = next ? altCostPick(p, only.choice, { n: row.n, spell: casting?.name, logOffset: evidence.logText.length }) : null;
+      if (alt) {
+        altCostWatch = alt;
+        row.alt_cost = { cost: alt.cost, label: alt.label };
+        if (casting) casting.cost = alt.cost;
+      }
+      if (!next && bridge.readChoice) next = await bridge.readChoice().catch(() => null);
+      row.first_attempt_valid = null;
     } else if (onlyPass(p)) {
       const current = situation?.current?.game_seq > p.game_seq && bridge.readChoice ? await bridge.readChoice() : p;
         if (opportunityKey(current) !== opportunityKey(p) || !current?.action_pending) {
@@ -1769,6 +1814,22 @@ async function playGameLoop({
         row.decided_by = 'auto';
         next = r.decision === 'ACCEPT' && !bridgeRejected(r.fetched) ? r.fetched : null;
       }
+      row.first_attempt_valid = null;
+    } else if (attackList.next(p)) {
+      // Environment 108: he named these attackers together; the game stopped in between to ask whom one of them attacks.
+      const move = validateReply(attackList.next(p), p);
+      const why = `The rest of Steve's attack: ${attackList.next(p).attackers}.`;
+      if (!move.ok) attackList.drop();
+      else {
+        const r = await warden.act('table_runtime', move.verb, move.args, why);
+        captureExecution('runtime', r, null, move);
+        record.receipt(r.receipt);
+        next = r.decision === 'ACCEPT' && !bridgeRejected(r.fetched) ? r.fetched : null;
+        row.runtime_move = { verb: move.verb, args: move.args, why, warden: r.decision, bridge_error: bridgeRejected(r.fetched) };
+        if (!next) attackList.drop();
+      }
+      row.outcome = next ? 'attack_continues' : 'attack_continue_failed';
+      row.decided_by = 'runtime';
       row.first_attempt_valid = null;
     } else if (startingPick(p, 'Steve', first)) {
       // Environment 107: the loser of the last game chooses, and Steve won it.
@@ -1856,6 +1917,7 @@ async function playGameLoop({
         const paymentGuidance = commander ? protectedManaGuidance(p, activeTrace) : null;
         const landHolds = planningOn ? landDropHolds(ledger, (p.choices ?? []).filter(c => c.action === 'land').map(c => c.id)) : [];
         let prompt = renderDecision(withSuspends(p, suspended), { recent: decisionRecent(p), hits: evidence.hits, pressure: commander ? pressure(p.board, evidence.hits, { players: p.board?.length }) : null, feasibility: commander, paymentGuidance, landHolds, cancelledChoices: cancelledThisTurn(row.turn), repeatPasses: passRun.key && passRun.key === repeatKey(p) ? passRun.count : 0,
+          attackNow: attackList.now(),
           declaredAttackers: attackRun.turn === row.turn ? [...attackRun.attackers.values()] : null,
           intents: commander && ledger?.table ? Object.fromEntries(Object.entries(ledger.table).filter(([, r]) => r.intent && !r.out).map(([who, r]) => [who, r.intent.intent])) : null,
           keepPicked: keepRun?.kept ?? null });
@@ -1886,7 +1948,7 @@ async function playGameLoop({
           row.creature_type = typeLines;
           prompt = `=== CREATURE TYPE ===\n${typeLines.join('\n')}\n\n${prompt}`;
         }
-        const paying = paymentLines(p, casting);
+        const paying = paymentLines(p, casting ?? bill);
         if (paying.length) {
           row.paying = paying;
           prompt = `=== PAYING ===\n${paying.join('\n')}\n\n${prompt}`;
@@ -2053,7 +2115,7 @@ async function playGameLoop({
           typeof id === 'string' && /^(?:p\d+|life|stack|combat)$/u.test(id)).slice(0, 8) : [];
         const freshness = situation.freshness(basedOn, { premises, serves: reply.serves });
         a.revalidation = { ...freshness, current_revision: situation.current?.revision ?? null,
-          legality: sameOpportunity ? (validateReply(reply, { ...current, casting: p.casting, obligations: p.obligations, lands_played: p.lands_played, loops: p.loops, deck_names: p.deck_names }).ok ? 'legal' : 'illegal') : 'opportunity_changed' };
+          legality: sameOpportunity ? (validateReply(reply, { ...current, casting: p.casting, bill: p.bill, obligations: p.obligations, lands_played: p.lands_played, loops: p.loops, deck_names: p.deck_names }).ok ? 'legal' : 'illegal') : 'opportunity_changed' };
         if (a.revalidation.legality !== 'legal') return { current };
         if (freshness.status === 'stale') return { current, reconsider: true };
         return null;
@@ -2067,6 +2129,7 @@ async function playGameLoop({
         let lastCost = null;
         try {
           const res = await callModel({ messages, temperature, maxTokens });
+          calls.answered();
           content = res?.content ?? '';
           const usage = res?.usage || {};
           lastCost = { ...modelCallCost({ usage, messages, content, latency: clock() - callStart }), observed: observeCall({ res }) };
@@ -2083,6 +2146,7 @@ async function playGameLoop({
           totals.model_calls += 1;
           a.result = 'model_error';
           a.error = `the model call failed (${e.message})`;
+          await callFailed(e);
         }
         a.raw = content;
         a.call = row.calls.length - 1;
@@ -2157,7 +2221,7 @@ async function playGameLoop({
               if (changed?.reconsider && !reconsideredState) {
                 a.result = 'situation_reconsider';
                 reconsideredState = true;
-                p = { ...changed.current, casting: p.casting, obligations: p.obligations, lands_played: p.lands_played, loops: p.loops, deck_names: p.deck_names, board: seatBoard(changed.current.board ?? situation.current.board) };
+                p = { ...changed.current, casting: p.casting, bill: p.bill, obligations: p.obligations, lands_played: p.lands_played, loops: p.loops, deck_names: p.deck_names, board: seatBoard(changed.current.board ?? situation.current.board) };
               } else if (changed) {
                 a.result = 'situation_superseded';
                 superseded = true;
@@ -2292,7 +2356,7 @@ async function playGameLoop({
         altCostWatch = altCostPick(p, row.brad_move.args?.choice, { n: row.n, spell: casting?.name, logOffset: evidence.logText.length }) ?? altCostWatch;
         if (altCostWatch?.chosen_at === row.n) row.alt_cost = { cost: altCostWatch.cost, label: altCostWatch.label };
         if (altCostWatch?.chosen_at === row.n && casting) casting.cost = altCostWatch.cost;
-        if (next?.action_taken !== 'bridge_intervened_loop') noteManaChoice(casting, p, row.brad_move.args);
+        if (next?.action_taken !== 'bridge_intervened_loop') noteManaChoice(casting ?? bill, p, row.brad_move.args);
         if (bradMoved.passed) cancelled = countCancel(targetCancel(casting, p, { n: row.n, turn })) ?? cancelled;
       } else if (moved) {
         strictPaymentStop = null;
@@ -2315,13 +2379,14 @@ async function playGameLoop({
         if (row.decided_by === 'steve') {
           if (!moved.passed) narrator.intend({ decision: row.n, turn, p, args: ok?.move?.args, why: ok?.parsed?.why });
           casting = startedCasting(p, ok?.move, ok?.parsed?.why, 'steve', row.n) ?? casting;
+          picked = pickedAbility(p, ok?.move?.args?.choice, row.n);
           if (casting && casting.logOffset == null) casting.logOffset = evidence.logText.length;
         }
         suspendWatch = watchSuspend(p, ok?.move?.args?.choice, { n: row.n, turn }) ?? suspendWatch;
         altCostWatch = altCostPick(p, ok?.move?.args?.choice, { n: row.n, spell: casting?.name, logOffset: evidence.logText.length }) ?? altCostWatch;
         if (altCostWatch?.chosen_at === row.n) row.alt_cost = { cost: altCostWatch.cost, label: altCostWatch.label };
         if (altCostWatch?.chosen_at === row.n && casting) casting.cost = altCostWatch.cost;
-        if (row.decided_by === 'steve') noteManaChoice(casting, p, ok?.move?.args);
+        if (row.decided_by === 'steve') noteManaChoice(casting ?? bill, p, ok?.move?.args);
         if (moved.passed) cancelled = countCancel(targetCancel(casting, p, { n: row.n, turn })) ?? cancelled;
         Object.assign(row, citedLessons(ok?.parsed?.lessons, row.recall?.shown));
         if (planningOn) {
@@ -2392,7 +2457,7 @@ async function playGameLoop({
           row.decided_by = 'runtime';
           row.runtime_move = { verb: fb.verb, args: fb.args, warden: r.decision, bridge_error: bridgeRejected(r.fetched) };
           next = r.decision === 'ACCEPT' && !bridgeRejected(r.fetched) ? r.fetched : null;
-          if (next) noteManaChoice(casting, p, fb.args);
+          if (next) noteManaChoice(casting ?? bill, p, fb.args);
           if (numeric) {
             // A rejection or the same pending numeric opportunity is a stop, never an implicit pass.
             const current = next && !gameEnded(next) && !next.action_pending && bridge.readChoice
@@ -2506,6 +2571,9 @@ async function playGameLoop({
     // 2026-12-22_00-37-24 the note fired through Y'shtola's whole turn (#250-#259), and at #430 it pushed him into
     // growing her commander with Tyrite Sanctum.
     { const key = repeatKey(p); passRun = row.outcome === 'passed' && key ? { key, count: passRun.key === key ? passRun.count + 1 : 1 } : { key: null, count: 0 }; }
+    // Environment 108: what is left of an attack he named in one answer, whoever sent the last part of it.
+    if (next) attackList.answered(p, row.decided_by === 'brad' ? row.brad_move?.args : row.decided_by === 'steve' ? row.attempts?.findLast(x => x.move)?.move?.args : row.runtime_move?.args);
+    else attackList.drop();
     // Environment 70: the attackers he declared this turn, for the "whom to attack" prompt that follows.
     {
       // Environment 74: a multi-attacker answer comes as {"attackers": "p6,p156"}, not {"choice": ...}.
@@ -2540,7 +2608,7 @@ async function playGameLoop({
     p = next ?? await bridge.call('pass_priority', {});
   }
 
-  const winner = endReason === 'stalled' ? null : decideWinner({ endReason, last: p, lastBoard, seatName, finalLife: terminal?.final_life?.life ?? null, eliminated,
+  const winner = ['stalled', 'model_unreachable'].includes(endReason) ? null : decideWinner({ endReason, last: p, lastBoard, seatName, finalLife: terminal?.final_life?.life ?? null, eliminated,
     logText: `${evidence.logText}${terminal?.ending?.events?.length ? `\n${terminal.ending.events.join('\n')}` : ''}` });
   if (['game_over', 'player_dead'].includes(endReason)) finishCommanderGoal(ledger, { winner, turn: totals.turns, decision: totals.decisions, endReason });
   if ((lastBoard?.length ?? 0) > 2) totals.pod = { players: lastBoard.length, eliminated, placement: podPlacement({ winner, players: lastBoard.length, eliminated }) };
@@ -2567,7 +2635,7 @@ async function playGameLoop({
   const acted = interventions.list();
   if (acted.length) totals.bridge_interventions = { count: acted.length, stalled: interventions.stalled,
     by_reason: acted.reduce((m, r) => ({ ...m, [r.reason_code]: (m[r.reason_code] ?? 0) + 1 }), {}) };
-  return { endReason, last: p, totals, winner, events: evidence.events, ledger, ...(attempts.list.length && { attempts: attempts.list }), ...(terminal && { terminal }) };
+  return { endReason, ...(endReason === 'model_unreachable' && { modelError: calls.error }), last: p, totals, winner, events: evidence.events, ledger, ...(attempts.list.length && { attempts: attempts.list }), ...(terminal && { terminal }) };
 }
 
 function median(xs) {

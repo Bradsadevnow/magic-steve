@@ -1,3 +1,5 @@
+import { combatRestriction } from './static-facts.mjs';
+
 export function blockerChoices(p) {
   return (p.choices ?? []).filter(c => c.choice_type === 'blocker');
 }
@@ -22,6 +24,9 @@ export const UNBLOCKABLE = /^(?:\{this\}|this creature)?\s*can't be blocked(?: t
 /** "This token can block only creatures with flying." */
 export const fliersOnly = rules => (rules ?? []).some(rule => /\bcan block only creatures with flying\b/iu.test(String(rule ?? '')));
 
+/** Carrion Feeder: "{this} can't block." XMage still offers it, and the prompt said it could (2026-12-29_22-29-13 #70). */
+const neverBlocks = blocker => { const r = combatRestriction(blocker, []); return r?.canBlock === false && !r.condition; };
+
 /**
  * Why this blocker can't block this attacker, from evasion printed in the rules text XMage sends (granted abilities
  * included), or null. Only what the text establishes: intimidate and protection need colors the board doesn't carry,
@@ -30,6 +35,7 @@ export const fliersOnly = rules => (rules ?? []).some(rule => /\bcan block only 
  */
 export function evasionError(blocker, attacker) {
   const rules = blocker?.rules ?? [];
+  if (neverBlocks(blocker)) return `${blocker.name ?? blocker.id} can't block: its own text says so.`;
   if (attacker.unblockable) return `${attacker.name} can't be blocked.`;
   if (attacker.flying && !keyword(rules, 'flying') && !keyword(rules, 'reach')) {
     return `${attacker.name} has flying: only a creature with flying or reach can block it, and ${blocker.name ?? blocker.id} has neither.`;
@@ -50,6 +56,7 @@ export function blockOptions(p, choice) {
   const blocker = { ...choice, rules: [...(choice?.rules ?? []), ...(permanent?.rules ?? [])] };
   const attackers = blockAttackers(p);
   if (!attackers.length) return '';
+  if (neverBlocks(blocker)) return " — can't block";
   const label = a => `${a.id} ${a.name}`;
   const no = attackers.filter(a => evasionError(blocker, a));
   if (!no.length) return '';

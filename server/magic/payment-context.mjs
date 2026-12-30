@@ -61,8 +61,12 @@ const hasType = (spell, type) => spell.types.some(t => t.toLowerCase() === type)
  * spell) isn't known well enough to say. `text` is what follows "Spend this mana only".
  */
 export function restrictionAllows(text, spell, source = null) {
-  if (!spell?.type_line) return null;
   const t = String(text ?? '').toLowerCase().replace(/\.$/u, '');
+  // Environment 109: a bill (a Pact, "Pay {1}?") is neither a spell cast nor an ability activated.
+  if (spell?.bill) return /^to (?:cast|activate)\b/u.test(t) ? false : null;
+  if (!spell?.type_line) return null;
+  // "to activate abilities of land sources" (Sunken Citadel) never casts anything.
+  if (/^to activate abilities\b/u.test(t) && !/\bcast\b/u.test(t)) return false;
   // "to cast colorless Eldrazi spells or activate abilities of colorless Eldrazi" (Eldrazi Temple)
   let m = /^to cast colorless (\w+) spells\b/u.exec(t);
   if (m) return Boolean(spell.colorless) && hasType(spell, m[1]);

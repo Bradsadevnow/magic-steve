@@ -12,7 +12,7 @@ const vial = (over = {}) => ({
   ...over,
 });
 
-test('aetherVialStatus distinguishes verified 0 from missing counters and separates tap availability', () => {
+test('aetherVialStatus reads no counters as 0, an unreadable count as unknown, and separates tap availability', () => {
   const me = {
     is_you: true, name: 'Steve',
     hand: [{ id: 'p16', name: 'Spell Queller', mana_cost: '{1}{W}{U}', power: 2, toughness: 3 }],
@@ -24,7 +24,9 @@ test('aetherVialStatus distinguishes verified 0 from missing counters and separa
   assert.deepEqual(verifiedZero.matches, []);
   assert.match(verifiedZero.text, /charge 0, untapped \(available\); no MV 0 creature in hand/u);
 
-  const missing = aetherVialStatus(vial({ counters: undefined, tapped: false }), me);
+  // Environment 110: the bridge sends counters only when a permanent has some.
+  assert.equal(aetherVialStatus(vial({ counters: undefined, tapped: false }), me).charge, 0);
+  const missing = aetherVialStatus(vial({ counters: { charge: 'x' }, tapped: false }), me);
   assert.equal(missing.known, false);
   assert.equal(missing.charge, null);
   assert.match(missing.text, /charge counters unknown, untapped \(available\)/u);
@@ -74,8 +76,8 @@ test('scheduler blocks infeasible Aether Vial task using structured criteria, no
   assert.equal(sched2.blocked, 1);
   assert.match(sched2.tasks[0].reason, /not in your hand/u);
 
-  // Missing counter data -> never blocks as infeasible.
-  const pUnknown = { ...p, board: [{ ...me, battlefield: [vial({ counters: undefined })] }] };
+  // Unreadable counter data -> never blocks as infeasible.
+  const pUnknown = { ...p, board: [{ ...me, battlefield: [vial({ counters: { charge: 'x' } })] }] };
   const sched3 = scheduleTasks(structuredMismatch, pUnknown);
   assert.equal(sched3.ready, 1);
 

@@ -103,7 +103,9 @@ async function executeChoice(bridge, args, mana = {}) {
   if (!hasPayment(payload)) {
     if (!mana.planLeft || payload.choice === 'no') return bridge.call('choose_action', payload);
     const live = await bridge.readChoice().catch(() => null);
-    if (live?.action_type !== 'GAME_SELECT') return bridge.call('choose_action', payload);
+    // Environment 108: naming attackers or blockers doesn't make the bridge drop it, so the reminder waits for a card.
+    // Bolt with a plan, an attack, then Harbinger without one was cancelled (2026-12-29_18-26-52, turn 6).
+    if (live?.action_type !== 'GAME_SELECT' || /^select (?:attackers|blockers)/iu.test(String(live.message ?? ''))) return bridge.call('choose_action', payload);
     mana.planLeft = false;
     return bridge.call('choose_action', { ...payload, auto_tap: true });
   }

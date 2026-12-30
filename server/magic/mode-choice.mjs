@@ -128,6 +128,13 @@ export function ownTargetsLine(p) {
   const yours = new Set((p.board ?? []).filter(pl => pl.is_you).flatMap(pl => pl.battlefield ?? []).map(c => String(c.id)));
   if (!choices.every(c => yours.has(String(c.id)) || c.controller === (p.board ?? []).find(pl => pl.is_you)?.name)) return null;
   const you = (p.board ?? []).find(pl => pl.is_you)?.name;
+  // Nothing is lost when the pick goes back to his hand (2026-12-30_00-07-58 #31: Gemma "sacrificed" Simic Growth Chamber to
+  // its own trigger to save Nykthos).
+  const bounce = (p.stack ?? []).find(s => s.owner === you && /\breturn (?:a|an|another|target) [^.]*\byou control to its owner's hand\b/iu.test(String(s.ability_text ?? '')));
+  if (bounce) {
+    const self = choices.find(c => bounce.source_id != null && String(c.id) === String(bounce.source_id));
+    return `The one you pick goes back to your hand. It isn't lost: you can play it again on a later turn.${self ? ` Picking ${self.id} ${self.name} itself undoes playing it.` : ''}`;
+  }
   const spell = [...(p.stack ?? [])].reverse().find(s => !s.owner || s.owner === you)?.name;
   return `Every choice here is your own permanent. This target is required: passing cancels ${spell ? `your ${spell} entirely, so none of its modes happen` : 'the whole spell, not just this target'}. Weigh losing this permanent against losing the spell.`;
 }

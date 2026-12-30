@@ -94,6 +94,24 @@ test('a bounce land about to take a land back is not counted twice', () => {
   assert.equal(verdict([growth, forest('p2'), forest('p3')], undefined, { stack }), 'UNPAYABLE');
 });
 
+test('the way out has to be castable in color, and the advice names the land to return (2026-12-29_22-11-12 #35)', () => {
+  const growth = land('p14', 'Simic Growth Chamber', '', { tapped: true, rules: ["When {this} enters, return a land you control to its owner's hand.", '{T}: Add {G}{U}.'] });
+  const pool = land('p2', 'Breeding Pool', '', { rules: ['{T}: Add {G}.', '{T}: Add {U}.'] });
+  const valakut = land('p3', 'Valakut, the Molten Pinnacle', '', { rules: ['{T}: Add {R}.'] });
+  const stack = [{ owner: 'Steve', name: 'Simic Growth Chamber', source_id: 'p14', ability_text: "When Simic Growth Chamber enters, return a land you control to its owner's hand." }];
+  const vestige = land('p11', 'Crumbling Vestige', '', { rules: ['{T}: Add {C}.'] });
+  const genesis = { id: 'p12', name: 'Planar Genesis', mana_cost: '{G}{U}', card_types: ['Instant'], rules: ['Look at the top four cards of your library. You may put a land card from among them onto the battlefield tapped.'] };
+  const grazer = { id: 'p47', name: 'Arboreal Grazer', mana_cost: '{G}', card_types: ['Creature'], rules: ['When {this} enters, you may put a land card from your hand onto the battlefield tapped.'] };
+  const owed = [{ source: "Summoner's Pact", kind: 'upkeep', cost: '{2}{G}{G}', fatal: true, status: 'owed' }];
+  const judge = (field, hand) => assess(owed, main(field, { hand, stack, lands_played: 1 }));
+  assert.equal(judge([pool, growth, valakut], [vestige, genesis]).verdict, 'UNPAYABLE', 'one green or blue source cannot cast {G}{U}');
+  assert.equal(judge([pool, growth, valakut, forest('p4')], [vestige, genesis]).verdict, 'UNCERTAIN');
+  const saved = judge([pool, growth, valakut], [vestige, grazer]);
+  assert.equal(saved.verdict, 'UNCERTAIN');
+  assert.match(saved.why, /only if the land you return to your hand is p2 Breeding Pool or p3 Valakut, the Molten Pinnacle, and p47 Arboreal Grazer adds mana/u);
+  assert.doesNotMatch(saved.why, /isn't the land you return/u);
+});
+
 test('wanting to win is not evidence; a lethal attack on the board is', () => {
   const bear = { id: 'p20', name: 'Bear', card_types: ['Creature'], power: '3', toughness: '3', rules: [], tapped: false };
   const wall = { id: 'q1', name: 'Wall of Omens', card_types: ['Creature'], power: '0', toughness: '4', rules: [], tapped: false };
@@ -240,4 +258,13 @@ test('a slow read of the game is asked again; a move never is', async () => {
   await assert.rejects(createBridge({ post: post(1) }).call('choose_action', { choice: 'p1' }), /no reply/u);
   assert.equal(calls.length, 1);
   await assert.rejects(createBridge({ post: async () => { throw new Error('connect ECONNREFUSED'); } }).readChoice(), /ECONNREFUSED/u);
+});
+
+test('a card the Pact would find is no way out if his mana cannot cast it (2026-12-30_00-07-58 #56)', () => {
+  const growth = land('p32', 'Simic Growth Chamber', '', { tapped: true, rules: ["When {this} enters, return a land you control to its owner's hand.", '{T}: Add {G}{U}.'] });
+  const judge = untapped => assess([debt()], main([untapped, growth], { hand: [pact('p1'), land('p25', 'Tolaria West', 'U')], lands_played: 1, deck_names: ['Arboreal Grazer', 'Dryad Arbor', 'Primeval Titan'] }), { casting: pact('p1') });
+  assert.equal(judge(land('p11', 'Nykthos, Shrine to Nyx', 'C')).verdict, 'UNPAYABLE', 'colorless mana cannot cast a green creature');
+  const green = judge(forest('p11'));
+  assert.equal(green.verdict, 'UNCERTAIN');
+  assert.match(green.why, /Arboreal Grazer, found with Summoner's Pact/u);
 });

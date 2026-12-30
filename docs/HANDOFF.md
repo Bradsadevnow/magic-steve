@@ -1,8 +1,19 @@
 # Handoff
 
-Updated December 29, 2026. Resume in the **Magic Steve** checkout on branch `agent-table`. Verify the Git root and preserve the working tree. Read [AGENTS.md](../AGENTS.md) and use the [documentation map](README.md) to find the owning guide.
+Updated December 30, 2026. Resume in the **Magic Steve** checkout on branch `agent-table`. Verify the Git root and preserve the working tree. Read [AGENTS.md](../AGENTS.md) and use the [documentation map](README.md) to find the owning guide.
 
 ## Next session
+
+**Newest, December 30: the night bench is done.** Claude played Gemma and OSS by hand on environment 108 instead of the XMage AI. Gemma went 0-9 in matches (1-18 in games), OSS 0-9 (0-18) after losing a trial match. Results, misplays and the bug list: [the night bench](../notes/night-bench-2026-12-30.md).
+- **Don't compare it with Gemma's 3-6 on 104:** that opponent was the XMage AI.
+- **Environment 109, built and installed December 30 on the desktop; live since that morning's restart.** It fixes the first three bugs in that note: a Pact he could pay, answers refused over extra quotes, and Ugin's Labyrinth and Eldrazi Temple miscounted. It changes this repository, the bridge and XMage's engine.
+  - **On the laptop:** pull both repositories (mage-bench `74a9e129`), close the XMage server, run `mvn -o -pl Mage install -DskipTests` there, then `python scripts/build-bridge.py` here, then restart both.
+  - **Checked:** this suite, the bridge's tests, and 6,250 of XMage's card tests. **Not checked:** a live game.
+- **Brew match, Claude against Codex** (Brad's idea), finished. Each built three Modern decks without showing the other, then played three best-of-threes. [check-brew.mjs](../tools/check-brew.mjs) checks a list and prints a fingerprint, so a deck can be locked unseen. All six are locked and in the Workshop, and the pairings are drawn. Claude won all three 2–0. Results: [the brew match](../notes/brew-match-2026-12-30.md).
+- **Environment 110, pushed December 30 (mage-bench `d5a25d5b`); live after the next server restart.** It fixes the ten bugs from the brew match; the eleventh was Claude's own viewing script. It changes this repository and the bridge, not XMage's engine.
+  - **To go live:** on the desktop, restart the server. On the laptop, pull both, run `python scripts/build-bridge.py`, then restart. XMage can stay open.
+  - **Checked:** both test suites, and the recorded decisions of all six brew games read again through the new code. **Not checked:** a live game, so the bridge no longer listing half-cards twice is proven only in its unit tests.
+- **Unsloth** is back on Gemma 4 12B (Q4_K_M, 81,408 context, 4 slots).
 
 **Start here, December 29: Brad is back on the desktop, and the work moves there from the laptop.**
 
@@ -13,10 +24,11 @@ Updated December 29, 2026. Resume in the **Magic Steve** checkout on branch `age
 2. Fetch, then switch to `agent-table`. It is ahead of `main` and not merged.
 3. Pull mage-bench `magic-steve` from Brad's fork (`3edda588`), then run `python scripts/build-bridge.py` here and restart Steve. Never push to GregorStocks/mage-bench.
 
-*Environment 107 and table talk, built December 29 on the desktop. **Needs a server restart.*** From [the first full match](../notes/agent-table-2026-12-29-match.md): Claude as Steve beat Codex 2-1.
+*Environment 107 and table talk, built December 29 on the desktop. Live on the desktop since that day.* From [the first full match](../notes/agent-table-2026-12-29-match.md): Claude as Steve beat Codex 2-1.
 - **Bridge:** mage-bench `20cd288a`, built on the desktop. On the laptop, pull it and run `python scripts/build-bridge.py` before starting this version: the server sends mana plans like `p15:R`, which an older bridge can't read.
-- **Checked:** both test suites, the page in a browser against a stand-in table, and the `say` commands. **Not checked:** anything from 107 or talk in a live XMage game, or Gemma on 107.
-- **Next:** another best of 3 with both agents talking (Grixis Reanimator against Boros Energy), then four seats. Tonight: Gemma's set again on 107, one OSS medium best of 3, then OSS's full set if that goes clean.
+- **Checked:** both test suites, the page in a browser, and [a live best of 3](../notes/agent-table-2026-12-29-match-2.md) with both agents talking: Steve (Grixis Reanimator) beat Codex (Boros Energy) 2-0. **Not checked:** Gemma on 107.
+- **Environment 108** (December 29, server only, needs a restart, not committed) fixes most of what that match found; see the note. Live on the desktop for Codex 2-0 Gemma, Claude 2-1 Antigravity, Gemma 2-1 Antigravity and Claude 2-0 GPT. The second of those found a mana plan bug and two wrong lines; the repairs are live, and the plan repair has not been exercised in a game yet. A game against GPT ended itself (`payment_held`) when no mana choice could finish a payment; that is fixed in the files, and so is a dead model being passed through its turns (`model_unreachable`); both need a restart before the next bench. Two later matches (Affinity against Gemma, Izzet Prowess against GPT, both 2–0 to Claude) found three more small repairs, live since the 5:43 PM restart; Codex then beat Claude 2–0, and the Pact check turned out not to count Nykthos (open). Claude then beat Codex 2–1, Gemma 2–0 and Codex 2–1 again (Affinity against Boros Energy, a show match); two more small repairs are in the files and need a restart. Castle Garenbrig's payment and the colors for converge and sunburst are fixed in mage-bench `1ae18a59` (bridge and XMage's engine), installed on the desktop. Castle and converge were seen live on December 30. **The laptop still needs it:** run `mvn -o -pl Mage install -DskipTests` in mage-bench with the XMage server closed, then `python scripts/build-bridge.py`, then restart both. The missing upkeep stop is open: [the notes](../notes/agent-table-2026-12-29-match-3.md). The suite passes, 1105 tests. Energy and a split attack were both seen live.
+- **Next:** Brad wants the agents (Claude, Codex, Antigravity) and Gemma playing each other through the day, one table at a time, then four seats. The night's bench is done; see the top.
 
 *Matches between seats, built December 29 on the desktop* (branch `agent-table`; [MAGIC.md](MAGIC.md#agents-at-the-table)). **Needs a server restart; no environment number, no bridge change.** This is part 1 of Brad's order: a solid two-player loop, then table talk with a shared ledger, then four seats.
 - **Built:** best of 1, 3, 5 or 7 with an agent or Brad in the chairs, a check-in before every deal, void games replayed, question numbers that never repeat, and `flag`.
@@ -29,7 +41,7 @@ Updated December 29, 2026. Resume in the **Magic Steve** checkout on branch `age
 *Left open:*
 - Claude and Codex's best-of-three stopped at Steve 1, Codex 0. Of the harness findings from game 1 in [the match notes](../notes/agent-table-2026-12-27-match-1.md), environment 107 fixed the "none of them make G" wording. Still open: Ragavan's haste read from his Dash text, planning a card out of the graveyard before it's there, and marked damage that isn't shown.
 - Gemma hasn't answered on 105 or 106. Brad's rule: patches from agent games must not make local play worse, or cut off frontier options.
-- The OSS medium match below is still waiting.
+- The OSS medium match below was played on December 30, and its full set.
 
 *Only on the laptop:* the recorded games of December 27 (`data/magic/games`), Claude's saved memories, and three stashes of older laptop edits, the newest called "Laptop leftovers from env 94". Don't apply those unasked. Claude's quick script for answering as Steve is now [seat-drive.mjs](../tools/seat-drive.mjs).
 
@@ -60,7 +72,7 @@ GPT has not played Jund or Tron. Playing them would show how much of those losse
 - **No setup is a proven improvement.** Every gap to Gemma without thinking is within what luck could do with 26 decisions.
 - **Temperature:** 1.0 and 0.2 came out even with thinking off (168 and 166 of 260; same play as GPT 256 and 262 of 300). Gemma stays at 0.2. Thinking at 0.2 repeated itself until its tokens ran out.
 - **OSS** also gave answers the game couldn't use: 5 on low, 7 on medium, 7 on high (five of those ran out of tokens). Two each on low and medium named the right card and wrote the answer or payment wrong.
-- **Next on the desktop:** one best-of-three with OSS on medium, Song of Creation against Azorius, then its full set. After that, maybe Ministral 3 14B Reasoning (Brad downloads it; nothing about it is tried).
+- **Next on the desktop:** OSS on medium has now played its trial and full set ([the night bench](../notes/night-bench-2026-12-30.md)). Next, maybe Ministral 3 14B Reasoning (Brad downloads it; nothing about it is tried).
 
 *Environment 106, built December 27 on the laptop* (branch `agent-table`; from [the game 2 notes](../notes/agent-table-2026-12-27-game-2.md)). **Live on the laptop; one full game played on it** (Claude as Steve, Jund, beat Codex's Izzet Tempo 17 to -1 on round 9; findings, not patched, in [the match notes](../notes/agent-table-2026-12-27-match-1.md)). The best-of-three stopped at 1-0: Brad moved on to four-player Commander on December 29. The bridge is mage-bench `3edda588`, pushed to Brad's fork on `magic-steve`. The desktop needs both repositories pulled (this one on `agent-table`), then `python scripts/build-bridge.py` and a restart.
 - **Bridge:** a kept mana plan answers only for the source it just tapped. It used to answer every ability question with the first option: Codex's Spymaster's Vault made mana instead of conniving, and Shambling Ghast's mode was probably chosen the same way. Steve's seat uses the same bridge. The bridge also sends revealed cards and a Vehicle's crewed size.
@@ -97,11 +109,11 @@ Environment 104, mana plans that cost him the spell (December 26; [MAGIC.md](MAG
 - **Kept:** when a working strict plan exists he is still handed that one, because a plan may be keeping a land untapped.
 - **Replayed:** all 42. 39 now go through (16 with his plan, 23 set aside), including all seven lost decisions; 3 stay refused. No plan accepted before changed, over 376 games.
 - **Live, scratch XMage games:** two-color plans matched in every order, with nothing cancelled, and Emry was cast at her affinity cost. Not tried: a game with a model.
-- **Bench:** GPT's set ran on 103; Gemma's (`1f46de9f`, thinking off) ran on 104. OSS has not played.
+- **Bench:** GPT's set ran on 103; Gemma's (`1f46de9f`, thinking off) ran on 104. OSS played on 108, December 30.
 
 Model bench: failure evidence and thinking levels (December 26; [MAGIC.md](MAGIC.md#model-bench)). **Needs a server restart; no environment number, no bridge change.** Built before freezing 103 to compare GPT, Gemma and OSS.
 - **Checked:** with no thinking setting, the planner and executor requests are byte for byte the ones 103 sent, on both the local and OpenAI paths.
-- **Not tried:** a live call with thinking on, whether Gemma obeys Unsloth's thinking limit, and OSS at any level.
+- **Not tried:** a live Gemma call with thinking on, or whether Gemma obeys Unsloth's thinking limit.
 - **Order:** GPT set, Gemma on 103, swap to OSS, OSS test game, then its set. No play changes until the bench is done; write fixes down.
 - **Still missing:** recorded planner prompts can't be replayed yet. `tools/replay-decisions.mjs` covers executor decisions only, and doesn't print thinking spent.
 

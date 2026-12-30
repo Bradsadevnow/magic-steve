@@ -216,7 +216,7 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
     } finally { openingCalibration = false; opening = false; }
   }
 
-  const INCOMPLETE_ENDS = ['stopped', 'decision_cap', 'bridge_errors', 'numeric_recovery_stopped', 'stalled'];
+  const INCOMPLETE_ENDS = ['stopped', 'decision_cap', 'bridge_errors', 'numeric_recovery_stopped', 'stalled', 'model_unreachable'];
 
   /** One game of a run: plays it, records it in run.games, and returns the record plus whether the run must halt. */
   async function playOne(run, match, extra = {}, first = null) {
@@ -241,7 +241,10 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
     // it was under way (2026-12-26_09-38-16, decision 465) is recorded and the run goes on, unless the next breaks too.
     const broke = game.status === 'failed';
     const previous = run.games.at(-2);
-    const halt = end === 'numeric_recovery_stopped' || (broke && (!(record.decisions > 0) || previous?.status === 'interrupted'));
+    // A model that stopped answering gets one more game, in case it was an outage; twice in a row ends the run.
+    const gone = end === 'model_unreachable' && previous?.end === end;
+    if (gone) run.error = `The model stopped answering in two games in a row: ${game.result?.model_error ?? 'no reply'}`;
+    const halt = gone || end === 'numeric_recovery_stopped' || (broke && (!(record.decisions > 0) || previous?.status === 'interrupted'));
     return { record, halt };
   }
 
@@ -407,7 +410,7 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
       if (why === 'stopped') { run.status = 'stopped'; break; }
       // One broken game is dealt again. Two in a row means the table itself needs a look.
       broken = why === 'broken' || why === 'no_winner' ? broken + 1 : 0;
-      if (broken >= 2) { run.status = 'interrupted'; run.error = `Two games in a row broke: ${record.error ?? record.end ?? 'no winner'}`; }
+      if (broken >= 2) { run.status = 'interrupted'; run.error = `Two games in a row broke: ${record.error ?? magic.current()?.result?.model_error ?? record.end ?? 'no winner'}`; }
     }
     score.status = seats.decided() ? (score.steve > score.opponent ? 'won' : 'lost') : 'undecided';
   }

@@ -23,17 +23,20 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { blockOptions } from '../server/magic/block-assignment.mjs';
+import { decodeEntities } from '../server/magic/entities.mjs';
+import { askedAbout, sourceLabel } from '../server/magic/same-name.mjs';
+import { attachmentFacts } from '../server/magic/static-facts.mjs';
 import { unread } from '../server/magic/seat-talk.mjs';
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const name = c => c.name ?? c.description ?? c.text ?? c.id ?? c.index;
 /** XMage's hint icons arrive glued to the text ("ICON_GOODIt's your turn"): a tick or a cross for a condition, now. */
-const plain = text => String(text).replace(/ICON_GOOD/gu, '[yes] ').replace(/ICON_BAD/gu, '[no] ').replace(/ICON_(?:RESTRICT|REQUIRE|DUNGEON_ROOM_CURRENT|DUNGEON_ROOM_NEXT)/gu, '');
+const plain = text => decodeEntities(text).replace(/ICON_GOOD/gu, '[yes] ').replace(/ICON_BAD/gu, '[no] ').replace(/ICON_(?:RESTRICT|REQUIRE|DUNGEON_ROOM_CURRENT|DUNGEON_ROOM_NEXT)/gu, '');
 
 export function cardLine(c) {
   const counters = Object.entries(c.counters ?? {}).map(([k, n]) => `${n} ${k}`).join(', ');
   const body = c.power != null && c.power !== '' && c.toughness != null ? ` ${c.power}/${c.toughness}` : c.crewed_size ? ` ${c.crewed_size} when crewed` : '';
-  const notes = [c.tapped && 'tapped', c.summoning_sick && body && 'summoning sick', c.loyalty != null && `loyalty ${c.loyalty}`, counters, c.damage ? `${c.damage} damage` : '', c.token && 'token'].filter(Boolean);
+  const notes = [c.tapped && 'tapped', c.summoning_sick && body && 'summoning sick', c.loyalty != null && `loyalty ${c.loyalty}`, counters, c.damage ? `${c.damage} damage` : '', c.token && 'token', ...attachmentFacts(c)].filter(Boolean);
   // Pithing Needle's named card: rules are explained once, but this is news about this one (Codex, 2026-12-29).
   notes.push(...(c.rules ?? []).map(r => plain(r).trim()).filter(r => /^(?:chosen|named)\b[^:]*: \S/iu.test(r)));
   return `${c.id ?? '-'} ${c.name}${c.mana_cost ? ` ${c.mana_cost}` : ''}${body}${notes.length ? ` (${notes.join('; ')})` : ''}`;
@@ -66,9 +69,9 @@ export function howTo(p, mine = true) {
 }
 
 /** One thing on the stack: a spell or an ability, whose, what the ability does, and what it is aimed at. */
-export function stackLine(s) {
+export function stackLine(s, board = null) {
   const targets = (s.targets ?? []).map(t => t.name ?? t.id).filter(Boolean).join(', ');
-  return `  ${s.id ?? '-'} ${s.source_card ?? name(s)} (${s.owner ? `${s.owner}'s ` : ''}${s.ability_text ? 'ability' : 'spell'})${targets ? ` → ${targets}` : ''}${s.ability_text ? `: ${plain(s.ability_text)}` : ''}`;
+  return `  ${s.id ?? '-'} ${s.ability_text ? sourceLabel(s, board) : s.source_card ?? name(s)} (${s.owner ? `${s.owner}'s ` : ''}${s.ability_text ? 'ability' : 'spell'})${targets ? ` → ${targets}` : ''}${s.ability_text ? `: ${plain(s.ability_text)}` : ''}`;
 }
 
 /** What the history says since the agent last looked, or ''. */
@@ -95,7 +98,8 @@ export function guestText(seat, memory) {
   for (const who of players) {
     const mine = who.is_you ?? who.name === seat.name;
     const pool = Object.entries(who.mana_pool ?? {}).filter(([, n]) => n > 0).map(([k, n]) => `${n} ${k}`).join(', ');
-    out.push('', `${mine ? 'YOU' : 'OPPONENT'} (${who.name}): ${who.life} life, ${who.hand_size ?? who.hand?.length ?? '?'} in hand, ${who.library_size ?? '?'} in library${pool ? `, mana: ${pool}` : ''}`);
+    const held = Object.entries(who.counters ?? {}).filter(([, n]) => n > 0).map(([k, n]) => `${n} ${k}`).join(', ');   // energy, poison
+    out.push('', `${mine ? 'YOU' : 'OPPONENT'} (${who.name}): ${who.life} life${held ? `, ${held}` : ''}, ${who.hand_size ?? who.hand?.length ?? '?'} in hand, ${who.library_size ?? '?'} in library${pool ? `, mana: ${pool}` : ''}`);
     const hand = mine ? p?.your_hand ?? who.hand ?? [] : [];
     if (hand.length) out.push('  Hand:', ...hand.map(c => `    ${cardLine(c)}`));
     if (who.battlefield?.length) out.push('  Battlefield:', ...who.battlefield.map(c => `    ${cardLine(c)}`));
@@ -103,7 +107,7 @@ export function guestText(seat, memory) {
     if (who.exile?.length) out.push(`  Exile: ${who.exile.map(name).join(', ')}`);
     shown.push(...hand, ...(who.battlefield ?? []), ...(who.graveyard ?? []));
   }
-  if (seat.stack?.length) { out.push('', 'STACK (top first)', ...seat.stack.map(stackLine)); shown.push(...seat.stack.filter(s => !s.ability_text)); }
+  if (seat.stack?.length) { out.push('', 'STACK (top first)', ...seat.stack.map(s => stackLine(s, players))); shown.push(...seat.stack.filter(s => !s.ability_text)); }
   if (seat.combat?.length) out.push('', 'COMBAT', `  ${JSON.stringify(seat.combat).slice(0, 2000)}`);
   if (p?.incoming?.length) out.push('', 'ATTACKING YOU', ...p.incoming.map(c => `  ${cardLine(c)}`));
   shown.push(...(p?.choices ?? []));
@@ -111,7 +115,7 @@ export function guestText(seat, memory) {
   if (rules.length) out.push('', 'CARD TEXT (each card is explained once)', ...rules);
   if (p) {
     if (seat.error) out.push('', `YOUR LAST ANSWER WAS REFUSED: ${seat.error}`);
-    out.push('', `QUESTION ${p.id}: ${p.message || p.why}`, p.detail && `  ${typeof p.detail === 'string' ? p.detail : JSON.stringify(p.detail)}`, p.note && `  ${p.note}`, p.required && '  You have to choose.');
+    out.push('', `QUESTION ${p.id}: ${p.message || p.why}`, p.detail && `  ${typeof p.detail === 'string' ? p.detail : JSON.stringify(p.detail)}`, p.note && `  ${p.note}`, askedAbout({ ...p, board: players, stack: seat.stack }) && `  ${askedAbout({ ...p, board: players, stack: seat.stack })}`, p.required && '  You have to choose.');
     for (const r of p.looked_at ?? []) out.push(`  Only you looked at (${r.from}): ${r.card}`);
     for (const r of p.revealed ?? []) out.push(`  Revealed (${r.from}): ${r.cards.join(', ')}`);
     if (p.yes_label || p.no_label) out.push(`  yes = ${p.yes_label ?? 'yes'}; no = ${p.no_label ?? 'no'}`);
@@ -121,7 +125,8 @@ export function guestText(seat, memory) {
     if (blocks && slippery.length) out.push(`  ${slippery.map(a => `${a.id} ${a.name}`).join(', ')} may be unblockable this turn: its text can do that, and the history shows whether it happened.`);
     for (const c of p.choices ?? []) {
       const extra = [c.action, c.choice_type, c.target_type, c.mana_cost ?? c.cost, c.is_you && 'you', c.playable_abilities?.length && c.playable_abilities.map(a => typeof a === 'string' ? a : a.text ?? JSON.stringify(a)).join(' | ')].filter(Boolean).join(', ');
-      out.push(`  [${c.id ?? c.index}] ${name(c)}${extra ? ` (${extra})` : ''}${blocks && c.choice_type === 'blocker' ? blockOptions(blocks, c) || ` — can block ${p.incoming.map(a => `${a.id} ${a.name}`).join(', ')}` : ''}`);
+      const source = c.source_card && c.source_card !== c.name ? `${c.source_card}: ${plain(c.ability_text ?? 'ability').trim()}` : null;   // two triggers were both "Ability"
+      out.push(`  [${c.id ?? c.index}] ${source ?? name(c)}${extra ? ` (${extra})` : ''}${blocks && c.choice_type === 'blocker' ? blockOptions(blocks, c) || ` — can block ${p.incoming.map(a => `${a.id} ${a.name}`).join(', ')}` : ''}`);
     }
     for (const [i, item] of (p.items ?? []).entries()) out.push(`  ${i + 1}. ${typeof item === 'string' ? item : JSON.stringify(item)}`);
     for (const k of ['pile1', 'pile2']) if (p[k]) out.push(`  ${k}: ${p[k].map(name).join(', ')}`);
@@ -170,7 +175,12 @@ export function ending(game, who = 'steve') {
   if (game.quiet) return `GAME VOID: ${game.quiet === 'steve' ? 'Steve' : guest} went quiet and the table dropped it. Nobody lost. Game ${game.id}.`;
   if (game.status === 'failed') return `THE GAME BROKE: ${game.error}`;
   const r = game.result;
-  return `GAME OVER: ${r?.winner === 'steve' ? 'Steve won' : r?.winner === 'opponent' ? `${guest} won` : 'no winner'}${r?.end_reason ? ` (${r.end_reason})` : ''}. Game ${game.id}.`;
+  if (r?.end_reason === 'stopped') return `GAME STOPPED: it was called off and counts for nobody. Game ${game.id}.`;
+  if (r?.end_reason === 'model_unreachable') return `GAME VOID: the model playing Steve stopped answering${r.model_error ? ` (${r.model_error.slice(0, 200)})` : ''}. It counts for nobody. Game ${game.id}.`;
+  // The last blow lands after a seat's last question, so without this a loss in combat looks like the game just stopping
+  // (Antigravity's flag, 2026-12-29_19-19-06).
+  const how = (r?.terminal?.ending?.events ?? []).filter(e => !/ has (?:won|lost) the game/u.test(e)).slice(-8).map(e => e.replace(/ \[[0-9a-f]{3}\]/gu, '').replace(/\.$/u, ''));
+  return `GAME OVER: ${r?.winner === 'steve' ? 'Steve won' : r?.winner === 'opponent' ? `${guest} won` : 'no winner'}${r?.end_reason ? ` (${r.end_reason})` : ''}. Game ${game.id}.${how.length ? `\nHow it ended: ${how.join('; ')}.` : ''}`;
 }
 
 /** What the other seat said since this one last looked, or ''. Quoted, so a line can't pass for part of the question. */
