@@ -28,6 +28,7 @@ Magic Steve's bridge has one source: the `magic-steve` branch of the mage-bench 
 | Loop guard | A progress-aware guard in place of the per-turn cap, with every bridge answer recorded (below) |
 | Ask labels | Yes/no questions carry XMage's button labels and second line (`yes_label`, `no_label`, `detail`) |
 | Close table | `close_table` removes the table the bridge created, which ends its game in XMage, CPU seats included; a bridge that creates a table first removes unfinished tables its name still owns |
+| Shared tables | `playerSeats` bridges plus XMage bots at one table, up to four chairs; a seat learns it is out from the table itself, by its whole name; it leaves an older unfinished game by itself; nobody can ask to see its hand (`allowHandRequests` turns that on for a spectator client) |
 
 To change the bridge, commit on that branch, then run `python scripts/build-bridge.py` from Magic Steve. It refuses uncommitted changes, builds the bridge module with Maven (its Java tests run unless `--skip-tests`), copies the jar into `.bridge-build/` as `mage-bench-bridge-<commit>-<hash>.jar` with a `.json` record of commit, branch and SHA-256, and points `.bridge-build/current` at it. Every table (duel, Commander duel, four-player pod, Steve vs. Steven) launches through `scripts/run-workshop-bridge.sh` with that jar and `bridge-cp.txt`, and nothing else from the checkout. Stop in the cockpit calls `close_table` on Steve's bridge before anything else, so the match ends in XMage and a seat waiting on the bridge wakes to the game's end; a bridge call that fails after Stop counts as the stop, not a bridge failure. Each record stamps `bridge_jar`, `bridge_commit`, `bridge_branch` and the SHA-256 of the jar file as it launched (`bridge_jar_sha256`), with `bridge_jar_verified` false if the file no longer matches its build record.
 
@@ -880,6 +881,18 @@ Environment 52 (2026-12-20) gives the Commander planner what the executor learne
 Replayed on GPT against that game's records, plan 1 set "Ramp through land sacrifice, deploy Hearthhull, then convert sacrificed lands into cards and damage". A review at #102 (Station 2+) and plan 16 both kept the Szarel/Hearthhull strategy, where the original plan 16 revised it to "Stabilize at 29…". In a replay of the whole game, the trigger called about one review a turn, plus Hearthhull entering, Station 2+ and Station 8+.
 
 **Defaults (2026-12-20).** Policy mode is `filtered` everywhere, and the cockpit dropdown is gone. The prompt shows only policies WireSteve judges MATCH, plus UNKNOWN ones of tier 1–2. Shadow mode had shown policy4 ("Keep Hearthhull out of attacks"), which WireSteve judged SKIP at all 43 decisions, and Steve obeyed it at #189. Filtered mode had run in 0 of 95 games. Rules on the Table is on unless a request sends `rules: false`; it had run in 1 of 145 games.
+
+## Shared tables
+
+Built December 30, 2026 as stage 1 of four open chairs for Commander. **Not used by any game yet:** `seatTable` in [launch.mjs](../server/magic/launch.mjs) opens a table for two to four chairs, and duels still use `openPair`.
+
+- **Every chair is a player with their own name** (3 to 14 letters, all different). The first player's bridge hosts, which says nothing about who they are. "Steve" is a name like any other.
+- **Each player has their own bridge**, on ports 19000 to 19003, which only ever receives that player's hand. XMage bots need no bridge; the host seats them.
+- **Out is not over.** A player who dies or concedes gets `player_dead` at once and the others play on. A bridge that dies is dropped by XMage after about three minutes, and the table waits until then.
+- **After the game ends** a bridge answers "Bridge processor is shut down", not `game_over`. A loop has to read that as the end.
+- **Memory:** a bridge used 360 to 740 MB in testing, capped at 1 GB, so a full table is about 2.7 GB.
+
+[pod-check.mjs](../tools/pod-check.mjs) plays a table of scripted players with no model, for trying seats, knockouts and crashes. See [Testing](TESTING.md).
 
 ## Steve vs. Steven
 

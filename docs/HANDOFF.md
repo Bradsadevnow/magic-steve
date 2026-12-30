@@ -4,6 +4,14 @@ Updated December 30, 2026. Resume in the **Magic Steve** checkout on branch `age
 
 ## Next session
 
+**Four open chairs for Commander, stage 1 of 5 (December 30): built, pushed and installed on the desktop (mage-bench `a288b0df`).** The bridge and launcher can seat two to four players and bots at one table, each under their own name ([Shared tables](MAGIC.md#shared-tables)). Nothing in the cockpit uses it yet.
+- **The plan:** 1 prove the table (this), 2 four equal seats on the server with a key each, 3 players (models, then agents, then Brad), 4 the page, 5 real pods. The public chat ledger comes after, with no secret deals. A pod is one game, and a seat that breaks concedes while the rest play on; Brad was told both and hasn't objected.
+- **Tried live with scripted players, no model:** the host and two others conceding in turn; four Modern decks to natural deaths with Steve and Steven both seated; the host's bridge killed at a table with two bots; and today's duel and bot launches on the new bridge. No hand was visible from another chair.
+- **Fixed on the way:** "Steven has lost" marked Steve dead; a conceding player wasn't told they were out; the bridge granted any request to see a hand; a player whose last game was cut off was pulled back into it.
+- **On the laptop:** pull both repositories, run `python scripts/build-bridge.py`, then restart. XMage can stay open.
+- **Checked on the installed bridge:** short scripted duels, two-seat and against a bot. A normal duel with a model on it is still to be played.
+- **Not checked:** four models at one table, a person or agent at one, and a long Commander game to a natural end.
+
 **Newest, December 30: the night bench is done.** Claude played Gemma and OSS by hand on environment 108 instead of the XMage AI. Gemma went 0-9 in matches (1-18 in games), OSS 0-9 (0-18) after losing a trial match. Results, misplays and the bug list: [the night bench](../notes/night-bench-2026-12-30.md).
 - **Don't compare it with Gemma's 3-6 on 104:** that opponent was the XMage AI.
 - **Environment 109, built and installed December 30 on the desktop; live since that morning's restart.** It fixes the first three bugs in that note: a Pact he could pay, answers refused over extra quotes, and Ugin's Labyrinth and Eldrazi Temple miscounted. It changes this repository, the bridge and XMage's engine.
