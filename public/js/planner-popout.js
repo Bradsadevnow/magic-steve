@@ -1,6 +1,6 @@
 import { plannerModel } from './planner-feed.js';
 import { outcomeText, renderWireSteve } from './task-scheduler.js';
-import { TABLE_CHANNEL, findOpenGameTable, plannerBoardPacket } from './table-replay.js';
+import { REPLAY_TAB, boardReplayRef, tableReplayHref } from './table-replay.js';
 
 const root = document.getElementById('planner-app');
 const params = new URLSearchParams(location.search);
@@ -23,54 +23,6 @@ let liveStamp = '';
 let overviewStamp = '';
 let livePacketVersion = 0;
 const openPasses = new Set();
-let boardChannel;
-let boardTarget;
-
-function followOnTable() {
-  if (seat === 'steven') return;   // the Game Table shows Steve's seat
-  const packet = plannerBoardPacket(state.loadedGame, state.frame);
-  if (boardTarget && packet) boardChannel.postMessage({ type: 'planner-board', target: boardTarget, ...packet });
-}
-
-async function sendToOpenTable() {
-  if (state.sendingBoard || !plannerBoardPacket(state.loadedGame, state.frame)) return;
-  if (typeof BroadcastChannel !== 'function') {
-    state.boardNotice = 'This browser cannot share a board between tabs.';
-    return render();
-  }
-  boardChannel ??= new BroadcastChannel(TABLE_CHANNEL);
-  boardChannel.unref?.();
-  state.sendingBoard = true;
-  state.boardNotice = 'Looking for an idle Game Table…';
-  render();
-  const request = crypto.randomUUID();
-  boardTarget = await findOpenGameTable(boardChannel, request);
-  const packet = plannerBoardPacket(state.loadedGame, state.frame);
-  if (boardTarget && packet) {
-    const confirmed = await new Promise(resolve => {
-      const timer = setTimeout(() => finish(false), 800);
-      const ack = ({ data }) => {
-        if (data?.type === 'planner-board-ack' && data.request === request && data.target === boardTarget) finish(true);
-      };
-      function finish(ok) {
-        clearTimeout(timer);
-        boardChannel.removeEventListener('message', ack);
-        resolve(ok);
-      }
-      boardChannel.addEventListener('message', ack);
-      boardChannel.postMessage({ type: 'planner-board', target: boardTarget, request, activate: true, ...packet });
-    });
-    if (!confirmed) boardTarget = null;
-    else if (state.frame?.n !== packet.frame.n || state.loadedGame !== packet.game) followOnTable();
-    state.boardNotice = confirmed ? 'Sent to your open Game Table.' : 'The Game Table is no longer available.';
-  } else {
-    boardTarget = null;
-    state.boardNotice = 'Open Game Table in an idle cockpit tab, then try again.';
-  }
-  state.sendingBoard = false;
-  render();
-}
-
 function el(tag, cls, text) {
   const node = document.createElement(tag);
   if (cls) node.className = cls;
@@ -155,12 +107,6 @@ function select(game, n = null) {
   state.game = game;
   state.pinned = n;
   state.frame = null;
-  state.announceBoard = Boolean(game) && seat === 'steve';
-  if (!game && boardTarget) {
-    boardChannel.postMessage({ type: 'planner-board-live', target: boardTarget });
-    boardTarget = null;
-    state.boardNotice = '';
-  }
   history.replaceState(null, '', game ? deepLink(game, n) : '/planner.html' + seatQuery());
   load();
 }
@@ -184,10 +130,6 @@ async function load() {
     state.overview = data.overview;
     state.tasks = data.tasks ?? null;
     state.loadedGame = game;
-    if (state.announceBoard && data.frame) {
-      state.announceBoard = false;
-      followOnTable();
-    }
   } catch (error) {
     if (version !== requestVersion) return;
     state.error = error.message;
@@ -563,10 +505,12 @@ function positionDetails(container, position) {
 function observations(frame) {
   const pair = el('div', 'pp-observation-grid');
   const before = panel('Before Steve decided');
-  const send = btn('Send to open Game Table', sendToOpenTable,
-    state.sendingBoard || Boolean(state.live?.active) || !Array.isArray(frame.before.board));
-  before.append(send);
-  if (state.boardNotice) before.append(el('p', 'subtext', state.boardNotice));
+  if (seat !== 'steven' && Array.isArray(frame.before.board) && boardReplayRef(state.loadedGame, frame.n)) {
+    const link = el('a', 'btn sm quiet', 'See it on the board');
+    link.href = tableReplayHref(state.loadedGame, frame.n);
+    link.target = REPLAY_TAB;
+    before.append(link);
+  }
   before.append(sub([frame.before.observation, frame.before.revision != null ? 'seat r' + frame.before.revision : null, frame.context].filter(Boolean).join(' · ') || unavailable));
   if (frame.before.changes?.length) before.append(sub('Changed since the prior observation · ' + frame.before.changes.join(', ')));
   if (frame.before.changedCards?.length) {

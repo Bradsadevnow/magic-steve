@@ -273,6 +273,8 @@ This is the Magic Steve fork. D-001 to D-014 were made for main Steve and came w
 
 **Consequence.** Grounded lessons can link to their cited decision. Older records can lack an exact ledger, linked receipt or confirmed post-move board. New submissions record their execution evidence at decision time. [Operator guide](MAGIC.md#planner-and-decision-replay)
 
+**Amendment (2026-12-30, Brad).** "We don't need three places to see the same game." The board is drawn in one tab, `/stream.html`, and the cockpit shows only Steve's side. A decision links to its board there instead of being sent to an open Game Table. Coach & Score is gone from the cockpit; the coaching and lesson code stays in the server for a per-player memory later. Undo: revert the commit.
+
 ## D-033 Evaluate resource trades independently of sequencing (2026-12-20, status: accepted)
 
 **Context.** In `2026-12-20_16-26-48_knowledge`, Steve gave up Zhulodok to prevent two damage at 32 life, missed a survivable block at nine life, and activated Drawbridge before Kozilek resolved.

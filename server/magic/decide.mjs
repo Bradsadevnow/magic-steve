@@ -438,7 +438,9 @@ export const TABLE_ENV_VERSION = 40;
 // isn't asked: the ability he just chose, or the only cost his mana can pay. An Aether Vial with no counters has 0, and a
 // creature that can't block isn't called a blocker. XMage's text codes are decoded everywhere. The bridge no longer offers
 // half of a two-part card beside the whole card, and names a target token that has left.
-export const ENV_VERSION = 110;
+// Environment 111: every seat is stopped at an opponent's end step, with a bridge change (Brad, 2026-12-30: he couldn't flash in
+// Tishana's Tidebinder). XMage's default skips that step when the stack is empty. With nothing to play it is still passed for him.
+export const ENV_VERSION = 111;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -673,7 +675,7 @@ function cleanRules(rules) {
 // on {this}"): Chalice of the Void, Engineered Explosives, Aether Vial. The bridge sends "counters" only when a permanent
 // has some (BridgeGameStateBuilder), so a missing count here is zero, and it is shown as 0, not left out. Added
 // 2026-12-17: Mage's Chalice entered with X = 0 and neither Steve nor the Table showed what it was set to.
-// The same helper is in public/js/magic-table.js and server/magic/decide.mjs.
+// The same helper is in public/js/permanents.js and server/magic/decide.mjs.
 export function countedCounters(card) {
   const rules = Array.isArray(card?.rules) ? card.rules.join('\n') : '';
   const kinds = new Set();

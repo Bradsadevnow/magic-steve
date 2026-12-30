@@ -1,11 +1,11 @@
 // The Steve dock (Brad, 2026-12-13: "i like chat on the side"): Steve's column beside every tab. His mood on top, then
-// three channels that each keep their own session: 💬 Chat (his main conversation), 🃏 Table talk (the live game:
-// coaching, his proposals, chat at the table) and 🔎 Talk it through (one decision, shown only while one is open).
+// channels that each keep their own session: 💬 Chat (his main conversation) and 🔎 Talk it through (one decision, shown
+// only while one is open).
 // It folds to a slim strip; a channel that speaks while you aren't looking gets a glowing dot. On wide screens the nav
 // rail's Steve face (#rail-steve, 2026-12-14) folds and opens him too, and carries the same dot. The rail's size pill
 // ([data-dock-size], Brad 2026-12-14) picks split (half the screen), side, or hidden; his face reopens at the last size.
 
-const INPUTS = { chat: 'chat-input', workshop: 'workshop-chat-input', table: 'table-chat-input', talk: 'table-talk-input' };
+const INPUTS = { chat: 'chat-input', workshop: 'workshop-chat-input', talk: 'table-talk-input' };
 
 export class SteveDock {
   constructor(document, { storage = globalThis.localStorage, body = document.body } = {}) {
@@ -15,16 +15,6 @@ export class SteveDock {
     const get = (id) => document.getElementById(id);
     this.fold = get('dock-fold');
     this.root = get('steve-dock');
-    this.plannerFrame = get('planner-dock-frame');
-    this.plannerToggle = get('table-dock-planner');
-    this.plannerMode = false;
-    this.plannerOpen = false;
-    this.plannerToggle?.addEventListener('click', () => this.setFolded(!this.folded));
-    get('table-popout-planner')?.addEventListener('click', event => {
-      if (this.plannerMode && !event.defaultPrevented && !event.ctrlKey && !event.shiftKey && !event.metaKey && !event.altKey) {
-        this.setFolded(true);
-      }
-    });
     this.unread = get('dock-unread');
     this.folds = [this.fold, get('rail-steve')].filter(Boolean);
     this.unreads = [this.unread, get('rail-unread')].filter(Boolean);
@@ -38,7 +28,7 @@ export class SteveDock {
     for (const button of this.sizes) button.addEventListener('click', () => this.setSize(button.dataset.dockSize));
     this.setSize(this.read('steve.dock.size') === 'split' ? 'split' : 'side', { open: false });
     const saved = this.read('steve.dock.channel');
-    if (saved && saved !== 'talk') this.setChannel(saved);
+    if (saved && saved !== 'talk' && saved !== 'table') this.setChannel(saved);
     this.setFolded(this.read('steve.dock.folded') === '1');
   }
 
@@ -58,31 +48,11 @@ export class SteveDock {
 
   syncFold() {
     const folded = this.folded;
-    const panel = this.plannerMode ? 'Planner' : 'Steve';
     for (const fold of this.folds) {
       fold.setAttribute('aria-expanded', String(!folded));
-      fold.title = folded ? `Open ${panel}` : `Fold ${panel} away`;
-      fold.setAttribute('aria-controls', this.plannerMode ? 'planner-dock-frame' : 'steve-dock-body');
+      fold.title = folded ? 'Open Steve' : 'Fold Steve away';
+      fold.setAttribute('aria-controls', 'steve-dock-body');
     }
-    if (!this.plannerFrame) return;
-    const open = this.plannerMode && !this.folded;
-    this.plannerToggle.hidden = !this.plannerMode;
-    this.plannerToggle.textContent = open ? 'Hide docked Planner' : 'Dock Planner';
-    this.plannerToggle.setAttribute('aria-expanded', String(open));
-    this.plannerFrame.hidden = !open;
-    if (this.plannerOpen !== open) {
-      this.plannerOpen = open;
-      this.plannerFrame.src = open ? '/planner.html?embed=1' : 'about:blank';
-    }
-  }
-
-  setPlannerMode(available) {
-    if (!this.plannerFrame || this.plannerMode === available) return;
-    this.plannerMode = available;
-    if (available) this.root.dataset.plannerDock = 'true';
-    else delete this.root.dataset.plannerDock;
-    this.root.setAttribute('aria-label', available ? 'Planner' : 'Steve');
-    this.syncFold();
   }
 
   /** The size he opens at: split or side. 'hidden' folds him and keeps the last open size. */
@@ -118,7 +88,6 @@ export class SteveDock {
       button.setAttribute('aria-pressed', String(active));
     }
     if (name !== 'talk') this.write('steve.dock.channel', name);
-    focus = focus && !this.plannerMode;
     if (this.folded && focus) this.setFolded(false);
     this.markRead(name);
     if (focus) this.document.getElementById(INPUTS[name])?.focus?.({ preventScroll: true });
@@ -139,16 +108,12 @@ export class SteveDock {
     for (const unread of this.unreads) unread.hidden = false;
   }
 
-  /** A game started or stopped running: Table talk comes forward for it, and Chat comes back after. */
-  live(running) {
-    if (running) this.setChannel('table');
-  }
-
   /** A talk-through opened or was put away. */
   talk(open) {
+    this.body?.classList?.toggle('shell-dock-open', open);   // the Table keeps him folded away otherwise
     const button = this.button('talk');
     if (button) button.hidden = !open;
-    if (open) this.setChannel('talk', { focus: !this.plannerMode });
+    if (open) this.setChannel('talk', { focus: true });
     else if (this.channel === 'talk') this.setChannel(this.before === 'talk' ? 'chat' : this.before);
   }
 }

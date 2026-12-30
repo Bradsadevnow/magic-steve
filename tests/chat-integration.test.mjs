@@ -35,7 +35,7 @@ test('cockpit API streams drafts, commits once, persists thinking, and aborts cl
   fs.cpSync(path.join(repo, 'server'), path.join(root, 'server'), { recursive: true });
   fs.cpSync(path.join(repo, 'content'), path.join(root, 'content'), { recursive: true });
   fs.mkdirSync(path.join(root, 'public/js'), { recursive: true });
-  fs.copyFileSync(path.join(repo, 'public/js/sse.js'), path.join(root, 'public/js/sse.js'));
+  fs.cpSync(path.join(repo, 'public/js'), path.join(root, 'public/js'), { recursive: true });
   fs.copyFileSync(path.join(repo, 'package.json'), path.join(root, 'package.json'));
   fs.symlinkSync(path.join(repo, 'node_modules'), path.join(root, 'node_modules'), 'junction');
   fs.mkdirSync(path.join(root, 'data'));
@@ -128,6 +128,17 @@ test('cockpit API streams drafts, commits once, persists thinking, and aborts cl
   const blockModule = await fetch(`${base}/server/magic/block-assignment.mjs`);
   assert.match(blockModule.headers.get('content-type'), /javascript/);
   assert.match(await blockModule.text(), /export function blockError/);
+  // Every module a page loads, and every module those load, is served.
+  const seen = new Set(), queue = ['/js/controls.js', '/js/shell.js', '/js/play.js', '/js/planner-popout.js', '/js/stream-live.js'];
+  while (queue.length) {
+    const url = queue.pop();
+    if (seen.has(url)) continue;
+    seen.add(url);
+    const res = await fetch(base + url);
+    assert.equal(res.status, 200, `${url} is imported by a page but not served`);
+    for (const m of (await res.text()).matchAll(/^(?:import\s*|(?:import|export)\b[^'"`;=]*\bfrom\s*|\}\s*from\s*)['"]([./][^'"]+)['"]/gmu)) queue.push(new URL(m[1], base + url).pathname);
+  }
+  assert.ok(seen.has('/js/permanents.js') && seen.has('/js/run-setup.js'), 'the walk really followed the imports');
   const migrated = new DatabaseSync(dbPath, { readOnly: true });
   const archived = migrated.prepare('SELECT content, mode, activity_id, activity_run_id, activity_context_id FROM stm_turns WHERE id = 1').get();
   migrated.close();

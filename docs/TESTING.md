@@ -6,7 +6,7 @@ Use Node.js 24 and install the locked dependencies with `npm ci`. Run `npm test`
 | --- | --- | --- |
 | Chat or turn contracts | `node --test tests/chat-integration.test.mjs tests/streaming.test.mjs` | Provider account access and model output quality |
 | Memory and consolidation | `node --test tests/governance-guards.test.mjs tests/magic-evidence.test.mjs` | Real-data consolidation |
-| The cockpit layout or Steve's dock | `node --test tests/cockpit.test.mjs tests/steve-dock.test.mjs` | How the dock looks at your window size, and a live game handing Table talk forward |
+| The cockpit layout or Steve's dock | `node --test tests/cockpit.test.mjs tests/steve-dock.test.mjs` | How the page looks at your window size, and the cover coming off when a live game ends |
 | Table readability and decision feedback | `node --test tests/decision-feedback.test.mjs tests/cockpit.test.mjs tests/magic-runtime.test.mjs tests/magic-situation.test.mjs tests/magic-scores.test.mjs tests/memory-inspector.test.mjs tests/planner-feed.test.mjs` | Browser layout, pointer interaction, and live XMage play. Isolated tests cover turn/priority projection between decisions, stack order/hover, combat groups, held drafts, failed saves, history editing and game/decision identity across delayed replies. |
 | Commander visibility, planner digest, strategic-opportunity reviews (environment 52) | `node --test tests/strategic-review.test.mjs` | Whether a live game calls a review on its commander, Station or an engine piece, and whether the planner names the engine sooner |
 | Live mana, X affordability, and Coach feedback (environment 53) | `node --test tests/live-mana-payment.test.mjs tests/magic-runtime.test.mjs tests/env49-mana-sources.test.mjs` | Verify live payment after a server restart and compare raw XMage playable IDs with bridge choices after a cancelled cast |
@@ -72,7 +72,7 @@ The combat overlay fixture in `tests/cockpit.test.mjs` checks separate paths for
 
 Run `node --test tests/planner-audit.test.mjs tests/planner-feed.test.mjs tests/workshop.test.mjs tests/cockpit.test.mjs` for the shared Planner timeline and Table replay. The fixtures cover stable replay selection during reconnect, exact ledger and observation matching, missing historical fields, retry and conflict surfacing, and a new game recording the Warden receipt and bridge response against its original choice.
 
-The cockpit replay fixtures check that Planner targets the most recently focused idle Game Table, forwards the loaded board without fetching it again, and leaves other screens and live games alone. They also cover late replies, missing snapshots, and restoring the latest live state when replay ends.
+The cockpit replay fixtures check that a decision links to its own board on the stream tab and that the recording opens at the position it was made at.
 
 December 17, 2026. The full Node suite passed 360 tests. A separate Chrome check on an isolated server used the archived Jund win to verify #42 and #115, the final Active plan above the pinned historical intent, the board update in an already open idle Table, and **Return to live game**. Live capture of the expanded Planner execution evidence in an XMage match remains open.
 

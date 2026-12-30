@@ -2,7 +2,7 @@
 
 Magic Steve is a Commander and Modern client and brewing partner. He plays Magic: The Gathering through XMage and the [mage-bench](https://github.com/GregorStocks/mage-bench) bridge. The project measures what planning, deck-scoped memory, and shared Magic knowledge add to his play. The Windows launcher defaults to GPT. Gemma remains available through local Unsloth Studio.
 
-The cockpit includes the Game Table, Workshop, Mind & Scoring, and a Planner window with one timeline for Live and Replay.
+The cockpit includes Steve's decisions, Planner, memory, Setup and the Workshop, with the game board in its own tab. The Planner has one timeline for Live and Replay.
 
 ## Run Magic Steve
 
@@ -19,7 +19,7 @@ On Windows, `Start Steve.bat` does the same and opens the [cockpit](http://127.0
 
 The XMage server, mage-bench and launchers live in `C:\Users\bradl\dev`. Open **Table → Setup**, choose a format and two decks, and press **▶ Deal** for one live game, or pick a Batch, Gauntlet, Roulette or Matrix and **▶ Run** to pin settings across games. Finish the current game before restarting Steve after a server change. [Setup guide](docs/MAGIC.md#run-setup)
 
-Completed Autonomous and Coaching games appear under the piloted deck in **Workshop → Deck Memory**. You can extract lessons, see why candidates were kept or rejected, and review eligible proposals there. Open **Planner** from the Game Table to see Steve's active plan or inspect a recorded decision. You can send that decision's board to an already open idle Game Table. [Workshop guide](docs/MAGIC.md#workshop) · [Planner guide](docs/MAGIC.md#planner-and-decision-replay)
+Completed Autonomous games appear under the piloted deck in **Workshop → Deck Memory**. You can extract lessons, see why candidates were kept or rejected, and review eligible proposals there. Open **Planner** to see Steve's active plan or inspect a recorded decision. **See it on the board** opens that decision's board in the stream tab. [Workshop guide](docs/MAGIC.md#workshop) · [Planner guide](docs/MAGIC.md#planner-and-decision-replay)
 
 **Build cards & rules** in Workshop prepares the local card catalog and searchable rules. The [command-line guide](docs/MAGIC.md#running-games) covers the existing launcher scripts and `node server/magic/summarize.mjs`.
 
@@ -30,7 +30,7 @@ Completed Autonomous and Coaching games appear under the piloted deck in **Works
 | **Table** | Commander and Modern setup, live play, coaching, live Memory and Mind & Scoring. |
 | **Planner** | Active strategy and plan, with a decision timeline for board, policy, execution and recall evidence. |
 | **Workshop** | Brew and edit decks, save list versions, inspect deck analytics, and train deck memory. |
-| **Steve's dock** | Chat and the Mood Prism beside most views. On the Table, **Coach & Score** puts coaching and feedback in its own workspace, and **Game** gives the board the full width. |
+| **Steve's dock** | Chat and the Mood Prism beside most views. On the game page it stays folded until you talk a decision through. |
 | **Memory** | Memory map, saved conversations and games to review, identity notes, and snapshots. |
 | **Stats** | His record by deck, rung, run and colour, first-try and recovery rates, and your scores over time; every turn's story is folded underneath. |
 | **Settings** | Model, sparkle level, and chat and memory preferences. |

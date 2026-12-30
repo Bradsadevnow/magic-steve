@@ -1,11 +1,4 @@
-/* Four-player Commander, live (2026-12-21): a player who lost stays on XMage's board; show them as gone. */
-.pod-seat-head[data-out="true"] { filter: grayscale(.85) brightness(.75); opacity: .72; position: relative; }
-.pod-seat-head[data-out="true"] .pod-seat-life { color: #e9d8ff; text-shadow: 0 0 10px rgba(190, 150, 255, .8); animation: pod-ghost 2.6s ease-in-out infinite; }
-.pod-seat-head[data-out="true"]::after { content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
-  background: repeating-linear-gradient(135deg, transparent 0 9px, rgba(200, 170, 255, .08) 9px 11px); }
-.pod-seat-body[data-out="true"] { filter: grayscale(1) brightness(.6); opacity: .5; }
-@keyframes pod-ghost { 50% { opacity: .55; transform: translateY(-1px); } }
-@media (prefers-reduced-motion: reduce) { .pod-seat-head[data-out="true"] .pod-seat-life { animation: none; } }
+
 
 /* Setup, four-player Commander (2026-12-21): three XMage seats stacked beside Steve's. */
 .commander-opponents { display: grid; gap: .7rem; min-width: 0; }

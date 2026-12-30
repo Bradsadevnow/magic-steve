@@ -7,15 +7,15 @@
 //   Undercity Sewers were already Islands, because land types never reached the prompt.
 // These are facts about the current board. A restriction can change before the next combat; callers say "now".
 import { cardByName, loadCatalog } from './catalog.mjs';
+import { allBattlefield, combatRestriction, exileTotal, NUMBER_WORDS, rulesOf } from './combat-restriction.mjs';
+
+export { combatRestriction, exileTotal };
 
 const BASIC = { Plains: 'Plains', Island: 'Island', Swamp: 'Swamp', Mountain: 'Mountain', Forest: 'Forest' };
-const NUMBER_WORDS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
 const LAND_TYPES = ['Plains', 'Island', 'Swamp', 'Mountain', 'Forest'];
 const PLURAL = { Plains: 'Plains', Island: 'Islands', Swamp: 'Swamps', Mountain: 'Mountains', Forest: 'Forests' };
 
 const catalogCard = name => { try { return cardByName(loadCatalog(), name); } catch { return null; } };
-const rulesOf = c => (Array.isArray(c?.rules) ? c.rules : []).map(r => String(r));
-const allBattlefield = board => (Array.isArray(board) ? board : []).flatMap(s => s?.battlefield ?? []);
 
 export const RESTRICTION_ICON = 'ICON_RESTRICT';
 
@@ -24,45 +24,6 @@ export function reportedAttackRestriction(card) {
   return rulesOf(card).filter(line => line.startsWith(RESTRICTION_ICON))
     .map(line => line.slice(RESTRICTION_ICON.length).trim())
     .find(line => /^(?:can't|cannot) attack(?: or block)?(?: \(|\.?$)/iu.test(line)) ?? null;
-}
-
-/** Every card in every exile zone. XMage's own count line wins when a card carries it. */
-export function exileTotal(board) {
-  for (const c of allBattlefield(board)) {
-    for (const r of rulesOf(c)) {
-      const m = /number of cards owned by all players in exile:\s*(\d+)/iu.exec(r);
-      if (m) return Number(m[1]);
-    }
-  }
-  return (Array.isArray(board) ? board : []).reduce((n, s) => n + (Array.isArray(s?.exile) ? s.exile.length : 0), 0);
-}
-
-/**
- * Whether a creature can attack and block right now, from its own rules text. Returns null when nothing restricts it.
- * { canAttack, canBlock, text } where text is what the prompt shows.
- */
-export function combatRestriction(card, board) {
-  for (const r of rulesOf(card)) {
-    const m = /can't (attack or block|attack|block) unless there are (\w+) or more cards in exile/iu.exec(r);
-    if (m) {
-      const need = NUMBER_WORDS[m[2].toLowerCase()] ?? Number(m[2]);
-      if (!Number.isFinite(need)) continue;
-      const have = exileTotal(board);
-      const what = m[1].toLowerCase();
-      const ok = have >= need;
-      return {
-        canAttack: ok || what === 'block', canBlock: ok || what === 'attack',
-        text: ok ? `can ${what} now (${have} of ${need} cards in exile)` : `can't ${what} now: ${have} of ${need} cards in exile`,
-        condition: { kind: 'exile_count', have, need },
-      };
-    }
-    const self = new RegExp(`^(\\{this\\}|this creature|${String(card?.name ?? '').replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')}) can't block\\.?$`, 'iu');
-    if (self.test(r.trim())) {
-      return { canAttack: true, canBlock: false, text: "can't block" };
-    }
-  }
-  if (rulesOf(card).some(r => /^defender\b/iu.test(r.trim()))) return { canAttack: false, canBlock: true, text: "can't attack (defender)" };
-  return null;
 }
 
 /** "Nonbasic lands are Islands" (Harbinger of the Seas), "... are Mountains" (Blood Moon): the type every nonbasic becomes. */

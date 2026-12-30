@@ -1,4 +1,4 @@
-import { combatRestriction } from './static-facts.mjs';
+import { combatRestriction } from './combat-restriction.mjs';
 
 export function blockerChoices(p) {
   return (p.choices ?? []).filter(c => c.choice_type === 'blocker');

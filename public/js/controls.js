@@ -164,7 +164,7 @@ const conversation = document.getElementById('conversation');
 const memoryPanel = document.getElementById('memory-panel');
 const nerdstatsPanel = document.getElementById('nerdstats-panel');
 const tablePanel = document.getElementById('table-panel');
-// Steve's column beside every tab: Chat, Table talk and Talk it through (steve-dock.js).
+// Steve's column beside every tab: Chat and Talk it through (steve-dock.js).
 const steveDock = new SteveDock(document);
 const magicStats = new MagicStats(document, {
   onInspect: (game, decision, memory) => {
@@ -182,11 +182,7 @@ const harnessLab = new HarnessLab(document, {
   },
 });
 const magicTable = new MagicTable(document, {
-  onLive: running => steveDock.live(running),
-  onPlannerDock: available => steveDock.setPlannerMode(available),
   onTalk: open => steveDock.talk(open),
-  onFeedback: () => { if (magicTable.screen !== 'coach') steveDock.setChannel('table', { focus: true }); },
-  onTableLine: () => steveDock.notify('table'),
   onWorkshop: async (id, version) => { showView('workshop', { skipWorkshopRefresh: true }); await workshop.open(id, version); },
 });
 document.getElementById('commander-replays')?.addEventListener('click', () => {
@@ -204,7 +200,7 @@ const memoryScopeRevision = document.getElementById('memory-scope-revision');
 const memoryScopeClear = document.getElementById('memory-scope-clear');
 let memoryScope = { deckId: null, branch: 'main', revision: null, deckName: '', workshopId: null };
 const workshop = workshopPanel ? new Workshop(document, {
-  onDeal: table => { showView('table'); magicTable.render(table); magicTable.setScreen('game'); },
+  onDeal: table => { showView('table'); magicTable.render(table); magicTable.setScreen('mind'); },
   onMemoryScope: scope => void setMemoryScope(scope),
   getBranch: () => memoryScope.branch || 'main',
   onTrained: data => {
@@ -448,7 +444,7 @@ function showView(requestedView, { skipWorkshopRefresh = false } = {}) {
   memoryDreamsPanel.hidden = view !== 'memory-dreams';
   nerdstatsPanel.hidden = view !== 'nerdstats';
   if (tablePanel) tablePanel.hidden = view !== 'table';
-  magicTable.syncCoachHost();  // the dock comes back off the Table's full-width screens
+  magicTable.showScreen?.();   // the Planner's frame rests while its page is away
   if (knowledgePanel) knowledgePanel.hidden = view !== 'knowledge';
   if (workshopPanel) workshopPanel.hidden = view !== 'workshop';
   if (view !== 'workshop' && memoryScope.deckId) {
@@ -459,7 +455,7 @@ function showView(requestedView, { skipWorkshopRefresh = false } = {}) {
     steveDock.setFolded(window.matchMedia('(max-width: 760px)').matches);
     if (!skipWorkshopRefresh) void workshop?.refresh();
   } else if (view === 'table') {
-    if (steveDock.channel !== 'talk') steveDock.setChannel('table');
+    if (steveDock.channel !== 'talk') steveDock.setChannel('chat');
   } else {
     steveDock.setChannel('chat');
   }

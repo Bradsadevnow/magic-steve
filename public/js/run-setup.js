@@ -19,7 +19,6 @@ const STORE = 'magic-run-setup';
 const FAVS = 'magic_commander_favs';
 const MODE_NOTES = {
   autonomous: 'Plays on his own and files what he learns.',
-  coaching: 'You can pause, step and talk to him at the table.',
   benchmark: 'Plays to be measured; files nothing.',
 };
 
@@ -240,8 +239,6 @@ export class RunSetup {
     this.get('repeat-wrap').hidden = shape.id === 'single' || this.podOn();
     this.get('repeat').classList.toggle('on', this.s.repeat);
     for (const toggle of this.document.querySelectorAll('.run-setup [data-k]')) toggle.classList.toggle('on', Boolean(this.s.toggles[toggle.dataset.k]));
-    this.get('review-wrap').hidden = this.s.mode !== 'coaching';
-    this.get('calibration-wrap').hidden = !(this.s.mode === 'coaching' && shape.id === 'single');
     this.get('memory').value = this.s.memory;
     this.get('tactical').value = this.s.tactical;
     this.get('temp').value = this.s.temperature;
@@ -409,7 +406,7 @@ export class RunSetup {
         this.el('span', '', `🎴 ${n} pairing${n === 1 ? '' : 's'} · ${per}`),
         this.el('span', 'dim', games),
         this.el('span', '', `🧠 ${brain}`),
-        this.el('span', '', `🎮 ${{ autonomous: 'Autonomous', coaching: 'Coaching', benchmark: 'Benchmark' }[this.s.mode]}`),
+        this.el('span', '', `🎮 ${{ autonomous: 'Autonomous', benchmark: 'Benchmark' }[this.s.mode]}`),
         this.el('span', 'rs-badge ' + (memOn ? 'mem-on' : 'mem-off'), memOn ? '⚠ memory ON' : 'memory off'),
         ...(this.podOn() ? [this.el('span', '', '👑 pod')] : []),
         ...(shape.id === 'single' ? [] : [this.el('span', '', `⏱ ${time}`), this.el('span', 'dim', this.s.repeat && !this.podOn() ? '🔁 repeats until stopped' : 'stops when done')]),
@@ -440,7 +437,7 @@ export class RunSetup {
     let body;
     if (shape.id === 'single') {
       action = 'deal';
-      body = { ...base, steve: steve[0], opponent: opp[0], pod: this.podOn(), calibration: this.s.mode === 'coaching' && this.s.toggles.calibration };
+      body = { ...base, steve: steve[0], opponent: opp[0], pod: this.podOn(), calibration: false };
     } else if (this.podOn()) body = { ...base, steve: steve[0], opponent: opp[0], pod: true, count: this.s.games };
     else body = { ...base, steves: steve, opponents: opp, repeat: this.s.repeat, ...(shape.id === 'batch' ? { games: this.s.games } : { best_of: this.s.bestOf }) };
     this.pending = true;
@@ -480,7 +477,7 @@ export class RunSetup {
     const shape = steves.length > 1 && opps.length > 1 ? 'matrix' : steves.length > 1 ? 'roulette' : opps.length > 1 || setup.best_of ? 'gauntlet' : 'batch';
     Object.assign(this.s, {
       format, shape, bestOf: setup.best_of ?? this.s.bestOf, games: setup.games ?? setup.count ?? this.s.games, repeat: setup.repeat === true,
-      pilot: setup.opponent_pilot === 'steven' ? 'steven' : 'xmage', pod: setup.pod === true, mode: setup.run ?? 'benchmark',
+      pilot: setup.opponent_pilot === 'steven' ? 'steven' : 'xmage', pod: setup.pod === true, mode: setup.run in MODE_NOTES ? setup.run : 'benchmark',
       memory: setup.deck_memory === 'empty' ? 'empty' : 'latest', provider: setup.provider ?? this.s.provider,
       temperature: setup.temperature ?? this.s.temperature, tactical: setup.tactical_review ?? 'both',
     });
@@ -507,7 +504,7 @@ export class RunSetup {
     Object.assign(this.s, { format, shape: 'single' });
     if (a?.format === format) this.s.lanes[format].steve = [a.deck.ref];
     if (b?.format === format) this.s.lanes[format].opp = [b.deck.ref];
-    if (['coaching', 'autonomous', 'benchmark'].includes(run)) this.s.mode = run;
+    if (['autonomous', 'benchmark'].includes(run)) this.s.mode = run;
     this.changed();
   }
 

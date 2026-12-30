@@ -6,7 +6,7 @@
  */
 
 import { getCockpitState } from './cockpit-state.js';
-import { TABLE_CHANNEL, findOpenGameTable, plannerBoardPacket, tableReplayHref } from './table-replay.js';
+import { REPLAY_TAB, boardReplayRef, tableReplayHref } from './table-replay.js';
 
 function h(tag, className = '', text = '') {
   const el = document.createElement(tag);
@@ -112,7 +112,6 @@ export function createCognitionWorkspace({
   container,
   state = getCockpitState(),
   fetcher = fetchJson,
-  channel = null,
 } = {}) {
   if (!container) return null;
 
@@ -124,7 +123,6 @@ export function createCognitionWorkspace({
   let inspectedLedgerId = null;
   let liveGameId = null;
 
-  const tableChannel = channel ?? (typeof BroadcastChannel === 'function' ? new BroadcastChannel(TABLE_CHANNEL) : null);
 
   const root = h('div', 'cog-workspace');
 
@@ -179,9 +177,9 @@ export function createCognitionWorkspace({
   const rightPane = h('aside', 'cog-pane cog-inspector');
   const rightHead = h('div', 'cog-pane-head');
   rightHead.append(h('h3', 'cog-pane-title', 'Inspector'));
-  const sendTableBtn = h('button', 'cog-action-btn', 'Send to Table');
+  const sendTableBtn = h('button', 'cog-action-btn', 'See the board');
   sendTableBtn.type = 'button';
-  sendTableBtn.title = 'Send this position to an open idle Game Table';
+  sendTableBtn.title = 'Open this position on the stream board';
   sendTableBtn.hidden = true;
   rightHead.append(sendTableBtn);
   const rightBody = h('div', 'cog-pane-body');
@@ -489,7 +487,7 @@ export function createCognitionWorkspace({
     const sel = getSelected();
     if (!sel) return;
     const flash = (msg) => {
-      const prev = 'Send to Table';
+      const prev = 'See the board';
       sendTableBtn.textContent = msg;
       setTimeout(() => { sendTableBtn.textContent = prev; }, 2200);
     };
@@ -498,26 +496,8 @@ export function createCognitionWorkspace({
       flash('Sample only (no board)');
       return;
     }
-    const frameCandidate = plannerData?.frame?.n === sel.decision ? plannerData.frame
-      : (sel.kind === 'decision' ? sel.data : (plannerData?.decisions ?? []).find((d) => d.n === sel.decision));
-    const packet = frameCandidate ? plannerBoardPacket(gameId, frameCandidate) : null;
-    if (packet && tableChannel) {
-      const request = `cog-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-      const target = await findOpenGameTable(tableChannel, request);
-      if (target) {
-        tableChannel.postMessage({ type: 'planner-board', target, request, packet });
-        flash(`Sent #${sel.decision}`);
-        return;
-      }
-    }
-    // No separate idle Game Table responded: open the replay URL directly in a tab (matches table-replay.js contract).
-    const href = tableReplayHref(gameId, sel.decision);
-    if (typeof window !== 'undefined' && typeof window.open === 'function') {
-      window.open(href, '_blank', 'noopener');
-      flash(`Opened #${sel.decision}`);
-    } else {
-      flash('No open Table');
-    }
+    if (!boardReplayRef(gameId, sel.decision)) return flash('No board for this one');
+    globalThis.open?.(tableReplayHref(gameId, sel.decision), REPLAY_TAB);
   });
 
   async function loadGame(gameId, pinnedDecision = null) {
@@ -693,5 +673,5 @@ export function createCognitionWorkspace({
   });
 
   refresh();
-  return { refresh, loadGame, destroy: () => { unsubscribe(); try { tableChannel?.close?.(); } catch {} } };
+  return { refresh, loadGame, destroy: () => { unsubscribe(); } };
 }
