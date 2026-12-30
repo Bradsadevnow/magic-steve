@@ -85,7 +85,7 @@ Seen working: Pithing Needle offered the flipped Ajani's name, Metallic Rebuke w
 
 ## Payment fixes before the bench
 
-Written the same evening in mage-bench, for both seats. **Needs a rebuilt bridge, the changed XMage engine installed, and both servers restarted.** Tested with a scripted XMage; not yet seen in a live game.
+Written the same evening in mage-bench, for both seats. **Installed on the desktop that night; the laptop still needs a rebuilt bridge, the changed XMage engine and both servers restarted.** Castle Garenbrig and converge were then seen working in live games ([the night bench](night-bench-2026-12-30.md)). Sunburst has only been tested with a scripted XMage.
 
 1. **Castle Garenbrig pays for creatures.** The payment solver now reads a land whose own cost is several mana, and sets aside the lands that pay it. For Titan with the Castle, a Forest, a Growth Chamber and Urza's Saga, the Castle is started first and the other three feed it. The six green count only when a creature is being paid for. With six or more lands it now uses the Castle and four others, which leaves one untapped.
 2. **Spells that count colors get as many as the lands allow.** For converge and sunburst, each tap picks a new color before a repeat or colorless, and the bridge answers which color a dual makes. A mana plan that names its sources still comes first. The cost of this: it will spend a Treasure or a point of life for one more color, and the pilot no longer picks which colors go to a sunburst spell without a plan.

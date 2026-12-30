@@ -34,7 +34,7 @@ import { readShift } from './table-read.mjs';
 import { requestKind } from './request-kind.mjs';
 import { createTrajectory } from './trajectory.mjs';
 import { combatHits, lastTurns, pressure, readableHistory, seatFacts, tableGlance } from './table-view.mjs';
-import { castChoice, commandZoneCast, describeSources, floatingMana, hasPayment, paymentFields, planFromSources, strictSources, warpCost, warpOnly } from './mana-payment.mjs';
+import { billInProgress, castChoice, commandZoneCast, describeSources, floatingMana, hasPayment, paymentFields, planFromSources, strictSources, warpCost, warpOnly } from './mana-payment.mjs';
 import { acceptSequence, observeSequence, tacticalIncludes, tacticalMode } from './tactical-sequence.mjs';
 import { dividedPick } from './land-facts.mjs';
 import { graveyardCast } from './action-kinds.mjs';
@@ -62,7 +62,7 @@ import { boardFacts, inferDecisionType, renderKnowledgeBlock, situationTags } fr
 import { lessonLine } from './lessons.mjs';
 import {
   MODES, PLANNING_MODES, MEMORY_MODES, KNOWLEDGE_MODES, RECALL_SHOWN, renderRecall, systemPrompt, planningSystemPrompt, assembleDecisionSystemPrompt, renderBoard, renderDecision, landEntryChoice, renderTurnFeasibility, protectedManaGuidance, continuedOps, parseReply, repairJson, validateReply,
-  fallbackMove, onlyPass, passIsLegal, isPriority, isLandCard, isNumericDecision, exileCast, paymentLines, noteManaChoice, altCostCheck, requiredManaPickerChoice, planningStack, seatOut,
+  fallbackMove, onlyPass, passIsLegal, isPriority, isLandCard, isNumericDecision, exileCast, paymentLines, noteManaChoice, altCostCheck, onlyManaForBill, requiredManaPickerChoice, planningStack, seatOut,
   SPENDS_CREATURES,
   keepPick,
 } from './decide.mjs';
@@ -1335,6 +1335,7 @@ async function playGameLoop({
   let bridgeErrors = 0;
   let endReason = null;
   let terminal = null;
+  let bill = null;      // a payment outside a cast (a Pact's upkeep cost), from its question to the next priority stop
   let casting = null;   // his spell or ability being put together, and why he started it
   let sequence = null;
   let sequenceTransition = null;
@@ -1428,6 +1429,8 @@ async function playGameLoop({
       if (Array.isArray(p.board)) p = { ...p, board: seatBoard(p.board) };
     }
     if (casting && !isPriority(p)) p = { ...p, casting };
+    bill = billInProgress(bill, p);
+    if (bill) p = { ...p, bill };
     if (debts) {
       for (const item of debts.observe(p, { n: totals.decisions + 1, logText: evidence.logText })) record.receipt({ type: 'obligation', ...item });
       p = { ...p, obligations: debts.open(), lands_played: landsPlayed(p, evidence.logText), ...(deckNames && { deck_names: deckNames }) };
@@ -1761,6 +1764,20 @@ async function playGameLoop({
       if (next) runner.auto(); else runner.refused();
       if (!next && bridge.readChoice) next = await bridge.readChoice().catch(() => null);
       row.first_attempt_valid = null;
+    } else if (onlyManaForBill(p) != null) {
+      // Environment 109: one of these abilities can pay the bill and the rest can't, so there is nothing to ask.
+      const move = { verb: 'mtg_choose', args: { choice: onlyManaForBill(p) } };
+      const why = `The only mana here that can pay ${p.bill.cost} for ${p.bill.name}.`;
+      const r = await warden.act('table_runtime', move.verb, move.args, why);
+      captureExecution('runtime', r, null, move);
+      record.receipt(r.receipt);
+      row.outcome = 'bill_mana';
+      row.decided_by = 'runtime';
+      row.runtime_move = { ...move, why, warden: r.decision, bridge_error: bridgeRejected(r.fetched) };
+      next = r.decision === 'ACCEPT' && !bridgeRejected(r.fetched) ? r.fetched : null;
+      if (next) noteManaChoice(bill, p, move.args);
+      else if (bridge.readChoice) next = await bridge.readChoice().catch(() => null);
+      row.first_attempt_valid = null;
     } else if (onlyPass(p)) {
       const current = situation?.current?.game_seq > p.game_seq && bridge.readChoice ? await bridge.readChoice() : p;
         if (opportunityKey(current) !== opportunityKey(p) || !current?.action_pending) {
@@ -1911,7 +1928,7 @@ async function playGameLoop({
           row.creature_type = typeLines;
           prompt = `=== CREATURE TYPE ===\n${typeLines.join('\n')}\n\n${prompt}`;
         }
-        const paying = paymentLines(p, casting);
+        const paying = paymentLines(p, casting ?? bill);
         if (paying.length) {
           row.paying = paying;
           prompt = `=== PAYING ===\n${paying.join('\n')}\n\n${prompt}`;
@@ -2078,7 +2095,7 @@ async function playGameLoop({
           typeof id === 'string' && /^(?:p\d+|life|stack|combat)$/u.test(id)).slice(0, 8) : [];
         const freshness = situation.freshness(basedOn, { premises, serves: reply.serves });
         a.revalidation = { ...freshness, current_revision: situation.current?.revision ?? null,
-          legality: sameOpportunity ? (validateReply(reply, { ...current, casting: p.casting, obligations: p.obligations, lands_played: p.lands_played, loops: p.loops, deck_names: p.deck_names }).ok ? 'legal' : 'illegal') : 'opportunity_changed' };
+          legality: sameOpportunity ? (validateReply(reply, { ...current, casting: p.casting, bill: p.bill, obligations: p.obligations, lands_played: p.lands_played, loops: p.loops, deck_names: p.deck_names }).ok ? 'legal' : 'illegal') : 'opportunity_changed' };
         if (a.revalidation.legality !== 'legal') return { current };
         if (freshness.status === 'stale') return { current, reconsider: true };
         return null;
@@ -2184,7 +2201,7 @@ async function playGameLoop({
               if (changed?.reconsider && !reconsideredState) {
                 a.result = 'situation_reconsider';
                 reconsideredState = true;
-                p = { ...changed.current, casting: p.casting, obligations: p.obligations, lands_played: p.lands_played, loops: p.loops, deck_names: p.deck_names, board: seatBoard(changed.current.board ?? situation.current.board) };
+                p = { ...changed.current, casting: p.casting, bill: p.bill, obligations: p.obligations, lands_played: p.lands_played, loops: p.loops, deck_names: p.deck_names, board: seatBoard(changed.current.board ?? situation.current.board) };
               } else if (changed) {
                 a.result = 'situation_superseded';
                 superseded = true;
@@ -2319,7 +2336,7 @@ async function playGameLoop({
         altCostWatch = altCostPick(p, row.brad_move.args?.choice, { n: row.n, spell: casting?.name, logOffset: evidence.logText.length }) ?? altCostWatch;
         if (altCostWatch?.chosen_at === row.n) row.alt_cost = { cost: altCostWatch.cost, label: altCostWatch.label };
         if (altCostWatch?.chosen_at === row.n && casting) casting.cost = altCostWatch.cost;
-        if (next?.action_taken !== 'bridge_intervened_loop') noteManaChoice(casting, p, row.brad_move.args);
+        if (next?.action_taken !== 'bridge_intervened_loop') noteManaChoice(casting ?? bill, p, row.brad_move.args);
         if (bradMoved.passed) cancelled = countCancel(targetCancel(casting, p, { n: row.n, turn })) ?? cancelled;
       } else if (moved) {
         strictPaymentStop = null;
@@ -2348,7 +2365,7 @@ async function playGameLoop({
         altCostWatch = altCostPick(p, ok?.move?.args?.choice, { n: row.n, spell: casting?.name, logOffset: evidence.logText.length }) ?? altCostWatch;
         if (altCostWatch?.chosen_at === row.n) row.alt_cost = { cost: altCostWatch.cost, label: altCostWatch.label };
         if (altCostWatch?.chosen_at === row.n && casting) casting.cost = altCostWatch.cost;
-        if (row.decided_by === 'steve') noteManaChoice(casting, p, ok?.move?.args);
+        if (row.decided_by === 'steve') noteManaChoice(casting ?? bill, p, ok?.move?.args);
         if (moved.passed) cancelled = countCancel(targetCancel(casting, p, { n: row.n, turn })) ?? cancelled;
         Object.assign(row, citedLessons(ok?.parsed?.lessons, row.recall?.shown));
         if (planningOn) {
@@ -2419,7 +2436,7 @@ async function playGameLoop({
           row.decided_by = 'runtime';
           row.runtime_move = { verb: fb.verb, args: fb.args, warden: r.decision, bridge_error: bridgeRejected(r.fetched) };
           next = r.decision === 'ACCEPT' && !bridgeRejected(r.fetched) ? r.fetched : null;
-          if (next) noteManaChoice(casting, p, fb.args);
+          if (next) noteManaChoice(casting ?? bill, p, fb.args);
           if (numeric) {
             // A rejection or the same pending numeric opportunity is a stop, never an implicit pass.
             const current = next && !gameEnded(next) && !next.action_pending && bridge.readChoice
