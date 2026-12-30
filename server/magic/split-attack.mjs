@@ -42,6 +42,8 @@ export function createAttackList() {
     },
     /** For the "whom?" prompt: the attacker it is about and the ones that follow. */
     now: () => (asking && left.length ? { asking, then: [...left] } : null),
+    /** The attacker a "whom?" is about, the last one of a list too; null when all go together. */
+    asking: () => asking,
     drop,
   };
 }

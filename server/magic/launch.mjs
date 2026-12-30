@@ -279,3 +279,79 @@ export async function openPair(opts = {}) {
     return seatPair(opts);
   }
 }
+
+export const FIRST_PORT = 19000;
+
+/**
+ * Checks a table's chairs and works out how each one is launched. Pure, for tests.
+ * A chair is { name, deckFile, bot?, terminalFile? }: a player's chair gets a bridge of its own, and a bot's is XMage's AI.
+ * The first player hosts, which says nothing about who they are. XMage needs every name to be different, and letters are safe.
+ */
+export function tableLaunch(chairs, { deckType = '', gameType, tableId = '', script = '', firstPort = FIRST_PORT } = {}) {
+  if (!Array.isArray(chairs) || chairs.length < 2 || chairs.length > 4) throw new Error('A table has 2 to 4 chairs.');
+  const names = chairs.map(c => String(c.name ?? '').trim());
+  for (const [i, name] of names.entries()) {
+    if (!/^[A-Za-z]{3,14}$/u.test(name)) throw new Error(`"${name}" can't sit down: a player's name is 3 to 14 letters.`);
+    if (names.findIndex(n => n.toLowerCase() === name.toLowerCase()) !== i) throw new Error(`Two players are called ${name}. Give one another name.`);
+    if (!chairs[i].deckFile) throw new Error(`${name} has no deck.`);
+  }
+  const players = chairs.filter(c => !c.bot), bots = chairs.filter(c => c.bot);
+  if (players.length < 2) throw new Error('This table needs at least two players who aren’t XMage bots.');
+  const slash = file => String(file || '').replaceAll('\\', '/');
+  return players.map((c, i) => ({
+    name: c.name.trim(), port: firstPort + i, host: i === 0,
+    args: [script, slash(c.deckFile), String(firstPort + i), '', deckType.trim() || 'Constructed - Freeform', gameType, slash(c.terminalFile)],
+    env: {
+      MAGIC_BRIDGE_USERNAME: c.name.trim(), MAGIC_BRIDGE_OPPONENT_TYPE: i ? 'cpu' : 'bridge', MAGIC_BRIDGE_TABLE_ID: i ? String(tableId) : '',
+      MAGIC_BRIDGE_PLAYER_SEATS: String(players.length),
+      MAGIC_BRIDGE_POD_DECKS: i ? '' : bots.map(b => slash(b.deckFile)).join('|'), MAGIC_BRIDGE_POD_NAMES: i ? '' : bots.map(b => b.name.trim()).join('|'),
+    },
+  }));
+}
+
+/**
+ * Opens one table for any mix of players and XMage bots (2026-12-30), each player on a bridge that holds only that player's
+ * hand. The first hosts and seats the bots, the rest join by table id, and the match starts once every chair is taken.
+ * Closing it ends the match and stops every bridge; stopping one bridge is `seats[i].stop()`.
+ */
+export async function seatTable({ chairs, deckType = '', gameType, log = () => {}, firstPort = FIRST_PORT, env = {} } = {}) {
+  const dir = LAUNCHERS();
+  const script = fileURLToPath(new URL('../../scripts/run-workshop-bridge.sh', import.meta.url)).replaceAll('\\', '/');
+  const plan = tableId => tableLaunch(chairs, { deckType, gameType, tableId, script, firstPort });
+  const seats = plan('').map(({ name, port, host }) => ({ name, port, host, url: `http://localhost:${port}/mcp`, log: path.join(dir, `table-seat-${port}.log`), child: null }));
+  // A smaller table must not leave an earlier one's bridges on the ports above it.
+  await Promise.all([0, 1, 2, 3].map(i => stopBridge(firstPort + i)));
+  for (const s of seats) { fs.writeFileSync(s.log, ''); s.stop = () => stopBridge(s.port, s.child?.pid); }
+  // The host owns the table. If its bridge has died, the players left concede, which leaves nobody to play for.
+  const end = async () => await endMatch(seats[0].url)
+    || (await Promise.all(seats.slice(1).map(s => createBridge({ url: s.url }).call('concede', {}, { timeout: 5000 }).then(r => r?.success === true, () => false)))).some(Boolean);
+  const close = async () => { await end(); await Promise.all(seats.map(s => s.stop())); };
+  const start = (s, launch) => {
+    s.child = spawn(BASH(), launch.args, { cwd: dir, windowsHide: true, env: { ...process.env, ...env, ...launch.env } });
+    for (const out of [s.child.stdout, s.child.stderr]) out.on('data', c => fs.appendFileSync(s.log, c));
+  };
+  const stale = (text, name) => { if (/already owns/u.test(text)) throw Object.assign(new Error(`${name} is still in an older game on the XMage server.`), { staleGame: true }); };
+  try {
+    log(`${seats[0].name} is opening the table`);
+    start(seats[0], plan('')[0]);
+    const hosted = await waitForLog(seats[0].log, [/STEVE_BRIDGE_TABLE [0-9a-f-]{36}/u, /Failed to host|already owns|Failed to start MCP HTTP server|Exception in thread "main"/u], { timeoutMs: 240000 });
+    stale(hosted.text, seats[0].name);
+    const tableId = /STEVE_BRIDGE_TABLE ([0-9a-f-]{36})/u.exec(hosted.text)?.[1];
+    if (!tableId) throw new Error(`${seats[0].name}'s bridge couldn't open the table (see ${path.basename(seats[0].log)}).`);
+    const launches = plan(tableId);
+    log(`seating ${seats.slice(1).map(s => s.name).join(', ')}`);
+    seats.forEach((s, i) => { if (i) start(s, launches[i]); });
+    await Promise.all(seats.map(async s => {
+      const up = await waitForLog(s.log, [/MCP HTTP server started on port/u, /Failed to join|already owns|Failed to start MCP HTTP server|Exception in thread "main"/u], { timeoutMs: 240000 });
+      stale(up.text, s.name);
+      if (!/MCP HTTP server started/u.test(up.text)) throw new Error(`${s.name}'s bridge couldn't sit down (see ${path.basename(s.log)}).`);
+    }));
+    const started = await waitForLog(seats[0].log, [/STEVE_BRIDGE_MATCH_(STARTED|FAILED|TIMEOUT)/u], { timeoutMs: 660000 });
+    if (!/STEVE_BRIDGE_MATCH_STARTED/u.test(started.text)) throw new Error(`The match didn't start (see ${path.basename(seats[0].log)}).`);
+    log('every chair is taken; the match has started');
+    return { tableId, seats, close, endMatch: end, bridge: bridgeStamp(bridgeFromLog(hosted.text)) };
+  } catch (error) {
+    await close();
+    throw error;
+  }
+}

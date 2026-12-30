@@ -9,6 +9,8 @@
 //   node tools/seat.mjs guest flag "what looked wrong"      (steve flag "..." too) for the match record; it is not a move
 //   node tools/seat.mjs guest say "nice draw"               (steve say "..." too) to the other seat; it is not a move either
 //   node tools/seat.mjs guest play p12 --say "take that"    answers and talks in one command
+//   node tools/seat.mjs table --key KEY       a chair at a shared table: wait for its next question
+//   node tools/seat.mjs table --key KEY play p12     the same moves as guest (answer.json when it plays through the reasoning)
 //
 // A deal is a match, best of 1 unless --best says 3, 5 or 7. Each game is dealt once both seats have run their command, and
 // a finished game prints how the match stands. The same command then waits for the next game.
@@ -65,6 +67,7 @@ export function howTo(p, mine = true) {
   if (p.min != null && p.max != null && !p.choices?.length) return `amount N   (${p.min} to ${p.max})`;
   if (p.action_type === 'GAME_ASK' || p.response_type === 'boolean') return 'yes   or   no';
   if (p.action_type === 'GAME_SELECT') return `play <id> [--mana p1,p2]   or   no (pass)${mine ? '   or   endturn' : ''}`;
+  if (p.action_type === 'GAME_CHOOSE_CHOICE' && /text=/u.test(p.note ?? '')) return 'play <index>   or   text <any name>';
   return `play <id or index>${p.required ? '' : '   or   no (done / none)'}`;
 }
 
@@ -89,11 +92,11 @@ export function guestEnding(now, memory) {
 }
 
 /** The other seat's whole view as text. `memory` carries what it was already shown: { rules: [names], log: n }. */
-export function guestText(seat, memory) {
+export function guestText(seat, memory, command = 'guest') {
   const p = seat.prompt, out = [];
   out.push(`ROUND ${seat.turn ?? '?'} · ${seat.step ?? seat.phase ?? ''} · ${seat.active === seat.name ? 'your turn' : `${seat.active || '?'}'s turn`}`);
   const since = news(seat, memory);
-  if (since) out.push('', 'SINCE YOU LAST LOOKED (here each player\'s turn counts: round N is turns 2N-1 and 2N)', since);
+  if (since) out.push('', (seat.board?.length ?? 0) > 2 ? 'SINCE YOU LAST LOOKED (here each player\'s turn counts, and a round is everybody\'s turn)' : 'SINCE YOU LAST LOOKED (here each player\'s turn counts: round N is turns 2N-1 and 2N)', since);
   const players = seat.board ?? [], shown = [];
   for (const who of players) {
     const mine = who.is_you ?? who.name === seat.name;
@@ -103,9 +106,14 @@ export function guestText(seat, memory) {
     const hand = mine ? p?.your_hand ?? who.hand ?? [] : [];
     if (hand.length) out.push('  Hand:', ...hand.map(c => `    ${cardLine(c)}`));
     if (who.battlefield?.length) out.push('  Battlefield:', ...who.battlefield.map(c => `    ${cardLine(c)}`));
+    // Commander: where the commander is, what it costs extra, and the damage it has dealt (21 from one is a loss).
+    if (who.command_zone?.length) out.push(`  Command zone: ${who.command_zone.map(c => cardLine(c)).join(', ')}${who.commander_tax ? ` (cast from there ${who.commander_tax} time${who.commander_tax === 1 ? '' : 's'}: {2} more for each)` : ''}`);
+    const struck = Object.entries(who.commander_damage_from ?? {}).filter(([, n]) => Number(n) > 0).map(([k, n]) => `${n} from ${k}`).join(', ');
+    if (struck) out.push(`  Commander damage taken: ${struck} (21 from one commander loses)`);
+    if (who.has_left || who.has_lost) out.push('  OUT of the game');
     if (who.graveyard?.length) out.push(`  Graveyard: ${who.graveyard.map(name).join(', ')}`);
     if (who.exile?.length) out.push(`  Exile: ${who.exile.map(name).join(', ')}`);
-    shown.push(...hand, ...(who.battlefield ?? []), ...(who.graveyard ?? []));
+    shown.push(...hand, ...(who.command_zone ?? []), ...(who.battlefield ?? []), ...(who.graveyard ?? []));
   }
   if (seat.stack?.length) { out.push('', 'STACK (top first)', ...seat.stack.map(s => stackLine(s, players))); shown.push(...seat.stack.filter(s => !s.ability_text)); }
   if (seat.combat?.length) out.push('', 'COMBAT', `  ${JSON.stringify(seat.combat).slice(0, 2000)}`);
@@ -130,7 +138,7 @@ export function guestText(seat, memory) {
     }
     for (const [i, item] of (p.items ?? []).entries()) out.push(`  ${i + 1}. ${typeof item === 'string' ? item : JSON.stringify(item)}`);
     for (const k of ['pile1', 'pile2']) if (p[k]) out.push(`  ${k}: ${p[k].map(name).join(', ')}`);
-    out.push('', `ANSWER WITH: guest ${howTo(p, seat.active === seat.name)}`, `Add --q ${p.id} to the answer, so it can only reach this question.`);
+    out.push('', `ANSWER WITH: ${command} ${howTo(p, seat.active === seat.name)}`, `Add --q ${p.id} to the answer, so it can only reach this question.`);
   }
   return out.filter(x => x != null && x !== false).join('\n');
 }
@@ -155,9 +163,9 @@ export function guestReply([verb, value, ...rest], { mana } = {}) {
 }
 
 /** Steve's question as text. A message the agent was already shown (the long system prompt, a retry's history) is named, not repeated. */
-export function steveText(ask, memory) {
+export function steveText(ask, memory, who = 'STEVE') {
   memory.messages ??= [];
-  const out = [`STEVE'S QUESTION ${ask.id} (${ask.phase})`];
+  const out = [`${who.toUpperCase()}'S QUESTION ${ask.id} (${ask.phase})`];
   for (const m of ask.messages) {
     const text = typeof m.content === 'string' ? m.content : JSON.stringify(m.content);
     const key = createHash('sha256').update(`${m.role}\n${text}`).digest('hex').slice(0, 12);
@@ -212,6 +220,55 @@ export function waitingFor(now, who) {
   return `STILL WAITING: no new game has been dealt yet. Run this again${match ? ', unless your match is over and nobody told you to expect another' : ''}.`;
 }
 
+/** How a shared table stands for one of its players, once it has nothing left to ask them. */
+export function tableEnding(view, name) {
+  const { result } = view.table, order = [...result?.standings ?? []].filter(s => s.place).sort((a, b) => a.place - b.place).map(s => `${s.place}. ${s.name}`).join(', ');
+  return [result?.winner ? `GAME OVER: ${result.winner === name ? 'you won' : `${result.winner} won`}.` : `GAME OVER with no winner${result?.reason ? `: ${String(result.reason).replace(/\.$/u, '')}` : ''}.`, order && `Places: ${order}.`, 'You are done.'].filter(Boolean).join(' ');
+}
+
+/** `table`: one chair at a shared table (tables.mjs). The key says which, and only that chair's view comes back. */
+async function atTable({ flags, words, api, until }) {
+  if (!flags.key) throw new Error('Add --key and the key from your invite.');
+  const headers = { 'x-table-key': flags.key };
+  const look = () => api('/api/table/state', undefined, headers), send = body => api('/api/table/act', body, headers);
+  let view = await look();
+  if (!view.you) throw new Error('That key doesn’t open a seat at this table.');
+  const inside = !path.relative(path.dirname(path.dirname(fileURLToPath(import.meta.url))), process.cwd()).startsWith('..');
+  const file = path.join(inside ? os.tmpdir() : process.cwd(), `${inside ? '' : '.'}magic-table-${view.table.id}-${view.you.name}.json`);
+  let memory = {};
+  try { memory = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { /* the first look, or a folder that keeps no files */ }
+  const keep = () => { try { fs.writeFileSync(file, JSON.stringify(memory)); } catch { /* the question number still guards the answer */ } };
+  const asked = v => v.you.ask?.id ?? v.you.seat?.prompt?.id ?? null;
+  if (words[0] === 'flag') { await send({ flag: words.slice(1).join(' ') }); console.log('Flagged. Your question is still open.'); return; }
+  if (words[0] === 'concede') await send({ concede: true });
+  else if (words.length) {
+    const id = asked(view), read = flags.q != null ? Number(flags.q) : memory.read;
+    if (id == null) throw new Error('Nothing is being asked right now. Run it without an answer to wait.');
+    if (read == null) throw new Error(`Say which question this answers: add --q ${id}, after reading it.`);
+    if (read !== id) throw new Error('There is a newer question than the one you read. Run it without an answer first.');
+    await send(view.you.ask ? { id, content: fs.readFileSync(words[0] === '-' ? 0 : words[0], 'utf8') } : { id, reply: guestReply(words, flags) });
+    memory.read = null;
+    keep();
+    await sleep(150);
+  }
+  for (;;) {
+    view = await look();
+    const chair = view.table.chairs.find(c => c.name === view.you.name);
+    if (!view.active) { const last = view.you.seat && news(view.you.seat, memory); console.log([last && `SINCE YOU LAST LOOKED\n${last}`, tableEnding(view, view.you.name)].filter(Boolean).join('\n\n')); keep(); return; }
+    if (['out', 'gave up'].includes(chair.status)) { console.log('YOU ARE OUT of the game. The others play on. You are done.'); return; }
+    if (asked(view) != null && words[0] !== 'concede') {
+      if (flags.full !== undefined) { memory.messages = []; memory.rules = []; }
+      const text = view.you.ask ? steveText(view.you.ask, memory, view.you.name) : guestText(view.you.seat, memory, 'table --key <your key>');
+      memory.read = asked(view);
+      keep();
+      console.log(text);
+      return;
+    }
+    if (Date.now() > until) { console.log(`STILL WAITING: ${view.table.status === 'starting' ? 'the table is opening' : 'the others are playing'}. Run the same command again without an answer.`); return; }
+    await sleep(500);
+  }
+}
+
 function options(argv) {
   const flags = {}, words = [];
   for (let i = 0; i < argv.length; i++) argv[i].startsWith('--') ? flags[argv[i].slice(2)] = argv[++i] : words.push(argv[i]);
@@ -221,8 +278,8 @@ function options(argv) {
 async function main() {
   const { flags, words: [who, ...words] } = options(process.argv.slice(2));
   const base = `http://127.0.0.1:${flags.port ?? 3740}`;
-  const api = async (url, body) => {
-    const res = await fetch(base + url, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+  const api = async (url, body, headers = {}) => {
+    const res = await fetch(base + url, body === undefined ? { headers } : { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) })
       .catch(() => { throw new Error(`Steve isn't answering on ${base}. Is Start Steve.bat running? If your app blocks local connections, allow them.`); });
     const data = await res.json();
     if (!data.ok) throw new Error(data.error);
@@ -230,6 +287,7 @@ async function main() {
   };
   const until = Date.now() + Number(flags.wait ?? 90) * 1000;
 
+  if (who === 'table') return atTable({ flags, words, api, until });
   if (who === 'deal') {
     const format = flags.format ?? 'modern';
     const { choices } = await api(`/api/commander/decks?format=${format}`);

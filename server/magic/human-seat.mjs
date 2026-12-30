@@ -7,7 +7,8 @@
  */
 import { startingPick } from './seat-match.mjs';
 import { createAttackList } from './split-attack.mjs';
-import { historyChunk, gameEnded } from './play.mjs';
+import { cancelledCastLine, historyChunk, gameEnded, silentCancel } from './play.mjs';
+import { requestKind } from './request-kind.mjs';
 
 /** The turn strip on the Play page, in order. */
 export const PHASES = ['Upkeep', 'Main', 'Combat', 'Main 2', 'End'];
@@ -63,7 +64,8 @@ export function answerArgs(reply, p) {
   }
   if (reply.blockers != null) {
     const pairs = String(reply.blockers).split(',').filter(Boolean).map(x => x.split(':'));
-    const coming = new Set([...(p.incoming_attackers ?? []), ...(p.combat ?? []).flatMap(g => g.attackers ?? [])].map(a => String(a.id)));
+    // At a full table some attackers go at somebody else, so the whole combat counts only when nothing said which are ours.
+    const coming = new Set((p.incoming_attackers?.length ? p.incoming_attackers : (p.combat ?? []).flatMap(g => g.attackers ?? [])).map(a => String(a.id)));
     if (!offers(p, 'blocker') || !pairs.length || !pairs.every(([b, a]) => ids.has(b) && coming.has(a))) throw new Error('Those blocks can’t be made now.');
     return { blockers: pairs.map(x => x.join(':')).join(',') };
   }
@@ -84,6 +86,8 @@ export function answerArgs(reply, p) {
     return { text: reply.text };
   }
   const choice = String(reply.choice ?? '');
+  // A long list (creature types) shows only the likely ones: any other name goes to the game as text.
+  if (p.action_type === 'GAME_CHOOSE_CHOICE' && !['yes', 'no'].includes(choice) && !ids.has(choice) && /^[A-Za-z][A-Za-z' -]{2,30}$/u.test(choice)) return { text: choice };
   if (choice !== 'yes' && choice !== 'no' && !ids.has(choice)) throw new Error('That isn’t one of the choices any more.');
   if (reply.mana_plan != null) {
     if (!/^p\d+(:(\d+|[WUBRGC]))?(,p\d+(:(\d+|[WUBRGC]))?)*$/u.test(reply.mana_plan)) throw new Error('Pick the lands to pay with.');
@@ -97,6 +101,7 @@ export function answerArgs(reply, p) {
  *   prefs     { every, stops } shared with the runtime, so they last from game to game
  *   onChange  called whenever what Brad sees has changed
  *   number    gives each question its number; the runtime's never repeat, so a late answer can't reach the next game
+ *   onLog     called with each new piece of this seat's own history
  *   onMove    called with each answer sent, his own and the automatic passes, for the game folder
  */
 /** The name in the chair: Brad, or the agent playing it (2026-12-27). XMage names are letters, and Steve's are taken. */
@@ -107,7 +112,7 @@ export function guestName(value) {
   return name;
 }
 
-export function createHumanSeat({ bridge, name = 'Brad', prefs = {}, onChange = () => {}, onMove = () => {}, number = null, first = null, pollMs = 350, beatMs = 900, startMs = 120000 }) {
+export function createHumanSeat({ bridge, name = 'Brad', prefs = {}, onChange = () => {}, onMove = () => {}, onLog = () => {}, number = null, first = null, pollMs = 350, beatMs = 900, startMs = 120000 }) {
   const attackList = createAttackList();
   let prompt = null;      // { id, why, p }: what Brad is being asked now
   let waiter = null;
@@ -116,6 +121,7 @@ export function createHumanSeat({ bridge, name = 'Brad', prefs = {}, onChange = 
   let table = null;       // the last get_game_state from Brad's own seat
   let snapshotId = null;
   let error = null;       // why his last answer was refused
+  let casting = null;     // the card he just played, until the game shows what became of it
   let sending = false;
   let over = false;
   let log = '';
@@ -133,12 +139,40 @@ export function createHumanSeat({ bridge, name = 'Brad', prefs = {}, onChange = 
     table = state;
     const h = await bridge.call('get_game_history', historyCursor != null ? { cursor: historyCursor } : {}, { timeout: 2000 }).catch(() => null);
     if (h?.cursor != null) historyCursor = h.cursor;
-    if (h?.history) log = (log + historyChunk(h.history, log)).slice(-12000);
+    if (h?.history) { const chunk = historyChunk(h.history, log); log = (log + chunk).slice(-12000); if (chunk) onLog(chunk); }
     changed();
     return true;
   }
   async function watch() {
     while (!over) { await look(); await sleep(pollMs); }
+  }
+
+  /**
+   * The bridge can cancel a spell halfway (it ran out of mana) and hand priority back as if nothing happened. Claude's
+   * Cultivate vanished that way (table bb07, 2026-12-30). Returns what to tell the player, or null.
+   */
+  async function calledOff(p) {
+    if (!casting || !isPriority(p)) return null;
+    const started = casting;
+    casting = null;
+    await look();
+    await look();   // the first may have been under way before the cancel
+    const since = log.startsWith(started.log) ? log.slice(started.log.length) : log.slice(-600);
+    const gone = !(p.choices ?? []).some(c => String(c.id) === String(started.id)) ? ` ${started.name} isn't on offer right now.` : '';
+    if (started.action !== 'cast') {
+      const said = /spell cancelled[^\n]*/iu.exec(since)?.[0];
+      return said ? `You started activating ${started.id} ${started.name} and the game cancelled it. The game log says: "${said.trim()}"${gone}` : null;
+    }
+    const facts = silentCancel(started, { ...p, board: table?.players ?? p.board }, since);
+    return facts ? cancelledCastLine(facts) + gone : null;
+  }
+
+  /** The creature a "whom to attack?" is about: XMage's question doesn't name it. */
+  function attackerAsked(p) {
+    if (requestKind(p).kind !== 'attack_target') return null;
+    const id = attackList.asking();
+    const card = id && (table?.players ?? p.board ?? []).flatMap(s => s.battlefield ?? []).find(c => String(c.id) === id);
+    return id ? `This asks whom ${id}${card ? ` ${card.name}` : ''} attacks.` : 'This asks whom all your attackers attack.';
   }
 
   /** Reads the pending decision, waiting while it is Steve's move. Null once the game is over. */
@@ -174,6 +208,7 @@ export function createHumanSeat({ bridge, name = 'Brad', prefs = {}, onChange = 
         const rest = attackList.next(p);   // attackers named together, after "whom?" for the one before
         const why = starter || rest ? null : stopReason(p, { name, ...prefs, skip_turn: skipTurn });
         let args = rest ?? { choice: starter ?? 'no' };
+        error = await calledOff(p) ?? error;
         if (why) {
           await look();
           args = await ask(p, why);
@@ -198,6 +233,8 @@ export function createHumanSeat({ bridge, name = 'Brad', prefs = {}, onChange = 
         // A refusal stays up through the windows passed for him: an illegal block was refused, combat moved on, and nobody said.
         error = why ? refused : refused ?? error;
         if (refused) attackList.drop(); else attackList.answered(p, args);
+        const played = why && !refused && isPriority(p) ? (p.choices ?? []).find(c => ['cast', 'activate'].includes(c.action) && [c.id, c.index].some(k => k != null && String(k) === args.choice)) : null;
+        if (played?.id != null) casting = { id: played.id, name: played.name, action: played.action, log };
         if (gameEnded(sent)) break;
         changed();
         // A refusal can carry a half-built copy of the prompt, so the pending decision is read again.
@@ -243,7 +280,7 @@ export function createHumanSeat({ bridge, name = 'Brad', prefs = {}, onChange = 
         phase: momentOf(`T0 ${table?.phase ?? ''}/${table?.step ?? ''} ()`).phase ?? at.phase, step: table?.step ?? at.step,
         board, stack: p?.stack ?? table?.stack ?? [], combat: p?.combat ?? table?.combat ?? [], log,
         prompt: p && !sending ? { id: prompt.id, why: prompt.why, action_type: p.action_type, response_type: p.response_type, message: p.message ?? '',
-          detail: p.detail ?? null, yes_label: p.yes_label ?? null, no_label: p.no_label ?? null, note: p.note ?? null, respond_with: p.respond_with ?? null,
+          detail: p.detail ?? null, yes_label: p.yes_label ?? null, no_label: p.no_label ?? null, note: [attackerAsked(p), p.note].filter(Boolean).join(' ') || null, respond_with: p.respond_with ?? null,
           choices: p.choices ?? [], revealed: p.revealed ?? [], looked_at: p.looked_at ?? [], incoming: p.incoming_attackers ?? [], your_hand: p.your_hand ?? null, required: p.required ?? null, can_cancel: p.can_cancel ?? null,
           min: p.min ?? null, max: p.max ?? null, total_min: p.total_min ?? null, total_max: p.total_max ?? null, items: p.items ?? null,
           pile1: p.pile1 ?? null, pile2: p.pile2 ?? null } : null,

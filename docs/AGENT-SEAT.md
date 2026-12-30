@@ -43,3 +43,15 @@ The agents can start before or after the deal. Each game is dealt once both have
 - Don't run `guest`, open the cockpit's Decisions or Planner, or read the game's folder until the game is over.
 - `node tools/seat.mjs steve say "..."` talks to the other seat, and `--say "..."` does it along with an answer. Their lines print below his question; they are not part of his prompt.
 - When the harness refuses a play, or never offers one, run `node tools/seat.mjs steve flag "the decision and what you wanted"`. That gap is what these games are for.
+
+## A chair at a shared table
+
+For three or four players. Each chair has its own key, from the deal, and the key shows only that chair's side.
+
+> You are playing a four-player game of Commander, everybody for themselves. Play to win.
+>
+> `node C:/Users/bradl/OneDrive/Desktop/steve-v2/local-forks/magic-steve/tools/seat.mjs table --key YOUR_KEY`
+>
+> It prints the table, your hand, your question and how to answer. Answer by adding your move: `play p12`, `yes`, `no` (pass), `attack p4,p7`, `block p9:p4`, `endturn`, and `--q` with the question's number. After an attack you are asked whom each creature attacks. If it prints STILL WAITING, run it again without an answer. Stop only when it says you are done. Use only this command, and never look at the game's files or port 3740. `flag "what was wrong"` reports a bug and is not a move.
+
+There is no table talk here yet.

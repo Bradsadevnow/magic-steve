@@ -58,9 +58,13 @@ export function blockOptions(p, choice) {
   if (!attackers.length) return '';
   if (neverBlocks(blocker)) return " — can't block";
   const label = a => `${a.id} ${a.name}`;
-  const no = attackers.filter(a => evasionError(blocker, a));
+  // Lathril (menace) was offered to a player with one creature (2026-12-30_22-21-54, Codex's flag).
+  const permanents = permanentsOf(p);
+  const others = blockerChoices(p).filter(c => c.id !== choice?.id).map(c => ({ ...c, rules: [...(c.rules ?? []), ...(permanents.get(c.id)?.rules ?? [])] }));
+  const alone = a => a.menace && !others.some(c => !evasionError(c, a));
+  const no = attackers.filter(a => evasionError(blocker, a) || alone(a));
   if (!no.length) return '';
-  const why = no.map(a => `${label(a)} (${a.unblockable ? "can't be blocked" : a.shadow && !keyword(blocker.rules, 'shadow') ? 'shadow' : a.flying ? 'flying' : 'no flying'})`).join(', ');
+  const why = no.map(a => `${label(a)} (${a.unblockable ? "can't be blocked" : a.shadow && !keyword(blocker.rules, 'shadow') ? 'shadow' : !evasionError(blocker, a) ? 'menace: it takes two blockers' : a.flying ? 'flying' : 'no flying'})`).join(', ');
   const can = attackers.filter(a => !no.includes(a));
   return can.length ? ` — can block ${can.map(label).join(', ')}; can't block ${why}` : ` — can't block any attacker: ${why}`;
 }
