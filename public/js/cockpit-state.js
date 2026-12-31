@@ -8,7 +8,7 @@ export const WORKSPACES = Object.freeze([
   { id: 'cognition', label: 'Cognition', icon: '✦', question: 'What is this player planning, and why?', view: 'cognition' },
   { id: 'memory', label: 'Memory', icon: '💭', question: 'What does each player remember about the others?', view: 'memory-dreams' },
   { id: 'workshop', label: 'Workshop', icon: '🛠', question: 'How can this deck be improved?', view: 'workshop' },
-  { id: 'laboratory', label: 'Laboratory', icon: '📊', question: 'Is the architecture improving performance?', view: 'nerdstats' },
+  { id: 'bugs', label: 'Bug reports', icon: '🐛', question: 'What went wrong, and where?', view: 'bugs' },
   { id: 'settings', label: 'Settings', icon: '⚙', question: 'How is the system configured?', view: 'settings' },
 ]);
 
@@ -18,7 +18,7 @@ export const WORKSPACE_BY_VIEW = Object.freeze({
   cognition: 'cognition',
   'memory-dreams': 'memory',
   workshop: 'workshop',
-  nerdstats: 'laboratory',
+  bugs: 'bugs',
   settings: 'settings',
 });
 

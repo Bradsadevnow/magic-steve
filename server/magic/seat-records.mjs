@@ -9,6 +9,7 @@ import path from 'node:path';
 const TABLE = /^[0-9_-]+_table_[0-9a-f]{4}$/u, RECORD = /^[0-9_-]+_[a-z]+$/u;
 /** Craig played his first games under his model's name. */
 const RENAMED = { Gemma: 'Craig' };
+export const shownName = name => RENAMED[name] ?? name;
 const read = file => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } };
 const folders = dir => { try { return fs.readdirSync(dir, { withFileTypes: true }).filter(e => e.isDirectory()).map(e => e.name); } catch { return []; } };
 
@@ -35,8 +36,8 @@ export function listSeatGames(root, { live = null, limit = 40 } = {}) {
         const folder = path.join(root, table, 'seats', chair.name, record);
         if (!fs.existsSync(path.join(folder, 'plans.jsonl'))) continue;
         const id = `${table}~${chair.name}~${record}`;
-        out.push({ id, player: chair.player?.name ?? RENAMED[chair.name] ?? chair.name, model: chair.model ?? null, provider: chair.provider ?? null, deck: chair.deck ?? null, format: about.format ?? null,
-          against: about.chairs.filter(c => c.name !== chair.name).map(c => c.player?.name ?? RENAMED[c.name] ?? c.name), started_at: about.started_at ?? null,
+        out.push({ id, player: chair.player?.name ?? shownName(chair.name), model: chair.model ?? null, provider: chair.provider ?? null, deck: chair.deck ?? null, format: about.format ?? null,
+          against: about.chairs.filter(c => c.name !== chair.name).map(c => c.player?.name ?? shownName(c.name)), started_at: about.started_at ?? null,
           live: table === live, hidden: seatGameHidden(root, id, live), won: about.result?.winner ? about.result.winner === chair.name : null, place: about.result?.standings?.find(p => p.name === chair.name)?.place ?? null });
       }
     }

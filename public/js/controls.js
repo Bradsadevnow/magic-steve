@@ -1,3 +1,5 @@
+import { createBugReportsPage } from './bug-reports.js';
+import { createWinRecord } from './win-record.js';
 import { createCognition } from './cognition.js';
 import { createPlayerMemory } from './player-memory-page.js';
 import { readSseEvents } from './sse.js';
@@ -12,8 +14,6 @@ import { IdentityPanel } from './identity-panel.js';
 import { ToolsPanel } from './tools-panel.js';
 import { MagicTable } from './magic-table.js';
 import { SteveDock } from './steve-dock.js';
-import { MagicStats } from './magic-stats.js';
-import { HarnessLab } from './harness-lab.js';
 import { Workshop } from './workshop.js';
 import { PromptSettings } from './prompt-settings.js';
 import { feelingLabel } from './feelings.js';
@@ -163,31 +163,20 @@ function sendWs(payload) {
 const workspace = document.getElementById('workspace');
 const conversation = document.getElementById('conversation');
 const memoryPanel = document.getElementById('memory-panel');
-const nerdstatsPanel = document.getElementById('nerdstats-panel');
+const bugsPanel = document.getElementById('bugs-panel');
 const tablePanel = document.getElementById('table-panel');
 // Steve's column beside every tab (steve-dock.js).
 const steveDock = new SteveDock(document);
-const magicStats = new MagicStats(document, {
-  onInspect: (game, decision) => {
-    showView('table');
-    magicTable.setScreen('mind');
-    return magicTable.mind?.openRecorded(game, decision);
-  },
-});
-// The harness report (2026-12-23): loads with the Laboratory; Inspect opens a decision in the table's mind view.
-const harnessLab = new HarnessLab(document, {
-  onInspect: (game, decision) => {
-    showView('table');
-    magicTable.setScreen('mind');
-    return magicTable.mind?.openRecorded(game, decision);
-  },
-});
 const magicTable = new MagicTable(document);
 new PromptSettings(document, (url, body) => magicTable.api(url, body));
 const workshopPanel = document.getElementById('workshop-panel');
 const workshop = workshopPanel ? new Workshop(document, {
   onDeal: table => { showView('table'); magicTable.render(table); magicTable.setScreen('mind'); },
 }) : null;
+const openMoment = report => { showView('cognition'); void cognition?.open(report.link, report.n); };
+const bugReports = createBugReportsPage({ host: document.getElementById('bugs-host'), onOpen: openMoment });
+document.getElementById('bugs-refresh')?.addEventListener('click', () => void bugReports?.load());
+const winRecord = createWinRecord({ host: document.getElementById('win-records'), onDeck: id => void workshop?.open(id) });
 const cognitionPanel = document.getElementById('cognition-panel');
 const cognition = createCognition({ host: document.getElementById('cognition-host') });
 const memoryDreamsPanel = document.getElementById('memory-dreams-panel');
@@ -319,7 +308,7 @@ function showView(requestedView, { skipWorkshopRefresh = false } = {}) {
     memorySubview = view;
     view = 'memory-dreams';
   } else if (view === 'behavior') {
-    view = 'nerdstats';
+    view = 'settings';
   } else if (view === 'tools' || view === 'chat') {
     // Chat lives in Steve's dock now, beside every tab.
     steveDock.setChannel('chat', { focus: true });
@@ -328,7 +317,7 @@ function showView(requestedView, { skipWorkshopRefresh = false } = {}) {
   const atBottom = isChatAtBottom();
   workspace.dataset.view = view;
   memoryDreamsPanel.hidden = view !== 'memory-dreams';
-  nerdstatsPanel.hidden = view !== 'nerdstats';
+  bugsPanel.hidden = view !== 'bugs';
   if (tablePanel) tablePanel.hidden = view !== 'table';
   magicTable.showScreen?.();   // the Planner's frame rests while its page is away
   if (cognitionPanel) cognitionPanel.hidden = view !== 'cognition';
@@ -341,8 +330,9 @@ function showView(requestedView, { skipWorkshopRefresh = false } = {}) {
   } else {
     steveDock.setChannel('chat');
   }
-  behavior.setVisible(view === 'nerdstats');
-  if (view === 'nerdstats') { void magicStats.load(); if (!harnessLab.report) void harnessLab.load(); }
+  behavior.setVisible(view === 'settings');
+  if (view === 'bugs') void bugReports?.load();
+  if (view === 'workshop') void winRecord?.load();
   tools.setVisible(true);
   settingsPanel.hidden = view !== 'settings';
   applyMemorySubview();

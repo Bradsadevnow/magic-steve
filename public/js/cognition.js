@@ -21,7 +21,7 @@ export function byPlayer({ seats = [], games = [] } = {}) {
 
 export function createCognition({ host, api = async url => (await fetch(url)).json() } = {}) {
   if (!host) return null;
-  let players = new Map(), who = null, game = null, shown = false, src = '';
+  let players = new Map(), who = null, game = null, shown = false, src = '', moment = null;
   const peeked = new Set();
   const chips = el('div', 'cog-players'), pick = el('select', 'cog-select'), full = el('a', 'btn sm quiet', '↗ Own tab'), frame = el('iframe', 'cog-frame'), cover = el('div', 'card cog-cover'), empty = el('p', 'card cog-empty', 'No plans yet. They show up here once GPT, Craig or CraigTwo plays a game at the Table.');
   chips.setAttribute('role', 'group'); chips.setAttribute('aria-label', 'Player');
@@ -44,7 +44,7 @@ export function createCognition({ host, api = async url => (await fetch(url)).js
     pick.replaceChildren(...list.map(x => { const o = el('option', null, x.label); o.value = x.id; o.selected = x.id === game; return o; }));
     empty.hidden = players.size > 0; bar.hidden = !players.size; cover.hidden = !covered; frame.hidden = !g || covered; full.hidden = frame.hidden;
     if (covered) cover.replaceChildren(el('p', 'table-lock-face', '🙈'), el('h3', null, 'You’re in this game'), el('p', 'subtext', `This would show ${who}’s hand and plans. It opens when the game ends.`), button('btn sm quiet', 'Show it anyway', () => { peeked.add(g.id); draw(); }));
-    const want = g && !covered ? `/planner.html?${new URLSearchParams({ game: g.id, player: who, ...(g.live && { live: '1' }), ...(peeked.has(g.id) && { peek: '1' }) })}` : '';
+    const want = g && !covered ? `/planner.html?${new URLSearchParams({ game: g.id, player: who, ...(moment && { decision: moment }), ...(g.live && { live: '1' }), ...(peeked.has(g.id) && { peek: '1' }) })}` : '';
     full.href = want || '#';
     // Away from the page the frame is empty, so nothing keeps asking the server.
     const next = shown && want ? `${want}&embed=1` : 'about:blank';
@@ -61,6 +61,13 @@ export function createCognition({ host, api = async url => (await fetch(url)).js
       draw();
     } catch { /* the next look finds it */ }
   }
+  /** Opens one game at one decision, from a bug report. */
+  async function open(id, n) {
+    await load();
+    const at = [...players].find(([, list]) => list.some(g => g.id === id));
+    if (at) who = at[0]; else { players.set(BENCH, [{ id, label: id, player: BENCH }, ...players.get(BENCH) ?? []]); who = BENCH; }
+    game = id; moment = n; draw(); moment = null;
+  }
   draw();
-  return { load, setVisible(on) { if (on === shown) return; shown = on; if (on) void load(); else draw(); } };
+  return { load, open, setVisible(on) { if (on === shown) return; shown = on; if (on) void load(); else draw(); } };
 }

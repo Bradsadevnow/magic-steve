@@ -28,14 +28,10 @@
     <link rel="stylesheet" href="/css/table/game.css" />
     <link rel="stylesheet" href="/css/table/setup.css" />
     <link rel="stylesheet" href="/css/cockpit/dock.css" />
-    <link rel="stylesheet" href="/css/stats/records.css" />
     <link rel="stylesheet" href="/css/workshop/editor.css" />
     <link rel="stylesheet" href="/css/workshop/explorer.css" />
     <link rel="stylesheet" href="/css/table/memory-scoring.css" />
-    <link rel="stylesheet" href="/css/stats/experiments.css" />
     <link rel="stylesheet" href="/css/shared/policy.css" />
-    <link rel="stylesheet" href="/css/stats/diagnostics.css" />
-    <link rel="stylesheet" href="/css/stats/harness.css" />
     <link rel="stylesheet" href="/css/table/archetypes-victory.css" />
     <link rel="stylesheet" href="/css/shared/task-tracker.css" />
     <link rel="stylesheet" href="/css/table/steven.css" />
@@ -46,6 +42,7 @@
     <link rel="stylesheet" href="/css/shell.css" />
     <link rel="stylesheet" href="/css/cognition.css" />
     <link rel="stylesheet" href="/css/player-memory.css" />
+    <link rel="stylesheet" href="/css/bugs-records.css" />
     <link rel="stylesheet" href="/css/workspaces.css" />
   </head>
   <body>
@@ -74,7 +71,7 @@
             </span>
           </button>
           <button type="button" class="view-btn" data-view="cognition" aria-pressed="false" aria-controls="cognition-panel"><span class="nav-icon table-nav-icon" aria-hidden="true">✦</span><span class="view-label">Cognition</span></button>
-          <button type="button" class="view-btn" data-view="nerdstats" aria-pressed="false" aria-controls="nerdstats-panel"><span class="nav-icon sticker-glyph" data-sticker="stats" aria-hidden="true"></span><span class="view-label">Stats</span></button>
+          <button type="button" class="view-btn" data-view="bugs" aria-pressed="false" aria-controls="bugs-panel"><span class="nav-icon sticker-glyph" data-sticker="stats" aria-hidden="true"></span><span class="view-label">Bug reports</span></button>
           <button type="button" class="view-btn" data-view="settings" aria-pressed="false"><span class="nav-icon sticker-glyph" data-sticker="settings" aria-hidden="true"></span><span class="view-label">Settings</span></button>
         </nav>
         <span class="connection" role="status"><span id="conn-dot" class="dot"></span><span id="conn-text">Connecting…</span></span>
@@ -349,6 +346,7 @@
             <input id="workshop-new-name" aria-label="New deck name" placeholder="Name your deck" maxlength="80" required>
             <button class="btn sm" type="submit">New deck</button>
           </form>
+          <div id="win-records" class="win-records" aria-label="Win records"></div>
         <div class="workshop-bar">
           <button type="button" id="workshop-reload" class="btn sm quiet">Refresh</button>
           <button type="button" id="workshop-setup" class="btn sm quiet" hidden>Build cards &amp; rules</button>
@@ -482,160 +480,13 @@
         <div id="cognition-host" class="cog-page"></div>
       </section>
 
-      <section id="nerdstats-panel" class="settings nerdstats-panel" aria-labelledby="nerdstats-title" hidden>
-        <header class="behavior-heading">
-          <h1 id="nerdstats-title">Stats ✦</h1>
-          <div class="row">
-            <button id="behavior-refresh" data-sticker="stats" class="btn quiet sm" type="button">Refresh</button>
-          </div>
+      <section id="bugs-panel" class="settings bugs-page" aria-labelledby="bugs-title" hidden>
+        <header class="table-head">
+          <div class="table-title-wrap"><h2 id="bugs-title" class="table-title">Bug reports <span class="table-sparkle" aria-hidden="true">✦</span></h2>
+            <p class="table-status">What players flagged, what the game refused, and what broke</p></div>
+          <div class="table-head-actions"><button id="bugs-refresh" class="btn sm quiet" type="button">↻ Look again</button></div>
         </header>
-
-        <section id="magic-stats" class="magic-stats" aria-label="Steve's record">
-          <label class="field-label">Deck <select id="stats-deck-filter"><option value="">All decks</option></select></label>
-          <div id="stats-hero" class="stats-hero"></div>
-          <div class="stats-grid">
-            <section class="card stats-card stats-decks" aria-labelledby="stats-decks-title">
-              <h2 id="stats-decks-title">🃏 By deck</h2>
-              <ol id="stats-decks" class="stats-deck-list"></ol>
-            </section>
-            <section class="card stats-card stats-scores" aria-labelledby="stats-scores-title">
-              <h2 id="stats-scores-title">⭐ Your scores, game by game</h2>
-              <div id="stats-score-chart" class="stats-score-chart"></div>
-              <div id="stats-score-note" class="subtext"></div>
-            </section>
-            <section class="card stats-card stats-splits" aria-labelledby="stats-splits-title">
-              <h2 id="stats-splits-title">🪜 By rung, run and colour</h2>
-              <div id="stats-splits" class="stats-splits-body"></div>
-            </section>
-            <section class="card stats-card stats-recent" aria-labelledby="stats-recent-title">
-              <h2 id="stats-recent-title">🕘 Recent games</h2>
-              <ol id="stats-recent" class="stats-recent-list"></ol>
-            </section>
-          </div>
-          <section class="card stats-card stats-diagnostics" aria-labelledby="stats-diagnostics-title">
-            <h2 id="stats-diagnostics-title">Experiments</h2>
-            <div id="stats-replay-source" class="row">
-              <label>Recorded game <select id="stats-replay-game"><option value="">Choose a game</option></select></label>
-              <label>Decision <select id="stats-replay-decision" disabled></select></label>
-              <button id="stats-replay-inspect" type="button" class="btn sm quiet" disabled>Inspect</button>
-              <button id="stats-replay-launch" type="button" class="btn sm quiet" disabled>Replay recorded prompt ×3</button>
-              <p id="stats-replay-status" class="subtext" role="status"></p>
-            </div>
-            <div id="stats-experiments"></div>
-            <details id="table-prompt-settings" class="prompt-settings">
-              <summary>How his prompts are built</summary>
-              <div class="prompt-settings-body">
-                <label>Prompt <select id="table-prompt-mode">
-                  <option value="modular">Modular: only the parts this moment needs</option>
-                  <option value="monolithic">Monolithic: everything, every time</option>
-                </select></label>
-                <label>Looking things up <select id="table-retrieval-mode">
-                  <option value="hybrid">He may ask for more</option>
-                  <option value="automatic">Only what the prompt gives him</option>
-                </select></label>
-                <button id="table-prompt-reset" type="button" class="btn sm quiet">Reset</button>
-                <span id="table-prompt-status" class="subtext" role="status">Applies from the next game.</span>
-              </div>
-            </details>
-            <details><summary>Pinned runs</summary><div id="stats-runs"></div></details>
-            <details><summary>Resources</summary><div id="stats-resources"></div></details>
-          </section>
-          <p id="stats-status" class="subtext" role="status"></p>
-        </section>
-
-        <section id="harness-lab" class="card harness-lab" aria-labelledby="harness-lab-title">
-          <header class="hr-head">
-            <div>
-              <h2 id="harness-lab-title">🔧 Harness report <span class="hr-sparkle" aria-hidden="true">✦</span></h2>
-              <p class="subtext">What the recorded games say is wrong with the harness, not with Steve's deck.</p>
-            </div>
-            <div class="hr-controls">
-              <label class="field-label">Games <select id="harness-env"><option value="">Latest two</option></select></label>
-              <label class="field-label">From <select id="harness-source"><option value="all">Both machines</option><option value="local">This machine</option><option value="imports">Laptop imports</option></select></label>
-              <label class="btn sm quiet hr-import">📦 Import a run zip<input id="harness-import" type="file" accept=".zip,application/zip" hidden /></label>
-              <button id="harness-refresh" type="button" class="btn sm quiet">Refresh</button>
-            </div>
-          </header>
-          <p id="harness-status" class="subtext hr-status-line" role="status"></p>
-          <div id="harness-body" class="hr-body"></div>
-        </section>
-
-        <h2 class="stats-hood">🔧 Under the hood</h2>
-        <details class="card nerdstats-section">
-          <summary>Governance <span class="subtext">Tool permissions and receipts</span></summary>
-          <div class="nerdstats-section-body">
-            <details id="tools-attestation" class="tools-attestation">
-              <summary>
-                <span id="tools-attestation-title">Boundary attestation</span>
-                <span id="tools-attestation-digest" class="tools-digest-pill">—</span>
-              </summary>
-              <p id="tools-attestation-desc" class="subtext tools-attestation-desc"></p>
-              <div class="tools-attestation-cols">
-                <div>
-                  <h3 class="tools-subhead">Permitted tools</h3>
-                  <ul id="tools-attestation-verbs" class="tools-attestation-list"></ul>
-                </div>
-                <div>
-                  <h3 class="tools-subhead">Guardrails &amp; protected mind</h3>
-                  <ul id="tools-attestation-guards" class="tools-attestation-guards"></ul>
-                  <ul id="tools-attestation-protected" class="tools-protected-pills"></ul>
-                </div>
-              </div>
-            </details>
-            <p class="subtext">Every tool Steve has reached for, newest first. A receipt is the gate’s record: what he asked, what it decided, and what came back.</p>
-            <ul id="tools-receipts" class="tools-receipts"></ul>
-          </div>
-        </details>
-
-        <details class="card nerdstats-section ns-turns-section">
-          <summary>✦ Turn by turn <span class="subtext">Inspect Steve’s recent turns</span></summary>
-          <div id="behavior-panel" class="behavior-panel nerdstats-section-body">
-            <p id="behavior-status" role="status" class="subtext"></p>
-            <div class="ns-scope-bar">
-              <p id="behavior-scope" class="ns-scope" role="status"></p>
-              <button id="behavior-reset-cell" data-sticker="stats" class="btn quiet sm" type="button" hidden>Show every reaction</button>
-            </div>
-            <div class="ns-bands">
-              <section class="ns-band" data-band="reads" aria-labelledby="ns-reads-title">
-                <header class="ns-band-head"><span class="ns-glyph" aria-hidden="true">💭</span><div><h2 id="ns-reads-title">Reads</h2><p class="subtext">How each moment lands. Pick a square to look at just those turns.</p></div></header>
-                <div id="behavior-tiles-reads" class="ns-tiles"></div>
-                <div class="behavior-scroll"><table id="behavior-heatmap" class="behavior-heatmap"></table></div>
-              </section>
-              <section class="ns-band" data-band="remembers" aria-labelledby="ns-remembers-title">
-                <header class="ns-band-head"><span class="ns-glyph" aria-hidden="true">🧠</span><div><h2 id="ns-remembers-title">Remembers</h2><p class="subtext">What recall brought up, and how much his mood tinted it.</p></div></header>
-                <div id="behavior-tiles-remembers" class="ns-tiles"></div>
-                <h3 class="field-label">Brought up most</h3>
-                <ol id="behavior-top-memories" class="ns-memories"></ol>
-              </section>
-              <section class="ns-band" data-band="feels" aria-labelledby="ns-feels-title">
-                <header class="ns-band-head"><span class="ns-glyph" aria-hidden="true">💗</span><div><h2 id="ns-feels-title">Feels</h2><p class="subtext">His six emotions after each reply, oldest to newest.</p></div></header>
-                <div id="behavior-mood" class="ns-ribbon"></div>
-              </section>
-              <section class="ns-band" data-band="speaks" aria-labelledby="ns-speaks-title">
-                <header class="ns-band-head"><span class="ns-glyph" aria-hidden="true">💬</span><div><h2 id="ns-speaks-title">Speaks</h2><p class="subtext">How fast he answers, what it costs, and what the gate had to fix.</p></div></header>
-                <div id="behavior-tiles-speaks" class="ns-tiles"></div>
-              </section>
-              <section class="ns-band" data-band="performs" aria-labelledby="ns-performs-title">
-                <header class="ns-band-head"><span class="ns-glyph" aria-hidden="true">✨</span><div><h2 id="ns-performs-title">Performs</h2><p class="subtext">The moves he picked and how the stage played them.</p></div></header>
-                <div id="behavior-tiles-performs" class="ns-tiles"></div>
-                <p id="behavior-playback" class="behavior-counts"></p>
-                <h3 class="field-label">Favourite moves</h3>
-                <ul id="behavior-cue-mix" class="behavior-cue-mix"></ul>
-              </section>
-            </div>
-            <section class="ns-band ns-turn-band" data-band="turns" aria-labelledby="behavior-turns-title">
-              <header class="ns-band-head">
-                <span class="ns-glyph" aria-hidden="true">🎞️</span>
-                <div><h2 id="behavior-turns-title" tabindex="-1">Turns</h2><p class="subtext">Open one for the whole story: what he read, remembered, said and did.</p></div>
-                <button id="behavior-toggle-turns" class="btn quiet sm" type="button" aria-controls="behavior-turns-body" aria-expanded="true" aria-label="Minimize turns">Minimize</button>
-              </header>
-              <div id="behavior-turns-body" class="behavior-turns">
-                <div id="behavior-turn-list" class="behavior-turn-list"></div>
-                <button id="behavior-show-more" data-sticker="add" class="btn quiet sm" type="button" hidden>Show more</button>
-              </div>
-            </section>
-          </div>
-        </details>
+        <div id="bugs-host"></div>
       </section>
 
       <dialog id="behavior-detail" class="premise-editor behavior-detail" aria-labelledby="behavior-detail-title">
@@ -719,7 +570,100 @@
                 <span id="memory-settings-status" class="subtext" role="status"></span>
               </div>
             </form>
-          </section>
+            <section class="card" aria-labelledby="prompt-settings-title">
+          <h2 id="prompt-settings-title">Players’ prompts</h2>
+          <p class="subtext">How GPT, Craig and CraigTwo are asked for a move. Leave these alone unless you’re testing.</p>
+          <div class="prompt-settings-body">
+                <label>Prompt <select id="table-prompt-mode">
+                  <option value="modular">Modular: only the parts this moment needs</option>
+                  <option value="monolithic">Monolithic: everything, every time</option>
+                </select></label>
+                <label>Looking things up <select id="table-retrieval-mode">
+                  <option value="hybrid">He may ask for more</option>
+                  <option value="automatic">Only what the prompt gives him</option>
+                </select></label>
+                <button id="table-prompt-reset" type="button" class="btn sm quiet">Reset</button>
+                <span id="table-prompt-status" class="subtext" role="status">Applies from the next game.</span>
+              </div>
+        </section>
+        <h2 class="stats-hood">🔧 Under Steve’s hood</h2>
+        <details class="card nerdstats-section">
+          <summary>Governance <span class="subtext">Tool permissions and receipts</span></summary>
+          <div class="nerdstats-section-body">
+            <details id="tools-attestation" class="tools-attestation">
+              <summary>
+                <span id="tools-attestation-title">Boundary attestation</span>
+                <span id="tools-attestation-digest" class="tools-digest-pill">—</span>
+              </summary>
+              <p id="tools-attestation-desc" class="subtext tools-attestation-desc"></p>
+              <div class="tools-attestation-cols">
+                <div>
+                  <h3 class="tools-subhead">Permitted tools</h3>
+                  <ul id="tools-attestation-verbs" class="tools-attestation-list"></ul>
+                </div>
+                <div>
+                  <h3 class="tools-subhead">Guardrails &amp; protected mind</h3>
+                  <ul id="tools-attestation-guards" class="tools-attestation-guards"></ul>
+                  <ul id="tools-attestation-protected" class="tools-protected-pills"></ul>
+                </div>
+              </div>
+            </details>
+            <p class="subtext">Every tool Steve has reached for, newest first. A receipt is the gate’s record: what he asked, what it decided, and what came back.</p>
+            <ul id="tools-receipts" class="tools-receipts"></ul>
+          </div>
+        </details>
+
+        <details class="card nerdstats-section ns-turns-section">
+          <summary>✦ Turn by turn <span class="subtext">Inspect Steve’s recent turns</span></summary>
+          <div id="behavior-panel" class="behavior-panel nerdstats-section-body">
+            <div class="row"><button id="behavior-refresh" data-sticker="stats" class="btn quiet sm" type="button">Refresh</button></div>
+            <p id="behavior-status" role="status" class="subtext"></p>
+            <div class="ns-scope-bar">
+              <p id="behavior-scope" class="ns-scope" role="status"></p>
+              <button id="behavior-reset-cell" data-sticker="stats" class="btn quiet sm" type="button" hidden>Show every reaction</button>
+            </div>
+            <div class="ns-bands">
+              <section class="ns-band" data-band="reads" aria-labelledby="ns-reads-title">
+                <header class="ns-band-head"><span class="ns-glyph" aria-hidden="true">💭</span><div><h2 id="ns-reads-title">Reads</h2><p class="subtext">How each moment lands. Pick a square to look at just those turns.</p></div></header>
+                <div id="behavior-tiles-reads" class="ns-tiles"></div>
+                <div class="behavior-scroll"><table id="behavior-heatmap" class="behavior-heatmap"></table></div>
+              </section>
+              <section class="ns-band" data-band="remembers" aria-labelledby="ns-remembers-title">
+                <header class="ns-band-head"><span class="ns-glyph" aria-hidden="true">🧠</span><div><h2 id="ns-remembers-title">Remembers</h2><p class="subtext">What recall brought up, and how much his mood tinted it.</p></div></header>
+                <div id="behavior-tiles-remembers" class="ns-tiles"></div>
+                <h3 class="field-label">Brought up most</h3>
+                <ol id="behavior-top-memories" class="ns-memories"></ol>
+              </section>
+              <section class="ns-band" data-band="feels" aria-labelledby="ns-feels-title">
+                <header class="ns-band-head"><span class="ns-glyph" aria-hidden="true">💗</span><div><h2 id="ns-feels-title">Feels</h2><p class="subtext">His six emotions after each reply, oldest to newest.</p></div></header>
+                <div id="behavior-mood" class="ns-ribbon"></div>
+              </section>
+              <section class="ns-band" data-band="speaks" aria-labelledby="ns-speaks-title">
+                <header class="ns-band-head"><span class="ns-glyph" aria-hidden="true">💬</span><div><h2 id="ns-speaks-title">Speaks</h2><p class="subtext">How fast he answers, what it costs, and what the gate had to fix.</p></div></header>
+                <div id="behavior-tiles-speaks" class="ns-tiles"></div>
+              </section>
+              <section class="ns-band" data-band="performs" aria-labelledby="ns-performs-title">
+                <header class="ns-band-head"><span class="ns-glyph" aria-hidden="true">✨</span><div><h2 id="ns-performs-title">Performs</h2><p class="subtext">The moves he picked and how the stage played them.</p></div></header>
+                <div id="behavior-tiles-performs" class="ns-tiles"></div>
+                <p id="behavior-playback" class="behavior-counts"></p>
+                <h3 class="field-label">Favourite moves</h3>
+                <ul id="behavior-cue-mix" class="behavior-cue-mix"></ul>
+              </section>
+            </div>
+            <section class="ns-band ns-turn-band" data-band="turns" aria-labelledby="behavior-turns-title">
+              <header class="ns-band-head">
+                <span class="ns-glyph" aria-hidden="true">🎞️</span>
+                <div><h2 id="behavior-turns-title" tabindex="-1">Turns</h2><p class="subtext">Open one for the whole story: what he read, remembered, said and did.</p></div>
+                <button id="behavior-toggle-turns" class="btn quiet sm" type="button" aria-controls="behavior-turns-body" aria-expanded="true" aria-label="Minimize turns">Minimize</button>
+              </header>
+              <div id="behavior-turns-body" class="behavior-turns">
+                <div id="behavior-turn-list" class="behavior-turn-list"></div>
+                <button id="behavior-show-more" data-sticker="add" class="btn quiet sm" type="button" hidden>Show more</button>
+              </div>
+            </section>
+          </div>
+        </details>
+      </section>
         </div>
       </section>
     </main>

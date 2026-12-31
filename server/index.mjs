@@ -42,6 +42,8 @@ import { deleteMemoryExchange, extractMemoryExchange, getMemoryExchange, listMem
 import { binTableTalk, talkAtTable } from './magic/table-talk.mjs';
 import net from 'node:net';
 import { gamesDir, listRecentGames, playedByBrad, readGameStats } from './magic/record.mjs';
+import { createBugReports } from './magic/bug-reports.mjs';
+import { winRecord } from './magic/win-record.mjs';
 import { isSeatGame, listSeatGames, seatGameFolder, seatGameHidden } from './magic/seat-records.mjs';
 import { plannerAudit } from './magic/planner-audit.mjs';
 import { DEFAULT_TACTICAL_REVIEW, tacticalMode } from './magic/tactical-sequence.mjs';
@@ -246,6 +248,7 @@ const commanderRuns = createCommanderRuns({
 });
 // Two to four equal chairs, each with its own brain, plan, hand, record and key (2026-12-30).
 let dealingTable = false;
+const bugReports = createBugReports({ tables: tablesDir, games: gamesDir, runs: () => commanderRuns.list(), file: () => path.join(path.dirname(gamesDir()), 'bug-reports.json') });
 const liveTable = () => (tables.busy() ? tables.view().table?.id ?? null : null);
 const tables = createTables({
   memories: playerMemory, episodes,
@@ -876,6 +879,16 @@ const server = http.createServer(async (req, res) => {
     } catch (error) {
       return sendJson(res, 500, { ok: false, error: error.message });
     }
+  }
+  if (pathname === '/api/magic/bugs' || pathname === '/api/magic/wins') {
+    if (!isLocalRequest(req) || (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`)) return sendJson(res, 403, { ok: false, error: 'The table is local only.' });
+    try {
+      if (req.method === 'GET') return sendJson(res, 200, pathname.endsWith('/wins') ? { ok: true, ...(await winRecord({ tables: tablesDir(), games: gamesDir() })) } : { ok: true, reports: await bugReports.list() });
+      if (req.method !== 'POST' || pathname.endsWith('/wins')) return sendJson(res, 405, { ok: false, error: 'Method unavailable.' });
+      const { key, fixed } = await readJsonBody(req, 1024);
+      bugReports.mark(key, fixed === true);
+      return sendJson(res, 200, { ok: true });
+    } catch (error) { return sendJson(res, 400, { ok: false, error: error.message }); }
   }
   if (pathname === '/api/magic/stats') {
     if (!isLocalRequest(req) || (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`)) {

@@ -25,7 +25,6 @@ import { renderChatMarkdown } from '../public/js/chat-markdown.js';
 import { SteveDock } from '../public/js/steve-dock.js';
 import { MindView } from '../public/js/mind-view.js';
 import { decisionSnapshot } from '../public/js/mind-snapshot.js';
-import { MagicStats } from '../public/js/magic-stats.js';
 
 // Exercise the real cockpit handlers without opening a browser or sending a
 // test conversation to the user's real memory. This does not test layout.
@@ -546,7 +545,7 @@ test('cockpit streams previews and thinking, keeps controls consistent, and hand
   }
   const ctx = vm.createContext({
     readSseEvents, SteveSidebar, BehaviorControls, TurnDrawer, MemoryGraph, memoryLabel,
-    MemoryConversations, appendMemoryEvidence, ConsolidationPanel, SnapshotsPanel, IdentityPanel, ToolsPanel, toolCard, MagicTable, createCognition: () => null, createPlayerMemory: () => null, PromptSettings: class { load() {} }, SteveDock, MagicStats, HarnessLab: class { load() {} }, Workshop: class {}, URLSearchParams, console, setTimeout, clearTimeout, setInterval, clearInterval, WebSocket: Socket,
+    MemoryConversations, appendMemoryEvidence, ConsolidationPanel, SnapshotsPanel, IdentityPanel, ToolsPanel, toolCard, MagicTable, createCognition: () => null, createPlayerMemory: () => null, PromptSettings: class { load() {} }, SteveDock, createBugReportsPage: () => null, createWinRecord: () => null, Workshop: class {}, URLSearchParams, console, setTimeout, clearTimeout, setInterval, clearInterval, WebSocket: Socket,
     // Glitter is drawn on a canvas the test page doesn't have; the cockpit only needs its calls to exist.
     initSparkle() {}, setSparkleLevel() {}, sparkleLevel: () => 'off', burstFrom() {}, fireworks() {}, sendToSky() {},
     sparklePage: page => pageSweeps.push(page.dataset.view),
@@ -639,13 +638,13 @@ test('cockpit streams previews and thinking, keeps controls consistent, and hand
   assert.equal(el('settings-panel').hidden, true);
   assert.equal(el('conversation').hidden, false, 'chat lives in the Steve dock, beside every tab');
   assert.equal(el('identity-dossier').children[0].children[1].textContent, 'Fixture identity notes');
-  ctx.showView('nerdstats');
+  ctx.showView('bugs');
   assert.equal(el('memory-dreams-panel').hidden, true);
-  assert.equal(el('nerdstats-panel').hidden, false);
-  assert.deepEqual(pageSweeps.slice(0, 3), ['cognition', 'memory-dreams', 'nerdstats'],
+  assert.equal(el('bugs-panel').hidden, false);
+  assert.deepEqual(pageSweeps.slice(0, 3), ['cognition', 'memory-dreams', 'bugs'],
     'the page sweep plays on navigation and skips repeat views and aliases');
   ctx.showView('settings');
-  assert.equal(el('nerdstats-panel').hidden, true);
+  assert.equal(el('bugs-panel').hidden, true);
   assert.equal(el('memory-panel').hidden, true);
   assert.equal(el('settings-panel').hidden, false);
   ctx.showView('chat');
