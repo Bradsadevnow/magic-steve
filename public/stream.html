@@ -38,7 +38,7 @@ button, select, input { font-family: var(--label); color: var(--text); } button 
 .c.atk { filter: none; rotate: 0deg; outline: calc(var(--u) * .35) solid #ff7aa8; outline-offset: calc(var(--u) * .35); } .field.b .c.atk { translate: 0 calc(var(--u) * -1.5); }
 .c.back { --t: #c9a6ff; background: radial-gradient(circle at 50% 50%, #ffd3ee 0 9%, #c778dc 11% 22%, #4a2a66 24%); } .c.new { animation: land .7s cubic-bezier(.2, 1.4, .4, 1); } @keyframes land { from { opacity: 0; scale: 1.7; filter: brightness(2.4); } }
 .c.aim, .t.aim { box-shadow: 0 0 0 calc(var(--u) * .35) #7ff0e0, 0 0 calc(var(--u) * 2.4) #7ff0e0aa; } .c.cmd { --t: var(--gold); }
-.stackbox { flex: none; } .stackbox .it { display: grid; grid-template-columns: calc(var(--u) * 6) minmax(0, 1fr); gap: calc(var(--u) * 1); margin-top: calc(var(--u) * .9); align-items: start; font-size: calc(var(--u) * 1.75); line-height: 1.3; } .stackbox .art { height: calc(var(--u) * 5); border-radius: calc(var(--u) * .8); } .stackbox b { display: block; font-weight: 750; } .stackbox small { color: #f3dff0; font-size: calc(var(--u) * 1.6); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; } .stackbox .it { cursor: help; } .stackbox .cost { white-space: nowrap; } .stackbox.gone { opacity: .72; transition: opacity .2s; } .stackbox.gone:hover { opacity: 1; } .stackbox .to { color: #7ff0e0; font-weight: 700; font-size: calc(var(--u) * 1.65); }
+.stackbox { flex: none; } .stackbox .it { display: grid; grid-template-columns: calc(var(--u) * 6) minmax(0, 1fr); gap: calc(var(--u) * 1); margin-top: calc(var(--u) * .9); align-items: start; font-size: calc(var(--u) * 1.75); line-height: 1.3; } .stackbox .art { height: calc(var(--u) * 5); border-radius: calc(var(--u) * .8); } .stackbox b { display: block; font-weight: 750; } .stackbox small { color: #f3dff0; font-size: calc(var(--u) * 1.6); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; } .stackbox .it { cursor: help; } .stackbox .cost { white-space: nowrap; } .stackbox.spent { opacity: .72; transition: opacity .2s; } .stackbox.spent:hover { opacity: 1; } .stackbox .to { color: #7ff0e0; font-weight: 700; font-size: calc(var(--u) * 1.65); }
 #zoom { position: fixed; z-index: 40; pointer-events: none; } .counts span, .quad .ct { cursor: default; } .chip { color: var(--gold); font-weight: 700; font-size: calc(var(--u) * 1.7); line-height: 1.25; } .chip.hot { color: #7ff0e0; }
 .mid { grid-column: 1 / -1; grid-row: 3; display: flex; gap: calc(var(--u) * 1); align-items: center; justify-content: center; } .turn { font: 760 calc(var(--u) * 2.7) var(--heading-font); color: var(--gold); margin-right: calc(var(--u) * 1.6); } .ph { padding: calc(var(--u) * .6) calc(var(--u) * 1.7); border-radius: 99px; background: #1c1226cc; color: var(--muted); font-weight: 650; font-size: calc(var(--u) * 1.75); } .ph.on { background: var(--glitter-gradient); color: var(--heading-ink); }
 .mid > * { position: relative; z-index: 7; }
@@ -199,7 +199,7 @@ function demoFrame(n) {
 function morph(a, b) {
   if (a.nodeType !== b.nodeType || a.nodeName !== b.nodeName) return void a.replaceWith(b);
   if (a.nodeType !== 1) { if (a.data !== b.data) a.data = b.data; return; }
-  for (const { name } of [...a.attributes]) if (!b.hasAttribute(name)) a.removeAttribute(name);
+  for (const { name } of [...a.attributes]) if (!b.hasAttribute(name) && !(name === 'open' && a.nodeName === 'DETAILS')) a.removeAttribute(name);   // a box you opened stays open
   for (const { name, value } of [...b.attributes]) if (a.getAttribute(name) !== value) a.setAttribute(name, value);
   const keyed = new Map([...a.children].filter(e => e.dataset.k).map(e => [e.dataset.k, e]));
   const want = [...b.childNodes];   // moving one into the page takes it out of b
@@ -266,13 +266,16 @@ function podStrip(f, who) {
   return `<div class="strip" style="--c:${w.c}"><div class="tn">${roundOf(f)}<small>${esc(who(f.on).name)} · ${PH[f.ph]}</small></div><div class="now">${face(w)}<div><b>${esc(w.name)} ${esc(f.now.do)}</b><small>${quote(f.now.why)}</small></div></div>${third}</div>`;
 }
 const hitNow = i => Date.now() - (drawn.hit[i] ?? 0) < 1000 ? ' hit' : '';
-/** What waits to resolve, next one first. A spell nobody can answer is gone in a blink, so the last ones stay, dimmed, until something else is cast. */
-let lately = null;
+/** What waits to resolve, next one first. A spell nobody can answer is gone in a blink, so the last ones stay, dimmed, for a few seconds more. Never while he is pointing at them. */
+const LINGER = 7000;
+let lately = null, latelyT;
+function letGo() { if ($('.stackbox.spent:hover')) { latelyT = setTimeout(letGo, 1000); return; } lately = null; if (F && !$('#stage').hidden) onLive() ? live() : draw(F); }
 function stackBox(f) {
-  if (f.stack?.length) lately = { id: f.id, turn: f.turn, stack: f.stack.slice(0, 2).map(({ mark, ids, ...s }) => s) };
+  if (f.stack?.length) { clearTimeout(latelyT); latelyT = null; lately = { id: f.id, turn: f.turn, stack: f.stack.slice(0, 2).map(({ mark, ids, ...s }) => s) }; }
   else if (lately && (lately.id !== f.id || f.turn < lately.turn)) lately = null;
+  else if (lately) latelyT ??= setTimeout(letGo, LINGER);
   const now = Boolean(f.stack?.length), list = now ? f.stack : f.running ? lately?.stack ?? [] : [];
-  return !list.length ? '' : `<div class="box stackbox${now ? '' : ' gone'}"><h3>${now ? '⚡ Stack' : '✨ Last on the stack'}</h3>${list.slice(0, 4).map((s, i) => { const d = dress({ ...s, note: '' }, `s${s.key}`), cost = s.ability ? '' : rich(d.cost); return `<div class="it${state(s)}" data-k="s${esc(s.key)}"${idsOf(s)}${press(s)}><div class="art" ${art(s.n)}></div><div><b>${esc(s.n)}${s.ability ? '’s ability' : ''}${cost ? ` <span class="cost">${cost}</span>` : ''}</b>${s.to.length ? `<div class="to">🎯 ${esc(s.to.join(', '))}</div>` : ''}${i || !now ? '' : `<small>${rich(s.lines.join(' '))}</small>`}</div></div>`; }).join('')}${list.length > 4 ? `<small>+${list.length - 4} more</small>` : ''}</div>`;
+  return !list.length ? '' : `<div class="box stackbox${now ? '' : ' spent'}"><h3>${now ? '⚡ Stack' : '✨ Last on the stack'}</h3>${list.slice(0, 4).map((s, i) => { const d = dress({ ...s, note: '' }, `s${s.key}`), cost = s.ability ? '' : rich(d.cost); return `<div class="it${state(s)}" data-k="s${esc(s.key)}"${idsOf(s)}${press(s)}><div class="art" ${art(s.n)}></div><div><b>${esc(s.n)}${s.ability ? '’s ability' : ''}${cost ? ` <span class="cost">${cost}</span>` : ''}</b>${s.to.length ? `<div class="to">🎯 ${esc(s.to.join(', '))}</div>` : ''}${i || !now ? '' : `<small>${rich(s.lines.join(' '))}</small>`}</div></div>`; }).join('')}${list.length > 4 ? `<small>+${list.length - 4} more</small>` : ''}</div>`;
 }
 /** What the players of a pod say, all of it, with a line for each round. It follows the newest line unless he scrolled up to read. */
 function tableTalk(f, who) {

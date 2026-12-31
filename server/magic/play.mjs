@@ -34,7 +34,7 @@ import { readShift } from './table-read.mjs';
 import { requestKind } from './request-kind.mjs';
 import { createTrajectory } from './trajectory.mjs';
 import { combatHits, lastTurns, pressure, readableHistory, seatFacts, tableGlance } from './table-view.mjs';
-import { billInProgress, castChoice, commandZoneCast, describeSources, floatingMana, hasPayment, paymentFields, planFromSources, strictSources, warpCost, warpOnly } from './mana-payment.mjs';
+import { billInProgress, castChoice, checkPayment, commandZoneCast, describeSources, floatingMana, hasPayment, paymentFields, planFromSources, strictSources, warpCost, warpOnly, withoutLoneAutoTap } from './mana-payment.mjs';
 import { acceptSequence, observeSequence, tacticalIncludes, tacticalMode } from './tactical-sequence.mjs';
 import { dividedPick } from './land-facts.mjs';
 import { graveyardCast } from './action-kinds.mjs';
@@ -1088,6 +1088,7 @@ async function playGameLoop({
         playable: [...new Set((p.choices ?? []).filter(c => c.action === 'land' || c.action === 'cast' || graveyardCast(c)).map(c => c.name))].slice(0, 12) } : null });
     // The first step of a new sequence has to be possible here (in his main phase; elsewhere it waits).
     const stepCheck = runner?.planningPoint(p) ? step => { const c = precondition(step, p); return c.status === 'cannot' ? c.text : null; } : null;
+    if (trigger?.undone) prompt = `=== LAST ATTEMPT ===\n${cancelledCastLine(trigger.undone)}\n\n${prompt}`;
     if (trigger?.loop) prompt = ['=== LOOP STOPPED ===', trigger.loop, 'Plan the rest of the turn from what you have now.', '', prompt].join('\n');
     if (trigger?.transaction_regressions?.length) {
       prompt = ['=== BLOCKED EXECUTION ===', JSON.stringify(trigger.transaction_regressions),
@@ -1565,7 +1566,9 @@ async function playGameLoop({
         if (!commander) lastPlannedTurn = turnNow;
         if (planningTrigger?.sequence) runner.returned(ledger, p);
         const pendingCount = pendingPlanningChanges.length;
-        const { applied, completed } = await plan(p, turnNow, planningTrigger);
+        // Planning comes before this window's own look at what became of the last cast.
+        const undone = cancelled ?? (casting && isPriority(p) ? silentCancel(casting, p, evidence.logText.slice(casting.logOffset ?? evidence.logText.length)) : null) ?? cancelledNote;
+        const { applied, completed } = await plan(p, turnNow, undone ? { ...planningTrigger, undone } : planningTrigger);
         // Environment 35: strategy changes per turn, with his reasons, for review (observational).
         for (const c of (applied ?? []).filter(c => c.type === 'strategy' && c.op === 'establish')) {
           totals.strategy_changes ??= { count: 0, by_turn: {}, why: [] };
@@ -1745,10 +1748,13 @@ async function playGameLoop({
     if (isPriority(p)) {
       if (casting && !cancelled) cancelled = countCancel(silentCancel(casting, p, evidence.logText.slice(casting.logOffset ?? evidence.logText.length), { n: row.n, turn: row.turn }));
       casting = null;
-      cancelledNote = cancelled;
+      // Environment 120: kept until he is asked something. Found in a window the runtime passed for him, it was thrown away, and
+      // his Mana Leak was gone without a word (2026-12-31_21-09-15 #29-#30).
+      cancelledNote = cancelled ?? cancelledNote;
+      if (cancelled) row.cancelled_cast = cancelled;
       cancelled = null;
-      if (cancelledNote) row.cancelled_cast = cancelledNote;
-    } else cancelledNote = null;
+      if (cancelledNote && row.turn > cancelledNote.turn + 1) cancelledNote = null;
+    }
     // A keep run lasts only through its own selection.
     if (keepRun && !keepPick(p) && !(p.action_type === 'GAME_ASK' && /^Creature selection$/iu.test(String(p.message ?? '')))) keepRun = null;
     const fixed = runner && !keepRun ? runner.answer(ledger, p) : null;
@@ -1954,7 +1960,10 @@ async function playGameLoop({
           row.paying = paying;
           prompt = `=== PAYING ===\n${paying.join('\n')}\n\n${prompt}`;
         }
-        if (cancelledNote) prompt = `=== LAST ATTEMPT ===\n${cancelledCastLine(cancelledNote)}\n\n${prompt}`;
+        if (cancelledNote && isPriority(p)) {
+          prompt = `=== LAST ATTEMPT ===\n${cancelledCastLine(cancelledNote)}\n\n${prompt}`;
+          cancelledNote = null;
+        }
         if (lostSequence) {
           prompt = `=== YOUR SEQUENCE WASN'T SAVED ===\n${lostSequence.error}\nNothing is planned step by step for now, so choose each play from the board.\n\n${prompt}`;
           row.told_sequence_refused = lostSequence.n;
@@ -2085,7 +2094,10 @@ async function playGameLoop({
       }
 
       function validateMove(reply, { operator = false } = {}) {
-        if (hasPayment(reply)) strictPaymentStop = paymentStop;
+        reply = withoutLoneAutoTap(reply);
+        // A plan strict payment can't carry is told to leave the plan out, so the next reply may (Elvish Archdruid, #104 of
+        // 2026-12-31_18-39-04). One that comes up short is still held to strict payment.
+        if (hasPayment(reply)) strictPaymentStop = checkPayment(reply, p).kind === 'unsupported' ? null : paymentStop;
         const cast = strictPaymentStop && reply.auto_tap !== false ? castChoice(p, reply.choice) : null;
         if (cast) {
           // A strict payment that failed is never swapped for auto-tap when strict payment can actually cover the cast.

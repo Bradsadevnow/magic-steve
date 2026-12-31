@@ -125,6 +125,11 @@ test('cockpit API streams drafts, commits once, persists thinking, and aborts cl
   const base = `http://127.0.0.1:${port}`;
   for (let i = 0; i < 100 && !logs.includes('server listening'); i++) await delay(25);
   assert.match(logs, /server listening/, logs);
+  // Seats over MCP: a port of its own, with nothing of the cockpit on it.
+  const mcpPort = port + 1;
+  const sat = await (await fetch(`http://127.0.0.1:${mcpPort}/mcp`, { method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'answer', arguments: { seat_key: 'practice', question: 1, move: 'yes' } } }) })).json();
+  assert.match(sat.result.content[0].text, /PRACTICE DONE/u);
+  assert.deepEqual(await Promise.all(['/controls', '/api/magic/setup-status', '/api/table/state'].map(async p => (await fetch(`http://127.0.0.1:${mcpPort}${p}`)).status)), [404, 404, 404]);
   const blockModule = await fetch(`${base}/server/magic/block-assignment.mjs`);
   assert.match(blockModule.headers.get('content-type'), /javascript/);
   assert.match(await blockModule.text(), /export function blockError/);

@@ -14,6 +14,7 @@ rem folder's own .env.local if there is one.
 rem It also starts the XMage server (the rules engine, port 17171) if it isn't running or starting yet,
 rem in its own minimized window, logging to xmage-server.log beside the launchers. It takes about a minute
 rem to be ready; Magic Steve doesn't wait for it. Close that window to stop it.
+rem The door for ChatGPT and Claude on the web opens from New game when one of them takes a chair, not from here.
 
 if not defined MAGIC_LAUNCHERS set "MAGIC_LAUNCHERS=C:/Users/bradl/dev"
 powershell -NoProfile -Command "if (Get-NetTCPConnection -LocalPort 17171 -State Listen -ErrorAction SilentlyContinue) { exit 0 }; if (Get-CimInstance Win32_Process -Filter \"Name='bash.exe'\" | Where-Object { $_.CommandLine -like '*run-xmage-server*' }) { exit 0 }; exit 1"
@@ -33,6 +34,7 @@ powershell -NoProfile -Command "$dir = '%~dp0'; $restarted = $false; $env:PORT =
 
 if errorlevel 10 (
   echo Steve restarted. Open tabs will reconnect.
+  timeout /t 3 >nul 2>&1
   exit /b 0
 )
 if errorlevel 1 (
@@ -42,3 +44,4 @@ if errorlevel 1 (
 )
 
 start "" "http://127.0.0.1:3740/controls"
+exit /b 0

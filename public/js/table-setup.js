@@ -2,13 +2,15 @@
  * New game, at the Table (/stream.html, 2026-12-30, Brad: "we don't need three places"). The only place a game or a run is
  * dealt from: pick a board, fill the chairs, deal. The rules about who can sit where are in table-plan.js.
  */
-import { castFor, chair, CONTROLLERS, formatOf, fresh, inviteFor, planGame, PLAYERS, playsMagic, podBatch, reasons, room, SEATS, SHAPES, shortModel, tableInvite } from './table-plan.js';
+import { appOf, APPS, castFor, chair, connectStep, CONTROLLERS, formatOf, fresh, idOf, inviteFor, MEMORY, mixedUp, needsDoor, planGame, playerFor, PLAYERS, playsMagic, podBatch, mcpInvite, reasons, room, SEATS, SHAPES, shortModel, tableInvite } from './table-plan.js';
 import { liveRun, pastRuns, progress } from './run-results.js';
 
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const FACES = ['🐱', '🦊', '🦉', '🐬', '🐙', '🐰', '🎧', '🤖', '🐸', '🐼', '🦄', '🐉', '👻', '🦇'], COLORS = ['#ff8fce', '#ff9f7a', '#7be8cf', '#8fb6ff', '#a6e88f', '#cfaeff', '#ffd37a', '#ff8296', '#b9b3c9'];
 const read = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }, write = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* private window */ } };
 const PIPS = { W: 'White', U: 'Blue', B: 'Black', R: 'Red', G: 'Green', C: 'Colorless' }, STARS = 'magic_commander_favs';
+/** A chair or player saved under a built-in name that has changed since. A name somebody typed is theirs. */
+const renamed = (who, name) => ({ claude: 'Claude', gemma: 'Gemma' })[who] === name;
 const and = names => names.length < 3 ? names.join(' and ') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
 const LENGTH = [[1, 'One game'], [3, 'Best of 3'], [5, 'Best of 5'], [7, 'Best of 7']];
 
@@ -16,7 +18,12 @@ const LENGTH = [[1, 'One game'], [3, 'Best of 3'], [5, 'Best of 5'], [7, 'Best o
 export function createSetup(page) {
   const { root, sheet } = page, $ = s => root.querySelector(s);
   let s = tidy(read('magic-table-setup', null)), players = { ...PLAYERS, ...read('magic-table-players', {}) }, cast = read('magic-table-cast', null), pod = null;
-  let decks = { modern: [], commander: [] }, ready = null, runs = [], runBusy = false, play = null, table = null, dealing = false, trouble = '', offline = '', picked = null, invited = new Set(), poll = null, find = { text: '', arch: '', colors: new Set() }, target = 0;
+  let decks = { modern: [], commander: [] }, ready = null, runs = [], runBusy = false, play = null, table = null, dealing = false, trouble = '', offline = '', picked = null, invited = new Set(), poll = null, find = { text: '', arch: '', colors: new Set() }, target = 0, door = null, doorBusy = false, reading = null;
+  // A player from before IDs and apps gets both. Whoever is new is written back the first time it changes.
+  for (const [k, p] of Object.entries(players)) if (PLAYERS[k] && mixedUp({ ...PLAYERS[k], ...p, id: idOf(k, PLAYERS[k]) })) players[k] = PLAYERS[k];
+  for (const [k, p] of Object.entries(players)) players[k] = { ...PLAYERS[k], ...p, id: idOf(k, { ...PLAYERS[k], ...p }), ...((p.ctl === 'agent' && !p.app) && { app: PLAYERS[k]?.app ?? 'cli' }) };
+
+  for (const [k, p] of Object.entries(players)) if (renamed(k, p.name)) players[k] = { ...p, name: PLAYERS[k].name };
 
   /** What was saved, with anything a newer page doesn't know put back to normal. */
   function tidy(old) {
@@ -25,7 +32,10 @@ export function createSetup(page) {
     const out = { ...base, ...old, format: { ...base.format, ...old.format }, test: { ...base.test, ...old.test } };
     if (!SEATS[out.board]) out.board = 'duel';
     if (!SHAPES[out.shape]) out.shape = 'gauntlet';
-    out.chairs = Object.fromEntries(Object.entries(base.chairs).map(([b, seats]) => [b, seats.map((c, i) => { const was = old.chairs[b]?.[i]; return was && CONTROLLERS[was.ctl] ? { ...c, ...was, decks: { modern: was.decks?.modern ?? [], commander: was.decks?.commander ?? [] } } : c; })]));
+    out.test.mode = 'benchmark';   // a bench measures; learning from it is parked
+    const whose = was => (was.id ? {} : { id: idOf(PLAYERS[was.who] ? was.who : was.name, PLAYERS[was.who]), app: PLAYERS[was.who]?.app ?? (was.ctl === 'agent' ? 'cli' : null), social: 'write' });
+    const right = c => { const k = mixedUp(c); return k ? { ...chair(k), harness: c.harness, decks: c.decks } : c; };
+    out.chairs = Object.fromEntries(Object.entries(base.chairs).map(([b, seats]) => [b, seats.map((c, i) => { const was = old.chairs[b]?.[i]; return was && CONTROLLERS[was.ctl] ? right({ ...c, ...whose(was), ...was, ...(renamed(was.who, was.name) && { name: PLAYERS[was.who].name }), decks: { modern: was.decks?.modern ?? [], commander: was.decks?.commander ?? [] } }) : c; })]));
     return out;
   }
   const chairs = () => s.chairs[s.board], format = () => formatOf(s), legal = () => decks[format()], byRef = ref => legal().find(d => d.ref === ref);
@@ -43,6 +53,14 @@ export function createSetup(page) {
     const [modern, commander] = await Promise.all(['modern', 'commander'].map(f => api(`/api/commander/decks?format=${f}`)));
     decks = { modern: modern.choices.filter(d => d.legal !== false), commander: commander.choices.filter(d => d.legal !== false) };
     for (const seats of Object.values(s.chairs)) for (const c of seats) for (const f of ['modern', 'commander']) c.decks[f] = c.decks[f].filter(ref => decks[f].some(d => d.ref === ref));
+  }
+  const savePlayers = () => write('magic-table-players', players);
+  /** A chair's player, saved as it is now: a new name or face is still the same player, with the same memories, on every board. */
+  function keepPlayer(c) {
+    const k = Object.keys(players).find(k => players[k].id === c.id); if (!k) return;
+    const now = { name: c.name, face: c.face, c: c.c, app: c.app, social: c.social }; Object.assign(players[k], now);
+    for (const seats of Object.values(s.chairs)) for (const o of seats) if (o.id === c.id) Object.assign(o, now);
+    savePlayers();
   }
   const loadReady = async () => { ready = await api('/api/magic/setup-status?ready=1'); };
   const loadRuns = async () => { const r = await api('/api/commander/runs'); runs = r.runs; runBusy = r.busy; };
@@ -68,10 +86,44 @@ export function createSetup(page) {
     if (flip != null) { chairs()[flip].harness = 'direct'; invited.delete(flip); }
   }
 
+  // ---------- the door for web apps ----------
+  const doorFor = () => chairs().filter(needsDoor), linked = () => read('magic-table-connected', {});
+  const loadDoor = async () => { if (doorFor().length || door?.open) door = (await api('/api/tunnel')).tunnel; };
+  const connect = c => connectStep(c.app, { url: door?.url, script: ready?.seat_script ?? '', port: ready?.mcp_url ? new URL(ready.mcp_url).port : '3741' });
+  /** Connected before, to the address in use now. Claude Desktop's never changes. */
+  const isLinked = c => { const step = connect(c); return Boolean(step) && linked()[c.app] === step.copy; };
+  const link = c => { const step = connect(c); if (step) write('magic-table-connected', { ...linked(), [c.app]: step.copy }); };
+  async function doorDo(action) {
+    if (doorBusy) return;
+    doorBusy = action; draw();
+    try { door = (await api('/api/tunnel', { action })).tunnel; if (action === 'install') { doorBusy = 'open'; draw(); door = (await api('/api/tunnel', { action: 'open' })).tunnel; } if (door.open && action !== 'close') page.toast('The door is open ✨'); } catch (e) { page.toast(e.message); } finally { doorBusy = false; draw(); }
+  }
+  /** Opens it for a player who was just seated, if it isn't open yet. Nobody else ever opens it. */
+  const knock = async () => { if (!doorFor().length || door?.open || doorBusy) return; await loadDoor().catch(() => {}); if (door?.open || !door?.installed) return draw(); void doorDo('open'); };
+  function doorHtml() {
+    const who = doorFor(); if (!who.length && !door?.open) return '';
+    const names = and([...new Set(who.map(c => c.name))]), going = doorBusy || door?.opening;
+    const [mood, text, button] = going === 'install' ? ['sits', 'Getting cloudflared from Cloudflare…', ''] : going === 'close' ? ['sits', 'Closing the door…', ''] : going ? ['sits', `Opening the door for ${names || 'the web'}…`, '']
+      : door?.open ? ['ok', `The door is open${names ? ` for ${names}` : ', and nobody here needs it'}`, door.by_hand ? '<small>Close its window to close it</small>' : '<button class="pill" data-door="close">Close it</button>']
+        : door && !door.installed ? ['', `${names} needs cloudflared, Cloudflare’s free tunnel app`, door.can_install ? '<button class="glow" data-door="install">⬇ Get it from Cloudflare</button>' : '<small>Install it with your package manager</small>'] : ['', `${names} plays from the web and needs a door`, '<button class="glow" data-door="open">🚪 Open the door</button>'];
+    return `<section class="door ${mood}" data-k="door"><i aria-hidden="true">🚪</i><div><b>${esc(text)}</b><small>${door?.error && !going ? `<span class="bad">${esc(door.error)}</span> ` : ''}It leads to the chairs and nowhere else, and only a seat’s key opens one.</small><small>Cloudflare’s free address changes every time the door opens, so a web app needs the new one once per session. Steve is one indie dev’s project, and this is as easy as we could make it 💜</small></div>${button}</section>`;
+  }
+  /** One paste box for each agent, in place of the options, which can't change once the cards are out. */
+  function seatsHtml(seatOf) {
+    const t = open4(), m = ours(), rows = chairs().map((c, i) => ({ c, i })).filter(x => x.c.ctl === 'agent');
+    if (!(t || m) || !rows.length) return '';
+    return `<section class="gather" data-k="gather"><h2>✨ Get everyone in</h2><p class="hint">Copy each box into that player’s app. They take it from there.</p><div class="cards">${rows.map(({ c, i }) => {
+      const seated = t ? t.chairs.find(x => x.name === mine().names[i])?.seated : m.seats[seatOf(i)]?.ready, app = appOf(c), step = connect(c), known = isLinked(c), text = inviteText(i);
+      if (seated && step && !known) link(c);   // it sat down, so the connection works
+      return `<article class="ticket ${seated ? 'ok' : ''}" style="--c:${c.c}" data-k="t${i}"><div class="line"><span class="whose">${face(c)}<span><b>${esc(c.name)}</b><small>${esc(app.name)}</small></span></span><span class="status ${seated ? 'ok' : invited.has(i) ? 'sits' : ''}"><i class="dot"></i>${seated ? 'Seated' : invited.has(i) ? 'On the way…' : 'Not here yet'}</span></div>
+        ${seated ? '' : app.web && !door?.open ? '<p class="hint">Open the door first. It’s just above.</p>' : `${step ? known ? `<p class="linked">🔗 ${esc(app.name)} is connected <button class="link" data-unlink="${i}">Not anymore?</button></p>` : `<div class="step"><b><em>1</em> Connect ${esc(app.name)}</b><small>${esc(step.how)}</small><div class="row"><code>${esc(step.copy.split('\n')[0].length > 2 ? step.copy : 'the settings')}</code><button class="pill" data-give="connect" data-i="${i}">📋 Copy</button><button class="pill" data-link="${i}">✓ Connected</button></div></div>` : ''}
+          <div class="step"><b>${step && !known ? '<em>2</em> ' : ''}Paste this to ${esc(c.name)}</b><button class="${invited.has(i) ? 'pill' : 'glow'} wide" data-give="invite" data-i="${i}"${text ? '' : ' disabled'}>📋 ${invited.has(i) ? 'Copy it again' : `Copy ${esc(c.name)}’s box`}</button><details><summary>See what’s in it</summary><pre>${esc(text ?? '')}</pre></details>${app.how === 'cli' ? '<small>Start it in an empty folder, not in Steve’s.</small>' : ''}</div>`}</article>`; }).join('')}</div></section>`;
+  }
+
   // ---------- drawing ----------
   const seg = (key, value, opts, extra = '') => `<span class="seg" role="group">${opts.map(([v, l, tip]) => `<button data-set="${key}" data-v="${v}"${extra} aria-pressed="${String(value) === String(v)}"${tip ? ` title="${esc(tip)}"` : ''}>${l}</button>`).join('')}</span>`;
   const face = c => `<span class="face" style="--c:${c.c}" aria-hidden="true">${c.face}</span>`;
-  const plays = c => (c.ctl === 'api' ? ready?.openai_model ?? 'OpenAI' : c.ctl === 'local' ? shortModel(c.model ?? ready?.local_default ?? 'Local model') : c.ctl === 'xmage' ? 'Its own built-in AI' : c.ctl === 'human' ? 'You, at this table' : 'Joins with an invite');
+  const plays = c => (c.ctl === 'api' ? ready?.openai_model ?? 'OpenAI' : c.ctl === 'local' ? shortModel(c.model ?? ready?.local_default ?? 'Local model') : c.ctl === 'xmage' ? 'Its own built-in AI' : c.ctl === 'human' ? 'You, at this table' : appOf(c).name);
   const pips = colors => `<span class="pips">${[...(colors || 'C')].filter(x => PIPS[x]).map(x => `<i class="pip ${x}"></i>`).join('')}</span>`;
 
   function deckPart(c, i) {
@@ -86,16 +138,16 @@ export function createSetup(page) {
   }
   function chairHtml(c, i, seatOf) {
     const at4 = open4(), locked = Boolean(ours() || at4) || dealing, off = locked ? ' disabled' : '', can = SEATS[s.board][i], agent = c.ctl === 'agent';
-    const models = (ready?.local_models ?? []).filter(playsMagic), pick = c.ctl === 'local' && models.length > 1;
-    const seat = at4 ? (x => x && { ready: x.seated })(at4.chairs.find(x => x.name === mine().names[i])) : ours()?.seats[seatOf(i)], later = s.board === 'pod' && !at4, state = !agent ? '' : seat?.ready ? 'ok' : seat || invited.has(i) ? 'sits' : '';
-    const mem = reasons(c) && c.ctl !== 'agent' ? seg('mem', c.mem, [['off', 'Off', 'Plays with nothing saved'], ['deck', 'Deck notes', 'What was learned playing this deck'], ['shared', 'Shared', 'The shared Magic knowledge'], ['both', 'Both']], ` data-i="${i}"${off}`)
-      : `<span class="na">${reasons(c) ? 'Off. It brings what it knows.' : 'Not used'}</span>`;
+    const models = (ready?.local_models ?? []).filter(playsMagic), pick = c.ctl === 'local' && models.length > 1, apps = agent, two = pick || apps;
+    const seat = at4 ? (x => x && { ready: x.seated })(at4.chairs.find(x => x.name === mine().names[i])) : ours()?.seats[seatOf(i)], state = !agent ? '' : seat?.ready ? 'ok' : seat ? 'sits' : '';
+    const mem = s.board === 'bench' || c.ctl === 'xmage' ? '<span class="na">Not used</span>' : c.ctl === 'human' ? '<span class="na">Your own head</span>'
+      : `<span class="memrow"><select data-sel="social" data-i="${i}"${off} aria-label="What ${esc(c.name)} remembers about the other players">${MEMORY.map(([v, l, tip]) => `<option value="${v}" title="${esc(tip)}"${c.social === v ? ' selected' : ''}>${l}</option>`).join('')}</select><button class="pill" data-mems="${i}" title="What ${esc(c.name)} remembers about other players">💭 Read</button></span>`;
     return `<article class="chair${locked ? ' locked' : ''}" data-k="${s.board}${i}" style="--c:${c.c}"><div class="top"><button class="face" data-look="${i}"${off} title="Change picture and color" aria-label="Change picture and color for chair ${i + 1}">${c.face}</button><div class="who"><input class="name" data-name="${i}" value="${esc(c.name)}" maxlength="14"${off} aria-label="Name for chair ${i + 1}"><div class="kind">${esc(plays(c))}</div></div><button class="pill" data-swap="${i}"${off}>Players</button></div>
       <fieldset${off}>${deckPart(c, i)}</fieldset>
-      <div class="rowset"><label for="ctl${i}">Who plays</label><span class="${pick ? 'two' : ''}"><select id="ctl${i}" data-sel="ctl" data-i="${i}"${off}>${Object.entries(CONTROLLERS).map(([k, l]) => `<option value="${k}"${c.ctl === k ? ' selected' : ''}${can.includes(k) ? '' : ' disabled'}>${l}${can.includes(k) ? '' : ' · not on the bench'}</option>`).join('')}</select>${pick ? `<select data-sel="model" data-i="${i}"${off} aria-label="Which local model"><option value="">${esc(shortModel(ready.local_default ?? 'Pick a model'))}</option>${models.filter(m => m !== ready.local_default).map(m => `<option value="${esc(m)}"${c.model === m ? ' selected' : ''}>${esc(shortModel(m))}</option>`).join('')}</select>` : ''}</span>
+      <div class="rowset"><label for="ctl${i}">Who plays</label><span class="${two ? 'two' : ''}"><select id="ctl${i}" data-sel="ctl" data-i="${i}"${off}>${Object.entries(CONTROLLERS).map(([k, l]) => `<option value="${k}"${c.ctl === k ? ' selected' : ''}${can.includes(k) ? '' : ' disabled'}>${l}${can.includes(k) ? '' : ' · not on the bench'}</option>`).join('')}</select>${pick ? `<select data-sel="model" data-i="${i}"${off} aria-label="Which local model"><option value="">${esc(shortModel(ready.local_default ?? 'Pick a model'))}</option>${models.filter(m => m !== ready.local_default).map(m => `<option value="${esc(m)}"${c.model === m ? ' selected' : ''}>${esc(shortModel(m))}</option>`).join('')}</select>` : ''}${apps ? `<select data-sel="app" data-i="${i}"${off} aria-label="Which app ${esc(c.name)} runs in">${Object.entries(APPS).map(([k, a]) => `<option value="${k}"${(c.app ?? 'cli') === k ? ' selected' : ''}>${a.name}</option>`).join('')}</select>` : ''}</span>
         <span class="l">Thinks with</span>${agent ? seg('harness', c.harness, [['steve', '🧠 Steve’s reasoning', 'His planner, checks and payment help'], ['direct', 'On its own', 'Reads the table and plays, with no help']], ` data-i="${i}"${off}`) : `<span class="${reasons(c) ? 'brain' : 'na'}">${reasons(c) ? '🧠 Steve’s reasoning' : c.ctl === 'human' ? 'Your own head' : 'XMage’s own AI'}</span>`}
         <span class="l">Memory</span>${mem}</div>
-      ${agent ? `<div class="status ${state}"><span><i class="dot"></i>${state === 'ok' ? `${esc(c.name)} is seated` : seat ? `Waiting for ${esc(c.name)} to sit down…` : state ? `Invite copied. ${esc(c.name)} sits down once you deal.` : later ? 'Its invite is ready once you deal' : 'Needs an invite'}</span>${state === 'ok' || later ? '' : `<button class="${invited.has(i) ? 'pill' : 'glow'}" data-invite="${i}">📋 ${invited.has(i) ? 'Copy again' : 'Copy invite'}</button>`}</div>` : ''}</article>`;
+      ${agent ? `<div class="status ${state}"><span><i class="dot"></i>${state === 'ok' ? `${esc(c.name)} is seated` : seat ? `Waiting for ${esc(c.name)} to sit down…` : 'Deal, and its paste box shows up here'}</span></div>` : ''}</article>`;
   }
   /** Rough minutes a game, from the December 23 Gemma gauntlet; Commander and pods run longer, GPT faster. */
   function estimate(plan) {
@@ -109,7 +161,6 @@ export function createSetup(page) {
     if (s.board === 'bench') return `<section data-k="opts"><h2>Run</h2><div class="opts three">
       <div class="opt wide"><b>Shape</b><div class="shapes">${Object.entries(SHAPES).map(([k, x]) => `<button data-set="shape" data-v="${k}" aria-pressed="${s.shape === k}"><i>${x.ico}</i><b>${x.name}</b><small>${x.note}</small></button>`).join('')}</div></div>
       <div class="opt"><b>How many</b>${s.shape === 'batch' ? `<label class="knob">Games <input id="games" type="number" min="1" max="100" value="${s.games}"></label>` : `<span>Each pairing</span>${seg('best', s.best, LENGTH.map(([n]) => [n, n === 1 ? '1' : `Bo${n}`]))}`}${podBatch(s) ? '' : onoff('repeat', s.repeat, 'Repeat until I stop it')}${s.shape === 'batch' && format() === 'commander' && s.chairs.bench[1].ctl === 'xmage' ? onoff('podBatch', s.podBatch, 'Four-player pods', 'Two more XMage bots with random decks') : ''}</div>
-      <div class="opt"><b>Mode</b>${seg('mode', t.mode, [['benchmark', 'Benchmark'], ['autonomous', 'Learning']])}<p>${t.mode === 'benchmark' ? 'Plays to be measured and saves nothing to memory.' : 'Saves what each game taught to the deck’s memory.'}</p></div>
       <div class="opt"><b>Test settings</b><label class="knob">Temperature <input id="temp" type="number" min="0" max="2" step="0.05" value="${t.temperature}"></label><label class="knob">Tactical review <select id="tactical">${[['both', 'Order and value'], ['sequence', 'Order of plays'], ['valuation', 'Value of resources'], ['off', 'Off']].map(([v, l]) => `<option value="${v}"${t.tactical === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label>${onoff('rules', t.rules, 'Rules on the table')}</div></div></section>`;
     return `<section data-k="opts"><h2>Match and stream</h2><div class="opts">
       <div class="opt"><b>Match length</b>${s.board === 'pod' ? '<p>A pod is one game. Last player standing wins.</p>' : seg('best', s.best, LENGTH.map(([n, l]) => [n, n === 1 ? l : `Bo${n}`, l]))}</div>
@@ -133,14 +184,14 @@ export function createSetup(page) {
     const next = root.cloneNode(false);
     next.innerHTML = `<header><div><h1>New game</h1><p>Pick a board, fill the chairs, deal.</p></div><div class="states">${pill('XMage', ready?.xmage, 'ready', 'not running')}${pill(esc(ready?.local_default ? shortModel(ready.local_default) : 'Local model'), ready && Boolean(ready.unsloth && ready.local_default), 'ready', 'not loaded')}${pill('GPT', ready?.hasOpenAi, 'ready', 'no key')}</div></header>
       ${nowHtml()}<section data-k="boards"><div class="boards">${B.map(([k, n, t]) => `<button class="boardpick" data-board="${k}" aria-pressed="${b === k}"${m || four || dealing ? ' disabled' : ''}>${MINI[k]}<span><b>${n}</b><small>${t}</small></span></button>`).join('')}</div></section>
-      <section data-k="chairs"><div class="line"><h2>Chairs</h2>${b === 'pod' ? '<span class="hint">Commander</span>' : seg('format', format(), [['modern', '⚡ Modern'], ['commander', '👑 Commander']], m || dealing ? ' disabled' : '')}</div><div class="chairs${b === 'pod' ? ' four' : ''}">${b === 'pod' ? html.join('') : `${html[0]}<div class="orb" data-k="vs">VS</div>${html[1]}`}</div></section>${options()}
+      <section data-k="chairs"><div class="line"><h2>Chairs</h2>${b === 'pod' ? '<span class="hint">Commander</span>' : seg('format', format(), [['modern', '⚡ Modern'], ['commander', '👑 Commander']], m || dealing ? ' disabled' : '')}</div><div class="chairs${b === 'pod' ? ' four' : ''}">${b === 'pod' ? html.join('') : `${html[0]}<div class="orb" data-k="vs">VS</div>${html[1]}`}</div></section>${doorHtml()}${seatsHtml(seatOf) || options()}
       ${b === 'bench' ? `<section data-k="results"><h2>Results</h2>${pastRuns(runs, picked)}</section>` : ''}<div class="dealbar" data-k="bar"><div><span id="dealsay" role="status"></span>${m || four ? `<button class="pill" data-stop="${m ? 'match' : 'table'}">Call it off</button>` : ''}<button class="glow" id="deal" data-deal="1"></button></div></div>`;
     const typing = document.activeElement; page.morph(root, next);
     // What was typed lives beside the markup, so put it back in step, except where he is typing now.
     for (const e of root.querySelectorAll('input[value]')) if (e !== typing) e.value = e.getAttribute('value');
     for (const e of root.querySelectorAll('select')) { const on = [...e.options].findIndex(o => o.hasAttribute('selected')); e.selectedIndex = Math.max(0, on); }
-    const missing = m ? Object.values(m.seats).filter(x => !x.ready) : four ? away(four) : [], agents = cs.filter(c => c.ctl === 'agent'), say = trouble || offline || (dealing ? 'Opening the table. This takes a minute.' : four ? missing.length ? `Copy ${missing.length > 1 ? 'the invites' : 'the invite'} for ${and(missing.map(x => x.name))}. The board opens when everyone’s seated.` : 'Everyone’s seated. Have fun!' : m ? missing.length ? `Waiting for ${and(missing.map(x => castName(x)))}. The cards go out when everyone’s seated.` : 'Everyone’s seated. Shuffling…'
-      : busy() ? 'The table is taken. Watch it, or wait for it to finish.' : plan.why ?? (b === 'bench' ? estimate(plan) : agents.length ? `Deal, and the game starts once ${and(agents.map(c => c.name))} sit${agents.length === 1 ? 's' : ''} down.${b === 'pod' ? ' Their invites show up here.' : ''}` : 'Everyone’s here. Ready to deal.'));
+    const missing = m ? Object.values(m.seats).filter(x => !x.ready) : four ? away(four) : [], agents = cs.filter(c => c.ctl === 'agent'), say = trouble || offline || (dealing ? 'Opening the table. This takes a minute.' : four ? missing.length ? `Send ${and(missing.map(x => x.name))} ${missing.length > 1 ? 'their boxes' : 'the box'}. The board opens when everyone’s seated.` : 'Everyone’s seated. Have fun!' : m ? missing.length ? `Waiting for ${and(missing.map(x => castName(x)))}. The cards go out when everyone’s seated.` : 'Everyone’s seated. Shuffling…'
+      : busy() ? 'The table is taken. Watch it, or wait for it to finish.' : plan.why ?? (b === 'bench' ? estimate(plan) : agents.length ? `Deal, and the game starts once ${and(agents.map(c => c.name))} sit${agents.length === 1 ? 's' : ''} down.${` What to paste shows up here.`}` : 'Everyone’s here. Ready to deal.'));
     $('#dealsay').textContent = say; $('#dealsay').classList.toggle('bad', Boolean(trouble || offline || (plan.why && legal().length && !busy())));
     $('#deal').disabled = busy() || Boolean(plan.why) || (!play && !table); $('#deal').textContent = dealing || m || missing.length ? '🎴 Dealing…' : b === 'bench' ? '▶ Run' : '✨ Deal';
   }
@@ -151,8 +202,8 @@ export function createSetup(page) {
   const head = t => `<header><h2>${t}</h2><button class="pill" data-close="1">Close</button></header>`;
   const look = () => { const c = chairs()[target]; open(`${head('Picture and color')}<div class="big">${face(c)}${esc(c.name)}</div><div class="swatches">${FACES.map(f => `<button data-face="${f}" aria-pressed="${c.face === f}" aria-label="Picture ${f}">${f}</button>`).join('')}</div><div class="swatches">${COLORS.map(x => `<button data-color="${x}" style="background:${x}" aria-pressed="${c.c === x}" aria-label="Color ${x}"></button>`).join('')}</div>`); };
   function swap() {
-    const c = chairs()[target], can = SEATS[s.board][target], key = c.name.trim().toLowerCase();
-    open(`${head('Saved players')}<p>A player is a name, a picture and who plays it. Change anything once they’re in the chair.</p><div class="regs">${Object.entries(players).map(([k, p]) => `<div class="regwrap"><button class="reg" style="--c:${esc(p.c)}" data-reg="${esc(k)}"${can.includes(p.ctl) ? '' : ' disabled'}>${face(p)}<b>${esc(p.name)}</b><small>${CONTROLLERS[p.ctl]}</small><small>${reasons({ harness: 'steve', ...p }) ? '🧠 Steve’s reasoning' : 'On their own'}</small></button>${PLAYERS[k] ? '' : `<button class="forget" data-forget="${esc(k)}" aria-label="Forget ${esc(p.name)}" title="Forget this player">✕</button>`}</div>`).join('')}<button class="reg" data-keep="1"><span class="face">＋</span><b>Save ${esc(c.name)}</b><small>${players[key] ? 'Updates the saved player' : 'As a new player'}</small></button></div>`);
+    const c = chairs()[target], can = SEATS[s.board][target];
+    open(`${head('Saved players')}<p>Everybody here keeps their own memories. A new name or picture is still the same player. For somebody new, use New player.</p><div class="regs">${Object.entries(players).map(([k, p]) => `<div class="regwrap"><button class="reg" style="--c:${esc(p.c)}" data-reg="${esc(k)}"${can.includes(p.ctl) ? '' : ' disabled'}>${face(p)}<b>${esc(p.name)}</b><small>${p.ctl === 'agent' ? appOf(p).name : CONTROLLERS[p.ctl]}</small><small>${reasons({ harness: 'steve', ...p }) ? '🧠 Steve’s reasoning' : 'On their own'}</small></button>${PLAYERS[k] ? '' : `<button class="forget" data-forget="${esc(k)}" aria-label="Forget ${esc(p.name)}" title="Forget this player">✕</button>`}</div>`).join('')}<button class="reg" data-keep="1"><span class="face">＋</span><b>New player</b><small>With memories of its own</small></button></div>`);
   }
   function deckSheet() {
     const kinds = [...new Set(legal().map(d => d.archetype).filter(Boolean))].sort();
@@ -164,19 +215,39 @@ export function createSetup(page) {
     const list = legal().filter(d => (!want || [d.name, d.commander, d.subtitle, d.archetype, d.strategy].join(' ').toLowerCase().includes(want)) && (!find.arch || d.archetype === find.arch) && [...find.colors].every(x => (d.colors || 'C').includes(x))).sort((a, b) => stars.includes(b.ref) - stars.includes(a.ref));
     sheet.querySelector('#decklist').innerHTML = `${many || s.board === 'bench' || want || find.arch || find.colors.size ? '' : `<div class="dkwrap"><button class="dk add" data-dk="">🎲 Surprise me</button></div>`}${list.map(d => `<div class="dkwrap"><button class="dk${held.includes(d.ref) ? ' on' : ''}" data-dk="${esc(d.ref)}" title="${esc([d.name, d.commander || d.subtitle].filter(Boolean).join(' · '))}"><span class="art" ${art(d)}></span>${pips(d.colors)}<b>${esc(d.name)}<small>${esc(d.commander || d.archetype || d.strategy || '')}</small></b></button><button class="star" data-star="${esc(d.ref)}" aria-pressed="${stars.includes(d.ref)}" aria-label="Star ${esc(d.name)}" title="Starred decks come first">${stars.includes(d.ref) ? '★' : '☆'}</button></div>`).join('') || '<p class="hint">No decks match.</p>'}`;
   }
-  async function invite(i) {
-    const c = chairs()[i], other = chairs()[1 - i], t = open4(), k = t && mine(), name = k?.names[i] ?? c.name;
-    if (!ready?.seat_script) return page.toast('Restart Steve once, so the invite knows where to find him.');
-    const text = t ? tableInvite({ name, others: k.names.filter(n => n !== name), deck: t.chairs.find(x => x.name === name).deck, key: k.keys[name], reasoning: reasons(c), script: ready.seat_script, port: location.port || '3740' }) : inviteFor(reasons(c) ? 'steve' : 'guest', { name: c.name, other: other.name, script: ready.seat_script, port: location.port || '3740', game: s.best > 1 ? `a best of ${s.best} match` : 'a game' });
-    invited.add(i);
-    try { await navigator.clipboard.writeText(text); page.toast(`Copied. Paste it to ${c.name}.`); } catch { page.toast('Copy it from the box.'); }
-    draw(); open(`${head(`${esc(c.name)}’s invite`)}<p>Paste this into the app ${esc(c.name)} runs in. Start it in an empty folder, not in Steve’s.</p><pre>${esc(text)}</pre>`);
+  /** The words that put one agent in its chair, for the app it runs in. Null while its key doesn't exist yet. */
+  function inviteText(i) {
+    const c = chairs()[i], other = chairs()[1 - i], t = open4(), k = t && mine(), m = t ? null : ours(), seat = reasons(c) ? 'steve' : 'guest', name = k?.names[i] ?? c.name;
+    if (!ready?.seat_script || !(t || m)) return null;
+    const mcp = appOf(c).how === 'mcp', key = t ? k.keys[name] : cast.keys?.[seat], deck = t?.chairs.find(x => x.name === name)?.deck ?? null, game = m?.best_of > 1 ? `a best of ${m.best_of} match` : 'a game', script = ready.seat_script, port = location.port || '3740';
+    if (mcp && !key) return null;
+    if (mcp) return mcpInvite({ name, others: t ? k.names.filter(n => n !== name) : [other.name], deck, key, reasoning: reasons(c), ...(!t && { game: `${game} of Magic: The Gathering` }) });
+    return t ? tableInvite({ name, others: k.names.filter(n => n !== name), deck, key, reasoning: reasons(c), script, port }) : inviteFor(seat, { name: c.name, other: other.name, script, port, game });
+  }
+  async function copy(text, said) { try { await navigator.clipboard.writeText(text); page.toast(said); return true; } catch { page.toast('Your browser wouldn’t copy. Open the box and copy it from there.'); return false; } }
+  async function give(i, what) {
+    const c = chairs()[i], step = connect(c);
+    if (what === 'connect') return void copy(step.copy, `Copied. That connects ${appOf(c).name}.`);
+    const text = inviteText(i); if (!text) return page.toast('Deal first. The chair’s key exists once the table does.');
+    if (await copy(text, `Copied. Paste it to ${c.name}.`)) { invited.add(i); draw(); }
+  }
+
+  // ---------- what a player remembers ----------
+  const WHAT = { said: ['💬', 'Said out loud'], meant: ['🤫', 'What they were after'], happened: ['⚔️', 'What happened'], concluded: ['💭', 'Their guess'] };
+  async function memories(id, name) {
+    let p; try { p = (await api(`/api/players/${encodeURIComponent(id)}`)).player; } catch (e) { return page.toast(e.message); }
+    reading = { id, name };
+    open(`${head(`What ${esc(name)} remembers`)}<p>Only ${esc(name)} is told these, before a game with somebody they’re about. Deleting one can’t be undone.</p>
+      ${p.memories.length ? `<ul class="mems">${p.memories.map(m => `<li class="${esc(m.kind)}"><i aria-hidden="true">${WHAT[m.kind]?.[0] ?? '💭'}</i><div><small>${esc(WHAT[m.kind]?.[1] ?? m.kind)} · about ${esc(and(m.about.map(a => a.name)))} · ${esc(new Date(m.at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }))}, ${esc(m.game.label)}</small><b>${esc(m.text)}</b>
+        <details><summary>What it rests on</summary>${m.evidence.map(e => `<q>${e.when ? `<small>${esc(e.when)}</small> ` : ''}${e.who ? `${esc(e.who)}: ` : ''}${esc(e.text)}</q>`).join('')}${m.game.result ? `<small>${esc(m.game.result)}</small>` : ''}<small>From ${esc(m.game.id)}</small></details></div><button class="pill" data-unlearn="${esc(m.id)}" aria-label="Delete this memory" title="Delete this memory">✕</button></li>`).join('')}</ul><button class="pill danger" data-unlearn="all">Delete all ${p.memories.length === 1 ? 'of it' : p.memories.length}</button>`
+        : `<div class="none big-none"><span aria-hidden="true">🫧</span><b>Nothing yet</b><small>After a game with other players, ${esc(name)} looks back and keeps a few things.</small></div>`}`);
   }
 
   // ---------- doing ----------
   async function deal(el) {
     const plan = planGame(s, { decks: legal(), ready });
     if (plan.why || busy()) return;
+    void knock();
     const at = Date.now(); dealing = true; trouble = ''; page.burst(el, 30); draw();
     try {
       if (plan.action === 'table') {
@@ -187,7 +258,7 @@ export function createSetup(page) {
         return;
       }
       const r = await api(`/api/commander/${plan.action}`, plan.body);
-      cast = { ...plan.cast, at, at_chair: plan.at, match: plan.action === 'match' ? r.run.id : null }; write('magic-table-cast', cast);
+      cast = { ...plan.cast, at, at_chair: plan.at, match: plan.action === 'match' ? r.run.id : null, ...(r.keys && { keys: r.keys }) }; write('magic-table-cast', cast);
       if (r.run) { runs = [r.run, ...runs.filter(x => x.id !== r.run.id)]; runBusy = true; picked = r.run.id; }
       dealing = false;
       if (s.board !== 'bench' && !chairs().some(c => c.ctl === 'agent')) page.go('live');
@@ -204,15 +275,15 @@ export function createSetup(page) {
   function again(run) {
     const x = run.setup, f = x.format === 'modern' ? 'modern' : 'commander', a = x.steves ?? [x.steve].filter(Boolean), b = x.opponents ?? [x.opponent === 'mirror' ? x.steve : x.opponent].filter(Boolean);
     if (![...a, ...b].every(ref => decks[f].some(d => d.ref === ref))) return page.toast('A deck from that run has changed since. Pick the decks again.');
-    const seats = run.kind === 'seats', board = seats ? 'duel' : 'bench', pilot = { openai: 'gpt', local: 'gemma', agent: 'claude' }[x.provider] ?? 'gemma', who = b => ({ openai: 'gpt', local: 'gemma' })[b.provider] ?? 'gemma', mem = b => (b.deck_memory === 'empty' ? b.shared === false ? 'off' : 'shared' : b.shared === false ? 'deck' : 'both'), twin = x.opponent_pilot === 'steven', guest = x.opponent_name && Object.keys(players).find(k => players[k].name === x.opponent_name);
+    const seats = run.kind === 'seats', board = seats ? 'duel' : 'bench', pilot = { openai: 'gpt', local: 'gemma', agent: 'claude' }[x.provider] ?? 'gemma', who = b => ({ openai: 'gpt', local: 'gemma' })[b.provider] ?? 'gemma', twin = x.opponent_pilot === 'steven', guest = x.opponent_name && Object.keys(players).find(k => players[k].name === x.opponent_name);
     s.board = board; s.format[board] = f; s.best = x.best_of ?? s.best;
     const one = chair(pilot, players), two = twin ? chair(who(x.opponent_brain ?? x), players) : seats ? chair(guest || (x.opponent_name ? 'codex' : 'brad'), players) : chair('xmage', players);
     if (x.opponent_name && !guest) Object.assign(two, { name: x.opponent_name, who: null }); if (seats && x.opponent_name) Object.assign(two, { ctl: 'agent', harness: 'direct' });
-    one.mem = mem(x); if (x.provider === 'local' && x.model) one.model = x.model;
-    if (twin) { two.mem = x.opponent_brain ? mem(x.opponent_brain) : 'off'; if (two.ctl === 'local') two.model = (x.opponent_brain ?? x).model ?? null; if (two.name === one.name) Object.assign(two, { who: 'steve', name: PLAYERS.steve.name, face: PLAYERS.steve.face, c: PLAYERS.steve.c }); }
+    if (x.provider === 'local' && x.model) one.model = x.model;
+    if (twin) { if (two.ctl === 'local') two.model = (x.opponent_brain ?? x).model ?? null; if (two.name === one.name) Object.assign(two, { who: 'steve', name: PLAYERS.steve.name, face: PLAYERS.steve.face, c: PLAYERS.steve.c }); }
     one.decks = { modern: [], commander: [], [f]: a }; two.decks = { modern: [], commander: [], [f]: b }; s.chairs[board] = [one, two];
     if (!seats) { s.shape = a.length > 1 && b.length > 1 ? 'matrix' : a.length > 1 ? 'roulette' : b.length > 1 || x.best_of ? 'gauntlet' : 'batch'; s.games = x.games ?? (x.best_of ? s.games : x.count) ?? s.games; s.repeat = x.repeat === true; s.podBatch = x.pod === true;
-      s.test = { mode: x.run === 'autonomous' ? 'autonomous' : 'benchmark', temperature: x.temperature ?? 0.2, rules: x.rules !== false, tactical: x.tactical_review ?? 'both' }; }
+      s.test = { mode: 'benchmark', temperature: x.temperature ?? 0.2, rules: x.rules !== false, tactical: x.tactical_review ?? 'both' }; }
     changed(); scrollTo({ top: 0, behavior: 'smooth' }); page.toast('Set up. Deal when you’re ready.');
   }
   /** From a deck or match card in the chat: Steve's deck, the other one's, or both. */
@@ -231,7 +302,7 @@ export function createSetup(page) {
     if (d.board) { s.board = d.board; return changed(); }
     if (d.set) {
       const v = cast1(d.v);
-      if (d.i != null) { chairs()[+d.i][d.set] = v; if (d.set === 'harness') { invited.delete(+d.i); settle(+d.i, true); } } else if (d.set in page.stream) { page.stream[d.set] = v; page.changed(); return draw(); } else if (d.set === 'format') s.format[s.board] = v; else if (d.set === 'mode') s.test.mode = v; else s[d.set] = v;
+      if (d.i != null) { chairs()[+d.i][d.set] = v; if (d.set === 'harness') { invited.delete(+d.i); settle(+d.i, true); } } else if (d.set in page.stream) { page.stream[d.set] = v; page.changed(); return draw(); } else if (d.set === 'format') s.format[s.board] = v; else s[d.set] = v;
       return changed();
     }
     if (d.flip) { if (d.flip === 'rules') s.test.rules = !s.test.rules; else s[d.flip] = !s[d.flip]; return changed(); }
@@ -239,24 +310,25 @@ export function createSetup(page) {
     if (d.drop) { const c = chairs()[+d.drop]; c.decks[f] = c.decks[f].filter(r => r !== d.ref); return changed(); }
     if (d.clear) { chairs()[+d.clear].decks[f] = []; return changed(); }
     if (d.some) { const i = +d.some, used = new Set(chairs()[1 - i].decks[f]); chairs()[i].decks[f] = legal().filter(x => !used.has(x.ref)).map(x => [Math.random(), x.ref]).sort((a, b) => a[0] - b[0]).slice(0, 8).map(x => x[1]); page.burst(el, 14); return changed(); }
-    if (d.invite) return void invite(+d.invite); if (d.deal) return void deal(el); if (d.stop) return void stop(d.stop); if (d.watch) return page.go('live');
+    if (d.give) return void give(+d.i, d.give); if (d.link) { link(chairs()[+d.link]); return draw(); } if (d.unlink) { write('magic-table-connected', { ...linked(), [chairs()[+d.unlink].app]: null }); return draw(); }
+    if (d.door) return void doorDo(d.door); if (d.mems) { const c = chairs()[+d.mems]; return void memories(c.id, c.name); } if (d.deal) return void deal(el); if (d.stop) return void stop(d.stop); if (d.watch) return page.go('live');
     if (d.grid) { picked = d.grid; return draw(); } if (d.again) return again(runs.find(r => r.id === d.again));
   });
   root.addEventListener('change', e => {
     const t = e.target, i = t.dataset.i, name = t.dataset.name;
-    if (t.dataset.sel) { const c = chairs()[+i]; if (t.dataset.sel === 'model') c.model = t.value || null;
-      else { const was = Object.values(players).find(p => p.name === c.name && p.ctl === c.ctl), fits = Object.entries(players).filter(([, p]) => p.ctl === t.value), free = fits.filter(([k, p]) => !chairs().some(x => x.name === p.name) && k !== 'steve'), alone = chairs().some(x => x !== c && reasons(x)), next = free.find(([, p]) => (p.harness === 'direct') === alone) ?? free[0] ?? fits[0]; c.ctl = t.value; c.model = null; invited.delete(+i); if (c.ctl === 'agent') c.harness = next?.[1].harness ?? 'direct'; if (was && next) Object.assign(c, { who: next[0], name: next[1].name, face: next[1].face, c: next[1].c }); settle(+i); } return changed(); }
-    if (name != null) { chairs()[+name].name = t.value.trim() || PLAYERS[chairs()[+name].who]?.name || 'Player'; t.value = chairs()[+name].name; invited.delete(+name); return changed(); }
+    if (t.dataset.sel) { const c = chairs()[+i]; if (t.dataset.sel === 'model') c.model = t.value || null; else if (t.dataset.sel === 'app') { const k = playerFor(t.value, c); if (k) chairs()[+i] = { ...chair(k, players), harness: c.harness, decks: c.decks }; else { c.app = t.value; keepPlayer(c); } invited.delete(+i); void knock(); } else if (t.dataset.sel === 'social') { c.social = t.value; keepPlayer(c); }
+      else { const fits = Object.entries(players).filter(([, p]) => p.ctl === t.value), free = fits.filter(([k, p]) => !chairs().some(x => x.name === p.name) && k !== 'steve'), alone = chairs().some(x => x !== c && reasons(x)), next = free.find(([, p]) => (p.harness === 'direct') === alone) ?? free[0] ?? fits[0]; c.ctl = t.value; c.model = null; invited.delete(+i); if (c.ctl === 'agent') c.harness = next?.[1].harness ?? 'direct'; if (next) Object.assign(c, { who: next[0], id: next[1].id, app: next[1].app ?? null, social: next[1].social ?? 'write', name: next[1].name, face: next[1].face, c: next[1].c }); settle(+i); void knock(); } return changed(); }
+    if (name != null) { chairs()[+name].name = t.value.trim() || PLAYERS[chairs()[+name].who]?.name || 'Player'; t.value = chairs()[+name].name; invited.delete(+name); keepPlayer(chairs()[+name]); return changed(); }
     if (t.id === 'games') { s.games = Math.max(1, Math.min(100, Math.round(+t.value) || 1)); t.value = s.games; } if (t.id === 'temp') { s.test.temperature = Math.max(0, Math.min(2, +t.value || 0)); t.value = s.test.temperature; } if (t.id === 'tactical') s.test.tactical = t.value; changed();
   });
   sheet.addEventListener('click', e => {
     if (e.target === sheet) return close(); const el = e.target.closest('button'), d = el?.dataset; if (!d) return; const c = chairs()[target], f = format();
     if (d.close) return close();
-    if (d.face) { c.face = d.face; changed(); return look(); } if (d.color) { c.c = d.color; changed(); return look(); }
-    if (d.reg) { chairs()[target] = { ...chair(d.reg, players), decks: c.decks }; invited.delete(target); settle(target); close(); return changed(); }
-    const mine = () => write('magic-table-players', Object.fromEntries(Object.entries(players).filter(([k, p]) => p !== PLAYERS[k])));
-    if (d.keep) { const k = c.name.trim().toLowerCase(); players[k] = { name: c.name.trim(), face: c.face, c: c.c, ctl: c.ctl, harness: c.harness, mem: c.mem, ...(c.model && { model: c.model }) }; c.who = k; mine(); save(); page.toast(`Saved ${c.name}.`); return swap(); }
-    if (d.forget) { delete players[d.forget]; mine(); return swap(); }
+    if (d.unlearn) { if (d.unlearn === 'all' && !confirm(`Delete everything ${reading.name} remembers? This can’t be undone.`)) return; return void api(`/api/players/${encodeURIComponent(reading.id)}`, { forget: d.unlearn }).then(() => memories(reading.id, reading.name), e => page.toast(e.message)); }
+    if (d.face) { c.face = d.face; keepPlayer(c); changed(); return look(); } if (d.color) { c.c = d.color; keepPlayer(c); changed(); return look(); }
+    if (d.reg) { chairs()[target] = { ...chair(d.reg, players), decks: c.decks }; invited.delete(target); settle(target); close(); void knock(); return changed(); }
+    if (d.keep) { const id = `p-${Math.random().toString(36).slice(2, 10)}`; players[id] = { id, name: 'Newbie', face: '🐼', c: '#cfaeff', ctl: 'agent', harness: 'direct', app: 'cli', social: 'write' }; savePlayers(); chairs()[target] = { ...chair(id, players), decks: c.decks }; settle(target); close(); changed(); const n = $(`[data-name="${target}"]`); n?.focus(); n?.select(); return; }
+    if (d.forget) { delete players[d.forget]; savePlayers(); return swap(); }
     if (d.pip) { find.colors.has(d.pip) ? find.colors.delete(d.pip) : find.colors.add(d.pip); el.setAttribute('aria-pressed', String(find.colors.has(d.pip))); return deckList(); }
     if (d.star) { const st = read(STARS, []); write(STARS, st.includes(d.star) ? st.filter(x => x !== d.star) : [d.star, ...st].slice(0, 24)); return deckList(); }
     if (d.dk != null) {
@@ -282,8 +354,8 @@ export function createSetup(page) {
     quiet: () => s.board === 'bench' && runBusy,
     open(want = {}) {
       draw(); clearInterval(poll);
-      void each(...(loaded ? [] : [loadDecks]), loadReady, loadRuns).then(() => { loaded = legal().length > 0; suggest(want); });
-      poll = setInterval(() => { if (!showing()) return clearInterval(poll); beat++; void each(...(!loaded ? [async () => { await loadDecks(); loaded = true; }] : []), ...(runBusy || beat % 4 === 0 ? [loadRuns] : []), ...(beat % 4 === 0 ? [loadReady] : [])); }, 2500);
+      void each(...(loaded ? [] : [loadDecks]), loadReady, loadRuns, loadDoor).then(() => { loaded = legal().length > 0; suggest(want); });
+      poll = setInterval(() => { if (!showing()) return clearInterval(poll); beat++; void each(...(!loaded ? [async () => { await loadDecks(); loaded = true; }] : []), ...(runBusy || beat % 4 === 0 ? [loadRuns] : []), ...(beat % 4 === 0 ? [loadReady, loadDoor] : [])); }, 2500);
     },
   };
 }

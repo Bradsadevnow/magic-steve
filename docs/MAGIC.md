@@ -76,7 +76,7 @@ Every game and every run starts in one place: **🎲 New game** at the Table (`/
 1. **Board.** **Duel** (Modern or Commander), **Commander pod** (four chairs), or **Bench** for lots of games.
 2. **Chairs.** Every chair is set on its own: name, picture, color, deck, **Who plays**, **Thinks with** and **Memory**. **Players** seats a saved player or saves the one in the chair. A chair with no deck gets a random one that nobody else holds.
    - **A model always plays through Steve's reasoning**: Gemma, OSS, GPT or any model Brad runs. There is no switch for it (Brad's rule).
-   - **A coding agent** (Claude, Codex, Gemini) uses Steve's reasoning or plays on its own. **📋 Copy invite** copies the text to paste into its app, with the real command for that chair.
+   - **A coding agent** (Claude, Codex, Gemini) uses Steve's reasoning or plays on its own. Pick its app in the chair. After **Deal**, a paste box for each agent shows up in place of the options, with only what that app needs.
    - **Brad** plays by hand, and **XMage** uses its own AI.
 3. **Match and stream.** One game or best of 3, 5 or 7, then hands, camera corner and table talk.
 
@@ -106,7 +106,7 @@ Games dealt as a Duel or a pod use the benchmark settings: temperature 0.2, both
 
 **Export** (`GET /api/commander/export?run=<id>`) zips the run's record (`commander-runs/<id>.json`) and every game folder it recorded, with Windows' own `tar.exe`, for carrying logs between machines on a flash drive. Unzip it into `data/magic/games` on the review machine.
 
-Completed Autonomous and Coaching games file automatically into the [piloted deck's Workshop archive](#workshop). **Deck memory → Empty** plays without the deck's memory even when it has some, for a play-to-learn arm beside a seeded one. Restore or train memory in Workshop before dealing. See the [Commander learning roadmap](COMMANDER-ROADMAP.md) for the comparison protocol.
+Completed Autonomous and Coaching games file automatically into the [piloted deck's Workshop archive](#workshop). **Parked since December 31, 2026:** New game always asks for empty deck memory and no shared knowledge, and Bench has no Learning mode. The server side below still works. With it, **Deck memory → Empty** plays without the deck's memory even when it has some, for a play-to-learn arm beside a seeded one. Restore or train memory in Workshop before dealing. See the [Commander learning roadmap](COMMANDER-ROADMAP.md) for the comparison protocol.
 
 Stock precons are XMage's Commander sample decks (`commanderPrecons` in [decks.mjs](../server/magic/decks.mjs)). A list is offered when it has 99 cards with its commander on an `SB:` line. Since 2026-12-20, 12 lists that file the commander among 100 main cards are also offered (97 of XMage's 116 files): the face commander comes from `FACE_COMMANDERS` (or, for an unlisted file, the one eligible card covering the deck's identity), and the deal sends XMage the list with that line moved to `SB:`. Still left out: 9 short lists (96 to 99 cards, no commander), 2 partner decks, and 7 loose files outside a set folder. XMage ships no March of the Machine Commander precons (Sidar Jabari's Cavalry Charge among them), though it implements the cards: build those in Workshop.
 
@@ -922,11 +922,41 @@ Everybody at a shared table can talk, and everything said is public (December 31
 - **Kept** in the table's `events.jsonl` as `talk`, `intent` and `aside` (the extra calls, with their tokens).
 - **For a clean comparison,** `talk: false` in the deal leaves every prompt exactly as it was.
 
+### Seats over MCP
+
+Built December 31, 2026. [mcp-seat.mjs](../server/magic/mcp-seat.mjs) lets an app take a chair by MCP. How to connect one: [AGENT-SEAT.md](AGENT-SEAT.md#a-chair-for-an-app-that-connects-by-mcp).
+
+- **The same seat.** The command line and MCP both run [seat-client.mjs](../server/magic/seat-client.mjs), so the text, checks and question numbers are the same. The environment number doesn't change.
+- **Its own port.** 3741, or `STEVE_MCP_PORT`; always the one after the server's unless set. It listens on this computer only and answers `POST /mcp` and nothing else. The cockpit, the logs and the operator's actions aren't there to be reached, even through a tunnel. A request from a web page is refused.
+- **What a key opens** is spelled out in [mcp-doors.mjs](../server/magic/mcp-doors.mjs): one agent's chair. The operator's key, a person's chair and a chair this server plays are refused. A duel's key works for its own match and no later game.
+- **Duels have keys now**, for MCP only. The command line still plays duels without one. Keys are given to the page that dealt and are never written to a record.
+- **Looking isn't sitting.** Only `take_seat` tells a match that a player is ready, so only `wait_for_question` is marked read-only.
+- **Waiting** lasts 45 seconds a call, because a tunnel gives up after two minutes. What a seat was already shown is remembered only once the reply was delivered.
+- **Practice.** The key `practice` opens a made-up question, to test a connection with no game.
+
+### The door for web apps
+
+[tunnel.mjs](../server/magic/tunnel.mjs) opens a Cloudflare quick tunnel to the seats' port when a web player takes a chair, and at no other time. [tools/tunnel.mjs](../tools/tunnel.mjs) keeps it in its own process, so a restart of Steve doesn't change the address. It closes from the page, or two minutes after the seats' port goes silent. The state is in `data/magic/tunnel.json`.
+
+### What players remember
+
+Built December 31, 2026, environment 119 ([player-memory.mjs](../server/magic/player-memory.mjs)). Memory belongs to a player, not to a deck or a chair. It is about people: promises, bluffs, bargains.
+
+- **A player has a permanent ID.** A new name, picture or seat keeps the memories. **New player** starts with none. Claude Code and Claude on the web are two players.
+- **Each chair chooses:** Off, Remembers (reads only), or Remembers and learns. A person and an XMage bot have none.
+- **Before a game** a player is told what it remembers about whoever is at the table, as its own past impressions and never as facts about this game. A model sees it with every question, an agent once.
+- **After a game** it looks back once and keeps at most four things. It sees only its own view: the public log, what was said aloud, and its own private intents. A duel looks back after the match.
+- **Four kinds stay apart:** said, meant, happened, and concluded. Each must name the lines it rests on. The words of those lines, their round or turn, and the result are saved with it. A memory that names a line that player never saw is refused.
+- **No scores.** Nothing counts trust, and nothing acts on a memory but the player.
+- **💭 Read** in a chair opens a player's memories and what each rests on. Any can be deleted, for good.
+
+Files are in `data/magic/players/`, one per player, apart from Steve's own mind. A damaged file turns memory off for that player and is never overwritten.
+
 ### The pod on the page
 
 The board is the same tab as a duel (`/stream.html`): [stream-live.js](../public/js/stream-live.js) `podFrame` reads the table, and [table-seat.js](../public/js/table-seat.js) `podPlay` is the person's side.
 
-- **Dealing** shows a **Copy invite** button in each agent's chair and says who has sat down. The board opens by itself once they all have. **Call it off** and **Stop** use the operator key, which stays in the browser that dealt the table. Any other browser sees only the public board.
+- **Dealing** shows a paste box for each agent and says who has sat down. The board opens by itself once they all have. **Call it off** and **Stop** use the operator key, which stays in the browser that dealt the table. Any other browser sees only the public board.
 - **Layout:** four corners, one player each, with the turn, the last thing done, and the phases or stack across the middle. A person sits bottom left and the others follow clockwise. Someone who is out turns grey.
 - **Playing:** the controls are the duel's, with a button for each opponent when a player can be targeted. The person's hand runs along the bottom, and the stack, the log and the buttons are in a column on the side. **Flag** works; **Freeze** is for duels only.
 - **Hands and reasons** are hidden while a person is playing. When nobody is, or once they are out, the browser that dealt shows every hand and each model's reason. An agent that plays in the same machine shouldn't open that browser's board during its own game.
@@ -947,7 +977,7 @@ Steven is a second instance of Steve's loop, not a second architecture. He gives
 
 **Coordinated termination.** If either seat's loop throws, ends on `bridge_errors` or `decision_cap`, or neither seat decides for 15 minutes (a pause or a pending review doesn't count), the match is aborted. Both loops stop at their next decision, and both bridges are closed 20 seconds later so a loop waiting on the other seat is released. Both records are kept. Each `result.json` (or `failed.json`) gets a `match` block. It is `status: "complete"` only when both seats ended on the game's own end. Otherwise it is `"incomplete"`, with `reason`, `failed_seat`, `failure_kind` (`bridge`, `model`, `harness`, `stall` or `stopped`) and `attribution` from that seat's point of view: its own failure kind, or `opposing_seat` when the failure came from across the table. An incomplete match has no winner, so it is never scored as a loss.
 
-**Memory.** Each chair picks its own. Steven can read his own deck's latest memory and design notes, the shared knowledge, both or neither, and never sees Steve's. He writes nothing: his game has no `workshop` block (so it never joins the deck's history), and it is never filed. Steve's game is filed as usual, but only when the match is complete, and never in a benchmark or a match from New game.
+**Memory.** From New game, only [what players remember](#what-players-remember). The deck memory below is parked. Each chair picks its own. Steven can read his own deck's latest memory and design notes, the shared knowledge, both or neither, and never sees Steve's. He writes nothing: his game has no `workshop` block (so it never joins the deck's history), and it is never filed. Steve's game is filed as usual, but only when the match is complete, and never in a benchmark or a match from New game.
 
 **Scorecard.** `node tools/scorecard.mjs data/magic/games <prefix> --match` also picks up the other seat of each matched game. Each seat is its own group ("Steve seat (vs Steven)", "Steven seat (vs Steve)"), and the FAILURES line counts model call errors and incomplete matches by attribution.
 

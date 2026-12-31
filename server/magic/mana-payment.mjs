@@ -4,6 +4,12 @@ import { restrictionAllows } from './payment-context.mjs';
 const SOURCE_ENTRY = /^p\d+(?::[WUBRGC])?$/u;
 
 export const hasPayment = reply => reply?.mana_plan !== undefined || reply?.auto_tap !== undefined;
+/** Environment 118: "auto_tap": true with no plan only says what happens anyway, so it is no payment request. */
+export const withoutLoneAutoTap = reply => {
+  if (reply?.mana_plan !== undefined || String(reply?.auto_tap) !== 'true') return reply;
+  const { auto_tap: _, ...rest } = reply;
+  return rest;
+};
 export const paymentFields = reply => Object.fromEntries(['mana_plan', 'auto_tap']
   .filter(key => reply?.[key] !== undefined).map(key => [key, reply[key]]));
 
@@ -17,6 +23,8 @@ export function castChoice(p, choice) {
  * plan twice, which passed the main phase, and auto-tap then took Sunken Citadel instead of the basic Forest: one mana
  * short of Primeval Titan (2026-12-30_19-59-51, round 6). Only where one ability is on offer, because the bridge would
  * take the first of several. `taps` says the source taps itself for the ability, so it can't also pay for it.
+ * Environment 118: a keyword repeats its cost in its reminder text ("Level up {1}{G} ({1}{G}: Put a level counter ..."), so
+ * the cost is read only before the parenthesis. Joraga Treespeaker was billed {1}{G}{1}{G} (2026-12-31_18-39-04 #32).
  */
 export function abilityChoice(p, choice) {
   const card = p?.action_type === 'GAME_SELECT' && (p.choices ?? []).find(card =>
@@ -25,7 +33,7 @@ export function abilityChoice(p, choice) {
   const text = String(card.playable_abilities[0]).replace(/<[^>]*>/gu, '');
   const colon = text.search(/:(?!\/\/)/u);
   if (colon < 0 || /^cast\s/iu.test(text)) return null;
-  const paid = text.slice(0, colon), cost = (paid.match(/\{[^}]+\}/gu) ?? []).filter(s => !/^\{[TQE]\}$/u.test(s)).join('');
+  const paid = text.slice(0, colon), cost = (paid.replace(/(\}\s*)\([\s\S]*$/u, '$1').match(/\{[^}]+\}/gu) ?? []).filter(s => !/^\{[TQE]\}$/u.test(s)).join('');
   return cost ? { ...card, mana_cost: cost, ability: true, taps: /\{T\}/u.test(paid) } : null;
 }
 /** The spell or ability a mana plan would pay for. */

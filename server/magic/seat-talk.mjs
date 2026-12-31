@@ -4,7 +4,8 @@
  *
  * Talking is never a move: it answers no question, moves no clock and changes no score. Every line is kept in the match's
  * record, in order, and none is edited or removed. A line is an opponent's words, so whoever reads it is told that it is
- * conversation: it may be a bluff, and it can't give orders. It stays out of Steve's prompts and his memory.
+ * conversation: it may be a bluff, and it can't give orders. In a duel it stays out of Steve's prompts and his memory. A
+ * shared table's players do read it (table-voice.mjs).
  */
 export const LINE_LIMIT = 280;
 /** Plenty for a best of 7; it only stops a runaway script from filling the record. */

@@ -14,7 +14,7 @@ export function blockAttackers(p) {
     const permanent = permanents.get(card.id);
     const rules = [...(card.rules ?? []), ...(permanent?.rules ?? [])];
     return { ...card, name: card.name || permanent?.name || card.id, menace: keyword(rules, 'menace'),
-      flying: keyword(rules, 'flying'), shadow: keyword(rules, 'shadow'), walks: walked(rules, lands),
+      flying: keyword(rules, 'flying'), shadow: keyword(rules, 'shadow'), protection: protectedFrom(rules), walks: walked(rules, lands),
       unblockable: rules.some(rule => UNBLOCKABLE.test(String(rule ?? '').replace(/<[^>]*>/gu, '').trim())) };
   });
 }
@@ -36,6 +36,26 @@ function walked(rules, lands) {
   return null;
 }
 
+const COLORS = { white: 'W', blue: 'U', black: 'B', red: 'R', green: 'G' };
+
+/** The colors a creature has protection from, out of a line that is only keywords: "Protection from black and from green". */
+function protectedFrom(rules) {
+  const found = new Set();
+  for (const rule of rules) {
+    const line = String(rule ?? '').replace(/<[^>]*>/gu, '').replace(/\([^)]*\)/gu, '').trim().replace(/\.$/u, '');
+    const from = /^(?:[a-z' ]+, )*protection from ([a-z, ]+)$/iu.exec(line)?.[1];
+    if (from) for (const color of Object.keys(COLORS)) if (new RegExp(`\\b${color}\\b`, 'iu').test(from)) found.add(color);
+  }
+  return [...found];
+}
+
+/**
+ * Environment 117: the color of this blocker that the attacker is protected from, or null. The bridge sends each
+ * creature's colors now (added for convoke). Blood Artist was said to be able to block Mirran Crusader
+ * (2026-12-31_18-19-44, rounds 4 and 6).
+ */
+const shielded = (blocker, attacker) => attacker.protection?.find(color => String(blocker?.colors ?? '').includes(COLORS[color])) ?? null;
+
 /** "This token can block only creatures with flying." */
 export const fliersOnly = rules => (rules ?? []).some(rule => /\bcan block only creatures with flying\b/iu.test(String(rule ?? '')));
 
@@ -44,8 +64,8 @@ const neverBlocks = blocker => { const r = combatRestriction(blocker, []); retur
 
 /**
  * Why this blocker can't block this attacker, from evasion printed in the rules text XMage sends (granted abilities
- * included), or null. Only what the text establishes: intimidate and protection need colors the board doesn't carry,
- * so they are left to XMage. (Harness audit 2026-12-20: five blocks onto flyers reached the bridge, were refused, and
+ * included), or null. Only what the text establishes: protection from a color is read too, while intimidate and
+ * the other kinds of protection are left to XMage. (Harness audit 2026-12-20: five blocks onto flyers reached the bridge, were refused, and
  * XMage closed the step before the retry, so no block happened.)
  */
 export function evasionError(blocker, attacker) {
@@ -53,6 +73,8 @@ export function evasionError(blocker, attacker) {
   if (neverBlocks(blocker)) return `${blocker.name ?? blocker.id} can't block: its own text says so.`;
   if (attacker.unblockable) return `${attacker.name} can't be blocked.`;
   if (attacker.walks) return `${attacker.name} has landwalk and can't be blocked while you control ${attacker.walks}.`;
+  const color = shielded(blocker, attacker);
+  if (color) return `${attacker.name} has protection from ${color}, and ${blocker.name ?? blocker.id} is ${color}: it can't block it.`;
   if (attacker.flying && !keyword(rules, 'flying') && !keyword(rules, 'reach')) {
     return `${attacker.name} has flying: only a creature with flying or reach can block it, and ${blocker.name ?? blocker.id} has neither.`;
   }
@@ -69,18 +91,18 @@ export function evasionError(blocker, attacker) {
  */
 export function blockOptions(p, choice) {
   const permanent = permanentsOf(p).get(choice?.id);
-  const blocker = { ...choice, rules: [...(choice?.rules ?? []), ...(permanent?.rules ?? [])] };
+  const blocker = { ...choice, colors: permanent?.colors ?? choice?.colors, rules: [...(choice?.rules ?? []), ...(permanent?.rules ?? [])] };
   const attackers = blockAttackers(p);
   if (!attackers.length) return '';
   if (neverBlocks(blocker)) return " — can't block";
   const label = a => `${a.id} ${a.name}`;
   // Lathril (menace) was offered to a player with one creature (2026-12-30_22-21-54, Codex's flag).
   const permanents = permanentsOf(p);
-  const others = blockerChoices(p).filter(c => c.id !== choice?.id).map(c => ({ ...c, rules: [...(c.rules ?? []), ...(permanents.get(c.id)?.rules ?? [])] }));
+  const others = blockerChoices(p).filter(c => c.id !== choice?.id).map(c => ({ ...c, colors: permanents.get(c.id)?.colors ?? c.colors, rules: [...(c.rules ?? []), ...(permanents.get(c.id)?.rules ?? [])] }));
   const alone = a => a.menace && !others.some(c => !evasionError(c, a));
   const no = attackers.filter(a => evasionError(blocker, a) || alone(a));
   if (!no.length) return '';
-  const why = no.map(a => `${label(a)} (${a.unblockable ? "can't be blocked" : a.walks ? `landwalk: you control ${a.walks}` : a.shadow && !keyword(blocker.rules, 'shadow') ? 'shadow' : !evasionError(blocker, a) ? 'menace: it takes two blockers' : a.flying ? 'flying' : 'no flying'})`).join(', ');
+  const why = no.map(a => `${label(a)} (${a.unblockable ? "can't be blocked" : a.walks ? `landwalk: you control ${a.walks}` : shielded(blocker, a) ? `protection from ${shielded(blocker, a)}` : a.shadow && !keyword(blocker.rules, 'shadow') ? 'shadow' : !evasionError(blocker, a) ? 'menace: it takes two blockers' : a.flying ? 'flying' : 'no flying'})`).join(', ');
   const can = attackers.filter(a => !no.includes(a));
   return can.length ? ` — can block ${can.map(label).join(', ')}; can't block ${why}` : ` — can't block any attacker: ${why}`;
 }
@@ -97,7 +119,7 @@ export function blockError(p, pairs) {
     if (extra !== undefined || !blockers.has(blocker) || !attackers.has(attacker)) return `Invalid block assignment: ${pair}.`;
     if (used.has(blocker)) return 'Assign each blocker to at most one attacker. ' + blocker + ' is repeated in ' + pairs.filter(p => p.split(':')[0] === blocker).join(', ') + '. Keep one assignment for that blocker, or use a different available blocker.';
     const choice = blockerChoices(p).find(card => String(card.id ?? card.index) === blocker);
-    const evaded = evasionError({ ...choice, rules: [...(choice?.rules ?? []), ...(permanents.get(choice?.id)?.rules ?? [])] }, attackers.get(attacker));
+    const evaded = evasionError({ ...choice, colors: permanents.get(choice?.id)?.colors ?? choice?.colors, rules: [...(choice?.rules ?? []), ...(permanents.get(choice?.id)?.rules ?? [])] }, attackers.get(attacker));
     if (evaded) return `${evaded} Choose another block for it, or leave it unblocked.`;
     used.add(blocker);
     counts.set(attacker, (counts.get(attacker) ?? 0) + 1);

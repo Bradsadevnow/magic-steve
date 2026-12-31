@@ -8,7 +8,7 @@ import { counterWords, grown, keywords, landLines, landMana, rulesText, shortNam
 /** Faces for the players Brad streams with, for a game that wasn't dealt with faces of its own (table-setup.js). */
 const FACES = {
   steve: ['Steve', '🐱', '#ff8fce'], claude: ['Claude', '🦊', '#ff9f7a'], codex: ['Codex', '🦉', '#7be8cf'], gemini: ['Gemini', '🐬', '#8fb6ff'],
-  gpt: ['GPT', '🐙', '#a6e88f'], oss: ['OSS', '🦝', '#ffcf8a'], gemma: ['Gemma', '🐰', '#cfaeff'], brad: ['Brad', '🎧', '#ffd37a'], steven: ['Steven', '🐈', '#9fd0ff'],
+  gpt: ['GPT', '🐙', '#a6e88f'], oss: ['OSS', '🦝', '#ffcf8a'], gemma: ['Craig', '🐰', '#cfaeff'], brad: ['Brad', '🎧', '#ffd37a'], steven: ['Steven', '🐈', '#9fd0ff'],
 };
 const BOTS = ['#7be8cf', '#8fb6ff', '#ffd37a', '#cfaeff'];
 const BASIC = /^(?:Snow-Covered )?(?:Plains|Island|Swamp|Mountain|Forest|Wastes)$/u;

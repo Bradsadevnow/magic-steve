@@ -2,15 +2,18 @@
  * Pins what a shared table needs before anybody sits down (2026-12-30): each chair's deck, brain and memory, fixed for the
  * whole game. Every chair is asked the same questions. A mix that can't be dealt says why.
  *
- *   { format, chairs: [{ name, deck, plays: 'model' | 'agent' | 'person' | 'bot', harness: 'direct' | 'reasoning' (agents), provider, model, thinking, memory: { deck, knowledge } }] }
+ *   { format, chairs: [{ name, deck, plays: 'model' | 'agent' | 'person' | 'bot', harness: 'direct' | 'reasoning' (agents), provider, model, thinking, memory: { deck, knowledge },
+ *     player: { id, name, app, memory: 'off' | 'read' | 'write' } }] }
  *
- * Memory is off unless a chair asks for it. `deck` reads that deck's own memory and `knowledge` the shared MTG knowledge.
+ * `player` is who sits there and how it uses what it remembers about the others (player-memory.mjs). The page no longer asks for
+ * the older `memory`, which is off unless a chair asks for it: `deck` reads that deck's own memory and `knowledge` the shared MTG knowledge.
  */
 import path from 'node:path';
 import { agentPilot } from './agent-pilot.mjs';
 import { getDeckMemoryRevision } from '../deck-memory.mjs';
 import { getMagicRecallConfig } from '../memory.mjs';
 import { pinCommanderPrompts } from './decide.mjs';
+import { playerCard } from './player-memory.mjs';
 import { tableLaunch } from './launch.mjs';
 import { loadRules } from './rules.mjs';
 import { DEFAULT_TACTICAL_REVIEW } from './tactical-sequence.mjs';
@@ -31,8 +34,11 @@ export async function pinTable(input = {}, { workshop, pinPilot, snapshotKnowled
     if (c.plays === 'agent' && c.harness != null && !['direct', 'reasoning'].includes(c.harness)) throw new Error('An agent plays direct or through the reasoning.');
     if (c.plays === 'model' && !['local', 'openai'].includes(c.provider)) throw new Error(`${name || 'A chair'} needs a brain: a local model or GPT.`);
     const deck = workshop.resolveDeck(c.deck, choices, format);
-    chairs.push({ name, bot, deck, ref: c.deck, asked: c });
+    const player = bot ? null : playerCard(c.player);
+    chairs.push({ name, bot, deck, ref: c.deck, asked: c, ...(player && { player: c.plays === 'person' ? { ...player, memory: 'off' } : player }) });
   }
+  const ids = chairs.flatMap(c => (c.player ? [c.player.id] : []));
+  if (new Set(ids).size < ids.length) throw new Error('One player can’t hold two chairs. Pick somebody else for one of them.');
   if (asked.filter(c => c.plays === 'person').length > 1) throw new Error('One person can sit at this table for now.');   // the page holds one hand
   // Names and seats are checked before any model is asked for.
   tableLaunch(chairs.map(c => ({ name: c.name, bot: c.bot, deckFile: 'pinned later' })), {});

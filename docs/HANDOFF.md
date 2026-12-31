@@ -13,7 +13,27 @@ Updated December 31, 2026. Resume in the **Magic Steve** checkout on branch `age
 - **Fixed as environment 116:** a talk call showed only life and creature counts, so GPT agreed its own Sandwurm Convergence should go; it now names what each player controls. Codex flagged blocks being offered against islandwalk and "can't block and can't be blocked".
 - **Still open:** Selvala, Explorer Returned's Parley isn't offered as a mana ability (Codex's flag). Spectral Searchlight asks who gets the mana more than once per payment.
 - **Not checked:** environment 116 in a live game, and a pod with talk where Brad plays.
-- **Next:** MCP. Try early whether Brad's ChatGPT plan lets a connector make moves.
+
+**Seats over MCP are built (December 31). Same environment, 116; needs a server restart.** What it does: [Seats over MCP](MAGIC.md#seats-over-mcp).
+- **Checked:** three agents play a whole made-up pod over real HTTP and never see another hand; the operator's key and a person's key are refused; a duel's two keys each move only their own chair.
+- **First real game (`2026-12-31_18-19-44_knowledge`, environment 116):** ChatGPT (White Weenie Thalia, direct, over MCP through Brad's tunnel) beat Claude (Rakdos Zombies, through Steve's reasoning) with 3 life left. It mulliganed, played, blocked, talked and got the result. All 95 of Claude's answers were valid the first time.
+- **Fixed after it:** the "Last on the stack" box shared the class `gone` with a pod's eliminated player, so it was drawn huge over the middle of the board. It is `spent` now, and leaves after 7 seconds (Brad asked for a timer). Environment 117: a blocker is no longer offered an attacker with protection from its color. Needs a server restart, no bridge change.
+- **Second real game (`2026-12-31_18-39-04_knowledge`, environment 117):** Claude Code (Elves, through Steve's reasoning) beat Claude on the web (Junk Angels, direct, over MCP) in round 9. The web client played all 14 minutes. Its record holds 56 moves of its own, and the rest were passed for it.
+- **Fixed as environment 118:** level up's cost was counted again from its reminder text, `"auto_tap": true` alone was refused as a broken plan, and a refusal that said to leave the plan out was followed by one that forbade it. The first two together lost a main phase. Needs a server restart, no bridge change.
+- **Not checked:** a pod over MCP in real XMage, and environment 118 in a live game.
+
+**Players, their memory, paste boxes and the door are built (December 31). Environment 119, not committed; needs a server restart, no bridge change.** What it does: [What players remember](MAGIC.md#what-players-remember) and [The door](MAGIC.md#the-door-for-web-apps).
+- **Checked:** all 1,218 tests. In the browser, on a copy of the server with a stand-in for cloudflared: the door opening for ClaudeWeb, a deal, both paste boxes, one player sitting down over MCP, reading and deleting a memory, calling it off, closing the door, and a phone-sized page.
+- **Checked through Brad's real tunnel:** everything but the seats' address answers no ([Security](SECURITY.md)).
+- **First memory:** Claude Code's look back at `2026-12-31_18-39-04_knowledge`, where ClaudeWeb bluffed a Forest. It was written afterwards from the match record, through the same checks as a live one.
+- **First match with memory (`2026-12-31_20-57-52_knowledge` to `2026-12-31_21-09-15_knowledge`, environment 119):** Claude Code (2010 Fauna Shaman, through Steve's reasoning) beat ClaudeWeb (Red Deck Wins, direct, over MCP) 2-1. Both were told their memories, and ClaudeWeb tried its Forest bluff again. Both chats still held the first game, so this doesn't show the memories changed anybody's play. Claude Code's look back saved four memories.
+- **Fixed as environment 120, not committed; needs a bridge build and a server restart:**
+  - A Mana Leak offered as payable with an Island and an Eldrazi Spawn was cancelled one mana short, because the bridge's payment planner left out every source without {T}. It now sacrifices a permanent for its own mana when nothing else can pay.
+  - That cancel was found in a window the runtime passed, and the note was dropped. It is kept for the next question now, planning included.
+  - A direct seat was told its suspended Rift Bolt had been cancelled, because the check counted a card in exile as one that never left.
+- **Known limit:** no seat is offered Arena of Glory's haste mana. In game 2 it wasn't affordable anyway: ClaudeWeb had two lands, and one paid for Boltwave.
+- **Not checked:** environment 120 in a live game, ClaudeWeb's own look back (its connector still listed the tools from before `remember` existed), the page opening the real cloudflared, and its download button.
+- **Next:** polish, then a launcher and keys.
 
 **Four open chairs, stages 3 and 4 (December 30): Brad's own chair and the four-player page. Built, not committed.** New game deals any four players, and the board, buttons and log for a pod are on the page ([the pod on the page](MAGIC.md#the-pod-on-the-page)). No environment or bridge change; the server side needs a restart on any machine that pulls it.
 - **First pod dealt from the page (environment 114):** `data/magic/tables/2026-12-30_23-45-30_table_07dd`. Codex (direct, Jeskai Striker) beat Antigravity (direct, Elven Empire), GPT (`gpt-5.6-terra`, Rebellion Rising) and Claude (direct, Squirreled Away), in that order, in 18 minutes. No incidents: four clean pods in a row. The page opened the board by itself once everyone sat down, drew a 21-creature attack, and came back after a reload in the middle of the game.

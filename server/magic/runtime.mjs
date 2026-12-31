@@ -34,6 +34,8 @@ import { openPair as defaultOpenPair, STEVEN_PORT } from './launch.mjs';
 import { classifyFailure, createPairWatch, matchOutcome } from './pair.mjs';
 import { loadRules, rulesBlock } from './rules.mjs';
 import { COMMANDER_POD_GAME, FORMAT_SPECS, workshopDeckFile } from './workshop.mjs';
+import { createPublicLog } from './table-events.mjs';
+import { weave } from './table-voice.mjs';
 import { acceptSequence, DEFAULT_TACTICAL_REVIEW, tacticalIncludes, tacticalMode } from './tactical-sequence.mjs';
 
 export const RUN_MODES = ['benchmark', 'autonomous', 'coaching'];
@@ -101,6 +103,9 @@ export function brief(row) {
  *   talk                 async ({ id, game, message, table }) -> { reply, reaction }: one chat turn through the
  *                        governed pipeline (table-talk.mjs talkAtTable). Chat never acts and never touches the ledger.
  */
+/** A brain that is told, with every question, what its player remembers about the other one. */
+const remembering = (call, block) => (block ? args => call({ ...args, messages: weave(args.messages ?? [], { block }) }) : call);
+
 export function createMagicRuntime({
   onUpdate = () => {}, onPlay = () => {}, agentQuietMs = AGENT_QUIET_MS, fileGame = null, callModel, resolveModel = async () => 'unknown', bridgeFactory = (url, opts = {}) => createBridge({ url, ...opts }),
   dir = null, log = () => {}, openTable = defaultOpenTable, openPair = defaultOpenPair, pairStallMs = 15 * 60 * 1000, talk = null, recall = null, recallKnowledge = null, snapshotKnowledge = null, lessonsFile = null, prepareWorkshopDeck = workshopDeckFile,
@@ -190,6 +195,7 @@ export function createMagicRuntime({
     const control = {
       onEvent(type, data) {
         if (type === 'speech-history') {
+          g.publicLog?.hear('Steve', data.text);
           g.speechHistory ??= [];
           g.speechSequence = (g.speechSequence ?? 0) + 1;
           g.speechHistory.push({ n: g.speechSequence, text: String(data.text).slice(-6000),
@@ -383,6 +389,7 @@ export function createMagicRuntime({
       ...(workshop?.pilot?.plannerCacheMode && { planner_cache_mode: workshop.pilot.plannerCacheMode }),
       ...(workshop?.promptSha && { prompt_sha256: workshop.promptSha, prompt_library_version: workshop.pinnedPrompts.library.version }),
       ...(opts.calibration && { calibration: true }),
+      ...(workshop?.social?.steve && { social_memory: workshop.social.steve }),   // read with every question, and not part of the saved prompts
       ...(recallConfig ? { recall_config: recallConfig } : {}),
       prompt_mode: promptMode,
       retrieval_mode: retrievalMode,
@@ -413,9 +420,9 @@ export function createMagicRuntime({
       const steveMeta = JSON.parse(fs.readFileSync(metaFile, 'utf8'));
       const match = { id: record.id, seat: 'steve', opponent_seat: 'steven' };
       fs.writeFileSync(metaFile, `${JSON.stringify({ ...steveMeta, opponent: 'steven', ...(across && { opponent_model: across.pilot.model }), match }, null, 2)}\n`);
-      const { id: _id, started_at: _at, workshop: steveWorkshop, matchup: _m, ...shared } = steveMeta;
+      const { id: _id, started_at: _at, workshop: steveWorkshop, matchup: _m, social_memory: _s, ...shared } = steveMeta;
       stevenRecord = createGameRecord({
-        ...shared, seat: 'steven', opponent: 'steve', deck: oppLabel, opponent_deck: deckLabel,
+        ...shared, ...(workshop.social?.guest && { social_memory: workshop.social.guest }), seat: 'steven', opponent: 'steve', deck: oppLabel, opponent_deck: deckLabel,
         match: { id: record.id, seat: 'steven', opponent_seat: 'steve' },
         steven: { deck: { id: workshop.opponent.id, version: workshop.opponent.version }, opponent: { id: workshop.deck.id, version: workshop.deck.version } },
         ...(across && { opponent_model: model, provider: across.pilot.provider, model: across.pilot.model, max_tokens: across.pilot.maxTokens, thinking: across.pilot.thinking,
@@ -435,6 +442,8 @@ export function createMagicRuntime({
       match: null,
     };
     const g = game;
+    // What both players could see, told the way a shared table tells it: no line says what somebody drew (player-memory.mjs).
+    if (versusBrad || versusSteven) { g.publicLines = []; g.publicLog = createPublicLog({ names: ['Steve', guest ?? 'Steven'], publish: line => g.publicLines.push(line) }); }
     const format = workshop?.format === 'modern' ? 'modern' : (opts.format === 'modern' ? 'modern' : 'commander');
     const formatSpec = FORMAT_SPECS[format] ?? FORMAT_SPECS.commander;
     // A box of its own for each game: a match deals one pinned pilot many times, and a closed box stays closed.
@@ -470,6 +479,7 @@ export function createMagicRuntime({
           if (type === 'observation') { s.seatBoard = data.observation.board; s.seatState = { turn: data.observation.turn, phase: data.observation.phase, step: data.observation.step }; s.ledger = data.ledger; }
           if (type === 'pending') { s.pending = { context: data.p.context, message: data.p.message }; s.ledger = data.ledger; }
           if (type === 'decision') { s.decisions.push(data.row); if (s.decisions.length > 8) s.decisions.shift(); s.totals = data.totals; s.ledger = data.ledger; }
+          if (type === 'speech-history') g.publicLog?.hear('Steven', data.text);
           if (type === 'speech-history') s.narration = [...s.narration, ...(data.narration ?? [])].slice(-12);
           if (type === 'plan') { s.plans.push(data.row); if (s.plans.length > 4) s.plans.shift(); s.ledger = data.ledger; }
           changed();
@@ -501,7 +511,7 @@ export function createMagicRuntime({
       const first = { steve: 'Steve', guest: 'Steven' }[workshop.first] ?? null;
       const stevenArgs = {
         ...shared, seatName: 'Steven', bridge: bridgeFactory(table.stevenUrl), record: stevenRecord, control: wrap('steven', stevenControl),
-        ...(across && { callModel: across.pilot.call, knowledgeRevisions: across.library.map(({ id, revision }) => ({ id, revision })) }),
+        callModel: remembering(across?.pilot.call ?? workshop.pilot?.call ?? callModel, workshop.social?.guest), ...(across && { knowledgeRevisions: across.library.map(({ id, revision }) => ({ id, revision })) }),
         first, deckId: his.deckId, deckRevision: workshop.opponent.version ?? null, deckMemoryRevision: his.revision,
         // His deck memory only when his chair asked for it, and only his own deck's. His games are never filed.
         recall: remembers && recall
@@ -565,7 +575,7 @@ export function createMagicRuntime({
       let lost = null;
       // A match says which seat lost the last game (seat-match.mjs); XMage knows the players by name.
       const firstName = workshop?.first === 'steve' ? 'Steve' : workshop?.first === 'guest' ? guest : null;
-      g.brad = createHumanSeat({ bridge: bridgeFactory(table.stevenUrl, ...patient), name: guest, prefs: playPrefs, onChange: playChanged, number, first: firstName,
+      g.brad = createHumanSeat({ bridge: bridgeFactory(table.stevenUrl, ...patient), name: guest, prefs: playPrefs, onChange: playChanged, number, first: firstName, onLog: text => g.publicLog?.hear(guest, text),
         onMove: row => fs.appendFileSync(path.join(g.folder, 'brad-moves.jsonl'), `${JSON.stringify(row)}\n`) });
       const chair = g.brad.run().catch(error => { lost = error; log(error.message); return table.endMatch?.().catch(() => {}); });
       let res, open = null;
@@ -655,7 +665,7 @@ export function createMagicRuntime({
         }
         const shared = {
           designIntent,
-          bridge, callModel: g.mailbox?.ask ?? workshop?.pilot?.call ?? callModel, record, mode: opts.mode, temperature: opts.temperature, maxTokens: opts.max_tokens, log, control, recall: gameRecall,
+          bridge, callModel: remembering(g.mailbox?.ask ?? workshop?.pilot?.call ?? callModel, workshop?.social?.steve), record, mode: opts.mode, temperature: opts.temperature, maxTokens: opts.max_tokens, log, control, recall: gameRecall,
           captureVisibleState: Boolean(workshop), commander: Boolean(workshop), format,
           stackDelayMs: opts.run_mode === 'benchmark' ? 0 : 500,
           sideboard: workshop?.deck?.draft?.sideboard ?? [],

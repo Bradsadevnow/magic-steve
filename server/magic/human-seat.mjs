@@ -235,7 +235,12 @@ export function createHumanSeat({ bridge, name = 'Brad', prefs = {}, onChange = 
         error = why ? refused : refused ?? error;
         if (refused) attackList.drop(); else attackList.answered(p, args);
         const played = why && !refused && isPriority(p) ? (p.choices ?? []).find(c => ['cast', 'activate'].includes(c.action) && [c.id, c.index].some(k => k != null && String(k) === args.choice)) : null;
-        if (played?.id != null) casting = { id: played.id, name: played.name, action: played.action, log };
+        if (played?.id != null) {
+          // Only a card still where it was got cancelled. Four Rift Bolts suspended to exile were called cancelled (2026-12-31).
+          const mine = (p.board ?? table?.players ?? []).find(s => s.is_you);
+          const zone = ['hand', 'exile', 'command_zone'].find(z => mine?.[z]?.some(c => String(c?.id) === String(played.id)));
+          casting = { id: played.id, name: played.name, action: played.action, log, ...(zone && { zone }) };
+        }
         if (gameEnded(sent)) break;
         changed();
         // A refusal can carry a half-built copy of the prompt, so the pending decision is read again.

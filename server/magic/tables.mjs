@@ -81,7 +81,7 @@ export function standings({ names, winner = null, outs = [] }) {
 export function createTables({
   dir = null, openTable = openSeats, play = defaultPlay, bridgeFactory = (url, opts) => createBridge({ url, ...opts }), log = () => {},
   onUpdate = () => {}, busyElsewhere = () => null, recall = null, recallKnowledge = null, deckMemoryItems = null,
-  quietMs = AGENT_QUIET_MS, stallMs = 20 * 60 * 1000, retryMs = 5000, tickMs = 5000, asideMs = 60 * 1000, readEnding = readBridgeEnding,
+  memories = null, quietMs = AGENT_QUIET_MS, stallMs = 20 * 60 * 1000, retryMs = 5000, tickMs = 5000, asideMs = 60 * 1000, readEnding = readBridgeEnding,
 } = {}) {
   let table = null, questions = Date.now();   // question numbers never repeat, so a late answer can't reach another game
   const changed = () => { try { onUpdate(view(null)); } catch { /* a viewer never stops a game */ } };
@@ -139,7 +139,7 @@ export function createTables({
     const upTo = t.talk.length;
     let timer;
     try {
-      const messages = asidePrompt({ name: s.name, why, board: view(null).table?.id === t.id ? view(null).table.board : [], turn: at?.turn, active: at?.active_player, result: t.result, block: talkBlock(t.talk, s.name, s) });
+      const messages = asidePrompt({ name: s.name, why, board: view(null).table?.id === t.id ? view(null).table.board : [], turn: at?.turn, active: at?.active_player, result: t.result, block: [t.social?.recall(s.name), talkBlock(t.talk, s.name, s)].filter(Boolean).join('\n\n') });
       const res = await Promise.race([s.chair.pilot.call({ messages, temperature: t.setup.temperature }), new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('it took too long')), asideMs); })]);
       s.heard = Math.max(s.heard, upTo);
       t.events.emit('aside', { seat: s.name, why, usage: res?.usage ?? null });
@@ -194,7 +194,8 @@ export function createTables({
         s.talking = { block: talkBlock(t.talk, s.name, s), offer: !planning && (s.offered !== key || t.talk.some(l => l.seat !== s.name && l.n > s.heard)) };
         if (!planning) { s.heard = t.talk.length; s.owed = null; if (s.talking.offer) s.offered = key; }
       }
-      const call = Promise.resolve().then(() => pilot.call({ ...args, messages: t.setup.talk ? weave(messages, s.talking) : messages }));
+      const block = [t.social?.recall(s.name), t.setup.talk && s.talking?.block].filter(Boolean).join('\n\n');
+      const call = Promise.resolve().then(() => pilot.call({ ...args, messages: weave(messages, { block, offer: t.setup.talk && s.talking?.offer }) }));
       call.catch(() => {});
       try {
         const res = await Promise.race([call, gone]);
@@ -234,7 +235,7 @@ export function createTables({
       s.record = createGameRecord({ env_version: ENV_VERSION, scheduler: 'shadow', mode: 'knowledge', run_mode: 'benchmark', table: { id: t.id, seat: s.name, chairs: t.chairs.map(c => c.name), try: s.tries, ...(s.tries > 1 && { continues: s.first }) },
         player: s.name, opponent: 'table', deck: s.chair.deck.name, opponent_deck: others.map(o => o.deck.name).join(', '), provider: pilot.provider, model: pilot.model, inference_endpoint: pilot.endpoint ?? null,
         max_tokens: pilot.maxTokens, thinking: pilot.thinking ?? false, temperature: t.setup.temperature, deck_memory: { mode: memory.revision ? 'pinned' : 'empty', deck_id: s.chair.deck.deckId ?? null, revision: memory.revision ?? 0 },
-        knowledge_revisions: library.map(({ id, revision }) => ({ id, revision })), matchup, sequences: t.setup.sequences, policy_mode: 'filtered', bridge: url, ...t.bridge,
+        knowledge_revisions: library.map(({ id, revision }) => ({ id, revision })), matchup, ...(t.social?.recall(s.name) && { social_memory: t.social.recall(s.name) }), sequences: t.setup.sequences, policy_mode: 'filtered', bridge: url, ...t.bridge,
         ...(prompts && { system_prompt_sha: createHash('sha256').update(prompts.system).digest('hex').slice(0, 12) }) }, { dir: path.join(t.folder, 'seats', s.name) });
       s.first ??= s.record.id;
       let res = null, error = null;
@@ -346,6 +347,19 @@ export function createTables({
     }
     // The models may have a last word, once nothing is waiting on them.
     if (t.result?.winner) await Promise.all(t.seats.filter(s => voiced(t, s)).map(async s => { await s.speaking; s.owed = 'over'; await aside(t, s); }));
+    // Then each looks back on the others, once everything has been said (player-memory.mjs).
+    if (t.social && t.result?.winner) await Promise.all(t.seats.filter(s => !s.chair.agent && !s.chair.person && !s.givenUp).map(s => t.social.reflect(s.name, s.chair.pilot.call, { result: resultFor(t, s), parse: text => parseReply(text).reply, log })));
+  }
+
+  const resultFor = (t, s) => (t.result?.winner ? `The game is over. ${t.result.winner === s.name ? 'You won.' : `${t.result.winner} won.`}` : t.busy && t.outs.includes(s.name) ? 'You are out, and the others are still playing.' : 'The game is over, with no winner.');
+  /** What an agent's own seat remembers, and what it may keep from this game. Its chair stays open for that until the next deal. */
+  function memory(key, { remember } = {}) {
+    const t = table, s = seatFor(key), off = { recall: '', question: null };
+    if (!t.social || !s.chair.agent) return off;
+    const over = !t.busy || s.done || t.outs.includes(s.name);
+    if (remember === undefined) return { recall: t.social.recall(s.name), question: over ? t.social.question(s.name, { result: resultFor(t, s) }) : null };
+    if (!over) throw new Error('Look back once your game is over.');
+    return t.social.remember(s.name, remember, { result: resultFor(t, s) });
   }
 
   /** The table's one result, and each seat's own. */
@@ -371,7 +385,7 @@ export function createTables({
     t.events.emit('ended', { ...t.result, text: winner ? `${winner} wins the game.` : 'The game ended with no winner.' }, { audience: 'public' });
   }
   const summary = t => ({ id: t.id, started_at: t.startedAt, env_version: ENV_VERSION, format: t.format, chairs: t.chairs.map(c => ({ name: c.name, plays: c.plays, bot: Boolean(c.bot), deck: c.deck.name, deck_id: c.deck.deckId ?? c.deck.id ?? null, version: c.deck.version ?? null,
-    commander: c.deck.draft?.commander ?? null, ...(c.pilot && { provider: c.pilot.provider, model: c.pilot.model }) })), ...(t.bridge && { bridge: t.bridge }) });
+    commander: c.deck.draft?.commander ?? null, ...(c.player && { player: { id: c.player.id, name: c.player.name, memory: c.player.memory } }), ...(c.pilot && { provider: c.pilot.provider, model: c.pilot.model }) })), ...(t.bridge && { bridge: t.bridge }) });
 
   /** Deals a table that table-deal.mjs has pinned. Resolves at once with the keys; `done` resolves when the game is over. */
   function start({ chairs, format = 'commander', setup = {} }) {
@@ -385,6 +399,8 @@ export function createTables({
       operatorKey: key(), outs: [], incidents: [], activeAt: Date.now(), bridge: null, opened: null,
       publicLog: createPublicLog({ names, publish: line => events.emit('log', line, { audience: 'public' }) }),
       seats: chairs.filter(c => !c.bot).map(chair => ({ name: chair.name, chair, key: key(), status: 'starting', tries: 0, incidents: [], board: null, seenAt: 0, state: null, pending: null, ledger: null, last: null, totals: null, askedAt: null, prefs: { every: false, stops: [] }, givenUp: false, conceded: false, met: false, direct: null, done: false, won: false, heard: 0, intents: [], owed: null, speaking: null, offered: null, concede: async () => false })) };
+    // Each player only ever looks back on what its own seat was shown.
+    if (memories && chairs.some(c => c.player)) t.social = memories.open({ game: id, label: `${{ 2: 'a duel', 3: 'a three-player game', 4: 'a pod' }[chairs.length] ?? 'a game'} of ${format === 'modern' ? 'Modern' : 'Commander'}`, seats: chairs.map(c => ({ seat: c.name, player: c.player ?? null })), history: seat => t.events.since(seat) });
     save(path.join(folder, 'table.json'), summary(t));   // never the keys
     changed();
     t.done = run(t);
@@ -456,5 +472,8 @@ export function createTables({
     return out;
   }
 
-  return { start, stop, view, act, talkHistory, sit: key => { if (seatOf(table, key) !== 'operator') try { seatFor(key); } catch { /* a model's chair sits by itself */ } }, busy: () => Boolean(table?.busy), done: () => table?.done ?? null };
+  /** The agent whose chair a key opens, or null: never the operator, a person or a model this server calls. */
+  const agentSeat = key => (key && table?.seats.find(s => s.key === key && s.chair.agent)?.name) || null;
+
+  return { start, stop, view, act, memory, talkHistory, agentSeat, sit: key => { if (seatOf(table, key) !== 'operator') try { seatFor(key); } catch { /* a model's chair sits by itself */ } }, busy: () => Boolean(table?.busy), done: () => table?.done ?? null };
 }

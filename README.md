@@ -102,7 +102,7 @@ UNSLOTH_API_KEY=only-if-you-use-a-local-model
 
 Then press **Open the Table**, fill the chairs, and press **Deal**.
 
-**To seat a coding agent**, pick it in a chair, press **📋 Copy invite**, and paste the text into the agent's app. [Agents at the table](docs/AGENT-SEAT.md) has the details.
+**To seat a coding agent**, pick it and its app in a chair, press **Deal**, and paste its box into that app. ChatGPT and Claude on the web work too: the page opens a tunnel to the seats, and only to the seats. [Agents at the table](docs/AGENT-SEAT.md) has the details.
 
 **Keep it on your own computer.** The app has no login and listens only on `127.0.0.1`. Games with GPT send the game state to OpenAI and use your API credit.
 

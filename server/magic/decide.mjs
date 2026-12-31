@@ -59,7 +59,7 @@ const handFacts = (c, board) => {
   return out;
 };
 import { lessonLine } from './lessons.mjs';
-import { abilityChoice, castChoice, hasExtraCost, hasPayment, paidChoice, paymentError, paymentFields, planFromSources, setAsidePlan } from './mana-payment.mjs';
+import { abilityChoice, castChoice, hasExtraCost, hasPayment, paidChoice, paymentError, paymentFields, planFromSources, setAsidePlan, withoutLoneAutoTap } from './mana-payment.mjs';
 import { addCosts, additionalCostAsk, costParts as castingParts, describeSpell, partsText, spellFacts, totalCost } from './payment-context.mjs';
 import { magicIdentity } from './identity.mjs';
 import { mulliganLines, openingManaLines } from './opening-mana.mjs';
@@ -454,7 +454,16 @@ export const TABLE_ENV_VERSION = 40;
 // Environment 116, from the first pod with table talk (2026-12-31_16-29-14): a call to talk names each player's permanents (GPT
 // had agreed its own Sandwurm Convergence was the table's problem), and a blocker isn't offered creatures with landwalk it can't
 // stop, or one that "can't block and can't be blocked".
-export const ENV_VERSION = 116;
+// Environment 117, from the first duel over MCP (2026-12-31_18-19-44): Blood Artist was offered as a blocker for Mirran Crusader,
+// which has protection from black. Protection from a color is read against the blocker's colors.
+// Environment 118, from Claude Code against Claude on the web (2026-12-31_18-39-04): a keyword ability's cost isn't counted again
+// from its reminder text (level up), "auto_tap": true alone is no payment request, and a plan refused as "legal, but not
+// supported" can be followed by the cast without a plan, as the refusal advises.
+// Environment 119 (2026-12-31): a player whose memory is on is told, with every question, what it remembers about the others
+// (player-memory.mjs). With memory off, every prompt is what it was in 118.
+// Environment 120, from the best of three between Claude Code and Claude on the web (2026-12-31_21-09-15): a spell the game
+// cancelled is told at the next question he gets, planning included, and not only if the very next window asks him something.
+export const ENV_VERSION = 120;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -3411,6 +3420,7 @@ export function validateReply(reply, p) {
     }
   }
 
+  reply = withoutLoneAutoTap(reply);
   if (hasPayment(reply)) {
     if (reply.attackers != null || reply.blockers != null || reply.amount != null || reply.amounts != null) {
       return { ok: false, error: 'A payment cannot be combined with another action.' };

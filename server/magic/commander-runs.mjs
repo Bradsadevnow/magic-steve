@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -6,7 +6,8 @@ import { COMMANDER_POD_GAME, FORMAT_SPECS, workshopDeckFile } from './workshop.m
 import { loadRules } from './rules.mjs';
 import { getDeckMemoryRevision } from '../deck-memory.mjs';
 import { getMagicRecallConfig } from '../memory.mjs';
-import { ENV_VERSION, pinCommanderPrompts } from './decide.mjs';
+import { ENV_VERSION, parseReply, pinCommanderPrompts } from './decide.mjs';
+import { playerCard } from './player-memory.mjs';
 import { DEFAULT_TACTICAL_REVIEW, tacticalMode } from './tactical-sequence.mjs';
 import { guestName } from './human-seat.mjs';
 import { BEST_OF, createSeatMatch, starts, voidReason } from './seat-match.mjs';
@@ -27,13 +28,15 @@ export function botName(deck, seatNumber) {
 
 export function createCommanderRuns({ magic, workshop, directory, pinPilot, snapshotKnowledge, random = Math.random,
   prepare = workshopDeckFile, readDeckMemory = getDeckMemoryRevision, getRecallConfig = getMagicRecallConfig, pause = delay,
-  rename = fs.renameSync, saveRetryMs = 500, onMatch = () => {} }) {
+  rename = fs.renameSync, saveRetryMs = 500, onMatch = () => {}, memories = null }) {
   let active = null;
   let opening = false;
   let openingCalibration = false;
   let table = null;   // the seats' match, kept after it ends so both can read how it went
   const heard = { steve: null, guest: null };   // the last game each seat was told the ending of
   let talking = null;      // the newest match's run: its talk stays open after the last game
+  let seatKeys = {};   // { steve, guest } for the chairs an agent sits in
+  let social = null;   // what the two players of the newest match remember about each other: { of, seats, happened }
   const talkHeard = { steve: 0, guest: 0 };   // the last line each seat's command printed
   const runDir = () => path.join(directory(), 'commander-runs');
   const busy = () => opening || Boolean(active) || Boolean(magic.current()?.busy);
@@ -391,10 +394,13 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
       const pinned = await pin({ ...input, run: 'benchmark' }, false);
       const { steve, opponent } = pinned.settings.seats;
       const guest = twin ? 'Steven' : pinned.setup.opponent_name ?? 'Brad';
+      const players = { steve: playerCard(input.players?.steve), guest: playerCard(input.players?.guest) };
+      if (players.steve && players.guest && players.steve.id === players.guest.id) throw new Error('One player can’t hold two chairs. Pick somebody else for one of them.');
+      if (guest === 'Brad' && players.guest) players.guest.memory = 'off';   // a person remembers for themselves
       const agent = pinned.setup.provider === 'agent';
       const score = { ref: opponent.ref, name: opponent.name, steve_ref: steve.ref, steve_name: steve.name, steve: 0, opponent: 0, games: [], status: 'playing', round: 1 };
       const run = { id: randomUUID(), kind: 'seats', status: 'running', started_at: new Date().toISOString(), current: null,
-        setup: { ...pinned.setup, best_of: bestOf, count: bestOf, steves: [steve.ref], opponents: [opponent.ref] },
+        ...(players.steve && players.guest && { players }), setup: { ...pinned.setup, best_of: bestOf, count: bestOf, steves: [steve.ref], opponents: [opponent.ref] },
         settings: { ...pinned.settings, seats: { ...pinned.settings.seats, steves: [steve], opponents: [opponent] } },
         matches: [score], games: [], notes: [], talk: [] };
       const seats = createSeatMatch({ id: run.id, bestOf, onChange: () => { try { onMatch(); } catch { /* a viewer never stops a match */ } },
@@ -404,8 +410,26 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
       active = run;
       table = seats;
       talking = run;
+      social = null;
+      if (memories && run.players) {
+        const happened = [], names = { steve: 'Steve', guest }, format = pinned.setup.format === 'modern' ? 'Modern' : 'Commander';
+        const heard = () => [...happened, ...run.talk.map(l => ({ type: 'talk', line: l.n, player: names[l.seat], text: l.text, round: l.round, game: bestOf > 1 ? l.number : null }))];
+        social = { of: names, happened, seats: memories.open({ game: run.id, label: `${bestOf > 1 ? `a best of ${bestOf}` : 'a duel'} of ${format}`, seats: ['steve', 'guest'].map(s => ({ seat: names[s], player: players[s] })), history: heard }) };
+        // Read with every question by a brain that goes through the reasoning. An agent playing direct is told when it sits down.
+        pinned.table.social = { steve: social.seats.recall('Steve'), ...(twin && { guest: social.seats.recall(guest) }) };
+      }
+      // A key for each chair an agent has to come and sit in. Kept here only, never in the run's file or a view.
+      seatKeys = Object.fromEntries([agent && 'steve', !twin && guest !== 'Brad' && 'guest'].filter(Boolean).map(s => [s, randomBytes(18).toString('base64url')]));
       Object.assign(talkHeard, { steve: 0, guest: 0 });
-      void finishRun(run, () => playSeats(run, pinned, seats, score)).catch(console.error).finally(() => seats.over(run.error ?? null));
+      const looking = social;
+      void finishRun(run, () => playSeats(run, pinned, seats, score)).catch(console.error).finally(() => {
+        seats.over(run.error ?? null);
+        if (!looking || !seats.decided()) return;
+        // The brains this server calls look back by themselves; an agent is asked by its own command (seat-client.mjs).
+        const back = (seat, pilot) => looking.seats.reflect(looking.of[seat], pilot.call, { result: matchResult(seat), parse: text => parseReply(text).reply, log: m => console.log(`[memory] ${m}`) });
+        if (!agent) void back('steve', pinned.table.pilot);
+        if (twin) void back('guest', pinned.table.across?.pilot ?? pinned.table.pilot);
+      });
       return run;
     } finally { opening = false; }
   }
@@ -416,6 +440,11 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
       if (!await seats.seated() || run.status !== 'running') break;
       const { record } = await playOne(run, pinned, { steve_deck: score.steve_ref, opponent: score.ref, match: 1 }, starts(seats.view().games));
       const quiet = magic.current()?.quiet ?? null;
+      if (social) {
+        // The last blow lands after both seats stopped listening, so it comes from the end of the game's own log.
+        const lines = [...magic.current()?.publicLines ?? [], ...(magic.current()?.result?.terminal?.ending?.events ?? []).map(text => ({ text }))];
+        for (const l of lines) social.happened.push({ type: 'log', n: social.happened.length + 1, ...l, game: run.setup.best_of > 1 ? seats.view().number : null });
+      }
       const why = voidReason(record, quiet);
       if (why) Object.assign(record, { status: 'interrupted', winner: null, void: why, ...(quiet && { quiet }) });
       seats.scored({ id: record.id, winner: record.winner, why, quiet, error: record.error });
@@ -463,8 +492,28 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
     return { said: line };
   }
 
+  function matchResult(seat) {
+    const m = table?.view(), other = seat === 'steve' ? 'guest' : 'steve';
+    return m?.phase !== 'over' ? '' : m.score[seat] === m.score[other] ? 'The match stopped with nobody ahead.' : `The match is over. You ${m.score[seat] > m.score[other] ? 'won' : 'lost'} it, ${m.score[seat]} to ${m.score[other]}.`;
+  }
+  /**
+   * What one seat's agent remembers about the other player and, once the match is over, what it may keep from it. `remember`
+   * saves. The reasoning's own seat gets no `recall` here, because its prompts carry it already.
+   */
+  function memory({ seat, remember } = {}) {
+    if (!(seat in heard)) throw new Error('Say which seat is looking back: steve or guest.');
+    const who = social?.of[seat], over = table?.view().phase === 'over', agent = seat === 'steve' ? talking?.setup.provider === 'agent' : who !== 'Brad' && who !== 'Steven';
+    if (remember === undefined) return { recall: social && agent && seat === 'guest' ? social.seats.recall(who) : '', question: social && agent && over ? social.seats.question(who, { result: matchResult(seat) }) : null };
+    if (!social || !agent) throw new Error('Nobody at that chair keeps memories.');
+    if (!over) throw new Error('Look back once the match is over.');
+    return social.seats.remember(who, remember, { result: matchResult(seat) });
+  }
+
   /** `talk` is the newest lines, or null when nobody in Steve's chair can hear them. */
   const matchView = () => ({ match: table?.view() ?? null, heard: { ...heard }, talk: talking?.setup.provider === 'agent' ? talking.talk.slice(-80) : null, talk_heard: { ...talkHeard } });
+
+  /** Which chair a key opens, for mcp-seat.mjs. The newest match's keys still work once it is over, to read how it ended. */
+  const seatOf = key => Object.keys(seatKeys).find(s => seatKeys[s] === key) ?? null;
 
   function stop() {
     if (!active) throw new Error('There is no active batch.');
@@ -488,7 +537,7 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
     return { cwd: directory(), names: [path.join('commander-runs', id + '.json'), ...games], label: `run-${run.started_at.slice(0, 16).replace(/[:T]/gu, '-')}-${id.slice(0, 8)}` };
   }
 
-  return { deal, start, startMatch, checkIn, note, say, matchView, stop, list, busy, exportFiles, isActive: () => Boolean(active) || opening,
+  return { deal, start, startMatch, seatKeys: () => ({ ...seatKeys }), seatOf, checkIn, note, say, memory, matchView, stop, list, busy, exportFiles, isActive: () => Boolean(active) || opening,
     isCalibrating() {
       const game = magic.current();
       return openingCalibration || Boolean(game?.busy && game.opts?.calibration);

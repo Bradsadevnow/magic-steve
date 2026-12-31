@@ -13,3 +13,5 @@ Steve binds to `127.0.0.1:3737` by default; Magic Steve's launcher sets port 374
 
 
 Explicit strict payment uses fresh bridge state at the Warden boundary. Its receipts and observations stay in the local game record. The local Gemma smoke uses separate temporary game records. [Delegated execution contract](ARCHITECTURE.md#constraints-on-delegated-execution)
+
+**Magic seats over MCP** listen on a second port, 3741 by default, on `127.0.0.1` only. That port answers `/mcp` and needs a seat key, so it is the only one a tunnel may point at. New game opens a Cloudflare quick tunnel to it when a web player takes a chair. On December 31, 2026, 19 requests for other pages, game files and controls through the public address were all refused, and a made-up key opened nothing. [Seats over MCP](MAGIC.md#seats-over-mcp)

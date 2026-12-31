@@ -55,6 +55,10 @@ import { MAGIC_IDENTITY, magicIdentity } from './magic/identity.mjs';
 import { createCommanderRuns } from './magic/commander-runs.mjs';
 import { createTables } from './magic/tables.mjs';
 import { pinTable } from './magic/table-deal.mjs';
+import { createPlayerMemory } from './magic/player-memory.mjs';
+import { createTunnel } from './magic/tunnel.mjs';
+import { createMcpSeats, createMcpServer } from './magic/mcp-seat.mjs';
+import { duelDoor, tableDoor } from './magic/mcp-doors.mjs';
 import { createWorkshop, workshopRef } from './magic/workshop.mjs';
 import { catalogFile } from './magic/catalog.mjs';
 import { rulesFile } from './magic/rules.mjs';
@@ -139,6 +143,9 @@ const PORT = Number(process.env.PORT || 3737);
 /** Changes on every restart. */
 const BOOT_ID = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 const HOST = process.env.HOST || '127.0.0.1';
+// Seats for apps that speak MCP, on a port of their own: a tunnel pointed at it can't reach the cockpit.
+const MCP_PORT = Number(process.env.STEVE_MCP_PORT || PORT + 1);
+let mcpUp = false;
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -287,7 +294,11 @@ const magic = createMagicRuntime({
 
 /** The Play page's view, with the match around the game. */
 const withMatch = play => ({ ...play, busy: commanderRuns.busy(), ...commanderRuns.matchView() });
+// What each player remembers about the others, in files of its own beside the games. Never part of Steve's mind.
+const playerMemory = createPlayerMemory({ dir: () => path.join(path.dirname(gamesDir()), 'players') });
+const tunnel = createTunnel({ port: MCP_PORT, dir: () => path.dirname(gamesDir()), keeper: path.join(ROOT_DIR, 'tools', 'tunnel.mjs'), instance: BOOT_ID });
 const commanderRuns = createCommanderRuns({
+  memories: playerMemory,
   onMatch: () => broadcast({ type: 'play_update', play: withMatch(magic.across.snapshot()) }),
   magic, workshop, directory: gamesDir, snapshotKnowledge: () => listKnowledge({ domain: 'mtg' }),
   pinPilot: (provider = magicBrain, requestedModel, thinking) => pinCommanderPilot(provider, requestedModel, thinking),
@@ -295,6 +306,7 @@ const commanderRuns = createCommanderRuns({
 // Two to four equal chairs, each with its own brain, plan, hand, record and key (2026-12-30).
 let dealingTable = false;
 const tables = createTables({
+  memories: playerMemory,
   busyElsewhere: () => magic.current()?.busy || commanderRuns.busy() ? 'A game is already being played at the Table.' : null,
   recall: recallMagicMemory, recallKnowledge: situatedKnowledge, deckMemoryItems, log: m => console.log(`[table] ${m}`),
 });
@@ -758,6 +770,7 @@ const server = http.createServer(async (req, res) => {
       local_default: defaultLocalModel(local.models ?? [], getPublicLlmConfig().model),
       openai_model: getOpenAiConfig()?.chatModel ?? null,
       seat_script: path.join(ROOT_DIR, 'tools', 'seat.mjs').replaceAll('\\', '/'),   // for the Table's agent invites
+      mcp_url: mcpUp ? `http://127.0.0.1:${MCP_PORT}/mcp` : null,
     };
     if (reqUrl.searchParams.get('ready') === '1') return sendJson(res, 200, readiness);
     // No page reads a scorecard or recent games from here, so no old game is opened (2026-12-26: it took the server down).
@@ -771,6 +784,7 @@ const server = http.createServer(async (req, res) => {
     const action = pathname.slice('/api/play/'.length);
     try {
       if (req.method === 'GET' && action === 'state') return sendJson(res, 200, { ok: true, play: withMatch(magic.across.snapshot()) });
+      if (req.method === 'GET' && action === 'memory') return sendJson(res, 200, { ok: true, ...commanderRuns.memory({ seat: reqUrl.searchParams.get('seat') }) });
       if (req.method === 'GET' && action === 'peek') return sendJson(res, 200, { ok: true, ...magic.across.peek() });
       // An agent as Steve's brain (2026-12-27): his next question, and its answer. A plan runs longer than a move.
       if (action === 'brain' && req.method === 'GET') return sendJson(res, 200, { ok: true, ...magic.across.brain(), ...commanderRuns.matchView() });
@@ -786,6 +800,7 @@ const server = http.createServer(async (req, res) => {
       // What one seat says to the other (2026-12-29). Never a move.
       if (action === 'say') return sendJson(res, 200, { ok: true, ...commanderRuns.say(body) });
       if (action === 'note') return sendJson(res, 200, { ok: true, ...commanderRuns.note(body) });
+      if (action === 'memory') return sendJson(res, 200, { ok: true, ...commanderRuns.memory({ ...body, remember: body.remember ?? null }) });
       if (action === 'act') return answer(magic.across.act(body.id, body.reply));
       if (action === 'prefs') return answer(magic.across.prefs(body));
       if (action === 'freeze') return answer(magic.across.freeze(body.on));
@@ -805,9 +820,11 @@ const server = http.createServer(async (req, res) => {
     const action = pathname.slice('/api/table/'.length), key = req.headers['x-table-key'] || null;
     try {
       if (req.method === 'GET' && action === 'state') { if (key && tables.view().table) tables.sit(key); return sendJson(res, 200, { ok: true, ...tables.view(key, { since: Number(reqUrl.searchParams.get('since')) || 0 }) }); }
+      if (req.method === 'GET' && action === 'memory') return sendJson(res, 200, { ok: true, ...tables.memory(key) });
       if (req.method === 'GET' && action === 'talk') return sendJson(res, 200, { ok: true, games: tables.talkHistory() });
       if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'Method unavailable.' });
       if (action === 'act') { await tables.act(key, await readJsonBody(req, 64 * 1024)); return sendJson(res, 200, { ok: true }); }
+      if (action === 'memory') return sendJson(res, 200, { ok: true, ...tables.memory(key, { remember: (await readJsonBody(req, 16 * 1024)).remember ?? null }) });
       if (action === 'stop') { await tables.stop(key); return sendJson(res, 200, { ok: true }); }
       if (action === 'deal') {
         if (dealingTable) throw new Error('A table is already being dealt.');
@@ -822,6 +839,24 @@ const server = http.createServer(async (req, res) => {
     } catch (error) {
       return sendJson(res, 400, { ok: false, error: error.message });
     }
+  }
+  // Who sits at the table: what they remember about each other, and the tunnel that lets web apps in (2026-12-31).
+  if (pathname === '/api/tunnel' || pathname === '/api/players' || pathname.startsWith('/api/players/')) {
+    if (!isLocalRequest(req) || (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`)) return sendJson(res, 403, { ok: false, error: 'The table is local only.' });
+    const id = pathname.slice('/api/players/'.length), post = req.method === 'POST';
+    try {
+      if (!post && req.method !== 'GET') return sendJson(res, 405, { ok: false, error: 'Method unavailable.' });
+      if (pathname === '/api/tunnel') {
+        if (!post) return sendJson(res, 200, { ok: true, tunnel: await tunnel.look() });
+        const { action } = await readJsonBody(req, 1024);
+        if (action === 'open' && !mcpUp) throw new Error('The MCP seats aren’t running, so there is nothing to open. Restart Steve, and look at his window if this stays.');
+        if (!['open', 'close', 'install'].includes(action)) throw new Error('A tunnel can be opened, closed or installed.');
+        return sendJson(res, 200, { ok: true, tunnel: await tunnel[action]() });
+      }
+      if (pathname === '/api/players') return post ? sendJson(res, 405, { ok: false, error: 'Method unavailable.' }) : sendJson(res, 200, { ok: true, players: playerMemory.list() });
+      if (post) playerMemory.forget(id, String((await readJsonBody(req, 1024)).forget ?? ''));
+      return sendJson(res, 200, { ok: true, player: playerMemory.read(id) });
+    } catch (error) { return sendJson(res, 400, { ok: false, error: error.message }); }
   }
   if (pathname.startsWith('/api/commander/')) {
     if (!isLocalRequest(req) || (req.headers.origin && req.headers.origin !== `http://${req.headers.host}`)) {
@@ -888,7 +923,7 @@ const server = http.createServer(async (req, res) => {
           return answer({ table: await commanderRuns.deal(body) });
         }
         if (action === 'runs') return answer({ run: await commanderRuns.start(body) });
-        if (action === 'match') return answer({ run: await commanderRuns.startMatch(body) });
+        if (action === 'match') return answer({ run: await commanderRuns.startMatch(body), keys: commanderRuns.seatKeys() });
         if (action === 'stop') return answer({ run: commanderRuns.stop() });
         if (action === 'workshop') return answer({ id: workshop.openStock(body.ref, { format: body.format }).id });
       }
@@ -1664,6 +1699,10 @@ wss.on('connection', (ws) => {
     broadcast({ type: 'presence', state });
   });
 });
+
+const mcpServer = createMcpServer(createMcpSeats({ instance: BOOT_ID, tables: tableDoor(tables), duel: duelDoor({ across: magic.across, runs: commanderRuns }) }));
+mcpServer.on('error', error => { mcpUp = false; console.error(`MCP seats are off: ${error.message}`); });
+mcpServer.listen(MCP_PORT, '127.0.0.1', () => { mcpUp = true; console.log(`  MCP seats: http://127.0.0.1:${MCP_PORT}/mcp`); });
 
 server.listen(PORT, HOST, () => {
   const baseUrl = `http://${HOST}:${PORT}`;

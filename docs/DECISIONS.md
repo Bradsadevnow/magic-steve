@@ -574,3 +574,28 @@ A hand review of the batch found that every useful lesson came from setting the 
 - **Chances to talk follow events**, beside a decision that was being asked anyway. A call only for talking is rare and capped.
 
 **Consequence.** Talk can change how a model plays, which is the point, so it changed the environment (115) and can be turned off for a comparison.
+
+## D-056 MCP exposes seats, not the application (2026-12-31, status: accepted)
+
+**Context.** ChatGPT and other apps without a shell need a way to play, and ChatGPT needs a tunnel from the internet to this computer.
+
+**Decision** (Brad).
+- **MCP is another way to sit down.** It shares the command line's seat code. It has no rules or views of its own.
+- **It has its own port with one address**, so a tunnel can't expose the cockpit by mistake.
+- **A seat key is the only authority.** It travels as a tool argument, since ChatGPT can't send a custom header. The key therefore shows in that chat; it opens one chair for one game or match.
+- **The tunnel is Brad's to open and close.** The server never starts one. The launcher asks each time, and no answer means no. *Replaced the same day by D-057.*
+
+**Consequence.** Anyone holding a seat key while a tunnel is open can play that chair. They can't see another hand or stop the table.
+
+## D-057 Players keep their own memories, and seating a web player opens the door (2026-12-31, status: accepted)
+
+**Context.** Deck memory taught cards, not people. Pasting commands and opening a tunnel by hand made every game a chore.
+
+**Decision** (Brad).
+- **Memory belongs to a persistent player**, off, read-only or read and write. Deck memory is parked, not deleted.
+- **A reflection sits on its evidence.** What was said, meant, happened and concluded stay apart, and the lines are kept with it.
+- **Saved without review**, apart from Steve's mind, with a page to read and delete.
+- **The runner gives each player its paste box.** Pick players and seats, deal, paste.
+- **Seating a web player is the yes to a tunnel.** It reaches only the seats' port, and the page shows it and can close it.
+
+**Consequence.** The free address changes each session, and the page says so. A player can be wrong about another and carry it into the next game, which is the point.
