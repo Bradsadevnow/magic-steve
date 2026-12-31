@@ -29,7 +29,6 @@ body.shell-enabled #workspace[data-view="table"] > #table-panel {
 
 /* Consistent heading hierarchy: playful Shantell Sans for destination headings only */
 body.shell-enabled #memory-dreams-title,
-body.shell-enabled #knowledge-title,
 body.shell-enabled #nerdstats-title,
 body.shell-enabled #settings-title,
 body.shell-enabled #table-title {

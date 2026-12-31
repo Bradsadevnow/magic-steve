@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import {
-  conditionsFor, rerenderDecision, ledgerFromPrompt, openingConditions, parseArgs, quadrant, rebuildPrompt, replay, scoreMove, summarize, summarizeThinking,
+  conditionsFor, rerenderDecision, openingConditions, parseArgs, rebuildPrompt, replay, scoreMove, summarize, summarizeThinking,
 } from '../tools/replay-decisions.mjs';
 
 const RECORDED = [
@@ -21,29 +21,25 @@ const RECORDED = [
   '=== LEGAL CHOICES (answer with the quoted id after the arrow) ===', '"p46" → Beast Whisperer', '"p48" → Marwyn',
 ].join('\n');
 
-test('a recorded prompt keeps everything but its recall and coaching, and takes new lessons where a game puts them', () => {
-  const empty = rebuildPrompt(RECORDED, '');
+test('a recorded prompt keeps everything but its coaching, and drops its old lessons only when asked', () => {
+  const empty = rebuildPrompt(RECORDED, { lessons: false });
   assert.doesNotMatch(empty, /RECALLED LESSONS|an old lesson|COACHING|Brad: block/u);
   assert.match(empty, /^=== GOALS & PLANS ===[\s\S]*=== DOMAIN KNOWLEDGE ===[\s\S]*=== DECISION ===[\s\S]*"p48" → Marwyn$/u);
-  const swapped = rebuildPrompt(RECORDED, '- Marwyn turns elves into mana');
-  assert.match(swapped, /Ramp early\n\n=== RECALLED LESSONS ===\n- Marwyn turns elves into mana\n\n=== DECISION ===/u);
-  assert.deepEqual(ledgerFromPrompt(RECORDED).entries.map(e => [e.kind, e.versions[0].text]),
-    [['goal', 'Win the current game'], ['strategy', 'Go wide with elves, then swing']]);
+  const kept = rebuildPrompt(RECORDED);
+  assert.match(kept, /Ramp early\n\n=== RECALLED LESSONS ===\n- an old lesson from the game\n\n=== DECISION ===/u);
+  assert.doesNotMatch(kept, /Brad: block/u);
 });
 
-test('the condition grid skips recall styles when memory is empty, and moves score against the answer key', () => {
+test('the condition grid, and moves scored against the answer key', () => {
   const grid = conditionsFor(parseArgs([]));
-  assert.equal(grid.length, 6, 'empty × 2 prompts + recorded × 2 recall × 2 prompts');
-  assert.deepEqual(grid.filter(c => c.memory === 'empty').map(c => c.recall), ['-', '-']);
-  const counted = conditionsFor({ memory: ['empty', 'recorded'], recall: ['situated'], prompt: ['modular'], memories: [1, 4] });
-  assert.deepEqual(counted.map(c => [c.memory, c.shown ?? null]), [['empty', null], ['recorded', 1], ['recorded', 4]], 'memory counts vary only with memory on');
+  assert.deepEqual(grid.map(c => [c.memory, c.prompt]), [['recorded', 'modular'], ['recorded', 'monolithic']]);
+  assert.equal(conditionsFor({ memory: ['empty', 'recorded'], prompt: ['modular'], interventions: ['baseline', 'planning'] }).length, 4);
+  assert.throws(() => conditionsFor({ memory: ['main@7'], prompt: ['modular'] }), /Deck memory is retired/u);
+  assert.throws(() => conditionsFor({ memory: ['recorded'], prompt: ['modular'], interventions: ['recall'] }), /baseline, planning, feasibility or all/u);
   assert.equal(scoreMove({ verb: 'mtg_choose', args: { choice: 'p48' } }, [{ choice: 'p48' }]), 'right');
   assert.equal(scoreMove({ verb: 'mtg_choose', args: { blockers: 'p5:p1,p6:p1' } }, [{ blockers: 'p6:p1, p5:p1' }]), 'right', 'blocks are a set');
   assert.equal(scoreMove(null, [{ choice: 'p48' }]), 'wrong', 'an illegal or unreadable reply is a wrong move');
   assert.equal(scoreMove({ args: { choice: 'p46' } }, undefined), 'unscored');
-  assert.equal(quadrant(true, 'right'), 'transfer candidate');
-  assert.equal(quadrant(false, 'wrong'), 'acquisition or retrieval');
-  assert.equal(quadrant(null, 'right'), null);
 });
 
 test('a replay asks the recorded question under each condition and records what changed', async (t) => {
@@ -59,59 +55,38 @@ test('a replay asks the recorded question under each condition and records what 
     prompt: RECORDED, attempts: [{ n: 1, move: { verb: 'mtg_choose', args: { choice: 'p48' } } }] };
   fs.writeFileSync(path.join(games, id, 'decisions.jsonl'), `${JSON.stringify({ n: 1, message: 'pass' })}\n${JSON.stringify(row)}\n`);
 
-  const recallCalls = [];
-  const recall = async (text, opts) => {
-    recallCalls.push(opts);
-    return { revision: opts.pinnedRevision, algorithm: opts.recallConfig.algorithm, candidates: 2,
-      memories: [{ id: 57, key: 'marwyn', fact: 'Marwyn turns elves into mana for Lathril.' }],
-      details: [{ id: 57, bucket: 'topic', score: 3 }] };
-  };
   const seen = [];
-  // The mock picks Marwyn only when the lesson about her is in the prompt, so the conditions differ.
+  // The mock picks Marwyn only when the old lesson is in the prompt, so the conditions differ.
   const callModel = async ({ messages }) => {
     seen.push(messages);
-    const pick = messages[1].content.includes('Marwyn turns elves') ? 'p48' : 'p46';
+    const pick = messages[1].content.includes('an old lesson') ? 'p48' : 'p46';
     return { content: JSON.stringify({ choice: pick, why: 'test' }), usage: { prompt_tokens: messages[0].content.length } };
   };
-  const scenarios = [{ id: 's01', game: id, n: 29, correct: [{ choice: 'p48' }], relevant_memories: [57] }, { id: 's02', game: id, n: 1 }];
-  const results = await replay({ scenarios, conditions: conditionsFor({ memory: ['empty', 'recorded'], recall: ['situated', 'semantic'], prompt: ['modular', 'monolithic'] }),
-    gamesDir: games, callModel, recall, deckCards: () => ['Lathril, Blade of the Elves'], recallDefaults: () => ({ weights: { relevance: 1 } }) });
+  const scenarios = [{ id: 's01', game: id, n: 29, correct: [{ choice: 'p48' }] }, { id: 's02', game: id, n: 1 }];
+  const results = await replay({ scenarios, conditions: conditionsFor({ memory: ['empty', 'recorded'], prompt: ['modular', 'monolithic'] }), gamesDir: games, callModel });
 
-  assert.equal(results.length, 7, '6 conditions for s01, and an error line for the decision with no prompt');
+  assert.equal(results.length, 5, '4 conditions for s01, and an error line for the decision with no prompt');
   assert.match(results.at(-1).error, /no recorded prompt/u);
   const empty = results.filter(r => r.memory === 'empty');
-  assert.ok(empty.every(r => r.score === 'wrong' && r.quadrant === 'acquisition or retrieval' && r.recalled.length === 0));
+  assert.ok(empty.every(r => r.score === 'wrong'));
   const trained = results.filter(r => r.memory === 'recorded');
-  assert.ok(trained.every(r => r.score === 'right' && r.quadrant === 'transfer candidate' && r.result === 'legal'));
-  assert.deepEqual(recallCalls.map(c => [c.pinnedRevision, c.recallConfig.algorithm, c.deckId]),
-    [[7, 'situated', 'workshop:deck1'], [7, 'semantic', 'workshop:deck1']], 'recall runs once per recall style, at the game’s pinned revision');
-  assert.equal(recallCalls[0].situated.activeStrategy, 'Go wide with elves, then swing', 'the strategy, not the bare win goal (M-17)');
+  assert.ok(trained.every(r => r.score === 'right' && r.result === 'legal'));
   assert.deepEqual(trained[0].recorded_choice, { verb: 'mtg_choose', args: { choice: 'p48' } });
   const systems = new Set(seen.map(m => m[0].content));
   assert.ok(systems.size >= 2, 'modular and monolithic send different system prompts');
   assert.ok(seen.every(m => !m[1].content.includes('Brad: block')), 'coaching from the recorded game never reaches the replay');
 
   const table = summarize(results);
-  assert.match(table, /\| empty · - · modular \| 1 \| 0 \| 1 \| 0 \| 1\/1 \|/u);
-  assert.match(table, /\| recorded · semantic · monolithic \| 1 \| 1 \| 0 \| 0 \| 1\/1 \| \d+ \| transfer candidate: 1 \|/u);
+  assert.match(table, /\| empty · modular \| 1 \| 0 \| 1 \| 0 \| 1\/1 \|/u);
+  assert.match(table, /\| recorded · monolithic \| 1 \| 1 \| 0 \| 0 \| 1\/1 \| \d+ \|/u);
   assert.match(table, /- s02: decision 1 of .* has no recorded prompt/u);
 
   fs.writeFileSync(path.join(games, id, 'calibration.jsonl'), JSON.stringify({ ...row, n: 30, calibration_system: 'Captured system prompt' }) + '\n');
   const [trial] = await replay({ scenarios: [{ id: 'held-move', game: id, n: 30 }],
-    conditions: [{ memory: 'recorded', recall: 'situated', prompt: 'recorded' }],
-    gamesDir: games, callModel, recall, deckCards: () => [], rerender: false, recallOverride: { weights: { semantic: 2 } } });
+    conditions: [{ memory: 'recorded', prompt: 'recorded' }],
+    gamesDir: games, callModel, rerender: false });
   assert.equal(trial.result, 'legal');
   assert.equal(seen.at(-1)[0].content, 'Captured system prompt');
-  assert.equal(recallCalls.at(-1).recallConfig.weights.semantic, 2);
-  const recordedLessons = ['=== RECALLED LESSONS ===', 'Things you remember:', '- [m9] first', '- [m11] second'].join('\n');
-  fs.writeFileSync(path.join(games, id, 'calibration.jsonl'), JSON.stringify({ ...row, n: 30, calibration_system: 'Exact system',
-    prompt: `=== DECISION ===\nChoose an Elf\n\n${recordedLessons}` }) + '\n');
-  const [capped] = await replay({ scenarios: [{ id: 'held-move', game: id, n: 30 }],
-    conditions: [{ memory: 'shown', recall: '-', prompt: 'recorded', shown: 1 }],
-    gamesDir: games, callModel, recall, deckCards: () => [], rerender: false });
-  assert.deepEqual(capped.recalled, [9]);
-  assert.equal(capped.recall_info.source, 'live injection order');
-  assert.doesNotMatch(capped.user_prompt, /second/);
 });
 
 test('a replay redraws the decision with today\'s renderer and repairs the recorded recent turns', () => {
@@ -140,8 +115,8 @@ test('tactical replays can compare independent valuation and sequence arms again
     visible_state: { board: [{ is_you: true, name: 'Steve', life: 4, battlefield: [blocker] },
       { is_you: false, name: 'Mage', life: 20, battlefield: [attacker] }] } }) + '\n');
   const results = await replay({ scenarios: [{ id: 'combat', game: id, n: 1, correct: [{ blockers: 'p1:p2' }] }],
-    conditions: ['off', 'sequence', 'valuation', 'both'].map(tactical => ({ memory: 'recorded', recall: 'situated', prompt: 'recorded', exact: true, tactical })),
-    gamesDir: games, callModel: async () => ({ content: '{"blockers":"p1:p2"}' }), deckCards: () => [] });
+    conditions: ['off', 'sequence', 'valuation', 'both'].map(tactical => ({ memory: 'recorded', prompt: 'recorded', exact: true, tactical })),
+    gamesDir: games, callModel: async () => ({ content: '{"blockers":"p1:p2"}' }) });
   assert.equal(results[0].user_prompt, prompt);
   // Environment 80: the sequencing how-to shows only while a line is set; this decision has none.
   assert.doesNotMatch(results[1].user_prompt, /=== SEQUENCING ===/);
@@ -185,9 +160,7 @@ test('the opening matrix isolates its settings and walks intervening observation
   const folder = path.join(games, id);
   fs.mkdirSync(folder);
   const writeRows = (name, rows) => fs.writeFileSync(path.join(folder, name), rows.map(row => JSON.stringify(row)).join('\n') + '\n');
-  const meta = { deck: 'Test Elves', mode: 'knowledge', max_tokens: 300, recall_config: {
-    context: { decisionMemories: 4, planningMemories: 6, knowledgeNodes: 6 },
-  }, workshop: { deck_id: 'fixture', deck_memory: { revision: 129, branch: 'main' } } };
+  const meta = { deck: 'Test Elves', mode: 'knowledge', max_tokens: 300, workshop: { deck_id: 'fixture' } };
   writeRows('meta.json', [meta]);
   const hand = [{ name: 'Swamp', type: 'Land' }, { name: 'Test Elf', mana_cost: '{G}', type: 'Creature' }];
   const board = [{ name: 'Steve', is_you: true, hand, battlefield: [] }];
@@ -201,21 +174,16 @@ test('the opening matrix isolates its settings and walks intervening observation
   writeRows('decisions.jsonl', rows);
   writeRows('observations.jsonl', [1, 2, 3, 4].map(revision => ({ observation: `O${revision}`, revision, board, left_battlefield: [], turn: revision >= 3 ? 1 : 0 })));
   const bytes = fs.readdirSync(folder).map(file => fs.readFileSync(path.join(folder, file), 'utf8'));
-  const recallArgs = [];
   const trials = await replay({ gamesDir: games, scenarios: [{ id: 'keep', game: id, n: 3 }, { id: 'first-main', game: id, n: 4, planningCheckpoint: true }],
-    conditions: openingConditions(), repeats: 2, recall: async (_, args) => { recallArgs.push(args); return { memories: [], details: [] }; },
-    deckCards: () => [], callModel: async ({ messages, maxTokens }) => ({
+    conditions: openingConditions(), repeats: 2, callModel: async ({ messages, maxTokens }) => ({
       content: maxTokens === 600 ? '{"ops":[]}' : '{"choice":"no","why":"test"}', usage: { prompt_tokens: messages[1].content.length },
     }) });
   const arm = name => trials.find(row => row.n === 3 && row.intervention === name);
-  assert.equal(trials.length, 16);
+  assert.equal(trials.length, 12, '4 arms on the keep, the 2 that plan on the first main, twice each');
   assert.equal(arm('baseline').messages[1].content, prompt);
   assert.equal(arm('baseline').prompt_diff.system_reference, 'reconstructed');
-  assert.deepEqual(arm('cap').config_diff, [{ key: 'decisionMemories', before: 4, after: 20 }]);
-  assert.deepEqual(arm('recall').config_diff.map(d => d.key), ['procedureLanes']);
-  assert.deepEqual(arm('all').config_diff.map(d => d.key), ['decisionMemories', 'procedureLanes', 'keptHandTrigger', 'feasibility']);
+  assert.deepEqual(arm('all').config_diff.map(d => d.key), ['keptHandTrigger', 'feasibility']);
   assert.deepEqual(arm('feasibility').prompt_diff.user.map(d => d.section), ['OPENING HAND MANA']);
-  assert.ok(recallArgs.some(args => args.topicLimit === 4 && args.situated.procedureLanes && !args.situated.applicability));
   const planning = trials.find(row => row.n === 4 && row.intervention === 'planning');
   assert.deepEqual(planning.planning_trace.at(-1).observations.map(o => o.id), ['O3', 'O4']);
   assert.equal(planning.planning_trace.at(-1).messages[0].role, 'system');

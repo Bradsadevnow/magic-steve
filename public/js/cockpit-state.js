@@ -12,7 +12,7 @@ const CHANNEL_NAME = 'magic-steve-cockpit';
 
 export const WORKSPACES = Object.freeze([
   { id: 'play', label: 'Play', icon: '🃏', question: "What's happening in the game?", view: 'table' },
-  { id: 'cognition', label: 'Cognition', icon: '✦', question: 'What is Steve thinking and trying to accomplish?', view: 'knowledge' },
+  { id: 'cognition', label: 'Cognition', icon: '✦', question: 'What is Steve thinking and trying to accomplish?', view: 'cognition' },
   { id: 'review', label: 'Review', icon: '🔍', question: 'Why did something happen, and what actually happened?', view: 'memory-dreams' },
   { id: 'workshop', label: 'Workshop', icon: '🛠', question: 'How can this deck be improved?', view: 'workshop' },
   { id: 'laboratory', label: 'Laboratory', icon: '📊', question: 'Is the architecture improving performance?', view: 'nerdstats' },
@@ -21,7 +21,7 @@ export const WORKSPACES = Object.freeze([
 
 export const WORKSPACE_BY_VIEW = Object.freeze({
   table: 'play',
-  knowledge: 'cognition',
+  cognition: 'cognition',
   'memory-dreams': 'review',
   workshop: 'workshop',
   nerdstats: 'laboratory',

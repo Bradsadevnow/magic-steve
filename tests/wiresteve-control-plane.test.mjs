@@ -8,7 +8,7 @@ import {
   auditPolicyCompliance, observeDecisionTypes, resolvePolicies, verifyExceptionRequest, WIRESTEVE_VERSION,
 } from '../server/magic/scheduler.mjs';
 import { protectedManaGuidance, renderTurnFeasibility, turnFeasibility } from '../server/magic/decide.mjs';
-import { boardFacts, situationTags } from '../server/knowledge-context.mjs';
+import { boardFacts, situationTags } from '../server/magic/board-tags.mjs';
 import { playGame } from '../server/magic/play.mjs';
 import { decisionSnapshot } from '../public/js/mind-snapshot.js';
 import { plannerModel } from '../public/js/planner-feed.js';
@@ -149,15 +149,11 @@ test('WireSteve resolves MATCH, SKIP, and UNKNOWN without collapsing missing tel
     snapshotId: 8801,
     gameSeq: 44,
     policyMode: 'filtered',
-    knowledgeRouting: 'planner_only',
-    deckMemoryRevision: 84,
-    knowledgeRevisions: [{ id: 'k_lethal', revision: 1 }],
   });
 
   assert.equal(trace.resolver_version, WIRESTEVE_VERSION);
   assert.equal(trace.versions.state_revision, 12);
   assert.equal(trace.versions.ledger_revision, ledger.revision);
-  assert.equal(trace.versions.deck_memory_revision, 84);
 
   const byId = Object.fromEntries(trace.entries.map(e => [e.id, e]));
   assert.equal(byId.policy1.outcome, 'MATCH', 'combat + declare_attackers + p4 visible all established');
@@ -264,7 +260,7 @@ test('lifetime cascades bound policies and expires turn policies, incrementing l
   assert.equal(afterAbandon.entries.find(e => e.id === 'policy1').status, 'abandoned', 'objective-bound policy closed in cascade');
 });
 
-test('playGame routes domain knowledge exclusively to Planner when knowledgeRouting is planner_only and filters Executor policies in filtered mode', async () => {
+test('playGame filters Executor policies in filtered mode, and neither prompt carries deck memory or domain knowledge', async () => {
   const rows = { observations: [], decisions: [], plans: [] };
   const record = {
     observation: r => rows.observations.push(r),
@@ -294,7 +290,6 @@ test('playGame routes domain knowledge exclusively to Planner when knowledgeRout
   };
 
   const seenPrompts = [];
-  const recallCalls = [];
   const replies = [
     JSON.stringify({
       ops: [
@@ -325,41 +320,24 @@ test('playGame routes domain knowledge exclusively to Planner when knowledgeRout
     commander: true,
     sideboard: [{ count: 1, name: 'Ensnaring Bridge' }],
     policyMode: 'filtered',
-    knowledgeRouting: 'planner_only',
-    deckMemoryRevision: 15,
-    knowledgeRevisions: [{ id: 'k_hold', revision: 3 }],
     callModel: async ({ messages }) => {
       seenPrompts.push(messages.at(-1).content);
       return { content: replies.shift() };
     },
-    recall: async (_q, opts) => {
-      recallCalls.push(opts?.situated?.decisionType ?? 'unknown');
-      return { memories: [], details: [] };
-    },
-    recallKnowledge: async () => ({
-      nodes: [{ id: 'k_hold', revision: 3, title: 'Hold removal', principle: 'Save removal for high-impact threats.', standing: 'supported' }],
-      rendered: 'Domain knowledge you have learned:\n- [k_hold@r3 · SUPPORTED · r3] Hold removal: Save removal for high-impact threats.',
-      details: [{ id: 'k_hold', rank: 1 }],
-    }),
   });
 
   assert.equal(seenPrompts.length, 2);
-  // Environment 24: casting at priority is typed priority (it was "choice" because XMage asks it through GAME_SELECT).
-  assert.deepEqual(recallCalls, ['priority'], 'Commander Planner never calls experiential deck memory; only Decision Engine does');
-  assert.equal(rows.plans[0].recall, undefined, 'Commander planning row records no deck memory recall');
   const [plannerUserPrompt, executorUserPrompt] = seenPrompts;
   assert.match(plannerUserPrompt, /=== SIDEBOARD \/ WISHBOARD ===[\s\S]*1× Ensnaring Bridge/, 'Planner sees sideboard wishboard targets');
   // Environment 80: a decision lists the sideboard only when a card in view reaches outside the game.
   assert.doesNotMatch(executorUserPrompt, /=== SIDEBOARD \/ WISHBOARD ===/, 'Executor has no card that reaches the sideboard');
-  assert.match(plannerUserPrompt, /=== DOMAIN KNOWLEDGE ===/, 'Planner receives domain knowledge');
-  assert.ok(!executorUserPrompt.includes('=== DOMAIN KNOWLEDGE ==='), 'Executor does NOT receive raw domain knowledge in planner_only mode');
+  for (const prompt of seenPrompts) assert.doesNotMatch(prompt, /=== (DOMAIN KNOWLEDGE|RECALLED LESSONS|DECK DESIGN INTENT) ===/, 'retired with deck memory (D-058)');
   assert.match(executorUserPrompt, /policy1 \[T2 P2 forbid .*src k_hold@r3\]: Hold Poison the Cup/, 'MATCHed policy1 routed to Executor');
   assert.ok(!executorUserPrompt.includes('policy2'), 'SKIPped blocking policy2 omitted from precombat main Executor prompt');
 
   const d = rows.decisions[0];
   assert.ok(d.policy_trace);
   assert.equal(d.policy_trace.policy_mode, 'filtered');
-  assert.equal(d.policy_trace.knowledge_routing, 'planner_only');
   assert.deepEqual(d.policy_trace.counts, { match: 1, skip: 1, unknown: 0, total: 2 });
   assert.equal(d.plan_check[0].verdict, 'consistent');
   assert.deepEqual(d.plan_check[0].sources, ['k_hold@r3']);

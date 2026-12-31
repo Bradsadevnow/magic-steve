@@ -1,8 +1,6 @@
 import { AFFECT_BASELINE, MIND_KEYS, feelingOf } from './affect.mjs';
-import { getDeckMemoryRevision } from './deck-memory.mjs';
 import { admitFact, estimateTokens, getDb, hasVectorSearch, listActiveFacts, memoryEvidence, memoryMoods, normalizedMemory } from './memory.mjs';
 import { EMBEDDING_VERSION, embedMemoryText, embeddingModelPresent } from './memory-embeddings.mjs';
-import { checkApplicability, normalizeApplicability } from './memory-applicability.mjs';
 import fs from 'node:fs';
 import { withLineage } from './provenance.mjs';
 import { REACTION_FAMILIES, currentReactionId } from './feelings.mjs';
@@ -102,13 +100,9 @@ function describeMemory(row, traceQuery, recent) {
     .filter(tag => REACTION_FAMILIES.some(family => family.id === tag.split('.')[0]));
   const keywords = sourceTraces.flatMap(source => JSON.parse(source.search_keywords || '[]'));
   const last = recent.get(row.id);
-  const grounding = parseAffectSnapshot(row.catalog_check_json);
   return {
-    ...row, about: row.deck_id ? 'deck' : (row.provenance === 'steve_self' ? 'steve' : 'user'), reactions: [...new Set(cleanTags)], keywords: [...new Set(keywords)], date: usable.at(-1)?.created_at || row.created_at,
+    ...row, about: row.provenance === 'steve_self' ? 'steve' : 'user', reactions: [...new Set(cleanTags)], keywords: [...new Set(keywords)], date: usable.at(-1)?.created_at || row.created_at,
     affect: parseAffectSnapshot(row.affect_json),
-    ...(grounding?.kind === 'game_premises' && { gameGrounding: grounding }),
-    // The hypothesis a deck belief is linked to, and Brad's verdict on it (Workshop 11).
-    ...(grounding?.hypothesis && { hypothesis: grounding.hypothesis }),
     // Every mood stamp, strongest first: more than one after a merge.
     moods: memoryMoods(row),
     sources: sourceTraces.map(source => ({ id: source.trace_id, number: source.number })),
@@ -119,40 +113,10 @@ function describeMemory(row, traceQuery, recent) {
 
 export const MEMORY_RECALL_WINDOW = 50;
 
-/**
- * Memories from outside a map view that one of its memories links to (2026-12-14: a deck memory linked to a general
- * one showed in neither view). Each comes back marked as a guest with the deck it lives in, or null for general.
- */
-export function listGuestMemories(ids) {
-  const wanted = [...new Set(ids.map(Number))].filter(Number.isInteger);
-  if (!wanted.length) return [];
-  const rows = getDb().prepare(`SELECT * FROM ltm_facts WHERE generation = 2 AND status = 'active'
-    AND id IN (${wanted.map(() => '?').join(', ')}) ORDER BY id DESC`).all(...wanted);
+export function listMemoryLibrary({ includeRecallHistory = false } = {}) {
   const traceQuery = tracesForMemory();
   const recent = recentlyRecalled();
-  return rows.map(row => ({ ...describeMemory(withLineage(row), traceQuery, recent), guest: true, guestDeck: row.deck_id || null,
-    recallHistory: [], evidence: memoryEvidence('memory', row.id) }));
-}
-
-export function listMemoryLibrary({ includeRecallHistory = false, deckId = null, memoryBranch = 'main', pinnedRevision = null } = {}) {
-  const traceQuery = tracesForMemory();
-  const recent = recentlyRecalled();
-  const scopeDeck = deckId ? String(deckId) : null;
-  const scopeBranch = scopeDeck ? String(memoryBranch || 'main') : null;
-  let rows;
-  if (scopeDeck && pinnedRevision != null) {
-    const snap = getDeckMemoryRevision({ deckId: scopeDeck, branch: scopeBranch, revision: pinnedRevision });
-    rows = (snap?.items || []).map(item => ({
-      ...item,
-      id: item.fact_id,
-      deck_id: scopeDeck,
-      memory_branch: scopeBranch,
-      memoryRevision: snap.revision,
-    }));
-  } else {
-    rows = listActiveFacts(-1, { deckId: scopeDeck, memoryBranch: scopeBranch });
-  }
-  const library = rows.map(row => describeMemory(row, traceQuery, recent));
+  const library = listActiveFacts(-1).map(row => describeMemory(row, traceQuery, recent));
   if (!includeRecallHistory) return library;
 
   const history = new Map(library.map(memory => [memory.id, []]));
@@ -206,7 +170,7 @@ export function refreshMemoryIndex() {
 }
 
 const missingCount = (d = getDb()) => d.prepare(`SELECT count(*) AS n FROM ltm_facts f LEFT JOIN memory_vectors v ON v.memory_id = f.id AND v.model = ?
-  WHERE f.generation = 2 AND f.status = 'active' AND v.memory_id IS NULL`).get(EMBEDDING_VERSION).n;
+  WHERE f.generation = 2 AND f.status = 'active' AND f.deck_id IS NULL AND v.memory_id IS NULL`).get(EMBEDDING_VERSION).n;
 
 /**
  * Whether meaning search can run, and how much of the library it covers (2026-12-22: the fork ran for days with no model,
@@ -216,7 +180,7 @@ export function memoryIndexStatus() {
   const d = getDb();
   const vectorSearch = hasVectorSearch();
   const model = embeddingModelPresent();
-  const active = d.prepare("SELECT count(*) AS n FROM ltm_facts WHERE generation = 2 AND status = 'active'").get().n;
+  const active = d.prepare("SELECT count(*) AS n FROM ltm_facts WHERE generation = 2 AND status = 'active' AND deck_id IS NULL").get().n;
   const missing = vectorSearch ? missingCount(d) : active;
   const reason = !vectorSearch ? 'Vector search is not available in this SQLite build.'
     : !model ? 'The embedding model is not in data/embedding-model.'
@@ -229,7 +193,7 @@ export function memoryIndexStatus() {
 async function indexMissing() {
   const db = getDb();
   const missing = db.prepare(`SELECT f.* FROM ltm_facts f LEFT JOIN memory_vectors v ON v.memory_id = f.id AND v.model = ?
-    WHERE f.generation = 2 AND f.status = 'active' AND v.memory_id IS NULL ORDER BY f.id`);
+    WHERE f.generation = 2 AND f.status = 'active' AND f.deck_id IS NULL AND v.memory_id IS NULL ORDER BY f.id`);
   const insert = db.prepare(`INSERT INTO memory_vectors (memory_id, model, embedding) VALUES (?, ?, ?)
     ON CONFLICT(memory_id) DO UPDATE SET model = excluded.model, embedding = excluded.embedding`);
   while (true) {
@@ -246,7 +210,7 @@ export async function prepareMemoryQuery(queryText) {
   // A memory approved, merged or revised anywhere gets indexed before the next search that could miss it.
   if (hasVectorSearch() && !indexing && embeddingModelPresent() && missingCount()) refreshMemoryIndex().catch(() => {});
   if (!hasVectorSearch() || !getDb().prepare(`SELECT 1 FROM memory_vectors v JOIN ltm_facts f ON f.id = v.memory_id
-      WHERE f.generation = 2 AND f.status = 'active' AND v.model = ? LIMIT 1`).get(EMBEDDING_VERSION)) return null;
+      WHERE f.generation = 2 AND f.status = 'active' AND f.deck_id IS NULL AND v.model = ? LIMIT 1`).get(EMBEDDING_VERSION)) return null;
   return embedMemoryText(queryText.slice(0, 1200));
 }
 
@@ -327,131 +291,14 @@ export function feelingDelta(appraisal) {
   return { lean, strength, feeling: [primary.id, ...(secondary && secondary !== primary ? [secondary.id] : [])].join(', ') };
 }
 
-function isSituatedEligible(memory, situated) {
-  if (!situated?.decisionType) return { ok: true };
-  const cat = String(memory.category || '').toLowerCase();
-  if (cat === 'mulligan' && situated.decisionType !== 'mulligan') {
-    return { ok: false, reason: 'mulligan_only' };
-  }
-  if (situated.decisionType === 'mulligan' && (cat === 'tactics' || cat === 'threats')) {
-    return { ok: false, reason: 'non_mulligan_tactics' };
-  }
-  return { ok: true };
-}
-
-function decisionApplicability(memory, cardNames, situated) {
-  const category = String(memory.category || '').toLowerCase();
-  // A memory that names no card and says when it applies is a rule for a situation, not about a card: it is gated by
-  // its conditions (checked before this) instead of by cards in view (2026-12-22). Without conditions it stays card-gated,
-  // as before: unknown never means any.
-  const situational = !cardNames.length && Boolean(normalizeApplicability(memory.applicability_json));
-  const procedure = ['mulligan', 'instruction'].includes(category) || (category === 'game_plan' && !cardNames.length) || situational
-    || memory.gameGrounding?.decisionTypes?.includes('mulligan');
-  const lane = procedure ? 'procedure' : 'entity';
-  const normalize = name => String(name).trim().toLowerCase();
-  const visible = new Set((situated.visibleCards ?? []).map(normalize));
-  if (!procedure && (!cardNames.length || !cardNames.some(name => visible.has(normalize(name))))) {
-    return { lane, reason: 'no_visible_entity_match' };
-  }
-  // An example built around a specific visible setup needs that setup. The
-  // card metadata is evidence for named prerequisites only in explicit examples.
-  if (procedure && situated.decisionType === 'mulligan' && Array.isArray(situated.handCards) &&
-      /\bopening hand with\b.+\b(?:is a keep|should be kept)\b/iu.test(memory.fact)) {
-    const hand = new Set(situated.handCards.map(normalize));
-    const missing = cardNames.filter(name => !hand.has(normalize(name)));
-    if (missing.length) return { lane, reason: 'opening_example_missing_cards', missing };
-  }
-  return { lane };
-}
-
-function decisionFactor(category, decisionType) {
-  const cat = String(category || '').toLowerCase();
-  if (decisionType === 'mulligan') {
-    if (cat === 'mulligan') return 1.0;
-    if (cat === 'game_plan') return 0.6;
-    return 0.3;
-  }
-  if (decisionType === 'combat' || decisionType === 'declare_blockers' || decisionType === 'declare_attackers') {
-    if (cat === 'tactics' || cat === 'threats' || cat === 'instruction') return 0.9;
-    if (cat === 'synergy' || cat === 'game_plan') return 0.6;
-    return 0.4;
-  }
-  if (decisionType === 'planning') {
-    if (cat === 'game_plan' || cat === 'synergy' || cat === 'instruction') return 0.9;
-    if (cat === 'threats' || cat === 'tactics') return 0.6;
-    return 0.4;
-  }
-  if (cat === 'tactics' || cat === 'synergy' || cat === 'threats' || cat === 'instruction') return 0.75;
-  if (cat === 'game_plan') return 0.55;
-  return 0.4;
-}
-
-function provenanceFactor(provenance) {
-  const p = String(provenance || '').toLowerCase();
-  if (p === 'authoritative') return 1.0;
-  if (p === 'operator' || p === 'user_stated') return 0.9;
-  if (p === 'experience') return 0.75;
-  return 0.5;
-}
-
-function scoreSituatedMemory({ memory, cardNames, cardRelevant, wordPoints, meaningPoints, situated, weights, trackRecord }) {
-  const visibleSet = new Set((situated.visibleCards || []).map(c => String(c || '').trim().toLowerCase()).filter(Boolean));
-  const visibleMatch = cardNames.some(c => visibleSet.has(String(c || '').trim().toLowerCase()));
-  const objTerms = terms([situated.activeStrategy || '', ...(situated.activeObjectives || [])].join(' '));
-  const factTerms = foldedTerms(memory.fact);
-  const objHits = objTerms.size ? [...objTerms].filter(w => factTerms.has(fold(w))).length : 0;
-
-  const raw = {
-    semantic: Math.min(1, (wordPoints + meaningPoints) / 14),
-    card: !cardNames.length ? 0.25 : visibleMatch ? 1.0 : cardRelevant ? 0.5 : 0.05,
-    decision: decisionFactor(memory.category, situated.decisionType),
-    objective: objTerms.size ? Math.min(1, objHits / Math.min(4, objTerms.size)) : 0.25,
-    confidence: Math.max(0, Math.min(1, Number(memory.confidence ?? 0.45))),
-    provenance: provenanceFactor(memory.provenance),
-    trackRecord: Number.isFinite(trackRecord) ? Math.max(0, Math.min(1, trackRecord)) : 0.5,
-  };
-  const factors = {};
-  const roundTo = (v, d = 3) => Number(Number(v).toFixed(d));
-  let total = 0;
-  for (const [key, rVal] of Object.entries(raw)) {
-    const w = Number.isFinite(Number(weights?.[key])) ? Number(weights[key]) : 1;
-    const weighted = roundTo(rVal * w, 4);
-    factors[key] = { raw: roundTo(rVal, 3), weight: w, weighted };
-    total += weighted;
-  }
-  return { score: roundTo(total, 4), factors };
-}
-
-function unindexedInScope(deckId, branch) {
+function unindexed() {
   if (!hasVectorSearch()) return null;
   return getDb().prepare(`SELECT count(*) AS n FROM ltm_facts f LEFT JOIN memory_vectors v ON v.memory_id = f.id AND v.model = ?
-    WHERE f.generation = 2 AND f.status = 'active' AND f.deck_id IS ? AND (f.deck_id IS NULL OR f.memory_branch = ?) AND v.memory_id IS NULL`)
-    .get(EMBEDDING_VERSION, deckId, branch).n;
+    WHERE f.generation = 2 AND f.status = 'active' AND f.deck_id IS NULL AND v.memory_id IS NULL`)
+    .get(EMBEDDING_VERSION).n;
 }
 
-export function searchMemories(queryText, appraisal, vector = null, currentAffect = null, options = {}) {
-  const {
-    deckId = null,
-    memoryBranch = 'main',
-    pinnedRevision = null,
-    currentDeckCards = null,
-    situated = null,
-    recallConfig = null,
-    trackRecordFn = null,
-    topicLimit = RECALL_SLOTS.topic,
-    vectorReason = null,
-  } = options || {};
-  const algorithm = situated && (recallConfig?.algorithm ?? 'situated') === 'situated' ? 'situated' : 'semantic';
-  const decisionFirst = algorithm === 'situated' && situated.applicability === true;
-  const separateLanes = algorithm === 'situated' && (situated.procedureLanes ?? decisionFirst);
-  const weights = recallConfig?.weights || {
-    semantic: 1, card: 1, decision: 1, objective: 1, confidence: 1, provenance: 1, trackRecord: 1,
-  };
-  const scopeDeck = deckId ? String(deckId) : null;
-  const scopeBranch = scopeDeck ? String(memoryBranch || 'main') : null;
-  const deckCardSet = currentDeckCards
-    ? new Set([...currentDeckCards].map(c => String(c || '').trim().toLowerCase()).filter(Boolean))
-    : null;
+export function searchMemories(queryText, appraisal, vector = null, currentAffect = null, { vectorReason = null } = {}) {
   const query = terms(queryText);
   // The appraisal's search phrases and its short read of the situation both point at the topic.
   const keywords = terms([...(appraisal?.keywords || []), appraisal?.situation || ''].join(' '));
@@ -462,8 +309,8 @@ export function searchMemories(queryText, appraisal, vector = null, currentAffec
   const distances = vector && hasVectorSearch() ? new Map(getDb().prepare(`SELECT v.memory_id,
       vec_distance_cosine(v.embedding, ?) AS distance FROM memory_vectors v
       JOIN ltm_facts f ON f.id = v.memory_id WHERE f.generation = 2 AND f.status = 'active'
-        AND f.deck_id IS ? AND (f.deck_id IS NULL OR f.memory_branch = ?) AND v.model = ?`)
-    .all(vector, scopeDeck, scopeBranch, EMBEDDING_VERSION).map(row => [row.memory_id, row.distance])) : new Map();
+        AND f.deck_id IS NULL AND v.model = ?`)
+    .all(vector, EMBEDDING_VERSION).map(row => [row.memory_id, row.distance])) : new Map();
   const tint = moodTint(currentAffect);
   const delta = feelingDelta(appraisal);
   const T = RECALL_TUNING;
@@ -471,57 +318,10 @@ export function searchMemories(queryText, appraisal, vector = null, currentAffec
   const lookFor = new Set([...queryWords, ...[...keywords].map(fold)]);
   const gateWords = new Set([...queryWords, ...[...searchPhrases].map(fold)]);
   const candidates = [];
-  const filteredOut = [];
   const eligible = new Map();
-  let unconditioned = 0;
-  for (const memory of listMemoryLibrary({ deckId: scopeDeck, memoryBranch: scopeBranch, pinnedRevision })) {
+  for (const memory of listMemoryLibrary()) {
     if (!memory.recallEligible) continue;
-    // Applicability first (2026-12-22): a memory whose conditions don't hold here is not a candidate, however well it
-    // matches. Meaning ranks the candidates; it never makes one eligible.
-    if (situated) {
-      const fits = checkApplicability(memory.applicability_json, { tags: situated.tags ?? null, decisionType: situated.decisionType ?? null, trajectoryKnown: situated.trajectoryKnown });
-      if (!fits.ok) {
-        filteredOut.push({ id: memory.id, key: memory.key, category: memory.category, reason: fits.reason, detail: fits.detail });
-        continue;
-      }
-      if (fits.unconditioned) unconditioned += 1;
-    }
-    if (situated?.decisionType && memory.gameGrounding?.decisionTypes?.length &&
-        !memory.gameGrounding.decisionTypes.includes(situated.decisionType)) {
-      filteredOut.push({ id: memory.id, key: memory.key, category: memory.category, reason: 'outside_grounded_decision_type' });
-      continue;
-    }
-    // Environment 24: a game lesson learned against one opponent archetype reaches only that archetype unless Steve said
-    // it holds against any. An opponent he wasn't told about is unknown, and unknown never means any.
-    const against = memory.gameGrounding?.against;
-    if (situated && against?.reach === 'matchup' && against.archetype) {
-      const facing = situated.matchup?.opponent?.disclosed?.archetype ?? null;
-      if (facing !== against.archetype) {
-        filteredOut.push({ id: memory.id, key: memory.key, category: memory.category, reason: facing ? 'other_opponent_archetype' : 'opponent_archetype_unknown', against: against.archetype });
-        continue;
-      }
-    }
-    if (algorithm === 'situated') {
-      const check = isSituatedEligible(memory, situated);
-      if (!check.ok) {
-        filteredOut.push({ id: memory.id, key: memory.key, category: memory.category, reason: check.reason });
-        continue;
-      }
-    }
-    let cardRelevant = true;
-    let cardNames = [];
-    try { cardNames = JSON.parse(memory.card_names_json || '[]'); } catch { cardNames = []; }
-    if (!Array.isArray(cardNames)) cardNames = [];
-    const applicability = decisionFirst || separateLanes ? decisionApplicability(memory, cardNames, situated) : null;
-    if (decisionFirst && applicability?.reason) {
-      filteredOut.push({ id: memory.id, key: memory.key, category: memory.category, ...applicability });
-      continue;
-    }
-    if (deckCardSet && cardNames.length > 0) {
-      cardRelevant = cardNames.some(c => deckCardSet.has(String(c || '').trim().toLowerCase()));
-    }
-    const scopedMemory = { ...memory, cardRelevant };
-    eligible.set(memory.id, scopedMemory);
+    eligible.set(memory.id, memory);
     const label = foldedTerms(memoryLabel(memory));
     const fact = foldedTerms(memory.fact);
     const phrases = foldedTerms(memory.keywords.join(' '));
@@ -529,7 +329,7 @@ export function searchMemories(queryText, appraisal, vector = null, currentAffec
     const topicWord = [...gateWords].some(word => label.has(word) || fact.has(word));
     const distance = distances.get(memory.id);
     const similarity = Number.isFinite(distance) ? Math.max(0, 1 - distance) : null;
-    if (algorithm !== 'situated' && !(topicWord || similarity >= T.meaningGate)) continue;
+    if (!(topicWord || similarity >= T.meaningGate)) continue;
     const words = [...lookFor].map(word => {
       const parts = [label.has(word) && 'label', fact.has(word) && 'fact', phrases.has(word) && 'phrases'].filter(Boolean);
       return { word, parts, points: parts.reduce((sum, part) => sum + T.fields[part], 0) };
@@ -537,7 +337,7 @@ export function searchMemories(queryText, appraisal, vector = null, currentAffec
     const counted = words.slice(0, T.maxWords);
     const wordPoints = counted.reduce((sum, word) => sum + word.points, 0);
     const meaningPoints = (similarity || 0) * T.meaning;
-    const relevance = (wordPoints + meaningPoints) * (cardRelevant ? 1 : 0.35);
+    const relevance = wordPoints + meaningPoints;
     // A merged memory matches by whichever of its mood stamps leans most like the mood (or feeling) it is held to.
     const match = bestMoodMatch(tint.lean, memory);
     const feelingMatch = delta ? bestMoodMatch(delta.lean, memory) : 0;
@@ -547,17 +347,9 @@ export function searchMemories(queryText, appraisal, vector = null, currentAffec
     const memoryLean = moodLean(memory.affect);
     const salience = 1 + T.salience * (memoryLean ? Math.min(1, size(memoryLean) / STRONG_MOOD) : 0);
     const repetition = 1 - T.repetition * memory.recentlyUsed;
-    let score = relevance * emotion * salience * repetition;
-    let situatedFactors = null;
-    if (algorithm === 'situated') {
-      const trackRecord = trackRecordFn ? trackRecordFn(memory.id) : null;
-      const sit = scoreSituatedMemory({ memory, cardNames, cardRelevant, wordPoints, meaningPoints, situated, weights, trackRecord });
-      score = sit.score;
-      situatedFactors = sit.factors;
-    }
+    const score = relevance * emotion * salience * repetition;
     const textWords = [...lookFor].filter(word => label.has(word) || fact.has(word));
-    candidates.push({ memory: scopedMemory, similarity, relevance, moodMatch: match, feelingMatch, score, situatedFactors,
-      lane: applicability?.lane,
+    candidates.push({ memory, similarity, relevance, moodMatch: match, feelingMatch, score,
       matches: textWords.filter(word => queryWords.has(word)).length,
       keywordMatches: textWords.filter(word => !queryWords.has(word)).length,
       matchedWords: words.map(word => word.word),
@@ -573,43 +365,29 @@ export function searchMemories(queryText, appraisal, vector = null, currentAffec
   const sourceTurns = new Set();
   const texts = new Set();
   const blocked = new Map();
-  const laneLimits = { procedure: Math.ceil(topicLimit / 2), entity: Math.floor(topicLimit / 2) };
-  const laneCounts = { procedure: 0, entity: 0 };
-  const laneTokens = { procedure: RECALL_TOKEN_BUDGET / 2, entity: RECALL_TOKEN_BUDGET / 2 };
   let remainingTokens = RECALL_TOKEN_BUDGET;
   function pick() {
     const picked = [];
     // Prefer memories from different conversations first, then fill any open slots.
     for (const preferVariety of [true, false]) {
       for (const item of candidates) {
-        if (picked.length >= topicLimit) break;
+        if (picked.length >= RECALL_SLOTS.topic) break;
         const { memory } = item;
         if (included.has(memory.id)) continue;
-        if (separateLanes && laneCounts[item.lane] >= laneLimits[item.lane]) {
-          blocked.set(memory.id, `${item.lane}_slots`);
-          continue;
-        }
         if (preferVariety && memory.sources.some(turn => sourceTurns.has(turn.id))) continue;
         const text = normalizedMemory(memory.fact);
         const tokens = estimateTokens(memory.fact) + 24;
         if (texts.has(text)) { blocked.set(memory.id, 'duplicate'); continue; }
-        if (separateLanes ? tokens > laneTokens[item.lane] : tokens > remainingTokens) {
-          blocked.set(memory.id, separateLanes ? `${item.lane}_token_budget` : 'budget');
-          continue;
-        }
+        if (tokens > remainingTokens) { blocked.set(memory.id, 'budget'); continue; }
         picked.push({ ...item, bucket: 'topic' });
-        if (separateLanes) {
-          laneCounts[item.lane]++;
-          laneTokens[item.lane] -= tokens;
-        } else remainingTokens -= tokens;
+        remainingTokens -= tokens;
         included.add(memory.id);
         texts.add(text);
         for (const turn of memory.sources) sourceTurns.add(turn.id);
       }
     }
     // Variety can pick out of score order; send them best first.
-    return picked.sort((a, b) => (decisionFirst ? Number(b.lane === 'procedure') - Number(a.lane === 'procedure') : 0)
-      || b.score - a.score);
+    return picked.sort((a, b) => b.score - a.score);
   }
 
   /** Memories one approved link away from those already picked, best-picked anchors first. */
@@ -641,14 +419,14 @@ export function searchMemories(queryText, appraisal, vector = null, currentAffec
   }
 
   const found = pick();
-  const selected = decisionFirst ? found : [...found, ...pickLinked(found)];
+  const selected = [...found, ...pickLinked(found)];
   const round = (value, digits = 2) => Number(value.toFixed(digits));
   const roundBreakdown = breakdown => breakdown && ({
     words: breakdown.words.map(word => ({ ...word })), wordPoints: round(breakdown.wordPoints), meaningPoints: round(breakdown.meaningPoints),
     relevance: round(breakdown.relevance), mood: round(breakdown.mood), feeling: round(breakdown.feeling), emotion: round(breakdown.emotion),
     salience: round(breakdown.salience), repetition: round(breakdown.repetition), score: round(breakdown.score),
   });
-  const explain = ({ memory, matches, keywordMatches, similarity, matchedWords, relevance, moodMatch: match, feelingMatch, score, via, linkNote, breakdown, rawRank, situatedFactors, lane }) => ({
+  const explain = ({ memory, matches, keywordMatches, similarity, matchedWords, relevance, moodMatch: match, feelingMatch, score, via, linkNote, breakdown, rawRank }) => ({
     id: memory.id, kind: memory.kind, category: memory.category, provenance: memory.provenance,
     evidenceStatus: memory.evidence_status || null, fact: memory.fact,
     matches, keywordMatches, matchedWords: matchedWords.slice(0, 8),
@@ -656,35 +434,28 @@ export function searchMemories(queryText, appraisal, vector = null, currentAffec
     ...(feelingMatch !== undefined ? { feelingMatch: round(feelingMatch) } : {}),
     score: round(score), reactions: memory.reactions, recentlyUsed: memory.recentlyUsed > 0,
     ...(rawRank ? { rawRank } : {}), ...(breakdown ? { breakdown: roundBreakdown(breakdown) } : {}),
-    ...(situatedFactors ? { situatedFactors } : {}),
-    ...(lane ? { lane } : {}),
     ...(feelingOf(memory.affect) ? { feeling: feelingOf(memory.affect) } : {}), ...(via ? { via, linkNote } : {}),
   });
   // What the modifiers pushed out: memories in the top slots on relevance alone that did not come back, and why.
-  const displaced = candidates.filter(item => item.rawRank <= topicLimit && !included.has(item.memory.id))
+  const displaced = candidates.filter(item => item.rawRank <= RECALL_SLOTS.topic && !included.has(item.memory.id))
     .sort((a, b) => a.rawRank - b.rawRank).map(item => ({
       ...explain(item), injected: false,
-      reason: blocked.get(item.memory.id) || (item.scoreRank <= topicLimit ? 'variety'
+      reason: blocked.get(item.memory.id) || (item.scoreRank <= RECALL_SLOTS.topic ? 'variety'
         : item.breakdown.repetition < 1 ? 'repetition' : 'feelings'),
     }));
-  const skipped = candidates.filter(item => !included.has(item.memory.id)).slice(0, decisionFirst ? candidates.length : 6).map(item => ({
-    ...explain(item), injected: false, reason: blocked.get(item.memory.id) || (decisionFirst ? `${item.lane}_slots` : 'slots'),
+  const skipped = candidates.filter(item => !included.has(item.memory.id)).slice(0, 6).map(item => ({
+    ...explain(item), injected: false, reason: blocked.get(item.memory.id) || 'slots',
   }));
   return {
     candidates: candidates.length,
-    algorithm,
-    ...(algorithm === 'situated' ? { recallWeights: weights, filteredOut } : {}),
-    ...(situated ? { situationTags: situated.tags ?? null, unconditioned } : {}),
-    ...(separateLanes ? { laneLimits } : {}),
-    ...(scopeDeck ? { deckId: scopeDeck, branch: scopeBranch, revision: pinnedRevision } : {}),
     memories: selected.map(item => ({ ...item.memory, recallBucket: item.bucket,
       ...(feelingOf(item.memory.affect) ? { feeling: feelingOf(item.memory.affect) } : {}),
       ...(item.linkNote ? { linkNote: item.linkNote } : {}) })),
     strategy: distances.size ? 'hybrid' : 'keywords',
     // Said out loud when meaning search could not run, and why (2026-12-22).
-    meaning: distances.size ? { used: true, unindexed: unindexedInScope(scopeDeck, scopeBranch) }
+    meaning: distances.size ? { used: true, unindexed: unindexed() }
       : { used: false, reason: !hasVectorSearch() ? 'vector search unavailable' : !vector ? (vectorReason || (embeddingModelPresent() ? 'no query embedding' : 'embedding model missing'))
-        : 'no memory in scope has an embedding', unindexed: unindexedInScope(scopeDeck, scopeBranch) },
+        : 'no memory in scope has an embedding', unindexed: unindexed() },
     mood: { intensity: tint.intensity, tilt: tint.tilt, ...(feelingOf(currentAffect) ? { feeling: feelingOf(currentAffect) } : {}) },
     ...(delta ? { delta: { feeling: delta.feeling, strength: round(delta.strength) } } : {}),
     details: selected.map((item, index) => ({ ...explain(item), bucket: item.bucket, injected: true, ...(item.bucket === 'topic' ? { rank: index + 1 } : {}) })),

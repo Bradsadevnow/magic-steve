@@ -3,12 +3,9 @@ import { renderChatMarkdown } from './chat-markdown.js';
 import { cardMatcher } from './card-mentions.js';
 
 export class Workshop {
-  constructor(document, { onDeal, onMemoryScope, getBranch, onTrained } = {}) {
+  constructor(document, { onDeal } = {}) {
     this.document = document;
     this.onDeal = onDeal;
-    this.onMemoryScope = onMemoryScope;
-    this.getBranch = getBranch;
-    this.onTrained = onTrained;
     this.subview = 'deck';
     this.format = 'commander';
     this.deck = null;
@@ -125,7 +122,6 @@ export class Workshop {
       return edits;
     });
     submit('chat-form', () => this.send());
-    on('chat-train', 'click', () => void this.trainFromBrew());
     on('chat-interview', 'click', () => void this.interview());
     on('chat-clear', 'click', () => void this.clearBrew());
     on('undo', 'click', () => void this.edit({ undo: true }));
@@ -246,7 +242,7 @@ export class Workshop {
         if (item.from) {
           const from = this.button(item.from, () => this.openSource(item.from), 'workshop-swap-from');
           from.title = /^r\d+$/u.test(item.from) ? `Open ${item.from} in Steve’s research` : item.from === 'deck' ? 'Already in the deck'
-            : /^c\d+$/u.test(item.from) ? `Brings back what ${item.from} took out` : `Memory ${item.from}`;
+            : /^c\d+$/u.test(item.from) ? `Brings back what ${item.from} took out` : item.from;
           row.append(from);
         }
         box.append(row);
@@ -350,7 +346,7 @@ export class Workshop {
         const li = this.node('li');
         li.append(this.node('span', (g.winner === 'steve' ? '🏆 ' : g.winner ? '💥 ' : '· ') + 'v' + g.version + ' vs ' + g.opponent, ''),
           this.node('small', ' ' + g.how, 'table-status'));
-        if (g.recap) li.append(this.node('p', 'Steve’s postgame read: ' + g.recap, 'workshop-experiment-belief'));
+        if (g.recap) li.append(this.node('p', 'Steve’s old postgame read: ' + g.recap, 'workshop-experiment-belief'));
         ul.append(li);
       }
       games.append(ul);
@@ -520,7 +516,7 @@ export class Workshop {
       card.append(read);
     }
     if (t.note) card.append(this.node('p', 'Your note: ' + t.note, 'workshop-swap-note'));
-    if (t.status !== 'proposed' && t.status !== 'dismissed') card.append(this.hypothesisBeliefs(t), this.hypothesisVerdict(t));
+    if (t.status !== 'proposed' && t.status !== 'dismissed') card.append(this.hypothesisVerdict(t));
     const actions = this.node('div', '', 'workshop-swap-actions');
     const decide = decision => void this.run(async () => {
       await this.apply('playtest', { playtest: t.id, decision });
@@ -533,37 +529,7 @@ export class Workshop {
     return card;
   }
 
-  // Hypotheses (Workshop 11): the Deck Memory beliefs a playtest tests, linked by its id, and your verdict on them.
-  hypothesisBeliefs(t) {
-    const box = this.node('section', '', 'hypothesis-beliefs');
-    box.append(this.node('h5', '🧠 Beliefs it tests', 'playtest-probe-title'));
-    if (!this.deck?.playtests?.memory) { box.append(this.node('small', 'Deck Memory isn’t available here.', 'table-status')); return box; }
-    const STATUS = { supported_in_play: '✓ supported in play', refuted_in_play: '✗ refuted in play', untested_hypothesis: '🧪 untested in play' };
-    if (!t.beliefs.length) box.append(this.node('small', 'No belief linked yet. Extraction links the beliefs that state this claim; link others here.', 'table-status'));
-    for (const b of t.beliefs) {
-      const row = this.node('div', '', 'hypothesis-belief is-' + (b.evidenceStatus ?? 'untested_hypothesis'));
-      row.append(this.node('span', b.fact, 'hypothesis-belief-fact'), this.node('span', STATUS[b.evidenceStatus] ?? b.evidenceStatus ?? '', 'hypothesis-belief-status'),
-        this.button('Unlink', () => void this.run(async () => { await this.apply('belief', { playtest: t.id, fact: b.id, unlink: true }); this.say(`Unlinked from ${t.id}.`); }), 'btn sm quiet'));
-      row.title = b.hypothesis?.by === 'brad' ? 'You linked this' : 'Linked by extraction';
-      box.append(row);
-    }
-    if (t.candidates.length) {
-      const pick = this.node('select', '', 'workshop-filter-input hypothesis-pick');
-      pick.setAttribute('aria-label', `Link a belief to ${t.id}`);
-      pick.append(new Option('Link a belief…', ''));
-      for (const c of t.candidates) pick.append(new Option((c.note ? '⚠ ' : '') + c.fact.slice(0, 110), String(c.id)));
-      const link = this.button('🔗 Link', () => void this.run(async () => {
-        if (!pick.value) return;
-        await this.apply('belief', { playtest: t.id, fact: Number(pick.value) });
-        this.say(`Linked to ${t.id}.`);
-      }), 'btn sm');
-      const row = this.node('div', '', 'hypothesis-link-row');
-      row.append(pick, link);
-      box.append(row);
-    }
-    return box;
-  }
-
+  // Hypotheses (Workshop 11): your verdict on what a playtest asks.
   hypothesisVerdict(t) {
     const box = this.node('section', '', 'hypothesis-verdict');
     const v = t.verdict;
@@ -588,7 +554,7 @@ export class Workshop {
     note.setAttribute('aria-label', `Verdict note on ${t.id}`);
     const judge = verdict => void this.run(async () => {
       await this.apply('judge', { playtest: t.id, verdict, note: note.value });
-      this.say(`${t.id}: verdict saved${t.beliefs.length ? `, and ${t.beliefs.length} linked belief${t.beliefs.length === 1 ? '' : 's'} updated in Deck Memory` : ''}.`);
+      this.say(`${t.id}: verdict saved.`);
     });
     const judgeBtn = (label, verdict, cls) => { const b = this.button(label, () => judge(verdict), cls); b.disabled = !t.games; if (!t.games) b.title = 'No games counted yet'; return b; };
     actions.append(note, judgeBtn('✓ Supported', 'supported', 'btn sm workshop-swap-accept'), judgeBtn('⏳ Keep testing', 'testing', 'btn sm quiet'), judgeBtn('✗ Refuted', 'refuted', 'btn sm quiet workshop-swap-reject'));
@@ -713,7 +679,7 @@ export class Workshop {
       col.append(this.node('h5', `${label} · ${items.length}`));
       for (const t of items) {
         const mini = this.button('', () => this.openPlaytest(t.id), 'dash-mini');
-        mini.append(this.node('b', t.id + ' '), this.node('span', t.question), this.node('small', ` · ${t.games} game${t.games === 1 ? '' : 's'}${t.beliefs?.length ? ` · 🧠 ${t.beliefs.length}` : ''}`));
+        mini.append(this.node('b', t.id + ' '), this.node('span', t.question), this.node('small', ` · ${t.games} game${t.games === 1 ? '' : 's'}`));
         col.append(mini);
       }
       if (!items.length) col.append(this.node('small', '—', 'table-status'));
@@ -1068,12 +1034,10 @@ export class Workshop {
   }
 
   setSubview(subview = 'deck') {
-    this.subview = ['memory', 'dashboard'].includes(subview) && this.deck ? subview : 'deck';
+    this.subview = subview === 'dashboard' && this.deck ? subview : 'deck';
     const deckBox = this.get('deck-subview');
-    const memBox = this.get('memory-subview');
     const dashBox = this.get('dashboard-subview');
     if (deckBox) deckBox.hidden = this.subview !== 'deck';
-    if (memBox) memBox.hidden = this.subview !== 'memory';
     if (dashBox) dashBox.hidden = this.subview !== 'dashboard';
     // The deck breakdown moves into the dashboard while it is open, and back (one element, its charts kept).
     const breakdown = this.get('analytics')?.closest('.workshop-insights');
@@ -1087,9 +1051,6 @@ export class Workshop {
       btn.classList.toggle('active', active);
       btn.setAttribute('aria-pressed', String(active));
     }
-    this.onMemoryScope?.(this.subview === 'memory' && this.deck
-      ? { deckId: 'workshop:' + this.deck.id, branch: 'main', revision: null, deckName: this.deck.draft.name, workshopId: this.deck.id }
-      : null);
   }
 
   get(id) { return this.document.getElementById('workshop-' + id); }
@@ -1278,7 +1239,6 @@ export class Workshop {
     this.selection = deck?.id ?? '';
     try { localStorage.setItem('steve.workshop.deck', this.selection); } catch { /* storage unavailable */ }
     if (!deck && this.subview !== 'deck') this.setSubview('deck');
-    else if (deck && this.subview === 'memory') this.setSubview('memory');
     this.render();
     this.syncPool();
   }
@@ -1301,7 +1261,7 @@ export class Workshop {
     const message = input.value.trim();
     if (!message || !this.deck) return;
     await this.run(async () => {
-      await this.apply('chat', { message, version: this.version, branch: this.getBranch?.() || 'main' });
+      await this.apply('chat', { message, version: this.version });
       input.value = '';
     }, 'Steve is brewing…', 'chat-status');
     input.focus();
@@ -1336,12 +1296,12 @@ export class Workshop {
         const step = plan.steps[plan.next];
         this.showInterviewProgress(plan);
         this.say('Question ' + (plan.next + 1) + ' of ' + plan.steps.length + ' · ' + step.title + ' · Steve is thinking…', 'chat-status');
-        await this.apply('chat', { message: step.message, branch: this.getBranch?.() || 'main', interview: true });
+        await this.apply('chat', { message: step.message, interview: true });
         plan.next += 1;
       }
       if (plan.next >= plan.steps.length) {
         this.interviewPlan = null;
-        this.say('Interview done ✨ Read his pilot\'s guide, then Extract to Deck Memory to review what he should keep.', 'chat-status');
+        this.say('Interview done ✨ Read his pilot\'s guide.', 'chat-status');
       } else {
         this.say('Interview paused at question ' + (plan.next + 1) + ' of ' + plan.steps.length + '. Press Resume to carry on.', 'chat-status');
       }
@@ -1368,10 +1328,7 @@ export class Workshop {
   async clearBrew() {
     if (!this.deck || this.busy) return;
     const turns = this.deck.turns.length;
-    const branch = this.getBranch?.() || 'main';
-    const unextracted = Math.max(0, turns - Number(this.deck.brewArchived?.[branch] ?? 0));
-    const warning = 'Clear all ' + turns + ' Brew turns on ' + this.deck.draft.name + '?'
-      + (unextracted ? '\n\n' + unextracted + ' of them are not extracted to Deck Memory yet and will be lost.' : '\n\nEverything is already extracted, so Deck Memory keeps it.');
+    const warning = 'Clear all ' + turns + ' Brew turns on ' + this.deck.draft.name + '? This cannot be undone.';
     if (!this.document.defaultView?.confirm(warning)) return;
     await this.run(async () => {
       await this.apply('clear');
@@ -1379,19 +1336,6 @@ export class Workshop {
       this.showInterviewProgress(null);
       this.say('Fresh start. Try the 🎓 Starter interview.', 'chat-status');
     }, 'Clearing the conversation…', 'chat-status');
-  }
-
-  async trainFromBrew() {
-    if (!this.deck) return;
-    const branch = this.getBranch?.() || 'main';
-    await this.run(async () => {
-      const data = await this.request('/' + this.deck.id + '/train', { branch });
-      this.select((await this.request('/' + this.deck.id)).deck);
-      this.onTrained?.(data);
-      this.say(data.upToDate
-        ? 'All Brew turns on ' + branch + ' are already extracted.'
-        : 'Extracted Brew conversation — review proposals in Deck Memory.', 'chat-status');
-    }, 'Extracting Brew insights…', 'chat-status');
   }
 
   card(card) {
@@ -1443,17 +1387,6 @@ export class Workshop {
         : plan ? '🎓 Resume interview (' + (plan.next + 1) + '/' + plan.steps.length + ')' : '🎓 Starter interview';
       interviewBtn.classList.toggle('is-running', Boolean(this.interviewing));
       this.get('chat-clear').disabled = !usable || !this.deck?.turns?.length;
-    }
-    const trainBtn = this.get('chat-train');
-    if (trainBtn) {
-      const branch = this.getBranch?.() || 'main';
-      const totalTurns = this.deck?.turns?.length ?? 0;
-      const archived = Number(this.deck?.brewArchived?.[branch] ?? 0);
-      const pending = Math.max(0, totalTurns - archived);
-      trainBtn.disabled = !usable || pending === 0;
-      // No count on the button: "(9 new)" read like nine new memories, but it counted Brew turns (Brad, 2026-12-14).
-      trainBtn.textContent = pending > 0 || !this.deck || totalTurns === 0 ? '🧠 Extract to Deck Memory' : '🧠 Deck Memory synced';
-      trainBtn.title = pending > 0 ? pending + ' Brew turn' + (pending === 1 ? '' : 's') + ' not extracted yet' : '';
     }
   }
 
@@ -1790,58 +1723,16 @@ export class Workshop {
     if (!rendered.childElementCount) rendered.append(this.node('p', saved ? 'This list is empty.' : filterText ? 'No cards match that filter.' : 'Ask Steve for cards in Brew, then drag them here.'));
   }
 
-  // One lifecycle per game (2026-12-22): a status chip, one Learn button that resumes wherever the game stopped, the
-  // failure in plain words when a stage failed, and Reprocess for a deliberate redo from a chosen stage.
-  learningChip(learning) {
-    const state = learning?.status ?? 'new';
-    const icon = { new: '✧', partial: '✦', running: '⟳', failed: '⚠', waiting: '✉', done: '✓' }[state] ?? '✧';
-    const chip = this.node('span', icon + ' ' + (learning?.label ?? 'Not learned yet'), 'learn-chip learn-chip--' + state);
-    if (learning?.outdated?.length) chip.title = 'Made with an older version: ' + learning.outdated.join(', ');
-    return chip;
-  }
-
-  learnable(game) {
-    const state = game.learning?.status ?? 'new';
-    return state === 'new' || state === 'partial' || state === 'failed';
-  }
-
   renderGames(deck = this.deck, selected = deck?.versions.find(item => item.version === this.version)) {
     const games = this.get('games');
     if (!games || !deck) return;
     const shown = deck.games.filter(game => !selected || game.version === selected.version);
-    const todo = shown.filter(game => this.learnable(game));
-    const header = this.node('div', '', 'learn-all');
-    if (todo.length) {
-      header.append(this.button('✨ Learn from all (' + todo.length + ')', () => void this.run(async () => {
-        await this.apply('learn_all', { games: todo.map(game => game.id) });
-      }, 'Steve is learning from ' + todo.length + ' game' + (todo.length === 1 ? '' : 's') + '…'), 'btn sm glow'));
-    }
-    games.replaceChildren(...(todo.length ? [header] : []), ...shown.map(game => {
+    games.replaceChildren(...shown.map(game => {
       const details = this.node('details', '', 'workshop-game');
       details.dataset.game = game.id;
       const result = game.winner === 'steve' ? 'Won' : game.winner === 'opponent' ? 'Lost' : 'Played';
-      const summary = this.node('summary', result + ' · v' + game.version + ' vs ' + game.opponent + ' ');
-      summary.append(this.learningChip(game.learning));
-      details.append(summary, this.node('small', game.id));
-      const learning = game.learning;
-      if (learning?.failed) details.append(this.node('p', '⚠ ' + learning.failed.error, 'learn-error'));
-      if (learning?.waiting) details.append(this.node('p', '✉ ' + learning.waiting.why + ' in Deck Memory.', 'learn-waiting'));
+      details.append(this.node('summary', result + ' · v' + game.version + ' vs ' + game.opponent), this.node('small', game.id));
       if (game.recap) details.append(this.node('p', game.recap));
-      const actions = this.node('div', '', 'learn-actions');
-      if (this.learnable(game)) {
-        actions.append(this.button(learning?.status === 'failed' ? '↻ Resume learning' : learning?.status === 'partial' ? '✨ Keep learning' : '✨ Learn from this game',
-          () => void this.run(() => this.apply('learn', { game: game.id }), 'Steve is learning from this game…'), 'btn sm glow'));
-      }
-      if (learning && learning.status !== 'new' && learning.status !== 'running') {
-        const from = this.node('select', '', 'learn-from');
-        from.append(...[['moments', 'Redo from key moments'], ['reflected', 'Redo from his reflection'], ['extracted', 'Redo the lessons'],
-          ['integrated', 'Redo deck memory placement'], ['generalized', 'Redo domain learning']].map(([value, text]) => this.option(value, text)));
-        actions.append(from, this.button('Reprocess', () => {
-          if (!this.document.defaultView.confirm('Redo this game from “' + from.selectedOptions[0].textContent.replace(/^Redo /u, '') + '”? Unreviewed lessons from before are superseded; approved ones stay.')) return;
-          void this.run(() => this.apply('reprocess', { game: game.id, from: from.value }), 'Reprocessing…');
-        }));
-      }
-      if (actions.childElementCount) details.append(actions);
       const record = this.node('div', '', 'workshop-game-record');
       details.append(this.button('Read game record', async () => {
         if (record.childElementCount) { record.replaceChildren(); return; }
@@ -1858,30 +1749,6 @@ export class Workshop {
       return details;
     }));
     if (!shown.length) games.append(this.node('p', 'No completed games for this view.', 'table-status'));
-  }
-
-  /** A game's lifecycle moved (server event game_learning): update its card in place, keeping open cards open. */
-  onLearning({ game, learning } = {}) {
-    const found = this.deck?.games?.find(item => item.id === game);
-    if (!found) return;
-    found.learning = learning;
-    const open = new Set([...(this.get('games')?.querySelectorAll('details[open]') ?? [])].map(node => node.dataset.game));
-    this.renderGames();
-    for (const node of this.get('games')?.querySelectorAll('details') ?? []) if (open.has(node.dataset.game)) node.open = true;
-    if (['done', 'waiting', 'failed'].includes(learning?.status)) void this.refreshGames();
-  }
-
-  /** Re-reads the deck's games (their notes and lifecycle) without touching the rest of the view. */
-  async refreshGames() {
-    if (!this.deck) return;
-    try {
-      const { deck } = await this.request('/' + this.deck.id);
-      if (deck?.id !== this.deck?.id) return;
-      this.deck.games = deck.games;
-      const open = new Set([...(this.get('games')?.querySelectorAll('details[open]') ?? [])].map(node => node.dataset.game));
-      this.renderGames();
-      for (const node of this.get('games')?.querySelectorAll('details') ?? []) if (open.has(node.dataset.game)) node.open = true;
-    } catch { /* the next update tries again */ }
   }
 
   render() {

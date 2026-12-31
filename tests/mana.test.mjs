@@ -154,7 +154,7 @@ test('Brew gets Deck and Odds; Pilot stays in Brad\'s view and out of turns', as
   const db = new DatabaseSync(path.join(dir, 'deck.sqlite'));
   t.after(() => { db.close(); fs.rmSync(dir, { recursive: true, force: true }); });
   const prompts = [];
-  const home = createWorkshop({ db: () => db, load: () => catalog, directory: () => dir, recall: async () => ({ memories: [] }),
+  const home = createWorkshop({ db: () => db, load: () => catalog, directory: () => dir,
     callModel: async ({ messages }) => { prompts.push(messages); return { content: JSON.stringify({ reply: 'Mana looks fine.' }) }; } });
   let deck = home.create('Rakdos', { format: 'modern' });
   deck = home.change(deck.id, { generation: deck.generation, edits: [{ action: 'add', name: 'Crypt Example', count: 4 }, { action: 'add', name: 'Swamp', count: 12 }, { action: 'add', name: 'Rakdos Spell', count: 4 }] });

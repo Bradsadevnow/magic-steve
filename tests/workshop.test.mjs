@@ -145,32 +145,23 @@ test('Workshop validates Commander rules, rejects whole edit batches, refuses st
   assert.equal(deck.draft.name, 'Validate');
 });
 
-test('A Workshop game pins deck memory and shared revisions, deals exported Commander lists, and reopens under its own deck', async t => {
+test('A Workshop game deals exported Commander lists, and reopens under its own deck', async t => {
   const { home, dir, reopen } = make(t);
   const draft = brew(home, 'Red Workshop');
   const saved = await home.save(draft.id, { generation: draft.generation });
   const deck = home.resolve(workshopRef(saved.id, 1));
   const seen = [];
-  const recallScopes = [];
-  const shared = [{ id: 'k_a', revision: 3 }];
-  const filed = [];
   let moves = 0;
   const state = { action_pending: true, action_type: 'GAME_SELECT', message: 'Play spells and abilities', response_type: 'select',
     context: 'T1 Precombat Main (Steve)', choices: [{ id: 'p8', name: 'Mountain', action: 'land' }], board: [] };
   const runtime = createMagicRuntime({
-    dir, snapshotKnowledge: () => structuredClone(shared), prepareWorkshopDeck: (item, folder) => workshopDeckFile(item, folder, printings),
+    dir, prepareWorkshopDeck: (item, folder) => workshopDeckFile(item, folder, printings),
     openTable: async options => {
       assert.equal(options.gameType, COMMANDER_GAME);
       assert.equal(options.deckType, COMMANDER_DECK);
       assert.match(fs.readFileSync(options.deckFile, 'utf8'), /^NAME:Red Workshop\n99 \[FIX:2\] Mountain\nSB: 1 \[FIX:1\] Token Boss\n$/u);
-      shared[0].revision = 4;
       return { url: 'local-probe', close: async () => {} };
     },
-    recall: async (_text, scope) => {
-      recallScopes.push(scope);
-      return { memories: [], branch: scope?.memoryBranch || 'main', revision: scope?.pinnedRevision ?? 0 };
-    },
-    recallKnowledge: async ({ library }) => { assert.equal(library[0].revision, 3); return { nodes: [] }; },
     bridgeFactory: () => ({ async call(name) {
       if (name === 'pass_priority') return moves ? { game_over: true } : state;
       if (name === 'choose_action') { moves++; return { game_over: true }; }
@@ -182,22 +173,13 @@ test('A Workshop game pins deck memory and shared revisions, deals exported Comm
       seen.push(messages);
       return { content: messages[0].content.includes('goals and plans') ? '{"ops":[]}' : '{"choice":"p8","why":"Make the land drop"}' };
     },
-    fileGame: async id => {
-      filed.push(id);
-      fs.writeFileSync(path.join(dir, id, 'workshop-recap.json'), '{"recap":"The Mountain came down first."}');
-      return { ok: true, workshop: true };
-    },
   });
-  await runtime.start({ mode: 'knowledge', run_mode: 'coaching', launch: true, file: true }, { deck, opponent: deck });
+  await runtime.start({ mode: 'knowledge', run_mode: 'coaching', launch: true }, { deck, opponent: deck });
   await runtime.current().done;
   const [game] = readGames(dir);
   assert.equal(runtime.current().status, 'finished', runtime.current().error);
   assert.equal(game.meta.workshop.id, saved.id);
-  assert.equal(game.meta.workshop.deck_memory.mode, 'pinned');
-  assert.deepEqual(game.meta.knowledge_revisions, [{ id: 'k_a', revision: 3 }]);
   assert.equal(seen.some(messages => /THIS DECK’S PLAYBOOK/.test(messages.at(-1).content)), false);
-  assert.ok(recallScopes.some(s => s?.deckId === deck.deckId && s?.memoryBranch === 'main'));
-  assert.deepEqual(filed, [game.id]);
   const [recorded] = game.decisions;
   const [execution] = recorded.audit.execution;
   const receipts = fs.readFileSync(path.join(dir, game.id, 'receipts.jsonl'), 'utf8').trim().split('\n').map(JSON.parse);
@@ -212,24 +194,18 @@ test('A Workshop game pins deck memory and shared revisions, deals exported Comm
   unrelated.finish({ end_reason: 'game_over', winner: 'opponent' });
   const back = reopen();
   assert.deepEqual(back.detail(saved.id).games.map(entry => entry.id), [game.id]);
-  // Each game carries its learning lifecycle, as the server reports it (2026-12-22).
-  assert.equal(back.detail(saved.id).games[0].learning, null, 'no lifecycle wired in: nothing to show');
-  const learning = reopen({ learning: id => ({ status: 'new', game: id }) });
-  assert.deepEqual(learning.detail(saved.id).games[0].learning, { status: 'new', game: game.id });
 
   moves = 0;
   seen.length = 0;
   state.board = [{ name: 'Steve', is_you: true, life: 40, commanders: ['Token Boss'], hand: [] }];
-  await runtime.start({ mode: 'planning', run_mode: 'benchmark', file: true }, { deck, opponent: deck });
+  await runtime.start({ mode: 'planning', run_mode: 'benchmark' }, { deck, opponent: deck });
   await runtime.current().done;
   const benchmark = readGames(dir).find(entry => entry.meta.run_mode === 'benchmark');
-  assert.equal(benchmark.meta.workshop.deck_memory.mode, 'empty');
   assert.deepEqual(benchmark.meta.workshop.commanders, { steve: 'Token Boss', opponent: 'Token Boss' });
   assert.equal(Object.hasOwn(benchmark.meta.workshop, 'memory'), false);
   assert.ok(seen.every(messages => !messages.at(-1).content.includes('THIS DECK')));
   assert.deepEqual(benchmark.decisions[0].visible_state.board, state.board);
   assert.deepEqual(benchmark.decisions[0].choices, state.choices);
-  assert.deepEqual(filed, [game.id]);
 });
 
 test('A slow model reply cannot overwrite a newer draft edit', async t => {
@@ -287,55 +263,6 @@ test('Workshop imports 100+0, incomplete 96-99+0, and sideboard-commander Comman
   const matching = choices.filter(c => c.name === 'Precon99');
   assert.equal(matching.length, 1);
   assert.equal(matching[0].source, 'workshop');
-});
-
-test('Workshop Brew chat recalls deck memories and archiveBrew extracts incrementally', async t => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'steve-workshop-mem-'));
-  const db = new DatabaseSync(path.join(dir, 'deck.sqlite'));
-  t.after(() => { db.close(); fs.rmSync(dir, { recursive: true, force: true }); });
-  db.exec(`
-    CREATE TABLE stm_turns (id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT, role TEXT, content TEXT, created_at TEXT, consolidated INTEGER, clear_disposition TEXT, activity_id TEXT, activity_run_id TEXT, activity_context_id TEXT, mode TEXT, conversation_title TEXT);
-    CREATE TABLE training_exchanges (id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT, source_turn_ids TEXT, activity_refs_json TEXT, turns_json TEXT, created_at TEXT, deck_id TEXT, memory_branch TEXT, deck_version INTEGER, source_key TEXT UNIQUE);
-  `);
-
-  const recallCalls = [];
-  const prompts = [];
-  const home = createWorkshop({
-    db: () => db,
-    load: () => catalog,
-    directory: () => dir,
-    callModel: async ({ messages }) => {
-      prompts.push(messages[0].content);
-      return { content: '{"reply":"Keep Mountain count steady."}' };
-    },
-    recall: async (query, scope) => {
-      recallCalls.push({ query, scope });
-      return { memories: [{ fact: 'Token Boss loves haste enablers.', category: 'strategy', cardRelevance: 'current' }] };
-    },
-  });
-
-  const deck = brew(home, 'Brew Memory Link');
-  const afterChat = await home.chat(deck.id, { generation: deck.generation, message: 'Should we cut Mountains?', branch: 'aggro-test' });
-  assert.equal(recallCalls.length, 1);
-  assert.equal(recallCalls[0].scope.deckId, 'workshop:' + deck.id);
-  assert.equal(recallCalls[0].scope.memoryBranch, 'aggro-test');
-  assert.ok(recallCalls[0].scope.currentDeckCards.includes('Token Boss'));
-  assert.match(prompts[0], /Token Boss loves haste enablers\./);
-  assert.equal(afterChat.turns.length, 1);
-
-  const firstArchive = home.archiveBrew(deck.id, { branch: 'aggro-test' });
-  assert.ok(firstArchive.exchangeId);
-  const secondArchive = home.archiveBrew(deck.id, { branch: 'aggro-test' });
-  assert.equal(secondArchive.upToDate, true);
-
-  const afterSecondChat = await home.chat(deck.id, { generation: afterChat.generation + 1, message: 'What about Red Spell?', branch: 'aggro-test' });
-  assert.equal(afterSecondChat.brewArchived['aggro-test'], 1);
-  const thirdArchive = home.archiveBrew(deck.id, { branch: 'aggro-test' });
-  assert.ok(thirdArchive.exchangeId && thirdArchive.exchangeId !== firstArchive.exchangeId);
-  const exchangeRow = db.prepare('SELECT turns_json FROM training_exchanges WHERE id = ?').get(thirdArchive.exchangeId);
-  const parsedTurns = JSON.parse(exchangeRow.turns_json);
-  assert.equal(parsedTurns.length, 2);
-  assert.equal(parsedTurns[0].content, 'What about Red Spell?');
 });
 
 test('a Brew answer in plain prose is the reply, with no retry; past replies go back as JSON', async t => {
@@ -432,7 +359,7 @@ test('the dealer shuffles single copies and deals seven', async () => {
   assert.ok(hand.filter(name => name === 'A').length <= 3 && hand.filter(name => name === 'C').length <= 1);
 });
 
-test('Start fresh clears the Brew conversation and its extraction marks, and refuses a stale draft', async t => {
+test('Start fresh clears the Brew conversation, and refuses a stale draft', async t => {
   const { home } = make(t, async () => ({ content: JSON.stringify({ reply: 'Sure.' }) }));
   let deck = brew(home, 'Fresh Brew');
   deck = await home.chat(deck.id, { generation: deck.generation, message: 'Hello?' });
@@ -441,7 +368,6 @@ test('Start fresh clears the Brew conversation and its extraction marks, and ref
   assert.throws(() => home.clearBrew(deck.id, { generation: deck.generation - 1 }), /draft changed/u);
   deck = home.clearBrew(deck.id, { generation: deck.generation });
   assert.equal(deck.turns.length, 0);
-  assert.deepEqual(deck.brewArchived, {});
 });
 
 test('Modern Workshop validates 60-card 4-of limits, card-specific exceptions, and generates commander-free .dck files', async t => {
@@ -496,10 +422,7 @@ test('Modern Workshop validates 60-card 4-of limits, card-specific exceptions, a
   assert.ok(sbAnalysis.cards['Relentless Rats'], 'analyzeDeck populates sideboard card metadata for Workshop UI');
 });
 
-test('Brew shows each game\'s result but not its recap while game lessons are held back (2026-12-20)', async () => {
-  const { BREW_GAME_RECAPS, gameLine } = await import('../server/magic/workshop.mjs');
-  const game = { version: 1, opponent: 'World Shaper', winner: 'steve', id: 'g1', recap: 'Kozilek carried it.' };
-  assert.equal(BREW_GAME_RECAPS, false);
-  assert.equal(gameLine(game), 'v1 vs World Shaper (steve, g1)');
-  assert.match(gameLine(game, { recaps: true }), /postgame read: Kozilek carried it\./u, 'the switch brings them back');
+test('Brew shows each game as its result, and says the retired recaps nowhere', async () => {
+  const { gameLine } = await import('../server/magic/workshop.mjs');
+  assert.equal(gameLine({ version: 1, opponent: 'World Shaper', winner: 'steve', id: 'g1', recap: 'Kozilek carried it.' }), 'v1 vs World Shaper (steve, g1)');
 });

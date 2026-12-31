@@ -213,7 +213,7 @@ test('env 41: a field nothing reads refuses the op and rolls it back, naming the
     { op: 'establish', type: 'policy', text: 'Hold Bolt', kind: 'hold', release: { mana: 20 }, cards: ['p53'], scope: { decisions: ['priority'] }, when: ['early_game'], source: 'standard_burn_play' },
   ], { planning: 2, board });
   assert.equal(r.applied.length, 0);
-  assert.match(r.rejected[0].error, /^"source" was not read on this establish policy, so it would be lost and the op is refused\. source: "sources" takes knowledge, memory or rule ids/);
+  assert.match(r.rejected[0].error, /^"source" was not read on this establish policy, so it would be lost and the op is refused\. source: "sources" takes rule ids/);
   assert.match(r.rejected[0].error, /Fields read here: .*"kind".*"cards"/);
   assert.deepEqual(r.rejected[0].unread_fields, ['source']);
   assert.equal(r.ledger.entries.some(e => e.type === 'policy'), false, 'rolled back');

@@ -58,7 +58,6 @@ const handFacts = (c, board) => {
   if (mdfc) out.push(mdfcBackNote(mdfc));
   return out;
 };
-import { lessonLine } from './lessons.mjs';
 import { abilityChoice, castChoice, hasExtraCost, hasPayment, paidChoice, paymentError, paymentFields, planFromSources, setAsidePlan, withoutLoneAutoTap } from './mana-payment.mjs';
 import { addCosts, additionalCostAsk, costParts as castingParts, describeSpell, partsText, spellFacts, totalCost } from './payment-context.mjs';
 import { magicIdentity } from './identity.mjs';
@@ -465,7 +464,9 @@ export const TABLE_ENV_VERSION = 40;
 // cancelled is told at the next question he gets, planning included, and not only if the very next window asks him something.
 // Environment 121 (2026-12-31, Brad): a player holds up to 100 notes about the others, tends them itself after a game, and
 // something said or done can bring one back while playing (player-memory.mjs). A duel's seats can say what they meant, too.
-export const ENV_VERSION = 121;
+// Environment 122 (2026-12-31, Brad): deck memory, brew notes and the shared Magic principles are retired (D-058). No prompt
+// carries lessons from earlier games, and an investigation can no longer ask for them. What players remember about each other stays.
+export const ENV_VERSION = 122;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -474,12 +475,8 @@ export const MODES = ['planning', 'memory', 'knowledge'];
 export const BUILT_MODES = new Set(['planning', 'memory', 'knowledge']);
 /** Rungs that keep a goal and plan ledger: Planning and every rung above it. */
 export const PLANNING_MODES = new Set(['planning', 'memory', 'knowledge']);
-/** Rungs that recall his reviewed memories: Memory and every rung above it (M-08). */
-export const MEMORY_MODES = new Set(['memory', 'knowledge']);
-/** Rungs that prioritize structured Domain Knowledge (Phase 4+). */
-export const KNOWLEDGE_MODES = new Set(['knowledge']);
-/** How many recalled memories each prompt shows: the turn's planning call sees more than one decision. */
-export const RECALL_SHOWN = { planning: 5, decision: 3 };
+// "memory" and "knowledge" once added recalled lessons (retired in environment 122) and now play like "planning". Games are
+// still dealt as "knowledge", because every folder, stat and link of the last month is filed under that name.
 
 const readPrompt = (name) => fs.readFileSync(path.join(PROMPTS, name), 'utf8').trim();
 const estimateTokens = (text) => Math.ceil(String(text || '').length / 4);
@@ -512,17 +509,13 @@ export function primer() {
 export function systemPrompt(mode, { commander = false, sequences = false } = {}) {
   if (!MODES.includes(mode)) throw new Error(`unknown mode '${mode}' (one of ${MODES.join(', ')})`);
   if (!BUILT_MODES.has(mode)) throw new Error(`mode '${mode}' isn't built yet; only ${[...BUILT_MODES].join(', ')} so far`);
-  const memory = MEMORY_MODES.has(mode) ? `\n\n${readPrompt('memory.md')}` : '';
-  const knowledge = KNOWLEDGE_MODES.has(mode)
-    ? '\n\nYour domain knowledge:\n- Prompts may include a "DOMAIN KNOWLEDGE" section with principles you have learned, when they apply, and known exceptions.\n- Prioritize verified domain principles over one-off past anecdotes, while respecting listed exceptions and the live board.'
-    : '';
   const instructions = commander ? magicIdentity('gameplay') + '\n\n' + primer().replace(/\r\n/g, '\n').split('\n\n').slice(1).join('\n\n')
     .replace(/- Mulligan questions:[^\n]+/u, '- At a mulligan prompt, follow the stated hand size and cost. Yes requests the mulligan offered and no keeps the hand.') : primer();
-  return `${instructions}\n\n${readPrompt(commander ? (sequences ? 'commander-decision-sequences.md' : 'commander-decision.md') : 'planning.md')}${memory}${knowledge}`;
+  return `${instructions}\n\n${readPrompt(commander ? (sequences ? 'commander-decision-sequences.md' : 'commander-decision.md') : 'planning.md')}`;
 }
 
 /** Route a decision to composable instruction modules (structured fields first, message regex only as fallback). */
-export function selectDecisionModules(p, { mode = 'knowledge', commander = false, planningOn = false, hasMemories = false, hasKnowledge = false, investigationOn = false } = {}) {
+export function selectDecisionModules(p, { commander = false, planningOn = false, investigationOn = false } = {}) {
   const selected = [];
   const reasons = {};
   const add = (id, reason) => {
@@ -535,8 +528,6 @@ export function selectDecisionModules(p, { mode = 'knowledge', commander = false
   add('core', 'constant core identity and JSON contract');
   if (commander) add('commander', 'commander format');
   if (planningOn) add('execution_contract', 'execution serves/depends_on contract');
-  if (hasMemories && MEMORY_MODES.has(mode)) add('memory_contract', 'recalled memories present');
-  if (hasKnowledge && KNOWLEDGE_MODES.has(mode)) add('knowledge_contract', 'domain knowledge present');
 
   const at = String(p?.action_type || '').toUpperCase();
   const rt = String(p?.response_type || '').toLowerCase();
@@ -599,7 +590,7 @@ function renderDecisionModule(id, mod, { commander, sequences = false }) {
 }
 
 /** Assemble modular or monolithic decision system prompt with per-module estimated token counts. */
-export function assembleDecisionSystemPrompt(p, { mode = 'knowledge', commander = false, planningOn = false, hasMemories = false, hasKnowledge = false, investigationOn = false, promptMode = 'modular', library: candidate = null, pinnedPrompts = null, sequences = false } = {}) {
+export function assembleDecisionSystemPrompt(p, { mode = 'knowledge', commander = false, planningOn = false, investigationOn = false, promptMode = 'modular', library: candidate = null, pinnedPrompts = null, sequences = false } = {}) {
   // candidate: another module library (a rewrite under test in the replay tool); games use the file in prompts/.
   const library = candidate ?? pinnedPrompts?.library ?? loadDecisionModules();
   if (promptMode === 'monolithic') {
@@ -619,7 +610,7 @@ export function assembleDecisionSystemPrompt(p, { mode = 'knowledge', commander 
     };
   }
 
-  const sel = selectDecisionModules(p, { mode, commander, planningOn, hasMemories, hasKnowledge, investigationOn });
+  const sel = selectDecisionModules(p, { commander, planningOn, investigationOn });
   if (sel.fallbackToMonolithic) {
     const monolithic = pinnedPrompts?.system ?? systemPrompt(mode, { commander, sequences });
     return {
@@ -665,20 +656,8 @@ export function assembleDecisionSystemPrompt(p, { mode = 'knowledge', commander 
 
 /** The system prompt for the planning call at the start of each of his turns. */
 export function planningSystemPrompt(mode = 'planning', { commander = false, sequences = false } = {}) {
-  const memory = MEMORY_MODES.has(mode) ? `\n\n${readPrompt('memory.md')}` : '';
-  const knowledge = KNOWLEDGE_MODES.has(mode)
-    ? '\n\nYour domain knowledge:\n- Use recalled domain principles and their exceptions to shape your goals and plans.'
-    : '';
   const planning = readPrompt(commander ? (sequences ? 'commander-sequences.md' : 'commander-planning.md') : 'planning-call.md');
-  return `${commander ? magicIdentity('gameplay') + '\n\n' : ''}${planning}${memory}${knowledge}`;
-}
-
-/** The memories one recall brought back, as he reads them: each labelled by its source (lessons.mjs), so his own
- * reads stay beliefs and Brad's teaching stays under Brad's name (D-016). */
-export function renderRecall(memories) {
-  if (!memories?.length) return '';
-  // The id lets him cite a memory in "lessons" (2026-12-15); a memory without one (a test double) is shown bare.
-  return ['Things you remember from past games:', ...memories.map(m => (m.id != null ? lessonLine(m).replace(/^- /u, `- [m${m.id}] `) : lessonLine(m)))].join('\n');
+  return `${commander ? magicIdentity('gameplay') + '\n\n' : ''}${planning}`;
 }
 
 // ---- rendering ---------------------------------------------------------------

@@ -5,15 +5,15 @@
 // the ordered legal choices and the prompt Steve saw; this asks the model that same question again under each
 // condition and scores the answers against an answer key written before the run.
 //
-// Conditions: deck memory (empty, the revision the game pinned, a revision number, or latest) × recall (situated,
-// semantic) × prompt (modular, monolithic). With empty memory there is nothing to recall, so recall is not varied.
+// Conditions: prompt (modular, monolithic) × the deck memories an old recording showed him (recorded keeps them, empty takes
+// them out). Deck memory is retired (D-058), so nothing is searched and a game from environment 122 on has none to keep.
 //
 // The worker opens the source database read-only and runs inference against a disposable state directory.
-// Game records, lessons and scores are read-only inputs.
+// Game records are read-only inputs.
 //
 //   node --env-file-if-exists=../../.env.local --env-file-if-exists=.env.local tools/replay-decisions.mjs \
 //     --scenarios scenarios.json --out ../magic-steve-experiments/elven-empire-env9/replay-1 \
-//     [--memory empty,recorded] [--recall situated,semantic] [--prompt modular,monolithic] [--repeats 1]
+//     [--memory recorded,empty] [--prompt modular,monolithic] [--repeats 1]
 //   ... or, without an answer key: --game <game id> --decisions 12,29,40
 //   --reasoning-effort low|medium|high asks a local model with effort levels (gpt-oss) to reason that hard.
 //   --thinking on|off and --max-tokens N override the recorded game's thinking and token cap on every call.
@@ -24,13 +24,11 @@
 //   A scenario may give "avoid" (moves that are wrong) instead of "correct", and a "kind" to report on; the thinking levels
 //   use tools/thinking-scenarios.json. Results are also written one by one to partial.jsonl, so a stopped run keeps them.
 //   --split tune|held keeps only scenarios with that "split", so a prompt tuned on one half is scored on the other.
-//   --memories 1,4 compares how many recalled memories a decision shows (default: the game's own cap). Recent turns
-//   and domain knowledge come from the recording, so their caps can't be varied here.
 //
 // A scenarios file: {"scenarios":[{"id":"s01","game":"<game id>","n":29,"label":"Roots of Wisdom pick",
-//   "correct":[{"choice":"p48"}],"why":"Marwyn ramps toward Lathril","relevant_memories":[57]}]}
+//   "correct":[{"choice":"p48"}],"why":"Marwyn ramps toward Lathril"}]}
 // "correct" lists the acceptable moves; each is matched against the move's arguments (attackers and blockers as
-// unordered sets). "relevant_memories", when given, says which recalled memories count as the right lesson.
+// unordered sets).
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -48,7 +46,7 @@ const RENDERED = ['DECISION', 'TABLE AT A GLANCE', 'PRESSURE', 'RECENT TURNS', '
   'OPENING HAND MANA', 'YOUR HAND', 'STACK & COMBAT', 'LEGAL CHOICES', 'AVAILABLE BLOCKERS'];
 
 export function parseArgs(argv) {
-  const out = { memory: ['empty', 'recorded'], recall: ['situated', 'semantic'], prompt: ['modular', 'monolithic'], repeats: 1 };
+  const out = { memory: ['recorded'], prompt: ['modular', 'monolithic'], repeats: 1 };
   for (let i = 0; i < argv.length; i++) {
     const key = argv[i].replace(/^--/u, '');
     const value = argv[i + 1];
@@ -57,8 +55,7 @@ export function parseArgs(argv) {
     if (key === 'dry-run') { out.dryRun = true; continue; }
     if (key === 'as-recorded') { out.asRecorded = true; continue; }
     i++;
-    if (['memory', 'recall', 'prompt', 'decisions', 'interventions'].includes(key)) out[key] = String(value).split(',').map(s => s.trim()).filter(Boolean);
-    else if (key === 'memories') out.memories = String(value).split(',').map(Number).filter(Number.isInteger);
+    if (['memory', 'prompt', 'decisions', 'interventions'].includes(key)) out[key] = String(value).split(',').map(s => s.trim()).filter(Boolean);
     else if (key === 'repeats') out.repeats = Math.max(1, Number(value) || 1);
     else out[key] = value;
   }
@@ -78,18 +75,12 @@ export function splitSections(prompt) {
 }
 
 /**
- * The recorded prompt with its recall swapped: the old RECALLED LESSONS and any COACHING are taken out (coaching was
- * Brad's help in that game, not a condition), and new lessons go where the game puts them: after DOMAIN KNOWLEDGE,
- * before IN PROGRESS, RULES and the decision itself.
+ * The recorded prompt without its COACHING (Brad's help in that game, not a condition) and, unless `lessons` is on, without
+ * the RECALLED LESSONS a game before environment 122 showed him.
  */
-export function rebuildPrompt(recorded, lessons = '') {
-  const kept = splitSections(recorded).filter(s => s.name !== 'RECALLED LESSONS' && s.name !== 'COACHING');
-  const text = s => s.lines.join('\n').replace(/\n+$/u, '');
-  if (lessons) {
-    const at = kept.findIndex(s => ['IN PROGRESS', 'RULES', 'DECISION'].includes(s.name));
-    kept.splice(at < 0 ? kept.length : at, 0, { name: 'RECALLED LESSONS', lines: [`=== RECALLED LESSONS ===\n${lessons}`] });
-  }
-  return kept.map(text).join('\n\n');
+export function rebuildPrompt(recorded, { lessons = true } = {}) {
+  return splitSections(recorded).filter(s => s.name !== 'COACHING' && (lessons || s.name !== 'RECALLED LESSONS'))
+    .map(s => s.lines.join('\n').replace(/\n+$/u, '')).join('\n\n');
 }
 
 /**
@@ -123,17 +114,6 @@ export function pendingFromRow(row) {
   };
 }
 
-/** Goals and plans as recall's situated context reads them, from the GOALS & PLANS section's "kindN: text" lines. */
-export function ledgerFromPrompt(prompt) {
-  const goals = splitSections(prompt).find(s => s.name === 'GOALS & PLANS');
-  const entries = [];
-  for (const line of goals?.lines.slice(1) || []) {
-    const m = /^\s*(goal|strategy|objective|plan|task|policy)\d+\b[^:]*:\s*(.+)$/iu.exec(line);
-    if (m) entries.push({ kind: m[1].toLowerCase(), status: 'active', versions: [{ text: m[2].trim() }] });
-  }
-  return { entries };
-}
-
 const sameSet = (a, b) => {
   const norm = v => String(v ?? '').split(',').map(s => s.trim()).filter(Boolean).sort().join(',');
   return norm(a) === norm(b);
@@ -156,34 +136,17 @@ export function scoreMove(move, correct, avoid = null) {
   return matches(correct) ? 'right' : 'wrong';
 }
 
-/** The roadmap's replay table: was a relevant memory recalled, and was the move right. */
-export function quadrant(relevant, score) {
-  if (score === 'unscored' || relevant == null) return null;
-  if (relevant) return score === 'right' ? 'transfer candidate' : 'reasoning or memory quality';
-  return score === 'right' ? 'succeeded independently' : 'acquisition or retrieval';
-}
-
-export function conditionsFor({ memory, recall, prompt, memories, interventions }) {
+export function conditionsFor({ memory, prompt, interventions }) {
   const variants = interventions?.length ? interventions : [null];
-  if (variants.some(name => name && !['baseline', 'recall', 'planning', 'feasibility', 'all'].includes(name))) {
-    throw new Error('Interventions must be baseline, recall, planning, feasibility or all.');
+  if (variants.some(name => name && !['baseline', 'planning', 'feasibility', 'all'].includes(name))) {
+    throw new Error('Interventions must be baseline, planning, feasibility or all.');
   }
-  const out = [];
-  for (const mem of memory) {
-    for (const alg of ['empty', 'shown'].includes(mem) ? ['-'] : recall) {
-      // How many recalled memories a decision shows: the game's own cap unless --memories lists counts to compare.
-      for (const shown of mem === 'empty' || !memories?.length ? [null] : memories) {
-        for (const pm of prompt) for (const intervention of variants) {
-          out.push({ memory: mem, recall: alg, prompt: pm, ...(shown != null && { shown }), ...(intervention && { intervention }) });
-        }
-      }
-    }
-  }
-  return out;
+  if (memory.some(name => !['recorded', 'empty'].includes(name))) throw new Error('Deck memory is retired: --memory takes recorded or empty.');
+  return memory.flatMap(mem => prompt.flatMap(pm => variants.map(intervention => ({ memory: mem, prompt: pm, ...(intervention && { intervention }) }))));
 }
 
-export const openingConditions = () => ['baseline', 'cap', 'recall', 'planning', 'feasibility', 'all'].map(intervention => ({
-  memory: 'recorded', recall: 'situated', prompt: 'modular', intervention, opening: true,
+export const openingConditions = () => ['baseline', 'planning', 'feasibility', 'all'].map(intervention => ({
+  memory: 'recorded', prompt: 'modular', intervention, opening: true,
 }));
 
 function settingsDiff(before, after, prefix = '') {
@@ -304,7 +267,7 @@ function libraryFrom(file) {
   return libraries.get(file);
 }
 
-export async function replay({ scenarios, conditions, repeats = 1, gamesDir, callModel, recall, deckCards, recallDefaults = () => ({}), recallOverride = {}, rerender = true, decisionPrompt = null, log = () => {}, onResult = () => {} }) {
+export async function replay({ scenarios, conditions, repeats = 1, gamesDir, callModel, rerender = true, decisionPrompt = null, log = () => {}, onResult = () => {} }) {
   const decide = await import('../server/magic/decide.mjs');
   const play = await import('../server/magic/play.mjs');
   const plans = await import('../server/magic/plans.mjs');
@@ -320,64 +283,14 @@ export async function replay({ scenarios, conditions, repeats = 1, gamesDir, cal
     const p = pendingFromRow(row);
     const capturedSystem = row.initial_system_prompt ?? row.calibration_system;
     const mode = meta.mode || 'knowledge';
-    const knowledgeOn = decide.KNOWLEDGE_MODES.has(mode);
-    const ledger = ledgerFromPrompt(row.prompt);
-    const deck = meta.workshop || {};
-    const baseRecall = meta.recall_config ?? recallDefaults() ?? {};
-    const recallConfig = { ...baseRecall, ...recallOverride,
-      weights: { ...baseRecall.weights, ...recallOverride.weights },
-      context: { ...baseRecall.context, ...recallOverride.context } };
-    const recalls = new Map();   // one search per memory × recall style, so both prompt styles see the same lessons
+    const lessonsShown = /^=== RECALLED LESSONS ===$/mu.test(row.prompt);
     for (const c of conditions) {
       if (sc.planningCheckpoint && c.opening && !intervenes(c, 'planning')) continue;
-      let lessons = '';
-      let recalled = [];
-      let recallInfo = null;
-      let recallAt = null;
-      const useRecordedLessons = c.exact || c.intervention && c.intervention !== 'cap' && !intervenes(c, 'recall') && c.memory === 'recorded' && c.shown == null;
-      if (c.memory === 'shown' || useRecordedLessons) {
-        if (row.knowledge_recall?.absorbed?.length && c.shown != null) {
-          results.push({ scenario: sc.id, error: `Decision ${sc.n} has memories folded into shared knowledge; a cap-only replay would change their placement` });
-          continue;
-        }
-        const block = splitSections(row.prompt).find(s => s.name === 'RECALLED LESSONS');
-        const original = block?.lines.slice(1).join('\n').trim() ?? '';
-        const bullets = original.split(/\n(?=- \[m\d+\])/u);
-        const heading = /^- \[m\d+\]/u.test(original) ? 0 : 1;
-        lessons = c.shown == null ? original : c.shown > 0 ? bullets.slice(0, c.shown + heading).join('\n') : '';
-        recalled = [...lessons.matchAll(/^- \[m(\d+)\]/gmu)].map(match => Number(match[1]));
-        recallInfo = { source: 'live injection order' };
-      } else if (c.memory !== 'empty' && decide.MEMORY_MODES.has(mode)) {
-        const pinnedRevision = c.memory === 'recorded' ? (deck.deck_memory?.revision ?? 0)
-          : c.memory === 'latest' ? null : Number(c.memory);
-        const applicability = !c.opening && intervenes(c, 'recall');
-        const lanes = intervenes(c, 'recall');
-        const shown = c.opening && ['cap', 'all'].includes(c.intervention) ? 20 : c.shown ?? play.contextFor(recallConfig.context, knowledgeOn).decisionMemories;
-        const topicLimit = lanes ? shown : Math.max(8, shown);
-        recallAt = async recallLedger => {
-          const situated = play.buildSituatedContext(p, { ledger: recallLedger, kind: 'decision', stateRevision: row.prompt_revision ?? row.state_revision ?? null, applicability });
-          if (c.opening) situated.procedureLanes = lanes;
-          const key = JSON.stringify([c.memory, c.recall, topicLimit, applicability, lanes, situated.activeStrategy, situated.activeObjectives]);
-          if (!recalls.has(key)) {
-            recalls.set(key, await recall(play.decisionQuery(p), {
-              situated, deckId: deck.deck_id, memoryBranch: deck.deck_memory?.branch || 'main', pinnedRevision,
-              currentDeckCards: deckCards(deck), recallConfig: { ...recallConfig, algorithm: c.recall }, topicLimit,
-            }));
-          }
-          const found = recalls.get(key);
-          const memories = play.recalledToShow(found, shown);
-          return { lessons: decide.renderRecall(memories), recalled: memories.map(m => m.id),
-            recallInfo: { weights_from: meta.recall_config ? 'game' : 'current settings', pinned_revision: found?.revision ?? pinnedRevision,
-              algorithm: found?.algorithm ?? c.recall, candidates: found?.candidates ?? 0,
-              ...(lanes && { lane_limits: found?.laneLimits, excluded: found?.filteredOut, skipped: found?.skipped }) } };
-        };
-        ({ lessons, recalled, recallInfo } = await recallAt(intervenes(c, 'planning') ? plans.createLedger({ commander: true }) : ledger));
-      }
       const render = (pending, options) => decide.renderDecision(pending, { ...options, feasibility: intervenes(c, 'feasibility') });
-      let user = rebuildPrompt((!c.opening && (rerender || intervenes(c, 'feasibility'))) ? rerenderDecision(row.prompt, p, render) : row.prompt, lessons);
+      let user = rebuildPrompt((!c.opening && (rerender || intervenes(c, 'feasibility'))) ? rerenderDecision(row.prompt, p, render) : row.prompt, { lessons: c.memory === 'recorded' });
       if (decisionPrompt || c.exact) user = decisionPrompt?.user ?? row.prompt;
       if (c.opening) {
-        user = useRecordedLessons ? row.prompt : user;
+        user = row.prompt;
         if (intervenes(c, 'feasibility')) user = insertFeasibility(user, p, decide.renderDecision);
       }
       const candidate = /\.json$/iu.test(c.prompt) ? libraryFrom(c.prompt) : null;
@@ -387,38 +300,28 @@ export async function replay({ scenarios, conditions, repeats = 1, gamesDir, cal
       }
       const assembled = c.prompt === 'recorded' ? { system: decisionPrompt?.system ?? capturedSystem } : decide.assembleDecisionSystemPrompt(p, {
         mode, commander: Boolean(meta.workshop), planningOn: decide.PLANNING_MODES.has(mode),
-        hasMemories: Boolean(lessons), hasKnowledge: /^=== DOMAIN KNOWLEDGE ===$/mu.test(user),
         promptMode: candidate ? 'modular' : c.prompt, library: candidate,
       });
       const referenceSystem = capturedSystem ?? (c.opening ? decide.assembleDecisionSystemPrompt(p, {
         mode, commander: Boolean(meta.workshop), planningOn: decide.PLANNING_MODES.has(mode),
-        hasMemories: /^=== RECALLED LESSONS ===$/mu.test(row.prompt), hasKnowledge: /^=== DOMAIN KNOWLEDGE ===$/mu.test(row.prompt),
         promptMode: meta.prompt_mode ?? 'modular',
       }).system : null);
-      const context = play.contextFor(recallConfig.context, knowledgeOn);
       for (let r = 1; r <= repeats; r++) {
-        const out = { scenario: sc.id, label: sc.label ?? null, game: sc.game, n: row.n, repeat: r, kind: sc.kind ?? null, ...c, recall_info: recallInfo, recalled };
+        const out = { scenario: sc.id, label: sc.label ?? null, game: sc.game, n: row.n, repeat: r, kind: sc.kind ?? null, ...c };
         out.replay_mode = decisionPrompt || c.intervention === 'baseline' ? 'decision' : 'pipeline';
         out.evidence = { deck: meta.deck, environment: meta.env_version, model: meta.model, observation: row.observation, prompt_library: row.prompt_meta?.prompt_library_version,
-          seat_revision: row.prompt_revision ?? row.state_revision, memory: deck.deck_memory, knowledge: meta.knowledge_revisions };
+          seat_revision: row.prompt_revision ?? row.state_revision };
         if (c.opening) {
-          const settings = { decisionMemories: context.decisionMemories, planningMemories: context.planningMemories,
-            knowledgeNodes: context.knowledgeNodes, procedureLanes: false, keptHandTrigger: false, feasibility: false };
-          const effective = { ...settings, decisionMemories: ['cap', 'all'].includes(c.intervention) ? 20 : settings.decisionMemories,
-            procedureLanes: intervenes(c, 'recall'), keptHandTrigger: intervenes(c, 'planning'), feasibility: intervenes(c, 'feasibility') };
-          out.config_diff = settingsDiff(settings, effective);
-          out.settings = { ...effective, recall_config: { ...recallConfig, context: { ...recallConfig.context, decisionMemories: effective.decisionMemories } } };
+          const settings = { keptHandTrigger: false, feasibility: false };
+          out.settings = { keptHandTrigger: intervenes(c, 'planning'), feasibility: intervenes(c, 'feasibility') };
+          out.config_diff = settingsDiff(settings, out.settings);
         } else {
-          const pinnedMemory = deck.deck_memory?.revision ?? null;
-          const before = { recall: baseRecall, deckMemory: pinnedMemory, prompt: meta.prompt_mode ?? null };
-          const after = decisionPrompt || c.exact ? before : {
-            recall: { ...recallConfig, ...(c.recall !== '-' && { algorithm: c.recall }),
-              context: { ...recallConfig.context, ...(c.shown != null && { decisionMemories: c.shown }) } },
-            deckMemory: c.memory === 'recorded' || c.memory === 'shown' ? pinnedMemory : c.memory,
+          const before = { lessons: lessonsShown ? 'recorded' : 'none', prompt: meta.prompt_mode ?? null };
+          out.settings = decisionPrompt || c.exact ? before : {
+            lessons: lessonsShown && c.memory === 'recorded' ? 'recorded' : 'none',
             prompt: c.prompt === 'recorded' ? before.prompt : c.prompt,
           };
-          out.settings = after;
-          out.config_diff = settingsDiff(before, after);
+          out.config_diff = settingsDiff(before, out.settings);
         }
         const t0 = Date.now();
         let trialPrompt = user;
@@ -431,12 +334,6 @@ export async function replay({ scenarios, conditions, repeats = 1, gamesDir, cal
             out.planning_trace = planned.trace;
             if (planned.error) throw new Error(planned.error);
             trialPrompt = replaceLedger(user, planned.ledger, plans.renderLedger);
-            if (recallAt) {
-              const projected = await recallAt(planned.ledger);
-              out.recalled = projected.recalled;
-              out.recall_info = projected.recallInfo;
-              trialPrompt = rebuildPrompt(trialPrompt, projected.lessons);
-            }
           }
           if (c.tactical) {
             const tactical = tacticalMode(c.tactical);
@@ -477,10 +374,6 @@ export async function replay({ scenarios, conditions, repeats = 1, gamesDir, cal
         // A call that ran out of time or tokens is an answer he didn't give, not a gap in the data (Brad, 2026-12-26).
         const ranOut = out.result === 'model_error' && out.observed?.ended === 'timeout' && Boolean(out.observed.streamed?.thinking_pieces || out.observed.streamed?.answer_pieces);
         out.score = out.result === 'model_error' && !ranOut ? 'unscored' : scoreMove(out.move, sc.correct, sc.avoid);
-        const relevant = Array.isArray(sc.relevant_memories)
-          ? (c.memory === 'empty' ? false : out.recalled.some(id => sc.relevant_memories.map(Number).includes(Number(id)))) : null;
-        out.relevant_recalled = relevant;
-        out.quadrant = quadrant(relevant, out.score);
         out.recorded_choice = row.attempts?.find(a => a.move)?.move ?? null;
         out.system_modules = assembled.meta?.selected_modules ?? null;
         out.user_prompt = trialPrompt;
@@ -492,7 +385,7 @@ export async function replay({ scenarios, conditions, repeats = 1, gamesDir, cal
         };
         results.push(out);
         onResult(out);
-        log(`${sc.id} ${c.memory}/${c.recall}/${c.prompt} #${r}: ${out.result}${out.move ? ' ' + JSON.stringify(out.move.args) : ''} → ${out.score}`);
+        log(`${sc.id} ${c.memory}/${c.prompt} #${r}: ${out.result}${out.move ? ' ' + JSON.stringify(out.move.args) : ''} → ${out.score}`);
       }
     }
   }
@@ -518,27 +411,25 @@ export function summarizeThinking(results) {
     ...[...kinds].map(([kind, k]) => `| ${kind} | ${k.asked} | ${k.right} | ${k.unusable} | ${k.unscored} | ${at(k.thinking, 0.5)} / ${at(k.thinking, 0.9)} / ${at(k.thinking, 1)} | ${at(k.seconds, 0.5)} / ${at(k.seconds, 0.9)} |`)].join('\n') + '\n';
 }
 
-/** One line per condition: right, wrong, illegal or unreadable, prompt size, and the replay table's counts. */
+/** One line per condition: right, wrong, illegal or unreadable, and prompt size. */
 export function summarize(results) {
   const by = new Map();
   for (const r of results.filter(x => !x.error || x.result)) {
-    const key = `${r.memory}${r.shown != null ? ` ×${r.shown}` : ''} · ${r.recall} · ${/\.json$/iu.test(r.prompt) ? path.basename(r.prompt) : r.prompt}`;
+    const key = `${r.memory} · ${/\.json$/iu.test(r.prompt) ? path.basename(r.prompt) : r.prompt}`;
     const condition = [key, r.intervention, r.tactical && `tactical ${r.tactical}`].filter(Boolean).join(' · ');
-    const s = by.get(condition) || { asked: 0, right: 0, wrong: 0, unscored: 0, legal: 0, tokens: [], quadrants: {} };
+    const s = by.get(condition) || { asked: 0, right: 0, wrong: 0, unscored: 0, legal: 0, tokens: [] };
     s.asked++;
     s[r.score]++;
     if (r.result === 'legal') s.legal++;
     const t = r.prompt_tokens ?? r.estimated_prompt_tokens;
     if (Number.isFinite(t)) s.tokens.push(t);
-    if (r.quadrant) s.quadrants[r.quadrant] = (s.quadrants[r.quadrant] || 0) + 1;
     by.set(condition, s);
   }
-  const lines = ['| Memory · recall · prompt | Asked | Right | Wrong | Unscored | Legal first try | Avg prompt tokens | Replay table |',
-    '|---|---:|---:|---:|---:|---:|---:|---|'];
+  const lines = ['| Memory · prompt | Asked | Right | Wrong | Unscored | Legal first try | Avg prompt tokens |',
+    '|---|---:|---:|---:|---:|---:|---:|'];
   for (const [key, s] of by) {
     const avg = s.tokens.length ? Math.round(s.tokens.reduce((a, b) => a + b, 0) / s.tokens.length) : '–';
-    const q = Object.entries(s.quadrants).map(([k, v]) => `${k}: ${v}`).join('; ') || '–';
-    lines.push(`| ${key} | ${s.asked} | ${s.right} | ${s.wrong} | ${s.unscored} | ${s.legal}/${s.asked} | ${avg} | ${q} |`);
+    lines.push(`| ${key} | ${s.asked} | ${s.right} | ${s.wrong} | ${s.unscored} | ${s.legal}/${s.asked} | ${avg} |`);
   }
   const errors = results.filter(x => x.error && !x.result);
   if (errors.length) lines.push('', ...errors.map(e => `- ${e.scenario}: ${e.error}`));
@@ -565,7 +456,7 @@ async function main() {
   else if (args.game && args.decisions) scenarios = args.decisions.map(n => ({ id: `${args.game}#${n}`, game: args.game, n: Number(n) }));
   else throw new Error('Give --scenarios <file>, or --game <id> --decisions 1,2,3.');
   let conditions = args.openingMatrix ? openingConditions() : decisionPrompt
-    || args.recordedDecision ? [{ memory: 'recorded', recall: 'situated', prompt: 'recorded', intervention: 'baseline', exact: true }] : conditionsFor(args);
+    || args.recordedDecision ? [{ memory: 'recorded', prompt: 'recorded', intervention: 'baseline', exact: true }] : conditionsFor(args);
   if (args.tactical) {
     const modes = String(args.tactical).split(',').map(mode => mode.trim());
     if (modes.some(mode => !['off', 'both', 'sequence', 'valuation'].includes(mode))) throw new Error('Use --tactical off,sequence,valuation,both.');
@@ -575,7 +466,6 @@ async function main() {
     conditions = conditions.map(condition => ({ ...condition, tactical: DEFAULT_TACTICAL_REVIEW }));
   }
   if (args.openingMatrix) {
-    if (args['recall-config']) throw new Error('The opening matrix uses the recorded recall settings.');
     args.repeats = Math.max(2, args.repeats === 1 ? 3 : args.repeats);
     for (const scenario of scenarios) if (scenario.n === 4) scenario.planningCheckpoint = true;
   }
@@ -608,22 +498,11 @@ async function main() {
     }
     const configFile = path.join(ROOT, 'data', 'llm_config.json');
     if (fs.existsSync(configFile)) fs.copyFileSync(configFile, path.join(workspace, 'llm_config.json'));
-    const embeddingCache = path.join(ROOT, 'data', 'embedding-model');
-    if (fs.existsSync(embeddingCache)) fs.cpSync(embeddingCache, path.join(workspace, 'embedding-model'), { recursive: true });
     process.env.STEVE_DB_FILE = copy;
     process.env.STEVE_REPLAY_STATE_DIR = workspace;
     memory = await import('../server/memory.mjs');
-    const db = memory.initMemoryStore();
-    const { recallMagicMemory } = await import('../server/magic/magic-recall.mjs');
+    memory.initMemoryStore();
     const { callUnslothChat } = await import('../server/llm.mjs');
-    const deckCards = deck => {
-      const row = deck.id && db.prepare('SELECT data FROM workshop_decks WHERE id = ?').get(deck.id);
-      if (!row) return null;
-      const saved = JSON.parse(row.data);
-      const list = deck.version === 'stock' ? saved.source?.draft
-        : saved.versions?.find(v => String(v.version) === String(deck.version))?.draft ?? saved.draft;
-      return list ? [list.commander, ...(list.cards || []).map(c => c.name)].filter(Boolean) : null;
-    };
     const { getOpenAiConfig, callOpenAiChat } = await import('../server/llm.mjs');
     let callModel;
     let modelName;
@@ -662,12 +541,7 @@ async function main() {
       modelName += ` (temperature ${temperature})`;
     }
     console.log(`Model: ${modelName}`);
-    const recallOverride = args['recall-config'] ? JSON.parse(fs.readFileSync(args['recall-config'], 'utf8')) : {};
-    const { readScores, scoresFile } = await import('../server/magic/scores.mjs');
-    const { readLessons, lessonsFile } = await import('../server/magic/lessons.mjs');
-    const ratings = readScores(scoresFile(gamesDir));
-    const lessons = readLessons(lessonsFile(gamesDir));
-    const results = (await replay({ scenarios, conditions, repeats: args.repeats, gamesDir, callModel, recall: (query, scope) => recallMagicMemory(query, scope, { ratings, lessons }), deckCards, recallDefaults: memory.getMagicRecallConfig, recallOverride, rerender: !args.asRecorded, decisionPrompt, log: console.log,
+    const results = (await replay({ scenarios, conditions, repeats: args.repeats, gamesDir, callModel, rerender: !args.asRecorded, decisionPrompt, log: console.log,
       onResult: row => fs.appendFileSync(path.join(args.out, 'partial.jsonl'), JSON.stringify({ model: modelName, ...row }) + '\n') }))
       .map(r => ({ schema_version: 1, experiment, model: modelName, ...r }));
     const resultPath = path.join(args.out, 'results.jsonl');

@@ -1,10 +1,8 @@
 /**
- * Archetypes and themes: one vocabulary for decks, games, domain knowledge and deck memory (environment 24, Brad
- * 2026-12-17: "inject only relevant knowledge for that archetype and matchup … so if the opp uses an aggro deck, he has
- * the knowledge for his archetype and aggro, and all the other shit stays out").
+ * Archetypes and themes: one vocabulary for decks and games (environment 24, Brad 2026-12-17).
  *
  * An archetype says how a deck means to win; themes are secondary descriptors (graveyard, artifacts, tribal, …) that
- * sharpen extraction and filtering, and are what Steve could later use to read an opponent's archetype from what he
+ * sharpen the matchup line, and are what Steve could later use to read an opponent's archetype from what he
  * sees. Every seat of a game records its labels: Steve's, the opponent's actual ones, and the ones disclosed to Steve.
  * Today disclosed = actual; when Steve works it out himself, disclosed starts unknown and the record shows the gap.
  *
@@ -137,11 +135,6 @@ export function buildMatchup({ format = null, deck = null, opponent = null, disc
   };
 }
 
-/** The matchup in a game's meta.json, or null for games from before environment 24. */
-export function gameMatchup(meta = {}) {
-  return meta?.matchup && typeof meta.matchup === 'object' ? meta.matchup : null;
-}
-
 const archetypeWord = (a) => (a ? ARCHETYPE_LABELS[a] : 'an unknown archetype');
 const themePhrase = (themes) => (themes?.length ? `; themes: ${themes.map((t) => THEME_LABELS[t] ?? t).join(', ')}` : '');
 
@@ -176,22 +169,6 @@ export function matchupLine(matchup) {
   }
   const theirs = them.archetype || them.deck ? describe(them) : 'an opponent whose deck you have not been told';
   return `${FORMAT_LINES[matchup.format] ?? ''}You are playing ${mine} against ${theirs}.`;
-}
-
-/**
- * The matchup as a piece of evidence carries it: flat, from Steve's side, with the opponent as actually played (the
- * record knows the truth even when Steve wasn't told). Null for games from before environment 24.
- */
-export function evidenceMatchup(matchup) {
-  if (!matchup) return null;
-  const me = matchup.steve ?? {};
-  const them = matchup.opponent?.actual ?? {};
-  return {
-    format: matchup.format ?? null,
-    ...(matchup.pod && { players: matchup.pod.players }),
-    as: normalizeArchetype(me.archetype), against: normalizeArchetype(them.archetype),
-    as_themes: normalizeThemes(me.themes), against_themes: normalizeThemes(them.themes),
-  };
 }
 
 /** A deck's archetype and themes for a deck list (Setup's chips), or nothing when unknown. */

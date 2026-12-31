@@ -209,7 +209,7 @@ export class MagicStats {
       this.drawReplayGames(data.games ?? []);
       const status = this.el('p', 'subtext', worker?.error ?? (worker?.running ? 'Running the opening-hand comparison…' : ''));
       status.setAttribute('role', 'status');
-      const inspect = this.action('Inspect the one-land keep', () => this.onInspect?.(opening.game, opening.decision, opening.memory));
+      const inspect = this.action('Inspect the one-land keep', () => this.onInspect?.(opening.game, opening.decision));
       const launch = this.action('Replay on GPT · 3 repeats per arm', async () => {
         launch.disabled = true;
         try {

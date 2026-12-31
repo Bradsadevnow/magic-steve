@@ -21,13 +21,11 @@ import { classifyPermanent, settingPills, stackTargets } from '../public/js/perm
 import { boardReplayRef, tableReplayHref } from '../public/js/table-replay.js';
 import { boardAt } from '../public/js/stream-live.js';
 import { renderBoard } from '../server/magic/decide.mjs';
-import { LiveRecall } from '../public/js/live-recall.js';
 import { renderChatMarkdown } from '../public/js/chat-markdown.js';
-import { KnowledgeControls } from '../public/js/knowledge-controls.js';
 import { SteveDock } from '../public/js/steve-dock.js';
 import { MindView } from '../public/js/mind-view.js';
+import { decisionSnapshot } from '../public/js/mind-snapshot.js';
 import { MagicStats } from '../public/js/magic-stats.js';
-import { TrackRecords } from '../public/js/track-records.js';
 
 // Exercise the real cockpit handlers without opening a browser or sending a
 // test conversation to the user's real memory. This does not test layout.
@@ -60,45 +58,6 @@ class Element {
   remove() {}
 }
 
-test('Live Recall separates planning from decisions and keeps a selected prompt available', () => {
-  const list = new Element();
-  const picker = new Element();
-  const recall = new LiveRecall({ createElement: () => new Element() }, list, picker);
-  const planning = { n: 1, kind: 'planning', at_decision: 1, turn: 1,
-    memories: [{ id: 3, fact: 'Plan the next land drop.' }] };
-  const decision = { n: 1, kind: 'decision', at_decision: 1, turn: 1, message: 'Choose a land',
-    algorithm: 'situated', state_revision: 7,
-    filtered_out: [{ id: 12, category: 'mulligan', reason: 'mulligan_only' }],
-    memories: [{ id: 9, fact: 'Lead with Forest.', scope: 'precon:elves',
-      origins: { quotes: [{ turn: 12, text: 'We need green mana on turn one.' }] } }],
-    selected: [{ id: 9, score: 0.82, matchedWords: ['forest'],
-      situatedFactors: {
-        semantic: { raw: 0.7, weighted: 0.14 },
-        card: { raw: 1, weighted: 0.25 },
-        decision: { raw: 0.75, weighted: 0.113 },
-        objective: { raw: 0.5, weighted: 0.075 },
-        confidence: { raw: 0.9, weighted: 0.09 },
-        provenance: { raw: 1, weighted: 0.1 },
-        trackRecord: { raw: 0.5, weighted: 0.025 },
-      } }] };
-  const knowledge = { n: 1, kind: 'decision', at_decision: 1,
-    nodes: [{ id: 4, title: 'Mana development', principle: 'Make early land drops.' }] };
-  const text = node => [node.textContent, ...node.children.map(text)].join(' ');
-  recall.update('game1', [planning, decision], [knowledge]);
-  assert.deepEqual(picker.children.map(option => option.value), ['', 'decision:1', 'planning:1']);
-  assert.match(text(list), /Decision #1.*Deck memory.*Lead with Forest.*Card 1 → \+0\.25.*forest.*Turn #12.*green mana.*Algorithm situated.*State revision 7.*mulligan_only.*Shared Magic knowledge.*Mana development/);
-  assert.doesNotMatch(text(list), /Plan the next land drop/);
-  picker.value = 'planning:1';
-  picker.listeners.change();
-  const panel = list.children[0];
-  recall.update('game1', [{ ...decision, n: 2, at_decision: 2 }], []);
-  assert.equal(list.children[0], panel);
-  assert.match(text(list), /Planning #1 before decision #1.*Plan the next land drop/);
-  recall.update('game2', [], []);
-  assert.equal(picker.value, '');
-  assert.doesNotMatch(text(list), /Plan the next land drop/);
-});
-
 test('renderChatMarkdown turns LaTeX arrows and JSON-mangled carriage returns into Unicode arrows without breaking bold', () => {
   const doc = {
     createElement: tag => Object.assign(new Element(), { tag }),
@@ -113,7 +72,7 @@ test('renderChatMarkdown turns LaTeX arrows and JSON-mangled carriage returns in
 
 test('the cockpit shows one screen at a time and covers Steve’s side while Brad plays him', () => {
   const els = new Map();
-  const names = ['mind', 'planner', 'memory'];
+  const names = ['mind', 'planner'];
   for (const id of ['table-panel', 'table-status', 'table-stop', 'table-topline', 'table-turn-banner', 'table-history-list', 'table-lock', 'table-unlock', 'table-planner-frame',
     ...names.flatMap(n => [`table-screen-${n}`, `table-screen-btn-${n}`])]) els.set(id, Object.assign(new Element(), { id }));
   const table = new MagicTable({ getElementById: id => els.get(id) ?? null, createElement: () => new Element() });
@@ -199,20 +158,15 @@ test('a decision links to its board on the stream board, and the recording finds
   assert.equal(boardAt(history, 43), 0, 'a decision that did not record one opens at the start');
 });
 
-test('history exposes Prompt & Raw and Talk it through without 0-4 rating buttons, and a late save cannot contaminate the next game scores', async () => {
+test('history exposes Prompt & Raw without 0-4 rating buttons, and a late save cannot contaminate the next game scores', async () => {
   const table = new MagicTable({ getElementById: () => null, createElement: () => new Element() });
   table.historyList = new Element(); table.scores = {}; table.scoreGameId = 'new-game';
   const d = { n: 1, move: 'Cast an Elf', why: 'Develop mana', decided_by: 'steve' };
   table.table = { game: { id: 'new-game' }, decisions: [d] };
-  const talked = [];
-  table.openTalk = async (...args) => talked.push(args);
   table.drawHistory([d]);
   const btns = table.historyList.children[0].children.find(n => n.className === 'table-history-actions').children;
-  assert.equal(btns.length, 2);
+  assert.equal(btns.length, 1);
   assert.match(btns[0].textContent, /Prompt & Raw/);
-  assert.match(btns[1].textContent, /Talk it through/);
-  await btns[1].listeners.click();
-  assert.deepEqual(talked, [['new-game', 1]]);
   table.api = async () => ({ ok: true, entry: { n: 1, score: 0 }, scores: { 1: { n: 1, score: 0 } } });
   await table.saveScore({ game: 'old-game', n: 1, score: 0 });
   assert.deepEqual(table.scores, {}, 'old game feedback stays out of the current game cache');
@@ -592,7 +546,7 @@ test('cockpit streams previews and thinking, keeps controls consistent, and hand
   }
   const ctx = vm.createContext({
     readSseEvents, SteveSidebar, BehaviorControls, TurnDrawer, MemoryGraph, memoryLabel,
-    MemoryConversations, appendMemoryEvidence, ConsolidationPanel, SnapshotsPanel, IdentityPanel, ToolsPanel, toolCard, MagicTable, KnowledgeControls, SteveDock, MagicStats, HarnessLab: class { load() {} }, TrackRecords, Workshop: class {}, URLSearchParams, console, setTimeout, clearTimeout, setInterval, clearInterval, WebSocket: Socket,
+    MemoryConversations, appendMemoryEvidence, ConsolidationPanel, SnapshotsPanel, IdentityPanel, ToolsPanel, toolCard, MagicTable, PromptSettings: class { load() {} }, SteveDock, MagicStats, HarnessLab: class { load() {} }, Workshop: class {}, URLSearchParams, console, setTimeout, clearTimeout, setInterval, clearInterval, WebSocket: Socket,
     // Glitter is drawn on a canvas the test page doesn't have; the cockpit only needs its calls to exist.
     initSparkle() {}, setSparkleLevel() {}, sparkleLevel: () => 'off', burstFrom() {}, fireworks() {}, sendToSky() {},
     sparklePage: page => pageSweeps.push(page.dataset.view),
@@ -963,29 +917,6 @@ test('Conversations are named by their card and split into to-extract and done',
   }
 });
 
-test('Deck Memory shows the extraction report even when no proposals survive', () => {
-  const elements = new Map();
-  const document = {
-    getElementById: id => { if (!elements.has(id)) elements.set(id, new Element()); return elements.get(id); },
-    createElement: () => new Element(),
-  };
-  const panel = new MemoryConversations(document, { activityLabel: id => id, onDecision() {} });
-  const exchange = { id: 60, createdAt: new Date().toISOString(), turnCount: 0, status: 'complete',
-    topics: [], activities: [], turns: [], proposals: [] };
-  panel.exchanges = [exchange];
-  panel.setDetail({ ...exchange, extractionDiagnostics: { model: 'fixture', notes: [], candidates: [
-    { fact: 'The carrier mattered.', decisions: [42], status: 'rejected', reasons: ['The cited decision did not establish that.'] },
-  ] } });
-  const [report] = panel.proposals.children;
-  assert.equal(panel.proposalsBox.hidden, false);
-  assert.equal(report.open, true);
-  assert.match(report.children[0].textContent, /1 candidate · 1 rejected/);
-  assert.deepEqual(report.children.at(-1).children.map(child => child.textContent),
-    ['Rejected · #42', 'The carrier mattered.', 'The cited decision did not establish that.']);
-  panel.setDetail({ ...exchange, extractionDiagnostics: { model: 'fixture', notes: [], candidates: [] } });
-  assert.match(panel.proposals.children[0].children.at(-1).textContent, /proposed no lessons/);
-});
-
 test('Consolidation steps say what each one did', () => {
   assert.equal(stepResult('self', { conversations: 9, proposals: 4 }), '4 suggestions from 9 conversations');
   assert.equal(stepResult('self', { conversations: 0, proposals: 0 }), 'All caught up');
@@ -1226,26 +1157,15 @@ test('cockpit charm: his mood tints the art, the token cat gets sleepy, new memo
 });
 
 
-test('ThoughtRoute opens the archived decision and resolves the memory at that game’s pinned revision', async () => {
-  const root = new Element();
-  const liveGrid = new Element();
-  const deckPin = { deck_id: 'elves', branch: 'main', revision: 129 };
-  const requests = [];
-  const mind = new MindView({ createElement: () => new Element() }, { root, liveGrid }, async url => {
-    requests.push(url);
-    if (url.includes('history')) return { memoryPin: deckPin, decisions: [{ n: 3, message: 'Mulligan?' }], recalls: [
-      { n: 3, kind: 'decision', pinned_revision: 129, skipped: [{ id: 136, rawRank: 5, reason: 'slots' }] },
-    ] };
-    return { memory: { fact: 'Mulligan one-land hands without development.', source_turn_ids: '[1097]' } };
-  });
-  await mind.openRecorded('opening', 3, 136);
-  mind.update('live-game', [{ n: 50 }]);
+test('an old game still shows the memories it recalled, and a new one has no Recall stage', async () => {
+  const mind = new MindView({ createElement: () => new Element() }, { root: new Element(), liveGrid: new Element() }, async () => ({
+    decisions: [{ n: 3, message: 'Mulligan?', recall: { memories: [{ id: 136, fact: 'Mulligan one-land hands.' }] } }],
+    recalls: [{ n: 3, at_decision: 3, kind: 'decision', shown: [136], memories: [{ id: 136, fact: 'Mulligan one-land hands.' }], selected: [{ id: 136, injected: true }] }] }));
+  await mind.openRecorded('opening', 3);
   assert.equal(mind.selected, 3);
-  assert.equal(liveGrid.hidden, true);
-  assert.equal(requests[0], '/api/magic/history?id=opening');
-  assert.equal(requests[1], '/api/magic/memory-source?deck=elves&branch=main&revision=129&id=136');
-  const text = node => node?.children ? [node.textContent, ...node.children.map(text)].join(' ') : String(node ?? '');
-  assert.match(text(root), /Mulligan one-land hands without development.*129.*Raw relevance rank.*5.*Skipped.*slots.*turn record 1097/su);
+  const ran = recalls => decisionSnapshot({ decisions: [{ n: 3 }], plans: [], recalls }, 3).stages.find(s => s.key === 'recall').ran;
+  assert.equal(ran([{ n: 3, at_decision: 3, kind: 'decision', shown: [136] }]), true);
+  assert.equal(ran([]), false);
 });
 
 test('what Chalice of the Void is set to shows on the Table and in Steve\'s board, zero included', () => {

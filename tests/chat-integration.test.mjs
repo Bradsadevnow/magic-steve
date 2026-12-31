@@ -116,9 +116,8 @@ test('cockpit API streams drafts, commits once, persists thinking, and aborts cl
   });
   model.listen(0, '127.0.0.1'); await once(model, 'listening');
   fs.writeFileSync(path.join(root, 'data/llm_config.json'), JSON.stringify({ baseUrl: `http://127.0.0.1:${model.address().port}/v1`, model: 'mock', collabThinking: true, autoSleep: false }));
-  // Reserve an available port, then hand it to the isolated app process.
-  const reservation = http.createServer(); reservation.listen(0, '127.0.0.1'); await once(reservation, 'listening');
-  const port = reservation.address().port; await new Promise(resolve => reservation.close(resolve));
+  // Its own range, away from the ports Windows hands out: the server also takes the port above this one, and test files run side by side.
+  const port = 21000 + (process.pid % 1000) * 2;
   const app = spawn(process.execPath, [path.join(root, 'server/index.mjs')], { cwd: root, env: { ...process.env, STEVE_OPENAI_API_KEY: '', STEVE_VOICE_ENGINE: 'off', MAGIC_LAUNCHERS: root, HOST: '127.0.0.1', PORT: String(port) }, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
   let logs = ''; app.stdout.on('data', b => { logs += b; }); app.stderr.on('data', b => { logs += b; });
   t.after(async () => { app.kill(); await once(app, 'exit').catch(() => {}); model.closeAllConnections(); await new Promise(resolve => model.close(resolve)); });
@@ -449,27 +448,8 @@ test('cockpit API streams drafts, commits once, persists thinking, and aborts cl
   assert.equal(imageOnly.ok, false);
   assert.match(imageOnly.error, /empty/);
 
-  // Filing a finished Workshop game files it once, learns nothing yet, and a second File finds it already filed.
-  const gameId = '2026-12-17_12-00-00_knowledge';
-  const gameDir = path.join(root, 'data', 'magic', 'games', gameId);
-  fs.mkdirSync(gameDir, { recursive: true });
-  const deckId = 'workshop:' + workshopStart.deck.id;
-  fs.writeFileSync(path.join(gameDir, 'meta.json'), JSON.stringify({
-    deck: 'Integration brew', opponent_deck: 'Stock Tokens', run_mode: 'autonomous',
-    workshop: { id: workshopStart.deck.id, version: 1, deck_memory: { mode: 'empty', deck_id: deckId, branch: 'main', revision: 0 } },
-  }));
-  fs.writeFileSync(path.join(gameDir, 'result.json'), JSON.stringify({ end_reason: 'player_dead', winner: 'opponent', events: 1 }));
-  const fileGame = () => post(`/api/magic/games/${gameId}/file`, {});
-  const filed = await (await fileGame()).json();
-  assert.equal(filed.ok, true, filed.error);
-  assert.equal(filed.learning.stage, 'filed');
-  assert.equal((await (await fileGame()).json()).exchangeId, filed.exchangeId, 'filing twice files once');
-  const scope = '?deckId=' + encodeURIComponent(deckId);
-  const memoryResponse = await (await fetch(base + '/api/memory/exchanges' + scope)).json();
-  assert.equal(memoryResponse.exchanges.length, 1);
-  const archivedGame = await (await fetch(base + '/api/memory/exchanges/' + memoryResponse.exchanges[0].id + scope)).json();
-  assert.match(archivedGame.exchange.turns.at(-1).text, /Steve lost/);
-  assert.deepEqual(archivedGame.exchange.proposals, []);
-  assert.equal(fs.existsSync(path.join(gameDir, 'workshop-recap.json')), false);
-  assert.equal(fs.existsSync(path.join(gameDir, 'learning.json')), true);
+  // Retired with deck memory (D-058): the routes that filed games, taught lessons and read the knowledge library.
+  for (const route of ['/api/magic/games/x/file', '/api/magic/games/x/learn', '/api/knowledge']) {
+    assert.ok([404, 405].includes((await post(route, {})).status), route + ' is gone');
+  }
 });

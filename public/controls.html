@@ -42,7 +42,6 @@
     <link rel="stylesheet" href="/css/table/board.css" />
     <link rel="stylesheet" href="/css/workshop/analysis.css" />
     <link rel="stylesheet" href="/css/table/commander.css" />
-    <link rel="stylesheet" href="/css/memory/proposals.css" />
     <link rel="stylesheet" href="/css/sticker-controls.css" />
     <link rel="stylesheet" href="/css/shell.css" />
     <link rel="stylesheet" href="/css/cognition.css" />
@@ -73,7 +72,7 @@
               <span id="nav-identity-badge" class="nav-badge" aria-hidden="true" hidden>1</span>
             </span>
           </button>
-          <button type="button" class="view-btn" data-view="knowledge" aria-pressed="false" aria-controls="knowledge-panel"><span class="nav-icon table-nav-icon" aria-hidden="true">📚</span><span class="view-label">Knowledge</span></button>
+          <button type="button" class="view-btn" data-view="cognition" aria-pressed="false" aria-controls="cognition-panel"><span class="nav-icon table-nav-icon" aria-hidden="true">✦</span><span class="view-label">Cognition</span></button>
           <button type="button" class="view-btn" data-view="nerdstats" aria-pressed="false" aria-controls="nerdstats-panel"><span class="nav-icon sticker-glyph" data-sticker="stats" aria-hidden="true"></span><span class="view-label">Stats</span></button>
           <button type="button" class="view-btn" data-view="settings" aria-pressed="false"><span class="nav-icon sticker-glyph" data-sticker="settings" aria-hidden="true"></span><span class="view-label">Settings</span></button>
         </nav>
@@ -91,18 +90,6 @@
           </nav>
         </header>
       <section id="memory-panel" class="settings memory-page" aria-labelledby="memory-dreams-title" hidden>
-        <div id="memory-scope-bar" class="card memory-scope-bar" hidden>
-          <div class="memory-scope-head">
-            <div>
-              <strong id="memory-scope-title">Deck Memory</strong>
-              <p id="memory-scope-note" class="subtext"></p>
-            </div>
-            <div class="memory-scope-controls">
-              <label>Revision <select id="memory-scope-revision"></select></label>
-              <button id="memory-scope-clear" class="btn sm quiet" type="button" title="Retire active memories for this deck and start an empty revision (past revisions stay saved).">Delete deck memories</button>
-            </div>
-          </div>
-        </div>
         <div class="memory-hero-stats" role="group" aria-label="Memory counts">
           <span id="facts-count" class="memory-stat-pill memory-stat-pill--cyan">0 saved</span>
           <a id="proposal-count" class="memory-stat-pill" href="#memory-proposals">0 pending</a>
@@ -303,7 +290,6 @@
             <div class="table-screen-tabs" role="group" aria-label="Table screens">
               <button id="table-screen-btn-mind" class="btn sm active" type="button" data-table-screen="mind" aria-pressed="true">🧠 Decisions</button>
               <button id="table-screen-btn-planner" class="btn sm" type="button" data-table-screen="planner" aria-pressed="false">🗺️ Planner</button>
-              <button id="table-screen-btn-memory" class="btn sm" type="button" data-table-screen="memory" aria-pressed="false">🔮 Memory</button>
               <button id="table-brain-toggle" class="btn sm" type="button" title="Switch Magic gameplay brain between Local (Unsloth) and OpenAI">🏠 Local</button>
               <a id="table-open" class="btn sm glitter-btn" href="/stream.html" target="steve-stream" title="The Table in its own tab: start a game, play, or watch one">🎴 Open the Table</a>
             </div>
@@ -340,76 +326,6 @@
 
         <div id="table-screen-planner" class="table-screen table-planner-screen" hidden>
           <iframe id="table-planner-frame" class="table-planner-frame" title="Steve’s Planner"></iframe>
-        </div>
-
-        <div id="table-screen-memory" class="table-screen table-memory-screen" hidden>
-          <section id="memory-inspector" class="card memory-inspector" aria-label="Memory inspector"></section>
-          <section class="card recall-tuning-card" aria-label="Recall tuning">
-            <details id="table-recall-tuning" class="recall-tuning" open>
-              <summary>✨ Recall tuning</summary>
-              <div class="recall-tuning-body">
-                <p id="table-meaning-status" class="meaning-status" role="status">Checking meaning search…</p>
-                <label class="recall-tuning-row">
-                  <span>Algorithm</span>
-                  <select id="table-recall-algorithm">
-                    <option value="situated">Situated (7-factor)</option>
-                    <option value="semantic">Semantic (baseline)</option>
-                  </select>
-                </label>
-                <label class="recall-tuning-row">
-                  <span>Prompt</span>
-                  <select id="table-prompt-mode">
-                    <option value="modular">Modular (contextual)</option>
-                    <option value="monolithic">Monolithic (baseline)</option>
-                  </select>
-                </label>
-                <label class="recall-tuning-row">
-                  <span>Retrieval</span>
-                  <select id="table-retrieval-mode">
-                    <option value="hybrid">Hybrid (auto + active)</option>
-                    <option value="active">Active (on-demand only)</option>
-                    <option value="automatic">Automatic (pre-inject only)</option>
-                  </select>
-                </label>
-                
-                <label class="recall-tuning-row">
-                  <span>Knowledge route</span>
-                  <select id="table-knowledge-routing">
-                    <option value="both">Planner + Executor (baseline)</option>
-                    <option value="planner_only">Planner only (control plane)</option>
-                  </select>
-                </label>
-                <div id="table-recall-weights" class="recall-tuning-grid">
-                  <label class="recall-weight-row" data-weight="semantic"><span>Semantic</span><input type="range" min="0" max="2" step="0.05" data-weight-input="semantic"><output data-weight-out="semantic">0.20</output></label>
-                  <label class="recall-weight-row" data-weight="card"><span>Card</span><input type="range" min="0" max="2" step="0.05" data-weight-input="card"><output data-weight-out="card">0.25</output></label>
-                  <label class="recall-weight-row" data-weight="decision"><span>Decision</span><input type="range" min="0" max="2" step="0.05" data-weight-input="decision"><output data-weight-out="decision">0.15</output></label>
-                  <label class="recall-weight-row" data-weight="objective"><span>Objective</span><input type="range" min="0" max="2" step="0.05" data-weight-input="objective"><output data-weight-out="objective">0.15</output></label>
-                  <label class="recall-weight-row" data-weight="confidence"><span>Confidence</span><input type="range" min="0" max="2" step="0.05" data-weight-input="confidence"><output data-weight-out="confidence">0.10</output></label>
-                  <label class="recall-weight-row" data-weight="provenance"><span>Provenance</span><input type="range" min="0" max="2" step="0.05" data-weight-input="provenance"><output data-weight-out="provenance">0.10</output></label>
-                  <label class="recall-weight-row" data-weight="trackRecord"><span>Track record</span><input type="range" min="0" max="2" step="0.05" data-weight-input="trackRecord"><output data-weight-out="trackRecord">0.05</output></label>
-                </div>
-                <p class="recall-tuning-sub">📚 Shared knowledge · situated</p>
-                <div id="table-knowledge-weights" class="recall-tuning-grid knowledge-weights">
-                  <label class="recall-weight-row" data-weight="k-semantic"><span>Shared words</span><input type="range" min="0" max="2" step="0.05" data-kweight-input="semantic"><output data-kweight-out="semantic">1.00</output></label>
-                  <label class="recall-weight-row" data-weight="k-decision"><span>Decision fit</span><input type="range" min="0" max="2" step="0.05" data-kweight-input="decision"><output data-kweight-out="decision">1.00</output></label>
-                  <label class="recall-weight-row" data-weight="k-objective"><span>Objectives</span><input type="range" min="0" max="2" step="0.05" data-kweight-input="objective"><output data-kweight-out="objective">1.00</output></label>
-                  <label class="recall-weight-row" data-weight="k-conditions"><span>Conditions hold</span><input type="range" min="0" max="2" step="0.05" data-kweight-input="conditions"><output data-kweight-out="conditions">1.00</output></label>
-                  <label class="recall-weight-row" data-weight="k-archetype"><span>Archetype</span><input type="range" min="0" max="2" step="0.05" data-kweight-input="archetype"><output data-kweight-out="archetype">1.00</output></label>
-                  <label class="recall-weight-row" data-weight="k-standing"><span>Standing</span><input type="range" min="0" max="2" step="0.05" data-kweight-input="standing"><output data-kweight-out="standing">1.00</output></label>
-                  <label class="recall-weight-row" data-weight="k-evidence"><span>Evidence for</span><input type="range" min="0" max="2" step="0.05" data-kweight-input="evidence"><output data-kweight-out="evidence">1.00</output></label>
-                </div>
-                <div id="table-context-caps" class="recall-tuning-grid">
-                  <label class="recall-weight-row"><span>Decision memories</span><input type="number" min="0" max="20" step="1" required value="20" data-context-cap="decisionMemories"></label>
-                  <label class="recall-weight-row"><span>Planning memories</span><input type="number" min="0" max="20" step="1" required value="20" data-context-cap="planningMemories"></label>
-                  <label class="recall-weight-row"><span>Shared principles</span><input type="number" min="0" max="20" step="1" required value="20" data-context-cap="knowledgeNodes"></label>
-                </div>
-                <div class="recall-tuning-actions">
-                  <button id="table-recall-reset" type="button" class="btn-ghost">Reset defaults</button>
-                  <span id="table-recall-status" class="subtext" aria-live="polite"></span>
-                </div>
-              </div>
-            </details>
-          </section>
         </div>
 
       </section>
@@ -461,7 +377,6 @@
           <nav class="subview-tabs workshop-subview-tabs" aria-label="Workshop sections">
             <button type="button" class="subview-btn active" data-workshop-subview="deck" aria-pressed="true">Deck &amp; Brew</button>
             <button type="button" class="subview-btn" data-workshop-subview="dashboard" aria-pressed="false">📈 Dashboard</button>
-            <button type="button" class="subview-btn" data-workshop-subview="memory" aria-pressed="false">🧠 Deck Memory</button>
           </nav>
           <div id="workshop-deck-subview">
           <details class="workshop-insights workshop-card">
@@ -543,7 +458,7 @@
               <div id="workshop-playbook" class="workshop-playbook"></div>
               <div class="workshop-inline">
                 <label>Mage's deck <select id="workshop-opponent"></select></label>
-                <label>Run <select id="workshop-run"><option value="autonomous">Autonomous</option><option value="benchmark">Benchmark · empty deck memory</option></select></label>
+                <label>Run <select id="workshop-run"><option value="autonomous">Autonomous</option><option value="benchmark">Benchmark</option></select></label>
                 <label><input type="checkbox" id="workshop-rules" checked> Rules on the table</label>
                 <button type="button" class="btn sm" id="workshop-deal">Deal version</button>
               </div>
@@ -551,27 +466,12 @@
             </details>
           </div>
           <div id="workshop-dashboard-subview" class="deck-dashboard" hidden></div>
-          <div id="workshop-memory-subview" hidden></div>
         </div>
       </section>
 
-      <section id="knowledge-panel" class="settings knowledge-page" aria-labelledby="knowledge-title" hidden>
+      <section id="cognition-panel" class="settings cognition-page" aria-label="Cognition" hidden>
         <p class="card cognition-lock">🙈 You’re playing Steve. This opens again when the game ends.</p>
         <div id="cognition-workspace-host"></div>
-        <header class="table-head">
-          <div class="table-title-wrap">
-            <h2 id="knowledge-title" class="table-title">Steve's Knowledge Library <span class="table-sparkle" aria-hidden="true">✦</span></h2>
-            <p id="knowledge-summary" class="table-status" role="status">Loading knowledge library…</p>
-          </div>
-          <label class="knowledge-domain-pick">Domain
-            <select id="knowledge-domain"></select>
-          </label>
-        </header>
-        <div id="knowledge-proposals" class="knowledge-proposals" hidden></div>
-        <div class="knowledge-layout">
-          <div id="knowledge-tree" class="knowledge-tree"></div>
-          <div id="knowledge-inspector" class="knowledge-inspector"></div>
-        </div>
       </section>
 
       <section id="nerdstats-panel" class="settings nerdstats-panel" aria-labelledby="nerdstats-title" hidden>
@@ -614,6 +514,21 @@
               <p id="stats-replay-status" class="subtext" role="status"></p>
             </div>
             <div id="stats-experiments"></div>
+            <details id="table-prompt-settings" class="prompt-settings">
+              <summary>How his prompts are built</summary>
+              <div class="prompt-settings-body">
+                <label>Prompt <select id="table-prompt-mode">
+                  <option value="modular">Modular: only the parts this moment needs</option>
+                  <option value="monolithic">Monolithic: everything, every time</option>
+                </select></label>
+                <label>Looking things up <select id="table-retrieval-mode">
+                  <option value="hybrid">He may ask for more</option>
+                  <option value="automatic">Only what the prompt gives him</option>
+                </select></label>
+                <button id="table-prompt-reset" type="button" class="btn sm quiet">Reset</button>
+                <span id="table-prompt-status" class="subtext" role="status">Applies from the next game.</span>
+              </div>
+            </details>
             <details><summary>Pinned runs</summary><div id="stats-runs"></div></details>
             <details><summary>Resources</summary><div id="stats-resources"></div></details>
           </section>
@@ -776,7 +691,7 @@
             </div>
             <form id="memory-preferences" class="settings-memory-form">
               <fieldset class="chat-brain-picker">
-                <legend class="field-label">Chat brain <small class="subtext">Steve's chat, Brew, and memory jobs (extraction, links, learning). The Table's button only moves gameplay unless this follows it.</small></legend>
+                <legend class="field-label">Chat brain <small class="subtext">Steve's chat, Brew, and memory jobs (extraction, links). The Table's button only moves gameplay unless this follows it.</small></legend>
                 <div class="chat-brain-options" role="radiogroup">
                   <label class="chat-brain-option"><input type="radio" name="chat-brain" value="table" /><span>🔗 Follow table</span></label>
                   <label class="chat-brain-option"><input type="radio" name="chat-brain" value="local" /><span>🏠 Local</span></label>
@@ -934,30 +849,10 @@
           <div class="workshop-brew-tools">
             <button type="button" id="workshop-chat-interview" class="btn sm workshop-interview-btn" disabled title="Steve answers a scripted set of questions about this deck, plays three real opening hands, and writes a pilot's guide">🎓 Starter interview</button>
             <button type="button" id="workshop-chat-clear" class="btn sm quiet" disabled title="Clear this deck's Brew conversation">🧹 Start fresh</button>
-            <button type="button" id="workshop-chat-train" class="btn sm quiet" disabled>🧠 Extract to Deck Memory</button>
           </div>
           <div id="workshop-interview-progress" class="workshop-interview-progress" hidden aria-hidden="true"><span></span></div>
           <p id="workshop-chat-status" class="table-status" role="status"></p>
         </section>
-        <div class="dock-pane dock-pane--talk" data-channel-pane="talk" hidden>
-          <section id="table-talk" class="card table-talk" aria-labelledby="table-talk-title" hidden>
-            <h3 id="table-talk-title">💬 Talking it through</h3>
-            <p id="table-talk-decision" class="table-talk-decision"></p>
-            <details class="table-proposal-details"><summary>What he saw</summary><pre id="table-talk-prompt" class="table-observation"></pre></details>
-            <ol id="table-talk-log" class="table-talk-log" aria-live="polite"></ol>
-            <form id="table-talk-form" class="table-chat-form">
-              <label class="visually-hidden" for="table-talk-input">Your message</label>
-              <input id="table-talk-input" type="text" maxlength="1200" autocomplete="off" placeholder="Why that move? What would you do now?" />
-              <button type="submit">Send</button>
-            </form>
-            <div class="table-talk-actions">
-              <button id="table-talk-close" type="button" class="table-talk-make">✨ Make lessons and close</button>
-              <button id="table-talk-hide" type="button" class="secondary">Not now</button>
-            </div>
-            <p id="table-talk-msg" class="table-start-msg" role="status"></p>
-            <ul id="table-talk-result" class="table-lesson-list"></ul>
-          </section>
-        </div>
       </div>
     </aside>
 

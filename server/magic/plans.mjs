@@ -190,7 +190,7 @@ function unreadFields(op, reads, prefix = '') {
 }
 
 const FIELD_HINTS = {
-  source: '"sources" takes knowledge, memory or rule ids (k3@r1, m98, rule:702.1); put your reasoning in "why"',
+  source: '"sources" takes rule ids (rule:702.1); put your reasoning in "why"',
   reason: 'use "why"',
   note: 'use "why"',
   requirement: 'use "requires"',

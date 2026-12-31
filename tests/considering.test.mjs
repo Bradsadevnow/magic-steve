@@ -25,7 +25,7 @@ function setup(t, outputs) {
   const db = new DatabaseSync(path.join(dir, 'deck.sqlite'));
   t.after(() => { db.close(); fs.rmSync(dir, { recursive: true, force: true }); });
   const prompts = [];
-  const home = createWorkshop({ db: () => db, load: () => catalog, directory: () => dir, recall: async () => ({ memories: [] }),
+  const home = createWorkshop({ db: () => db, load: () => catalog, directory: () => dir,
     callModel: async ({ messages }) => { prompts.push(messages); return { content: JSON.stringify(outputs.shift() ?? { reply: 'ok' }) }; } });
   let deck = home.create('Burn', { format: 'modern' });
   deck = home.change(deck.id, { generation: deck.generation, edits: [{ action: 'add', name: 'Mountain', count: 56 }, { action: 'add', name: 'Bolt Example', count: 4 }] });
@@ -141,7 +141,7 @@ test('a lookup in Gemma\'s own tool-call syntax runs, and a swap in broken JSON 
     JSON.stringify({ reply: 'Fixed.', swaps: [{ out: [{ name: 'Mountain' }], in: [{ name: 'Burn Example', from: 'r1' }], rationale: 'r', improvement: 'i', tradeoffs: 't' }] }),
   ];
   const prompts = [];
-  const home = createWorkshop({ db: () => db, load: () => catalog, directory: () => dir, recall: async () => ({ memories: [] }),
+  const home = createWorkshop({ db: () => db, load: () => catalog, directory: () => dir,
     callModel: async ({ messages }) => { prompts.push(messages); return { content: raw.shift() }; } });
   let deck = home.create('Burn', { format: 'modern' });
   deck = home.change(deck.id, { generation: deck.generation, edits: [{ action: 'add', name: 'Mountain', count: 60 }] });

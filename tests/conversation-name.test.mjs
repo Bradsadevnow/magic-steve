@@ -35,8 +35,8 @@ test('Steve names the conversation, renames it, and the saved conversation keeps
   });
   model.listen(0, '127.0.0.1'); await once(model, 'listening');
   fs.writeFileSync(path.join(root, 'data/llm_config.json'), JSON.stringify({ baseUrl: `http://127.0.0.1:${model.address().port}/v1`, model: 'mock', autoSleep: false }));
-  const reservation = http.createServer(); reservation.listen(0, '127.0.0.1'); await once(reservation, 'listening');
-  const port = reservation.address().port; await new Promise(resolve => reservation.close(resolve));
+  // Its own range, away from the ports Windows hands out: the server also takes the port above this one, and test files run side by side.
+  const port = 24000 + (process.pid % 1000) * 2;
   const app = spawn(process.execPath, [path.join(root, 'server/index.mjs')], { cwd: root, env: { ...process.env, STEVE_OPENAI_API_KEY: '', STEVE_VOICE_ENGINE: 'off', HOST: '127.0.0.1', PORT: String(port) }, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
   let logs = ''; app.stdout.on('data', b => { logs += b; }); app.stderr.on('data', b => { logs += b; });
   t.after(async () => { if (app.exitCode === null) { app.kill(); await once(app, 'exit').catch(() => {}); } model.closeAllConnections(); await new Promise(resolve => model.close(resolve)); });

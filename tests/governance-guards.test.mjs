@@ -728,15 +728,13 @@ test('a reviewed conversation links its new memories to their likeliest partners
   assert.equal(linkCalls, 1);
 });
 
-test('consolidation searches for Steve, sleeps on his memory, updates domain knowledge, and only proposes identity', async (t) => {
+test('consolidation searches for Steve, sleeps on his memory, and only proposes identity', async (t) => {
   const root = makeTempWorkspace();
   const load = name => import(pathToFileURL(path.join(root, 'server', `${name}.mjs`)).href);
   const memory = await load('memory');
   const extraction = await load('memory-extraction');
   const consolidation = await load('consolidation');
   const affect = await load('affect');
-  // The server registers the MTG knowledge domain at start; so does this workspace.
-  (await import(pathToFileURL(path.join(root, 'server', 'knowledge-domains', 'mtg.mjs')).href)).ensureMtgDomain({ db: memory.getDb() });
   const previousKey = process.env.STEVE_OPENAI_API_KEY;
   process.env.STEVE_OPENAI_API_KEY = 'fixture-cloud-key';
   t.after(() => {
@@ -752,8 +750,7 @@ test('consolidation searches for Steve, sleeps on his memory, updates domain kno
   const userTurn = memory.appendStmTurn({ role: 'user', content: userLine, activity });
   const steveTurn = memory.appendStmTurn({ role: 'assistant', content: `Respect. ${steveLine}`, activity });
   const saved = memory.clearActiveExchange({ disposition: 'saved_for_training' });
-  const calls = { self: 0, sleep: 0, knowledge: 0, identity: 0 };
-  const knowledgeRequests = [];
+  const calls = { self: 0, sleep: 0, identity: 0 };
   let identityReply = null;
   let identityRequest = null;
   let sleepRequest = null;
@@ -762,11 +759,6 @@ test('consolidation searches for Steve, sleeps on his memory, updates domain kno
     const body = JSON.parse(options.body);
     assertOpenAiJsonRule(body);
     const system = body.messages[0].content;
-    if (system.includes('You maintain Steve\'s domain knowledge library')) {
-      calls.knowledge++;
-      knowledgeRequests.push(body.messages.map(m => m.content).join('\n'));
-      return reply({ ops: [] });
-    }
     const input = JSON.parse(body.messages[1].content);
     if (system.includes('remembers facts about the person')) {
       return reply({ proposals: [{ about: 'user', key: 'elden_ring_completion', fact: 'The user has 100% completed Elden Ring.', category: 'general',
@@ -819,24 +811,18 @@ test('consolidation searches for Steve, sleeps on his memory, updates domain kno
   assert.equal(consolidation.startConsolidation().busy, true, 'one run at a time');
   const run = await first.done;
   consolidation.onRunStep(null);
-  assert.deepEqual(announced, ['self', 'self', 'sleep', 'knowledge', 'identity', null], 'every step reaches the listener');
+  assert.deepEqual(announced, ['self', 'self', 'sleep', 'identity', null], 'every step reaches the listener');
   assert.equal(run.status, 'complete');
   assert.equal(run.steps.trigger, 'manual');
   assert.equal(consolidation.getConsolidation().lastRun.id, run.id);
   assert.match(run.steps.snapshot, /before-consolidation$/, 'every run snapshots Steve first');
   assert.ok(fs.existsSync(path.join(root, 'data', 'snapshots', run.steps.snapshot, 'steve.db')));
-  assert.deepEqual(calls, { self: 1, sleep: 1, knowledge: 1, identity: 1 });
+  assert.deepEqual(calls, { self: 1, sleep: 1, identity: 1 });
   assert.deepEqual(run.steps.self, { conversations: 1, proposals: 1 });
   assert.equal(run.steps.sleep.read, 2, 'his sleep reads every memory at once');
   assert.equal(run.steps.sleep.links, 1);
   assert.equal(run.steps.sleep.changes[0].op, 'link');
-  // Domain knowledge reads the night's new memories as evidence, each with its authority; a reply with no ops changes nothing.
-  assert.equal(run.steps.knowledge.processed, 2);
-  assert.equal(run.steps.knowledge.attached, 0);
-  assert.equal(run.steps.knowledge.proposed, 0);
-  assert.equal(run.steps.knowledge.summary, 'No knowledge changes.');
-  assert.match(knowledgeRequests[0], /memory:\d+/u, 'evidence is cited by ref');
-  assert.match(knowledgeRequests[0], /steve_interpretation/u, 'a memory that is not coaching or the record counts as his interpretation');
+  assert.equal(run.steps.knowledge, undefined, 'the shared Magic library is retired (D-058)');
   assert.equal(run.steps.dream, undefined, 'his nights no longer dream');
   assert.equal(run.steps.imagination, undefined);
 
@@ -861,13 +847,11 @@ test('consolidation searches for Steve, sleeps on his memory, updates domain kno
   assert.match(memory.getIdentityContext(), /They finished Elden Ring/);
   assert.throws(() => consolidation.reviewIdentityProposal(state.pendingIdentity.id, 'approved'), /already reviewed/);
 
-  // Next run: Steve's approved self-memory reaches identity, and only it is new evidence for domain knowledge.
+  // Next run: Steve's approved self-memory reaches identity.
   memory.reviewProposal(selfProposal.id, 'approved');
   identityReply = { unchanged: true };
   const second = await consolidation.startConsolidation().done;
   assert.equal(second.steps.trigger, 'manual');
-  assert.equal(second.steps.knowledge.processed, 1, 'evidence already learned from is not read again');
-  assert.equal(calls.knowledge, 2);
   assert.equal(second.steps.self.conversations, 0);
   assert.equal(calls.sleep, 2, 'every night sorts his memory');
   assert.ok(sleepRequest.memories.some(item => item.about === 'steve'), 'the new self-memory is sorted with the rest');

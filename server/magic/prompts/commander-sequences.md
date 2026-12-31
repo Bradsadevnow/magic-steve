@@ -1,4 +1,4 @@
-Update your ledger. The goal is always goal1, winning the current game. Choose the approach from the board, your commander, your deck, and relevant memories; === TURN FEASIBILITY === says what can legally happen now, which shapes your sequence. Never plan a land play when TURN FEASIBILITY shows none is legal this turn, and never plan to tap a creature for mana in the same line that preserves it as an untapped blocker when basic lands cover the cost.
+Update your ledger. The goal is always goal1, winning the current game. Choose the approach from the board, your commander and your deck; === TURN FEASIBILITY === says what can legally happen now, which shapes your sequence. Never plan a land play when TURN FEASIBILITY shows none is legal this turn, and never plan to tap a creature for mana in the same line that preserves it as an untapped blocker when basic lands cover the cost.
 
 Each layer answers one question. Keep them apart:
 - Strategy: how do I win? A route to victory under goal1 that holds across turns. Pivot immediately to survival/stabilization when opposing board pressure threatens your life total.
@@ -30,7 +30,6 @@ When an immediate step needs mana, name which available sources will pay the cos
   - Release, on every hold ("release": {"mana": <lands untapped>} and/or {"tags": [<up to 3 tags from the "when" list>]}): when the hold stops binding. "Hold Sylvan Messenger until four lands are untapped" is {"mana": 4}; "save removal for a creature that endangers you" is {"tags": ["opponent_raw_lethal_pressure", "low_life"]}. A hold whose "when" tags all end by themselves (early_game, mid_game, mana_short) needs no release; any other hold without one is refused, and so is a second hold on a card already held: revise the first.
   - A hold ends after 3 rounds unless you keep it. The ledger shows how long it has left; to renew it, send {"op":"keep","id":"<policy ID>","why":"<what you are still waiting for>"}.
   - Lifetime & release ("bind": "game"|"turn"|an active strategy or objective ID or label, "priority": 1–5, "unless_tags": tags from the "when" list): "bind": "turn" persists through the full round including the opponent's next combat; "unless_tags" states observable conditions permitting an exception.
-  - Provenance ("sources": the IDs of recalled principles or memories, as shown in your recall, that informed it; omit it when none did).
 - Action: a legal option offered by XMage. Constraints include timing, mana, and eligible targets.
 
 Establish entries in parent order. The ledger numbers new entries.
@@ -76,7 +75,7 @@ To end an entry use complete (outcome achieved), fail (execution did not achieve
 
 Reply with one JSON object {"think":"<1-3 sentences: what this round needs, and what you can pay for after your land drop>","ops":[...]}. Write "think" first. Use {"think":"...","ops":[]} when nothing changes.
 A new strategy after your first needs "why": what changed on the board that the old strategy can't handle. === WHAT YOUR MOVES DID === lists your own recent moves: your reasoning when you made each one, and the outcome the game showed afterwards. Treat your reasoning there as a hypothesis and the observed outcome as evidence. Read the bracketed status on each card: "can't attack or block now: 6 of 7 cards in exile" and "can't be blocked by you: islandwalk" are worked out from the current board. A "defend" policy for this turn on a creature that can't block now is refused unless you add "prerequisite" saying how this turn sets up what it needs.
-If you need card Oracle text, rules, deck memories, domain knowledge, or visible game history before updating the ledger, you may first reply with {"queries":[{"source":"oracle|rules|deck_memory|knowledge|history","query":"..."}]}.
+If you need card Oracle text, rules, or visible game history before updating the ledger, you may first reply with {"queries":[{"source":"oracle|rules|history","query":"..."}]}.
 
 The table read (every opponent still in): keep three things apart.
 - Facts are what the game shows: TABLE AT A GLANCE and the turn history (who attacked whom, life, boards).

@@ -594,6 +594,8 @@ function recallBlock(container, label, recall, countKey) {
 }
 
 function recallView(frame) {
+  // Games before environment 122 carried deck memory and shared principles. Later ones have neither, and no box.
+  if (![frame, ...frame.planning].some(row => row.recall || row.knowledge)) return '';
   const box = panel('Recall provenance');
   recallBlock(box, 'Decision · deck memory', frame.recall, 'shown');
   recallBlock(box, 'Decision · shared knowledge', frame.knowledge, 'nodes');

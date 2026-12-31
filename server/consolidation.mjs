@@ -1,8 +1,7 @@
 // Consolidation: one run turns what Steve has learned since the last run into structure.
 // 1. Self pass: older conversations are searched for memories about Steve himself (proposals).
 // 2. Links: memories approved since the last run are connected to the rest (suggestions).
-// 3. Knowledge: what the night's memories, decision records and Brad's ratings teach about the game.
-// 4. Identity: a proposed rewrite of Steve's notes, built only from approved memories and links.
+// 3. Identity: a proposed rewrite of Steve's notes, built only from approved memories and links.
 // Nothing here changes a memory, a link, or the identity without review. (Dreams were cut, 2026-12-13.)
 import { callChat, extractJsonProposal, getJobsConfig } from './llm.mjs';
 import { takeSnapshot } from './memory-snapshots.mjs';
@@ -10,12 +9,7 @@ import { DATA_DIR, getDb, getIdentityAnchors, getIdentityContext, getLatestIdent
 import { extractSteveMemories, selfMemoryBacklog } from './memory-extraction.mjs';
 import { listMemoryLinks } from './memory-links.mjs';
 import { sleepOnMemories } from './memory-sleep.mjs';
-import { consolidateDomainKnowledge } from './knowledge-sleep.mjs';
-import { readScores } from './magic/scores.mjs';
-import { decisionEvidenceText, decisionIndex, decisionRefsForMemory, readDecision, readGameMeta } from './magic/evidence.mjs';
-import { evidenceMatchup, gameMatchup } from './magic/archetypes.mjs';
 
-const JOB_TIMEOUT_MS = 120_000;
 const IDENTITY_TIMEOUT_MS = 180_000;
 const IDENTITY_MAX = 5000;
 const EMPTY_NOTES = '- No sleep-cycle notes yet.';
@@ -52,8 +46,8 @@ function sinceLastRun(d) {
   }
   return {
     firstRun: !runs.length,
-    exchanges: d.prepare('SELECT id FROM training_exchanges ORDER BY id').all().map(row => row.id).filter(id => !covered.exchanges.has(id)),
-    memories: d.prepare("SELECT id FROM ltm_facts WHERE generation = 2 AND status = 'active' ORDER BY id").all()
+    exchanges: d.prepare('SELECT id FROM training_exchanges WHERE deck_id IS NULL ORDER BY id').all().map(row => row.id).filter(id => !covered.exchanges.has(id)),
+    memories: d.prepare("SELECT id FROM ltm_facts WHERE generation = 2 AND status = 'active' AND deck_id IS NULL ORDER BY id").all()
       .map(row => row.id).filter(id => !covered.memories.has(id)),
   };
 }
@@ -124,65 +118,7 @@ async function step(steps, name, work) {
   }
 }
 
-const RUN_STEPS = ['self', 'sleep', 'knowledge', 'identity'];
-
-/**
- * The night's evidence for domain knowledge (Brad, 2026-12-13: "Unify the evidence, not the interpretation"). The
- * memories made since the last night are the index; each brings the decision records it was made from, read from the
- * game folders, with Brad's ratings attached. A rating brings its decision's record too, so one given after extraction
- * enriches that record instead of becoming a memory of its own. A record comes back when it gets a new rating.
- */
-/**
- * The evidence domain knowledge learns from (M-17, 2026-12-15). Commander (Workshop) games count now: their
- * transcripts, their decision records with the situation each was made in, and the deck memories drawn from them, each
- * stamped with its deck so a principle can tell one deck's lesson from one that transfers. Brew conversations and the
- * memories drawn from them stay deck memory, and benchmark games never teach (their arms stay frozen).
- */
-export function gatherKnowledgeEvidence(d, scope) {
-  const evidence = [];
-  const seen = new Set();
-  const add = (item) => { if (item.summary && !seen.has(item.ref)) { seen.add(item.ref); evidence.push(item); } };
-  // Transcripts are not read here (Brad, 2026-12-15: "it shouldn't re-read transcripts. those are processed when we
-  // make memories"). A conversation teaches through the memories reviewed from it, their decision records and Brad's
-  // ratings; his coaching in a transcript arrives as the instruction memories extraction makes of it.
-  const index = decisionIndex({ db: d });
-  const scores = readScores();
-  const addDecision = (game, n) => {
-    const rec = readDecision(game, n, { scores });
-    if (!rec) return false;
-    if (rec.workshop && rec.run_mode === 'benchmark') return true;  // A benchmark arm never teaches.
-    const latest = rec.ratings.at(-1);
-    const stamp = { ...(rec.deck_id && { deck: rec.deck_id }), ...(rec.situation && { situation: rec.situation }), ...(rec.matchup && { matchup: rec.matchup }) };
-    add({ ref: `decision:${game}:${n}${latest ? `@${latest.id.slice(0, 8)}` : ''}`, authority: 'authoritative_record',
-      summary: decisionEvidenceText(rec, { memories: index.get(`${game}:${n}`) || [] }), ...stamp });
-    for (const r of rec.ratings) {
-      add({ ref: `score:${r.id}`, ...stamp, authority: 'human_rating', stance: r.score <= 1 ? 'contradictory' : r.score >= 3 ? 'supporting' : undefined,
-        summary: `Brad rated decision #${n} of game ${game} (${rec.move}) ${r.score}/4, ${r.label}${r.tags?.length ? ` [${r.tags.join(', ')}]` : ''}${r.better_play ? `. Better: ${r.better_play}` : ''}${r.note ? `. ${r.note}` : ''}`.slice(0, 400) });
-    }
-    return true;
-  };
-  for (const memId of scope.memories || []) {
-    const m = d.prepare('SELECT id, fact, category, deck_id, catalog_check_json FROM ltm_facts WHERE id = ?').get(memId);
-    if (!m) continue;
-    const authority = m.category === 'instruction' ? 'human_coaching' : m.category === 'game_record' ? 'authoritative_record' : 'steve_interpretation';
-    // A deck memory from a long stretch of play can index a dozen decisions; its first four stand for it.
-    const refs = decisionRefsForMemory(m.id, { db: d }).slice(0, m.deck_id ? 4 : Infinity);
-    const indexes = refs.length ? ` (indexes ${refs.map((r) => `decision #${r.n} of ${r.game}`).join(', ')})` : '';
-    // A game lesson carries its game's matchup, read from the game it was grounded in (environment 24).
-    let grounding = null;
-    try { grounding = JSON.parse(m.catalog_check_json || 'null'); } catch { grounding = null; }
-    const matchup = grounding?.kind === 'game_premises' ? evidenceMatchup(gameMatchup(readGameMeta(grounding.game))) : null;
-    add({ ref: `memory:${m.id}`, authority, summary: `${String(m.fact || '').slice(0, 400)}${indexes}`, ...(m.deck_id && { deck: m.deck_id }), ...(matchup && { matchup }) });
-    for (const ref of refs) addDecision(ref.game, ref.n);
-  }
-  for (const s of scores) {
-    if (addDecision(s.game, s.n)) continue;
-    // A rating whose game is no longer on disk still counts, on its own.
-    add({ ref: `score:${s.id}`, authority: 'human_rating', stance: s.score <= 1 ? 'contradictory' : s.score >= 3 ? 'supporting' : undefined,
-      summary: `Game ${s.game} #${s.n} (${s.move || 'move'}): scored ${s.score}/4 (${s.label})${s.tags?.length ? ` [${s.tags.join(', ')}]` : ''}${s.better_play ? ` Better: ${s.better_play}` : ''}${s.note ? ` ${s.note}` : ''}`.slice(0, 400) });
-  }
-  return evidence;
-}
+const RUN_STEPS = ['self', 'sleep', 'identity'];
 
 async function execute(runId, config, snapshot, trigger) {
   const d = getDb();
@@ -205,20 +141,6 @@ async function execute(runId, config, snapshot, trigger) {
     // Sleeping on it (Brad, 2026-12-09): the model reads his whole memory and reorganizes it; the runtime checks the
     // plan and applies it with receipts (memory-sleep.mjs). This replaced the catch-up link pass.
     await step(steps, 'sleep', () => sleepOnMemories({ runId, exchangeIds: scope.exchanges, config }));
-    await step(steps, 'knowledge', async () => {
-      const evidence = gatherKnowledgeEvidence(d, scope);
-      if (!evidence.length) return { skipped: 'No new evidence to learn from.' };
-      const callModel = ({ messages, temperature, maxTokens }) => callChat({ messages, maxTokens, timeoutMs: JOB_TIMEOUT_MS, enableThinking: false }, config);
-      const res = await consolidateDomainKnowledge({ evidence, runId, callModel, db: d });
-      return {
-        domain: res.domain,
-        processed: res.processedCount,
-        attached: res.attached.length,
-        proposed: res.proposed.length,
-        rejected: res.rejected.length,
-        summary: res.summary,
-      };
-    });
     await step(steps, 'identity', () => proposeIdentity(runId, config));
     const failed = RUN_STEPS.every(name => steps[name]?.error);
     d.prepare(`UPDATE consolidation_runs SET status = ?, finished_at = ?, error = ?, exchange_ids_json = ?, memory_ids_json = ?, steps_json = ?
@@ -245,7 +167,7 @@ const identityPrompt = [
 
 async function proposeIdentity(runId, config) {
   const d = getDb();
-  const facts = d.prepare(`SELECT id, fact, category, provenance FROM ltm_facts WHERE generation = 2 AND status = 'active' AND kind = 'fact' ORDER BY id`).all();
+  const facts = d.prepare(`SELECT id, fact, category, provenance FROM ltm_facts WHERE generation = 2 AND status = 'active' AND kind = 'fact' AND deck_id IS NULL ORDER BY id`).all();
   if (!facts.length) return { skipped: 'No approved memories yet.' };
   const byId = new Map(facts.map(fact => [fact.id, fact]));
   const links = listMemoryLinks().filter(link => link.status === 'approved' && byId.has(link.from) && byId.has(link.to))

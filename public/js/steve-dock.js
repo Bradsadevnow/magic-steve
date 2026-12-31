@@ -1,11 +1,10 @@
 // The Steve dock (Brad, 2026-12-13: "i like chat on the side"): Steve's column beside every tab. His mood on top, then
-// channels that each keep their own session: 💬 Chat (his main conversation) and 🔎 Talk it through (one decision, shown
-// only while one is open).
+// channels that each keep their own session: 💬 Chat (his main conversation) and 🛠 Brew, while the Workshop is open.
 // It folds to a slim strip; a channel that speaks while you aren't looking gets a glowing dot. On wide screens the nav
 // rail's Steve face (#rail-steve, 2026-12-14) folds and opens him too, and carries the same dot. The rail's size pill
 // ([data-dock-size], Brad 2026-12-14) picks split (half the screen), side, or hidden; his face reopens at the last size.
 
-const INPUTS = { chat: 'chat-input', workshop: 'workshop-chat-input', talk: 'table-talk-input' };
+const INPUTS = { chat: 'chat-input', workshop: 'workshop-chat-input' };
 
 export class SteveDock {
   constructor(document, { storage = globalThis.localStorage, body = document.body } = {}) {
@@ -21,14 +20,13 @@ export class SteveDock {
     this.buttons = [...(document.querySelectorAll?.('[data-channel]') || [])];
     this.panes = [...(document.querySelectorAll?.('[data-channel-pane]') || [])];
     this.channel = 'chat';
-    this.before = 'chat';
     for (const button of this.buttons) button.addEventListener('click', () => this.setChannel(button.dataset.channel, { focus: true }));
     for (const fold of this.folds) fold.addEventListener('click', () => this.setFolded(!this.folded));
     this.sizes = [...(document.querySelectorAll?.('[data-dock-size]') || [])];
     for (const button of this.sizes) button.addEventListener('click', () => this.setSize(button.dataset.dockSize));
     this.setSize(this.read('steve.dock.size') === 'split' ? 'split' : 'side', { open: false });
     const saved = this.read('steve.dock.channel');
-    if (saved && saved !== 'talk' && saved !== 'table') this.setChannel(saved);
+    if (saved && saved !== 'table') this.setChannel(saved);
     this.setFolded(this.read('steve.dock.folded') === '1');
   }
 
@@ -79,7 +77,6 @@ export class SteveDock {
   /** Show one channel; the others keep their place and their sessions. */
   setChannel(name, { focus = false } = {}) {
     if (!this.panes.some((pane) => pane.dataset.channelPane === name)) return;
-    if (name !== this.channel) this.before = this.channel;
     this.channel = name;
     for (const pane of this.panes) pane.hidden = pane.dataset.channelPane !== name;
     for (const button of this.buttons) {
@@ -87,7 +84,7 @@ export class SteveDock {
       button.classList.toggle('active', active);
       button.setAttribute('aria-pressed', String(active));
     }
-    if (name !== 'talk') this.write('steve.dock.channel', name);
+    this.write('steve.dock.channel', name);
     if (this.folded && focus) this.setFolded(false);
     this.markRead(name);
     if (focus) this.document.getElementById(INPUTS[name])?.focus?.({ preventScroll: true });
@@ -106,14 +103,5 @@ export class SteveDock {
     const dot = this.button(name)?.querySelector?.('.dock-dot');
     if (dot) dot.hidden = false;
     for (const unread of this.unreads) unread.hidden = false;
-  }
-
-  /** A talk-through opened or was put away. */
-  talk(open) {
-    this.body?.classList?.toggle('shell-dock-open', open);   // the Table keeps him folded away otherwise
-    const button = this.button('talk');
-    if (button) button.hidden = !open;
-    if (open) this.setChannel('talk', { focus: true });
-    else if (this.channel === 'talk') this.setChannel(this.before === 'talk' ? 'chat' : this.before);
   }
 }

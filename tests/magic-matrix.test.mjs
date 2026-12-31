@@ -1,25 +1,6 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
 import test from 'node:test';
-import { pathToFileURL } from 'node:url';
 import { playGame } from '../server/magic/play.mjs';
-
-function makeTempMemory(t) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'steve-matrix-'));
-  fs.cpSync(path.resolve('server'), path.join(root, 'server'), { recursive: true });
-  fs.mkdirSync(path.join(root, 'data'), { recursive: true });
-  let onCleanup = null;
-  t.after(() => {
-    try { onCleanup?.(); } catch { /* ignore */ }
-    fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
-  });
-  return {
-    load: (rel) => import(pathToFileURL(path.join(root, 'server', rel)).href),
-    setCleanup: (fn) => { onCleanup = fn; },
-  };
-}
 
 function makeRecord(rows) {
   return {
@@ -63,8 +44,6 @@ const SCENARIOS = [
     reply: '{"choice":"no","why":"Keep Elvish Archdruid and Forest."}',
     expectedModules: ['core', 'commander', 'mulligan'],
     forbiddenModules: ['declare_blockers', 'declare_attackers', 'mana'],
-    // Environment 77: the keep-or-mulligan question recalls nothing, so there is no situated filter to see.
-    expectRecallSkipped: 'mulligan_question',
   },
   {
     name: 'priority',
@@ -76,7 +55,6 @@ const SCENARIOS = [
     reply: '{"choice":"p2","why":"Deploy Elvish Mystic for ramp."}',
     expectedModules: ['core', 'commander', 'priority'],
     forbiddenModules: ['mulligan', 'declare_blockers'],
-    expectFilteredReason: 'mulligan_only',
   },
   {
     name: 'mana',
@@ -111,7 +89,6 @@ const SCENARIOS = [
     reply: '{"blockers":"no","why":"Preserve Elvish Archdruid engine."}',
     expectedModules: ['core', 'commander', 'declare_blockers', 'target'],
     forbiddenModules: ['mulligan', 'declare_attackers'],
-    expectFilteredReason: 'mulligan_only',
   },
   {
     name: 'target',
@@ -168,37 +145,8 @@ const SCENARIOS = [
   },
 ];
 
-test('situational matrix exercises all decision types, modular composition, safe fallback, and A/B experimental controls', async (t) => {
-  const { load, setCleanup } = makeTempMemory(t);
-  const { initMemoryStore, closeMemoryStore, admitFact } = await load('memory.mjs');
-  const { searchMemories } = await load('memory-recall.mjs');
-  initMemoryStore();
-  setCleanup(() => closeMemoryStore());
-
-  admitFact({
-    key: 'mulligan_elf_keep',
-    category: 'mulligan',
-    fact: 'Keep hands with Elvish Archdruid and Forest.',
-    deckId: 'deck-elves',
-    deckVersion: 1,
-    cardNames: ['Elvish Archdruid', 'Forest'],
-    provenance: 'operator',
-    evidenceStatus: 'untested_instruction',
-    confidence: 0.45,
-  });
-  admitFact({
-    key: 'tactics_preserve_archdruid',
-    category: 'tactics',
-    fact: 'Protect Elvish Archdruid in combat; avoid chump-blocking with it.',
-    deckId: 'deck-elves',
-    deckVersion: 1,
-    cardNames: ['Elvish Archdruid'],
-    provenance: 'authoritative',
-    evidenceStatus: 'verified',
-    confidence: 0.9,
-  });
-
-  async function runMatrix({ promptMode, algorithm, reportUsage }) {
+test('situational matrix exercises all decision types, modular composition, safe fallback, and A/B experimental controls', async () => {
+  async function runMatrix({ promptMode, reportUsage }) {
     let idx = 0;
     const rows = { observations: [], decisions: [], plans: [] };
     const bridge = {
@@ -224,12 +172,6 @@ test('situational matrix exercises all decision types, modular composition, safe
       commander: true,
       promptMode,
       record: makeRecord(rows),
-      recall: async (text, extra = {}) => searchMemories(text, null, null, null, {
-        ...extra,
-        deckId: 'deck-elves',
-        memoryBranch: 'main',
-        recallConfig: { algorithm },
-      }),
       callModel: async ({ messages }) => {
         if (messages[0].content.includes('set goals')) return { content: '{"ops":[]}' };
         const scenario = SCENARIOS[idx];
@@ -242,8 +184,8 @@ test('situational matrix exercises all decision types, modular composition, safe
     return rows;
   }
 
-  const modularRun = await runMatrix({ promptMode: 'modular', algorithm: 'situated', reportUsage: true });
-  const controlRun = await runMatrix({ promptMode: 'monolithic', algorithm: 'semantic', reportUsage: false });
+  const modularRun = await runMatrix({ promptMode: 'modular', reportUsage: true });
+  const controlRun = await runMatrix({ promptMode: 'monolithic', reportUsage: false });
 
   assert.equal(modularRun.decisions.length, SCENARIOS.length);
   assert.equal(controlRun.decisions.length, SCENARIOS.length);
@@ -274,16 +216,6 @@ test('situational matrix exercises all decision types, modular composition, safe
         `${s.name} modular system prompt is smaller than monolithic`);
     }
 
-    if (s.expectRecallSkipped) {
-      assert.equal(modRow.recall_skipped, s.expectRecallSkipped, `${s.name} recalls no lessons`);
-      assert.equal(modRow.recall, undefined, `${s.name} ran no recall`);
-    }
-    if (s.expectFilteredReason) {
-      assert.ok(modRow.recall?.filtered_out?.some(f => f.reason === s.expectFilteredReason),
-        `${s.name} situated recall filtered ${s.expectFilteredReason}`);
-      assert.equal(ctlRow.recall?.filtered_out ?? undefined, undefined,
-        `${s.name} semantic control applies no situated filter`);
-    }
   }
 });
 
@@ -354,7 +286,6 @@ test('spatial board preserves independent tapped + summoning sick states and sha
     mode: 'knowledge',
     commander: true,
     retrievalMode: 'active',
-    recall: async () => ({ memories: [] }),
     record: makeRecord(rows),
     investigateHandlers: {
       searchOracle: async (q) => ({

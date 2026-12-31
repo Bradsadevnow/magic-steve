@@ -1,5 +1,5 @@
 // A finished game, read back as a conversation: the Table's record of each game turn and Steve's
-// reasons at the time. The learning lifecycle (game-learning.mjs) files it for review.
+// reasons at the time. The Workshop shows it.
 //
 // Evidence and interpretation stay apart. "Table" turns are XMage's record of what happened,
 // written by the runtime. Steve's turns hold his own words: the reason he gave at each decision
@@ -8,7 +8,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { latestScoresForGame, readScores, scoresFile } from './scores.mjs';
 // No import of memory.mjs: the game runner reads this module too and must never open Steve's database.
-// The learning lifecycle that files a game is game-learning.mjs, on the web server.
 
 
 export const MAGIC_ACTIVITY = 'magic_match';

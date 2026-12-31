@@ -2,7 +2,7 @@ import { performance } from 'node:perf_hooks';
 import { cardByName, loadCatalog, searchCards } from './catalog.mjs';
 import { loadRules, lookupRule } from './rules.mjs';
 
-export const INVESTIGATION_SOURCES = Object.freeze(['oracle', 'rules', 'deck_memory', 'knowledge', 'history', 'deck']);
+export const INVESTIGATION_SOURCES = Object.freeze(['oracle', 'rules', 'history', 'deck']);
 export const MAX_INVESTIGATION_HOPS = 2;
 export const MAX_QUERIES_PER_HOP = 4;
 
@@ -115,15 +115,13 @@ export function searchVisibleHistory(historyText, query) {
 export function createInvestigationService({
   searchOracle = defaultOracleLookup,
   searchRules = defaultRulesLookup,
-  searchDeckMemory = null,
-  searchKnowledge = null,
   searchDeck = null,
   getHistoryText = () => '',
   clock = () => performance.now(),
 } = {}) {
   const cache = new Map();
 
-  async function runQuery({ source, query, stage, stateRevision = null, situated = null, planningCall = null }) {
+  async function runQuery({ source, query, stage, stateRevision = null, planningCall = null }) {
     const t0 = clock();
     const cleanSource = String(source || '').trim().toLowerCase();
     const cleanQuery = String(query || '').trim();
@@ -163,19 +161,7 @@ export function createInvestigationService({
       if (cleanSource === 'oracle') out = await searchOracle(cleanQuery);
       else if (cleanSource === 'rules') out = await searchRules(cleanQuery);
       else if (cleanSource === 'history') out = searchVisibleHistory(getHistoryText(), cleanQuery);
-      else if (cleanSource === 'deck_memory') {
-        if (!searchDeckMemory) {
-          out = { ok: false, error: 'Deck memory search is unavailable in this mode.', results: [], rankings: [], source_ids: [], injected_text: '' };
-        } else {
-          out = await searchDeckMemory(cleanQuery, { situated });
-        }
-      } else if (cleanSource === 'knowledge') {
-        if (!searchKnowledge) {
-          out = { ok: false, error: 'Domain knowledge search is unavailable in this mode.', results: [], rankings: [], source_ids: [], injected_text: '' };
-        } else {
-          out = await searchKnowledge(cleanQuery);
-        }
-      } else if (cleanSource === 'deck') {
+      else if (cleanSource === 'deck') {
         if (!searchDeck) {
           out = { ok: false, error: 'Deck intelligence is disabled in this run.', results: [], rankings: [], source_ids: [], injected_text: '' };
         } else {
@@ -222,10 +208,10 @@ export function createInvestigationService({
     }
   }
 
-  async function investigate(queries, { stage, stateRevision = null, situated = null, planningCall = null } = {}) {
+  async function investigate(queries, { stage, stateRevision = null, planningCall = null } = {}) {
     const records = [];
     for (const q of queries.slice(0, MAX_QUERIES_PER_HOP)) {
-      records.push(await runQuery({ ...q, stage, stateRevision, situated, planningCall }));
+      records.push(await runQuery({ ...q, stage, stateRevision, planningCall }));
     }
     const text = records
       .map((r) => `[${r.source} | "${r.query}"${r.cache_hit ? ' (cached)' : ''}]\n${r.ok ? (r.injected_text || '(no results)') : `Error: ${r.error}`}`)

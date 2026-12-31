@@ -71,8 +71,6 @@
 .steve-dock .chat-top .row { gap: 6px; }
 .steve-dock .thinking-switch { flex-wrap: wrap; }
 .steve-dock .turn-drawer { position: absolute; inset: 0; z-index: 6; height: auto; }
-.steve-dock .table-chat, .steve-dock .table-talk { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; margin: 0; overflow: auto; }
-.steve-dock .table-chat-log, .steve-dock .table-talk-log { flex: 1 1 auto; min-height: 120px; max-height: none; overflow: auto; }
 /* Brew fills the panel's height too, so a long guide reads in one go (and stretches in split screen). */
 .steve-dock .workshop-conversation:not([hidden]) { display: flex; flex-direction: column; gap: 8px; }
 .steve-dock .workshop-chat-log { flex: 1 1 auto; min-height: 120px; max-height: none; }

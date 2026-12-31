@@ -93,10 +93,10 @@ async function table(t, runtime = {}) {
   const magic = createMagicRuntime({ dir, prepareWorkshopDeck: (item, folder) => workshopDeckFile(item, folder, printings),
     openPair: async o => { opened.push(o); return { url: 'http://localhost:19000/mcp', stevenUrl: `http://localhost:${STEVEN_PORT}/mcp`, terminalFile: null, close: async () => {}, endMatch: async () => release() }; },
     bridgeFactory: url => url.includes(String(STEVEN_PORT)) ? guest : steve,
-    callModel: async () => assert.fail('the server’s own model must not be asked'), fileGame: async () => {}, ...runtime });
+    callModel: async () => assert.fail('the server’s own model must not be asked'), ...runtime });
   const ref = workshopRef(saved.id, 1);
-  const runs = createCommanderRuns({ magic, workshop: home, directory: () => dir, pinPilot: pinCommanderPilot, snapshotKnowledge: () => [],
-    prepare: (deck, folder) => workshopDeckFile(deck, folder, printings), readDeckMemory: () => ({ revision: 0 }), getRecallConfig: () => null });
+  const runs = createCommanderRuns({ magic, workshop: home, directory: () => dir, pinPilot: pinCommanderPilot,
+    prepare: (deck, folder) => workshopDeckFile(deck, folder, printings), getRecallConfig: () => null });
   const input = { format: 'commander', steve: ref, opponent: ref, opponent_pilot: 'brad', opponent_name: 'Codex', provider: 'agent', model: 'claude-opus-5-6', run: 'benchmark', shared: false, deck_memory: 'empty', rules: false };
   return { dir, magic, runs, input, opened, sent };
 }

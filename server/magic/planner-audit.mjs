@@ -120,8 +120,6 @@ export function plannerAudit(history, selectedN = null, { tactical = null } = {}
   const matchedLedger = version == null ? null : plans.findLast(plan =>
     Number.isSafeInteger(plan.at_decision) && plan.at_decision <= row.n && plan.ledger_after?.revision === version)?.ledger_after;
   const lastPrompt = row.attempts?.findLast(attempt => attempt.reconsider_prompt)?.reconsider_prompt ?? row.prompt;
-  const matchingRecall = (history.recalls ?? []).findLast(item => item.kind === 'decision' && item.n === row.n &&
-    (item.state_revision ?? null) === revision);
   const following = decisions[decisions.indexOf(row) + 1];
   const eventsAt = n => (history.events ?? []).filter(event => event.at_decision === n && (event.event_count > 0 ||
     (event.event_count == null && event.history && !/^No game events recorded yet\.?$/iu.test(event.history.trim()))));
@@ -147,7 +145,6 @@ export function plannerAudit(history, selectedN = null, { tactical = null } = {}
       serves: okAttempt?.parsed?.serves ?? row.serves ?? null,
       defer: okAttempt?.parsed?.defer ?? null,
       depends_on: okAttempt?.parsed?.depends_on ?? null,
-      lessons_cited: row.lessons_cited ?? okAttempt?.parsed?.lessons ?? [],
     },
     planner_provenance: originPlan ? {
       n: originPlan.n,
@@ -182,12 +179,8 @@ export function plannerAudit(history, selectedN = null, { tactical = null } = {}
     // Environment 33: the exact TASK TRACKER lines in his prompt; null before it existed, [] when there was nothing to show.
     tracker: Array.isArray(row.schedule?.tracker) ? row.schedule.tracker : null,
     attempt: row.execution ?? null, attemptsClosed: row.execution_closed ?? [],
-    recall: row.recall?.state_revision != null && row.recall.state_revision !== revision
-      ? matchingRecall ?? null : row.recall ?? matchingRecall ?? null,
-    knowledge: row.knowledge_recall ?? null,
-    planning: (plansAt.get(row.n) ?? []).map(({ n, outcome, applied, rejected, attempts, knowledge_recall, recall, repair }) =>
-      ({ n, outcome, applied, rejected, repair: repair ?? null, attempts: attempts?.map(({ result, error, rejected, kind }) => ({ result, error, rejected, ...(kind && { kind }) })),
-        knowledge: knowledge_recall ?? null, recall: recall ?? null })),
+    planning: (plansAt.get(row.n) ?? []).map(({ n, outcome, applied, rejected, attempts, repair }) =>
+      ({ n, outcome, applied, rejected, repair: repair ?? null, attempts: attempts?.map(({ result, error, rejected, kind }) => ({ result, error, rejected, ...(kind && { kind }) })) })),
     changes: row.planning_evidence ?? [],
     attempts: (row.attempts ?? []).map(({ n, parsed, raw, move, error, result, observation, state_revision }) =>
       ({ n, request: parsed ?? raw ?? null, validated: move ?? null, error, result, observation, revision: state_revision })),

@@ -53,7 +53,7 @@ function seatBridge({ me, them, secret, fail = false, endless = false, log = '' 
   } };
 }
 
-function runtimeFor(dir, { bridges, prompts, filed, ...more }) {
+function runtimeFor(dir, { bridges, prompts, ...more }) {
   return createMagicRuntime({
     dir, prepareWorkshopDeck: (item, folder) => workshopDeckFile(item, folder, printings),
     openTable: async () => { throw new Error('a Steven game opens a pair, never a single table'); },
@@ -62,12 +62,10 @@ function runtimeFor(dir, { bridges, prompts, filed, ...more }) {
       return { url: 'http://localhost:19000/mcp', stevenUrl: `http://localhost:${STEVEN_PORT}/mcp`, terminalFile: null, stevenTerminalFile: null, close: async () => {} };
     },
     bridgeFactory: (url) => (url.includes(String(STEVEN_PORT)) ? bridges.steven : bridges.steve),
-    recall: async () => ({ memories: [], branch: 'main', revision: 0 }),
     callModel: async ({ messages }) => {
       prompts.push(messages.map(m => m.content).join('\n'));
       return { content: messages[0].content.includes('goals and plans') ? '{"ops":[]}' : '{"choice":"p8","why":"Land drop"}' };
     },
-    fileGame: async (id) => { filed.push(id); return { ok: true }; },
     ...more,
     pairStallMs: 60000,
   });
@@ -126,17 +124,16 @@ test('a stall is when neither seat has decided for the stall window, blamed on t
   assert.equal(stall.seat, 'steven');
 });
 
-test('a complete match keeps two linked records, isolated seats, no hidden state across, and files only Steve\'s game', async (t) => {
+test('a complete match keeps two linked records, isolated seats, and no hidden state across', async (t) => {
   const { dir, home, saved } = setup(t);
   const deck = home.resolve(workshopRef((await saved).id, 1));
   const prompts = [];
-  const filed = [];
   const bridges = {
     steve: seatBridge({ me: 'Steve', them: 'Steven', secret: 'Steves Secret Card', log: 'Steven has lost the game.' }),
     steven: seatBridge({ me: 'Steven', them: 'Steve', secret: 'Stevens Secret Card', log: 'Steven has lost the game.' }),
   };
-  const runtime = runtimeFor(dir, { bridges, prompts, filed });
-  await runtime.start({ mode: 'knowledge', run_mode: 'autonomous', launch: true, file: true, opponent: 'steven' }, { deck, opponent: deck });
+  const runtime = runtimeFor(dir, { bridges, prompts });
+  await runtime.start({ mode: 'knowledge', run_mode: 'autonomous', launch: true, opponent: 'steven' }, { deck, opponent: deck });
   await runtime.current().done;
   const snap = runtime.snapshot();
   assert.equal(runtime.current().status, 'finished', runtime.current().error);
@@ -171,19 +168,17 @@ test('a complete match keeps two linked records, isolated seats, no hidden state
   // Brad's cockpit sees both perspectives.
   assert.equal(snap.steven.status, 'finished');
   assert.equal(snap.game.match.status, 'complete');
-  assert.deepEqual(filed, [steve.id], 'only Steve\'s game is filed; Steven writes no memory');
 });
 
 test('if Steven\'s bridge fails, both records are kept, the match is incomplete, and nobody is scored a loss', async (t) => {
   const { dir, home, saved } = setup(t);
   const deck = home.resolve(workshopRef((await saved).id, 1));
-  const filed = [];
   const bridges = {
     steve: seatBridge({ me: 'Steve', them: 'Steven', secret: 'A', endless: true }),
     steven: seatBridge({ me: 'Steven', them: 'Steve', secret: 'B', fail: true }),
   };
-  const runtime = runtimeFor(dir, { bridges, prompts: [], filed });
-  await runtime.start({ mode: 'knowledge', run_mode: 'autonomous', launch: true, file: true, opponent: 'steven' }, { deck, opponent: deck });
+  const runtime = runtimeFor(dir, { bridges, prompts: [] });
+  await runtime.start({ mode: 'knowledge', run_mode: 'autonomous', launch: true, opponent: 'steven' }, { deck, opponent: deck });
   await runtime.current().done;
   const games = readGames(dir);
   const steve = games.find(g => g.meta.match?.seat === 'steve');
@@ -196,13 +191,12 @@ test('if Steven\'s bridge fails, both records are kept, the match is incomplete,
   const failed = JSON.parse(fs.readFileSync(path.join(dir, stevenFolder, 'failed.json'), 'utf8'));
   assert.equal(failed.match.attribution, 'bridge');
   assert.equal(failed.match.failed_seat, 'steven');
-  assert.deepEqual(filed, [], 'an incomplete match is never filed');
   assert.match(runtime.current().error, /Match incomplete/);
 });
 
 test('Steve vs. Steven needs a Workshop deal opened from the cockpit', async (t) => {
   const { dir } = setup(t);
-  const runtime = runtimeFor(dir, { bridges: {}, prompts: [], filed: [] });
+  const runtime = runtimeFor(dir, { bridges: {}, prompts: [] });
   await assert.rejects(runtime.start({ mode: 'planning', opponent: 'steven' }), /Workshop deal/);
 });
 
@@ -234,12 +228,10 @@ test('Stop ends a Steve vs. Steven match whose seats are both waiting on the bri
     openPair: async () => ({ url: 'http://localhost:19000/mcp', stevenUrl: `http://localhost:${STEVEN_PORT}/mcp`, terminalFile: null, stevenTerminalFile: null,
       close: async () => {}, endMatch: async () => { endMatch++; wake({ game_over: true }); return true; } }),
     bridgeFactory: (url) => (url.includes(String(STEVEN_PORT)) ? waiting('Steven') : waiting('Steve')),
-    recall: async () => ({ memories: [], branch: 'main', revision: 0 }),
     callModel: async () => ({ content: '{"ops":[]}' }),
-    fileGame: async () => ({ ok: true }),
     pairStallMs: 60000,
   });
-  await runtime.start({ mode: 'knowledge', run_mode: 'autonomous', launch: true, file: false, opponent: 'steven' }, { deck, opponent: deck });
+  await runtime.start({ mode: 'knowledge', run_mode: 'autonomous', launch: true, opponent: 'steven' }, { deck, opponent: deck });
   for (let i = 0; i < 200 && runtime.current().status !== 'running'; i++) await new Promise(r => setTimeout(r, 5));
   await new Promise(r => setTimeout(r, 30));
   runtime.stop();
@@ -255,34 +247,29 @@ test('Stop ends a Steve vs. Steven match whose seats are both waiting on the bri
 });
 
 // Gemma against GPT (Brad, 2026-12-30).
-test('two brains at one table: each chair asks its own model, remembers only its own deck, and is recorded as itself', async (t) => {
+test('two brains at one table: each chair asks its own model, and is recorded as itself', async (t) => {
   const { dir, home, saved } = setup(t);
   const deck = home.resolve(workshopRef((await saved).id, 1));
   const opponent = { ...deck, deckId: 'workshop:his' };
-  const asked = { gemma: [], gpt: [] }, recalls = [], items = [];
+  const asked = { gemma: [], gpt: [] };
   const brain = (provider, model) => ({ provider, model, endpoint: `http://${model}`, thinking: false, maxTokens: 4096, call: async ({ messages }) => {
     asked[model].push(messages.map(m => m.content).join('\n'));
     return { content: messages[0].content.includes('goals and plans') ? '{"ops":[]}' : '{"choice":"p8","why":"Land drop"}' };
   } });
-  const runtime = runtimeFor(dir, { prompts: [], filed: [], bridges: {
+  const runtime = runtimeFor(dir, { prompts: [], bridges: {
     steve: seatBridge({ me: 'Steve', them: 'Steven', secret: 'Steves Secret Card', log: 'Steven has lost the game.' }),
     steven: seatBridge({ me: 'Steven', them: 'Steve', secret: 'Stevens Secret Card', log: 'Steven has lost the game.' }) },
-    callModel: async () => assert.fail('the default brain is never asked'),
-    recall: async (_, extra) => { recalls.push([extra.deckId, extra.pinnedRevision]); return { memories: [], branch: 'main', revision: extra.pinnedRevision }; },
-    deckMemoryItems: ask => { items.push([ask.deckId, ask.revision]); return []; } });
-  await runtime.start({ mode: 'knowledge', run_mode: 'benchmark', launch: true, opponent: 'steven' }, { deck, opponent, library: [], emptyMemory: true, pilot: brain('local', 'gemma'),
-    across: { pilot: brain('openai', 'gpt'), emptyMemory: false, pinnedRevision: 7, library: [] } });
+    callModel: async () => assert.fail('the default brain is never asked') });
+  await runtime.start({ mode: 'knowledge', run_mode: 'benchmark', launch: true, opponent: 'steven' }, { deck, opponent, pilot: brain('local', 'gemma'),
+    across: { pilot: brain('openai', 'gpt') } });
   await runtime.current().done;
   assert.equal(runtime.current().error, null);
   assert.ok(asked.gemma.length && asked.gpt.length);
   assert.ok(asked.gemma.every(p => !p.includes('Stevens Secret Card')) && asked.gpt.every(p => !p.includes('Steves Secret Card')), 'neither brain is shown the other hand');
   assert.ok(asked.gpt.some(p => p.includes('Stevens Secret Card')));
-  assert.ok(recalls.length && recalls.every(([id, revision]) => id === 'workshop:his' && revision === 7), 'only his chair asked for memory, and it is his deck’s');
-  assert.deepEqual(items, [['workshop:his', 7]]);
   const games = readGames(dir), seat = s => games.find(g => g.meta.match?.seat === s).meta;
   assert.deepEqual([seat('steve').model, seat('steve').opponent_model, seat('steve').provider], ['gemma', 'gpt', 'local']);
   assert.deepEqual([seat('steven').model, seat('steven').opponent_model, seat('steven').provider, seat('steven').inference_endpoint], ['gpt', 'gemma', 'openai', 'http://gpt']);
-  assert.deepEqual([seat('steven').deck_memory.mode, seat('steven').deck_memory.revision], ['pinned', 7]);
   const snap = runtime.snapshot().steven;
   assert.equal(snap.model, 'gpt');
 });

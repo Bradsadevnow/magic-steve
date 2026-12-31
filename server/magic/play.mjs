@@ -5,7 +5,7 @@
  * command line is a client of that runtime, so batch and coached games run the same code:
  *
  *   node server/magic/play.mjs --mode planning --temperature 0.2 --opponent cpu --deck boros-aggro
- *     [--run-mode benchmark|autonomous] [--file-to http://127.0.0.1:3740] [--server http://127.0.0.1:3740]
+ *     [--run-mode benchmark|autonomous] [--server http://127.0.0.1:3740]
  * (The bridge must already be seated; the server must be running.)
  *
  * Every decision gets exactly one outcome label:
@@ -28,11 +28,11 @@
  * text (read-only observation; it makes no move, so it doesn't go through the
  * Warden).
  */
+import { boardFacts, situationTags } from './board-tags.mjs';
 import { startingPick } from './seat-match.mjs';
 import { createAttackList } from './split-attack.mjs';
 import { readShift } from './table-read.mjs';
 import { requestKind } from './request-kind.mjs';
-import { createTrajectory } from './trajectory.mjs';
 import { combatHits, lastTurns, pressure, readableHistory, seatFacts, tableGlance } from './table-view.mjs';
 import { billInProgress, castChoice, checkPayment, commandZoneCast, describeSources, floatingMana, hasPayment, paymentFields, planFromSources, strictSources, warpCost, warpOnly, withoutLoneAutoTap } from './mana-payment.mjs';
 import { acceptSequence, observeSequence, tacticalIncludes, tacticalMode } from './tactical-sequence.mjs';
@@ -50,7 +50,6 @@ import { attemptBrief, attemptLines, attemptMetrics, createAttempts, followUp, i
 import { performance } from 'node:perf_hooks';
 import fs from 'node:fs';
 import { createPlannerDigest } from './planner-digest.mjs';
-import { renderDesignIntent, strategicPlanningReason } from './design-intent.mjs';
 import { createOpportunityWatch, opportunityText } from './strategic-opportunity.mjs';
 import { INTERVENTIONS_FILE, createInterventions, interventionLine, interventionNote, withInterventions } from './bridge-interventions.mjs';
 import path from 'node:path';
@@ -58,10 +57,8 @@ import { pathToFileURL } from 'node:url';
 import { createTableWarden } from './table-boundary.mjs';
 import { createSituation, observeWhilePlaying, seatBoard } from './situation.mjs';
 import { matchupLine } from './archetypes.mjs';
-import { boardFacts, inferDecisionType, renderKnowledgeBlock, situationTags } from '../knowledge-context.mjs';
-import { lessonLine } from './lessons.mjs';
 import {
-  MODES, PLANNING_MODES, MEMORY_MODES, KNOWLEDGE_MODES, RECALL_SHOWN, renderRecall, systemPrompt, planningSystemPrompt, assembleDecisionSystemPrompt, renderBoard, renderDecision, landEntryChoice, renderTurnFeasibility, protectedManaGuidance, continuedOps, parseReply, repairJson, validateReply,
+  MODES, PLANNING_MODES, systemPrompt, planningSystemPrompt, assembleDecisionSystemPrompt, renderBoard, renderDecision, landEntryChoice, renderTurnFeasibility, protectedManaGuidance, continuedOps, parseReply, repairJson, validateReply,
   fallbackMove, onlyPass, passIsLegal, isPriority, isLandCard, isNumericDecision, exileCast, paymentLines, noteManaChoice, altCostCheck, onlyManaForBill, onlyAnswer, pickedAbility, requiredManaPickerChoice, planningStack, seatOut,
   SPENDS_CREATURES,
   keepPick,
@@ -87,47 +84,9 @@ export function castingLine(casting) {
 
 const names = (cards) => (cards || []).map((c) => c.name).filter(Boolean);
 
-/** What the turn's recall searches with: the cards in play and in his hand, and his active goals and plans. */
-export function planningQuery(p, ledger) {
-  const me = (p.board || []).find((pl) => pl.is_you) || {};
-  const them = (p.board || []).filter((pl) => !pl.is_you);
-  const aims = (ledger?.entries || []).filter((e) => e.status === 'active').map((e) => e.versions.at(-1)?.text).filter(Boolean);
-  return [...names(me.hand), ...names(me.battlefield), ...them.flatMap((pl) => names(pl.battlefield)), ...aims].join('. ');
-}
-
-/** The memories a search puts in the prompt: only those it matched on the topic, best first (shared with replays). */
-export function recalledToShow(found, shown) {
-  const matched = new Set((found?.details || []).filter((d) => d.bucket === 'topic' && d.score > 0).map((d) => d.id));
-  return (found?.memories || []).filter((m) => matched.has(m.id)).slice(0, shown);
-}
-
-/**
- * The memories his reply says he relied on ("lessons": ["m96"], 2026-12-15): his own claim, kept apart from whether
- * the move fits the memory. Ids that weren't in this prompt are kept separately rather than trusted.
- */
-export function citedLessons(lessons, shown = []) {
-  if (!Array.isArray(lessons) || !lessons.length) return {};
-  const inPrompt = new Set((shown || []).map(Number));
-  const ids = [...new Set(lessons.map(id => /^m?(\d+)$/u.exec(String(id).trim())?.[1]).filter(Boolean).map(Number))];
-  const cited = ids.filter(id => inPrompt.has(id));
-  const unknown = ids.filter(id => !inPrompt.has(id));
-  return { ...(cited.length && { lessons_cited: cited }), ...(unknown.length && { lessons_cited_unknown: unknown }) };
-}
-
 /** The context caps a game plays with. Games before 2026-12-15 had no caps in their config and used these. */
-export function contextFor(context, knowledgeOn) {
-  const legacy = {
-    decisionMemories: knowledgeOn ? 1 : RECALL_SHOWN.decision, planningMemories: knowledgeOn ? 2 : RECALL_SHOWN.planning,
-    knowledgeNodes: 4, decisionRecentChars: 700, planningRecentChars: 1500,
-  };
-  return { ...legacy, ...(context || {}) };
-}
-
-/** What a decision's recall searches with: the question, the stack, and the choices on offer. */
-export function decisionQuery(p) {
-  const stack = (p.stack || []).map((s) => s.name).filter(Boolean);
-  const choices = (p.choices || []).map((c) => c.description || c.name).filter(Boolean);
-  return [p.message, ...stack, ...choices].filter(Boolean).join('. ');
+export function contextFor(context) {
+  return { decisionRecentChars: 700, planningRecentChars: 1500, ...(context || {}) };
 }
 
 const untappedIds = (p) => ((p?.board ?? []).find(pl => pl.is_you)?.battlefield ?? []).filter(c => !c.tapped && c.id != null).map(c => String(c.id));
@@ -641,54 +600,6 @@ export async function playGame(options) {
   }
 }
 
-/** Build the situated state projection passed to recall from the current prompt and ledger. */
-export function buildSituatedContext(p, { ledger, recent = '', kind = 'decision', stateRevision = null, applicability = false, triggerReason = null, format = null, matchup = null, trajectory = null } = {}) {
-  const me = (p?.board || []).find((pl) => pl.is_you) || {};
-  const them = (p?.board || []).filter((pl) => !pl.is_you);
-  const visibleCards = [...new Set([
-    ...names(me.hand),
-    ...names(me.battlefield),
-    ...them.flatMap((pl) => names(pl.battlefield)),
-    ...((p?.stack || []).map((s) => s.name).filter(Boolean)),
-    ...((p?.incoming_attackers || []).map((a) => a.name).filter(Boolean)),
-    ...((p?.choices || []).map((c) => c.name).filter(Boolean)),
-  ])];
-  const activeEntries = (ledger?.entries || []).filter((e) => e.status === 'active');
-  // The live ledger keeps an entry's level in `type`, a replay's parsed ledger in `kind`; until 2026-12-15 only `kind`
-  // was read, so live games never had a strategy here. The strategy says how; the bare win goal is the fallback.
-  const level = (e) => e.type ?? e.kind;
-  const strategyEntry = activeEntries.find((e) => level(e) === 'strategy') || activeEntries.find((e) => level(e) === 'goal');
-  const activeObjectives = activeEntries.map((e) => e.versions?.at(-1)?.text).filter(Boolean);
-  const plannerScopes = { strategy: [], objective: [], plan: [], task: [], policy: [] };
-  for (const e of activeEntries) {
-    const t = level(e);
-    if (!Object.hasOwn(plannerScopes, t)) continue;
-    const v = e.versions?.at(-1);
-    if (v?.text) plannerScopes[t].push({ id: e.id, text: v.text, ...(v.scope?.decisions?.length && { decisions: v.scope.decisions }) });
-  }
-  // The situation tags a memory's conditions are checked against (memory-applicability.mjs); null when no board was read.
-  // Trajectory tags (life_falling, board_gap_growing) come from this game's history; without it they are unknown.
-  const facts = boardFacts(p);
-  trajectory?.observe(p);
-  const moving = trajectory?.tags(p) ?? null;
-  return {
-    decisionType: inferDecisionType(p, kind),
-    tags: facts ? [...situationTags(facts), ...(moving ?? [])] : null,
-    trajectoryKnown: moving !== null,
-    phase: p?.context || null,
-    activeStrategy: strategyEntry?.versions?.at(-1)?.text || '',
-    activeObjectives,
-    plannerScopes,
-    ...(triggerReason && { triggerReason }),
-    ...(format && { format }),
-    ...(matchup && { matchup }),
-    visibleCards,
-    ...(applicability && { applicability, handCards: Array.isArray(me.hand) ? names(me.hand) : null }),
-    recentChanges: String(recent || '').slice(-400),
-    stateRevision,
-  };
-}
-
 /** The text of his active strategy and its objectives, for telling a new discovery from one already planned for. */
 function activeStrategyText(ledger) {
   return (ledger?.entries || []).filter(e => e.status === 'active' && ['strategy', 'objective', 'plan', 'sequence'].includes(e.type ?? e.level))
@@ -755,15 +666,15 @@ export function commanderPlanningTrigger(p, { ready = false, lastReview = 0, fla
 async function playGameLoop({
   bridge, callModel, record, mode = 'planning', temperature = 0.2, maxTokens = 300,
   log = () => {}, clock = () => performance.now(), startRetries = 150, startRetryMs = 2000, callRetryMs = 1000, planMaxTokens = 600,
-  control = null, recall = null, recallKnowledge = null, rules = null, deckMemory = '', captureVisibleState = false, commander = false, format = null, sideboard = [], promptMode = 'modular',
-  retrievalMode = 'hybrid', policyMode = 'filtered', knowledgeRouting = 'both', deckMemoryRevision = null, knowledgeRevisions = null,
+  control = null, rules = null, captureVisibleState = false, commander = false, format = null, sideboard = [], promptMode = 'modular',
+  retrievalMode = 'hybrid', policyMode = 'filtered',
   context = null, scheduler = 'shadow', investigateHandlers = null, pinnedPrompts = null, calibration = false, readTerminal = null, readEnding = null, seatName = 'Steve',
-  matchup = null, designIntent = [], first = null, stackDelayMs = 0, deckIntel = false, deckList = null, opponentCards = [], deckId = null, deckRevision = null, tactical = null,
+  matchup = null, first = null, stackDelayMs = 0, deckIntel = false, deckList = null, opponentCards = [], deckId = null, deckRevision = null, tactical = null,
   activationTransactions = process.env.MAGIC_ACTIVATION_TRANSACTIONS !== 'off', sequences = false,
   obligations: obligationsOption = process.env.MAGIC_OBLIGATIONS !== 'off', loops: loopsOption = process.env.MAGIC_LOOPS !== 'off',
 }, keepObserver) {
   // matchup (environment 24, archetypes.mjs): both seats' archetypes and themes, the opponent's as disclosed to Steve.
-  // It opens every prompt and gates which knowledge applies. Null for games without labelled decks.
+  // It opens every prompt. Null for games without labelled decks.
   const matchupText = matchupLine(matchup);
   // Environment 51 (bridge-interventions.mjs): every bridge result is read for what the bridge answered for Steve.
   // The records go to the game folder, never into his decision rows' choices, and his next prompt names them.
@@ -785,145 +696,15 @@ async function playGameLoop({
       ...(live.readChoice && { readChoice: (...args) => live.readChoice(...args).catch(afterStop) }) };
   }
   const loopStartedAt = Date.now();
-  // context: the run's pinned context caps (recall config, 2026-12-15); without them, the caps every earlier game used.
-  const caps = contextFor(context, KNOWLEDGE_MODES.has(mode) && typeof recallKnowledge === 'function');
+  // context: the run's pinned context caps (2026-12-15); without them, the caps every earlier game used.
+  const caps = contextFor(context);
   // rules (D-023, optional): (p) -> { text, ids } | null, the official rules for the keywords in view. Off unless given.
-  // recall (the Memory rung; the server's memory search): async (text) -> searchMemories' result, or null.
   // control (the server's runtime; absent in plain runs): onEvent(type, data), beforeDecision, coachNotes, review, shouldStop.
   // Every hook is optional, and with none the loop is exactly the benchmark loop.
   const emit = (type, data) => { try { control?.onEvent?.(type, data); } catch { /* a viewer never stops a game */ } };
   const system = pinnedPrompts?.system ?? systemPrompt(mode, { commander });
   const planningOn = PLANNING_MODES.has(mode);
   const activations = activationTransactions ? createActivationTransactions() : null;
-  const memoryOn = MEMORY_MODES.has(mode) && typeof recall === 'function';
-  const knowledgeOn = KNOWLEDGE_MODES.has(mode) && typeof recallKnowledge === 'function';
-  if (MEMORY_MODES.has(mode) && !memoryOn && !knowledgeOn) throw new Error(`the ${mode} rung needs the memory search (play it through the server)`);
-  const recalledIds = new Map();   // memory id -> times shown this game
-
-  const recallFrame = row => ({
-    n: row.n, kind: row.at_decision ? 'planning' : 'decision', at_decision: row.at_decision ?? row.n,
-    turn: row.turn, context: row.context ?? null, message: row.message ?? null, rules: row.rules ?? null,
-    state_revision: row.prompt_revision ?? row.state_revision ?? null,
-  });
-
-  // Memories shown at each prompt, kept so one can move under its principle (absorbRecalled).
-  const shownMemories = new WeakMap();
-
-  /**
-   * Knowledge for one prompt, situated like memory (M-17). A deck memory recalled for the same prompt that is an
-   * example of a recalled principle is shown under it instead of as separate advice; `absorbed` records which.
-   */
-  async function rememberKnowledge(row, p, situated = null) {
-    if (!knowledgeOn) return '';
-    try {
-      const found = await recallKnowledge({ p, ledger, row, limit: caps.knowledgeNodes, ...(situated && { situated }) });
-      let text = found?.rendered || '';
-      const nodes = text ? (found?.nodes ?? []) : [];
-      const shown = shownMemories.get(row) || [];
-      const examples = new Map();
-      const absorbed = [];
-      for (const node of nodes) {
-        for (const inst of node.instances || []) {
-          const m = shown.find((x) => x.id === inst.id);
-          if (!m || absorbed.some((a) => a.memory === m.id)) continue;
-          examples.set(node.id, [...(examples.get(node.id) || []), m]);
-          absorbed.push({ memory: m.id, node: node.id });
-        }
-      }
-      if (absorbed.length) text = renderKnowledgeBlock(nodes, { examples, line: (m) => lessonLine(m).replace(/^- /u, '') });
-      row.knowledge_recall = {
-        query: found?.query ?? null, candidates: found?.candidates, matches: found?.matches,
-        ...(found?.algorithm && { algorithm: found.algorithm }),
-        ...(found?.lanes && { lanes: found.lanes }),
-        ...(found?.filtered_out?.length && { filtered_out: found.filtered_out }),
-        ...(absorbed.length && { absorbed }),
-        details: found?.details ?? [], injected_text: text,
-        nodes: nodes.map(({ id, revision, title, standing, principle, evidence_refs, decks, instances }) => ({
-          id, revision, title, standing, principle, evidence_refs: evidence_refs?.slice(0, 6),
-          ...(decks && { decks }), ...(instances?.length && { instances: instances.map((i) => i.id) }),
-        })),
-      };
-      emit('knowledge_recall', { ...recallFrame(row), ...row.knowledge_recall });
-      return text;
-    } catch (e) {
-      row.knowledge_recall = { error: e.message };
-      emit('knowledge_recall', { ...recallFrame(row), ...row.knowledge_recall });
-      return '';
-    }
-  }
-
-  /** The memory block without the memories now shown under their principle (the prompt still carries their ids). */
-  function absorbRecalled(row, block) {
-    const absorbed = row.knowledge_recall?.absorbed;
-    if (!block || !absorbed?.length) return block;
-    const gone = new Map(absorbed.map((a) => [a.memory, a.node]));
-    const next = renderRecall((shownMemories.get(row) || []).filter((m) => !gone.has(m.id)));
-    if (row.recall) {
-      row.recall.injected_text = next;
-      row.recall.absorbed = absorbed;
-      row.recall.selected = (row.recall.selected || []).map((d) => (gone.has(d.id)
-        ? { ...d, reason: `shown as the example under principle ${gone.get(d.id)}` } : d));
-    }
-    return next;
-  }
-
-/** One recall for a prompt: the memories shown, and the whole search recorded on the row (for the mind screen). */
-  async function remember(row, text, shown, situated = null) {
-    if (!memoryOn || !text.trim()) return '';
-    const t0 = clock();
-    let found = null;
-    try { found = await recall(text, situated ? { situated, topicLimit: situated.applicability ? shown : Math.max(8, shown) } : undefined); } catch (e) {
-      row.recall = { query: text, error: e.message };
-      emit('recall', { ...recallFrame(row), ...row.recall });
-      return '';
-    }
-    // Only what the search matched: a memory joined by a link to one picked (chat's second hop) can share nothing
-    // with this moment, and a prompt line is worth more here than in chat.
-    const memories = recalledToShow(found, shown);
-    const injected = new Set(memories.map(m => m.id));
-    const block = renderRecall(memories);
-    shownMemories.set(row, memories);
-    for (const m of memories) recalledIds.set(m.id, (recalledIds.get(m.id) || 0) + 1);
-    row.recall = {
-      query: text, ms: Math.round(clock() - t0), candidates: found?.candidates ?? 0, strategy: found?.strategy ?? null,
-      ...(found?.meaning ? { meaning: found.meaning } : {}),
-      ...(found?.situationTags !== undefined ? { situation_tags: found.situationTags, unconditioned: found.unconditioned } : {}),
-      ...(found?.algorithm != null ? { algorithm: found.algorithm } : {}),
-      ...(found?.recallWeights != null ? { recall_weights: found.recallWeights } : {}),
-      ...(situated?.stateRevision != null ? { state_revision: situated.stateRevision } : {}),
-      ...(found?.branch != null ? { branch: found.branch } : {}),
-      ...(found?.revision !== undefined ? { pinned_revision: found.revision } : {}),
-      ...(found?.filteredOut?.length ? { filtered_out: found.filteredOut } : {}),
-      ...(found?.laneLimits ? { lane_limits: found.laneLimits } : {}),
-      retrieved: memories.map((m) => ({
-        id: m.id,
-        key: m.key,
-        revision: m.memoryRevision ?? found?.revision ?? null,
-        card_relevant: m.cardRelevant ?? true,
-      })),
-      shown: [...injected],
-      injected_text: block,
-      selected: (found?.details || []).map(detail => ({
-        ...detail, injected: injected.has(detail.id),
-        ...(!injected.has(detail.id) && { reason: detail.bucket === 'topic' ? 'gameplay prompt limit' : 'linked memory outside gameplay topic picks' }),
-      })),
-      skipped: found?.skipped || [], displaced: found?.displaced || [],
-      memories: memories.map(m => ({
-        id: m.id, fact: m.fact, category: m.category, source: m.lesson?.source ?? m.source_scope ?? null,
-        status: m.lesson?.status ?? null, scope: m.deck_id ?? found?.deckId ?? null,
-        revision: m.memoryRevision ?? found?.revision ?? null, origins: m.recallOrigins ?? null,
-      })),
-    };
-    totals.memory.recalls += 1;
-    totals.memory.shown += memories.length;
-    if (found?.meaning && !found.meaning.used) {
-      totals.memory.words_only = (totals.memory.words_only ?? 0) + 1;
-      const why = found.meaning.reason || 'unknown';
-      totals.memory.words_only_why = { ...(totals.memory.words_only_why ?? {}), [why]: (totals.memory.words_only_why?.[why] ?? 0) + 1 };
-    }
-    emit('recall', { ...recallFrame(row), ...row.recall });
-    return block;
-  }
   let fulfillStartedAt = null;
   const timedBridge = {
     readChoice: bridge.readChoice?.bind(bridge),
@@ -940,7 +721,6 @@ async function playGameLoop({
   } });
   /** A decision's history: a duel's share, and more for each seat past two, so a round of a pod fits. */
   const decisionRecent = p => evidence.peekRecent(Math.round(caps.decisionRecentChars * Math.max(1, (p?.board?.length ?? 2) / 2)));
-  const autoRetrieval = retrievalMode !== 'active';
   const activeRetrieval = retrievalMode !== 'automatic';
   let latestPrompt = null;
   const searchDeck = deckIntel && deckList
@@ -956,32 +736,6 @@ async function playGameLoop({
   const investigator = createInvestigationService({
     ...(investigateHandlers || {}),
     searchDeck: investigateHandlers?.searchDeck ?? searchDeck,
-    searchDeckMemory: recall
-      ? async (query, { situated } = {}) => {
-        const found = await recall(query, situated ? { situated } : undefined);
-        const memories = (found?.memories || []).slice(0, 4);
-        return {
-          ok: true,
-          results: memories.map((m) => ({ id: m.id, key: m.key, fact: m.fact, category: m.category })),
-          rankings: (found?.details || []).slice(0, 4).map((d, idx) => ({ id: d.id, rank: idx + 1, score: d.score })),
-          source_ids: memories.map((m) => `memory:${m.id}${m.memoryRevision != null ? `@r${m.memoryRevision}` : ''}`),
-          injected_text: renderRecall(memories) || 'No matching deck memories found.',
-        };
-      }
-      : null,
-    searchKnowledge: recallKnowledge
-      ? async (query) => {
-        const found = await recallKnowledge({ p: { message: query, choices: [] }, ledger, row: { n: 0 } });
-        const nodes = found?.nodes || [];
-        return {
-          ok: true,
-          results: nodes.map((n) => ({ id: n.id, revision: n.revision, title: n.title, standing: n.standing })),
-          rankings: (found?.details || []).map((d, idx) => ({ id: d.id, rank: idx + 1, score: d.score })),
-          source_ids: nodes.map((n) => `knowledge:${n.id}@r${n.revision}`),
-          injected_text: found?.rendered || 'No matching domain knowledge found.',
-        };
-      }
-      : null,
     getHistoryText: () => evidence.historyText || evidence.logText,
     clock,
   });
@@ -1013,7 +767,6 @@ async function playGameLoop({
   const laps = commander && loopsOption ? createLoops() : null;
   let loopInterrupt = null;
   const deckNames = Array.isArray(deckList?.cards) ? [...new Set(deckList.cards.map(c => c.name))] : null;
-  const trajectory = createTrajectory();
   let passRun = { key: null, count: 0 };
   let attackRun = { turn: null, attackers: new Map() };
   const attackList = createAttackList();
@@ -1028,7 +781,6 @@ async function playGameLoop({
         clock: { turn: observation.turn, active: observation.active_player || null, phase: observation.phase ?? null, step: observation.step ?? null } }),
     ];
     pendingPlanningChanges.push(...observation.planning);
-    observation.recall = 'stale';
     record.observation?.(observation);
     ledger = updated;
     emit('observation', { observation, ledger });
@@ -1055,7 +807,6 @@ async function playGameLoop({
   // Environment 52: his own moves since the last planning call, his reasoning beside what the runtime saw happen.
   const digest = planningOn && commander ? createPlannerDigest() : null;
   const opportunities = planningOn && commander ? createOpportunityWatch({ isLand: isLandCard }) : null;
-  if (MEMORY_MODES.has(mode)) totals.memory = { recalls: 0, shown: 0, distinct: 0 };
   if (planningOn) totals.planning = { calls: 0, model_calls: 0, prompt_tokens: 0, completion_tokens: 0, think_ms_total: 0, outcomes: {} };
 
   /** One planning call: his ledger ops for the turn that's starting. A failed call leaves the ledger as it was. */
@@ -1100,12 +851,6 @@ async function playGameLoop({
       ...(trigger && { trigger: { ...trigger } }),
       ...(situation && { state_revision: situation.current?.game_seq === p.game_seq ? situation.current.revision : null }),
       open_flags_before: openFlags(ledger).map((f) => f.id), attempts: [], calls: [] };
-    const situatedPlan = buildSituatedContext(p, { ledger, kind: 'planning', stateRevision: row.state_revision ?? null, applicability: commander, triggerReason: trigger?.reason ?? null, format, matchup, trajectory });
-    // Architectural boundary: Commander Planner receives observable state, authoritative rules, scope-aware
-    // domain knowledge, and the existing intent ledger — never experiential deck memories.
-    const recalledPlan = !commander && autoRetrieval ? await remember(row, planningQuery(p, ledger), caps.planningMemories, situatedPlan) : '';
-    const knowledgeText = autoRetrieval ? await rememberKnowledge(row, p, situatedPlan) : '';
-    const remembered = absorbRecalled(row, recalledPlan);
     const planRules = commander && rules ? (() => { try { return rules(p); } catch { return null; } })() : null;
     const sbLine = Array.isArray(sideboard) && sideboard.length
       ? `Sideboard (${sideboard.reduce((s, c) => s + (c.count || 1), 0)}): ${sideboard.map(c => `${c.count || 1}× ${c.name}`).join(', ')}`
@@ -1114,15 +859,6 @@ async function playGameLoop({
     if (planRules?.text) {
       row.rules = planRules.ids;
       row.prompt = prompt = `=== RULES ===\nThe official rules for keywords in view:\n${planRules.text}\n\n${prompt}`;
-    }
-    if (remembered) row.prompt = prompt = `${remembered}\n\n${prompt}`;
-    if (knowledgeText) row.prompt = prompt = `=== DOMAIN KNOWLEDGE ===\n${knowledgeText}\n\n${prompt}`;
-    // Environment 58: Brew design intent, only when he forms or reconsiders a strategy (design-intent.mjs).
-    const strategic = commander ? strategicPlanningReason(ledger, trigger) : null;
-    const intentText = renderDesignIntent(designIntent, strategic);
-    if (intentText) {
-      row.design_intent = { reason: strategic, shown: designIntent.map(m => m.id), revision: deckMemoryRevision ?? null };
-      row.prompt = prompt = `${intentText}\n\n${prompt}`;
     }
     if (matchupText) row.prompt = prompt = `=== MATCHUP ===\n${matchupText}\n\n${prompt}`;
     if (trigger?.eliminations?.length || eliminated.length) {
@@ -1185,7 +921,7 @@ async function playGameLoop({
         (row.investigations ||= []);
         if (planInvestigateHops < MAX_INVESTIGATION_HOPS) {
           planInvestigateHops += 1;
-          const inv = await investigator.investigate(queries, { stage: 'planner', stateRevision: row.state_revision ?? null, situated: situatedPlan, planningCall: row.n });
+          const inv = await investigator.investigate(queries, { stage: 'planner', stateRevision: row.state_revision ?? null, planningCall: row.n });
           row.investigations.push({
             retrieval_mode: retrievalMode, stage: 'planner', state_revision: row.state_revision ?? null,
             hop: planInvestigateHops, budget_exhausted: false, queries: inv.records,
@@ -1300,8 +1036,6 @@ async function playGameLoop({
     if (result) runner?.planned(ledger, p, result.applied);
     // Environment 41: citations he put on single ops count with the reply's own.
     const parsedPlan = row.attempts.find(x => x.parsed)?.parsed;
-    const opLessons = (result?.applied ?? []).flatMap(x => x.lessons ?? []);
-    Object.assign(row, citedLessons([...(Array.isArray(parsedPlan?.lessons) ? parsedPlan.lessons : []), ...opLessons], row.recall?.shown));
     row.applied = result?.applied ?? [];
     row.rejected = last.rejected ?? [];
     row.ledger_after = ledger;
@@ -1718,9 +1452,6 @@ async function playGameLoop({
         snapshotId: basedOn?.snapshot_id ?? null,
         gameSeq: p.game_seq ?? basedOn?.game_seq ?? null,
         policyMode,
-        knowledgeRouting,
-        deckMemoryRevision,
-        knowledgeRevisions,
       })
       : null);
     const startPolicy = clock();
@@ -1992,22 +1723,6 @@ async function playGameLoop({
           row.casting = context;
           prompt = `=== IN PROGRESS ===\n${castingLine(casting)}\n\n${prompt}`;
         }
-        let hasMemories = false;
-        let hasKnowledge = false;
-        const situatedDec = buildSituatedContext(p, { ledger, recent: decisionRecent(p), kind: 'decision', stateRevision: row.state_revision ?? null, applicability: commander, format, matchup, trajectory });
-        // Environment 77 (Brad, 2026-12-23): the keep-or-mulligan question gets no recalled lessons. In the replay of 43
-        // recorded mulligans, the harness alone was right on 93/96 (Gemma) and 95/96 (Terra); every belief set lowered both.
-        // Bottoming cards after a mulligan still recalls.
-        const mulliganAsk = requestKind(p).kind === 'mulligan';
-        if (mulliganAsk && autoRetrieval) row.recall_skipped = 'mulligan_question';
-        const recalledDec = autoRetrieval && !mulliganAsk ? await remember(row, decisionQuery(p), caps.decisionMemories, situatedDec) : '';
-        const injectDecisionKnowledge = autoRetrieval && knowledgeRouting !== 'planner_only';
-        const knowledgeText = injectDecisionKnowledge ? await rememberKnowledge(row, p, situatedDec) : '';
-        const remembered = absorbRecalled(row, recalledDec);
-        // A memory folded under its principle is still in the prompt, so the lesson-citing instructions stay.
-        if (recalledDec) hasMemories = true;
-        if (remembered) prompt = `=== RECALLED LESSONS ===\n${remembered}\n\n${prompt}`;
-        if (knowledgeText) { hasKnowledge = true; prompt = `=== DOMAIN KNOWLEDGE ===\n${knowledgeText}\n\n${prompt}`; }
         if (matchupText) prompt = `=== MATCHUP ===\n${matchupText}\n\n${prompt}`;
         // Environment 33: where each task stands, from the schedule that ran in shadow. The exact lines are kept on the row
         // so the Planner replay shows what he saw.
@@ -2057,13 +1772,12 @@ async function playGameLoop({
           row.coach_notes = coachNotes;
           prompt = `=== COACHING ===\n${coachNotes}\n\n${prompt}`;
         }
-        return { prompt, hasMemories, hasKnowledge };
+        return { prompt };
       }
       const built = await decisionPrompt();
       row.prompt = built.prompt;
       const assembled = assembleDecisionSystemPrompt(p, {
         mode, commander, planningOn,
-        hasMemories: built.hasMemories, hasKnowledge: built.hasKnowledge,
         investigationOn: activeRetrieval, promptMode, pinnedPrompts, sequences: sequencesOn,
       });
       const estimatedUserTokens = estimateTokens(row.prompt);
@@ -2175,8 +1889,7 @@ async function playGameLoop({
           }
           if (decisionInvestigateHops < MAX_INVESTIGATION_HOPS) {
             decisionInvestigateHops += 1;
-            const situatedDec = buildSituatedContext(p, { ledger, recent: decisionRecent(p), kind: 'decision', stateRevision: basedOn?.revision ?? null, applicability: commander, trajectory });
-            const inv = await investigator.investigate(queries, { stage: 'executor', stateRevision: originRev, situated: situatedDec });
+            const inv = await investigator.investigate(queries, { stage: 'executor', stateRevision: originRev });
             row.investigations.push({
               retrieval_mode: retrievalMode, stage: 'executor', state_revision: originRev,
               state_changed_during_investigation: Boolean(revChanged),
@@ -2309,7 +2022,6 @@ async function playGameLoop({
           a.reconsider_prompt = refreshed.prompt;
           const refreshedSystem = assembleDecisionSystemPrompt(p, {
             mode, commander, planningOn,
-            hasMemories: refreshed.hasMemories, hasKnowledge: refreshed.hasKnowledge,
             investigationOn: activeRetrieval, promptMode, pinnedPrompts, sequences: sequencesOn,
           });
           messages = [{ role: 'system', content: refreshedSystem.system },
@@ -2401,7 +2113,6 @@ async function playGameLoop({
         if (altCostWatch?.chosen_at === row.n && casting) casting.cost = altCostWatch.cost;
         if (row.decided_by === 'steve') noteManaChoice(casting ?? bill, p, ok?.move?.args);
         if (moved.passed) cancelled = countCancel(targetCancel(casting, p, { n: row.n, turn })) ?? cancelled;
-        Object.assign(row, citedLessons(ok?.parsed?.lessons, row.recall?.shown));
         if (planningOn) {
           const rawExc = ok?.parsed?.exception_request ?? ok?.parsed?.override ?? null;
           const exceptionAudit = rawExc && row.policy_trace
@@ -2635,10 +2346,6 @@ async function playGameLoop({
   if (laps) totals.loops = { ...laps.totals };
   if (runner) totals.sequences = structuredClone(runner.totals);
   if (taskRows.length || attempts.list.length) totals.tasks = { ...taskMetrics(taskRows, ledger), ...attemptMetrics(attempts) };
-  if (totals.memory) {
-    totals.memory.distinct = recalledIds.size;
-    totals.memory.recalled = Object.fromEntries(recalledIds);
-  }
   // Every record the bridge logged during the game, in case a result never carried it (game 2026-12-20_01-21-54:
   // two mana cancels waited in the outbox because choose_action wakeups did not drain it).
   if (readEnding) {
@@ -2674,7 +2381,7 @@ export function finishTotals(totals) {
 
 function parseCli(argv) {
   const opts = { mode: 'planning', temperature: 0.2, maxTokens: 300, opponent: 'cpu', deck: 'boros-aggro', bridge: 'http://localhost:19000/mcp',
-    opponentDeck: null, fileTo: null, fileOnly: null, server: 'http://127.0.0.1:3740', runMode: 'benchmark' };
+    opponentDeck: null, server: 'http://127.0.0.1:3740', runMode: 'benchmark' };
   for (let i = 0; i < argv.length; i++) {
     const [k, v] = [argv[i], argv[i + 1]];
     if (k === '--mode') { opts.mode = v; i++; }
@@ -2690,8 +2397,7 @@ function parseCli(argv) {
       if (v !== 'off' && !tacticalMode(v)) throw new Error('--tactical must be both, sequence, valuation or off');
       opts.tactical = tacticalMode(v) ?? 'off'; i++;
     }
-    else if (k === '--file-to') { opts.fileTo = v.replace(/\/+$/u, ''); opts.server = opts.fileTo; i++; }
-    else if (k === '--file-only') { opts.fileOnly = v; i++; }
+    else if (k === '--file-to') i++;   // run-steve-overnight.sh still sends it; games are no longer filed into memory (D-058)
     else throw new Error(`unknown option ${k}`);
   }
   if (!MODES.includes(opts.mode)) throw new Error(`--mode must be one of ${MODES.join(', ')}`);
@@ -2711,23 +2417,12 @@ async function api(server, route, body) {
   return data;
 }
 
-/** Asks Magic Steve's web server to run the postgame and save the game for review. */
-async function fileGame(server, id) {
-  const body = await api(server, `/api/magic/games/${id}/file`, {});
-  return `filed as conversation #${body.exchangeId} (${body.learning?.label ?? 'filed'})`;
-}
-
 /** The command line is a client of the server's table runtime: every game, batch or coached, runs the same code there. */
 async function main() {
   const opts = parseCli(process.argv.slice(2));
-  if (opts.fileOnly) {
-    // File a game that was saved but not filed (Steve was asleep, or the server was down).
-    console.log(await fileGame(opts.server, opts.fileOnly));
-    return;
-  }
   const started = await api(opts.server, '/api/magic/games', {
     mode: opts.mode, run_mode: opts.runMode, temperature: opts.temperature, max_tokens: opts.maxTokens, opponent: opts.opponent,
-    opponent_deck: opts.opponentDeck, deck: opts.deck, bridge: opts.bridge, file: Boolean(opts.fileTo),
+    opponent_deck: opts.opponentDeck, deck: opts.deck, bridge: opts.bridge,
     tactical_review: opts.tactical,
   });
   const { id } = started.game;
@@ -2743,11 +2438,9 @@ async function main() {
     }
     const g = table.game;
     if (g.status === 'failed') throw new Error(g.error);
-    if (g.status !== 'finished' || (opts.fileTo && !g.filed)) continue;
+    if (g.status !== 'finished') continue;
     const t = table.totals || {};
-    const after = !opts.fileTo ? '' : g.filed.ok === false ? ` not filed (${g.filed.error}); later: play.mjs --file-only ${id}.`
-      : ` filed as conversation #${g.filed.exchangeId}.`;
-    console.log(`Game over (${g.result.end_reason}): winner ${g.result.winner}. ${t.decisions} decisions, ${t.model_calls} model calls, ${g.result.events} history events.${after} Saved to ${path.join('data', 'magic', 'games', id)}`);
+    console.log(`Game over (${g.result.end_reason}): winner ${g.result.winner}. ${t.decisions} decisions, ${t.model_calls} model calls, ${g.result.events} history events. Saved to ${path.join('data', 'magic', 'games', id)}`);
     return;
   }
 }

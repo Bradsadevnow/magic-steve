@@ -8,7 +8,7 @@ import { gateReason, scopeText } from './archetype-chips.js';
 
 const MAIN = ['observe', 'plan', 'recall', 'decide', 'checks'];
 const ICON = { observe: '👁️', plan: '🗺️', schedule: '📡', recall: '🔮', decide: '💭', checks: '✅' };
-const FEEDS = { observe: 'board → planner, recall, prompt', plan: 'ledger → recall and prompt', recall: 'memories + knowledge → prompt',
+const FEEDS = { observe: 'board → planner, prompt', plan: 'ledger → prompt', recall: 'memories + knowledge → prompt',
   decide: 'move → XMage', checks: 'after the move', schedule: 'filtered · routes applicable policies to prompt' };
 const ORD = n => (n === 1 ? '1st' : n === 2 ? '2nd' : n === 3 ? '3rd' : `${n}th`);
 const num = v => (Number.isFinite(v) ? Number(v.toFixed(2)) : '—');
@@ -62,10 +62,9 @@ export class MindView {
     else this.render();
   }
 
-  async openRecorded(game, decision, memory = null) {
+  async openRecorded(game, decision) {
     this.archived = true;
-    this.openMemory = memory;
-    this.stage = memory ? 'recall' : 'decide';
+    this.stage = 'decide';
     const request = this.archiveRequest = {};
     Object.assign(this, { gameId: game, history: null, liveFrame: null, selected: decision, mode: 'replay', list: [], waiting: 0, error: null });
     this.render();
@@ -161,7 +160,8 @@ export class MindView {
     const wrap = this.el('div', 'mind-ribbon');
     const main = this.el('div', 'mind-main');
     const byKey = Object.fromEntries(snap.stages.map(s => [s.key, s]));
-    MAIN.forEach((key, i) => {
+    // Recall shows only for a decision that has one: a game recorded before environment 122.
+    MAIN.filter(key => key !== 'recall' || byKey.recall.ran).forEach((key, i) => {
       if (i) main.append(this.el('span', 'mind-arrow', '→'));
       main.append(this.node(byKey[key], snap));
     });
@@ -268,65 +268,6 @@ export class MindView {
     return out;
   }
 
-  thoughtRoute(snap) {
-    const box = this.el('section', 'trace-route');
-    box.append(this.el('h5', null, 'ThoughtRoute'));
-    const label = this.el('label', 'field-label', 'Memory or principle ID');
-    const input = this.el('input');
-    input.placeholder = '136 or k_…';
-    if (this.openMemory != null) input.value = String(this.openMemory);
-    label.append(input);
-    const output = this.el('div');
-    const trace = async () => {
-      const value = input.value.trim();
-      if (value.startsWith('k_')) {
-        const node = snap.knowledge?.nodes?.find(item => item.id === value);
-        const detail = snap.knowledge?.details?.find(item => item.id === value);
-        const gated = snap.knowledge?.filtered_out?.find(item => item.id === value);
-        output.replaceChildren();
-        this.kv(output, 'Principle', node?.principle ?? gated?.title ?? value);
-        this.kv(output, 'Revision', node?.revision ?? 'Unavailable');
-        this.kv(output, 'Eligibility', gated?.reason?.replaceAll('_', ' ') ?? (detail ? 'Passed' : 'Unavailable in trace'));
-        this.kv(output, 'Rank', detail?.rank ?? 'Unavailable');
-        this.kv(output, 'Prompt', node ? 'Delivered' : gated ? 'Excluded by eligibility' : 'No delivery recorded');
-        if (node?.evidence_refs?.length) output.append(this.el('pre', 'mind-pre', JSON.stringify(node.evidence_refs, null, 2)));
-        return;
-      }
-      const id = Number(value.replace(/^#/, ''));
-      if (!Number.isInteger(id) || id < 1) return;
-      const pin = this.history?.memoryPin;
-      const recall = snap.recall;
-      const skipped = recall?.skipped?.find(row => row.id === id);
-      const gated = recall?.filtered_out?.find(row => row.id === id);
-      const folded = snap.knowledge?.absorbed?.find(row => row.memory === id);
-      const delivered = recall?.shown?.includes(id) || Boolean(folded) || recall?.memories?.some(row => row.id === id && row.injected !== false);
-      const ranked = skipped ?? recall?.selected?.find(row => row?.id === id) ?? recall?.memories?.find(row => row.id === id);
-      output.replaceChildren();
-      this.kv(output, 'Pinned revision', pin?.revision ?? recall?.pinned_revision ?? 'Unavailable');
-      this.kv(output, 'Eligibility', gated?.reason?.replaceAll('_', ' ') ?? (ranked || delivered ? 'Passed' : 'Unavailable in trace'));
-      this.kv(output, 'Raw relevance rank', ranked?.rawRank ?? 'Unavailable');
-      this.kv(output, 'Score rank', ranked?.scoreRank ?? 'Unavailable');
-      this.kv(output, 'Prompt', delivered ? (folded ? 'Delivered under shared knowledge' : 'Delivered') :
-        skipped ? `Skipped · ${skipped.reason}` : gated ? 'Excluded by eligibility' : 'No delivery recorded');
-      this.kv(output, 'Executor citation', snap.cited.includes(id) ? 'Cited' : 'No citation recorded');
-      if (!pin?.deck_id || pin.revision == null) return;
-      const query = new URLSearchParams({ deck: pin.deck_id, branch: pin.branch, revision: pin.revision, id });
-      try {
-        const data = await this.request(`/api/magic/memory-source?${query}`);
-        if (input.value.trim() !== value) return;
-        const memory = data.memory;
-        if (!memory) { this.kv(output, 'Revision lookup', 'ID absent'); return; }
-        output.insertBefore(this.el('p', 'mi-detail-fact', memory.fact), output.firstChild);
-        const games = JSON.parse(memory.activity_refs_json ?? '[]').map(ref => ref.activity_run_id).filter(Boolean);
-        const turns = JSON.parse(memory.source_turn_ids ?? '[]');
-        this.kv(output, 'Source', [...games, ...turns.map(turn => `turn record ${turn}`)].join(' · '));
-      } catch (error) { this.kv(output, 'Revision lookup', error.message); }
-    };
-    box.append(label, this.button('btn sm quiet', 'Trace item', trace), output);
-    if (this.openMemory != null && this.archived) void trace();
-    return box;
-  }
-
   /** What the bridge answered for him before this prompt: the environment acting, never his decision. */
   bridgeActed(records) {
     const panel = this.el('section', 'mind-bridge-acted');
@@ -342,6 +283,7 @@ export class MindView {
 
   detail(snap) {
     const box = this.el('div', `mind-detail detail-${this.stage}`);
+    if (this.stage === 'recall' && !snap.stages.find(x => x.key === 'recall').ran) this.stage = 'decide';
     const s = snap.stages.find(x => x.key === this.stage);
     box.append(this.el('h4', null, `${ICON[s.key]} ${s.label} · #${snap.n}`));
     if (snap.bridgeActed?.length && (this.stage === 'observe' || this.stage === 'schedule')) box.append(this.bridgeActed(snap.bridgeActed));
@@ -403,7 +345,6 @@ export class MindView {
         box.append(lanes, this.el('p', 'mind-kv', `His move: ${outcomeText(snap.schedule.outcome)}`));
       }
     } else if (this.stage === 'recall') {
-      box.append(this.thoughtRoute(snap));
       if (!snap.recall) box.append(this.el('p', 'subtext', 'No memory recall for this decision.'));
       else {
         this.kv(box, 'Query', snap.recall.query);
@@ -455,7 +396,8 @@ export class MindView {
     else {
       const title = this.el('p', 'mind-title');
       title.append(this.el('span', 'mind-n', `#${snap.n}${snap.turn ? ` · T${snap.turn}` : ''}`), ` ${snap.message}${provisional ? ' · awaiting review' : ''}`);
-      parts.push(title, this.ribbon(snap), this.detail(snap));
+      const detail = this.detail(snap);
+      parts.push(title, this.ribbon(snap), detail);
     }
     root.replaceChildren(...parts);
   }

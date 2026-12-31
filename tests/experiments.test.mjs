@@ -43,7 +43,7 @@ function setup(t, outputs) {
   const games = path.join(dir, 'games');
   fs.mkdirSync(games);
   const prompts = [];
-  const home = createWorkshop({ db: () => db, load: () => catalog, directory: () => games, recall: async () => ({ memories: [] }),
+  const home = createWorkshop({ db: () => db, load: () => catalog, directory: () => games,
     callModel: async ({ messages }) => { prompts.push(messages); return { content: JSON.stringify(outputs.shift() ?? { reply: 'ok' }) }; } });
   let deck = home.create('Burn', { format: 'modern' });
   deck = home.change(deck.id, { generation: deck.generation, edits: [{ action: 'add', name: 'Mountain', count: 56 }, { action: 'add', name: 'Bolt Example', count: 4 }] });

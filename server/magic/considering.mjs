@@ -41,10 +41,10 @@ export function swapEdits(swap) {
 }
 
 /**
- * Whether a swap could go in now: its fields, each incoming card's source (checked when he proposes it, while the
- * memories shown to him are known), then the edits on the draft and the pool on the result. `apply` is editDraft.
+ * Whether a swap could go in now: its fields, each incoming card's source (checked when he proposes
+ * it), then the edits on the draft and the pool on the result. `apply` is editDraft.
  */
-export function checkSwap(swap, { catalog, research = [], memories = [], draft, apply, sources = true, board = [] }) {
+export function checkSwap(swap, { catalog, research = [], draft, apply, sources = true, board = [] }) {
   const { missing } = normalizeSwap(swap);
   if (swap.revises && !board.some(item => item.id === swap.revises && item.status === 'accepted')) {
     return { ok: false, reasons: [`"revises": "${swap.revises}" must name an accepted swap on the board.`] };
@@ -54,7 +54,7 @@ export function checkSwap(swap, { catalog, research = [], memories = [], draft, 
   const edits = swapEdits(swap);
   let admitted = [];
   if (sources) {
-    const checked = checkProvenance(edits, { catalog, research, memories, draft, swaps: board });
+    const checked = checkProvenance(edits, { catalog, research, draft, swaps: board });
     if (!checked.ok) return { ok: false, reasons: checked.refusals };
     admitted = checked.admitted;
   } else {

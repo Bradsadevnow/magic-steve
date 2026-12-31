@@ -3,7 +3,6 @@ const endpoint = '/api/consolidation';
 export const CONSOLIDATION_STEPS = [
   ['self', 'Steve’s memories'],
   ['sleep', 'Sorting memories'],
-  ['knowledge', 'Domain knowledge'],
   ['identity', 'Identity'],
 ];
 
@@ -25,7 +24,6 @@ export function stepResult(name, result) {
   if (name === 'self') return result.conversations ? `${plural(result.proposals, 'suggestion')} from ${plural(result.conversations, 'conversation')}` : 'All caught up';
   if (name === 'sleep') return result.summary || 'Left everything as it was';
   if (name === 'links') return `${plural(result.added, 'link')} suggested`;
-  if (name === 'knowledge') return result.summary || `${plural(result.applied || 0, 'update')}`;
   if (name === 'dream') return result.title ? `“${result.title}”` : 'Written';
   if (name === 'identity') return result.unchanged ? 'No changes' : 'Update proposed';
   return 'Done';
@@ -110,7 +108,7 @@ export class ConsolidationPanel {
       if (waiting.conversations) parts.push(`${plural(waiting.conversations, 'conversation')} to consolidate`);
       if (waiting.memories) parts.push(`${waiting.memories} new ${waiting.memories === 1 ? 'memory' : 'memories'}`);
       if (waiting.selfBacklog) parts.push(`${plural(waiting.selfBacklog, 'conversation')} to search for Steve`);
-      this.waiting.textContent = running ? 'Consolidating memories & knowledge…' : (parts.length ? parts.join(' · ') : 'Runs automatically when you click ✦ Extract memories');
+      this.waiting.textContent = running ? 'Consolidating memories…' : (parts.length ? parts.join(' · ') : 'Runs automatically when you click ✦ Extract memories');
     }
     if (this.steps) {
       const showSteps = running || lastRun;

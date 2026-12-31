@@ -161,7 +161,6 @@ test('Lathril leaving between choices updates the plan without asking the model'
   assert.equal(calls, 2);
   assert.deepEqual(rows.observations[1].planning.map(row => [row.id, row.status]), [['plan1', 'invalidated'], ['objective1', 'proposed']]);
   assert.equal(rows.observations[1].planning[0].evidence[0].observation, 'O2');
-  assert.equal(rows.observations[1].recall, 'stale');
   releaseMove(decision(2, board(false)));
   const result = await game;
   assert.equal(result.ledger.entries.find(row => row.id === 'strategy1').status, 'active');

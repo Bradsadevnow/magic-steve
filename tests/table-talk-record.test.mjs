@@ -1,5 +1,4 @@
-// Games into Steve's memory path: a finished game becomes a saved conversation that waits for review,
-// extraction keeps only facts about Steve quoted from his own turns, and the postgame is a real chat turn.
+// A game reads back as a conversation, and talk at the table ends with the game without becoming a memory (D-058).
 // Everything runs in a temporary copy of the server with an empty database, never Steve's data.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -62,7 +61,7 @@ test('a game reads as table turns of evidence and Steve turns of his own words',
   assert.equal(describeMove({ attempts: [{ result: 'ok', move: { verb: 'mtg_pass', args: { passed: true } } }] }), 'passed');
 });
 
-test('talk at the table: a live session binned at filing, and Brad’s coaching filed apart from the Table and from Steve', async (t) => {
+test('talk at the table: a live session that ends with the game, with Brad’s words apart from the Table and from Steve', async (t) => {
   const previousKey = process.env.STEVE_OPENAI_API_KEY;
   const previousBrain = process.env.STEVE_BRAIN;
   delete process.env.STEVE_OPENAI_API_KEY;
@@ -70,7 +69,6 @@ test('talk at the table: a live session binned at filing, and Brad’s coaching 
   const root = makeTempWorkspace();
   const ADVICE = 'Save your burn for their creatures, not your own face.';
   const ANSWER = 'Got it. Burn goes at their side of the table from now on.';
-  let extractionReply = [];
   const seen = [];
   const mockModel = http.createServer((req, res) => {
     let raw = '';
@@ -81,8 +79,7 @@ test('talk at the table: a live session binned at filing, and Brad’s coaching 
       seen.push({ system, messages: body.messages });
       const content = system.startsWith('Appraise how Steve')
         ? { reaction: 'assured', intensity: 2, keywords: ['burn'], situation: 'coached' }
-        : /There is no user in a game/u.test(system) ? { proposals: extractionReply }
-          : { response: system.includes('Table talk') ? ANSWER : 'I learned to aim my burn.', title: 'Coached', affect_shift: {} };
+        : { response: system.includes('Table talk') ? ANSWER : 'I learned to aim my burn.', title: 'Coached', affect_shift: {} };
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(content) }, finish_reason: 'stop' }], model: 'mock-gemma' }));
     });
@@ -91,12 +88,9 @@ test('talk at the table: a live session binned at filing, and Brad’s coaching 
   const load = name => import(pathToFileURL(path.join(root, 'server', `${name}.mjs`)).href);
   const memory = await load('memory');
   const affect = await load('affect');
-  const extraction = await load('memory-extraction');
   const { runGovernedTurn } = await load('turn');
-  const { talkAtTable, liveSessionFor } = await load('magic/table-talk');
-  const { createGameLearning } = await load('game-learning');
-  const { readLearning } = await load('magic/learn');
-  const { COACH_PREFIX } = await load('magic/file-game');
+  const { binTableTalk, talkAtTable, liveSessionFor } = await load('magic/table-talk');
+  const { COACH_PREFIX, gameConversation } = await load('magic/file-game');
   t.after(() => {
     mockModel.close();
     if (previousKey !== undefined) process.env.STEVE_OPENAI_API_KEY = previousKey;
@@ -123,15 +117,12 @@ test('talk at the table: a live session binned at filing, and Brad’s coaching 
     { who: 'brad', text: ADVICE, turn: 3, decision_n: 1 }, { who: 'steve', text: ANSWER, turn: 3, decision_n: 1 },
   ].map(row => JSON.stringify(row)).join('\n'));
 
-  // Filing is the lifecycle's first stage: it bins the live talk and files Brad's words as their own turns.
-  const learning = createGameLearning({ callModel: async () => { throw new Error('filing asks no model'); } });
-  const status = await learning.learn(id, { through: 'filed' });
-  assert.equal(status.stage, 'filed', status.failed?.error);
-  assert.equal(memory.getActiveStmTurns(liveSessionFor(id), -1).length, 0, 'the live talk is binned at filing');
-  const detail = extraction.getMemoryExchange(readLearning(dir).stages.filed.exchangeId);
-  assert.deepEqual(detail.turns.map(turn => turn.kind), ['table', 'in_game', 'coach', 'coach_reply', 'table', 'result']);
-  const coachTurn = detail.turns.find(turn => turn.kind === 'coach');
-  assert.equal(coachTurn.text, `${COACH_PREFIX} ${ADVICE}`);
-  assert.equal(detail.turns.find(turn => turn.kind === 'coach_reply').role, 'assistant');
-  assert.equal(detail.turns.find(turn => turn.kind === 'table').role, 'user');
+  // The game ends: the live talk is put away, and no memory or conversation to review is made from it (D-058).
+  binTableTalk(id);
+  assert.equal(memory.getActiveStmTurns(liveSessionFor(id), -1).length, 0, 'the live talk ends with the game');
+  assert.equal(memory.getDb().prepare('SELECT count(*) AS n FROM memory_proposals').get().n, 0);
+  const { turns } = gameConversation(dir);
+  assert.deepEqual(turns.map(turn => turn.kind), ['table', 'in_game', 'coach', 'coach_reply', 'table', 'result']);
+  assert.equal(turns.find(turn => turn.kind === 'coach').content, `${COACH_PREFIX} ${ADVICE}`);
+  assert.equal(turns.find(turn => turn.kind === 'coach_reply').role, 'assistant');
 });

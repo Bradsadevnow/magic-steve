@@ -1,8 +1,7 @@
 import { sparkleOrigin } from './sparkle.js';
 
 const endpoint = '/api/memory/exchanges';
-const actionLabel = { new: 'New memory', support: 'More evidence', correction: 'Possible correction', conditions: 'When it comes up' };
-const DECK_KINDS = { design: '📐 Design', synergy: '🔗 Synergy', mulligan: '🖐 Mulligan', game_plan: '🗺 Game plan', tactics: '⚔ Tactics', threats: '🎯 Threats' };
+const actionLabel = { new: 'New memory', support: 'More evidence', correction: 'Possible correction' };
 const dateTime = timestamp => new Date(timestamp).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
 async function request(url, options) {
@@ -91,7 +90,6 @@ export class MemoryConversations {
     this.detail = null;
     this.version = 0;
     this.showAll = false;
-    this.scope = { deckId: null, branch: 'main' };
     this.extract.addEventListener('click', () => this.extractSelected());
     this.remove.addEventListener('click', () => this.deleteSelected());
     this.again?.addEventListener('click', () => this.extractSelected({ again: true }));
@@ -99,26 +97,6 @@ export class MemoryConversations {
       this.showAll = !this.showAll;
       this.renderTranscript();
     });
-  }
-
-  setScope(scope = {}) {
-    this.scope = { deckId: scope?.deckId || null, branch: scope?.branch || 'main' };
-    this.selected = null;
-    this.detail = null;
-    this.exchanges = [];
-  }
-
-  scopedUrl(suffix = '') {
-    const base = `${endpoint}${suffix}`;
-    if (!this.scope?.deckId) return base;
-    const qs = new URLSearchParams({ deckId: this.scope.deckId, branch: this.scope.branch || 'main' });
-    return `${base}?${qs}`;
-  }
-
-  scopeBody(extra = {}) {
-    return this.scope?.deckId
-      ? { ...extra, deckId: this.scope.deckId, branch: this.scope.branch || 'main' }
-      : extra;
   }
 
   setVisible(visible) {
@@ -129,7 +107,7 @@ export class MemoryConversations {
 
   async load(preferred = this.selected) {
     try {
-      const result = await request(this.scopedUrl(''));
+      const result = await request(endpoint);
       if (!this.visible || this.busy) return;
       this.exchanges = result.exchanges;
       this.available = result.available;
@@ -191,7 +169,7 @@ export class MemoryConversations {
     const button = element(this.document, 'button', undefined, 'convo-item');
     button.type = 'button';
     button.dataset.state = exchange.status;
-    // Games the Magic table filed: a card-table look, gold when Steve won.
+    // Games the Magic table filed before that was retired (D-058): a card-table look, gold when Steve won.
     if (exchange.activities?.includes('magic_match')) {
       button.classList.add('convo-item--magic');
       // Steve may rename the postgame, so the result comes from the match card, not the title.
@@ -223,7 +201,7 @@ export class MemoryConversations {
     }
     this.updateButtons();
     try {
-      const { exchange } = await request(this.scopedUrl(`/${id}`));
+      const { exchange } = await request(`${endpoint}/${id}`);
       if (version === this.version) this.setDetail(exchange);
     } catch (error) {
       if (version === this.version) {
@@ -254,13 +232,15 @@ export class MemoryConversations {
   }
 
   updateButtons() {
+    // A filed game stays readable and never becomes memories.
+    const game = this.detail?.activities?.some(id => ['magic_match', 'magic_play'].includes(id));
     this.extract.disabled = Boolean(this.busy || !this.available || this.detail?.status !== 'unprocessed');
-    this.extract.hidden = Boolean(!this.detail || !['unprocessed', 'processing'].includes(this.detail.status));
+    this.extract.hidden = Boolean(!this.detail || game || !['unprocessed', 'processing'].includes(this.detail.status));
     this.remove.disabled = Boolean(this.busy || !this.detail || this.detail.status === 'processing');
     this.remove.hidden = !this.detail;
     if (this.again) {
       // A finished extraction can run again (2026-12-15), so a prompt change reaches a conversation already read.
-      this.again.hidden = Boolean(!this.detail || !['pending', 'complete'].includes(this.detail.status));
+      this.again.hidden = Boolean(!this.detail || game || !['pending', 'complete'].includes(this.detail.status));
       this.again.disabled = Boolean(this.busy || !this.available || this.again.hidden);
     }
   }
@@ -278,10 +258,6 @@ export class MemoryConversations {
     this.proposalsBox.hidden = !detail?.proposals?.length && !detail?.extractionDiagnostics;
     if (detail) {
       this.renderProposals(detail.proposals);
-      // What the deck's mulligan beliefs leave out (2026-12-23): a word check on the kept and suggested beliefs.
-      for (const note of detail.mulliganCoverage ?? []) {
-        this.proposals.prepend(element(this.document, 'p', `🖐 ${note.replace(/^Mulligan coverage: /u, 'Mulligan beliefs: ')}`, 'convo-coverage'));
-      }
       if (detail.extractionDiagnostics) this.renderExtractionDiagnostics(detail.extractionDiagnostics);
     }
     this.renderTranscript();
@@ -376,27 +352,12 @@ export class MemoryConversations {
     const pending = proposal.status === 'pending';
     const row = element(this.document, 'article', undefined, 'memory-item memory-exchange-proposal');
     row.dataset.status = proposal.status;
-    // Deck strategy from Brew (2026-12-14) says its kind, and stays untested until a game follows it.
-    const deckKind = DECK_KINDS[proposal.category];
-    const meta = [deckKind ? `${deckKind} · 🧪 untested in play` : proposal.category === 'instruction' && proposal.cardNames ? 'Coaching' : '',
-      !deckKind && proposal.provenance === 'steve_self' ? 'About Steve' : '', actionLabel[proposal.action],
+    const meta = [proposal.provenance === 'steve_self' ? 'About Steve' : '', actionLabel[proposal.action],
       pending ? '' : proposal.status === 'approved' ? 'Approved' : 'Dismissed'].filter(Boolean);
     if (proposal.provenance === 'steve_self') row.dataset.about = 'steve';
     row.append(element(this.document, 'p', meta.join(' · '), 'memory-meta-tag'),
       element(this.document, 'h3', proposal.fact), element(this.document, 'p', proposal.rationale, 'subtext'));
     if (proposal.action === 'correction') row.append(element(this.document, 'p', `Current memory · ${proposal.target}`, 'subtext'));
-    if (proposal.cardNames?.length) row.append(element(this.document, 'p', `🃏 ${proposal.cardNames.join(' · ')}`, 'memory-card-names'));
-    // When it may come up in a game (2026-12-22): checked before recall ranks anything, so worth reading before approving.
-    if (proposal.action === 'conditions') {
-      // A change of conditions shows both sides: support and corrections never change them (2026-12-22).
-      row.append(element(this.document, 'p', `🎯 Now: ${proposal.targetAppliesText ? `comes up ${proposal.targetAppliesText}` : 'no conditions, may come up anywhere'}`, 'memory-applies is-before'),
-        element(this.document, 'p', `✨ Proposed: ${proposal.appliesText ? `comes up ${proposal.appliesText}` : 'no conditions'}`, 'memory-applies'));
-    } else if (proposal.action === 'support' || proposal.action === 'correction') {
-      row.append(element(this.document, 'p', `🎯 Keeps its conditions${proposal.targetAppliesText ? `: comes up ${proposal.targetAppliesText}` : ' (none)'}`, 'memory-applies' + (proposal.targetAppliesText ? '' : ' is-open')));
-    } else if (deckKind || proposal.appliesText) row.append(element(this.document, 'p', proposal.appliesText ? `🎯 Comes up ${proposal.appliesText}` : '🎯 No conditions: may come up in any situation', 'memory-applies' + (proposal.appliesText ? '' : ' is-open')));
-    // Hypotheses (Workshop 11): the playtest this belief tests, or why extraction left it unlinked.
-    if (proposal.grounding?.hypothesis) row.append(element(this.document, 'p', `🔬 Tests hypothesis ${proposal.grounding.hypothesis.id} (revision ${proposal.grounding.hypothesis.revision})`, 'memory-hypothesis-tag'));
-    else if (proposal.grounding?.hypothesisNote) row.append(element(this.document, 'p', `🔬 ${proposal.grounding.hypothesisNote}`, 'memory-hypothesis-tag is-unlinked'));
     appendMemoryEvidence(this.document, row, proposal.evidence, this.activityLabel);
     const grounding = proposal.grounding;
     if (grounding?.game && grounding.checks?.length) {
@@ -444,8 +405,8 @@ export class MemoryConversations {
     this.status.textContent = '';
     this.updateButtons();
     try {
-      const { exchange, consolidation } = await request(this.scopedUrl(`/${id}/extract`), {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...this.scopeBody(), ...(again && { again: true }) }),
+      const { exchange, consolidation } = await request(`${endpoint}/${id}/extract`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(again ? { again: true } : {}),
       });
       this.busy = false;
       this.setDetail(exchange);
@@ -469,8 +430,8 @@ export class MemoryConversations {
     this.status.textContent = '';
     this.updateButtons();
     try {
-      await request(this.scopedUrl(`/${id}`), {
-        method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(this.scopeBody()),
+      await request(`${endpoint}/${id}`, {
+        method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: '{}',
       });
       this.busy = false;
       this.detail = null;
@@ -492,7 +453,7 @@ export class MemoryConversations {
     this.renderContent();
     try {
       const result = await request('/api/proposals/review', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(this.scopeBody({ id, decision })),
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, decision }),
       });
       this.onDecision(result.brain, result, origin);
       this.busy = false;

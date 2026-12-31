@@ -160,7 +160,7 @@ test('Brew: Steve proposes playtests and reads them; Brad tracks one; games reco
     { reply: 'Too early to say.', playtestReads: [{ playtest: 'p1', read: 'inconclusive', why: 'one game' }] },
   ];
   const prompts = [];
-  const home = createWorkshop({ db: () => db, load: () => catalog, directory: () => games, recall: async () => ({ memories: [] }),
+  const home = createWorkshop({ db: () => db, load: () => catalog, directory: () => games,
     callModel: async ({ messages }) => { prompts.push(messages); return { content: JSON.stringify(outputs.shift() ?? { reply: 'ok' }) }; } });
   let deck = home.create('Engines', { format: 'modern' });
   deck = home.change(deck.id, { generation: deck.generation, edits: [{ action: 'add', name: 'Wastes', count: 56 }, { action: 'add', name: 'Big Engine', count: 4 }] });
@@ -189,7 +189,7 @@ test('Brew: Steve proposes playtests and reads them; Brad tracks one; games reco
   assert.deepEqual(home.detail(deck.id).playtests.list[0].reads.map(r => r.read), ['inconclusive']);
 });
 
-test('Brad links a belief by hand and gives a verdict: recorded with its revision and games, applied to the linked belief', async t => {
+test('Brad gives a verdict: recorded with its revision and the games it stood on', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'steve-hypotheses-'));
   const db = new DatabaseSync(path.join(dir, 'deck.sqlite'));
   t.after(() => { db.close(); fs.rmSync(dir, { recursive: true, force: true }); });
@@ -198,29 +198,14 @@ test('Brad links a belief by hand and gives a verdict: recorded with its revisio
   const card = fields => ({ cost: '{3}', mv: 3, colors: '', keywords: [], tags: [], commander: false, xmage: true, rarity: 'common', legal: ['commander', 'modern'], identity: '', type: 'Artifact', text: '', ...fields });
   const cards = [card({ name: 'Wastes', type: 'Basic Land', cost: '', mv: 0, oracle_id: 'w', text: '{T}: Add {C}.' }), card({ name: 'Big Engine', oracle_id: 'e', text: 'Engines.' })];
   const catalog = { built_at: '2026-12-20', cards, byName: new Map(cards.map(c => [c.name.toLowerCase(), c])) };
-  // A fake Deck Memory: two beliefs about the same card, one already tied to another hypothesis by extraction.
-  const store = [
-    { id: 11, fact: 'Steve believes Big Engine arrives too late.', cards: ['Big Engine'], evidenceStatus: 'untested_hypothesis', hypothesis: null, hypothesisNote: 'Steve tied this to p1, but 2 beliefs claimed p1.' },
-    { id: 12, fact: 'Steve believes Big Engine is huge after an untap.', cards: ['Big Engine'], evidenceStatus: 'untested_hypothesis', hypothesis: { id: 'p9' } },
-  ];
-  const calls = [];
-  const beliefs = { list: () => store.map(b => ({ ...b })), set: args => { calls.push(args); const b = store.find(x => x.id === args.factId);
-    if (args.hypothesis !== undefined) b.hypothesis = args.hypothesis; if (args.evidenceStatus) b.evidenceStatus = args.evidenceStatus; } };
   const outputs = [{ reply: 'Test it.', playtests: [{ question: 'Does Big Engine arrive too late?', probes: [{ probe: 'card_timeline', card: 'Big Engine' }], supports_if: 'cast after turn 6', weakens_if: 'cast by turn 4' }] }];
   const prompts = [];
-  const home = createWorkshop({ db: () => db, beliefs, load: () => catalog, directory: () => games, recall: async () => ({ memories: [] }),
+  const home = createWorkshop({ db: () => db, load: () => catalog, directory: () => games,
     callModel: async ({ messages }) => { prompts.push(messages); return { content: JSON.stringify(outputs.shift() ?? { reply: 'ok' }) }; } });
   let deck = home.create('Engines', { format: 'modern' });
   deck = home.change(deck.id, { generation: deck.generation, edits: [{ action: 'add', name: 'Wastes', count: 56 }, { action: 'add', name: 'Big Engine', count: 4 }] });
   deck = await home.chat(deck.id, { generation: deck.generation, message: 'What should we test?' });
   deck = home.playtest(deck.id, { generation: deck.generation, playtest: 'p1', decision: 'track' });
-  let p1 = deck.playtests.list[0];
-  assert.deepEqual(p1.candidates.map(c => c.id), [11], 'an unlinked belief sharing a card is offered; one tied to another hypothesis is not');
-  assert.match(p1.candidates[0].note, /2 beliefs claimed p1/u);
-  deck = home.linkBelief(deck.id, { generation: deck.generation, playtest: 'p1', fact: 11 });
-  p1 = deck.playtests.list[0];
-  assert.deepEqual(p1.beliefs.map(b => b.id), [11]);
-  assert.deepEqual([calls[0].hypothesis.id, calls[0].hypothesis.revision, calls[0].hypothesis.by, calls[0].evidenceStatus], ['p1', 1, 'brad', null]);
   // A game, then the verdict.
   const folder = path.join(games, '2026-12-20_21-00-00_a');
   fs.mkdirSync(folder);
@@ -231,13 +216,11 @@ test('Brad links a belief by hand and gives a verdict: recorded with its revisio
     snap(1, { field: [land('Wastes'), { name: 'Big Engine', card_types: ['Artifact'] }], events: [ev('SPELL_CAST', 1, 'Big Engine')] }),
   ].map(row => JSON.stringify(row)).join('\n'));
   deck = home.judge(deck.id, { generation: home.detail(deck.id).generation, playtest: 'p1', verdict: 'refuted', note: 'it came down turn 1' });
-  p1 = deck.playtests.list[0];
+  const p1 = deck.playtests.list[0];
   assert.equal(p1.verdict.verdict, 'refuted');
   assert.deepEqual([p1.verdict.revision, p1.verdict.conditions.games, p1.verdict.conditions.opponents], [1, 1, { 'Goblins': 1 }]);
   assert.ok(p1.verdict.evidence.some(line => /Card timeline: .*cast: median 1/u.test(line)), 'the evidence as it stood is kept with the verdict');
   assert.equal(p1.verdict.stale, false);
-  const applied = calls.at(-1);
-  assert.deepEqual([applied.factId, applied.evidenceStatus, applied.hypothesis.verdict.verdict, applied.hypothesis.verdict.games], [11, 'refuted_in_play', 'refuted', 1]);
   // Steve sees the verdict, scoped to what it judged.
   deck = await home.chat(deck.id, { generation: deck.generation, message: 'Where do we stand?' });
   assert.match(prompts.at(-1)[0].content, /Brad's verdict: refuted on revision 1, after 1 games \(holds under those conditions\)/u);

@@ -247,11 +247,6 @@
 .commander-gallery-sub { font-size: .72rem; color: #dfd0ee; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 1px 3px #000; }
 
 .workshop-subview-tabs { margin: .2rem 0 .9rem; }
-.memory-scope-bar { padding: 10px 14px; border: 1px solid rgba(255, 143, 207, .35); background: rgba(20, 12, 34, .82); }
-.memory-scope-bar[hidden] { display: none; }
-.memory-scope-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
-.memory-scope-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.memory-scope-controls label { display: inline-flex; align-items: center; gap: 6px; font-size: .84rem; color: var(--muted); }
 
 @media (max-width: 720px) {
   .commander-matchup { grid-template-columns: minmax(0, 1fr); }
@@ -327,13 +322,6 @@
 @keyframes card-pop { from { opacity: 0; transform: scale(.96); } }
 @media (prefers-reduced-motion: reduce) { .card-hover-preview { animation: none; } }
 
-
-/* Deck Memory suggestions from Brew (2026-12-14): the cards a belief names. */
-.memory-card-names { margin: 4px 0 2px; color: #ffd6a8; font: 700 .78rem/1.35 var(--heading-font); text-shadow: 0 0 8px #ff9fd633; }
-.table-chip.lesson-untested { border-color: #d9b8ff80; color: #e5d3ff; }
-
-/* A guest star on the memory map: lives in another view, here for a link (2026-12-14). */
-.memory-popup-guest { margin: 4px 0 6px; color: #d9b8ff; font-size: .78rem; font-style: italic; }
 .table-intent { padding: .35rem 0 .35rem .65rem; border-inline-start: 1px solid #bc93f155; }
 .table-intent > .table-intent { margin-inline-start: .3rem; }
 .table-plan-ending { margin-block: .2rem; }

@@ -627,9 +627,6 @@ export function createCognitionWorkspace({
       receipts: [
         { decision: 48, verdict: 'allowed', action: 'cast Demonic Tutor', payment: 'Swamp, Swamp', auto_tap: false, bridge_status: 'ok' },
       ],
-      recall: [
-        { decision: 48, deck_memory: 'empty (0 injected)', knowledge: '0 injected (control replay)' },
-      ],
     };
     timeline = buildTimelineItems(plannerData);
     selectedKey = timeline[0]?.key ?? null;

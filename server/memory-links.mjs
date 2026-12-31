@@ -104,8 +104,8 @@ const moodOf = memory => {
 };
 
 function activeMemories(d) {
-  return d.prepare(`SELECT id, kind, key, category, fact, provenance, affect_json, deck_id FROM ltm_facts
-    WHERE generation = 2 AND status = 'active' ORDER BY id DESC`).all();
+  return d.prepare(`SELECT id, kind, key, category, fact, provenance, affect_json FROM ltm_facts
+    WHERE generation = 2 AND status = 'active' AND deck_id IS NULL ORDER BY id DESC`).all();
 }
 
 /**
@@ -149,7 +149,7 @@ const markPassed = (d, ids, source, now) => {
 /** Active memories the link finder hasn't looked at yet, newest first. */
 export function unlinkedMemoryIds() {
   return getDb().prepare(`SELECT f.id FROM ltm_facts f LEFT JOIN memory_link_passes p ON p.memory_id = f.id
-    WHERE f.generation = 2 AND f.status = 'active' AND p.memory_id IS NULL ORDER BY f.id DESC`).all().map(row => row.id);
+    WHERE f.generation = 2 AND f.status = 'active' AND f.deck_id IS NULL AND p.memory_id IS NULL ORDER BY f.id DESC`).all().map(row => row.id);
 }
 
 const groupKey = ids => [...ids].sort((a, b) => a - b).join(',');
@@ -251,15 +251,12 @@ export async function suggestMemoryLinks({ focusIds = null, source = 'manual' } 
     const parsed = extractJsonProposal(completion.content);
     if (!parsed.ok || completion.finishReason === 'length' || !Array.isArray(parsed.parsed?.links)) throw new Error('GPT returned something the link finder could not read. Nothing was changed.');
     const aboutOf = id => (memories.find(memory => memory.id === id)?.provenance === 'steve_self' ? 'steve' : 'user');
-    // Magic Steve (2026-12-14): memories of two different decks never link or merge; a memory with no deck can.
-    const deckOf = new Map(memories.map(memory => [memory.id, memory.deck_id || null]));
-    const sameDeck = members => new Set(members.map(id => deckOf.get(id)).filter(Boolean)).size <= 1;
     const knownGroups = new Set(d.prepare('SELECT group_key FROM memory_merges').all().map(row => row.group_key));
     const busy = new Set(listMemoryMerges().flatMap(merge => merge.ids));
     const merges = [];
     for (const raw of (Array.isArray(parsed.parsed.merges) ? parsed.parsed.merges : []).slice(0, MAX_MERGES)) {
       const merge = cleanMerge(raw, ids, aboutOf);
-      if (!merge || !sameDeck(merge.ids) || knownGroups.has(groupKey(merge.ids)) || merge.ids.some(id => busy.has(id))) continue;
+      if (!merge || knownGroups.has(groupKey(merge.ids)) || merge.ids.some(id => busy.has(id))) continue;
       if (focus && !merge.ids.some(id => focus.has(id))) continue;
       merge.ids.forEach(id => busy.add(id));
       merges.push(merge);
@@ -269,7 +266,7 @@ export async function suggestMemoryLinks({ focusIds = null, source = 'manual' } 
     const fresh = [];
     for (const raw of parsed.parsed.links.slice(0, focus ? FOCUS_SUGGESTIONS : MAX_SUGGESTIONS)) {
       const link = cleanLink(raw, ids);
-      if (!link || !sameDeck([link.from, link.to]) || taken.has(pairKey(link.from, link.to)) || merging.has(pairKey(link.from, link.to)) || (focus && !focus.has(link.from) && !focus.has(link.to))) continue;
+      if (!link || taken.has(pairKey(link.from, link.to)) || merging.has(pairKey(link.from, link.to)) || (focus && !focus.has(link.from) && !focus.has(link.to))) continue;
       taken.add(pairKey(link.from, link.to));
       fresh.push(link);
     }

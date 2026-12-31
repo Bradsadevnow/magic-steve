@@ -1,10 +1,10 @@
 // Talking with Steve at the table during a game (Brad, 2026-12-12): each message runs through the whole turn pipeline
 // in the game's live session. What was said is kept in the game's record (coach.jsonl), so the live session is binned
-// when the game is filed. The postgame is not a chat any more: the learning lifecycle runs it (game-learning.mjs).
+// when the game ends.
 import { clearActiveExchange, getActiveStmTurns } from '../memory.mjs';
 import { changeActivity } from '../activities.mjs';
 
-/** The live session where Brad talks with Steve during a game. It is binned at filing: the game's record keeps what was said. */
+/** The live session where Brad talks with Steve during a game. It is binned when the game ends: the game's record keeps what was said. */
 export const liveSessionFor = id => `magic-live:${id}`;
 export const TABLE_TALK_ACTIVITY = 'magic_table_talk';
 

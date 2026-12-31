@@ -1,10 +1,8 @@
-/** Steve's side of the Table, in the cockpit: every decision, his Planner, his memory and the setup. The board is its own
+/** Steve's side of the Table, in the cockpit: every decision and his Planner. The board is its own
  * tab (/stream.html), so a game is only ever drawn in one place (2026-12-30). This renders the server's snapshot and owns
  * no game state. */
 import { shortModel } from './table-plan.js';
 import { burstFrom, victory } from './sparkle.js';
-import { LiveRecall, RecallTuning } from './live-recall.js';
-import { MemoryInspector } from './memory-inspector.js';
 import { outcomeText } from './task-scheduler.js';
 import { MindView } from './mind-view.js';
 import { matchupChips, themeChips } from './archetype-chips.js';
@@ -29,14 +27,13 @@ const OUTCOME_LABEL = {
   invalid_fallback: 'runtime passed', runtime_forced: 'runtime picked', auto_passed: 'auto-pass', brad_chose: 'your pick', brad_passed: 'you passed',
 };
 
-const SCREENS = ['mind', 'planner', 'memory'];
+const SCREENS = ['mind', 'planner'];
 
 export class MagicTable {
-  /** hooks (2026-12-13, the Steve dock): onLive(running) when a game starts or stops running, onTalk(open) when a
-   * talk-through opens or is put away. */
-  constructor(document, { onLive = null, onTalk = null } = {}) {
+  /** onLive(running): a game started or stopped running. */
+  constructor(document, { onLive = null } = {}) {
     doc = document;
-    this.hooks = { onLive, onTalk };
+    this.hooks = { onLive };
     this.wasLive = false;
     const get = id => document.getElementById(id);
     this.root = get('table-panel');
@@ -51,10 +48,6 @@ export class MagicTable {
       if (!data?.ok) throw new Error(data?.error || 'The server did not answer.');
       return data;
     }, { onSelect: () => this.table?.decisions && this.drawHistory(this.table.decisions) }) : null;
-    const recallList = get('table-recall-list');
-    const recallPicker = get('table-recall-prompt');
-    this.liveRecall = recallList && recallPicker ? new LiveRecall(document, recallList, recallPicker) : null;
-    this.recallTuning = get('table-recall-tuning') ? new RecallTuning(document, (...args) => this.api(...args)) : null;
     this.historyList = get('table-history-list');
     this.scoreSummary = get('table-score-summary');
     this.screenMind = get('table-screen-mind');
@@ -63,14 +56,6 @@ export class MagicTable {
     this.lock = get('table-lock');
     this.unlocked = null;   // the game he chose to look inside anyway
     get('table-unlock')?.addEventListener('click', () => { this.unlocked = this.table?.game?.id ?? null; this.showScreen(); });
-    this.screenMemory = get('table-screen-memory');
-    this.screenBtnMemory = get('table-screen-btn-memory');
-    const inspectorRoot = get('memory-inspector');
-    this.memoryInspector = inspectorRoot ? new MemoryInspector(document, inspectorRoot, async (url, body) => {
-      const data = await this.api(url, body);
-      if (!data?.ok) throw new Error(data?.error || 'The server did not answer.');
-      return data;
-    }) : null;
     this.screenBtnMind = get('table-screen-btn-mind');
     this.screenBtnPlanner = get('table-screen-btn-planner');
     this.brainBtn = get('table-brain-toggle');
@@ -98,15 +83,9 @@ export class MagicTable {
     });
 
     this.stopBtn?.addEventListener('click', () => {
-      if (globalThis.confirm?.('Stop this game? It is saved as stopped and not filed.') === false) return;
+      if (globalThis.confirm?.('Stop this game? It is saved as stopped.') === false) return;
       void this.post('stop');
     });
-    // Talking a decision through (Brad, 2026-12-13).
-    this.talk = { panel: get('table-talk'), decision: get('table-talk-decision'), prompt: get('table-talk-prompt'), log: get('table-talk-log'),
-      form: get('table-talk-form'), input: get('table-talk-input'), msg: get('table-talk-msg'), result: get('table-talk-result'), at: null };
-    this.talk.form?.addEventListener('submit', event => { event.preventDefault(); void this.sendTalk(); });
-    get('table-talk-close')?.addEventListener('click', event => { burstFrom(event.currentTarget); void this.closeTalk(); });
-    get('table-talk-hide')?.addEventListener('click', () => { this.talk.panel.hidden = true; this.hooks.onTalk?.(false); });
     void this.refresh();
   }
 
@@ -124,7 +103,7 @@ export class MagicTable {
     return data;
   }
 
-  screenButton(name) { return { mind: this.screenBtnMind, planner: this.screenBtnPlanner, memory: this.screenBtnMemory }[name]; }
+  screenButton(name) { return { mind: this.screenBtnMind, planner: this.screenBtnPlanner }[name]; }
 
   setScreen(screen) {
     this.screen = SCREENS.includes(screen) ? screen : 'mind';
@@ -137,7 +116,7 @@ export class MagicTable {
   /** One screen at a time. While Brad plays Steve, the ones that would give his hand away are covered (2026-12-30). */
   showScreen() {
     const locked = this.playingHim() && this.unlocked !== this.table.game.id;
-    const panels = { mind: this.screenMind, planner: this.screenPlanner, memory: this.screenMemory };
+    const panels = { mind: this.screenMind, planner: this.screenPlanner };
     for (const name of SCREENS) {
       const on = name === this.screen;
       if (panels[name]) panels[name].hidden = !on || locked;
@@ -146,7 +125,6 @@ export class MagicTable {
     }
     if (this.lock) this.lock.hidden = !locked;
     doc.body?.classList?.toggle('playing-steve', this.playingHim() && this.unlocked !== this.table.game.id);   // Cognition shows the same things
-    this.memoryInspector?.setVisible(this.screen === 'memory' && !locked);
     // The Planner's own page. Away from it the frame is empty, so nothing keeps asking the server.
     const planner = this.screen === 'planner' && !locked && !this.root?.hidden;
     if (this.plannerFrame && planner !== this.plannerOpen) { this.plannerOpen = planner; this.plannerFrame.src = planner ? '/planner.html?embed=1' : 'about:blank'; }
@@ -206,7 +184,6 @@ export class MagicTable {
     this.table = table;
     this.renderBrain();
     this.showScreen();
-    this.memoryInspector?.update(table);
     const g = table.game;
     const live = table.active;
     const running = Boolean(live && g?.status === 'running');
@@ -214,7 +191,6 @@ export class MagicTable {
     if (this.topline) this.topline.hidden = !g;
     if (this.stopBtn) this.stopBtn.hidden = !live;
     this.status.textContent = this.statusText(table);
-    this.liveRecall?.update(g?.id, table.recalls, table.knowledge_recalls, table.decisions, table.plans);
     if (!g) return;
     this.drawMatchup(g.workshop?.matchup ?? null);
     this.drawSteven(table);
@@ -236,7 +212,7 @@ export class MagicTable {
   /**
    * Steve won: once per game, the whole screen celebrates. Ten glitter explosions, a giant banner,
    * then a 👑 pill in the top strip that stays for the rest of the view.
-   * Display only, and never in the way: nothing on the server waits for it (filing, memory, receipts, the next deal),
+   * Display only, and never in the way: nothing on the server waits for it (receipts, the next deal),
    * the banner lets clicks through to what is under it, any click or key ends it early, and a new game clears it.
    */
   celebrate(table) {
@@ -363,14 +339,13 @@ export class MagicTable {
     if (!g) return 'No game yet. Deal one at the Table.';
     const ctx = readContext(table.pending?.context);
     const where = ctx.turn ? `Turn ${ctx.turn} · ${ctx.phase}${ctx.player ? ` (${ctx.player})` : ''}` : '';
-    const how = g.calibration ? 'Calibration · memory and knowledge held' : `${g.mode} · ${g.run_mode}`;
+    const how = g.calibration ? 'Calibration' : `${g.mode} · ${g.run_mode}`;
     if (g.status === 'starting') return `Opening the table… ${g.starting || ''}`;
     if (g.status === 'failed') return `The game failed: ${g.error}`;
     if (g.status === 'finished') {
       const r = g.result || {};
       const who = r.end_reason === 'stopped' ? 'The game was stopped.' : r.winner === 'steve' ? 'Steve won! 🎉' : r.winner === 'opponent' ? 'Steve lost.' : 'Game over.';
-      const filed = g.filed ? (g.filed.ok === false ? ` Not filed: ${g.filed.error}` : ` Filed for learning (conversation #${g.filed.exchangeId}).`) : '';
-      return `${who}${r.end_reason === 'stopped' ? '' : ` (${r.end_reason})`} · ${how}.${filed}`;
+      return `${who}${r.end_reason === 'stopped' ? '' : ` (${r.end_reason})`} · ${how}.`;
     }
     const paused = table.controls?.paused
       ? (g.run_mode === 'autonomous' && table.controls.paused_at == null ? ' · pause queued' : ' · ⏸ paused')
@@ -412,7 +387,7 @@ export class MagicTable {
       side('is-opp', told.deck ?? 'Opponent unknown to Steve', told.themes),
     );
     banner.title = matchup.opponent?.disclosure === 'given'
-      ? 'Steve is told the opponent\'s archetype. Knowledge and deck memory are gated on this matchup.'
+      ? 'Steve is told the opponent\'s archetype.'
       : `Steve was not told the opponent's deck (the record has ${matchup.opponent?.actual?.archetype ?? 'no label'}).`;
   }
 
@@ -476,70 +451,6 @@ export class MagicTable {
   async api(url, body) {
     const res = await fetch(url, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     return res.json().catch(() => ({ ok: false, error: 'No answer from the server.' }));
-  }
-
-  talkUrl() { return `/api/magic/talk-through/${this.talk.at.game}/${this.talk.at.n}`; }
-
-  async openTalk(game, n) {
-    this.talk.at = { game, n };
-    this.talk.panel.hidden = false;
-    this.hooks.onTalk?.(true);
-    this.talk.msg.textContent = '';
-    this.talk.result.replaceChildren();
-    const data = await this.api(this.talkUrl());
-    if (!data.ok) { this.talk.msg.textContent = data.error; return; }
-    const d = data.decision;
-    this.talk.decision.textContent = `#${d.n}${d.turn ? ` · T${d.turn}` : ''} ${d.message} → ${d.move}${d.why ? ` — “${d.why}”` : ''}`;
-    this.talk.prompt.textContent = d.prompt;
-    this.drawTalk(data.transcript);
-    this.talk.input.focus();
-  }
-
-  drawTalk(transcript = []) {
-    this.talk.log.replaceChildren();
-    for (const t of transcript) {
-      // Brad's first line opens with the table's record of the decision; it's shown above, so the log keeps his words.
-      const text = t.role === 'user' ? t.content.replace(/^\(The decision under review[\s\S]*?\.\)\n\n/u, '') : t.content;
-      this.talk.log.append(el('li', `table-chat-line from-${t.role === 'user' ? 'brad' : 'steve'}`, `${t.role === 'user' ? 'You' : 'Steve'}: ${text}`));
-    }
-    this.talk.log.lastElementChild?.scrollIntoView?.({ block: 'nearest' });
-  }
-
-  async sendTalk() {
-    const message = this.talk.input.value.trim();
-    if (!message || !this.talk.at) return;
-    this.talk.input.value = '';
-    this.talk.log.append(el('li', 'table-chat-line from-brad', `You: ${message}`), el('li', 'table-chat-line from-steve is-thinking', 'Steve is thinking…'));
-    const data = await this.api(this.talkUrl(), { message });
-    if (!data.ok) { this.talk.msg.textContent = data.error; this.talk.log.lastElementChild?.remove(); return; }
-    this.drawTalk(data.transcript);
-  }
-
-  lessonItem(l, { reason = null } = {}) {
-    const source = l.lesson?.source || l.source;
-    const icon = { coaching: '🫶', reflection: '💭', record: '📜', brew: '🧪' }[source] || '•';
-    const item = el('li', `table-lesson source-${source}${reason ? ' is-refused' : ''}`);
-    item.append(el('span', 'table-lesson-icon', icon), el('span', 'table-lesson-text', l.fact || l.lesson));
-    const chips = el('span', 'table-lesson-chips');
-    const status = l.lesson?.status;
-    if (status === 'grounded') chips.append(el('span', 'table-chip lesson-grounded', '✓ the record backs it'));
-    if (status === 'contradicted') chips.append(el('span', 'table-chip lesson-contradicted', '✗ the record contradicts it'));
-    if (source === 'brew') chips.append(el('span', 'table-chip lesson-untested', '🧪 untested in play'));
-    else if (l.lesson?.games_recalled) chips.append(el('span', 'table-chip', `recalled in ${l.lesson.games_recalled} game${l.lesson.games_recalled === 1 ? '' : 's'}`));
-    if (reason) chips.append(el('span', 'table-chip lesson-contradicted', `not kept: ${reason}`));
-    if (chips.childElementCount) item.append(chips);
-    if (l.check?.reasoning) item.title = `The check: ${l.check.reasoning}`;
-    return item;
-  }
-
-  async closeTalk() {
-    if (!this.talk.at) return;
-    this.talk.msg.textContent = 'Turning the conversation into lessons…';
-    const data = await this.api(`${this.talkUrl()}/close`, {});
-    if (!data.ok) { this.talk.msg.textContent = data.error; return; }
-    this.talk.msg.textContent = data.admitted.length ? `${data.admitted.length} lesson${data.admitted.length === 1 ? '' : 's'} kept. ✨` : 'Nothing in that conversation made a lesson.';
-    this.talk.result.replaceChildren(...data.admitted.map(l => this.lessonItem(l)), ...data.refused.map(l => this.lessonItem(l, { reason: l.reason })));
-    this.talk.log.replaceChildren();
   }
 
   async toggleInspect(gameId, n) {
@@ -648,10 +559,7 @@ export class MagicTable {
         const inspectBtn = el('button', 'table-talk-open', this.inspectOpenN === d.n ? 'Hide prompt' : '🔍 Prompt & Raw');
         inspectBtn.type = 'button';
         inspectBtn.addEventListener('click', () => void this.toggleInspect(gameId, d.n));
-        const talk = el('button', 'table-talk-open', '💬 Talk it through');
-        talk.type = 'button';
-        talk.addEventListener('click', () => void this.openTalk(gameId, d.n));
-        actions.append(inspectBtn, talk);
+        actions.append(inspectBtn);
         item.append(actions);
 
         if (this.inspectOpenN === d.n) {

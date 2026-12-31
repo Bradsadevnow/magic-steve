@@ -54,21 +54,6 @@ test('the dock switches channels, lights dots for the ones you are not watching,
   assert.equal(p.store.get('steve.dock.folded'), '0');
 });
 
-test('a talk-through opens the dock and takes over until it is put away', () => {
-  const p = page();
-  const dock = new SteveDock(p.document, { storage: p.storage, body: p.body });
-  dock.talk(true);
-  assert.equal(p.buttons[2].hidden, false);
-  assert.equal(shown(p), 'talk');
-  assert.equal(p.ids['table-talk-input'].focused, true);
-  assert.equal(p.body.classList.contains('shell-dock-open'), true, 'the Table keeps the dock away until now');
-  dock.talk(false);
-  assert.equal(p.buttons[2].hidden, true);
-  assert.equal(shown(p), 'chat', 'back to where you were');
-  assert.equal(p.body.classList.contains('shell-dock-open'), false);
-  assert.notEqual(p.store.get('steve.dock.channel'), 'talk', 'a talk-through is never the remembered channel');
-});
-
 test('the dock remembers being folded and its channel across reloads', () => {
   const p = page();
   p.store.set('steve.dock.folded', '1');

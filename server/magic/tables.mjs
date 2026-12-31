@@ -16,7 +16,6 @@ import { createBridge } from './bridge.mjs';
 import { bridgeLogFile, readBridgeEnding } from './bridge-ending.mjs';
 import { buildMatchup } from './archetypes.mjs';
 import { ENV_VERSION, parseReply, renderDecision } from './decide.mjs';
-import { designIntentFrom } from './design-intent.mjs';
 import { seatTable as openSeats } from './launch.mjs';
 import { classifyFailure } from './pair.mjs';
 import { createHumanSeat, PHASES } from './human-seat.mjs';
@@ -82,7 +81,7 @@ const labelOf = (n, format) => `${{ 2: 'a duel', 3: 'a three-player game', 4: 'a
 
 export function createTables({
   dir = null, openTable = openSeats, play = defaultPlay, bridgeFactory = (url, opts) => createBridge({ url, ...opts }), log = () => {},
-  onUpdate = () => {}, busyElsewhere = () => null, recall = null, recallKnowledge = null, deckMemoryItems = null,
+  onUpdate = () => {}, busyElsewhere = () => null,
   memories = null, episodes = null, quietMs = AGENT_QUIET_MS, stallMs = 20 * 60 * 1000, retryMs = 5000, tickMs = 5000, asideMs = 60 * 1000, readEnding = readBridgeEnding,
 } = {}) {
   let table = null, questions = Date.now();   // question numbers never repeat, so a late answer can't reach another game
@@ -180,7 +179,7 @@ export function createTables({
     const bridge = endingBridge(raw, { over: async () => Boolean((await readEnding(logFile, { since: began }))?.game_over) });
     s.concede = () => raw.call('concede', {}, { timeout: 10000 }).then(() => true, () => false);
     const matchup = buildMatchup({ format: t.format, deck: s.chair.deck, opponent: others[0].deck, pod: others.length > 1 ? others.map(o => ({ player: o.name, deck: o.deck })) : null });
-    const pilot = s.chair.pilot, memory = s.chair.memory ?? {}, library = memory.library ?? [];
+    const pilot = s.chair.pilot;
     const prompts = t.setup.pinnedPrompts && { ...t.setup.pinnedPrompts, system: t.setup.pinnedPrompts.system.replaceAll(/\bSteve\b/gu, s.name) };
     // The clock runs on this seat's own question, and giving up on it answers the call so the loop can end.
     const callModel = async args => {
@@ -206,10 +205,6 @@ export function createTables({
         return res;
       } finally { s.askedAt = null; s.drop = null; t.activeAt = Date.now(); }
     };
-    let designIntent = [];
-    if (memory.revision && deckMemoryItems) {
-      try { designIntent = designIntentFrom(deckMemoryItems({ deckId: s.chair.deck.deckId, branch: 'main', revision: memory.revision })); } catch (e) { log(`${s.name}'s deck design is unavailable: ${e.message}`); }
-    }
     const control = {
       shouldStop: () => t.stopping || s.givenUp || s.conceded,
       onEvent(type, data) {
@@ -237,23 +232,19 @@ export function createTables({
     for (s.tries = 1; ; s.tries++) {
       s.record = createGameRecord({ env_version: ENV_VERSION, scheduler: 'shadow', mode: 'knowledge', run_mode: 'benchmark', table: { id: t.id, seat: s.name, chairs: t.chairs.map(c => c.name), try: s.tries, ...(s.tries > 1 && { continues: s.first }) },
         player: s.name, opponent: 'table', deck: s.chair.deck.name, opponent_deck: others.map(o => o.deck.name).join(', '), provider: pilot.provider, model: pilot.model, inference_endpoint: pilot.endpoint ?? null,
-        max_tokens: pilot.maxTokens, thinking: pilot.thinking ?? false, temperature: t.setup.temperature, deck_memory: { mode: memory.revision ? 'pinned' : 'empty', deck_id: s.chair.deck.deckId ?? null, revision: memory.revision ?? 0 },
-        knowledge_revisions: library.map(({ id, revision }) => ({ id, revision })), matchup, ...(t.social?.recall(s.name) && { social_memory: t.social.recall(s.name) }), sequences: t.setup.sequences, policy_mode: 'filtered', bridge: url, ...t.bridge,
+        max_tokens: pilot.maxTokens, thinking: pilot.thinking ?? false, temperature: t.setup.temperature,
+        matchup, ...(t.social?.recall(s.name) && { social_memory: t.social.recall(s.name) }), sequences: t.setup.sequences, policy_mode: 'filtered', bridge: url, ...t.bridge,
         ...(prompts && { system_prompt_sha: createHash('sha256').update(prompts.system).digest('hex').slice(0, 12) }) }, { dir: path.join(t.folder, 'seats', s.name) });
       s.first ??= s.record.id;
       let res = null, error = null;
       try {
         res = s.chair.harness === 'direct' ? await playDirect({ bridge, name: s.name, record: s.record, control, prefs: s.prefs, number: () => ++questions, readEnding: () => readEnding(logFile, { since: began }),
           onSeat: seat => { s.direct = seat; s.drop = () => seat.finish(); } }) : await play({
-          bridge, callModel, record: s.record, mode: 'knowledge', temperature: t.setup.temperature, maxTokens: pilot.maxTokens, log: m => log(`${s.name}: ${m}`), control, seatName: s.name, designIntent,
+          bridge, callModel, record: s.record, mode: 'knowledge', temperature: t.setup.temperature, maxTokens: pilot.maxTokens, log: m => log(`${s.name}: ${m}`), control, seatName: s.name,
           captureVisibleState: true, commander: true, format: t.format, sideboard: s.chair.deck.draft?.sideboard ?? [], deckList: s.chair.deck.draft ?? null, matchup, deckIntel: false,
           opponentCards: others.flatMap(o => [...(o.deck.draft?.cards ?? []), ...(o.deck.draft?.commander ? [{ name: o.deck.draft.commander, count: 1 }] : [])]),
-          promptMode: t.setup.promptMode, retrievalMode: t.setup.retrievalMode, policyMode: 'filtered', knowledgeRouting: t.setup.knowledgeRouting, context: t.setup.recallConfig?.context ?? null, scheduler: 'shadow',
+          promptMode: t.setup.promptMode, retrievalMode: t.setup.retrievalMode, policyMode: 'filtered', context: t.setup.recallConfig?.context ?? null, scheduler: 'shadow',
           sequences: t.setup.sequences, pinnedPrompts: prompts, tactical: tacticalMode(t.setup.tactical), deckId: s.chair.deck.deckId ?? s.chair.deck.id ?? null, deckRevision: s.chair.deck.version ?? null,
-          deckMemoryRevision: memory.revision ?? 0, knowledgeRevisions: library.map(({ id, revision }) => ({ id, revision })),
-          recall: memory.revision && recall ? (text, extra = {}) => recall(text, { ...extra, deckId: s.chair.deck.deckId, memoryBranch: 'main', pinnedRevision: memory.revision, currentDeckCards: s.chair.deck.currentDeckCards, recallConfig: t.setup.recallConfig })
-            : async () => ({ memories: [], branch: 'main', revision: 0 }),
-          recallKnowledge: recallKnowledge ? args => recallKnowledge({ ...args, gameId: s.record.id, library, weights: t.setup.recallConfig?.knowledgeWeights ?? null }) : null,
           rules: t.setup.rulesData ? (p, options) => rulesBlock(t.setup.rulesData, p, options) : null,
           readEnding: since => readEnding(logFile, { since }),
         });

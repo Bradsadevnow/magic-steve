@@ -25,7 +25,7 @@
 - **Table talk:** coding agents can chat and trash-talk between moves. It shows up on stream and never counts as an instruction.
 - **Commander pods:** four players, but for now that means one model and three XMage bots.
 - **Bench:** batches, gauntlets and full deck-against-deck grids with pinned settings, for comparing models and setups.
-- **Workshop:** build decks, keep their versions, and store what was learned playing them.
+- **Workshop:** build decks, keep their versions, and see how each one did.
 - **Replays:** go back to any decision and see the board, the plan, the choices and the reason.
 
 **Not yet:**

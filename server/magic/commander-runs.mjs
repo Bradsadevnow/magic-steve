@@ -4,7 +4,6 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { COMMANDER_POD_GAME, FORMAT_SPECS, workshopDeckFile } from './workshop.mjs';
 import { loadRules } from './rules.mjs';
-import { getDeckMemoryRevision } from '../deck-memory.mjs';
 import { getMagicRecallConfig } from '../memory.mjs';
 import { ENV_VERSION, parseReply, pinCommanderPrompts } from './decide.mjs';
 import { playerCard } from './player-memory.mjs';
@@ -26,8 +25,8 @@ export function botName(deck, seatNumber) {
   return (word ? word + 'Mage' : 'Mage') + seatNumber;
 }
 
-export function createCommanderRuns({ magic, workshop, directory, pinPilot, snapshotKnowledge, random = Math.random,
-  prepare = workshopDeckFile, readDeckMemory = getDeckMemoryRevision, getRecallConfig = getMagicRecallConfig, pause = delay,
+export function createCommanderRuns({ magic, workshop, directory, pinPilot, random = Math.random,
+  prepare = workshopDeckFile, getRecallConfig = getMagicRecallConfig, pause = delay,
   rename = fs.renameSync, saveRetryMs = 500, onMatch = () => {}, memories = null, episodes = null }) {
   let active = null;
   let opening = false;
@@ -106,7 +105,6 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
     const temperature = Number(input.temperature ?? 0.2);
     const run = input.run ?? (batch ? 'autonomous' : 'coaching');
     const calibration = input.calibration === true;
-    const file = !calibration && run !== 'benchmark';
     if (calibration && (batch || run !== 'coaching')) throw new Error('Calibration requires Deal One in Coaching mode.');
     if (!modes.has(run)) throw new Error('Choose a valid game mode.');
     if (!Number.isInteger(count) || count < 1 || count > 100) throw new Error('Choose a game count from 1 to 100.');
@@ -146,28 +144,18 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
     const rulesData = input.rules === false ? null : loadRules();
     if (input.rules === true && !rulesData) throw new Error('Build the rules index in Workshop or turn off Rules on the Table.');
     const rules = Boolean(rulesData);
-    const shared = input.shared !== false;
-    const library = shared ? structuredClone(snapshotKnowledge()) : [];
-    if (file && steve.deckId?.startsWith('stock:')) {
+    if (!calibration && run !== 'benchmark' && steve.deckId?.startsWith('stock:')) {
       // Keep playing the stock list, but give its game archive a Workshop deck the operator can open.
       const { id } = workshop.openStock(input.steve, { format });
       steve = { ...steve, id, deckId: `workshop:${id}` };
       if (input.opponent === 'mirror') opponent = steve;
     }
-    const memoryBranch = 'main';
-    // deck_memory "empty" plays without the deck's memory even when it has some (2026-12-15: seeded vs play-to-learn arms).
-    const emptyChosen = input.deck_memory === 'empty';
-    const pinnedRevision = steve.deckId && !emptyChosen ? readDeckMemory({ deckId: steve.deckId, branch: memoryBranch }).revision : 0;
-    const memoryMode = pinnedRevision > 0 ? 'pinned' : 'empty';
-    // His memory is his deck's, read and never written. Leaving it out means none, like the Steven of before.
-    const acrossRevision = across?.deck_memory === 'latest' && opponent.deckId ? readDeckMemory({ deckId: opponent.deckId, branch: memoryBranch }).revision : 0;
-    const acrossSeat = across && { pilot: acrossPilot, emptyMemory: !(acrossRevision > 0), pinnedRevision: acrossRevision, library: across.shared === true ? structuredClone(snapshotKnowledge()) : [] };
+    const acrossSeat = across && { pilot: acrossPilot };
     const recallConfig = structuredClone(input.recall_config ?? getRecallConfig());
     const promptMode = input.prompt_mode ?? recallConfig?.promptMode ?? 'modular';
     const retrievalMode = input.retrieval_mode ?? recallConfig?.retrievalMode ?? 'hybrid';
     // On by default (2026-12-20): Brad wants built features running, not parked behind switches nobody flips. Filtered ran in 0 of 95 games.
     const policyMode = input.policy_mode ?? 'filtered';
-    const knowledgeRouting = input.knowledge_routing ?? recallConfig?.knowledgeRouting ?? 'both';
     const freezeFile = deck => {
       const file = prepare(deck, path.join(directory(), 'workshop-lists'));
       return { file, sha256: createHash('sha256').update(fs.readFileSync(file)).digest('hex') };
@@ -185,9 +173,8 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
     const opponentPilot = brad ? 'brad' : input.opponent_pilot === 'steven' ? 'steven' : 'xmage';
     const tactical = tacticalMode(input.tactical_review ?? DEFAULT_TACTICAL_REVIEW) ?? 'off';
     const setup = { format, steve: input.steve, opponent: input.opponent, opponent_pilot: opponentPilot, ...(guest && guest !== 'Brad' && { opponent_name: guest }),
-      ...(across && { opponent_brain: { provider: acrossPilot.provider, model: acrossPilot.model, deck_memory: across.deck_memory === 'latest' ? 'latest' : 'empty', shared: across.shared === true } }),
-      ...(pod && { pod: true, pod_opponents: podSeats.map(p => p.ref) }), provider: pilot.provider, count, run, temperature, rules, shared,
-      deck_memory: emptyChosen ? 'empty' : 'latest', review: input.review !== false,
+      ...(across && { opponent_brain: { provider: acrossPilot.provider, model: acrossPilot.model } }),
+      ...(pod && { pod: true, pod_opponents: podSeats.map(p => p.ref) }), provider: pilot.provider, count, run, temperature, rules, review: input.review !== false,
       tactical_review: tactical,
       ...(input.sequences === false && { sequences: false }), ...(input.model != null && { model: pilot.model }), ...(input.thinking != null && { thinking: structuredClone(input.thinking) }) };
     return {
@@ -201,24 +188,20 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
         inference_endpoint: pilot.endpoint ?? null,
         model: pilot.model, provider: pilot.provider, temperature: pilot.provider === 'local' ? temperature : null,
         thinking: pilot.thinking, max_tokens: pilot.maxTokens,
-        deck_memory: { mode: memoryMode, deck_id: steve.deckId ?? null, branch: memoryBranch, revision: pinnedRevision },
         ...(acrossSeat && { opponent_brain: { provider: acrossPilot.provider, model: acrossPilot.model, inference_endpoint: acrossPilot.endpoint ?? null, temperature: acrossPilot.provider === 'local' ? temperature : null,
-          thinking: acrossPilot.thinking, max_tokens: acrossPilot.maxTokens, deck_memory: { mode: acrossSeat.emptyMemory ? 'empty' : 'pinned', deck_id: opponent.deckId ?? null, branch: memoryBranch, revision: acrossRevision },
-          knowledge_revisions: acrossSeat.library.map(({ id, revision }) => ({ id, revision })) } }),
+          thinking: acrossPilot.thinking, max_tokens: acrossPilot.maxTokens } }),
         recall_config: recallConfig,
         prompt_mode: promptMode,
         retrieval_mode: retrievalMode,
         policy_mode: policyMode,
         sequences,
         tactical_review: tactical,
-        knowledge_routing: knowledgeRouting,
-        knowledge_revisions: library.map(({ id, revision }) => ({ id, revision })),
         rules: rules ? { effective: rulesData.effective } : null,
       },
-      input: { mode: 'knowledge', run_mode: run, launch: true, file, rules, temperature, ...(opponentPilot !== 'xmage' && { opponent: opponentPilot }), ...(guest && guest !== 'Brad' && { opponent_name: guest }),
+      input: { mode: 'knowledge', run_mode: run, launch: true, rules, temperature, ...(opponentPilot !== 'xmage' && { opponent: opponentPilot }), ...(guest && guest !== 'Brad' && { opponent_name: guest }),
         tactical_review: tactical,
         calibration, paused: calibration || input.paused === true, review: calibration || input.review !== false },
-      table: { format, deck: steve, opponent, files, ...(pod && { pod: podSeats.map(p => ({ deck: p.deck, file: p.file.file, name: p.name })), opponentName: botName(opponent, 1) }), pilot, ...(acrossSeat && { across: acrossSeat }), rulesData, library, emptyMemory: memoryMode === 'empty', memoryBranch, pinnedRevision, recallConfig, promptMode, retrievalMode, policyMode, knowledgeRouting, pinnedPrompts, promptSha, sequences },
+      table: { format, deck: steve, opponent, files, ...(pod && { pod: podSeats.map(p => ({ deck: p.deck, file: p.file.file, name: p.name })), opponentName: botName(opponent, 1) }), pilot, ...(acrossSeat && { across: acrossSeat }), rulesData, recallConfig, promptMode, retrievalMode, policyMode, pinnedPrompts, promptSha, sequences },
     };
   }
 
@@ -250,7 +233,6 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
     const usage = totals => (totals?.prompt_tokens ?? 0) + (totals?.completion_tokens ?? 0);
     const record = { id: game.id, ...extra, status: completed ? 'completed' : 'interrupted',
       winner: completed ? game.result.winner : null, end: end ?? null, error: game.error,
-      ...(game.filed && { filed: game.filed }),
       decisions: game.totals?.decisions ?? null, decision_tokens: usage(game.totals), planning_tokens: usage(game.totals?.planning),
       ...(game.steven && { opponent_decisions: game.steven.totals?.decisions ?? null, opponent_tokens: usage(game.steven.totals) + usage(game.steven.totals?.planning) }) };
     run.games.push(record);
@@ -360,7 +342,7 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
     if (games != null && (!Number.isInteger(games) || games < 1 || games > 100)) throw new Error('Choose from 1 to 100 games a pairing.');
     if (input.pod === true && input.format !== 'modern') throw new Error('A multi-deck run plays duels, not four-player pods.');
     if (refs.includes('mirror') || steves.includes('mirror')) throw new Error('Leave the mirror out of a multi-deck run.');
-    // Every pairing is pinned up front (decks, model, prompts, knowledge), so the run is one fixed experiment.
+    // Every pairing is pinned up front (decks, model, prompts), so the run is one fixed experiment.
     const matches = [];
     for (const steve of steves) for (const ref of refs) {
       const match = await pin({ ...input, pod: false, steve, opponent: ref, count: bestOf ?? games }, true);

@@ -180,13 +180,11 @@ test('places are only given to players who were seen to leave', () => {
 
 test('every chair is pinned the same way, and a mix that can’t be dealt says why', async () => {
   const pinned = [];
-  const deps = { workshop: { deckChoices: () => [], resolveDeck: ref => deck(ref) }, directory: () => 'x', prepare: d => `${d.name}.dck`, rules: () => null, recallConfig: () => ({}), readDeckMemory: () => ({ revision: 7 }),
-    snapshotKnowledge: () => [{ id: 'k', revision: 1 }], pinPilot: async (provider, model) => { pinned.push(model); return { provider, model, maxTokens: 9, call: async () => ({}) }; } };
+  const deps = { workshop: { deckChoices: () => [], resolveDeck: ref => deck(ref) }, directory: () => 'x', prepare: d => `${d.name}.dck`, rules: () => null, recallConfig: () => ({}),
+    pinPilot: async (provider, model) => { pinned.push(model); return { provider, model, maxTokens: 9, call: async () => ({}) }; } };
   const chair = (name, more = {}) => ({ name, deck: name, plays: 'model', provider: 'local', model: 'gemma', ...more });
-  const { chairs, setup } = await pinTable({ chairs: [chair('Steve', { memory: { deck: true, knowledge: true } }), chair('Gemma'), chair('Codex', { provider: 'openai', model: 'gpt' }), { name: 'Ember', deck: 'e', plays: 'bot' }] }, deps);
+  const { chairs, setup } = await pinTable({ chairs: [chair('Steve'), chair('Gemma'), chair('Codex', { provider: 'openai', model: 'gpt' }), { name: 'Ember', deck: 'e', plays: 'bot' }] }, deps);
   assert.deepEqual(chairs.map(c => c.plays), ['gemma', 'gemma', 'gpt', 'XMage']);
-  assert.deepEqual(chairs.map(c => c.memory?.revision), [7, 0, 0, undefined]);
-  assert.deepEqual(chairs.map(c => c.memory?.library.length), [1, 0, 0, undefined]);
   assert.ok(setup.pinnedPrompts.system);
   const refuse = (input, why) => assert.rejects(() => pinTable(input, deps), why);
   await refuse({ chairs: [chair('Gemma')] }, /2 to 4/u);
@@ -196,7 +194,7 @@ test('every chair is pinned the same way, and a mix that can’t be dealt says w
   await refuse({ chairs: [chair('Gemma'), chair('Brad', { plays: 'ghost' })] }, /needs a player/u);
   await refuse({ chairs: [chair('Ann', { plays: 'person' }), chair('Brad', { plays: 'person' })] }, /One person/u);
   const [me] = (await pinTable({ chairs: [chair('Brad', { plays: 'person', provider: undefined }), chair('Gemma')] }, deps)).chairs;
-  assert.deepEqual([me.person, me.harness, me.pilot.provider, me.memory.revision], [true, 'direct', 'person', 0]);
+  assert.deepEqual([me.person, me.harness, me.pilot.provider], [true, 'direct', 'person']);
   const agents = (await pinTable({ chairs: [chair('Claude', { plays: 'agent', model: 'claude' }), chair('Codex', { plays: 'agent', harness: 'reasoning' })] }, deps)).chairs;
   assert.deepEqual(agents.map(c => [c.agent, c.harness, c.pilot.model]), [[true, 'direct', 'claude'], [true, 'reasoning', 'gemma']]);
 });

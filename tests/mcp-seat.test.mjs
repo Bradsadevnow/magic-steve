@@ -125,7 +125,7 @@ test('a duel hands a key to each agent, and a key moves only its own chair', asy
     act: (id, reply) => did.push(['guest', id, reply]), think: (id, content) => did.push(['steve', id, content]), concede: async () => did.push(['concede']) };
   let finish;
   const magic = { across, current: () => game, async start() { game = { id: 'g1', busy: true, status: 'running', totals: {}, done: new Promise(r => { finish = r; }) }; } };
-  const runs = createCommanderRuns({ magic, directory: () => dir, pinPilot: async () => pilot, snapshotKnowledge: () => [], prepare: () => file, pause: async () => {}, workshop: { deckChoices: () => [], resolveDeck: () => deck }, readDeckMemory: () => ({ revision: 0 }), getRecallConfig: () => null });
+  const runs = createCommanderRuns({ magic, directory: () => dir, pinPilot: async () => pilot, prepare: () => file, pause: async () => {}, workshop: { deckChoices: () => [], resolveDeck: () => deck }, getRecallConfig: () => null });
   const run = await runs.startMatch({ format: 'modern', steve: 'a', opponent: 'b', opponent_pilot: 'brad', opponent_name: 'Codex', provider: 'agent', rules: false, shared: false, best_of: 1 });
   t.after(() => { finish?.(); });
   const keys = runs.seatKeys(), c = await client(t, { duel: duelDoor({ across, runs }) });

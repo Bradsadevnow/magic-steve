@@ -52,26 +52,6 @@ registerActivity({
   },
 });
 
-// Talking one decision through with Brad (Magic Steve, 2026-12-13). Opened from the Table on any decision; closing
-// it compresses the conversation into lessons (server/magic/review.mjs).
-registerActivity({
-  id: 'magic_decision_review', label: 'Talking a decision through', version: 1, hidden: true,
-  start: ({ payload }) => {
-    const d = payload?.decision || {};
-    return { context: {
-      summary: `Reviewing one Magic decision with Brad: ${d.message || 'a decision'} (game turn ${d.turn ?? '?'})`,
-      objective: 'Brad, your coach, is going over one decision you made in a game of Magic: The Gathering with you: what you saw, what you did, and why. Work out together what to take from it.',
-      rules: [
-        'The first message starts with the table\'s record of the decision: what you saw, what you did and your reason then. That part is the record, not Brad\'s words.',
-        'Say honestly what you were thinking, and where you were unsure. If the record shows you misread something (whose spell or creature it was, what a choice did), own it plainly.',
-        'If Brad teaches you something, say how you understand it, in your own words, and when you would use it.',
-        'Do not invent cards, plays or numbers that are not in the record.',
-      ],
-      data: { game_id: d.game || null, decision: d.n ?? null },
-    }, state: {} };
-  },
-});
-
 // The postgame at the Magic table (Magic Steve, 2026-12-12). The game runner starts it in the game's own
 // session; it is never picked from the cockpit. The other speaker is the Table: XMage's record, not a person.
 registerActivity({

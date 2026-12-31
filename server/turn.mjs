@@ -102,7 +102,7 @@ function activitySources(memory) {
 }
 
 function buildSystemPrompt({ identityContext, recalled, affect, moodLabel, activity, historyContexts, appraisal, toolSection = null, conversationTitle = null }) {
-  const identityParagraph = magicIdentity(['magic_match', 'magic_decision_review'].includes(activity.activity_id) ? 'review' : 'conversation');
+  const identityParagraph = magicIdentity(activity.activity_id === 'magic_match' ? 'review' : 'conversation');
 
   const memoryLine = memory =>
     `- [${memory.kind === 'episode' ? 'past episode' : 'confirmed fact'}; sources: ${activitySources(memory)}${memory.feeling ? `; you felt ${memory.feeling}` : ''}] ${memory.fact}${memory.linkNote ? ` (This ${memory.linkNote}.)` : ''}`;

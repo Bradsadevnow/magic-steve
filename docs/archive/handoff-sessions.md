@@ -49,7 +49,6 @@ Dream Theater uses local engine readiness to disable recording controls and keep
 
 Added the documentation map, current handoff, architecture, decision ledger, test guide, boundary notes, and roadmap. Preserved the project notes and linked the new entry points from the agent instructions. Ran the full app suite and the Manifold documentation checker. The live provider and GPU results in Current state are carried over from the earlier setup session.
 
-
 ## Magic Steve handoff through December 14, 2026
 
 These entries describe their original checkpoints. See [the current handoff](../HANDOFF.md) for present behavior.
@@ -273,7 +272,6 @@ Magic Steve runs on Node 24 (`http://127.0.0.1:3737` via `server/index.mjs`, wit
 
 **Learning after review (2026-12-14, D-026).** Brad's two rules (atomic evidence use, preserved disagreement) are enforced in code and tested in `tests/knowledge.test.mjs`. One pass on a copy of Steve's database on Gemma: 89 unlearned evidence items, 40 used in 11 s, 4 changes (two reinforcements, one exception, one gap), 0 rejected. Not yet seen on Brad's server: the first real pass, and how Gemma uses contest once games disagree.
 
-
 ## Magic Steve handoff through December 17, 2026
 
 Historical checkpoint. Use the [current handoff](../HANDOFF.md) for the running checkout and latest verification.
@@ -322,7 +320,7 @@ See the [operator guide](../MAGIC.md), [state contract](../ARCHITECTURE.md#comma
 
 **Knowledge by archetype and matchup (environment 24, December 17, uncommitted).** An audit of game `2026-12-17_15-26-42_knowledge` found 8 of 11 shared principles injected at about 246 of 248 recalls. All were learned from Commander Elf games and tagged loosely, so Tron got creature-combat advice all game. Decisions were mostly typed `priority` (11 modes, 7 X values, 15 library picks, 7 target players), and "Steve"/"Mage" went into the knowledge query as card names. Built with Brad ([D-031](../DECISIONS.md)):
 - Decks have an archetype and themes ([archetypes.mjs](../../server/magic/archetypes.mjs)); each game records `matchup` with the opponent's actual and disclosed labels, and every prompt opens with `=== MATCHUP ===`.
-- Lessons carry a scope (`scope_json` on `knowledge_nodes`): format, own and opponent archetypes and themes, deck, phases, decision types. [knowledge-scope.mjs](../../server/knowledge-scope.mjs) gates on it before scoring; unknown opponents get opponent-independent lessons only; a passing lesson must clear 0.43 of the maximum score.
+- Lessons carry a scope (`scope_json` on `knowledge_nodes`): format, own and opponent archetypes and themes, deck, phases, decision types. knowledge-scope.mjs gates on it before scoring; unknown opponents get opponent-independent lessons only; a passing lesson must clear 0.43 of the maximum score.
 - Decision types follow what XMage asks; bottoming for a mulligan is the mulligan. Seat names stay out of the query.
 - Extraction: evidence carries the matchup, the runtime writes the scope from Steve's `reach`, and wider-than-evidence lessons stay hypotheses. Deck-memory lessons record `against` and `reach`; recall gates them on the disclosed opponent.
 - UI: archetype and theme chips and an archetype filter in Setup, a matchup banner on the Table, the Knowledge page grouped by archetype then opponent, scope and gate reasons in Mind.

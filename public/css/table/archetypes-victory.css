@@ -42,12 +42,6 @@
 .mtg-matchup-side { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; font-size: .78rem; }
 .mtg-matchup-side strong { color: #fff; font-size: .82rem; }
 .mtg-matchup-side.is-opp { justify-content: flex-end; }
-
-.knowledge-arch-title { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.knowledge-against { margin-top: 8px; padding: 6px 8px; border-radius: 10px; background: rgba(255, 255, 255, .03); border-left: 2px solid rgba(214, 186, 255, .35); }
-.knowledge-against-head { display: flex; gap: 6px; align-items: center; margin: 0 0 4px; font-size: .78rem; font-weight: 700; }
-.knowledge-topic-btn .arch-tags { margin-top: 0; margin-left: auto; }
-.knowledge-empty-library .arch-tags { margin-top: 10px; }
 .mk-scope { margin: 4px 0; font-size: .74rem; font-weight: 700; color: #e6dbff; }
 @media (prefers-reduced-motion: reduce) { .arch-chip, .arch-vs, .mtg-matchup::after { animation: none; } }
 

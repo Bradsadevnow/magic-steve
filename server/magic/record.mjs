@@ -161,3 +161,19 @@ async function readSlim(dir) {
   }
   return games;
 }
+
+/** The newest games in the folder, one short line each, for the pages that open one. Reads two small files a game. */
+export function listRecentGames(dir = gamesDir(), limit = 40) {
+  if (!fs.existsSync(dir)) return [];
+  const read = file => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } };
+  return fs.readdirSync(dir, { withFileTypes: true })
+    .filter(entry => entry.isDirectory() && /^[0-9_-]+_[a-z]+$/u.test(entry.name))
+    .map(entry => entry.name).sort().reverse().slice(0, limit)
+    .flatMap(id => {
+      const meta = read(path.join(dir, id, 'meta.json'));
+      if (!meta) return [];
+      const result = read(path.join(dir, id, 'result.json'));
+      return [{ id, deck: meta.workshop?.name ?? meta.deck ?? null, provider: meta.provider ?? null, env: meta.env_version ?? null,
+        winner: result?.winner ?? null, turns: result?.totals?.turns ?? null }];
+    });
+}

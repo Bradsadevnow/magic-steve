@@ -21,7 +21,6 @@ async function batch(t, count, refuse) {
     rename: (from, to) => { const err = refuse(++renames); if (err) throw err; fs.renameSync(from, to); },
     workshop: { commanderChoices: () => [], resolveCommander: () => deck },
     pinPilot: async provider => ({ provider, model: 'Test', thinking: true, maxTokens: 4096 }),
-    snapshotKnowledge: () => [], readDeckMemory: () => ({ revision: 0 }),
     prepare: () => { const file = path.join(root, 'elf.dck'); fs.writeFileSync(file, 'deck'); return file; },
     magic: { current: () => game, async start() {
       game = { id: 'game-' + ++launches, busy: false, status: 'finished', done: Promise.resolve(),

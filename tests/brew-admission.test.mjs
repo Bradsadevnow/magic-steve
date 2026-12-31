@@ -21,13 +21,12 @@ const cards = [
 ];
 const catalog = { built_at: '2026-12-14', cards, byName: new Map(cards.map(c => [c.name.toLowerCase(), c])) };
 
-function setup(t, outputs, memories = []) {
+function setup(t, outputs) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'steve-brew-admit-'));
   const db = new DatabaseSync(path.join(dir, 'deck.sqlite'));
   t.after(() => { db.close(); fs.rmSync(dir, { recursive: true, force: true }); });
   const prompts = [];
   const home = createWorkshop({ db: () => db, load: () => catalog, directory: () => dir,
-    recall: async () => ({ memories }),
     callModel: async ({ messages }) => { prompts.push(messages); return { content: JSON.stringify(outputs.shift()) }; } });
   let deck = home.create('Burn');
   deck = home.change(deck.id, { generation: deck.generation, edits: [{ action: 'commander', name: 'Red Boss' }, { action: 'add', name: 'Mountain', count: 99 }] });
@@ -60,7 +59,7 @@ test('a cited add is admitted, recorded with its provenance and shown with its s
 test('an add without "from", or citing research that did not list it, is refused with the ids that did', async t => {
   const s = setup(t, [search('damage'), swap('Burn Example'), swap('Burn Example', 'r9'), { reply: 'ok', lookup: { kind: 'cards', query: 'mountain' } }, swap('Burn Example', 'r2')]);
   let deck = await s.chat('Find burn and add it.');
-  assert.match(reasons(deck.turns[0]), /^Burn Example needs "from": the research or memory id where you found it\. Research that listed it: r1\./u);
+  assert.match(reasons(deck.turns[0]), /^Burn Example needs "from": the research id where you found it\. Research that listed it: r1\./u);
   assert.equal(deck.considering, undefined, 'a refused swap is never filed');
   assert.equal(deck.draft.cards.find(c => c.name === 'Burn Example'), undefined, 'nothing was applied');
   deck = await s.chat('Try again.');
@@ -87,19 +86,6 @@ test('research survives Clear Brew and stays citable in a later session', async 
   deck = accept(s, 'c1');
   assert.deepEqual(deck.considering[0].changes, ['−1 Mountain', '+1 Shock Example (from r1)']);
   assert.ok(/"yourResearch":\["r1 \(\d{4}-\d{2}-\d{2}, \\"damage\\"\): Burn Example, Shock Example"\]/u.test(s.prompts.at(-1)[0].content), 'his research is in the prompt');
-});
-
-test('a memory can nominate a card it names; one that does not name it, or was not shown, cannot', async t => {
-  const memories = [{ id: 40, fact: 'Shock Example killed their mana dork every game.', category: 'card' }, { id: 41, fact: 'Burn wins races.', category: 'plan' }];
-  const s = setup(t, [swap('Shock Example', 'm40'), swap('Burn Example', 'm41'), swap('Burn Example', 'm99')], memories);
-  let deck = await s.chat('Add the Shock you remember.');
-  assert.equal(deck.turns[0].outcome.status, 'filed');
-  assert.equal(accept(s, 'c1').considering[0].changes[1], '+1 Shock Example (from m40)');
-  assert.match(s.prompts[0][0].content, /"id":"m40"/u);
-  deck = await s.chat('Add Burn.');
-  assert.match(reasons(deck.turns[1]), /^m41 doesn't name Burn Example\./u);
-  deck = await s.chat('Add Burn.');
-  assert.match(reasons(deck.turns[2]), /^m99 isn't one of the memories shown to you here\./u);
 });
 
 test('eligibility is checked again against the deck as edited, not as researched', async () => {
@@ -161,7 +147,7 @@ test('a reply that is only a thinking loop is not prose: it is retried, never sh
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'steve-brew-loop-'));
   const db = new DatabaseSync(path.join(dir, 'deck.sqlite'));
   t.after(() => { db.close(); fs.rmSync(dir, { recursive: true, force: true }); });
-  const home = createWorkshop({ db: () => db, load: () => catalog, directory: () => dir, recall: async () => ({ memories: [] }),
+  const home = createWorkshop({ db: () => db, load: () => catalog, directory: () => dir,
     callModel: async () => { const next = outputs.shift(); raws.push(next); return { content: typeof next === 'string' ? next : JSON.stringify(next) }; } });
   const deck = home.create('Loop');
   const after = await home.chat(deck.id, { generation: deck.generation, message: 'Find a board wipe.' });

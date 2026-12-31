@@ -13,7 +13,6 @@ import { aetherVialStatus, cardManaValue, isCreatureCard } from './static-facts.
 
 export const SCHEDULER_MODES = ['off', 'shadow'];
 export const POLICY_MODES = ['shadow', 'filtered']; // 'enforced' reserved for Warden integration
-export const KNOWLEDGE_ROUTING_MODES = ['both', 'planner_only'];
 export const WIRESTEVE_VERSION = 'wiresteve-v1';
 
 const norm = s => String(s ?? '').trim().toLowerCase();
@@ -626,9 +625,6 @@ export function resolvePolicies(ledger, p, {
   snapshotId = null,
   gameSeq = null,
   policyMode = 'shadow',
-  knowledgeRouting = 'both',
-  deckMemoryRevision = null,
-  knowledgeRevisions = null,
 } = {}) {
   if (!ledger?.commander) return null;
   const policies = ledger.entries.filter(e => e.type === 'policy' && e.status === 'active');
@@ -725,7 +721,6 @@ export function resolvePolicies(ledger, p, {
   return {
     resolver_version: WIRESTEVE_VERSION,
     policy_mode: policyMode,
-    knowledge_routing: knowledgeRouting,
     observed: {
       decisions: dTypes ?? [],
       phases: phases ?? [],
@@ -736,8 +731,6 @@ export function resolvePolicies(ledger, p, {
       snapshot_id: snapshotId ?? situationCurrent?.snapshot_id ?? null,
       game_seq: gameSeq ?? situationCurrent?.game_seq ?? null,
       ledger_revision: ledger.revision ?? 1,
-      deck_memory_revision: deckMemoryRevision,
-      knowledge_revisions: knowledgeRevisions,
     },
     observed: {
       decision_types: dTypes,

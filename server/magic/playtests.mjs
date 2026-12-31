@@ -4,7 +4,7 @@
 // or dismisses them. Nothing here changes the deck.
 //
 // Versioned (Brad, 2026-12-20): every question keeps its revisions. The first is the original and is never edited: it
-// records the deck version and generation it was asked on, the memories it cites, and its criteria. A revision is a
+// records the deck version and generation it was asked on, and its criteria. A revision is a
 // new entry that says how many games had been counted when it was made, so the goalposts can't move unseen.
 // Games count for a question only when the list they played is known and held all its cards; the rest are reported.
 import { DEFAULT_PROBES, key, measure, PROBES, phrase, summarize } from './probes.mjs';
@@ -28,7 +28,7 @@ function deckNames(draft) {
 }
 
 /** A proposed question, checked: its cards are in the deck, its probes exist, and it says what would decide it. */
-export function checkPlaytest(raw, { draft, memoryIds = [], board = [] } = {}) {
+export function checkPlaytest(raw, { draft, board = [] } = {}) {
   const reasons = [];
   const names = deckNames(draft);
   const question = text(raw?.question, 300);
@@ -56,11 +56,10 @@ export function checkPlaytest(raw, { draft, memoryIds = [], board = [] } = {}) {
   // A question no probe fits is judgment: it gets the decisions where its cards were involved.
   if (!probes.length) for (const card of cards.slice(0, 3)) probes.push({ probe: 'decisions_with', card });
   if (!probes.length) reasons.push('A playtest needs cards or probes to measure it.');
-  const memories = (Array.isArray(raw?.memories) ? raw.memories : []).map(id => text(id, 20)).filter(id => memoryIds.includes(id));
   const revises = raw?.revises ? text(raw.revises, 10) : null;
   if (revises && !board.some(entry => entry.id === revises)) reasons.push(`There is no playtest ${revises} to revise.`);
   if (!revises && board.some(entry => entry.status !== 'dismissed' && key(current(entry).question) === key(question))) reasons.push('That question is already on the deck.');
-  return { ok: !reasons.length, reasons, question: { question, cards, probes, supports_if: supports, weakens_if: weakens, memories }, revises };
+  return { ok: !reasons.length, reasons, question: { question, cards, probes, supports_if: supports, weakens_if: weakens }, revises };
 }
 
 export const current = entry => entry.revisions.at(-1);
@@ -124,7 +123,7 @@ export function playtestResults(deck, games, ctx) {
     const status = entry.status === 'tracking' && missing.length ? 'paused' : entry.status;
     return {
       id: entry.id, status, ...(entry.note && { note: entry.note }), ...(missing.length && { paused: `${missing.join(', ')} left the deck, so new games can't answer it.` }),
-      question: now.question, cards: now.cards, supports_if: now.supports_if, weakens_if: now.weakens_if, memories: now.memories,
+      question: now.question, cards: now.cards, supports_if: now.supports_if, weakens_if: now.weakens_if,
       asked: { at: first.at, by: first.by, on: first.asked_on }, revisions: entry.revisions,
       revised: entry.revisions.length > 1 ? { times: entry.revisions.length - 1, after_games: now.games_so_far, original: { question: first.question, supports_if: first.supports_if, weakens_if: first.weakens_if } } : null,
       games: counted.length, before, unknown, without, enough: counted.length >= MIN_GAMES,
@@ -176,69 +175,15 @@ export function playtestReadsFrom(answer) {
 export const PLAYTEST_PROMPT = [
   'playtests lists the deck\'s open questions and what its game records show for each. "every game" lists what every game measures. Each count names its evidence when it is not a recorded event: [estimate] is worked out from the record (mana counts lands and permanents whose text says "Add"), [last recorded snapshot] is read from a board snapshot, [the record can\'t tell] is unknown. Never state an estimate or a snapshot as a recorded fact, and quote counts as they are: a few games are too few to tell.',
   'Judge a card by its opportunities, not its raw casts: how often it was drawn, how often it was affordable [estimate], and what was cast instead on the turns it waited.',
-  'When you list assumptions to test, or Brad asks what to track, propose them as playtests: {"reply":"…","playtests":[{"question":"Does Darksteel Monolith arrive early enough to matter?","cards":["Darksteel Monolith"],"probes":[{"probe":"opportunity","card":"Darksteel Monolith"},{"probe":"card_timeline","card":"Darksteel Monolith"}],"supports_if":"cast by his turn 6 in most games it is drawn","weakens_if":"it waits in hand on affordable turns, or arrives after turn 8","memories":["m12"]}]}. Cards must be in the deck. memories cites deckMemories ids the question comes from. A question no probe fits gets the decisions to read.',
+  'When you list assumptions to test, or Brad asks what to track, propose them as playtests: {"reply":"…","playtests":[{"question":"Does Darksteel Monolith arrive early enough to matter?","cards":["Darksteel Monolith"],"probes":[{"probe":"opportunity","card":"Darksteel Monolith"},{"probe":"card_timeline","card":"Darksteel Monolith"}],"supports_if":"cast by his turn 6 in most games it is drawn","weakens_if":"it waits in hand on affordable turns, or arrives after turn 8"}]}. Cards must be in the deck. A question no probe fits gets the decisions to read.',
   'To change a question, propose it again with "revises":"p1". The original stays on record and Brad sees both, with how many games had been counted: never change the criteria to fit the results so far.',
   'When you read the counts of a tracked question, add "playtestReads":[{"playtest":"p1","read":"supported|weakened|inconclusive","why":"what in the counts says so"}]. Your read is your belief; it changes nothing.',
 ];
 
 // ── Hypotheses (Workshop 11, 2026-12-20) ─────────────────────────────────────────────────────────────────────────
-// A playtest is a hypothesis with an id from the moment it is filed. Its beliefs live in Deck Memory, linked by that id
-// (carried in the memory's catalog check, which proposals, facts and deck-memory revisions all keep). The roles are
-// Brad's: Steve formulates and interprets, the runtime collects evidence, Brad alone changes a belief's validation
-// status. A link is never made from card names alone: one card can carry several distinct hypotheses.
+// A playtest is a hypothesis with an id from the moment it is filed. The roles are Brad's:
+// Steve formulates and interprets, the runtime collects evidence, Brad alone gives the verdict.
 export const VERDICTS = { supported: '✓ Supported', refuted: '✗ Refuted', testing: '⏳ Keep testing' };
-export const VERDICT_STATUS = { supported: 'supported_in_play', refuted: 'refuted_in_play', testing: 'untested_hypothesis' };
-
-/** The hypotheses filed in the given Brew turns (matched by the turn's timestamp), at the revision filed there. */
-export function hypothesesFiled(deck, timestamps) {
-  const at = new Set(timestamps.filter(Boolean));
-  const found = [];
-  for (const entry of deck?.playtests ?? []) {
-    const rev = [...entry.revisions].reverse().find(r => at.has(r.at));
-    if (rev) found.push({ id: entry.id, revision: rev.revision, question: rev.question, cards: rev.cards, at: rev.at });
-  }
-  return found;
-}
-
-/**
- * Checks the hypothesis each extracted belief claims. A link holds only when the id was filed in a turn the belief
- * quotes, the belief names one of its cards (when it has any), and no other belief claims the same id. Anything less
- * is left unlinked, with a note for review. Returns the proposals with hypothesis: { id, revision } or without it.
- */
-export function linkHypotheses(proposals, filed, deckId, notes = []) {
-  const byId = new Map(filed.map(h => [h.id, h]));
-  const claims = new Map();
-  for (const item of proposals) {
-    const id = typeof item.hypothesis === 'string' ? item.hypothesis.trim() : null;
-    if (id) claims.set(id, [...(claims.get(id) ?? []), item]);
-  }
-  return proposals.map(item => {
-    const { hypothesis: claimed, ...rest } = item;
-    const id = typeof claimed === 'string' ? claimed.trim() : null;
-    if (!id) return rest;
-    const h = byId.get(id);
-    const quotedAt = new Set((item.evidence ?? []).map(e => e.turn?.timestamp));
-    const names = new Set((item.cardNames ?? []).map(key));
-    const why = !h ? `${id} was not filed in this conversation`
-      : !quotedAt.has(h.at) ? `it quotes no turn where ${id} was filed`
-        : h.cards.length && !h.cards.some(card => names.has(key(card))) ? `it names none of ${id}'s cards`
-          : claims.get(id).length > 1 ? `${claims.get(id).length} beliefs claimed ${id}` : null;
-    if (why) {
-      notes.push({ fact: String(item.fact ?? '').slice(0, 200), why: `Left unlinked from ${id} for review: ${why}.` });
-      return { ...rest, hypothesisNote: `Steve tied this to ${id}, but ${why}; link it by hand if it belongs.` };
-    }
-    return { ...rest, hypothesis: { deck: deckId, id, revision: h.revision } };
-  });
-}
-
-/** The hypothesis link, folded into a proposal's catalog check (created for a belief that names no catalog card). */
-export function withHypothesisCheck(item) {
-  if (!item.hypothesis && !item.hypothesisNote) return item;
-  const { hypothesis, hypothesisNote, ...rest } = item;
-  const check = rest.catalogCheck ?? { claim: 'strategic', status: 'hypothesis', note: 'A strategic judgment, kept as Steve’s hypothesis; nothing in it is checked against the cards.' };
-  return { ...rest, catalogCheck: { ...check, ...(hypothesis && { hypothesis }), ...(hypothesisNote && { hypothesisNote }) } };
-}
-
 /**
  * Brad's verdict on a hypothesis, recorded with the revision it judges and the evidence as it stood: the games
  * counted, the conditions they were played under, and the counts. Supported means supported under those conditions.

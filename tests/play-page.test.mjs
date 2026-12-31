@@ -137,14 +137,14 @@ async function table(t) {
     if (name === 'get_game_state') return { available: true, snapshot_id: 1, turn: 1, phase: 'Precombat Main', step: 'Precombat Main', active_player: 'Brad', players: board('Brad', 'Steve', 'BRAD CARD'), stack: [], combat: [] };
     return {};
   } };
-  const opened = [], filed = [], waits = [];
+  const opened = [], waits = [];
   const runtime = createMagicRuntime({ dir, prepareWorkshopDeck: (item, folder) => workshopDeckFile(item, folder, printings),
     openPair: async o => { opened.push(o); return { url: 'http://localhost:19000/mcp', stevenUrl: `http://localhost:${STEVEN_PORT}/mcp`, terminalFile: null, close: async () => {}, endMatch: async () => release() }; },
     bridgeFactory: (url, opts) => { waits.push(opts?.timeoutMs); return url.includes(String(STEVEN_PORT)) ? brad : steve; },
     callModel: async ({ messages }) => ({ content: messages[0].content.includes('goals and plans') ? '{"ops":[]}' : '{"choice":"p8","why":"Land drop"}' }),
-    fileGame: async id => { filed.push(id); }, pairStallMs: 1 });
-  const input = { mode: 'knowledge', run_mode: 'coaching', launch: true, file: true, opponent: 'brad', rules: false };
-  return { dir, home, saved, runtime, opened, filed, waits, start: () => runtime.start(input, { deck, opponent: deck, emptyMemory: true }) };
+    pairStallMs: 1 });
+  const input = { mode: 'knowledge', run_mode: 'coaching', launch: true, opponent: 'brad', rules: false };
+  return { dir, home, saved, runtime, opened, waits, start: () => runtime.start(input, { deck, opponent: deck}) };
 }
 
 test('a whole game: freeze, peek, flag, a clicked move, a result, and no pooled record', async t => {
@@ -182,7 +182,6 @@ test('a whole game: freeze, peek, flag, a clicked move, a result, and no pooled 
   const meta = JSON.parse(fs.readFileSync(path.join(folder, 'meta.json'), 'utf8'));
   assert.equal(meta.opponent, 'brad');
   assert.equal(meta.run_mode, 'benchmark');
-  assert.deepEqual(g.filed, []);
   assert.deepEqual(g.home.detail(g.saved.id).games, [], 'the deck’s record ignores it');
 });
 

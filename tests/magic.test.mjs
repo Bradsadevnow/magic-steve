@@ -130,8 +130,8 @@ test('a nomination carries the reason on its own line, newlines squashed', () =>
 
 // ---- deciding ------------------------------------------------------------------------
 
-test('Planning and Memory are built; Baseline is gone and the rungs above say so', () => {
-  assert.match(systemPrompt('memory'), /What you remember:/);
+test('Planning is built; Baseline is gone and the rungs above say so', () => {
+  assert.equal(systemPrompt('memory'), systemPrompt('planning'), 'the Memory rung plays like Planning now that deck memory is gone (D-058)');
   assert.doesNotMatch(systemPrompt('planning'), /What you remember:/);
   assert.match(systemPrompt('planning'), /Reply with ONE JSON object/);
   assert.throws(() => systemPrompt('baseline'), /unknown mode/);
@@ -435,10 +435,10 @@ test('env 2: a permanent in a target list says whose it is', async () => {
   assert.match(text, /Burnout Bashtronaut \(1\/1, your permanent\) -> "p12"\n  Llanowar Elves \(1\/1, Mage's permanent\) -> "p36"/);
 });
 
-test('modular decision prompt routes by structured types, separates planning/memory, falls back on unknown, and preserves monolithic control', () => {
+test('modular decision prompt routes by structured types, separates planning, falls back on unknown, and preserves monolithic control', () => {
   const mulligan = assembleDecisionSystemPrompt(
     { action_type: 'GAME_MULLIGAN', response_type: 'boolean', message: 'Mulligan down to 6?' },
-    { mode: 'knowledge', commander: true, planningOn: false, hasMemories: false, hasKnowledge: false, promptMode: 'modular' },
+    { mode: 'knowledge', commander: true, planningOn: false, promptMode: 'modular' },
   );
   assert.equal(mulligan.meta.prompt_library_version, 1);
   assert.equal(mulligan.meta.prompt_mode, 'modular');
@@ -446,7 +446,6 @@ test('modular decision prompt routes by structured types, separates planning/mem
   assert.deepEqual(mulligan.meta.selected_modules, ['core', 'commander', 'mulligan']);
   assert.ok(!mulligan.system.includes('blockers:'), 'irrelevant combat format omitted on mulligan');
   assert.ok(!mulligan.system.includes('At the start of each of your turns'), 'planning instructions omitted from decision');
-  assert.ok(!mulligan.system.includes('Things you remember from past games'), 'memory contract omitted when no memories present');
   assert.ok(mulligan.meta.estimated_module_tokens.core > 0);
 
   const blockersTarget = assembleDecisionSystemPrompt(
@@ -454,13 +453,11 @@ test('modular decision prompt routes by structured types, separates planning/mem
       action_type: 'GAME_DECLARE_BLOCKERS',
       choices: [{ id: 'p5', choice_type: 'blocker', target_type: 'permanent' }],
     },
-    { mode: 'knowledge', commander: true, planningOn: true, hasMemories: true, hasKnowledge: true, promptMode: 'modular' },
+    { mode: 'knowledge', commander: true, planningOn: true, promptMode: 'modular' },
   );
   assert.ok(blockersTarget.meta.selected_modules.includes('declare_blockers'));
   assert.ok(blockersTarget.meta.selected_modules.includes('target'));
   assert.ok(blockersTarget.meta.selected_modules.includes('execution_contract'));
-  assert.ok(blockersTarget.meta.selected_modules.includes('memory_contract'));
-  assert.ok(blockersTarget.meta.selected_modules.includes('knowledge_contract'));
 
   const unknown = assembleDecisionSystemPrompt(
     { action_type: 'GAME_MYSTERY_PHASE', response_type: 'weird', choices: [] },
@@ -521,17 +518,9 @@ test('env 10/11: catalog lands count as mana, stack spells show their text, and 
 
 test('context caps: games without them keep the old caps; a pinned config sets each one', async () => {
   const { contextFor } = await import('../server/magic/play.mjs');
-  assert.deepEqual(contextFor(null, true), { decisionMemories: 1, planningMemories: 2, knowledgeNodes: 4, decisionRecentChars: 700, planningRecentChars: 1500 });
-  assert.equal(contextFor(null, false).decisionMemories, 3);
-  assert.deepEqual(contextFor({ decisionMemories: 4, decisionRecentChars: 2500 }, true),
-    { decisionMemories: 4, planningMemories: 2, knowledgeNodes: 4, decisionRecentChars: 2500, planningRecentChars: 1500 });
-});
-
-test('env 12: cited lessons are his claim, checked against the memories his prompt showed', async () => {
-  const { citedLessons } = await import('../server/magic/play.mjs');
-  assert.deepEqual(citedLessons(['m96', 'm7', '96', 'x'], [96, 88]), { lessons_cited: [96], lessons_cited_unknown: [7] });
-  assert.deepEqual(citedLessons(undefined, [96]), {});
-  assert.deepEqual(citedLessons(['m5'], []), { lessons_cited_unknown: [5] });
+  assert.deepEqual(contextFor(null, true), { decisionRecentChars: 700, planningRecentChars: 1500 });
+  assert.deepEqual(contextFor({ decisionRecentChars: 2500 }, true),
+    { decisionRecentChars: 2500, planningRecentChars: 1500 });
 });
 
 test('numeric decisions use the advertised range and stop after one unproductive fallback', async t => {

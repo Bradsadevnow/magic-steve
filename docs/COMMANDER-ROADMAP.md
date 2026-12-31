@@ -1,5 +1,7 @@
 # Commander learning roadmap
 
+**Parked (December 31, 2026).** The learning loop this roadmap was built around is retired ([D-058](DECISIONS.md)). It stays as a record of what was tried and measured; the pages and commands it names for deck memory are gone.
+
 The [experience and retrieval calibration sequence](#experience-and-retrieval-calibration) is the current plan, agreed December 15, 2026. The December 14 sequence below records how the Workshop, deck memory and early Commander tests were built.
 
 | Step | Work | Acceptance |

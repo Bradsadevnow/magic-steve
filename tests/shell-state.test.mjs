@@ -25,7 +25,7 @@ function fakeChannelPair() {
 test('cockpit state defines the six workflow destinations and maps every legacy view', () => {
   assert.deepEqual(WORKSPACES.map((w) => w.id), ['play', 'cognition', 'review', 'workshop', 'laboratory', 'settings']);
   assert.equal(WORKSPACE_BY_VIEW.table, 'play');
-  assert.equal(WORKSPACE_BY_VIEW.knowledge, 'cognition');
+  assert.equal(WORKSPACE_BY_VIEW.cognition, 'cognition');
   assert.equal(WORKSPACE_BY_VIEW['memory-dreams'], 'review');
   assert.equal(WORKSPACE_BY_VIEW.workshop, 'workshop');
   assert.equal(WORKSPACE_BY_VIEW.nerdstats, 'laboratory');

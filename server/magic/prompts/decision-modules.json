@@ -18,20 +18,10 @@
       "standardText": "Add \"serves\" to your reply: the id of the active plan this move carries out, like \"serves\": \"plan2\", or \"serves\": \"none\". The board comes first: active plans guide you, they don't bind you.",
       "sequencesText": "The game goal is to win. A strategy is your current route to victory. An objective is what the board should look like. A sequence is what you mean to do, in order. Policies are rules that apply for now. Your action is a single legal engine choice, and available mana, timing, and targets constrain what you can do.\n\n=== SEQUENCE === shows your next step and the choice that starts it. Choosing it is the usual play. The answers that step already fixes, like the land to fetch or the target you named, are then given for you. It is your plan, not an order: a threat, a better play or a changed board comes first, and when PRESSURE says you are in danger, don't take a step that weakens your defence now. Choosing something else leaves the sequence waiting. A step is done only when the game shows it. Policies still govern.\n\nAdd \"serves\" with the active sequence or objective ID this action advances, or \"none\". Legal execution and observed outcomes are recorded separately from your reasons.\n\nWhen your reason hinges on a particular visible permanent, life totals, the stack, or combat, include \"depends_on\" as a JSON list of those permanent IDs or the words \"life\", \"stack\", and \"combat\". List only facts your choice relies on.\n\nIf your action deviates from an applicable policy because a higher-priority policy or declared exception applies, include \"exception_request\": {\"policy\": \"policy1\", \"by\": \"policy2\", \"why\": \"...\"}; the runtime verifies precedence and observable conditions independently."
     },
-    "memory_contract": {
-      "layer": "domain",
-      "description": "How to interpret recalled past-game lessons and Brad's coaching when present",
-      "fromFile": "memory.md"
-    },
-    "knowledge_contract": {
-      "layer": "domain",
-      "description": "How to apply recalled domain knowledge principles when present",
-      "text": "Your domain knowledge:\n- Prompts may include a \"DOMAIN KNOWLEDGE\" section with principles you have learned, when they apply, and known exceptions.\n- Prioritize verified domain principles over one-off past anecdotes, while respecting listed exceptions and the live board."
-    },
     "investigation_contract": {
       "layer": "domain",
-      "description": "On-demand investigation protocol for Oracle text, rules, deck memory, domain knowledge, and visible history",
-      "text": "On-demand investigation (optional): if you need card Oracle text, rules, deck memories, domain knowledge, or visible game history before choosing, you may reply ONCE with:\n{\"queries\":[{\"source\":\"oracle|rules|deck_memory|knowledge|history\",\"query\":\"...\"}]}\nOtherwise answer directly with your action JSON."
+      "description": "On-demand investigation protocol for Oracle text, rules, and visible history",
+      "text": "On-demand investigation (optional): if you need card Oracle text, rules, or visible game history before choosing, you may reply ONCE with:\n{\"queries\":[{\"source\":\"oracle|rules|history\",\"query\":\"...\"}]}\nOtherwise answer directly with your action JSON."
     },
     "mulligan": {
       "layer": "situation",

@@ -35,7 +35,7 @@ function fakeBridge(script, { noEvents = false } = {}) {
   };
 }
 
-function setup(t, replies, script, { talk = null, noEvents = false, fileGame = null, beforeReply = null } = {}) {
+function setup(t, replies, script, { talk = null, noEvents = false, beforeReply = null } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'magic-runtime-test-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const bridge = fakeBridge(script, { noEvents });
@@ -50,7 +50,7 @@ function setup(t, replies, script, { talk = null, noEvents = false, fileGame = n
       if (beforeReply) await beforeReply(seen.length);
       return { content: replies.shift(), usage: { prompt_tokens: 10, completion_tokens: 2 } };
     },
-    openTable: async () => { throw new Error('no launching in tests'); }, talk, fileGame,
+    openTable: async () => { throw new Error('no launching in tests'); }, talk,
   });
   return { dir, bridge, seen, updates, runtime };
 }
@@ -429,16 +429,14 @@ test('a game has no game mind (cut 2026-12-13): nothing reads its turns, and no 
   assert.equal('mind' in runtime.history(id), false);
 });
 
-test('a game that ends before XMage records anything is refused: no winner, no result, never filed', async (t) => {
-  let filed = 0;
+test('a game that ends before XMage records anything is refused: no winner, no result', async (t) => {
   const { dir, runtime } = setup(t, ['{"choice": "p8", "why": "land"}'], [decision(1), { game_over: true }],
-    { noEvents: true, fileGame: async () => { filed += 1; return { ok: true }; } });
-  await runtime.start({ mode: 'planning', file: true });
+    { noEvents: true });
+  await runtime.start({ mode: 'planning' });
   await runtime.current().done;
   const g = runtime.snapshot().game;
   assert.equal(g.status, 'failed');
   assert.match(g.error, /before XMage recorded anything/);
-  assert.equal(filed, 0, 'never filed into his memory');
   const folder = path.join(dir, g.id);
   assert.ok(fs.existsSync(path.join(folder, 'failed.json')));
   assert.ok(!fs.existsSync(path.join(folder, 'result.json')), 'the summary never counts it');
@@ -530,53 +528,6 @@ test('an empty Mage-Ring storage payment is refused before crossing the bridge',
   await runtime.current().done;
   assert.deepEqual(bridge.moves, [{ choice: 'p46' }, { choice: '0' }]);
   assert.match(seen.at(-1).at(-1).content, /zero mana \(0 storage counters\).*cannot finish paying/);
-});
-
-test('the Memory rung recalls at planning and at each decision, shows only matches, and records what it recalled', async (t) => {
-  const asked = [];
-  const judged = [];
-  const memory = (id, fact, category, score) => ({ memory: { id, fact, category }, detail: { id, bucket: score ? 'topic' : 'linked', score, matchedWords: [] } });
-  const pool = [memory(7, 'Brad: cast Boros Charm for 4 damage when nothing can connect.', 'instruction', 9), memory(3, 'Steve likes Burst Lightning.', 'preference', 2), memory(5, 'A linked note with nothing in common.', 'experience', 0)];
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'magic-runtime-test-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const seen = [];
-  const replies = ['{"choice": "p8", "why": "land"}'];
-  const runtime = createMagicRuntime({
-    dir, bridgeFactory: () => fakeBridge([decision(1), { game_over: true }]), resolveModel: async () => 'fake-model',
-    callModel: async ({ messages }) => {
-      seen.push(messages);
-      if (messages[0].content.startsWith(planningSystemPrompt())) return { content: '{"ops": []}', usage: {} };
-      if (messages[0].content.startsWith('You read a Magic player')) {
-        judged.push(messages[1].content);
-        return { content: '{"pairs": [{"i": 1, "reasoning": "no Boros Charm here", "followed": "not_relevant"}, {"i": 2, "reasoning": "he played the land", "followed": "no"}]}', usage: {} };
-      }
-      return { content: replies.shift(), usage: {} };
-    },
-    lessonsFile: path.join(dir, 'lessons.jsonl'),
-    recall: async (text) => { asked.push(text); return { candidates: 3, strategy: 'keywords', memories: pool.map((x) => x.memory), details: pool.map((x) => x.detail), skipped: [], displaced: [] }; },
-  });
-  await runtime.start({ mode: 'memory' });
-  await runtime.current().done;
-  assert.equal(asked.length, 2, 'one recall for the planning call, one for the decision');
-  assert.match(asked[0], /Burst Lightning\. Mountain/);
-  assert.match(asked[1], /^Play spells and abilities\. Burst Lightning\. Mountain$/);
-  const [planCall, decisionCall] = seen;
-  assert.match(planCall[0].content, /What you remember:/);
-  assert.match(planCall[1].content, /^Things you remember from past games:\n- \[m7\] Brad taught you: Brad: cast Boros Charm for 4 damage when nothing can connect\.\n- \[m3\] You thought after a game: Steve likes Burst Lightning\.\n\nRound 1/);
-  assert.doesNotMatch(decisionCall[1].content, /linked note/, 'a zero-score linked memory is never shown');
-  const g = runtime.history(runtime.snapshot().game.id);
-  assert.equal(g.recalls.length, 2);
-  assert.deepEqual(g.recalls.map(r => [r.kind, r.n, r.at_decision]), [['planning', 1, 1], ['decision', 1, 1]]);
-  assert.deepEqual(g.recalls[1].shown, [7, 3]);
-  assert.ok(decisionCall[1].content.includes(g.recalls[1].injected_text));
-  assert.equal(g.recalls[1].selected.find(r => r.id === 5).injected, false);
-  assert.deepEqual(g.decisions[0].recall.shown, [7, 3]);
-  const result = JSON.parse(fs.readFileSync(path.join(dir, runtime.snapshot().game.id, 'result.json'), 'utf8'));
-  assert.deepEqual(result.totals.memory, { recalls: 2, shown: 4, distinct: 2, recalled: { 7: 2, 3: 2 } });
-  // No post-game "did he follow it?" judging (retired 2026-12-15, Brad: "that's theater"): no call, no ledger rows.
-  assert.equal(judged.length, 0, 'no judging call after the game');
-  assert.equal(fs.existsSync(path.join(dir, 'lessons.jsonl')), false);
-  assert.ok(!runtime.snapshot().lessons);
 });
 
 // Environment 79 (Brad, 2026-12-23): Slaughter the Strong, answered once. The table sends each kept creature, finishes

@@ -22,9 +22,13 @@ Updated December 31, 2026. Resume in the **Magic Steve** checkout on branch `age
 - **Fixed as environment 118:** level up's cost was counted again from its reminder text, `"auto_tap": true` alone was refused as a broken plan, and a refusal that said to leave the plan out was followed by one that forbade it. The first two together lost a main phase. Needs a server restart, no bridge change.
 - **Not checked:** a pod over MCP in real XMage, and environment 118 in a live game.
 
+**Deck memory is retired (December 31, environment 122, Workshop 13), committed, not pushed; needs a server restart, no bridge change.** What went and what stayed: [Deck memory is retired](MAGIC.md#deck-memory-is-retired), [D-058](DECISIONS.md).
+- **Where the old notes are:** still in `data/steve.db`, read by nothing. The full copy is `data/backups/2026-12-31-before-retiring-deck-memory/`.
+- **Checked:** all 1,118 tests (the drop from 1,224 is the retired tests). In the browser, on a copy of the server with made-up memories and two real game records, every cockpit page opened with no errors and none of the retired names. Two test files were taking each other's port when run side by side; each has its own range now.
+- **Not checked:** environment 122 in a live game, and the cockpit on Brad's real data after a restart. Until the restart, the old server is serving the new pages, so a few buttons may disagree.
+
 **Agent memory is built (December 31, environment 121), committed; needs a server restart, no bridge change of its own.** What it does: [What players remember](MAGIC.md#what-players-remember) and [Episode files](MAGIC.md#episode-files).
 - **Decided (Brad):** the players are characters in a show, so memory is about people and shared history, not Magic lessons. About 100 notes each, real recall, each player tends its own. Blender, voices and editing are a project of their own that reads the episode files.
-- **Next, agreed:** retire deck memory in a commit of its own (its pages, extraction, review queue, brew notes in prompts and the shared Magic principles). Save a full copy first. Deck and card stats, ratings, records and the Workshop stay.
 - **Craig:** the local model's player is called Craig; the ID is still `gemma`. CraigTwo (`craigtwo`) is a second player on the same model.
 - **Checked:** all 1,224 tests. With the real embedding model on made-up notes, three callbacks came back and seven dull lines brought back nothing. The memory page was looked at with made-up notes.
 - **Not checked:** a live game: whether players tend their notes well, whether Craig can manage the longer look back, and a real episode file.

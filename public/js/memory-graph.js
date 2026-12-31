@@ -322,7 +322,6 @@ export class MemoryGraph {
       this.hiddenRelations = new Set(Array.isArray(saved) ? saved.filter(relation => relation in RELATIONS) : []);
     } catch { this.hiddenRelations = new Set(); }
     this.matching = new Set();
-    this.scope = { deckId: null, branch: 'main' };
     this.heat = 1;
     this.glitter = [];
     this.bursts = [];
@@ -380,7 +379,7 @@ export class MemoryGraph {
     this.byId = new Map(all.map(memory => [memory.id, memory]));
     this.matching = new Set(items.map(memory => memory.id));
     this.reactions = new Map(all.map(memory => [memory.id, memoryFeelings(memory).feelings]));
-    this.sides = new Map(all.map(memory => [memory.id, memory.about === 'deck' ? 'deck' : (memory.about === 'steve' ? 'steve' : 'user')]));
+    this.sides = new Map(all.map(memory => [memory.id, memory.about === 'steve' ? 'steve' : 'user']));
     const sidesChanged = this.sideSignature !== (this.sideSignature = [...this.sides].map(([id, side]) => `${id}${side[0]}`).join());
     if (this.reactionFocus && !all.some(memory => this.reactions.get(memory.id).includes(this.reactionFocus))) this.reactionFocus = null;
     this.links = links.filter(link => this.byId.has(link.from) && this.byId.has(link.to));
@@ -536,13 +535,9 @@ export class MemoryGraph {
     this.ui.sky.hidden = !map;
     this.list.hidden = map;
     const approved = this.links.filter(link => link.status === 'approved').length;
-    // Guests (memories from another view that a link reaches) aren't counted as this view's own.
-    const own = this.all.filter(memory => !memory.guest).length;
-    const shownOwn = this.items.filter(memory => !memory.guest).length;
-    const filtered = shownOwn !== own;
-    const guests = this.all.length - own;
+    const filtered = this.items.length !== this.all.length;
     this.ui.status.textContent = this.all.length
-      ? `${filtered ? `${shownOwn} of ` : ''}${own} ${own === 1 ? 'memory' : 'memories'} · ${approved} ${approved === 1 ? 'link' : 'links'}${guests ? ` · ${guests} linked from elsewhere` : ''}`
+      ? `${filtered ? `${this.items.length} of ` : ''}${this.all.length} ${this.all.length === 1 ? 'memory' : 'memories'} · ${approved} ${approved === 1 ? 'link' : 'links'}`
       : 'No memories yet';
     this.ui['sky-hint'].textContent = !this.all.length ? 'Steve’s sky fills in as you approve memories.'
       : filtered && !this.items.length ? 'No memories match these filters.'
@@ -620,15 +615,8 @@ export class MemoryGraph {
 
   renderList() {
     this.list.innerHTML = '';
-    if (this.scope?.deckId) {
-      const memories = this.items.filter(memory => !memory.guest);
-      if (!memories.length) return;
-      this.list.append(this.element('p', 'memory-list-heading memory-list-heading--steve', `Deck memories · ${memories.length}`));
-      for (const memory of memories) this.list.append(this.listCard(memory));
-      return;
-    }
     for (const [side, heading] of [['user', 'About you'], ['steve', 'About Steve']]) {
-      const memories = this.items.filter(memory => !memory.guest && (memory.about === 'steve' ? 'steve' : 'user') === side);
+      const memories = this.items.filter(memory => (memory.about === 'steve' ? 'steve' : 'user') === side);
       if (!memories.length) continue;
       const label = this.element('p', `memory-list-heading memory-list-heading--${side}`, `${heading} · ${memories.length}`);
       this.list.append(label);
@@ -856,8 +844,7 @@ export class MemoryGraph {
       if (memory.reason) row.append(this.element('p', 'memory-resting-reason', memory.reason));
       const back = this.button('✨ Bring back', async () => {
         back.disabled = true;
-        const body = this.scope?.deckId ? { deckId: this.scope.deckId, branch: this.scope.branch || 'main' } : null;
-        await this.request(`/api/memory/${memory.id}/revive`, 'POST', body, message => { back.disabled = false; back.textContent = message; });
+        await this.request(`/api/memory/${memory.id}/revive`, 'POST', null, message => { back.disabled = false; back.textContent = message; });
       }, 'btn sm quiet');
       row.append(back);
       list.append(row);
@@ -888,19 +875,6 @@ export class MemoryGraph {
       popup.append(chips);
     }
     popup.append(this.element('p', 'memory-popup-fact', memory.fact));
-    // Hypotheses (Workshop 11): the playtest this deck belief is linked to, and Brad's verdict under the conditions tested.
-    if (memory.hypothesis) {
-      const h = memory.hypothesis;
-      const verdict = h.verdict ? { supported: '✓ supported in play', refuted: '✗ refuted in play', testing: '⏳ still testing' }[h.verdict.verdict] : '🧪 untested in play';
-      const tag = this.element('p', `memory-hypothesis-tag is-${h.verdict?.verdict ?? 'untested'}`, `🔬 Hypothesis ${h.id} · ${verdict}${h.verdict ? ` (revision ${h.verdict.revision}, ${h.verdict.games} games)` : ''}`);
-      tag.title = 'Its evidence is on the Workshop’s 🔬 Playtests tab. A verdict holds under the conditions it judged.';
-      popup.append(tag);
-    }
-    if (memory.guest) {
-      const home = memory.guestDeck?.startsWith('workshop:') ? 'a Workshop deck’s memory' : memory.guestDeck ? `the ${memoryLabel(memory.guestDeck.replace(/^deck-/u, ''))} deck’s memory` : 'Steve’s general memory';
-      popup.append(this.element('p', 'memory-popup-guest', `↗ Lives in ${home}; here because it’s linked to a memory here.`));
-    }
-
     const mine = linksOf(this.links, memory.id);
     const section = this.element('section', 'memory-links');
     const merging = this.merges.filter(merge => merge.ids.includes(memory.id));
@@ -1367,12 +1341,10 @@ export class MemoryGraph {
     ctx.globalAlpha = 1;
   }
 
-  /** A soft title under each constellation: About you, About Steve (or Deck memory in deck scope). */
+  /** A soft title under each constellation: About you, About Steve. */
   paintRegions(screen, lit) {
     const ctx = this.ctx;
-    const regions = this.scope?.deckId
-      ? [['deck', 'Deck memory', STEVE_CORE]]
-      : [['user', 'About you', '#bae6fd'], ['steve', 'About Steve', STEVE_CORE]];
+    const regions = [['user', 'About you', '#bae6fd'], ['steve', 'About Steve', STEVE_CORE]];
     for (const [side, text, color] of regions) {
       // Placed under the whole constellation, so a chosen star doesn't pull its title away.
       const points = [...this.sides].filter(([id, s]) => s === side && screen.has(id) && this.matching.has(id) && lit(id) > 0).map(([id]) => screen.get(id));
@@ -1607,14 +1579,13 @@ export class MemoryGraph {
       const [primary, secondary] = this.reactions.get(id) || [];
       const color = reactionColor(primary);
       const loner = !this.degree(id);
-      const guest = this.byId.get(id)?.guest;
       // A soft glow, about 30% richer than the calm pass (Brad, 2026-12-10), still small enough that neighbours don't add up to white.
       const glow = r * (hovered || isSelected ? 4 : loner ? 2 : 2.4) * pulse;
       const halo = ctx.createRadialGradient(x, y, 0, x, y, glow);
       halo.addColorStop(0, hovered || isSelected ? color : `${color}e6`);
       halo.addColorStop(0.35, hovered || isSelected ? `${color}4d` : `${color}33`);
       halo.addColorStop(1, `${color}00`);
-      ctx.globalAlpha = alpha * (loner && !hovered && !isSelected ? 0.6 : 1) * (guest && !hovered && !isSelected ? 0.55 : 1);
+      ctx.globalAlpha = alpha * (loner && !hovered && !isSelected ? 0.6 : 1);
       ctx.fillStyle = halo;
       ctx.beginPath();
       ctx.arc(x, y, glow, 0, Math.PI * 2);
@@ -1627,20 +1598,6 @@ export class MemoryGraph {
         this.sparkle(x + Math.cos(angle) * orbit, y + Math.sin(angle) * orbit, Math.max(2.4, r * 0.42), reactionColor(secondary), alpha * 0.9);
         ctx.globalAlpha = alpha;
       }
-      if (guest) {
-        // A guest from another view wears a slow dashed ring, a visitor rather than one of this sky's own.
-        ctx.save();
-        ctx.strokeStyle = '#d9b8ff';
-        ctx.globalAlpha = alpha * 0.7;
-        ctx.lineWidth = 1.2;
-        ctx.setLineDash([3, 4]);
-        ctx.lineDashOffset = this.reduced ? 0 : -t * 6;
-        ctx.beginPath();
-        ctx.arc(x, y, r * 1.9, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.restore();
-        ctx.globalAlpha = alpha;
-      }
       if (isSelected) {
         ctx.strokeStyle = '#ffffff';
         ctx.globalAlpha = alpha * 0.6;
@@ -1650,7 +1607,7 @@ export class MemoryGraph {
         ctx.stroke();
         ctx.globalAlpha = alpha;
       }
-      const steve = this.sides.get(id) === 'steve' || this.sides.get(id) === 'deck';
+      const steve = this.sides.get(id) === 'steve';
       ctx.fillStyle = steve ? STEVE_CORE : '#fff3ff';
       ctx.beginPath();
       ctx.arc(x, y, Math.max(1.4, r * 0.42), 0, Math.PI * 2);
@@ -1696,7 +1653,7 @@ export class MemoryGraph {
       const memory = this.byId.get(id);
       if (!memory) continue;
       const { x, y } = screen.get(id);
-      const text = clip(`${memory.guest ? '↗ ' : ''}${memoryTitle(memory)}`);
+      const text = clip(`${memoryTitle(memory)}`);
       const big = id === this.selected;
       ctx.font = `${big ? 15 : 12}px "Trebuchet MS", ui-rounded, system-ui, sans-serif`;
       ctx.textAlign = 'center';

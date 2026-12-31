@@ -15,16 +15,10 @@ test('Commander batch pins both lists, stops at a game boundary, and persists it
   let game;
   let finish;
   let launches = 0;
-  let currentRevision = 0;
   const deps = {
     directory: () => root,
     workshop: { commanderChoices: () => [], resolveCommander: () => deck },
     pinPilot: async provider => ({ provider, model: 'Test Gemma', thinking: true, maxTokens: 4096 }),
-    snapshotKnowledge: () => [{ id: 'elves', revision: 2 }],
-    readDeckMemory: args => {
-      assert.deepEqual(args, { deckId: 'workshop:elf', branch: 'main' });
-      return { revision: currentRevision };
-    },
     prepare: () => {
       const file = path.join(root, 'elf.dck');
       fs.writeFileSync(file, 'Elf deck');
@@ -34,17 +28,10 @@ test('Commander batch pins both lists, stops at a game boundary, and persists it
       current: () => game,
       async start(input, table) {
         launches++;
-        assert.deepEqual(table.library, [{ id: 'elves', revision: 2 }]);
         assert.equal(table.files.deck.sha256, table.files.opponent.sha256);
         assert.equal(table.pilot.model, 'Test Gemma');
-        if (input.run_mode === 'coaching') {
-          assert.equal(input.file, !input.calibration);
-          return table;
-        }
+        if (input.run_mode === 'coaching') return table;
         assert.equal(input.run_mode, 'benchmark');
-        assert.equal(input.file, false);
-        assert.equal(table.emptyMemory, false);
-        assert.equal(table.pinnedRevision, 4);
         game = { id: 'test-game', busy: true, done: new Promise(resolve => {
           finish = () => {
             Object.assign(game, { busy: false, status: 'finished',
@@ -57,12 +44,8 @@ test('Commander batch pins both lists, stops at a game boundary, and persists it
     },
   };
   const runs = createCommanderRuns(deps);
-  const untrained = await runs.deal(input);
-  assert.equal(untrained.emptyMemory, true);
-  assert.equal(untrained.pinnedRevision, 0);
-  currentRevision = 4;
-  const run = await runs.start({ ...input, run: 'benchmark', memory: 'empty', memory_branch: 'old-experiment', memory_revision: 1 });
-  currentRevision = 5;
+  await runs.deal(input);
+  const run = await runs.start({ ...input, run: 'benchmark', deck_memory: 'latest', shared: true });
   await assert.rejects(runs.deal(input), /busy/);
   runs.stop();
   assert.equal(runs.list()[0].status, 'stopping');
@@ -72,32 +55,20 @@ test('Commander batch pins both lists, stops at a game boundary, and persists it
   assert.equal(stored.id, run.id);
   assert.equal(stored.status, 'stopped');
   assert.equal(launches, 2);
-  assert.deepEqual(stored.setup, { format: 'commander', ...input, opponent_pilot: 'xmage', run: 'benchmark', rules: Boolean(loadRules()), shared: true, deck_memory: 'latest', review: true, tactical_review: 'both' });
+  assert.deepEqual(stored.setup, { format: 'commander', ...input, opponent_pilot: 'xmage', run: 'benchmark', rules: Boolean(loadRules()), review: true, tactical_review: 'both' }, 'the retired deck memory switches are not kept');
   assert.equal(stored.settings.tactical_review, 'both');
-  assert.deepEqual(stored.settings.deck_memory, { mode: 'pinned', deck_id: 'workshop:elf', branch: 'main', revision: 4 });
-  assert.deepEqual(stored.settings.knowledge_revisions, [{ id: 'elves', revision: 2 }]);
   assert.equal(stored.games.length, 1);
   assert.equal(stored.games[0].status, 'completed');
   assert.equal(stored.games[0].decision_tokens, 20);
   assert.equal(stored.games[0].planning_tokens, 12);
   assert.ok(stored.settings.recall_config, 'pinned recall_config is recorded on run settings');
-  assert.equal(stored.settings.recall_config.algorithm, 'situated');
-
-  // deck_memory "empty" plays without the deck's memory although it has revision 5 (2026-12-15).
-  const empty = await runs.deal({ ...input, deck_memory: 'empty' });
-  assert.equal(empty.emptyMemory, true);
-  assert.equal(empty.pinnedRevision, 0);
   await runs.deal({ ...input, calibration: true });
-  assert.equal((await runs.deal(input)).pinnedRevision, 5, 'latest stays the default');
 });
 
-test('a batch reads one knowledge snapshot for every game, so learning mid-batch can\'t change an arm (M-17)', async t => {
+test('a batch pins its prompts and settings once, so a change mid-batch can\'t change an arm (M-17)', async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'steve-commander-freeze-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const deck = { id: 'precon-elf', deckId: 'stock:elven-empire', name: 'Elven Empire', version: 'stock', draft: { commander: 'Lathril' } };
-  let revision = 2;
-  let snapshots = 0;
-  let memoryRevision = 3;
   const recallConfig = { promptMode: 'modular', context: { decisionMemories: 4 } };
   const seen = [];
   let game = null;
@@ -106,41 +77,29 @@ test('a batch reads one knowledge snapshot for every game, so learning mid-batch
     workshop: { commanderChoices: () => [], resolveCommander: () => deck,
       openStock: () => ({ id: 'elf' }) },
     pinPilot: async provider => ({ provider, model: 'Test', thinking: false, maxTokens: 4096 }),
-    snapshotKnowledge: () => { snapshots++; return [{ id: 'k_pressure', revision }]; },
-    readDeckMemory: ({ deckId }) => {
-      assert.equal(deckId, 'workshop:elf');
-      return { revision: memoryRevision };
-    },
     getRecallConfig: () => recallConfig,
     prepare: () => { const file = path.join(root, 'elf.dck'); fs.writeFileSync(file, 'Elf deck'); return file; },
     magic: {
       current: () => game,
       async start(input, table) {
         assert.equal(input.run_mode, 'autonomous');
-        assert.equal(input.file, true, 'file each completed practice game');
         assert.equal(table.deck.deckId, 'workshop:elf');
         assert.equal(table.deck.version, 'stock');
         assert.equal(table.opponent, table.deck);
-        assert.equal(table.pinnedRevision, 3);
         assert.equal(table.recallConfig.context.decisionMemories, 4);
         assert.ok(table.pinnedPrompts.planning);
         seen.push(table);
-        revision += 1;   // a reviewed practice game teaches knowledge while the batch runs
-        memoryRevision += 1;
         recallConfig.context.decisionMemories += 1;
         game = { id: `g${seen.length}`, busy: false, status: 'finished', done: Promise.resolve(),
-          filed: { ok: true, exchangeId: seen.length },
           result: { end_reason: 'player_dead', winner: 'opponent', events: 1 }, totals: { decisions: 1 } };
       },
     },
   });
   const run = await runs.start({ steve: 'elf-v1', opponent: 'mirror', count: 2, run: 'autonomous', provider: 'local', temperature: 0.2 });
   for (let i = 0; i < 300 && runs.busy(); i++) await delay(10);   // the batch rests 1.1 s between games
-  assert.deepEqual(seen.map(table => table.library.map(n => n.revision)), [[2], [2]], 'both games read the original revision');
+  assert.equal(seen.length, 2);
   assert.equal(seen[0].pinnedPrompts, seen[1].pinnedPrompts);
   assert.match(run.settings.prompt_sha256, /^[a-f0-9]{64}$/u);
-  assert.equal(snapshots, 1);
-  assert.deepEqual(runs.list()[0].games.map(({ filed }) => filed.exchangeId), [1, 2]);
 });
 
 test('a four-player pod pins two more stock decks, never Steve\'s or the chosen opponent\'s, and names every bot', async t => {
@@ -158,7 +117,6 @@ test('a four-player pod pins two more stock decks, never Steve\'s or the chosen 
     directory: () => root, random: () => 0,
     workshop: { commanderChoices: () => choices, resolveCommander: ref => decks[ref] },
     pinPilot: async provider => ({ provider, model: 'Test Gemma', thinking: false, maxTokens: 4096 }),
-    snapshotKnowledge: () => [], readDeckMemory: () => ({ revision: 0 }),
     prepare: deck => { const file = path.join(root, `${deck.id}.dck`); fs.writeFileSync(file, deck.name); return file; },
     magic: { current: () => null, async start(input, table) { seated = { input, table }; return table; } },
   });
@@ -183,14 +141,10 @@ function gauntletDeps(root, script) {
     directory: () => root, pause: async () => {},
     workshop: { deckChoices: () => [], resolveDeck: ref => decks[ref] },
     pinPilot: async provider => ({ provider, model: 'Test Gemma', thinking: false, maxTokens: 4096 }),
-    snapshotKnowledge: () => [],
-    readDeckMemory: () => ({ revision: 7 }),
     prepare: deck => { const file = path.join(root, deck.id + '.dck'); fs.writeFileSync(file, deck.id); return file; },
     magic: {
       current: () => game,
       async start(input, table) {
-        assert.equal(input.file, false, 'benchmark games are never filed');
-        assert.equal(table.emptyMemory, true, 'deck memory empty');
         const outcome = script.shift();
         played.push(`${table.deck.id === 'jund' ? '' : table.deck.id + '>'}${table.opponent.id}:${outcome}`);
         if (outcome === 'broke' || outcome === 'no launch') {
@@ -212,7 +166,7 @@ test('a gauntlet plays each opponent best of three, stops a match at two wins, a
   const { played, deps } = gauntletDeps(root, ['win', 'win', 'loss', 'stalled', 'win', 'loss', 'win', 'loss', 'win']);
   const runs = createCommanderRuns(deps);
   const run = await runs.start({ format: 'modern', steve: 'jund', opponents: ['scales', 'tempo', 'burn'], best_of: 3,
-    run: 'benchmark', deck_memory: 'empty', provider: 'local', temperature: 0.2, count: 10 });
+    run: 'benchmark', provider: 'local', temperature: 0.2, count: 10 });
   assert.equal(run.setup.best_of, 3);
   assert.deepEqual(run.setup.opponents, ['scales', 'tempo', 'burn']);
   for (let i = 0; i < 100 && runs.busy(); i++) await delay(50);
@@ -224,7 +178,6 @@ test('a gauntlet plays each opponent best of three, stops a match at two wins, a
   assert.equal(stored.games[3].status, 'interrupted');
   assert.equal(stored.games[3].opponent, 'tempo');
   assert.deepEqual(stored.settings.seats.opponents.map(s => s.name), ['Scales', 'Tempo', 'Burn']);
-  assert.equal(stored.settings.deck_memory.mode, 'empty');
 });
 
 test('a game that breaks under way is replayed and the run goes on; a failed launch or two breaks in a row stop it', async t => {
@@ -233,7 +186,7 @@ test('a game that breaks under way is replayed and the run goes on; a failed lau
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));
     const { played, deps } = gauntletDeps(root, script);
     const runs = createCommanderRuns(deps);
-    await runs.start({ format: 'modern', steve: 'jund', opponents: ['scales', 'tempo'], best_of: 3, run: 'benchmark', deck_memory: 'empty', provider: 'local', temperature: 0.2, count: 10 });
+    await runs.start({ format: 'modern', steve: 'jund', opponents: ['scales', 'tempo'], best_of: 3, run: 'benchmark', provider: 'local', temperature: 0.2, count: 10 });
     for (let i = 0; i < 100 && runs.busy(); i++) await delay(50);
     return { played, stored: createCommanderRuns(deps).list()[0] };
   };
@@ -270,7 +223,7 @@ test('a gauntlet refuses an even match length, a pod and the mirror', async t =>
 test('a roulette plays each of Steve\'s decks against the one opponent, and a matrix plays every pair in order', async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'steve-roulette-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const base = { format: 'modern', run: 'benchmark', deck_memory: 'empty', provider: 'local', temperature: 0.2 };
+  const base = { format: 'modern', run: 'benchmark', provider: 'local', temperature: 0.2 };
   const roulette = gauntletDeps(root, ['win', 'loss', 'stalled', 'win']);
   let runs = createCommanderRuns(roulette.deps);
   const run = await runs.start({ ...base, steves: ['jund', 'burn', 'scales'], opponents: ['tempo'], best_of: 1 });
@@ -302,7 +255,7 @@ test('a repeating run starts its pairings over until stopped, and a run refuses 
   const { played, deps } = gauntletDeps(root, Array(50).fill('win'));
   deps.pause = () => delay(1); // the fake games settle in microtasks; let the test's timers run between them
   const runs = createCommanderRuns(deps);
-  const base = { format: 'modern', run: 'benchmark', deck_memory: 'empty', provider: 'local', temperature: 0.2 };
+  const base = { format: 'modern', run: 'benchmark', provider: 'local', temperature: 0.2 };
   await assert.rejects(runs.start({ ...base, steves: Array.from({ length: 13 }, (_, i) => 's' + i), opponents: Array.from({ length: 12 }, (_, i) => 'o' + i) }), /144 pairings/);
   await assert.rejects(runs.start({ ...base, steves: ['jund'], opponents: ['tempo'], games: 0 }), /1 to 100 games/);
   await runs.start({ ...base, steves: ['jund', 'burn'], opponents: ['tempo'], best_of: 1, repeat: true });

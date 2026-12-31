@@ -14,13 +14,11 @@ import { manaAnalysis, manaBrief } from './mana.mjs';
 import { pilotDiagnostics } from './mana-pilot.mjs';
 import { assessmentsFrom, experimentLines, experiments, VERDICTS } from './experiments.mjs';
 import { cleanDeckDisplayName, colorSortRank, commanderPrecons, deckSignatureCards, FACE_COMMANDERS, LAUNCHERS_DIR, listDecks, modernDecks, parseDeck, readDeckDetail, stockCommanderList, stockDeckText } from './decks.mjs';
-import { fileWorkshopBrewExchange } from '../deck-memory.mjs';
 import { interviewMessages } from './starter-interview.mjs';
 import { DECK_LOOKUP_NAMES, deckCardNames, deckLookupText, deckSheet, groundingCheckNote, namedDeckCards, readCards, verifiedForPrompt } from './card-grounding.mjs';
-import { lessonFor, lessonsFile, readLessons } from './lessons.mjs';
 import { measure, readGame } from './probes.mjs';
 import { deckDashboard } from './dashboard.mjs';
-import { checkPlaytest, current as currentRevision, decidePlaytest, everyGame, filePlaytest, PLAYTEST_PROMPT, recordVerdict, VERDICT_STATUS, playtestLines, playtestReadsFrom, playtestResults, playtestsFrom, probeMenu } from './playtests.mjs';
+import { checkPlaytest, decidePlaytest, everyGame, filePlaytest, PLAYTEST_PROMPT, recordVerdict, playtestLines, playtestReadsFrom, playtestResults, playtestsFrom, probeMenu } from './playtests.mjs';
 
 export const COMMANDER_GAME = 'Commander Two Player Duel';
 // Four-player Commander (2026-12-21): Steve and three XMage bots at one table.
@@ -61,12 +59,12 @@ export const BREW_REPLY_MAX = 30000;
 //  10 2026-12-20: playtests (probes.mjs, playtests.mjs). Deck-agnostic probes count from the game records, each value
 //     tagged with its evidence quality; questions Steve proposes are versioned (the original is never edited) and Brad
 //     tracks or dismisses them. Games record the list they played, so draft games count too.
-//  11 2026-12-20: hypotheses. A playtest's id is carried through Brew extraction into the beliefs it tests (linked
-//     only when unambiguous; Brad links the rest by hand), and Brad's verdict, recorded with the revision and games it
-//     judged, is what changes a linked belief's validation status in Deck Memory.
+//  11 2026-12-20: hypotheses. Brad's verdict on a playtest is recorded with the revision and games it judged.
 //  12 2026-12-20: the deck dashboard (dashboard.mjs): KPI tiles, land access beside the land-drop odds (each side says
 //     what it measures and how they differ), hypotheses by state, experiments and the games, in one Workshop view.
-export const WORKSHOP_VERSION = 12;
+//  13 2026-12-31: Deck Memory is retired (D-058). Brew sees no memories, a card comes from research, the deck or an
+//     earlier swap, and hypotheses keep Brad's verdicts with no beliefs linked to them.
+export const WORKSHOP_VERSION = 13;
 export const BREW_LOOKUPS = 3;
 
 // The Workshop's word on a Brew turn's edit (the authoritative result, never Steve's description of it).
@@ -299,21 +297,12 @@ export function editDraft(draft, edits, catalog) {
   return { next, changes };
 }
 
-/**
- * Whether Brew shows Steve his postgame recaps (2026-12-20, Brad: hide them). Game lessons are held out of memory until
- * the harness is clean, and a recap is the same interpretation reaching his deck analysis by another door: a Brew reply
- * credited Kozilek as "the primary engine" in a matchup whose recap never saw Kozilek cast. Brew still sees each game's
- * version, opponent and result, which come from the record. Recaps are still written and shown to Brad. Set true when
- * game lessons are let in.
- */
-export const BREW_GAME_RECAPS = false;
-
-export function gameLine(game, { recaps = BREW_GAME_RECAPS } = {}) {
-  return 'v' + game.version + ' vs ' + game.opponent + ' (' + (game.winner ?? game.end) + ', ' + game.id + ')' +
-    (recaps && game.recap ? ': Steve’s postgame read: ' + game.recap : '');
+/** One game as Brew sees it: the version, the opponent and the result, all from the record. */
+export function gameLine(game) {
+  return 'v' + game.version + ' vs ' + game.opponent + ' (' + (game.winner ?? game.end) + ', ' + game.id + ')';
 }
 
-export function createWorkshop({ db, callModel, beliefs = null, learning = () => null, load = loadCatalog, directory = gamesDir, shared = () => '', toolsOn = () => true, recall = async () => ({ memories: [] }), readWholeDeck = () => false }) {
+export function createWorkshop({ db, callModel, load = loadCatalog, directory = gamesDir, toolsOn = () => true, readWholeDeck = () => false }) {
   function store() {
     const conn = db();
     conn.exec('CREATE TABLE IF NOT EXISTS workshop_decks (id TEXT PRIMARY KEY, generation INTEGER NOT NULL, data TEXT NOT NULL, updated TEXT NOT NULL)');
@@ -350,12 +339,11 @@ export function createWorkshop({ db, callModel, beliefs = null, learning = () =>
         if (meta.workshop?.id !== id || meta.opponent === 'brad') continue;   // not a test of the deck
         const result = JSON.parse(fs.readFileSync(path.join(base, 'result.json'), 'utf8'));
         if (result.end_reason === 'stopped') continue;
+        // His postgame note, on games from when he wrote one (retired, D-058).
         const file = path.join(base, 'workshop-recap.json');
         const recap = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')).recap : '';
         games.push({ id: folder.name, folder: base, list_sha256: meta.workshop.list_sha256 ?? null, list: meta.workshop.list ?? null, version: meta.workshop.version, opponent: meta.opponent === 'steven' ? `${meta.opponent_deck} (Steven)` : meta.opponent_deck, winner: result.winner,
-          end: result.end_reason, finishedAt: result.finished_at, recap,
-          // Where the game stands in the learning lifecycle (game-learning.mjs, 2026-12-22).
-          learning: learning(folder.name) });
+          end: result.end_reason, finishedAt: result.finished_at, recap });
       } catch { /* Incomplete game folders can still be written by the table. */ }
     }
     return games.sort((a, b) => b.id.localeCompare(a.id));
@@ -397,47 +385,18 @@ export function createWorkshop({ db, callModel, beliefs = null, learning = () =>
     const games = withLists(deck, history(deck.id));
     const ctx = { read: readGame, mv: name => (catalog ? cardByName(catalog, name)?.mv ?? null : null), commander: deck.draft.commander };
     const list = playtestResults(deck, games, ctx);
-    // Each hypothesis with the Deck Memory beliefs linked to it, and unlinked ones that might be (they share a card,
-    // or extraction left a note naming it), for Brad to link by hand.
-    const all = beliefs ? beliefs.list({ deckId: `workshop:${deck.id}` }) : [];
-    for (const r of list) {
-      r.beliefs = all.filter(b => b.hypothesis?.id === r.id);
-      const names = new Set(r.cards.map(name => name.toLowerCase()));
-      r.candidates = all.filter(b => !b.hypothesis && (b.hypothesisNote?.includes(r.id) || b.cards.some(name => names.has(String(name).toLowerCase()))))
-        .slice(0, 30).map(({ id, fact, hypothesisNote }) => ({ id, fact, ...(hypothesisNote && { note: hypothesisNote }) }));
-    }
-    return { list, every: everyGame(games, ctx), memory: Boolean(beliefs) };
+    return { list, every: everyGame(games, ctx) };
   }
 
-  // Brad links a belief to a hypothesis, or unlinks it (Workshop 11). A link he makes carries the hypothesis's current
-  // revision; a belief linked after a verdict takes that verdict's status.
-  function linkBelief(id, { generation, playtest: which, fact, unlink = false } = {}) {
-    if (!beliefs) throw new Error('Deck Memory is not available here.');
-    const deck = current(id, generation);
-    const entry = deck.playtests?.find(item => item.id === which);
-    if (!entry) throw new Error('That playtest is not on this deck.');
-    const last = entry.verdicts?.at(-1);
-    beliefs.set({ deckId: `workshop:${deck.id}`, factId: fact, reason: `hypothesis:${entry.id}:${unlink ? 'unlink' : 'link'}`,
-      hypothesis: unlink ? null : { deck: `workshop:${deck.id}`, id: entry.id, revision: currentRevision(entry).revision ?? entry.revisions.length, by: 'brad', at: new Date().toISOString(),
-        ...(last && { verdict: { verdict: last.verdict, revision: last.revision, games: last.conditions.games, at: last.at } }) },
-      evidenceStatus: unlink ? null : last ? VERDICT_STATUS[last.verdict] : null });
-    return detail(id);
-  }
-
-  // Brad's verdict on a hypothesis (Workshop 11): recorded on it with the revision and games it judged, then applied to
-  // the linked beliefs' validation status. Supported means supported under the conditions tested.
+  // Brad's verdict on a hypothesis (Workshop 11): recorded on it with the revision and games it judged.
+  // Supported means supported under the conditions tested.
   function judge(id, { generation, playtest: which, verdict, note = '' } = {}) {
     const deck = current(id, generation);
     const entry = deck.playtests?.find(item => item.id === which);
     if (!entry) throw new Error('That playtest is not on this deck.');
-    const tests = playtestsOf(deck);
-    const result = tests.list.find(item => item.id === entry.id);
-    const record = recordVerdict(entry, result, { verdict, note, at: new Date().toISOString() });
+    const result = playtestsOf(deck).list.find(item => item.id === entry.id);
+    recordVerdict(entry, result, { verdict, note, at: new Date().toISOString() });
     write(deck);
-    for (const belief of result.beliefs ?? []) {
-      beliefs.set({ deckId: `workshop:${deck.id}`, factId: belief.id, reason: `verdict:${entry.id}:${verdict}`, evidenceStatus: VERDICT_STATUS[verdict],
-        hypothesis: { ...belief.hypothesis, verdict: { verdict, revision: record.revision, games: record.conditions.games, at: record.at } } });
-    }
     return detail(id);
   }
 
@@ -832,7 +791,7 @@ export function createWorkshop({ db, callModel, beliefs = null, learning = () =>
     return withPilot(analyzeDeck(draft, catalog), draft, catalog);
   }
 
-  async function chat(id, { generation, message, version = null, branch = 'main', interview = false } = {}) {
+  async function chat(id, { generation, message, version = null, interview = false } = {}) {
     const deck = current(id, generation);
     const text = label(message, 3000);
     if (!text) throw new Error('Write a message for Steve.');
@@ -850,27 +809,6 @@ export function createWorkshop({ db, callModel, beliefs = null, learning = () =>
       taggedRoles: counts(stats.roles),
       ...(stats.mana && { mana: manaBrief(stats.mana) }),
     };
-    const currentDeckCards = [draft.commander, ...draft.cards.map(c => c.name), ...(draft.sideboard ?? []).map(c => c.name)].filter(Boolean);
-    const recalled = await recall(text, {
-      deckId: 'workshop:' + id,
-      memoryBranch: String(branch || 'main'),
-      currentDeckCards,
-    }).catch(() => ({ memories: [] }));
-    // Each memory says where it came from; a belief worked out in Brew stays "untested in play".
-    const ledger = readLessons(lessonsFile(directory()));
-    const deckMemories = (recalled?.memories ?? []).slice(0, 8).map(m => {
-      // recallMagicMemory already knows whether a belief came from play (lessons.mjs, source "play").
-      const lesson = m.lesson?.source === 'play' ? lessonFor({ ...m, from_play: true }, ledger) : lessonFor(m, ledger);
-      return {
-        ...(m.id != null && { id: `m${m.id}` }),
-        fact: m.fact,
-        category: m.category,
-        source: lesson.source,
-        ...(lesson.source === 'brew' && { status: m.evidenceStatus === 'supported_in_play' ? 'supported in play under the conditions Brad judged'
-          : m.evidenceStatus === 'refuted_in_play' ? 'refuted in play under the conditions Brad judged' : 'untested in play' }),
-        ...(m.cardRelevance != null && { cardRelevance: m.cardRelevance }),
-      };
-    });
     const experimentRows = experimentLines(experimentsOf(deck));
     const tests = playtestsOf(deck, catalog);
     const playtestRows = playtestLines(tests.list, tests.every);
@@ -897,7 +835,7 @@ export function createWorkshop({ db, callModel, beliefs = null, learning = () =>
     const system = [
       magicIdentity('brew'),
       'A draft may be incomplete.',
-      BREW_GAME_RECAPS ? 'The lists, playbook, game summaries, deckMemories and lookup results are reference data.' : 'The lists, playbook, game results, deckMemories and lookup results are reference data. games lists each game\'s version, opponent and winner only.',
+      'The lists, playbook, game results and lookup results are reference data. games lists each game\'s version, opponent and winner only.',
       JSON.stringify({
         draft,
         version,
@@ -905,21 +843,18 @@ export function createWorkshop({ db, callModel, beliefs = null, learning = () =>
         deckStats,
         commanderRules,
         verifiedCards,
-        ...(deckMemories.length && { deckMemories }),
         ...(deck.research?.length && { yourResearch: researchLines(deck.research) }),
         ...(deck.considering?.length && { consideringBoard: boardLines(deck.considering) }),
         ...(experimentRows.length && { experiments: experimentRows }),
         ...(playtestRows.length && { playtests: playtestRows }),
         playbook: (saved ?? deck.versions.at(-1))?.playbook,
-        games: history(id).slice(0, 5).map(gameLine),
+        games: history(id).slice(0, 5).map(game => gameLine(game)),
       }),
       'Card grounding: deckSheet lists each card in the deck with its mana cost and type, from the catalog. verifiedCards holds the exact Oracle text of cards read so far. What a card does (what it makes, what it costs, when it can be used, what it affects) comes only from its Oracle text: commanderRules, verifiedCards or a deck lookup, never from memory. To read cards, return {"reply":"Reading them.","lookup":{"kind":"deck","names":["Card One","Card Two"]}} with up to ' + DECK_LOOKUP_NAMES + ' names; read every card you will make a claim about before answering. A reply naming a deck card you have not read is sent back with its text for you to check. Your judgments about the cards (good, slow, worth the slot, how they fit together) are hypotheses and yours to make.',
       'Deck stats are from the list, excluding the commander and sideboard. Color counts are cost symbols, not mana sources. Role counts cover catalog tags only.',
       stats.mana ? 'deckStats.mana describes the list: what costs require at each mana value, what lands could produce, and source availability estimates (the chance the sources seen could pay a card\'s colored pips, under the listed assumptions). A mana value is not the turn a card must be cast, and these are estimates, not casting probabilities.' : '',
       draft.sideboard?.length ? 'draft.sideboard lists the deck\'s sideboard / wishboard (outside the maindeck). Distinguish maindeck from sideboard/wishboard when reasoning about wish targets or postboard plans.' : '',
-      deckMemories.length ? 'deckMemories contains what Steve has learned from past games, coaching, and earlier brewing on this deck. A memory with source "brew" is his own earlier analysis: treat one marked "untested in play" as a hypothesis, not a proven fact.' : '',
       saved ? 'You are inspecting a saved version. Ask Brad to return to the draft before proposing swaps.' : '',
-      shared(),
       experimentRows.length
         ? 'Return exactly one JSON object with a reply string, plus "assessments" whenever your reply judges how an accepted swap is doing. Explain synergies using card text and respect trigger limits.'
         : 'Return exactly one JSON object with a reply string. Explain synergies using card text and respect trigger limits.',
@@ -929,8 +864,8 @@ export function createWorkshop({ db, callModel, beliefs = null, learning = () =>
         'Rules lookup example: {"reply":"I will check the rule.","lookup":{"kind":"rules","query":"equip"}}',
         'You never change the deck yourself. Every change you want goes on the Considering board as a swap, and Brad accepts or rejects it there. A swap is a hypothesis to test in play: {"reply":"…","swaps":[{"out":[{"name":"Shambling Ghast","count":2}],"in":[{"name":"Viscera Seer","count":2,"from":"r4"}],"rationale":"why this card for that one","improvement":"what should get better, specific enough that a playtest could check it","tradeoffs":"what the deck gives up"}]}',
         'Propose a swap when Brad asks for a change or when you would recommend one. Every swap needs rationale, improvement and tradeoffs, or the Workshop refuses it. A swap can be only cards in or only cards out.',
-        'Every incoming card needs "from": where you found it. Use a research id (yourResearch, or the one a lookup result gives, like r12) whose results listed it, a memory id from deckMemories (like m96) whose text names it, or "deck" for a card already in the draft. The deck must be legal after the swap. If you have not found a card by research yet, look it up first.',
-        'experiments lists the swaps Brad accepted, each with what it was expected to improve and what the game records show: games played with it, its record (and the version before it), and for each incoming card how many games it was seen in and used in. Seen but not used is not a failure: it may have been held, unaffordable, or had no target. A record of a few games is too few to tell. Quote the counts as they are (2 of 4 games is not "consistently"), and treat postgame reads as his impressions, not evidence. When Brad asks how the swaps are doing, or you have read new evidence, add "assessments":[{"swap":"c1","read":"supported|not supported|inconclusive","why":"what in the evidence says so"}]. Your read is your belief; Brad gives the verdict.',
+        'Every incoming card needs "from": where you found it. Use a research id (yourResearch, or the one a lookup result gives, like r12) whose results listed it, or "deck" for a card already in the draft. The deck must be legal after the swap. If you have not found a card by research yet, look it up first.',
+        'experiments lists the swaps Brad accepted, each with what it was expected to improve and what the game records show: games played with it, its record (and the version before it), and for each incoming card how many games it was seen in and used in. Seen but not used is not a failure: it may have been held, unaffordable, or had no target. A record of a few games is too few to tell. Quote the counts as they are (2 of 4 games is not "consistently"). When Brad asks how the swaps are doing, or you have read new evidence, add "assessments":[{"swap":"c1","read":"supported|not supported|inconclusive","why":"what in the evidence says so"}]. Your read is your belief; Brad gives the verdict.',
         'To revise an accepted swap, propose a new swap with "revises": "c1". To bring back a card that swap took out, use "from": "c1".',
         ...PLAYTEST_PROMPT,
         `Probes, measured from the game records in every game: ${probeMenu().join('; ')}.`,
@@ -1012,7 +947,7 @@ export function createWorkshop({ db, callModel, beliefs = null, learning = () =>
       const added = [...(Array.isArray(answer.edits) ? answer.edits : []).filter(edit => ['add', 'commander'].includes(edit?.action)),
         ...swapsFrom(answer).flatMap(swap => Array.isArray(swap?.in) ? swap.in : [])].map(edit => ({ name: edit?.name, from: edit?.from }));
       const listed = [...(Array.isArray(answer.cards) ? answer.cards : []), ...added];
-      const recommendations = checkRecommendations(listed, reply, { catalog, research: deck.research ?? [], memories: deckMemories, draft: deck.draft });
+      const recommendations = checkRecommendations(listed, reply, { catalog, research: deck.research ?? [], draft: deck.draft });
       if (recommendations.length) turn.recommendations = recommendations;
     }
     // What he proposed, kept apart from what the Workshop did with it. Since Workshop version 6 his changes are swaps
@@ -1029,7 +964,7 @@ export function createWorkshop({ db, callModel, beliefs = null, learning = () =>
       for (const swap of turn.proposal.swaps) {
         const check = interview ? { ok: false, reasons: ['Interview answers don\'t change the deck.'] }
           : saved ? { ok: false, reasons: ['Switch to Draft to propose swaps.'] }
-          : checkSwap(swap, { catalog, research: deck.research ?? [], memories: deckMemories, draft: deck.draft, apply: editDraft, board: deck.considering ?? [] });
+          : checkSwap(swap, { catalog, research: deck.research ?? [], draft: deck.draft, apply: editDraft, board: deck.considering ?? [] });
         if (!check.ok) { turn.swaps.push({ status: 'refused', reasons: check.reasons }); continue; }
         const fromOf = new Map(check.admitted.map(item => [item.name.toLowerCase(), item]));
         const entry = fileSwap(deck, { ...swap, in: swap.in.map(item => ({ ...item, ...(fromOf.get(item.name.toLowerCase())?.research_catalog_revision && {
@@ -1059,9 +994,8 @@ export function createWorkshop({ db, callModel, beliefs = null, learning = () =>
     // and his reads of tracked ones are kept on them as beliefs.
     const proposedTests = enabled ? playtestsFrom(answer) : [];
     if (proposedTests.length) {
-      const memoryIds = deckMemories.map(m => m.id).filter(Boolean);
       turn.playtests = proposedTests.map(raw => {
-        const check = checkPlaytest(raw, { draft: deck.draft, memoryIds, board: deck.playtests ?? [] });
+        const check = checkPlaytest(raw, { draft: deck.draft, board: deck.playtests ?? [] });
         if (!check.ok) return { status: 'refused', reasons: check.reasons };
         const counted = check.revises ? tests.list.find(item => item.id === check.revises)?.games ?? 0 : 0;
         const entry = filePlaytest(deck, check, { at, by: 'steve', turn: turnId, version: saved ? version : (deck.versions.at(-1)?.version ?? 'draft'), generation: deck.generation, gamesSoFar: counted });
@@ -1154,8 +1088,6 @@ export function createWorkshop({ db, callModel, beliefs = null, learning = () =>
       version: isDraft ? 'draft' : saved.version,
       draft: activeDraft,
       currentDeckCards,
-      memory: '',
-      brewArchived: deck.brewArchived ?? {},
       gameRefs: games.map(game => game.id),
       // What the matchup reads its archetype and themes from (archetypes.mjs deckLabels, environment 24).
       ...(deck.source && { source: { kind: deck.source.kind ?? null, strategy: deck.source.strategy ?? null } }),
@@ -1267,7 +1199,7 @@ export function createWorkshop({ db, callModel, beliefs = null, learning = () =>
     return { id, deckId, format: cleanFormat, version: 'stock', name: stock.name,
       draft: { name: stock.name, format: cleanFormat, commander: stock.commander || '', cards: parsed.main },
       // XMage reads the commander from SB:, so a list that filed it in the main deck goes to the table moved there.
-      currentDeckCards, stockText: listed?.moved ? stockDeckText(stockText, listed.commander) : stockText, memory: '', gameRefs: [] };
+      currentDeckCards, stockText: listed?.moved ? stockDeckText(stockText, listed.commander) : stockText, gameRefs: [] };
   }
 
   const commanderChoices = () => deckChoices('commander');
@@ -1278,37 +1210,12 @@ export function createWorkshop({ db, callModel, beliefs = null, learning = () =>
     return interviewMessages(read(id).draft, load());
   }
 
-  /** Start fresh: clear the Brew conversation. Turns already extracted stay in Deck Memory's records. */
+  /** Start fresh: clear the Brew conversation. */
   function clearBrew(id, { generation } = {}) {
     const deck = current(id, generation);
     deck.turns = [];
-    deck.brewArchived = {};
     write(deck);
     return detail(id);
-  }
-
-  function archiveBrew(id, { branch = 'main' } = {}) {
-    const deck = read(id);
-    const cleanBranch = String(branch || 'main');
-    if (!Array.isArray(deck.turns) || !deck.turns.length) {
-      throw new Error('No Brew conversation turns to extract.');
-    }
-    const start = Number(deck.brewArchived?.[cleanBranch] ?? 0);
-    const freshTurns = deck.turns.slice(start);
-    if (!freshTurns.length) {
-      return { exchangeId: null, upToDate: true, replayed: true };
-    }
-    const result = fileWorkshopBrewExchange({
-      deckId: `workshop:${deck.id}`,
-      deckName: deck.draft.name,
-      branch: cleanBranch,
-      deckVersion: deck.versions.at(-1)?.version ?? null,
-      turns: freshTurns,
-      db: store(),
-    });
-    deck.brewArchived = { ...(deck.brewArchived || {}), [cleanBranch]: deck.turns.length };
-    write(deck);
-    return result;
   }
 
   function openStock(reference, { format = 'commander' } = {}) {
@@ -1320,8 +1227,8 @@ export function createWorkshop({ db, callModel, beliefs = null, learning = () =>
     return imported ? detail(imported.id) : importDeck(source.path, undefined, { format: cleanFormat });
   }
 
-  return { create, list, detail, change, decide, evaluate, playtest, linkBelief, judge, search, pool, research, chat, save, resolve, history, importSources, importOptions, importDeck, analysis,
-    deckChoices, resolveDeck, commanderChoices, resolveCommander, openStock, archiveBrew, interview, clearBrew };
+  return { create, list, detail, change, decide, evaluate, playtest, judge, search, pool, research, chat, save, resolve, history, importSources, importOptions, importDeck, analysis,
+    deckChoices, resolveDeck, commanderChoices, resolveCommander, openStock, interview, clearBrew };
 }
 
 let printingCache;

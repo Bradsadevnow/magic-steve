@@ -3,7 +3,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mulliganLines, openingManaLines, openingManaPlan } from '../server/magic/opening-mana.mjs';
-import { mulliganCoverage } from '../server/memory-extraction.mjs';
 import { renderDecision } from '../server/magic/decide.mjs';
 
 const land = (name, rules) => ({ name, is_land: true, ...(rules && { rules }) });
@@ -68,12 +67,4 @@ test('the mulligan prompt carries both sections in place of the first-land-drop 
   assert.match(rendered, /=== MULLIGAN ===\nYou hold 4 cards/u);
   assert.match(rendered, /=== OPENING HAND MANA ===\nThis hand has 2 lands and 1 mana piece \(Sol Ring\)/u);
   assert.doesNotMatch(rendered, /Printed spell costs covered|usually wants 3 or 4/u);
-});
-
-test('mulligan coverage names what a deck\'s mulligan beliefs leave out', () => {
-  const m = fact => ({ category: 'mulligan', fact });
-  assert.match(mulliganCoverage([m('Steve believes the ideal opening hand has 3-4 lands.'), m('Steve believes he should mulligan one-land hands.')])[0].why,
-    /the weakest hand still worth keeping, or how the bar changes at six or five cards/u);
-  assert.deepEqual(mulliganCoverage([m('Steve believes the ideal hand has 3 lands.'), m('Steve believes three lands is the default keep.'),
-    m('Steve believes he should mulligan one-land hands.'), m('Steve believes at six cards a two-land hand with a play is a keep.')]), []);
 });

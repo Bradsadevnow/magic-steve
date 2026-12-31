@@ -80,7 +80,6 @@ export function renderWireSteve(document, trace, { decisionN = null, turn = null
   head.append(
     el('h4', 'ws-title', titleText),
     el('span', `ws-mode ws-mode-${trace.policy_mode || 'shadow'}`, trace.policy_mode || 'shadow'),
-    el('span', 'ws-mode', `knowledge: ${trace.knowledge_routing || 'both'}`),
   );
   panel.append(head);
 

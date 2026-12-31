@@ -1,8 +1,5 @@
 .stats-diagnostics { margin-top: 1rem; }
-.stats-diagnostics details, .trace-route { margin-block: .65rem; }
-.trace-route { border-block-start: 1px solid #936aba80; padding-block-start: .65rem; }
-.trace-route label { display: inline-flex; gap: .5rem; align-items: center; margin-inline-end: .5rem; }
-.trace-route input { max-width: 7rem; }
+.stats-diagnostics details { margin-block: .65rem; }
 .trace-scroll { overflow-x: auto; }
 .trace-table { width: 100%; border-collapse: collapse; text-align: left; }
 .trace-table th, .trace-table td { padding: .4rem .55rem; border-bottom: 1px solid #936aba50; }

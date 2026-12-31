@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const LIVE = path.join(ROOT, 'server', 'magic', 'prompts', 'decision-modules.json');
 /** Modules GPT may rewrite. The rest come from other files or set the identity, and stay as they are. */
-export const EDITABLE = ['core', 'execution_contract', 'knowledge_contract', 'mulligan', 'priority', 'declare_attackers',
+export const EDITABLE = ['core', 'execution_contract', 'mulligan', 'priority', 'declare_attackers',
   'declare_blockers', 'mana', 'target', 'boolean', 'amount', 'multi_amount'];
 const TEXT_FIELDS = ['text', 'commanderText', 'standardText'];
 const MAX_MODULE_CHARS = 1500;

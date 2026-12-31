@@ -3,7 +3,7 @@
  * not Steve's cognitive interface"). It owns one live game at a time: the bridge connection, the record,
  * the play loop (play.mjs `playGame`, the same loop for every kind of run), and the controls.
  *
- * Run modes are separate from the rung (planning, memory...):
+ * Run modes are separate from the rung (planning):
  *   benchmark   unassisted, fixed settings: no pause, no review, no coaching. The ablation's numbers.
  *   autonomous  unassisted play outside a controlled batch.
  *   coaching    Brad at the table: pause, step one decision, review each proposal (approve, ask him to
@@ -26,7 +26,6 @@ import { createGameRecord, gamesDir } from './record.mjs';
 import { playGame, finishTotals, isActionableCoaching } from './play.mjs';
 import { MODES, TABLE_ENV_VERSION, ENV_VERSION, systemPrompt, renderDecision, renderBoard, validateReply, PLANNING_MODES, targetsSelf, paymentLines, xCostLines } from './decide.mjs';
 import { renderLedger, openFlags } from './plans.mjs';
-import { designIntentFrom } from './design-intent.mjs';
 import { describeMove } from './file-game.mjs';
 import { openTable as defaultOpenTable } from './launch.mjs';
 import { bridgeLogFile, readBridgeEnding } from './bridge-ending.mjs';
@@ -73,7 +72,7 @@ export async function readTerminalEvidence(file) {
 
 const defaultOpts = {
   mode: 'knowledge', run_mode: 'benchmark', temperature: 0.2, max_tokens: 300, opponent: 'cpu', opponent_deck: null,
-  deck: 'boros-aggro', bridge: 'http://localhost:19000/mcp', file: false, launch: false,
+  deck: 'boros-aggro', bridge: 'http://localhost:19000/mcp', launch: false,
   rules: false,   // D-023: the RULES block. An agent change, so it's recorded and never pooled with games without it.
 };
 
@@ -87,19 +86,16 @@ export function brief(row) {
     planning_evidence: row.planning_evidence ?? null, rules: row.rules ?? null, schedule: row.schedule ?? null,
     policy_trace: row.policy_trace ?? null,
     state_revision: row.state_revision ?? null, observation: row.observation ?? null,
-    lessons_cited: row.lessons_cited ?? null,
     revalidation: (row.attempts ?? []).filter(a => a.revalidation).map(a => ({ from: a.state_revision, ...a.revalidation })),
     attempt: ok?.n ?? null, attempts: (row.attempts || []).length, think_ms: row.think_ms ?? null,
   };
 }
 
 /**
- * createMagicRuntime({ onUpdate, fileGame, callModel, resolveModel, bridgeFactory, dir })
+ * createMagicRuntime({ onUpdate, endTalk, callModel, resolveModel, bridgeFactory, dir })
  *   onUpdate(snapshot)   called whenever the table changes (the server broadcasts it)
- *   fileGame(id)         the postgame, run by the server after a game when `file` is set
+ *   endTalk(id)          called when a game ends, however it ends, to put its live chat session away
  *   callModel            async ({ messages, temperature, maxTokens }) -> { content, usage }
- *   recall               the Memory rung's memory search: async (text) -> searchMemories' result. Each recall is
- *                        kept for the Table (last 20) and in recall.jsonl; the rows record it too.
  *   talk                 async ({ id, game, message, table }) -> { reply, reaction }: one chat turn through the
  *                        governed pipeline (table-talk.mjs talkAtTable). Chat never acts and never touches the ledger.
  */
@@ -107,9 +103,9 @@ export function brief(row) {
 const remembering = (call, block) => (block ? args => call({ ...args, messages: weave(args.messages ?? [], { block: block() }) }) : call);
 
 export function createMagicRuntime({
-  onUpdate = () => {}, onPlay = () => {}, agentQuietMs = AGENT_QUIET_MS, fileGame = null, callModel, resolveModel = async () => 'unknown', bridgeFactory = (url, opts = {}) => createBridge({ url, ...opts }),
-  dir = null, log = () => {}, openTable = defaultOpenTable, openPair = defaultOpenPair, pairStallMs = 15 * 60 * 1000, talk = null, recall = null, recallKnowledge = null, snapshotKnowledge = null, lessonsFile = null, prepareWorkshopDeck = workshopDeckFile,
-  deckMemoryItems = null, busyElsewhere = () => null,
+  onUpdate = () => {}, onPlay = () => {}, agentQuietMs = AGENT_QUIET_MS, endTalk = null, callModel, resolveModel = async () => 'unknown', bridgeFactory = (url, opts = {}) => createBridge({ url, ...opts }),
+  dir = null, log = () => {}, openTable = defaultOpenTable, openPair = defaultOpenPair, pairStallMs = 15 * 60 * 1000, talk = null, prepareWorkshopDeck = workshopDeckFile,
+  busyElsewhere = () => null,
 } = {}) {
 
   let game = null;          // the live game, or the last one to finish
@@ -131,12 +127,12 @@ export function createMagicRuntime({
     return {
       active: game.status === 'starting' || game.status === 'running',
       game: {
-        id: game.id, status: game.status, error: game.error, starting: game.starting ?? null, filed: game.filed ?? null, mode: game.opts.mode, run_mode: game.opts.run_mode,
+        id: game.id, status: game.status, error: game.error, starting: game.starting ?? null, mode: game.opts.mode, run_mode: game.opts.run_mode,
         tactical_review: game.opts.tactical_review ?? 'off',
         ...(game.opts.calibration && { calibration: true }),
         temperature: game.opts.temperature, opponent: game.opts.opponent, opponent_deck: game.opts.opponent_deck, deck: game.opts.deck, ...(game.opts.opponent_name && { opponent_name: game.opts.opponent_name }),
         ...(game.workshop && { workshop: { id: game.workshop.id, version: game.workshop.version,
-          commanders: game.workshop.commanders, deck_memory: game.workshop.deck_memory,
+          commanders: game.workshop.commanders,
           ...(game.workshop.podCommanders && { podCommanders: game.workshop.podCommanders }),
           ...(game.workshop.matchup && { matchup: game.workshop.matchup }) } }),
         model: game.model, started_at: game.started_at, result: game.result,
@@ -169,22 +165,9 @@ export function createMagicRuntime({
       decisions: game.decisions.map(brief),
       plans: game.plans.slice(-6).map((r) => ({
         n: r.n, at_decision: r.at_decision, turn: r.turn, outcome: r.outcome, applied: r.applied, rejected: r.rejected,
-        ...(r.knowledge_recall && {
-          knowledge_recall: {
-            lanes: r.knowledge_recall.lanes ?? null,
-            details: r.knowledge_recall.details ?? [],
-            nodes: (r.knowledge_recall.nodes ?? []).map(({ id, revision, title, standing }) => ({ id, revision, title, standing })),
-          },
-        }),
-        ...(r.recall && {
-          recall: { shown: r.recall.shown ?? [], selected: r.recall.selected ?? [] },
-        }),
       })),
       speechHistory: game.speechHistory ?? [],
       chat: game.chat,
-      recalls: game.recalls.slice(-20),
-      knowledge_recalls: (game.knowledge_recalls || []).slice(-20),
-      lessons: game.lessons ?? null,
       totals: game.totals ? { decisions: game.totals.decisions, asked: game.totals.asked, model_calls: game.totals.model_calls,
         tokens: game.totals.prompt_tokens + game.totals.completion_tokens, turns: game.totals.turns, planning: game.totals.planning ?? null } : null,
     };
@@ -205,7 +188,7 @@ export function createMagicRuntime({
         if (type === 'observation') {
           const o = data.observation;
           g.situation = { revision: o.revision, observation: o.observation, gap: o.gap,
-            recall_stale: true, planning: o.planning };
+            planning: o.planning };
           g.seatBoard = o.board;
           // Display facts from the same committed observation as the battlefield, even between decisions.
           g.seatState = { turn: o.turn, phase: o.phase, step: o.step,
@@ -222,19 +205,6 @@ export function createMagicRuntime({
           g.pending_n = null;
         }
         if (type === 'plan') { g.plans.push(data.row); g.ledger = data.ledger; }
-        if (type === 'knowledge_recall') {
-          if (g.situation && data.state_revision === g.situation.revision) g.situation.recall_stale = false;
-          const row = { at: new Date().toISOString(), ...data };
-          (g.knowledge_recalls ||= []).push(row);
-          if (g.knowledge_recalls.length > 20) g.knowledge_recalls.shift();
-        }
-        if (type === 'recall') {
-          if (g.situation && data.state_revision === g.situation.revision) g.situation.recall_stale = false;
-          const row = { at: new Date().toISOString(), ...data };
-          g.recalls.push(row);
-          if (g.recalls.length > 20) g.recalls.shift();
-          try { fs.appendFileSync(path.join(g.folder, 'recall.jsonl'), `${JSON.stringify(row)}\n`); } catch { /* the record is best effort */ }
-        }
         changed();
       },
       shouldStop: () => g.stop_requested,
@@ -326,7 +296,7 @@ export function createMagicRuntime({
 
   async function start(input = {}, workshop = null) {
     if (busyElsewhere()) throw new Error(busyElsewhere());
-    if (game?.busy) throw new Error(`Game ${game.id} is still running or filing.`);
+    if (game?.busy) throw new Error(`Game ${game.id} is still running.`);
     const opts = { ...defaultOpts, ...input };
     if (!MODES.includes(opts.mode)) throw new Error(`mode must be one of ${MODES.join(', ')}`);
     if (!RUN_MODES.includes(opts.run_mode)) throw new Error(`run_mode must be one of ${RUN_MODES.join(', ')}`);
@@ -340,7 +310,7 @@ export function createMagicRuntime({
     // Brad across the table (2026-12-24): his own bridge and a browser page in Steven's chair (human-seat.mjs).
     const versusBrad = opts.opponent === 'brad';
     if (versusBrad && !(workshop && opts.launch)) throw new Error('Deal this game from the Play page.');
-    if (versusBrad) Object.assign(opts, { run_mode: 'benchmark', file: false, calibration: false });
+    if (versusBrad) Object.assign(opts, { run_mode: 'benchmark', calibration: false });
     // Another agent may hold that chair (2026-12-27). The game stays opponent "brad", so no pooled number counts it.
     const guest = versusBrad ? guestName(opts.opponent_name) : null;
     const rulesData = rulesWanted ? (workshop?.rulesData ?? loadRules()) : null;
@@ -348,20 +318,12 @@ export function createMagicRuntime({
     opts.rules = Boolean(rulesData);
     const system = workshop?.pinnedPrompts?.system ?? systemPrompt(opts.mode, { commander: Boolean(workshop) });
     const model = workshop?.pilot?.model ?? await resolveModel();
-    if (game?.busy) throw new Error(`Game ${game.id} is still running or filing.`);
-    const library = opts.mode === 'knowledge' ? (workshop?.library ?? snapshotKnowledge?.()) : undefined;
+    if (game?.busy) throw new Error(`Game ${game.id} is still running.`);
     const deckLabel = workshop?.deck.name ?? (String(opts.deck || 'boros-aggro').replaceAll('\\', '/').split('/').pop().replace(/\.dck$/iu, '') || 'boros-aggro');
     const oppLabel = workshop?.opponent.name ?? (opts.opponent_deck ? String(opts.opponent_deck).replaceAll('\\', '/').split('/').pop().replace(/\.dck$/iu, '') : 'selesnya-landfall');
-    const baseline = Boolean(workshop && (workshop.emptyMemory ?? (opts.run_mode === 'benchmark')));
-    const memoryBranch = workshop?.memoryBranch || 'main';
-    const pinnedRevision = baseline ? 0 : (workshop?.pinnedRevision ?? null);
-    const deckMemoryMeta = workshop
-      ? (baseline
-        ? { mode: 'empty', deck_id: workshop.deck.deckId ?? workshop.deck.id, branch: memoryBranch, revision: 0 }
-        : { mode: 'pinned', deck_id: workshop.deck.deckId ?? workshop.deck.id, branch: memoryBranch, revision: pinnedRevision })
-      : null;
+    const baseline = Boolean(workshop && opts.run_mode === 'benchmark');
     const commanders = workshop ? { steve: workshop.deck.draft.commander, opponent: workshop.opponent.draft.commander } : null;
-    // The other chair's own brain and memory, pinned with the deal. Without them it plays on Steve's model and remembers nothing.
+    // The other chair's own brain, pinned with the deal. Without them it plays on Steve's model.
     const across = versusSteven ? workshop.across ?? null : null;
     const recallConfig = workshop?.recallConfig ?? opts.recall_config ?? null;
     const promptMode = workshop?.promptMode ?? recallConfig?.promptMode ?? opts.prompt_mode ?? 'modular';
@@ -371,14 +333,11 @@ export function createMagicRuntime({
     // SKIP at all 43 decisions it covered. Shadow is still reachable for experiments through opts.policy_mode.
     const policyMode = workshop?.policyMode ?? opts.policy_mode ?? 'filtered';
     const deckIntel = Boolean(workshop?.deckIntel ?? opts.deck_intel ?? /^(1|on|true|yes)$/iu.test(String(process.env.MAGIC_DECK_INTEL ?? '')));
-    const knowledgeRouting = workshop?.knowledgeRouting ?? recallConfig?.knowledgeRouting ?? opts.knowledge_routing ?? 'both';
-    const knowledgeRevisions = library ? library.map(node => ({ id: node.id, revision: node.revision })) : null;
     if (workshop) { opts.deck = deckLabel; opts.opponent_deck = oppLabel; }
     // Environment 24: both seats' archetypes and themes. Steve is told the opponent's (disclosure "given"); the record
     // keeps the actual labels beside the disclosed ones, so a later "work it out" mode can show the difference.
     const podSeats = workshop?.pod?.length ? [{ player: workshop.opponentName, deck: workshop.opponent }, ...workshop.pod.map(p => ({ player: p.name, deck: p.deck }))] : null;
     const matchup = workshop ? buildMatchup({ format: workshop.format === 'modern' ? 'modern' : 'commander', deck: workshop.deck, opponent: workshop.opponent, pod: podSeats }) : null;
-    if (opts.run_mode === 'benchmark') opts.file = false;
     const record = createGameRecord({
       env_version: workshop ? ENV_VERSION : TABLE_ENV_VERSION, ...(workshop && { scheduler: 'shadow' }), ...(workshop && { deck_intel: deckIntel, sequences: workshop.sequences === true, obligations: process.env.MAGIC_OBLIGATIONS !== 'off', loops: process.env.MAGIC_LOOPS !== 'off' }), mode: opts.mode, run_mode: opts.run_mode, provider: workshop?.pilot?.provider ?? 'local', model, temperature: opts.temperature,
       tactical_review: opts.tactical_review,
@@ -394,12 +353,9 @@ export function createMagicRuntime({
       prompt_mode: promptMode,
       retrieval_mode: retrievalMode,
       policy_mode: policyMode,
-      knowledge_routing: knowledgeRouting,
       ...(opts.rules ? { rules: { on: true, effective: rulesData.effective } } : {}),
-      ...(knowledgeRevisions ? { knowledge_revisions: knowledgeRevisions } : {}),
       ...(matchup && { matchup }),
       ...(workshop ? { workshop: { id: workshop.deck.id, deck_id: workshop.deck.deckId ?? null, version: workshop.deck.version, commanders,
-        deck_memory: deckMemoryMeta,
         ...(!baseline && { game_refs: workshop.deck.gameRefs }),
         ...(workshop.files && { list_sha256: workshop.files.deck.sha256 }),
         // The list itself (2026-12-20), so playtests know which cards a draft game held without a saved version.
@@ -413,7 +369,7 @@ export function createMagicRuntime({
       system_prompt: system, system_prompt_sha: createHash('sha256').update(system).digest('hex').slice(0, 12),
     }, dir ? { dir } : {});
     // Steven's own record: the same meta from his side of the table, linked to Steve's by the match id (Steve's id).
-    // No "workshop" block, so his games never join the Workshop deck's history, filing or deck memory.
+    // No "workshop" block, so his games never join the Workshop deck's history.
     let stevenRecord = null;
     if (versusSteven) {
       const metaFile = path.join(record.folder, 'meta.json');
@@ -426,8 +382,7 @@ export function createMagicRuntime({
         match: { id: record.id, seat: 'steven', opponent_seat: 'steve' },
         steven: { deck: { id: workshop.opponent.id, version: workshop.opponent.version }, opponent: { id: workshop.deck.id, version: workshop.deck.version } },
         ...(across && { opponent_model: model, provider: across.pilot.provider, model: across.pilot.model, max_tokens: across.pilot.maxTokens, thinking: across.pilot.thinking,
-          inference_endpoint: across.pilot.endpoint ?? null, planner_cache_mode: across.pilot.plannerCacheMode ?? null, knowledge_revisions: across.library.map(({ id, revision }) => ({ id, revision })) }),
-        ...(steveWorkshop?.deck_memory && { deck_memory: across && !across.emptyMemory ? { mode: 'pinned', deck_id: workshop.opponent.deckId, branch: memoryBranch, revision: across.pinnedRevision } : { mode: 'empty', revision: 0 } }),
+          inference_endpoint: across.pilot.endpoint ?? null, planner_cache_mode: across.pilot.plannerCacheMode ?? null }),
         matchup: buildMatchup({ format: workshop.format === 'modern' ? 'modern' : 'commander', deck: workshop.opponent, opponent: workshop.deck }),
       }, dir ? { dir } : {});
     }
@@ -436,7 +391,6 @@ export function createMagicRuntime({
       pending: null, proposal: null, ledger: null, decisions: [], plans: [], chat: [], coach_notes: [], totals: null, result: null,
       paused: opts.run_mode === 'coaching' && Boolean(input.paused), review_mode: opts.run_mode === 'coaching' && Boolean(input.review),
       step_once: false, stop_requested: false,
-      recalls: [], knowledge_recalls: [],
       ...(stevenRecord && { steven: { id: stevenRecord.id, folder: stevenRecord.folder, status: 'starting', model: across?.pilot.model ?? model, narration: [], decisions: [], plans: [],
         totals: null, ledger: null, pending: null, seatBoard: null, seatState: null, result: null, error: null } }),
       match: null,
@@ -449,7 +403,7 @@ export function createMagicRuntime({
     // A box of its own for each game: a match deals one pinned pilot many times, and a closed box stays closed.
     if (workshop?.pilot?.mailbox) g.mailbox = createAgentMailbox({ number });
     if (workshop) g.workshop = { id: workshop.deck.id, deck_id: workshop.deck.deckId ?? null, format, version: workshop.deck.version, name: workshop.deck.name,
-      commanders, deck_memory: deckMemoryMeta, ...(matchup && { matchup }),
+      commanders, ...(matchup && { matchup }),
       // Four-player Commander (2026-12-21): each seat's commander by player name, for the pod board.
       ...(podSeats && { podCommanders: Object.fromEntries([['Steve', workshop.deck.draft.commander],
         ...podSeats.map(p => [p.player, p.deck.draft?.commander ?? ''])]) }) };
@@ -500,31 +454,18 @@ export function createMagicRuntime({
         }
         return out;
       });
-      const his = { deckId: workshop.opponent.deckId ?? workshop.opponent.id, branch: memoryBranch, revision: across?.pinnedRevision ?? 0 };
-      const remembers = Boolean(across && !across.emptyMemory);
-      let hisIntent = [];
-      if (remembers && deckMemoryItems) {
-        try { hisIntent = designIntentFrom(deckMemoryItems(his)); } catch (e) { log(`Deck design intent unavailable: ${e.message}`); }
-      }
-      const hisLibrary = across ? across.library : library;
       // The loser of a match's last game starts the next one (seat-match.mjs); XMage knows the players by name.
       const first = { steve: 'Steve', guest: 'Steven' }[workshop.first] ?? null;
       const stevenArgs = {
         ...shared, seatName: 'Steven', bridge: bridgeFactory(table.stevenUrl), record: stevenRecord, control: wrap('steven', stevenControl),
-        callModel: remembering(across?.pilot.call ?? workshop.pilot?.call ?? callModel, workshop.social?.guest), ...(across && { knowledgeRevisions: across.library.map(({ id, revision }) => ({ id, revision })) }),
-        first, deckId: his.deckId, deckRevision: workshop.opponent.version ?? null, deckMemoryRevision: his.revision,
-        // His deck memory only when his chair asked for it, and only his own deck's. His games are never filed.
-        recall: remembers && recall
-          ? (text, extra = {}) => recall(text, { ...extra, deckId: workshop.opponent.deckId, memoryBranch, pinnedRevision: his.revision, currentDeckCards: workshop.opponent.currentDeckCards, recallConfig })
-          : async () => ({ memories: [], branch: 'steven', revision: 0 }),
-        designIntent: hisIntent, // Never Steve's deck design (environment 58).
+        callModel: remembering(across?.pilot.call ?? workshop.pilot?.call ?? callModel, workshop.social?.guest),
+        first, deckId: workshop.opponent.deckId ?? workshop.opponent.id, deckRevision: workshop.opponent.version ?? null,
         matchup: JSON.parse(fs.readFileSync(path.join(stevenRecord.folder, 'meta.json'), 'utf8')).matchup ?? null,
         // His own list and Steve's as the opponent's (the shared ones are Steve's view).
         deckList: workshop?.opponent?.draft ?? null, opponentCards: workshop?.deck?.draft?.cards ?? [],
         sideboard: workshop?.opponent?.draft?.sideboard ?? [], calibration: false,
         readTerminal: table.stevenTerminalFile ? () => readTerminalEvidence(table.stevenTerminalFile) : null,
         readEnding: (since) => readBridgeEnding(bridgeLogFile(STEVEN_PORT), { since }),
-        recallKnowledge: shared.recallKnowledge ? (args) => recallKnowledge({ ...args, gameId: stevenRecord.id, library: hisLibrary, weights: recallConfig?.knowledgeWeights ?? null }) : null,
       };
       const [steve, steven] = await Promise.all([
         run('steve', playGame({ ...shared, first, seatName: 'Steve', control: wrap('steve', steveControl) })),
@@ -563,11 +504,6 @@ export function createMagicRuntime({
       g.error = outcome.complete ? null : outcome.steve.failure_kind === 'stopped' ? 'Match stopped from the cockpit.'
         : `Match incomplete: ${outcome.steve.reason} (${outcome.steve.failed_seat ?? '?'} seat, ${outcome.steve.failure_kind}).`;
       changed();
-      // Only Steve's game is filed, and only a complete match.
-      if (outcome.complete && opts.file && fileGame && steve.res.events > 0) {
-        try { g.filed = await fileGame(g.id, { recap: !workshop?.batchId, automatic: true }); } catch (e) { g.filed = { ok: false, error: e.message }; }
-        changed();
-      }
     }
 
     /** Steve's loop and Brad's chair, side by side. Brad's thinking time is never a stall. */
@@ -651,25 +587,12 @@ export function createMagicRuntime({
         const patient = versusBrad ? [{ timeoutMs: 12 * 60 * 60 * 1000 }] : [];
         const bridge = bridgeFactory(opts.bridge, ...patient);
         const control = controlFor(g);
-        const gameRecall = workshop
-          ? (baseline
-            ? async () => ({ memories: [], branch: memoryBranch, revision: 0 })
-            : (recall ? (text, extra = {}) => recall(text, { ...extra, deckId: workshop.deck.deckId, memoryBranch, pinnedRevision, currentDeckCards: workshop.deck.currentDeckCards, recallConfig }) : null))
-          : (recall ? (text, extra = {}) => recall(text, { ...extra, recallConfig }) : null);
-        // Environment 58: Brew design intent from the pinned deck memory; none in an empty-memory run.
-        let designIntent = [];
-        if (workshop && !baseline && deckMemoryItems) {
-          try {
-            designIntent = designIntentFrom(deckMemoryItems({ deckId: workshop.deck.deckId ?? workshop.deck.id, branch: memoryBranch, revision: pinnedRevision }));
-          } catch (e) { log(`Deck design intent unavailable: ${e.message}`); }
-        }
         const shared = {
-          designIntent,
-          bridge, callModel: remembering(g.mailbox?.ask ?? workshop?.pilot?.call ?? callModel, workshop?.social?.steve), record, mode: opts.mode, temperature: opts.temperature, maxTokens: opts.max_tokens, log, control, recall: gameRecall,
+          bridge, callModel: remembering(g.mailbox?.ask ?? workshop?.pilot?.call ?? callModel, workshop?.social?.steve), record, mode: opts.mode, temperature: opts.temperature, maxTokens: opts.max_tokens, log, control,
           captureVisibleState: Boolean(workshop), commander: Boolean(workshop), format,
           stackDelayMs: opts.run_mode === 'benchmark' ? 0 : 500,
           sideboard: workshop?.deck?.draft?.sideboard ?? [],
-          promptMode, retrievalMode, policyMode, knowledgeRouting,
+          promptMode, retrievalMode, policyMode,
           deckIntel, deckList: workshop?.deck?.draft ?? null,
           // Environment 97: what a "choose a card name" prompt offers instead of every card in Magic.
           opponentCards: [workshop?.opponent, ...(workshop?.pod ?? []).map(s => s.deck)].flatMap(d => [...(d?.draft?.cards ?? []), ...(d?.draft?.commander ? [{ name: d.draft.commander, count: 1 }] : [])]),
@@ -679,10 +602,8 @@ export function createMagicRuntime({
           readTerminal: table?.terminalFile ? () => readTerminalEvidence(table.terminalFile) : null,
           // Environment 45: the bridge's log holds the ending its exit takes from us (bridge-ending.mjs).
           readEnding: (since) => readBridgeEnding(bridgeLogFile(new URL(opts.bridge).port || 19000), { since }),
-          deckMemoryRevision: pinnedRevision, knowledgeRevisions,
           context: recallConfig?.context ?? null, scheduler: workshop ? 'shadow' : 'off',
           sequences: workshop?.sequences === true, pinnedPrompts: workshop?.pinnedPrompts, calibration: opts.calibration === true, matchup,
-          recallKnowledge: recallKnowledge ? (args) => recallKnowledge({ ...args, gameId: g.id, library, weights: recallConfig?.knowledgeWeights ?? null }) : null,
           rules: rulesData ? (p, options) => rulesBlock(rulesData, p, options) : null,
         };
         if (versusSteven) { await playPair({ shared, table }); return; }
@@ -696,16 +617,8 @@ export function createMagicRuntime({
         g.ledger = res.ledger;
         record.finish({ ...g.result, totals: finishTotals(res.totals), ...(res.ledger ? { ledger: res.ledger } : {}), ...(res.attempts && { attempts: res.attempts }) });
         g.totals = res.totals;
-        // No post-game "did he follow it?" check (retired 2026-12-15, Brad: "that's theater"; lessons.mjs).
         g.status = 'finished';
         changed();
-        const canFile = workshop
-          ? res.events > 0 && ['game_over', 'player_dead'].includes(res.endReason)
-          : !['stopped', 'numeric_recovery_stopped', 'model_unreachable'].includes(res.endReason);
-        if (opts.file && fileGame && canFile) {
-          try { g.filed = await fileGame(g.id, { recap: !workshop?.batchId, automatic: true }); } catch (e) { g.filed = { ok: false, error: e.message }; }
-          changed();
-        }
       } catch (e) {
         g.status = 'failed';
         g.error = e.message;
@@ -723,6 +636,7 @@ export function createMagicRuntime({
         liveTable = null;
         try { await table?.close(); }
         finally { g.busy = false; }
+        try { endTalk?.(g.id); } catch (e) { log?.(`Table talk of ${g.id} wasn't put away: ${e.message}`); }
       }
     })();
     return snapshot();
@@ -931,14 +845,13 @@ export function createMagicRuntime({
       const read = (name) => (fs.existsSync(path.join(folder, name)) ? fs.readFileSync(path.join(folder, name), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
       const metaPath = path.join(folder, 'meta.json');
       const meta = fs.existsSync(metaPath) ? JSON.parse(fs.readFileSync(metaPath, 'utf8')) : {};
-      const memoryPin = meta.workshop?.deck_memory ?? null;
       const table = { deck: meta.deck, opponent: meta.opponent_deck, commanders: meta.workshop?.commanders, matchup: meta.workshop?.matchup,
         ...(meta.pod?.seats && { podCommanders: Object.fromEntries([['Steve', meta.workshop?.commanders?.steve ?? ''], ...meta.pod.seats.map(s => [s.player, s.commander ?? ''])]) }) };
       const resultPath = path.join(folder, 'result.json');
       const finalLedger = includeFinalLedger && fs.existsSync(resultPath) ? JSON.parse(fs.readFileSync(resultPath, 'utf8')).ledger ?? null : null;
-      return { id: path.basename(folder), memoryPin, table, ...(includeFinalLedger && { finalLedger }),
+      return { id: path.basename(folder), table, ...(includeFinalLedger && { finalLedger }),
         decisions: read('decisions.jsonl'), plans: read('plans.jsonl'), events: read('events.jsonl'),
-        observations: read('observations.jsonl'), coach: read('coach.jsonl'), recalls: read('recall.jsonl'), memory_use: read('memory-use.jsonl') };
+        observations: read('observations.jsonl'), coach: read('coach.jsonl') };
     },
     planningOn: () => Boolean(game && PLANNING_MODES.has(game.opts.mode)),
   };

@@ -1,8 +1,7 @@
 // Grounded Brew suggestions (Workshop Stage 2, 2026-12-19, Brad: "His memory can nominate a candidate. The pool
 // establishes whether it is eligible."). Steve's card searches in Brew are kept as a research log that outlives the
 // conversation (Clear Brew wipes turns, not research), each entry with an id like r12. A card Steve adds through Brew
-// must say where he found it ("from": a research id whose results listed it, or a memory id shown to him that names
-// it, or "deck" for a card already in the draft), must be one catalog card, and must pass every pool layer against the
+// must say where he found it ("from": a research id whose results listed it, or "deck" for a card already in the draft), must be one catalog card, and must pass every pool layer against the
 // deck as it would be after the edit. Grounding says which card he means; only the pool says whether it may go in.
 // Brad's own edits need none of this.
 import { cardByName } from './catalog.mjs';
@@ -36,16 +35,11 @@ export function researchLines(research = [], shown = SHOWN_RESEARCH) {
 }
 
 const sameCard = (a, b) => (a.oracle_id && b.oracle_id ? a.oracle_id === b.oracle_id : a.name.toLowerCase() === b.name.toLowerCase());
-const namesCard = (text, card) => {
-  const lower = String(text ?? '').toLowerCase();
-  return [card.name, card.front].filter(Boolean).some(name => lower.includes(name.toLowerCase()));
-};
-
 /**
  * Check where each added card came from. Returns { ok, refusals, admitted }: `admitted` is one record per add or
  * commander edit (name, oracle_id, from), refusals say what to fix. Removes need nothing.
  */
-export function checkProvenance(edits, { catalog, research = [], memories = [], draft = null, swaps = [] }) {
+export function checkProvenance(edits, { catalog, research = [], draft = null, swaps = [] }) {
   const inDraft = card => [draft?.commander, ...(draft?.cards ?? []).map(entry => entry.name), ...(draft?.sideboard ?? []).map(entry => entry.name)]
     .some(name => name && cardByName(catalog, name) === card);
   const refusals = [];
@@ -59,7 +53,7 @@ export function checkProvenance(edits, { catalog, research = [], memories = [], 
     const hint = inDraft(card) ? ' It is already in the deck: use "from": "deck".'
       : listing.length ? ` Research that listed it: ${listing.slice(-3).join(', ')}.` : ' None of your research listed it; search for it first.';
     const from = String(edit.from ?? '').trim();
-    if (!from) { refusals.push(`${card.name} needs "from": the research or memory id where you found it.${hint}`); continue; }
+    if (!from) { refusals.push(`${card.name} needs "from": the research id where you found it.${hint}`); continue; }
     if (from === 'deck') {
       if (inDraft(card)) admitted.push({ action: edit.action, name: card.name, oracle_id: card.oracle_id ?? null, from });
       else refusals.push(`${card.name} is not in the deck yet, so "from": "deck" doesn't fit.${hint}`);
@@ -68,11 +62,6 @@ export function checkProvenance(edits, { catalog, research = [], memories = [], 
       if (!entry) refusals.push(`${from} is not in this deck's research.${hint}`);
       else if (!entry.cards.some(found => sameCard(found, card))) refusals.push(`${from} didn't list ${card.name}.${hint}`);
       else admitted.push({ action: edit.action, name: card.name, oracle_id: card.oracle_id ?? null, from, research_catalog_revision: entry.catalog_revision ?? null });
-    } else if (/^m\d+$/u.test(from)) {
-      const memory = memories.find(item => item.id === from);
-      if (!memory) refusals.push(`${from} isn't one of the memories shown to you here.${hint}`);
-      else if (!namesCard(memory.fact, card)) refusals.push(`${from} doesn't name ${card.name}.${hint}`);
-      else admitted.push({ action: edit.action, name: card.name, oracle_id: card.oracle_id ?? null, from });
     } else if (/^c\d+$/u.test(from)) {
       // Stage 6: a revision brings back what an earlier swap took out, citing that swap.
       const swap = swaps.find(item => item.id === from);
@@ -81,7 +70,7 @@ export function checkProvenance(edits, { catalog, research = [], memories = [], 
       else if (!(swap.out ?? []).some(item => cardByName(catalog, item.name) === card)) refusals.push(`${from} didn't take ${card.name} out.${hint}`);
       else admitted.push({ action: edit.action, name: card.name, oracle_id: card.oracle_id ?? null, from });
     } else {
-      refusals.push(`${card.name}'s "from" must be a research id like r12, a memory id like m96, a swap id like c3 (to bring back what it took out), or "deck".${hint}`);
+      refusals.push(`${card.name}'s "from" must be a research id like r12, a swap id like c3 (to bring back what it took out), or "deck".${hint}`);
     }
   }
   return { ok: !refusals.length, refusals, admitted };
@@ -112,7 +101,7 @@ const BOLD = /\*\*([^*\n]{2,80})\*\*/gu;
 const MAX_RECOMMENDED = 12;
 
 /** Where a card came from, as an error string or null when the source holds. */
-function sourceProblem(card, from, { research, memories, inDraft }) {
+function sourceProblem(card, from, { research, inDraft }) {
   if (!from) return 'no source given; search for it first';
   if (from === 'deck') return inDraft(card) ? null : 'it is not in the deck';
   if (/^r\d+$/u.test(from)) {
@@ -120,12 +109,7 @@ function sourceProblem(card, from, { research, memories, inDraft }) {
     if (!entry) return `${from} is not in this deck's research`;
     return entry.cards.some(found => sameCard(found, card)) ? null : `${from} didn't list it`;
   }
-  if (/^m\d+$/u.test(from)) {
-    const memory = memories.find(item => item.id === from);
-    if (!memory) return `${from} isn't one of the memories shown to you`;
-    return namesCard(memory.fact, card) ? null : `${from} doesn't name it`;
-  }
-  return `"${from}" is not a research id, memory id or "deck"`;
+  return `"${from}" is not a research id or "deck"`;
 }
 
 const cardFace = card => ({ oracle_id: card.oracle_id ?? null, cost: card.cost ?? '', type: card.type ?? '', text: card.text ?? '', art: card.art ?? null });
@@ -134,7 +118,7 @@ const cardFace = card => ({ oracle_id: card.oracle_id ?? null, cost: card.cost ?
  * Check the cards he recommended (his "cards" list), plus any card he bolded in the reply without listing. Cards
  * already in the deck that he only mentions are left alone. Returns the verdicts in his order, bolded extras last.
  */
-export function checkRecommendations(listed, reply, { catalog, research = [], memories = [], draft = null }) {
+export function checkRecommendations(listed, reply, { catalog, research = [], draft = null }) {
   const format = draft?.format === 'modern' ? 'modern' : 'commander';
   const inDraftNames = [draft?.commander, ...(draft?.cards ?? []).map(e => e.name), ...(draft?.sideboard ?? []).map(e => e.name)].filter(Boolean);
   const inDraft = card => inDraftNames.some(name => cardByName(catalog, name) === card);
@@ -143,7 +127,7 @@ export function checkRecommendations(listed, reply, { catalog, research = [], me
   const judge = (card, from, why, named) => {
     const pool = poolStatus(catalog, card.name, { format, commander: format === 'commander' ? draft?.commander || null : null,
       count: Math.max(1, draft?.cards?.find(e => e.name === card.name)?.count ?? 1) });
-    const problem = sourceProblem(card, from, { research, memories, inDraft });
+    const problem = sourceProblem(card, from, { research, inDraft });
     const verdict = !pool.eligible ? 'ineligible' : problem ? 'unverified' : 'grounded';
     verdicts.push({ name: card.name, ...(from && { from }), ...(why && { why }), verdict,
       ...(verdict === 'ineligible' && { reason: pool.reason }), ...(verdict === 'unverified' && { reason: named ? 'named in your reply without a source' : problem }),

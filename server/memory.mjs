@@ -1,4 +1,3 @@
-import { normalizeApplicability } from './memory-applicability.mjs';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -9,7 +8,6 @@ import { createRequire } from 'node:module';
 import { migrateActivitySchema, sourceLineage, withLineage } from './provenance.mjs';
 // Circular with affect.mjs, which is safe: these are only read inside functions, never at load time.
 import { AFFECT_BASELINE, MIND_KEYS } from './affect.mjs';
-import { commitDeckMemoryRevision } from './deck-memory.mjs';
 import { currentReactionId } from './feelings.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -50,47 +48,17 @@ const DEFAULT_LLM_CONFIG = {
 };
 export const CHAT_BRAINS = Object.freeze(['table', 'local', 'openai']);
 export const THINKING_EFFORTS = Object.freeze(['none', 'low', 'medium', 'high', 'xhigh', 'max']);
+/** How the Table's prompts are put together. The name and the saved key are from when it also tuned recall (retired, D-058). */
 export const DEFAULT_MAGIC_RECALL_CONFIG = Object.freeze({
-  algorithm: 'situated',
   promptMode: 'modular',
   retrievalMode: 'hybrid',
   policyMode: 'filtered',   // always filtered since 2026-12-20; the setting is gone from the cockpit
-  knowledgeRouting: 'both',
-  weights: {
-    semantic: 1.0,
-    card: 1.0,
-    decision: 1.0,
-    objective: 1.0,
-    confidence: 1.0,
-    provenance: 1.0,
-    trackRecord: 1.0,
-  },
-  // Situated knowledge recall's factors (M-17, 2026-12-15): the same 0–5 range as memory's.
-  knowledgeWeights: {
-    semantic: 1.0,
-    decision: 1.0,
-    objective: 1.0,
-    conditions: 1.0,
-    archetype: 1.0,
-    standing: 1.0,
-    evidence: 1.0,
-  },
-  // How much context each prompt gets (2026-12-15). The old numbers kept Gemma E4B's prompts small (1 memory per
-  // decision and 2 per plan in knowledge mode, 4 principles, 700 and 1,500 characters of recent turns); GPT can use more.
-  context: {
-    decisionMemories: 20,
-    planningMemories: 20,
-    knowledgeNodes: 20,
-    decisionRecentChars: 2500,
-    planningRecentChars: 4000,
-  },
+  // How much of the last turns each prompt carries, in characters.
+  context: { decisionRecentChars: 2500, planningRecentChars: 4000 },
 });
 
 /** Each context cap's allowed range. */
-export const MAGIC_CONTEXT_LIMITS = Object.freeze({
-  decisionMemories: [0, 20], planningMemories: [0, 20], knowledgeNodes: [0, 20],
-  decisionRecentChars: [0, 12000], planningRecentChars: [0, 12000],
-});
+export const MAGIC_CONTEXT_LIMITS = Object.freeze({ decisionRecentChars: [0, 12000], planningRecentChars: [0, 12000] });
 
 function contextCaps(raw = {}, fallback = DEFAULT_MAGIC_RECALL_CONFIG.context, strict = false) {
   const out = {};
@@ -445,109 +413,6 @@ export function initMemoryStore() {
       source TEXT NOT NULL,
       checked_at TEXT NOT NULL
     );
-    -- Domain knowledge (semantic store): registered domains, maintained knowledge nodes,
-    -- append-only revision ledger, and revision-specific application tracking.
-    CREATE TABLE IF NOT EXISTS knowledge_domains (
-      id TEXT PRIMARY KEY,
-      label TEXT NOT NULL,
-      buckets_json TEXT NOT NULL DEFAULT '[]',
-      created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL
-    );
-    CREATE TABLE IF NOT EXISTS knowledge_nodes (
-      id TEXT PRIMARY KEY,
-      domain TEXT NOT NULL REFERENCES knowledge_domains(id),
-      buckets_json TEXT NOT NULL DEFAULT '[]',
-      topic TEXT NOT NULL,
-      title TEXT NOT NULL,
-      principle TEXT NOT NULL,
-      reasoning TEXT NOT NULL DEFAULT '',
-      conditions TEXT NOT NULL DEFAULT '',
-      exceptions_json TEXT NOT NULL DEFAULT '[]',
-      standing TEXT NOT NULL DEFAULT 'hypothesis' CHECK (standing IN ('hypothesis', 'supported', 'contested', 'gap', 'superseded')),
-      superseded_by TEXT,
-      merged_into TEXT,
-      evidence_refs_json TEXT NOT NULL DEFAULT '[]',
-      revision INTEGER NOT NULL DEFAULT 1,
-      created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS knowledge_nodes_domain_idx ON knowledge_nodes(domain, standing, topic);
-    CREATE TABLE IF NOT EXISTS knowledge_revisions (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      node_id TEXT NOT NULL REFERENCES knowledge_nodes(id),
-      revision INTEGER NOT NULL,
-      op TEXT NOT NULL CHECK (op IN ('establish', 'reinforce', 'refine', 'add_exception', 'contest', 'merge', 'supersede', 'identify_gap', 'revert', 'attach', 'promote')),
-      reason TEXT NOT NULL,
-      evidence_refs_json TEXT NOT NULL DEFAULT '[]',
-      before_json TEXT,
-      after_json TEXT NOT NULL,
-      source TEXT NOT NULL DEFAULT 'system',
-      created_at TEXT NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS knowledge_revisions_node_idx ON knowledge_revisions(node_id, revision);
-    CREATE TABLE IF NOT EXISTS knowledge_applications (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      node_id TEXT NOT NULL REFERENCES knowledge_nodes(id),
-      revision INTEGER NOT NULL,
-      domain TEXT NOT NULL,
-      ref_id TEXT NOT NULL DEFAULT '',
-      retrieved INTEGER NOT NULL DEFAULT 1,
-      applied INTEGER,
-      adhered INTEGER,
-      outcome TEXT,
-      note TEXT NOT NULL DEFAULT '',
-      created_at TEXT NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS knowledge_applications_node_idx ON knowledge_applications(node_id, revision);
-    CREATE TABLE IF NOT EXISTS knowledge_processed_evidence (
-      domain TEXT NOT NULL,
-      ref TEXT NOT NULL,
-      run_id INTEGER,
-      processed_at TEXT NOT NULL,
-      PRIMARY KEY (domain, ref)
-    );
-    CREATE TABLE IF NOT EXISTS deck_memory_branches (
-      deck_id TEXT NOT NULL,
-      branch TEXT NOT NULL,
-      parent_branch TEXT,
-      parent_revision INTEGER,
-      current_revision INTEGER NOT NULL DEFAULT 0,
-      created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL,
-      PRIMARY KEY (deck_id, branch)
-    );
-    CREATE TABLE IF NOT EXISTS deck_memory_revisions (
-      deck_id TEXT NOT NULL,
-      branch TEXT NOT NULL,
-      revision INTEGER NOT NULL,
-      parent_branch TEXT,
-      parent_revision INTEGER,
-      reason TEXT,
-      created_at TEXT NOT NULL,
-      PRIMARY KEY (deck_id, branch, revision)
-    );
-    CREATE TABLE IF NOT EXISTS deck_memory_revision_items (
-      deck_id TEXT NOT NULL,
-      branch TEXT NOT NULL,
-      revision INTEGER NOT NULL,
-      fact_id INTEGER NOT NULL,
-      key TEXT NOT NULL,
-      fact TEXT NOT NULL,
-      category TEXT NOT NULL,
-      provenance TEXT NOT NULL,
-      confidence REAL NOT NULL,
-      source_turn_ids TEXT NOT NULL,
-      activity_refs_json TEXT NOT NULL,
-      source_scope TEXT NOT NULL,
-      kind TEXT NOT NULL,
-      affect_json TEXT,
-      moods_json TEXT,
-      deck_version INTEGER,
-      card_names_json TEXT NOT NULL DEFAULT '[]',
-      created_at TEXT NOT NULL,
-      PRIMARY KEY (deck_id, branch, revision, fact_id)
-    );
   `);
   const ensureCols = (table, cols) => {
     const existing = db.prepare(`PRAGMA table_info(${table})`).all();
@@ -555,26 +420,8 @@ export function initMemoryStore() {
       if (!existing.some(col => col.name === name)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${type}`);
     }
   };
-  // Where a lesson applies (environment 24, knowledge-scope.mjs): format, own and opponent archetypes and themes, deck,
-  // phases, decision types. One JSON column so a new dimension needs no migration; '{}' means unscoped (older lessons).
-  ensureCols('knowledge_nodes', [['scope_json', "TEXT NOT NULL DEFAULT '{}'"]]);
-  // When a memory may come up (memory-applicability.mjs, 2026-12-22): written at extraction, reviewed, kept on approval.
-  ensureCols('memory_proposals', [['applicability_json', 'TEXT']]);
-  ensureCols('ltm_facts', [['applicability_json', 'TEXT']]);
-  ensureCols('deck_memory_revision_items', [['applicability_json', 'TEXT']]);
-  // Evidence attaching and a reviewed promotion are revisions too (2026-12-22): widen an older table's op list, rows kept.
-  const revisionsSql = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'knowledge_revisions'").get()?.sql ?? '';
-  if (!revisionsSql.includes("'attach'")) {
-    db.exec('BEGIN IMMEDIATE');
-    try {
-      db.exec(`ALTER TABLE knowledge_revisions RENAME TO knowledge_revisions_old;
-        ${revisionsSql.replace("'identify_gap', 'revert')", "'identify_gap', 'revert', 'attach', 'promote')")};
-        INSERT INTO knowledge_revisions SELECT * FROM knowledge_revisions_old;
-        DROP TABLE knowledge_revisions_old;
-        CREATE INDEX IF NOT EXISTS knowledge_revisions_node_idx ON knowledge_revisions(node_id, revision);`);
-      db.exec('COMMIT');
-    } catch (error) { db.exec('ROLLBACK'); throw error; }
-  }
+  // The deck columns, and the knowledge_* and deck_memory_* tables an older database still holds, belong to the deck memory
+  // retired on 2026-12-31 (D-058). Nothing reads or writes those rows; deck_id only tells them apart from his own.
   ensureCols('ltm_facts', [
     ['deck_id', 'TEXT'],
     ['memory_branch', 'TEXT'],
@@ -595,10 +442,6 @@ export function initMemoryStore() {
     ['memory_branch', 'TEXT'],
     ['deck_version', 'INTEGER'],
     ['source_key', 'TEXT'],
-  ]);
-  ensureCols('deck_memory_revision_items', [
-    ['evidence_status', "TEXT DEFAULT 'untested_hypothesis'"],
-    ['catalog_check_json', 'TEXT DEFAULT NULL'],
   ]);
   db.exec(`
     CREATE INDEX IF NOT EXISTS ltm_facts_deck_branch_idx ON ltm_facts(deck_id, memory_branch, status);
@@ -654,31 +497,15 @@ export function getMagicRecallConfig() {
   try {
     const saved = JSON.parse(fs.readFileSync(LLM_CONFIG_PATH, 'utf8'));
     const raw = saved?.magicRecall || {};
-    const algorithm = raw.algorithm === 'semantic' ? 'semantic' : 'situated';
     const promptMode = raw.promptMode === 'monolithic' ? 'monolithic' : 'modular';
     const retrievalMode = ['automatic', 'active', 'hybrid'].includes(raw.retrievalMode) ? raw.retrievalMode : 'hybrid';
     const policyMode = 'filtered';
-    const knowledgeRouting = ['both', 'planner_only'].includes(raw.knowledgeRouting) ? raw.knowledgeRouting : 'both';
-    const weights = {};
-    for (const [k, def] of Object.entries(DEFAULT_MAGIC_RECALL_CONFIG.weights)) {
-      const val = Number(raw.weights?.[k]);
-      weights[k] = Number.isFinite(val) && val >= 0 && val <= 5 ? val : def;
-    }
-    const knowledgeWeights = {};
-    for (const [k, def] of Object.entries(DEFAULT_MAGIC_RECALL_CONFIG.knowledgeWeights)) {
-      const val = Number(raw.knowledgeWeights?.[k]);
-      knowledgeWeights[k] = Number.isFinite(val) && val >= 0 && val <= 5 ? val : def;
-    }
-    return { algorithm, promptMode, retrievalMode, policyMode, knowledgeRouting, weights, knowledgeWeights, context: contextCaps(raw.context) };
+    return { promptMode, retrievalMode, policyMode, context: contextCaps(raw.context) };
   } catch {
     return {
-      algorithm: DEFAULT_MAGIC_RECALL_CONFIG.algorithm,
       promptMode: DEFAULT_MAGIC_RECALL_CONFIG.promptMode,
       retrievalMode: DEFAULT_MAGIC_RECALL_CONFIG.retrievalMode,
       policyMode: DEFAULT_MAGIC_RECALL_CONFIG.policyMode,
-      knowledgeRouting: DEFAULT_MAGIC_RECALL_CONFIG.knowledgeRouting,
-      weights: { ...DEFAULT_MAGIC_RECALL_CONFIG.weights },
-      knowledgeWeights: { ...DEFAULT_MAGIC_RECALL_CONFIG.knowledgeWeights },
       context: { ...DEFAULT_MAGIC_RECALL_CONFIG.context },
     };
   }
@@ -688,9 +515,6 @@ export function saveMagicRecallConfig(patch = {}) {
   const current = getMagicRecallConfig();
   let saved = {};
   try { saved = JSON.parse(fs.readFileSync(LLM_CONFIG_PATH, 'utf8')); } catch { saved = {}; }
-  const algorithm = patch.algorithm === 'semantic' ? 'semantic'
-    : patch.algorithm === 'situated' ? 'situated'
-      : current.algorithm;
   const promptMode = patch.promptMode === 'monolithic' ? 'monolithic'
     : patch.promptMode === 'modular' ? 'modular'
       : current.promptMode;
@@ -698,29 +522,8 @@ export function saveMagicRecallConfig(patch = {}) {
     ? patch.retrievalMode
     : current.retrievalMode;
   const policyMode = 'filtered';
-  const knowledgeRouting = ['both', 'planner_only'].includes(patch.knowledgeRouting)
-    ? patch.knowledgeRouting
-    : current.knowledgeRouting;
-  const weights = { ...current.weights };
-  if (patch.weights && typeof patch.weights === 'object') {
-    for (const key of Object.keys(DEFAULT_MAGIC_RECALL_CONFIG.weights)) {
-      if (patch.weights[key] === undefined) continue;
-      const val = Number(patch.weights[key]);
-      if (!Number.isFinite(val) || val < 0 || val > 5) throw new Error(`Invalid weight for ${key} (0–5).`);
-      weights[key] = Math.round(val * 100) / 100;
-    }
-  }
-  const knowledgeWeights = { ...current.knowledgeWeights };
-  if (patch.knowledgeWeights && typeof patch.knowledgeWeights === 'object') {
-    for (const key of Object.keys(DEFAULT_MAGIC_RECALL_CONFIG.knowledgeWeights)) {
-      if (patch.knowledgeWeights[key] === undefined) continue;
-      const val = Number(patch.knowledgeWeights[key]);
-      if (!Number.isFinite(val) || val < 0 || val > 5) throw new Error(`Invalid knowledge weight for ${key} (0–5).`);
-      knowledgeWeights[key] = Math.round(val * 100) / 100;
-    }
-  }
   const context = patch.context && typeof patch.context === 'object' ? contextCaps(patch.context, current.context, true) : current.context;
-  const magicRecall = { algorithm, promptMode, retrievalMode, policyMode, knowledgeRouting, weights, knowledgeWeights, context };
+  const magicRecall = { promptMode, retrievalMode, policyMode, context };
   fs.mkdirSync(path.dirname(LLM_CONFIG_PATH), { recursive: true });
   fs.writeFileSync(LLM_CONFIG_PATH, JSON.stringify({ ...saved, magicRecall }, null, 2));
   return magicRecall;
@@ -956,13 +759,8 @@ export function stageMemoryProposal({
   extractionId = null,
   memoryAction = null,
   targetMemoryId = null,
-  deckId = null,
-  memoryBranch = null,
-  deckVersion = null,
-  cardNames = [],
   evidenceStatus = null,
   catalogCheck = null,
-  applicability = null,
 }) {
   const cleanKey = String(key || '')
     .trim()
@@ -978,18 +776,16 @@ export function stageMemoryProposal({
   }
 
   const d = getDb();
-  const scopeDeck = deckId ? String(deckId) : null;
-  const scopeBranch = scopeDeck ? String(memoryBranch || 'main') : null;
   const categoryName = String(category || 'general');
   const normalized = normalizedMemory(cleanFact);
   const existing = extractionId === null && d
     .prepare(
       `SELECT * FROM memory_proposals WHERE generation = 2 AND status = 'pending' AND extraction_id IS NULL
-         AND deck_id IS ? AND (deck_id IS NULL OR memory_branch = ?)
+         AND deck_id IS NULL
          AND (proposed_key = ? OR category = ?)
        ORDER BY (proposed_key = ?) DESC, id`,
     )
-    .all(scopeDeck, scopeBranch, cleanKey, categoryName, cleanKey)
+    .all(cleanKey, categoryName, cleanKey)
     .find(row => normalizedMemory(row.fact) === normalized);
   if (existing) {
     saveLineage('memory_proposals', existing.id, [...JSON.parse(existing.source_turn_ids || '[]'), ...sourceTurnIds],
@@ -1004,8 +800,8 @@ export function stageMemoryProposal({
   const info = d
     .prepare(
       `INSERT INTO memory_proposals (proposed_key, fact, category, provenance, confidence, rationale, status, created_at, source_turn_ids, activity_refs_json, source_scope, generation,
-         extraction_id, memory_action, target_memory_id, deck_id, memory_branch, deck_version, card_names_json, evidence_status, catalog_check_json)
-       VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, 2, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         extraction_id, memory_action, target_memory_id, evidence_status, catalog_check_json)
+       VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, 2, ?, ?, ?, ?, ?)`,
     )
     .run(
       cleanKey,
@@ -1019,20 +815,13 @@ export function stageMemoryProposal({
       extractionId,
       memoryAction,
       targetMemoryId,
-      scopeDeck,
-      scopeBranch,
-      deckVersion ?? null,
-      JSON.stringify([...new Set((Array.isArray(cardNames) ? cardNames : []).map(c => String(c || '').trim()).filter(Boolean))]),
       resolvedStatus,
       catalogJson,
     );
-  const conditions = normalizeApplicability(applicability);
-  if (conditions) d.prepare('UPDATE memory_proposals SET applicability_json = ? WHERE id = ?').run(JSON.stringify(conditions), Number(info.lastInsertRowid));
 
   return {
     ...lineage,
     id: Number(info.lastInsertRowid),
-    applicability: conditions,
     proposedKey: cleanKey,
     fact: cleanFact,
     category,
@@ -1042,20 +831,17 @@ export function stageMemoryProposal({
   };
 }
 
-export function listProposals(status = 'pending', limit = 30, { deckId = null, memoryBranch = 'main' } = {}) {
+export function listProposals(status = 'pending', limit = 30) {
   const d = getDb();
-  const scopeDeck = deckId ? String(deckId) : null;
-  const scopeBranch = scopeDeck ? String(memoryBranch || 'main') : null;
   if (status === 'all') {
     return d.prepare(`SELECT * FROM memory_proposals WHERE generation = 2
-      AND deck_id IS ? AND (deck_id IS NULL OR memory_branch = ?)
-      ORDER BY id DESC LIMIT ?`).all(scopeDeck, scopeBranch, limit).map(withLineage);
+      AND deck_id IS NULL ORDER BY id DESC LIMIT ?`).all(limit).map(withLineage);
   }
   return d
     .prepare(`SELECT * FROM memory_proposals WHERE generation = 2 AND status = ?
-      AND deck_id IS ? AND (deck_id IS NULL OR memory_branch = ?)
+      AND deck_id IS NULL
       ORDER BY id DESC LIMIT ?`)
-    .all(status, scopeDeck, scopeBranch, limit).map(withLineage);
+    .all(status, limit).map(withLineage);
 }
 
 export function reviewProposal(proposalId, decision, { allowExtraction = true } = {}) {
@@ -1076,7 +862,7 @@ export function reviewProposal(proposalId, decision, { allowExtraction = true } 
 
 function applyProposalDecision(d, proposalId, decision, allowExtraction) {
   const proposal = d.prepare(`SELECT * FROM memory_proposals WHERE generation = 2 AND id = ?`).get(Number(proposalId));
-  if (!proposal) {
+  if (!proposal || proposal.deck_id) {
     return { ok: false, error: `Proposal ${proposalId} not found.` };
   }
   if (proposal.extraction_id && !allowExtraction) {
@@ -1093,13 +879,7 @@ function applyProposalDecision(d, proposalId, decision, allowExtraction) {
   if (decision === 'approved') {
     if (proposal.extraction_id && proposal.category !== 'instruction') {
       const archive = d.prepare('SELECT session_id FROM training_exchanges WHERE id = ?').get(proposal.extraction_id);
-      if (archive?.session_id.startsWith('workshop_game:')) {
-        let check = null;
-        try { check = JSON.parse(proposal.catalog_check_json); } catch { /* legacy proposal */ }
-        if (check?.kind !== 'game_premises' || !check.review?.reason) {
-          return { ok: false, error: 'Run this game extraction again so its lessons can be checked against the recorded decisions.' };
-        }
-      }
+      if (archive?.session_id.startsWith('workshop_game:')) return { ok: false, error: 'Lessons from games were retired. Dismiss this one.' };
     }
     const options = {
       key: proposal.proposed_key,
@@ -1110,10 +890,6 @@ function applyProposalDecision(d, proposalId, decision, allowExtraction) {
       proposalId: proposal.id,
       sourceTurnIds: JSON.parse(proposal.source_turn_ids || '[]'),
       sourceScope: proposal.source_scope,
-      deckId: proposal.deck_id ?? null,
-      memoryBranch: proposal.memory_branch ?? null,
-      deckVersion: proposal.deck_version ?? null,
-      cardNames: (() => { try { return JSON.parse(proposal.card_names_json || '[]'); } catch { return []; } })(),
     };
     if (proposal.extraction_id) {
       admittedFact = approveExtractedMemory(d, proposal, options);
@@ -1134,11 +910,8 @@ function applyProposalDecision(d, proposalId, decision, allowExtraction) {
 }
 
 function approveExtractedMemory(d, proposal, options) {
-  const scopeDeck = options.deckId ? String(options.deckId) : null;
-  const scopeBranch = scopeDeck ? String(options.memoryBranch || 'main') : null;
-  if (proposal.memory_action === 'conditions') return approveConditions(d, proposal, scopeDeck, scopeBranch);
   const active = d.prepare(`SELECT * FROM ltm_facts WHERE generation = 2 AND kind = 'fact' AND status = 'active'
-    AND deck_id IS ? AND (deck_id IS NULL OR memory_branch = ?) ORDER BY id`).all(scopeDeck, scopeBranch).map(withLineage);
+    AND deck_id IS NULL ORDER BY id`).all().map(withLineage);
   const target = active.find(row => row.id === proposal.target_memory_id);
   if (proposal.memory_action !== 'new' && !target) return null;
   const same = proposal.memory_action === 'support' ? target
@@ -1149,7 +922,6 @@ function approveExtractedMemory(d, proposal, options) {
     if (proposal.memory_action === 'correction' && target.id !== same.id) {
       d.prepare("UPDATE ltm_facts SET status = 'superseded', superseded_by = ? WHERE id = ?").run(same.id, target.id);
     }
-    if (scopeDeck) commitDeckMemoryRevision(d, scopeDeck, scopeBranch, `proposal:${proposal.id}:${proposal.memory_action}`);
     return withLineage(d.prepare('SELECT * FROM ltm_facts WHERE id = ?').get(same.id));
   }
   if (proposal.memory_action === 'correction') options.key = target.key;
@@ -1166,28 +938,7 @@ function approveExtractedMemory(d, proposal, options) {
     ...options,
     evidenceStatus: proposal.evidence_status ?? options.evidenceStatus ?? null,
     catalogCheck: proposal.catalog_check_json ? (() => { try { return JSON.parse(proposal.catalog_check_json); } catch { return null; } })() : (options.catalogCheck ?? null),
-    // A correction rewords a belief and keeps when it comes up; a change to that is its own "conditions" suggestion.
-    applicability: (proposal.memory_action === 'correction' ? target?.applicability_json : proposal.applicability_json) ?? options.applicability ?? null,
   });
-}
-
-/**
- * A reviewed change to when a memory comes up (2026-12-22): its own suggestion, never a side effect of support. It
- * follows a replaced memory to the one that replaced it, and is refused when the conditions changed since it was made.
- */
-function approveConditions(d, proposal, scopeDeck, scopeBranch) {
-  let row = d.prepare('SELECT * FROM ltm_facts WHERE id = ?').get(proposal.target_memory_id);
-  for (let hops = 0; row && row.status === 'superseded' && row.superseded_by && hops < 20; hops++) {
-    row = d.prepare('SELECT * FROM ltm_facts WHERE id = ?').get(row.superseded_by);
-  }
-  if (!row || row.status !== 'active') return null;
-  let expected = null;
-  try { expected = JSON.parse(proposal.catalog_check_json || '{}').conditionsFrom ?? null; } catch { /* treated as none */ }
-  if (JSON.stringify(normalizeApplicability(row.applicability_json)) !== JSON.stringify(normalizeApplicability(expected))) return null;
-  const conditions = normalizeApplicability(proposal.applicability_json);
-  d.prepare('UPDATE ltm_facts SET applicability_json = ? WHERE id = ?').run(conditions ? JSON.stringify(conditions) : null, row.id);
-  if (scopeDeck) commitDeckMemoryRevision(d, scopeDeck, scopeBranch, `proposal:${proposal.id}:conditions`);
-  return withLineage(d.prepare('SELECT * FROM ltm_facts WHERE id = ?').get(row.id));
 }
 
 /**
@@ -1205,13 +956,8 @@ export function admitFact({
   sourceScope = 'operator',
   kind = 'fact',
   affect = undefined,
-  deckId = null,
-  memoryBranch = null,
-  deckVersion = null,
-  cardNames = [],
   evidenceStatus = null,
   catalogCheck = null,
-  applicability = null,
 }) {
   const d = getDb();
   const cleanKey = String(key || '')
@@ -1222,34 +968,29 @@ export function admitFact({
   const cleanFact = String(fact || '').trim();
   if (!cleanKey || !cleanFact) return null;
 
-  const scopeDeck = deckId ? String(deckId) : null;
-  const scopeBranch = scopeDeck ? String(memoryBranch || 'main') : null;
-  const cleanCards = JSON.stringify([...new Set((Array.isArray(cardNames) ? cardNames : []).map(c => String(c || '').trim()).filter(Boolean))]);
   const categoryName = String(category || 'general');
 
   d.exec('SAVEPOINT admit_fact_sp');
   try {
     const active = d.prepare(`SELECT * FROM ltm_facts WHERE generation = 2 AND kind = ? AND status = 'active'
-      AND deck_id IS ? AND (deck_id IS NULL OR memory_branch = ?) ORDER BY id`).all(kind, scopeDeck, scopeBranch);
+      AND deck_id IS NULL ORDER BY id`).all(kind);
     const priorActive = active.filter(row => row.key === cleanKey);
     const normalized = normalizedMemory(cleanFact);
     const duplicate = (priorActive.length ? priorActive : active).find(row => normalizedMemory(row.fact) === normalized);
     if (duplicate) {
       saveLineage('ltm_facts', duplicate.id, [...JSON.parse(duplicate.source_turn_ids || '[]'), ...sourceTurnIds],
         duplicate.source_scope === sourceScope ? sourceScope : 'mixed_sources');
-      const rev = scopeDeck ? commitDeckMemoryRevision(d, scopeDeck, scopeBranch, `support:${cleanKey}`) : null;
       const saved = withLineage(d.prepare('SELECT * FROM ltm_facts WHERE id = ?').get(duplicate.id));
       d.exec('RELEASE SAVEPOINT admit_fact_sp');
       return {
         id: saved.id, key: saved.key, fact: saved.fact, category: saved.category, provenance: saved.provenance,
         confidence: saved.confidence, digest: saved.digest, createdAt: saved.created_at, supersededIds: [],
         source_turn_ids: JSON.parse(saved.source_turn_ids), activity_refs: saved.activity_refs, source_scope: saved.source_scope,
-        deckId: scopeDeck, memoryBranch: scopeBranch, deckVersion: saved.deck_version ?? null, memoryRevision: rev,
       };
     }
 
     const now = new Date().toISOString();
-    const digest = sha256(`${scopeDeck || 'global'}:${scopeBranch || ''}:${cleanKey}:${cleanFact}:${provenance}`);
+    const digest = sha256(`global::${cleanKey}:${cleanFact}:${provenance}`);
     const lineage = sourceLineage(d, sourceTurnIds, sourceScope);
     const affectSnapshot = affect === undefined ? getAffectStateForTurns(sourceTurnIds) : affect;
     const affectJson = affectSnapshot && typeof affectSnapshot === 'object' ? JSON.stringify(affectSnapshot) : null;
@@ -1258,8 +999,8 @@ export function admitFact({
 
     const info = d
       .prepare(
-        `INSERT INTO ltm_facts (key, fact, category, provenance, confidence, status, proposal_id, digest, created_at, source_turn_ids, activity_refs_json, source_scope, kind, affect_json, generation, deck_id, memory_branch, deck_version, card_names_json, evidence_status, catalog_check_json)
-         VALUES (?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?, 2, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO ltm_facts (key, fact, category, provenance, confidence, status, proposal_id, digest, created_at, source_turn_ids, activity_refs_json, source_scope, kind, affect_json, generation, evidence_status, catalog_check_json)
+         VALUES (?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?, 2, ?, ?)`,
       )
       .run(
         cleanKey,
@@ -1273,24 +1014,17 @@ export function admitFact({
         ...lineageValues(lineage),
         kind,
         affectJson,
-        scopeDeck,
-        scopeBranch,
-        deckVersion ?? null,
-        cleanCards,
         resolvedStatus,
         catalogJson,
       );
 
     const newId = Number(info.lastInsertRowid);
-    const conditions = normalizeApplicability(applicability);
-    if (conditions) d.prepare('UPDATE ltm_facts SET applicability_json = ? WHERE id = ?').run(JSON.stringify(conditions), newId);
     if (priorActive.length > 0) {
       const upd = d.prepare(`UPDATE ltm_facts SET status = 'superseded', superseded_by = ? WHERE id = ?`);
       for (const row of priorActive) {
         upd.run(newId, row.id);
       }
     }
-    const rev = scopeDeck ? commitDeckMemoryRevision(d, scopeDeck, scopeBranch, `admit:${cleanKey}`) : null;
     d.exec('RELEASE SAVEPOINT admit_fact_sp');
 
     return {
@@ -1304,10 +1038,6 @@ export function admitFact({
       digest,
       supersededIds: priorActive.map((r) => r.id),
       createdAt: now,
-      deckId: scopeDeck,
-      memoryBranch: scopeBranch,
-      deckVersion: deckVersion ?? null,
-      memoryRevision: rev,
     };
   } catch (err) {
     try { d.exec('ROLLBACK TO SAVEPOINT admit_fact_sp; RELEASE SAVEPOINT admit_fact_sp'); } catch { /* ignore */ }
@@ -1375,19 +1105,12 @@ export function mergeMemoryRows(d, ids, fact) {
   const category = categories.reduce((best, item) => (categories.filter(c => c === item).length > categories.filter(c => c === best).length ? item : best), categories[0]);
   const same = values => (new Set(values).size === 1 ? values[0] : null);
   // A merge keeps what each source was (2026-12-22, Brad: sleep "shouldn't erase provenance, discard contradictory
-  // evidence, or turn an untested hypothesis into established knowledge"): its deck and branch, its evidence status,
-  // every source's grounding, and every card it names. Sources that differ in deck or evidence status never merge.
-  if (new Set(rows.map(row => `${row.deck_id ?? ''}|${row.deck_id ? row.memory_branch || 'main' : ''}`)).size > 1) {
-    throw new Error('Memories from different decks can’t merge.');
-  }
+  // evidence, or turn an untested hypothesis into established knowledge"): its evidence status and every source's
+  // grounding. Sources that differ in evidence status never merge.
+  if (rows.some(row => row.deck_id)) throw new Error('A memory from the retired deck memory can’t merge.');
   if (new Set(rows.map(row => row.evidence_status ?? null)).size > 1) throw new Error('Memories with different evidence status can’t merge: link them instead.');
-  // Different conditions mean they come up at different times: a merge would widen or narrow one of them.
-  if (new Set(rows.map(row => JSON.stringify(normalizeApplicability(row.applicability_json)))).size > 1) {
-    throw new Error('Memories that apply in different situations can’t merge: link them instead.');
-  }
   const groundings = rows.map(row => { try { return JSON.parse(row.catalog_check_json || 'null'); } catch { return null; } }).filter(Boolean);
   const catalogCheck = groundings.length ? { ...groundings[0], ...(groundings.length > 1 && { merged: groundings.slice(1) }) } : null;
-  const cardNames = [...new Set(rows.flatMap(row => { try { return JSON.parse(row.card_names_json || '[]'); } catch { return []; } }))];
   {
     const lastId = d.prepare('SELECT max(id) AS id FROM ltm_facts').get().id;
     const saved = admitFact({
@@ -1396,13 +1119,8 @@ export function mergeMemoryRows(d, ids, fact) {
       confidence: Math.max(...rows.map(row => Number(row.confidence) || 0)),
       sourceTurnIds: turnIds, sourceScope: same(rows.map(row => row.source_scope)) || 'mixed_sources',
       affect: null,
-      deckId: rows[0].deck_id ?? null,
-      memoryBranch: rows[0].deck_id ? rows[0].memory_branch || 'main' : null,
-      deckVersion: same(rows.map(row => row.deck_version ?? null)),
       evidenceStatus: rows[0].evidence_status ?? null,
       catalogCheck,
-      cardNames,
-      applicability: rows[0].applicability_json ?? null,
     });
     if (!saved) throw new Error('The merged memory could not be saved.');
     // admitFact replaces every active memory sharing the key, and reuses one that already says the same thing.
@@ -1430,15 +1148,12 @@ export function supersedeFactById(factId) {
   const d = getDb();
   d.exec('SAVEPOINT supersede_fact_sp');
   try {
-    const row = d.prepare(`SELECT id, key, deck_id, memory_branch FROM ltm_facts WHERE generation = 2 AND id = ? AND status = 'active'`).get(Number(factId));
+    const row = d.prepare(`SELECT id FROM ltm_facts WHERE generation = 2 AND id = ? AND status = 'active' AND deck_id IS NULL`).get(Number(factId));
     if (!row) {
       d.exec('RELEASE SAVEPOINT supersede_fact_sp');
       return false;
     }
     const info = d.prepare(`UPDATE ltm_facts SET status = 'superseded' WHERE generation = 2 AND id = ? AND status = 'active'`).run(Number(factId));
-    if (info.changes && row.deck_id) {
-      commitDeckMemoryRevision(d, row.deck_id, row.memory_branch || 'main', `retire:${row.key}`);
-    }
     d.exec('RELEASE SAVEPOINT supersede_fact_sp');
     return Number(info.changes || 0) > 0;
   } catch (err) {
@@ -1447,13 +1162,11 @@ export function supersedeFactById(factId) {
   }
 }
 
-export function listActiveFacts(limit = 50, { deckId = null, memoryBranch = 'main' } = {}) {
+/** His active memories. Rows the retired deck memory left behind carry a deck_id, stay where they are, and are never read (D-058). */
+export function listActiveFacts(limit = 50) {
   const d = getDb();
-  const scopeDeck = deckId ? String(deckId) : null;
-  const scopeBranch = scopeDeck ? String(memoryBranch || 'main') : null;
   return d.prepare(`SELECT * FROM ltm_facts WHERE generation = 2 AND status = 'active'
-    AND deck_id IS ? AND (deck_id IS NULL OR memory_branch = ?)
-    ORDER BY id DESC LIMIT ?`).all(scopeDeck, scopeBranch, limit).map(withLineage);
+    AND deck_id IS NULL ORDER BY id DESC LIMIT ?`).all(limit).map(withLineage);
 }
 
 export function recordDream({

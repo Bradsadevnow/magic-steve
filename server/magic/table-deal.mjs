@@ -1,16 +1,14 @@
 /**
- * Pins what a shared table needs before anybody sits down (2026-12-30): each chair's deck, brain and memory, fixed for the
+ * Pins what a shared table needs before anybody sits down (2026-12-30): each chair's deck and brain, fixed for the
  * whole game. Every chair is asked the same questions. A mix that can't be dealt says why.
  *
- *   { format, chairs: [{ name, deck, plays: 'model' | 'agent' | 'person' | 'bot', harness: 'direct' | 'reasoning' (agents), provider, model, thinking, memory: { deck, knowledge },
+ *   { format, chairs: [{ name, deck, plays: 'model' | 'agent' | 'person' | 'bot', harness: 'direct' | 'reasoning' (agents), provider, model, thinking,
  *     player: { id, name, app, memory: 'off' | 'read' | 'write' } }] }
  *
- * `player` is who sits there and how it uses what it remembers about the others (player-memory.mjs). The page no longer asks for
- * the older `memory`, which is off unless a chair asks for it: `deck` reads that deck's own memory and `knowledge` the shared MTG knowledge.
+ * `player` is who sits there and how it uses what it remembers about the others (player-memory.mjs).
  */
 import path from 'node:path';
 import { agentPilot } from './agent-pilot.mjs';
-import { getDeckMemoryRevision } from '../deck-memory.mjs';
 import { getMagicRecallConfig } from '../memory.mjs';
 import { pinCommanderPrompts } from './decide.mjs';
 import { playerCard } from './player-memory.mjs';
@@ -19,8 +17,8 @@ import { loadRules } from './rules.mjs';
 import { DEFAULT_TACTICAL_REVIEW } from './tactical-sequence.mjs';
 import { workshopDeckFile } from './workshop.mjs';
 
-export async function pinTable(input = {}, { workshop, pinPilot, snapshotKnowledge = () => [], directory, prepare = workshopDeckFile,
-  readDeckMemory = getDeckMemoryRevision, recallConfig = getMagicRecallConfig, rules = loadRules } = {}) {
+export async function pinTable(input = {}, { workshop, pinPilot, directory, prepare = workshopDeckFile,
+  recallConfig = getMagicRecallConfig, rules = loadRules } = {}) {
   const format = input.format === 'modern' ? 'modern' : 'commander';
   const asked = Array.isArray(input.chairs) ? input.chairs : [];
   if (asked.length < 2 || asked.length > 4) throw new Error('A table has 2 to 4 chairs.');
@@ -47,7 +45,7 @@ export async function pinTable(input = {}, { workshop, pinPilot, snapshotKnowled
     c.deckFile = prepare(c.deck, path.join(directory(), 'workshop-lists'));
     if (c.bot) { c.plays = 'XMage'; delete c.asked; continue; }
     // A person plays by clicking: no brain, no memory, and no clock (tables.mjs).
-    if (c.asked.plays === 'person') { Object.assign(c, { person: true, harness: 'direct', plays: 'a person', pilot: { provider: 'person', model: 'person', endpoint: null, maxTokens: 0 }, memory: { revision: 0, library: [] } }); delete c.asked; continue; }
+    if (c.asked.plays === 'person') { Object.assign(c, { person: true, harness: 'direct', plays: 'a person', pilot: { provider: 'person', model: 'person', endpoint: null, maxTokens: 0 } }); delete c.asked; continue; }
     if (c.asked.plays === 'agent') { c.agent = true; c.harness = c.asked.harness ?? 'direct'; c.pilot = agentPilot(c.asked.model ?? 'agent'); }
     else c.pilot = await pinPilot(c.asked.provider, c.asked.model, c.asked.thinking);
     if (c.pilot.provider === 'local') {
@@ -55,13 +53,10 @@ export async function pinTable(input = {}, { workshop, pinPilot, snapshotKnowled
       local = c.pilot.model;
     }
     c.plays = c.pilot.model;
-    const memory = c.asked.memory ?? {};
-    c.memory = { revision: memory.deck === true && c.deck.deckId ? readDeckMemory({ deckId: c.deck.deckId, branch: 'main' })?.revision ?? 0 : 0,
-      library: memory.knowledge === true ? structuredClone(snapshotKnowledge()) : [] };
     delete c.asked;
   }
   const recall = structuredClone(recallConfig());
   const sequences = process.env.MAGIC_SEQUENCES !== 'off';
   return { format, chairs, setup: { temperature, sequences, talk: input.talk !== false, pinnedPrompts: pinCommanderPrompts({ sequences }), recallConfig: recall, promptMode: recall?.promptMode ?? 'modular', retrievalMode: recall?.retrievalMode ?? 'hybrid',
-    knowledgeRouting: recall?.knowledgeRouting ?? 'both', rulesData: rules(), tactical: DEFAULT_TACTICAL_REVIEW } };
+    rulesData: rules(), tactical: DEFAULT_TACTICAL_REVIEW } };
 }
