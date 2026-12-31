@@ -546,7 +546,7 @@ test('cockpit streams previews and thinking, keeps controls consistent, and hand
   }
   const ctx = vm.createContext({
     readSseEvents, SteveSidebar, BehaviorControls, TurnDrawer, MemoryGraph, memoryLabel,
-    MemoryConversations, appendMemoryEvidence, ConsolidationPanel, SnapshotsPanel, IdentityPanel, ToolsPanel, toolCard, MagicTable, createCognition: () => null, PromptSettings: class { load() {} }, SteveDock, MagicStats, HarnessLab: class { load() {} }, Workshop: class {}, URLSearchParams, console, setTimeout, clearTimeout, setInterval, clearInterval, WebSocket: Socket,
+    MemoryConversations, appendMemoryEvidence, ConsolidationPanel, SnapshotsPanel, IdentityPanel, ToolsPanel, toolCard, MagicTable, createCognition: () => null, createPlayerMemory: () => null, PromptSettings: class { load() {} }, SteveDock, MagicStats, HarnessLab: class { load() {} }, Workshop: class {}, URLSearchParams, console, setTimeout, clearTimeout, setInterval, clearInterval, WebSocket: Socket,
     // Glitter is drawn on a canvas the test page doesn't have; the cockpit only needs its calls to exist.
     initSparkle() {}, setSparkleLevel() {}, sparkleLevel: () => 'off', burstFrom() {}, fireworks() {}, sendToSky() {},
     sparklePage: page => pageSweeps.push(page.dataset.view),
@@ -1155,7 +1155,6 @@ test('cockpit charm: his mood tints the art, the token cat gets sleepy, new memo
   assert.equal(line.textContent, MASCOT_LINES[1], 'the line rotates');
   assert.match(empty.children.find(child => child.className === 'chat-mascot-peek').innerHTML, /mascot-ear-left/);
 });
-
 
 test('an old game still shows the memories it recalled, and a new one has no Recall stage', async () => {
   const mind = new MindView({ createElement: () => new Element() }, { root: new Element(), liveGrid: new Element() }, async () => ({

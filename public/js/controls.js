@@ -1,4 +1,5 @@
 import { createCognition } from './cognition.js';
+import { createPlayerMemory } from './player-memory-page.js';
 import { readSseEvents } from './sse.js';
 import { SteveSidebar } from './steve-sidebar.js';
 import { BehaviorControls } from './behavior-controls.js';
@@ -275,7 +276,8 @@ const steveSidebar = new SteveSidebar(document, (id, number, opener) => turnDraw
 const settingsPanel = document.getElementById('settings-panel');
 const viewButtons = document.querySelectorAll('.view-btn');
 const memorySubviewButtons = document.querySelectorAll('[data-memory-subview]');
-let memorySubview = 'memory';
+let memorySubview = 'players';
+const playerMemory = createPlayerMemory({ chips: document.getElementById('memory-who'), panel: document.getElementById('player-memory'), onPick: steve => { memorySubview = steve ? 'memory' : 'players'; applyMemorySubview(); } });
 
 function applyMemorySubview() {
   if (memoryDreamsPanel && identityPanel && memoryPanel.parentElement !== memoryDreamsPanel) {
@@ -289,6 +291,9 @@ function applyMemorySubview() {
     btn.classList.toggle('active', active);
     btn.setAttribute('aria-pressed', String(active));
   }
+  const steves = document.getElementById('steve-memory-nav');
+  if (steves) steves.hidden = memorySubview === 'players';
+  playerMemory?.setVisible(inMemory, memorySubview !== 'players');
   identity.setVisible(inMemory && memorySubview === 'identity');
   memoryConversations.setVisible(inMemory && memorySubview === 'memory');
   consolidation.setVisible(inMemory && (memorySubview === 'memory' || memorySubview === 'identity'));

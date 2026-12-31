@@ -45,6 +45,7 @@
     <link rel="stylesheet" href="/css/sticker-controls.css" />
     <link rel="stylesheet" href="/css/shell.css" />
     <link rel="stylesheet" href="/css/cognition.css" />
+    <link rel="stylesheet" href="/css/player-memory.css" />
     <link rel="stylesheet" href="/css/workspaces.css" />
   </head>
   <body>
@@ -84,11 +85,13 @@
       <section id="memory-dreams-panel" class="settings memory-dreams-page" aria-labelledby="memory-dreams-title" hidden>
         <header class="memory-dreams-head">
           <h1 id="memory-dreams-title">Memory</h1>
-          <nav class="subview-nav" aria-label="Memory sections">
-            <button type="button" class="subview-btn active" data-memory-subview="memory" aria-pressed="true">Memory</button>
+          <nav id="steve-memory-nav" class="subview-nav" aria-label="Steve’s memory" hidden>
+            <button type="button" class="subview-btn" data-memory-subview="memory" aria-pressed="false">Memory</button>
             <button type="button" class="subview-btn" data-memory-subview="identity" aria-pressed="false">Identity</button>
           </nav>
         </header>
+      <div id="memory-who" class="who-chips" role="group" aria-label="Whose memory"></div>
+      <section id="player-memory" class="card player-memory" aria-live="polite" hidden></section>
       <section id="memory-panel" class="settings memory-page" aria-labelledby="memory-dreams-title" hidden>
         <div class="memory-hero-stats" role="group" aria-label="Memory counts">
           <span id="facts-count" class="memory-stat-pill memory-stat-pill--cyan">0 saved</span>

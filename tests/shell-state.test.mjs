@@ -23,7 +23,7 @@ function fakeChannelPair() {
 }
 
 test('the cockpit has six places, and the Table opens in its own tab', () => {
-  assert.deepEqual(WORKSPACES.map((w) => w.id), ['table', 'cognition', 'review', 'workshop', 'laboratory', 'settings']);
+  assert.deepEqual(WORKSPACES.map((w) => w.id), ['table', 'cognition', 'memory', 'workshop', 'laboratory', 'settings']);
   assert.equal(WORKSPACES[0].href, '/stream.html');
   for (const w of WORKSPACES.slice(1)) assert.equal(WORKSPACE_BY_VIEW[w.view], w.id);
   assert.equal(WORKSPACE_BY_VIEW.table, 'cognition', 'the Bench’s live page belongs to Cognition');

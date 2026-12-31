@@ -6,7 +6,7 @@ const CHANNEL_NAME = 'magic-steve-cockpit';
 export const WORKSPACES = Object.freeze([
   { id: 'table', label: 'Table', icon: '🎴', question: 'Play and watch, in its own tab.', href: '/stream.html', target: 'steve-stream' },
   { id: 'cognition', label: 'Cognition', icon: '✦', question: 'What is this player planning, and why?', view: 'cognition' },
-  { id: 'review', label: 'Review', icon: '🔍', question: 'Why did something happen, and what actually happened?', view: 'memory-dreams' },
+  { id: 'memory', label: 'Memory', icon: '💭', question: 'What does each player remember about the others?', view: 'memory-dreams' },
   { id: 'workshop', label: 'Workshop', icon: '🛠', question: 'How can this deck be improved?', view: 'workshop' },
   { id: 'laboratory', label: 'Laboratory', icon: '📊', question: 'Is the architecture improving performance?', view: 'nerdstats' },
   { id: 'settings', label: 'Settings', icon: '⚙', question: 'How is the system configured?', view: 'settings' },
@@ -16,7 +16,7 @@ export const WORKSPACES = Object.freeze([
 export const WORKSPACE_BY_VIEW = Object.freeze({
   table: 'cognition',
   cognition: 'cognition',
-  'memory-dreams': 'review',
+  'memory-dreams': 'memory',
   workshop: 'workshop',
   nerdstats: 'laboratory',
   settings: 'settings',

@@ -3,6 +3,7 @@
  * dealt from: pick a board, fill the chairs, deal. The rules about who can sit where are in table-plan.js.
  */
 import { appOf, APPS, castFor, chair, connectStep, CONTROLLERS, formatOf, fresh, idOf, inviteFor, MEMORY, mixedUp, needsDoor, planGame, playerFor, PLAYERS, playsMagic, podBatch, mcpInvite, reasons, room, SEATS, SHAPES, shortModel, tableInvite } from './table-plan.js';
+import { memoriesHtml, memoryAction } from './player-memory-view.js';
 import { liveRun, pastRuns, progress } from './run-results.js';
 
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -233,18 +234,10 @@ export function createSetup(page) {
   }
 
   // ---------- what a player remembers ----------
-  const WHAT = { said: ['💬', 'Said out loud'], meant: ['🤫', 'What they were after'], happened: ['⚔️', 'What happened'], concluded: ['💭', 'Their guess'] };
   async function memories(id, name) {
     let p; try { p = (await api(`/api/players/${encodeURIComponent(id)}`)).player; } catch (e) { return page.toast(e.message); }
     reading = { id, name };
-    const all = p.memories, resting = all.filter(m => m.retired), mine = all.filter(m => !m.retired), said = id => all.find(m => m.id === id)?.text, most = p.holds ?? 100;
-    const row = m => `<li class="${esc(m.kind)}${m.kept?.length && !m.retired ? ' held' : ''}"><i aria-hidden="true">${WHAT[m.kind]?.[0] ?? '💭'}</i><div><small>${m.kept?.length && !m.retired ? '<em>💗 Holding on to it</em> ' : ''}${esc(WHAT[m.kind]?.[1] ?? m.kind)} · about ${esc(and(m.about.map(a => a.name)))} · ${esc(new Date(m.at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }))}, ${esc(m.game.label)}</small><b>${esc(m.text)}</b>
-        ${m.links?.some(said) ? `<small>🧵 Goes with: ${esc(said(m.links.find(said)))}</small>` : ''}${m.from ? `<small>🪄 Made from ${m.from.length} older notes</small>` : ''}${m.retired?.into && said(m.retired.into) ? `<small>🪄 Now part of: ${esc(said(m.retired.into))}</small>` : m.retired?.full ? '<small>Rested because the diary was full</small>' : ''}
-        <details><summary>What it rests on</summary>${m.evidence.map(e => `<q>${e.game || e.when ? `<small>${esc([e.game, e.when].filter(Boolean).join(', '))}</small> ` : ''}${e.who ? `${esc(e.who)}: ` : ''}${esc(e.text)}</q>`).join('')}${m.game.result ? `<small>${esc(m.game.result)}</small>` : ''}<small>From ${esc(m.game.id)}</small></details></div><span class="acts">${m.retired ? `<button class="pill" data-revive="${esc(m.id)}">Bring back</button>` : ''}<button class="pill" data-unlearn="${esc(m.id)}" aria-label="Delete this memory" title="Delete this memory">✕</button></span></li>`;
-    open(`${head(`What ${esc(name)} remembers`)}<p>Only ${esc(name)} is told these, when they sit down with somebody they’re about or when something in the game brings one back. ${esc(name)} looks after them. Deleting one can’t be undone.</p>
-      ${all.length ? `<div class="holds" role="img" aria-label="${mine.length} of ${most} notes"><span style="width:${Math.min(100, mine.length / most * 100)}%"></span><b>${mine.length} of ${most}</b></div>
-        ${mine.length ? `<ul class="mems">${mine.map(row).join('')}</ul>` : ''}${resting.length ? `<details class="resting"><summary>🌙 Resting (${resting.length})</summary><p>${esc(name)} let these go. They don’t come to mind anymore.</p><ul class="mems">${resting.map(row).join('')}</ul></details>` : ''}<button class="pill danger" data-unlearn="all">Delete all ${all.length === 1 ? 'of it' : all.length}</button>`
-        : `<div class="none big-none"><span aria-hidden="true">🫧</span><b>Nothing yet</b><small>After a game with other players, ${esc(name)} looks back and keeps a few things.</small></div>`}`);
+    open(`${head(`What ${esc(name)} remembers`)}${memoriesHtml(p, name)}`);
   }
 
   // ---------- doing ----------
@@ -328,8 +321,7 @@ export function createSetup(page) {
   sheet.addEventListener('click', e => {
     if (e.target === sheet) return close(); const el = e.target.closest('button'), d = el?.dataset; if (!d) return; const c = chairs()[target], f = format();
     if (d.close) return close();
-    if (d.revive) return void api(`/api/players/${encodeURIComponent(reading.id)}`, { revive: d.revive }).then(() => { memories(reading.id, reading.name); page.toast('It comes to mind again.'); }, e => page.toast(e.message));
-    if (d.unlearn) { if (d.unlearn === 'all' && !confirm(`Delete everything ${reading.name} remembers? This can’t be undone.`)) return; return void api(`/api/players/${encodeURIComponent(reading.id)}`, { forget: d.unlearn }).then(() => memories(reading.id, reading.name), e => page.toast(e.message)); }
+    if (d.revive || d.unlearn) return void memoryAction(d, { ...reading, api }).then(said => { if (said != null) memories(reading.id, reading.name); if (said) page.toast(said); }, e => page.toast(e.message));
     if (d.face) { c.face = d.face; keepPlayer(c); changed(); return look(); } if (d.color) { c.c = d.color; keepPlayer(c); changed(); return look(); }
     if (d.reg) { chairs()[target] = { ...chair(d.reg, players), decks: c.decks }; invited.delete(target); settle(target); close(); void knock(); return changed(); }
     if (d.keep) { const id = `p-${Math.random().toString(36).slice(2, 10)}`; players[id] = { id, name: 'Newbie', face: '🐼', c: '#cfaeff', ctl: 'agent', harness: 'direct', app: 'cli', social: 'write' }; savePlayers(); chairs()[target] = { ...chair(id, players), decks: c.decks }; settle(target); close(); changed(); const n = $(`[data-name="${target}"]`); n?.focus(); n?.select(); return; }
