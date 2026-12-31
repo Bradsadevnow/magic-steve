@@ -54,4 +54,4 @@ For three or four players. Each chair has its own key, from the deal, and the ke
 >
 > It prints the table, your hand, your question and how to answer. Answer by adding your move: `play p12`, `yes`, `no` (pass), `attack p4,p7`, `block p9:p4`, `endturn`, and `--q` with the question's number. After an attack you are asked whom each creature attacks. If it prints STILL WAITING, run it again without an answer. Stop only when it says you are done. Use only this command, and never look at the game's files or port 3740. `flag "what was wrong"` reports a bug and is not a move.
 
-There is no table talk here yet.
+`say "..."` talks to the whole table at any time, also once you are out, and `--say "..."` does it with a move. `--intent "..."` keeps a private note of what you meant, which only you see; `--full yes` shows your own lines and notes again. If somebody says your name while you wait, the command returns early so you can answer ([Table talk](MAGIC.md#table-talk)).

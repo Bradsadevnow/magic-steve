@@ -67,6 +67,12 @@ button, select, input { font-family: var(--label); color: var(--text); } button 
 .quad header.take, .quad header.on { border-radius: calc(var(--u) * 1.4); } .t .own { position: absolute; inset: 22% 0 auto; text-align: center; font-size: calc(var(--u) * 2.2); filter: drop-shadow(0 1px 4px #000); z-index: 4; } .t .say { position: absolute; inset: 24% 0 auto; padding: calc(var(--u) * .3); text-align: center; gap: 0; display: block; background: #ff74c8; color: #2a0d20; font-weight: 800; font-size: calc(var(--u) * 1.25); line-height: 1.1; }
 .strip .phs { display: flex; gap: calc(var(--u) * .5); justify-content: flex-end; } .strip .ph { font-size: calc(var(--u) * 1.5); padding: calc(var(--u) * .5) calc(var(--u) * 1.1); white-space: nowrap; } .strip .pile { gap: calc(var(--u) * .8); overflow: hidden; } .strip .st { display: flex; align-items: center; gap: calc(var(--u) * .7); min-width: 0; cursor: help; } .strip .st .art { flex: none; width: calc(var(--u) * 6); height: calc(var(--u) * 4.4); border-radius: calc(var(--u) * .7); } .strip .st b { color: #fff; } .strip .st i { font-style: normal; color: #7ff0e0; font-weight: 700; }
 #stage.podded .talk .lines { justify-content: flex-end; }
+/* a pod's conversation: scrolls, newest at the bottom, and pops up over whoever said it */
+#stage.podded .said { flex: 1.5; } #stage.podded .said .lines { justify-content: flex-start; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #ff74c866 transparent; overscroll-behavior: contain; } #stage.podded .said .lines > :first-child { margin-top: auto; } #stage.podded .said .say, #stage.podded .said .rd { flex: none; } .did { font-size: .94em; }
+.rd { display: flex; align-items: center; gap: calc(var(--u) * .8); color: var(--gold); font: 700 calc(var(--u) * 1.4) var(--heading-font); opacity: .8; } .rd::before, .rd::after { content: ""; flex: 1; height: 1px; background: linear-gradient(90deg, transparent, #f7d4a066, transparent); } .hush { color: var(--muted); font-size: calc(var(--u) * 1.6); }
+.old { float: right; border: 0; background: none; color: var(--muted); font: 650 calc(var(--u) * 1.4) var(--label); cursor: pointer; padding: 2px 4px; border-radius: 8px; } .old:hover, .old:focus-visible { color: #ffd1ee; }
+.bubble { position: absolute; z-index: 9; pointer-events: none; margin: calc(var(--u) * 6.2) 0 0 calc(var(--u) * 1.2); padding: calc(var(--u) * 1) calc(var(--u) * 1.6); border-radius: calc(var(--u) * 2); background: #fff4fb; color: #3a1737; font: 650 calc(var(--u) * 2)/1.3 var(--label); border: calc(var(--u) * .3) solid var(--c); box-shadow: 0 0 calc(var(--u) * 3) color-mix(in srgb, var(--c) 70%, transparent), 0 calc(var(--u) * .8) calc(var(--u) * 2) #000a; animation: hop .5s cubic-bezier(.2, 1.6, .4, 1); transform-origin: calc(var(--u) * 2) 0; overflow-wrap: anywhere; } .bubble::before { content: ""; position: absolute; left: calc(var(--u) * 1.6); top: calc(var(--u) * -1.15); width: calc(var(--u) * 1.7); height: calc(var(--u) * 1.7); background: inherit; border: inherit; border-right: 0; border-bottom: 0; rotate: 45deg; } .bubble.bye { opacity: 0; translate: 0 calc(var(--u) * -1); transition: .4s; } @keyframes hop { from { scale: .3; opacity: 0; } }
+#talkbook { position: fixed; z-index: 36; right: 14px; top: 8vh; bottom: 8vh; width: min(420px, 92vw); --u: 9px; overflow: auto; border: 1px solid var(--accent); border-radius: 20px; background: #241731fa; box-shadow: 0 16px 50px #000c, 0 0 30px #ff74c84d; padding: 15px 17px; font-size: .92rem; line-height: 1.45; } #talkbook[hidden] { display: none; } #talkbook h3 { font-size: 1.15rem; } #talkbook h4 { margin: 14px 0 6px; color: var(--gold); font: 750 1rem var(--heading-font); } #talkbook h4 small { display: block; color: var(--muted); font: 600 .8rem var(--label); } #talkbook .old { font-size: 1rem; }
 .tiles { flex: 1; overflow: hidden; display: flex; flex-direction: column; justify-content: center; gap: calc(var(--u) * .8); padding: 0 calc(var(--u) * 1); min-height: 0; } .tr { display: flex; flex-wrap: wrap; gap: calc(var(--u) * .8); }
 .t { position: relative; width: calc(var(--u) * var(--k)); height: calc(var(--u) * var(--k) * .68); border-radius: calc(var(--u) * .7); box-shadow: 0 0 0 calc(var(--u) * .13) #a58fb3aa, 0 calc(var(--u) * .3) calc(var(--u) * .8) #000a; font-size: calc(var(--u) * max(1.3, var(--k) * .135)); transition: filter .3s, translate .4s; } .t .art { position: absolute; inset: 0; border-radius: inherit; background-position: 50% 30%; }
 .t .n { position: absolute; inset: auto 0 0; padding: calc(var(--u) * 1.2) calc(var(--u) * .5) calc(var(--u) * .25); border-radius: inherit; background: linear-gradient(transparent, #120a1af7 58%); font-weight: 750; line-height: 1.08; color: #fff; text-shadow: 0 1px 2px #000; } .t .n span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; } .t .p { position: absolute; right: 0; top: 0; padding: calc(var(--u) * .2) calc(var(--u) * .5); border-radius: 0 calc(var(--u) * .7) 0 calc(var(--u) * .7); background: #150d1ef2; font: 850 calc(var(--u) * 1.6)/1.1 var(--label); } .t .m { position: absolute; left: 0; top: 0; padding: calc(var(--u) * .2) calc(var(--u) * .55); border-radius: calc(var(--u) * .7) 0 calc(var(--u) * .7) 0; background: var(--glitter-gradient); color: var(--heading-ink); font: 850 calc(var(--u) * 1.6)/1.1 var(--label); }
@@ -92,12 +98,13 @@ button, select, input { font-family: var(--label); color: var(--text); } button 
 <body>
 <main id="setup" hidden></main>
 <div id="stage" hidden></div>
+<div id="talkbook" hidden></div>
 <div id="sheet" role="dialog" aria-modal="true" hidden></div>
 <div id="toast" role="status" hidden></div>
 <nav id="mock" aria-label="Table views"></nav>
 <script type="module">
 import { faceHtml, keywords, landChange, rich, rulesText, trimText, zoomHtml } from './js/card-tile.js';
-import { boardAt, liveFrame, podFrame, podPlaying, replayTable } from './js/stream-live.js';
+import { boardAt, identity, liveFrame, podFrame, podPlaying, replayTable } from './js/stream-live.js';
 import { createSeat, isBrads, podPlay } from './js/table-seat.js';
 import { PLAYERS } from './js/table-plan.js';
 import { createSetup } from './js/table-setup.js';
@@ -229,8 +236,8 @@ function duelSide(f, i) {
     <div class="hand ${k}${handRow(p) > 9 ? ' open' : ''}" style="--hw:${hw.toFixed(2)}">${p.hand.map((c, h) => c ? card({ ...c, x: 1, quiet: 1 }, `h${i}${c.id || h}`, hw >= 11 ? 'full' : 'words') : '<div class="c back"></div>').join('')}</div>
     <div class="field ${k}" style="--lk:${lk.toFixed(2)}">${rows.map(r => `<div class="rowc" style="--cw:${fit.w.toFixed(2)};--ch:${fit.h.toFixed(2)};--cf:${fit.fs};min-height:0">${r.map(c => card(c, `${i}${c.key}`, fit.level)).join('')}</div>`).join('')}<div class="rowc" style="min-height:0">${lands.map(c => card(c, `${i}L${c.key}`, 'land')).join('')}</div></div>`;
 }
-/** Beside a pod: the buttons, the stack and the log when Brad was dealt in, and his camera's corner. */
-const sideOpen = f => S.cam || Boolean(f.table && f.person);
+/** Beside a pod: the talk, the stack and the log, his buttons when Brad was dealt in, and his camera's corner. */
+const sideOpen = f => S.cam || Boolean(f.table && (f.person || (S.talk && f.talking)));
 /** Where each player of a pod sits. A table goes clockwise from the top left, so Brad, who comes last, is bottom left. */
 const CORNERS = { 2: ['1 / 1 / 2 / 3', '3 / 1 / 4 / 3'], 3: ['1 / 1', '1 / 2', '3 / 1 / 4 / 3'], 4: ['1 / 1', '1 / 2', '3 / 2', '3 / 1'] };
 const handStrip = f => (f.table ? f.players.find(p => p.yours && p.hand.length) : null);
@@ -267,6 +274,35 @@ function stackBox(f) {
   const now = Boolean(f.stack?.length), list = now ? f.stack : f.running ? lately?.stack ?? [] : [];
   return !list.length ? '' : `<div class="box stackbox${now ? '' : ' gone'}"><h3>${now ? '⚡ Stack' : '✨ Last on the stack'}</h3>${list.slice(0, 4).map((s, i) => { const d = dress({ ...s, note: '' }, `s${s.key}`), cost = s.ability ? '' : rich(d.cost); return `<div class="it${state(s)}" data-k="s${esc(s.key)}"${idsOf(s)}${press(s)}><div class="art" ${art(s.n)}></div><div><b>${esc(s.n)}${s.ability ? '’s ability' : ''}${cost ? ` <span class="cost">${cost}</span>` : ''}</b>${s.to.length ? `<div class="to">🎯 ${esc(s.to.join(', '))}</div>` : ''}${i || !now ? '' : `<small>${rich(s.lines.join(' '))}</small>`}</div></div>`; }).join('')}${list.length > 4 ? `<small>+${list.length - 4} more</small>` : ''}</div>`;
 }
+/** What the players of a pod say, all of it, with a line for each round. It follows the newest line unless he scrolled up to read. */
+function tableTalk(f, who) {
+  let round = null;
+  const lines = f.talk.map(l => { const mark = l.round != null && l.round !== round ? `<div class="rd" data-k="r${l.round}-${l.n}">Round ${l.round}</div>` : ''; round = l.round ?? round; return `${mark}<div data-k="s${l.n}" class="say${l === f.talk.at(-1) ? ' new' : ''}" style="--c:${who(l.who).c}">${face(who(l.who))}<span><b>${esc(who(l.who).name)}</b> ${esc(l.text)}</span></div>`; }).join('');
+  return `<div class="box talk said"><h3>💬 Table talk<button class="old" data-book="1" title="What was said in earlier games">Past games</button></h3><div class="lines" id="talklines" tabindex="0">${lines || `<div class="hush" data-k="hush">Nobody has said anything yet.</div>`}</div>${onLive() ? mySeat.chat() : ''}</div>`;
+}
+const scrolledUp = () => { const e = $('#talklines'); return Boolean(e) && e.scrollHeight - e.scrollTop - e.clientHeight > 24; };
+/** A line pops up over whoever said it, long enough to read. */
+function bubble(f, who) {
+  const last = f.talk.at(-1), old = drawn.said ?? 0;
+  drawn.said = last?.n ?? 0;
+  if (!last || last.n <= old || drawn.quiet || !S.talk) return;
+  for (const l of f.talk.filter(l => l.n > old).slice(-4)) {
+    const quad = document.querySelectorAll('#board .quad')[l.who], o = $('#stage').getBoundingClientRect(), r = quad?.getBoundingClientRect(); if (!r) continue;
+    document.querySelector(`.bubble[data-of="${l.who}"]`)?.remove();
+    const b = document.createElement('div'); b.className = 'bubble'; b.dataset.of = l.who; b.style.cssText = `--c:${who(l.who).c};left:${r.left - o.left}px;top:${r.top - o.top}px;max-width:${r.width * .86}px`; b.textContent = l.text;
+    $('#stage').append(b); burst(b, 7); const ms = f.playing ? 2200 + l.text.length * 25 : 3600 + l.text.length * 45; setTimeout(() => b.classList.add('bye'), ms); setTimeout(() => b.remove(), ms + 400);
+  }
+}
+/** What was said at the last tables, newest first. */
+async function talkBook() {
+  const box = $('#talkbook'); if (!box.hidden) return void (box.hidden = true);
+  box.innerHTML = '<h3>💬 Past table talk<button class="old" data-book="1" aria-label="Close">✕</button></h3><p>Looking…</p>'; box.hidden = false;
+  const games = (await fetch('/api/table/talk').then(r => r.json()).catch(() => null))?.games?.filter(g => g.id !== pod?.table?.id || !pod.active);
+  box.querySelector('p').remove();
+  box.insertAdjacentHTML('beforeend', !games ? '<p>Couldn’t reach the table.</p>' : !games.length ? '<p>Nothing yet. What is said at a pod is kept here.</p>' : games.map(g => { let round = null; return `<section><h4>${esc(new Date(g.started_at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }))}<small>${esc(g.players.join(', '))}${g.winner ? ` · 🏆 ${esc(g.winner)}` : ''}</small></h4>${g.lines.map(l => { const mark = l.round != null && l.round !== round ? `<div class="rd">Round ${l.round}</div>` : ''; round = l.round ?? round; return `${mark}<div><b style="color:${identity(l.name, { i: g.players.indexOf(l.name) }).c}">${esc(l.name)}</b> ${esc(l.text)}</div>`; }).join('')}</section>`; }).join(''));
+}
+document.addEventListener('click', e => { if (e.target.closest('[data-book]')) void talkBook(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') $('#talkbook').hidden = true; });
 const quote = t => t ? `“${esc(t)}”` : '';
 function draw(f) {
   F = f; const stage = $('#stage'), first = drawn.id !== (f?.id ?? null) + String(f?.waiting ?? '');
@@ -279,11 +315,11 @@ function draw(f) {
   put('#board', f.pod
     ? `<div class="podboard${handStrip(f) ? ' held' : ''}">${f.players.map((_, i) => (i === 2 && !f.table ? podStrip(f, who) : '') + podSide(f, i)).join('')}${f.table || f.players.length < 3 ? podStrip(f, who) : ''}${podHand(f)}</div>`
     : `<div class="felt"></div><div class="duel" style="--ha:calc(var(--u) * ${handRow(f.players[1])});--hb:calc(var(--u) * ${handRow(f.players[0])})">${duelSide(f, 1)}${mid(f)}${duelSide(f, 0)}</div>`);
-  const [me, them] = f.players;
+  const [me, them] = f.players, reading = scrolledUp();
   put('#side', `${f.pod ? '' : `<div class="box score"><span style="color:${me.c}">${esc(me.name)}</span><big>${f.score && f.score.of > 1 ? `${f.score.won[0]}–${f.score.won[1]}` : 'vs'}</big><span style="color:${them.c}">${esc(them.name)}</span><small>${f.score && f.score.of > 1 ? `Game ${f.score.n} · best of ${f.score.of}` : 'One game'}</small></div>
     <div class="box play" style="--c:${w.c}"><h3>${w.face} ${esc(w.name)}</h3><div class="do">${esc(f.now.do)}</div><div class="why">${quote(f.now.why)}</div></div>`}${stackBox(f)}
-    ${f.table ? `<div class="box talk"><h3>📜 What happened</h3><div class="lines">${f.log.slice(S.cam ? -5 : -12).map((l, i, all) => `<div data-k="l${l.n}" class="say${l === all.at(-1) ? ' new' : ''}" style="--c:${who(l.who).c}">${face(who(l.who))}<span><b>${esc(who(l.who).name)}</b> ${esc(l.do)}</span></div>`).join('')}</div></div>` : S.talk ? `<div class="box talk"><h3>💬 Table talk</h3><div class="lines">${lines.map(l => `<div data-k="s${l.n}" class="say${l === last ? ' new' : ''}" style="--c:${who(l.who).c}">${face(who(l.who))}<span><b>${esc(who(l.who).name)}</b> ${esc(l.text)}</span></div>`).join('')}</div>${onLive() ? mySeat.chat() : ''}</div>` : '<div style="flex:1"></div>'}${onLive() ? mySeat.box() : ''}${S.cam ? '<div class="box cam">Your camera<br>goes here</div>' : ''}`);
-  trimText(stage);
+    ${f.table && S.talk && f.talking ? tableTalk(f, who) : ''}${f.table ? `<div class="box talk did"><h3>📜 What happened</h3><div class="lines">${f.log.slice(S.cam ? -5 : S.talk && f.talking ? -7 : -12).map((l, i, all) => `<div data-k="l${l.n}" class="say${l === all.at(-1) ? ' new' : ''}" style="--c:${who(l.who).c}">${face(who(l.who))}<span><b>${esc(who(l.who).name)}</b> ${esc(l.do)}</span></div>`).join('')}</div></div>` : S.talk ? `<div class="box talk"><h3>💬 Table talk</h3><div class="lines">${lines.map(l => `<div data-k="s${l.n}" class="say${l === last ? ' new' : ''}" style="--c:${who(l.who).c}">${face(who(l.who))}<span><b>${esc(who(l.who).name)}</b> ${esc(l.text)}</span></div>`).join('')}</div>${onLive() ? mySeat.chat() : ''}</div>` : '<div style="flex:1"></div>'}${onLive() ? mySeat.box() : ''}${S.cam ? '<div class="box cam">Your camera<br>goes here</div>' : ''}`);
+  trimText(stage); if (!reading) { const e = $('#talklines'); if (e) e.scrollTop = e.scrollHeight; } if (f.table) bubble(f, who);
   if (!drawn.quiet) for (const e of [...document.querySelectorAll('#stage :is(.c, .t).new')].filter(e => !drawn.seen.get(`!${e.dataset.k}`)).slice(0, 5)) { drawn.seen.set(`!${e.dataset.k}`, 1); burst(e, 9); }
   requestAnimationFrame(() => { if (F === f) beams(f.beams); });
   if (!f.playing) pop(f.pop, who);   // while he plays, the stack beside his button says it, and nothing covers his cards

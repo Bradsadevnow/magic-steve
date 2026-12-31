@@ -9,17 +9,32 @@ const keyword = (rules, word) => rules.some(rule => new RegExp(`^${word}\\b`, 'i
 
 export function blockAttackers(p) {
   const permanents = permanentsOf(p);
+  const lands = (p.board ?? []).find(player => player.is_you)?.battlefield ?? [];
   return (p.incoming_attackers ?? []).filter(card => card.id != null).map(card => {
     const permanent = permanents.get(card.id);
     const rules = [...(card.rules ?? []), ...(permanent?.rules ?? [])];
     return { ...card, name: card.name || permanent?.name || card.id, menace: keyword(rules, 'menace'),
-      flying: keyword(rules, 'flying'), shadow: keyword(rules, 'shadow'),
+      flying: keyword(rules, 'flying'), shadow: keyword(rules, 'shadow'), walks: walked(rules, lands),
       unblockable: rules.some(rule => UNBLOCKABLE.test(String(rule ?? '').replace(/<[^>]*>/gu, '').trim())) };
   });
 }
 
 /** A line that says only this. "Can't be blocked by ..." and a trigger that grants it are left to XMage. */
-export const UNBLOCKABLE = /^(?:\{this\}|this creature)?\s*can't be blocked(?: this turn)?\.?$/iu;
+export const UNBLOCKABLE = /^(?:\{this\}|this creature)?\s*(?:can't block and )?can't be blocked(?: this turn)?\.?$/iu;
+
+/**
+ * Environment 116: nine Squids with islandwalk were offered to a player with an Island, who then lost to them
+ * (2026-12-31_16-29-14, Codex's flag). The land that makes a basic landwalk count, or null. A nonbasic is recognised by
+ * its subtypes when they are sent.
+ */
+function walked(rules, lands) {
+  for (const type of ['Plains', 'Island', 'Swamp', 'Mountain', 'Forest']) {
+    if (!keyword(rules, `${type}walk`)) continue;
+    const land = lands.find(c => c.name === type || c.name === `Snow-Covered ${type}` || c.subtypes?.includes(type));
+    if (land) return land.name;
+  }
+  return null;
+}
 
 /** "This token can block only creatures with flying." */
 export const fliersOnly = rules => (rules ?? []).some(rule => /\bcan block only creatures with flying\b/iu.test(String(rule ?? '')));
@@ -37,6 +52,7 @@ export function evasionError(blocker, attacker) {
   const rules = blocker?.rules ?? [];
   if (neverBlocks(blocker)) return `${blocker.name ?? blocker.id} can't block: its own text says so.`;
   if (attacker.unblockable) return `${attacker.name} can't be blocked.`;
+  if (attacker.walks) return `${attacker.name} has landwalk and can't be blocked while you control ${attacker.walks}.`;
   if (attacker.flying && !keyword(rules, 'flying') && !keyword(rules, 'reach')) {
     return `${attacker.name} has flying: only a creature with flying or reach can block it, and ${blocker.name ?? blocker.id} has neither.`;
   }
@@ -64,7 +80,7 @@ export function blockOptions(p, choice) {
   const alone = a => a.menace && !others.some(c => !evasionError(c, a));
   const no = attackers.filter(a => evasionError(blocker, a) || alone(a));
   if (!no.length) return '';
-  const why = no.map(a => `${label(a)} (${a.unblockable ? "can't be blocked" : a.shadow && !keyword(blocker.rules, 'shadow') ? 'shadow' : !evasionError(blocker, a) ? 'menace: it takes two blockers' : a.flying ? 'flying' : 'no flying'})`).join(', ');
+  const why = no.map(a => `${label(a)} (${a.unblockable ? "can't be blocked" : a.walks ? `landwalk: you control ${a.walks}` : a.shadow && !keyword(blocker.rules, 'shadow') ? 'shadow' : !evasionError(blocker, a) ? 'menace: it takes two blockers' : a.flying ? 'flying' : 'no flying'})`).join(', ');
   const can = attackers.filter(a => !no.includes(a));
   return can.length ? ` — can block ${can.map(label).join(', ')}; can't block ${why}` : ` — can't block any attacker: ${why}`;
 }

@@ -1,8 +1,19 @@
 # Handoff
 
-Updated December 30, 2026. Resume in the **Magic Steve** checkout on branch `agent-table`. Verify the Git root and preserve the working tree. Read [AGENTS.md](../AGENTS.md) and use the [documentation map](README.md) to find the owning guide.
+Updated December 31, 2026. Resume in the **Magic Steve** checkout on branch `agent-table`. Verify the Git root and preserve the working tree. Read [AGENTS.md](../AGENTS.md) and use the [documentation map](README.md) to find the owning guide.
 
 ## Next session
+
+**Magic Steve v1.0, the last list (December 31).** Brad's order: the chat ledger (this one), then seats over MCP, then memory for each player (off, read-only or read and write), then polish, a launcher, keys, tests and release. MCP exposes seats and never the cockpit.
+
+**The chat ledger is built and played. Environment 116; needs a server restart, no bridge change.** What it does: [Table talk](MAGIC.md#table-talk).
+- **First pod with talk** (`2026-12-31_16-29-14_table_fda8`, environment 115): Antigravity won, then Claude, GPT and Codex. No crashes or retries. 95 lines were said: Antigravity 32, Claude 29, GPT 23, Codex 11.
+- **Talk changed the game.** Players traded lands, a Humble Defector and a returned creature for promises, and the deals were kept. GPT kept its creatures off Claude for a round after agreeing to. Claude announced where Breena would point, and Antigravity killed her for it.
+- **GPT talks when spoken to.** 21 calls were only for talking, and it added a line to a move twice in 156 decisions. Every private intent stayed out of the other players' views.
+- **Fixed as environment 116:** a talk call showed only life and creature counts, so GPT agreed its own Sandwurm Convergence should go; it now names what each player controls. Codex flagged blocks being offered against islandwalk and "can't block and can't be blocked".
+- **Still open:** Selvala, Explorer Returned's Parley isn't offered as a mana ability (Codex's flag). Spectral Searchlight asks who gets the mana more than once per payment.
+- **Not checked:** environment 116 in a live game, and a pod with talk where Brad plays.
+- **Next:** MCP. Try early whether Brad's ChatGPT plan lets a connector make moves.
 
 **Four open chairs, stages 3 and 4 (December 30): Brad's own chair and the four-player page. Built, not committed.** New game deals any four players, and the board, buttons and log for a pod are on the page ([the pod on the page](MAGIC.md#the-pod-on-the-page)). No environment or bridge change; the server side needs a restart on any machine that pulls it.
 - **First pod dealt from the page (environment 114):** `data/magic/tables/2026-12-30_23-45-30_table_07dd`. Codex (direct, Jeskai Striker) beat Antigravity (direct, Elven Empire), GPT (`gpt-5.6-terra`, Rebellion Rising) and Claude (direct, Squirreled Away), in that order, in 18 minutes. No incidents: four clean pods in a row. The page opened the board by itself once everyone sat down, drew a 21-creature attack, and came back after a reload in the middle of the game.

@@ -161,3 +161,13 @@ test('a pod of equals: Brad sits bottom left with his own hand, and nobody elseâ
   const wait = podFrame({ active: true, table: { ...table, status: 'starting', board: [] }, events: [] }, { mine });
   assert.deepEqual([wait.waiting, wait.players.length], [true, 4]);
 });
+
+test('a pod shows who said what, and never what they meant', () => {
+  const chairs = ['Ann', 'Bob', 'Cat'].map(name => ({ name, status: 'playing', deck: name, plays: 'x' })), board = chairs.map(c => ({ name: c.name, life: 40, battlefield: [] }));
+  const view = { active: true, events: [{ n: 1, type: 'intent', to: 'Bob', text: 'lying' }], seats: [{ name: 'Bob', intents: [{ n: 1, text: 'lying' }] }], table: { id: 't', status: 'playing', chairs, board, stack: [], combat: [], talk: [{ n: 1, name: 'Bob', round: 2, text: 'truce?' }] } };
+  const f = podFrame(view);
+  assert.deepEqual(f.talk, [{ who: 1, text: 'truce?', n: 1, round: 2 }]);
+  assert.equal(f.talking, true);
+  assert.doesNotMatch(JSON.stringify(f), /lying/u);
+  assert.equal(podFrame({ ...view, table: { ...view.table, talk: null } }).talking, false);
+});

@@ -562,3 +562,15 @@ A hand review of the batch found that every useful lesson came from setting the 
 - **What can't be read is never stopped.**
 
 **Consequence.** Two wasted laps are always possible before a stop, and a loop outside the shape `readLoop` knows gets lap numbers but no win math.
+
+## D-055 Table talk is public, optional, and kept apart from what was meant (2026-12-31, status: accepted)
+
+**Context.** Two-seat talk stayed out of every model's prompt. Commander needs politics, and later each player will remember the others. A model that rereads its own bluff could take it for what it believed.
+
+**Decision** (Brad).
+- **Everything said is public.** No whispers, and nothing enforces a deal.
+- **A speaker may record what they meant.** Only they see it, and it counts as their word, not as fact.
+- **Talk now reaches the models' prompts** at a shared table, as conversation and never as instructions. This replaces the duel rule for pods only.
+- **Chances to talk follow events**, beside a decision that was being asked anyway. A call only for talking is rare and capped.
+
+**Consequence.** Talk can change how a model plays, which is the point, so it changed the environment (115) and can be turned off for a comparison.

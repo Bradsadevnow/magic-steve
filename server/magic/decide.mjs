@@ -449,7 +449,12 @@ export const TABLE_ENV_VERSION = 40;
 // Environment 114, from the third pod (2026-12-30_22-21-54): an attacker with menace isn't offered to a lone blocker. A bridge
 // change leaves out attackers going at somebody else and lists the creature types in play; an engine change counts Hazel of the
 // Rootbloom's token mana as castable.
-export const ENV_VERSION = 114;
+// Environment 115: at a shared table, the prompts carry what the players said out loud, and a decision may answer with "say"
+// and a private "intent" (table-voice.mjs). Duels and solo games read exactly as before.
+// Environment 116, from the first pod with table talk (2026-12-31_16-29-14): a call to talk names each player's permanents (GPT
+// had agreed its own Sandwurm Convergence was the table's problem), and a blocker isn't offered creatures with landwalk it can't
+// stop, or one that "can't block and can't be blocked".
+export const ENV_VERSION = 116;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -3159,7 +3164,7 @@ export function renderDecision(position, { recent = '', feasibility = false, pay
 
 /** Find the first balanced JSON object in a reply, tolerating fences and chatter. */
 // Reply keys a model may write after a string it forgot to close ("why": "... depends_on": [...]).
-const REPLY_KEYS = 'depends_on|serves|defer|choice|why|blockers|attackers|mana_plan|auto_tap|ops|investigate';
+const REPLY_KEYS = 'depends_on|serves|defer|choice|why|blockers|attackers|mana_plan|auto_tap|ops|investigate|say|intent';
 
 /**
  * Two slips local models make, repaired only when the reply does not parse as written, and named in `repaired` so the

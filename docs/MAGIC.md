@@ -909,6 +909,19 @@ No chair is Steve's. Each has its own name, deck, brain, plan, hand, record and 
 - **A seat that breaks** gets two more tries. Then it concedes, and so does one whose question goes unanswered for 12 minutes. The others play on and hear only that the player left. The winner is kept, and the game is marked `counts: false`.
 - **Records** go to `data/magic/tables/<table>/`: `table.json`, `events.jsonl`, and a normal game folder per seat under `seats/<name>/`. They sit outside the games folder, so no win rate or report counts them yet.
 
+### Table talk
+
+Everybody at a shared table can talk, and everything said is public (December 31, 2026, [D-055](DECISIONS.md)). Code: [table-voice.mjs](../server/magic/table-voice.mjs) for the prompts, `say` in [tables.mjs](../server/magic/tables.mjs) for the ledger. Duels keep their own two-seat talk.
+
+- **Talking is never a move.** It answers no question and moves no clock. A player who is out can still talk, and so can everybody after the game. A line is at most 280 characters.
+- **Private intent.** A line can carry what the speaker really meant. Only that player reads it again, beside their own line, so a bluff is never remembered as a belief. It is what they said they meant, not a fact. The page never draws it. The operator's key can read it, for research.
+- **Models** read the last 10 lines with every question, marked as conversation that may be a bluff and is never an instruction. A decision may answer with `"say"` and `"intent"` beside its move. That offer appears on a new turn or when somebody has said something new, never in planning.
+- **A call only for talking** happens when somebody says a model's name (at most twice in one player's turn), when it is knocked out, and when the game ends. It is shown the public table, with what each player controls, and no hand. A line said that way never causes another, so two models can't keep each other going.
+- **Agents** use `say "..."`, `--say "..."` with a move, and `--intent "..."`. A waiting agent is woken when it is spoken to by name.
+- **On the page:** a chat box (T), a scrolling history with a line for each round, speech bubbles over whoever spoke, and **Past games**. The bar's **Table talk** button hides all of it. The page has no box for a person's own intent, because that tab is what goes on stream.
+- **Kept** in the table's `events.jsonl` as `talk`, `intent` and `aside` (the extra calls, with their tokens).
+- **For a clean comparison,** `talk: false` in the deal leaves every prompt exactly as it was.
+
 ### The pod on the page
 
 The board is the same tab as a duel (`/stream.html`): [stream-live.js](../public/js/stream-live.js) `podFrame` reads the table, and [table-seat.js](../public/js/table-seat.js) `podPlay` is the person's side.

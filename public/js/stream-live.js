@@ -227,7 +227,7 @@ export function podFrame(view, { hands = 'auto', marks = new Map(), mine = null 
   const active = names.indexOf(state.active_player), won = names.indexOf(t.result?.winner), done = log.at(-1);
   const now = !running ? won >= 0 ? { who: won, do: 'wins the pod', why: '' } : { who: Math.max(0, active), do: 'was the last to move', why: t.error ?? 'The game stopped early.' } : done ? { who: done.who, do: done.do, why: '' } : { who: Math.max(0, active), do: 'has the turn', why: '' };
   const spell = running ? stack.find(s => !s.ability_text && s.name) : null;
-  return { id: t.id, pod: true, table: true, person, playing, running, players, stack: pileOf(stack, names, marks), on: active, ph: phaseIndex(state), turn: state.turn ?? null, now, log, beams: beamList(beams), talk: [], score: null,
+  return { id: t.id, pod: true, table: true, person, playing, running, players, stack: pileOf(stack, names, marks), on: active, ph: phaseIndex(state), turn: state.turn ?? null, now, log, beams: beamList(beams), talking: Boolean(t.talk), talk: (t.talk ?? []).map(l => ({ who: names.indexOf(l.name), text: l.text, n: l.n, round: l.round })), score: null,
     win: !running && won >= 0 ? { who: won, match: false } : null, pop: spell ? { id: String(spell.id ?? spell.name), n: spell.name, cost: spell.mana_cost ?? '', rules: spell.rules ?? [], who: names.indexOf(spell.owner) } : null };
 }
 /** True while the person dealt in still has a game to play. */

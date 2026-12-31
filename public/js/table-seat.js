@@ -22,7 +22,7 @@ export function podPlay(view, person) {
   const me = view?.seats?.find(s => s.name === person) ?? (view?.you?.name === person ? view.you : null), chair = view?.table?.chairs.find(c => c.name === person);
   if (!person || !chair) return null;
   const status = !view.active || view.table.result ? 'finished' : !['starting', 'playing'].includes(chair.status) ? 'out' : view.table.status === 'starting' ? 'starting' : 'running';
-  return { pod: true, busy: view.active, game: { id: view.table.id, status, opponent_name: 'Brad', result: view.table.result, error: view.table.error }, seat: me?.seat ?? null, prefs: me?.prefs ?? { every: false, stops: [] }, person };
+  return { pod: true, busy: view.active, game: { id: view.table.id, status, opponent_name: 'Brad', result: view.table.result, error: view.table.error }, seat: me?.seat ?? null, talk: view.table.talk ?? null, prefs: me?.prefs ?? { every: false, stops: [] }, person };
 }
 export const newPicks = () => ({ id: null, attackers: new Set(), blocks: new Map(), pick: null, paying: null, lands: [], hidden: false, at: 0 });
 const attacks = hot => hot?.choices.some(c => c.choice_type === 'attacker'), blocks = hot => hot?.choices.some(c => c.choice_type === 'blocker');
@@ -216,7 +216,8 @@ export function createSeat(page) {
     if (match()?.phase === 'waiting' && !match().seats.guest.ready) return btn('ready', 'I’m ready', 's-go');
     return play && !play.busy && !live(play) && play.match?.phase !== 'waiting' ? btn('newgame', '🎲 New game', 's-go') : '';
   };
-  const chat = () => (match() && play.talk ? '<form class="s-say" data-k="say"><input id="s-say" maxlength="280" autocomplete="off" placeholder="Say something… (T)" aria-label="Say something"><button aria-label="Send">✦</button></form>' : '');
+  /** At a pod he can talk from the deal on, also once he is out and after the game. */
+  const chat = () => ((match() || play?.pod) && play.talk ? '<form class="s-say" data-k="say"><input id="s-say" maxlength="280" autocomplete="off" placeholder="Say something… (T)" aria-label="Say something"><button aria-label="Send">✦</button></form>' : '');
 
   // ---------- questions that need their own box ----------
   function panel() {
@@ -317,7 +318,7 @@ export function createSeat(page) {
     const card = e.target.closest('[data-ids]'); if (card) return clickCard(card.dataset.ids.split(' '), card);
     const who = e.target.closest('[data-who]'); if (who) clickPlayer(who.dataset.who);
   });
-  document.addEventListener('submit', async e => { if (!e.target.matches('.s-say')) return; e.preventDefault(); const input = e.target.querySelector('input'), text = input.value.trim(); if (!text) return; input.value = ''; try { await api('/api/play/say', { seat: 'guest', text }); } catch (x) { page.toast(x.message); input.value = text; } });
+  document.addEventListener('submit', async e => { if (!e.target.matches('.s-say')) return; e.preventDefault(); const input = e.target.querySelector('input'), text = input.value.trim(); if (!text) return; input.value = ''; try { await (play?.pod ? page.podAct({ say: text }) : api('/api/play/say', { seat: 'guest', text })); } catch (x) { page.toast(x.message); input.value = text; } });
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape') { $('#s-tray').hidden = $('#s-flag').hidden = true; if (e.target.id === 's-say') e.target.blur(); if (picks.paying || picks.pick) { picks.paying = picks.pick = null; picks.lands = []; page.redraw(); } return; }
     if (e.target.matches('textarea, input, select') || e.ctrlKey || e.metaKey || e.altKey || !page.showing()) return;

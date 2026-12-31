@@ -15,7 +15,7 @@ import path from 'node:path';
 import { createBridge } from './bridge.mjs';
 import { bridgeLogFile, readBridgeEnding } from './bridge-ending.mjs';
 import { buildMatchup } from './archetypes.mjs';
-import { ENV_VERSION, renderDecision } from './decide.mjs';
+import { ENV_VERSION, parseReply, renderDecision } from './decide.mjs';
 import { designIntentFrom } from './design-intent.mjs';
 import { seatTable as openSeats } from './launch.mjs';
 import { classifyFailure } from './pair.mjs';
@@ -25,7 +25,9 @@ import { renderLedger } from './plans.mjs';
 import { createGameRecord, gamesDir } from './record.mjs';
 import { rulesBlock } from './rules.mjs';
 import { AGENT_QUIET_MS } from './seat-match.mjs';
+import { addLine, spoken } from './seat-talk.mjs';
 import { createPublicLog, createTableEvents, publicBoard, publicStack } from './table-events.mjs';
+import { ASIDES_A_TURN, asidePrompt, named, saidIn, talkBlock, weave } from './table-voice.mjs';
 import { tacticalMode } from './tactical-sequence.mjs';
 import { COMMANDER_POD_GAME, FORMAT_SPECS } from './workshop.mjs';
 
@@ -79,7 +81,7 @@ export function standings({ names, winner = null, outs = [] }) {
 export function createTables({
   dir = null, openTable = openSeats, play = defaultPlay, bridgeFactory = (url, opts) => createBridge({ url, ...opts }), log = () => {},
   onUpdate = () => {}, busyElsewhere = () => null, recall = null, recallKnowledge = null, deckMemoryItems = null,
-  quietMs = AGENT_QUIET_MS, stallMs = 20 * 60 * 1000, retryMs = 5000, tickMs = 5000, readEnding = readBridgeEnding,
+  quietMs = AGENT_QUIET_MS, stallMs = 20 * 60 * 1000, retryMs = 5000, tickMs = 5000, asideMs = 60 * 1000, readEnding = readBridgeEnding,
 } = {}) {
   let table = null, questions = Date.now();   // question numbers never repeat, so a late answer can't reach another game
   const changed = () => { try { onUpdate(view(null)); } catch { /* a viewer never stops a game */ } };
@@ -97,19 +99,68 @@ export function createTables({
   /** An agent has longer to sit down than to answer: somebody has to paste its invite first. */
   const limitFor = s => s.chair.person ? Infinity : s.chair.agent && !s.met ? quietMs * 3 : quietMs;   // nobody times a person
 
+  const roundNow = t => t.seats.filter(s => s.state).sort((a, b) => b.seenAt - a.seenAt)[0]?.state ?? null;
+  const turnKey = t => { const at = roundNow(t); return `${at?.turn ?? 0}/${at?.active_player ?? ''}`; };
+  /** A seat whose brain this server calls, so somebody has to ask it whether it wants to talk. */
+  const voiced = (t, s) => t.setup.talk && !s.chair.agent && !s.chair.person && !s.givenUp;   // a brain that failed isn't called again
+
+  /**
+   * One player says something. `intent` is what they meant by it, and nobody else is ever shown that. A model that is spoken
+   * to by name is owed a chance to answer, unless the line itself came from such a chance: two models would never stop.
+   */
+  function say(t, s, { text, intent = null, aside = false }) {
+    if (!t.setup.talk) throw new Error('Table talk is off at this table.');
+    const meant = intent == null || !String(intent).trim() ? null : spoken(intent);
+    const line = addLine(t.talk, { seat: s.name, name: s.name, text, game: t.id, round: roundNow(t)?.turn ?? null });
+    t.events.emit('talk', { line: line.n, player: s.name, text: line.text, round: line.round }, { audience: 'public' });
+    if (meant) { s.intents.push({ n: line.n, text: meant }); t.events.emit('intent', { line: line.n, text: meant }, { audience: 'private', to: s.name }); }
+    if (!aside) for (const name of named(line.text, t.seats.filter(o => o !== s && voiced(t, o)).map(o => o.name))) t.seats.find(o => o.name === name).owed ??= 'named';
+    changed();
+    speakUp(t);
+    return line;
+  }
+  /** A model's own words. A retry of the same answer doesn't say them twice, and trouble here never reaches the game. */
+  function heardFrom(t, s, content, aside = false) {
+    try {
+      const said = saidIn(parseReply(content).reply);
+      if (said && t.talk.findLast(l => l.seat === s.name)?.text !== said.text) say(t, s, { ...said, aside });
+    } catch (e) { log(`${s.name}'s words were lost: ${e.message}`); }
+  }
+  /** Gives everybody who is owed a word their chance, once they aren't busy with a question of their own. */
+  function speakUp(t) {
+    for (const s of t.seats) if (s.owed && !s.speaking && !openSince(s) && voiced(t, s) && (t.busy || s.owed === 'over')) s.speaking = aside(t, s).finally(() => { s.speaking = null; });
+  }
+  async function aside(t, s) {
+    const why = s.owed, key = turnKey(t), at = roundNow(t);
+    s.owed = null;
+    if (s.asides?.key !== key) s.asides = { key, n: 0 };
+    if (why === 'named' && s.asides.n >= ASIDES_A_TURN) return;
+    s.asides.n++;
+    const upTo = t.talk.length;
+    let timer;
+    try {
+      const messages = asidePrompt({ name: s.name, why, board: view(null).table?.id === t.id ? view(null).table.board : [], turn: at?.turn, active: at?.active_player, result: t.result, block: talkBlock(t.talk, s.name, s) });
+      const res = await Promise.race([s.chair.pilot.call({ messages, temperature: t.setup.temperature }), new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('it took too long')), asideMs); })]);
+      s.heard = Math.max(s.heard, upTo);
+      t.events.emit('aside', { seat: s.name, why, usage: res?.usage ?? null });
+      heardFrom(t, s, res?.content ?? '', true);
+    } catch (e) { t.events.emit('aside', { seat: s.name, why, error: e.message }); } finally { clearTimeout(timer); }
+  }
+
   /** What one viewer may see: anybody without a key, one player with theirs, or the operator. */
   function view(key = null, { since = 0 } = {}) {
     if (!table) return { active: false, table: null };
     const t = table, who = seatOf(t, key), names = t.chairs.map(c => c.name);
     const watching = t.seats.filter(s => s.board).map(s => ({ name: s.name, at: s.seenAt, board: s.board, out: t.outs.includes(s.name) }));
     const newest = t.seats.filter(s => s.board).sort((a, b) => b.seenAt - a.seenAt)[0];
-    const priv = s => ({ name: s.name, hand: s.board?.find(p => p.is_you)?.hand ?? [], plan: s.ledger ? renderLedger(s.ledger) : '',
+    const priv = s => ({ name: s.name, talk_heard: s.heard, intents: s.intents, hand: s.board?.find(p => p.is_you)?.hand ?? [], plan: s.ledger ? renderLedger(s.ledger) : '',
       asked: s.pending ? renderDecision(s.pending) : null, last: s.last, thinking: Boolean(openSince(s)), ...(s.direct && { seat: s.direct.view() }), ...(s.chair.person && { prefs: s.prefs }), ...(s.chair.pilot.mailbox && s.chair.harness === 'reasoning' && { ask: s.chair.pilot.mailbox.pending() }) });
     return {
       active: t.busy, as: who,
       table: { id: t.id, started_at: t.startedAt, status: t.status, starting: t.starting, format: t.format, error: t.error, result: t.result, turn: newest?.state?.turn ?? null, phase: newest?.state?.phase ?? null,
         step: newest?.state?.step ?? null, active_player: newest?.state?.active_player ?? null, board: publicBoard(watching, names),
         stack: publicStack(newest?.state?.stack), combat: newest?.state?.combat ?? [],
+        talk: t.setup.talk ? t.talk.slice(-80).map(({ n, name, round, text }) => ({ n, name, round, text })) : null,
         chairs: t.chairs.map(c => { const s = t.seats.find(x => x.name === c.name); return { name: c.name, plays: c.plays, deck: c.deck.name, commander: c.deck.draft?.commander ?? null, bot: Boolean(c.bot), ...(c.person && { person: true }), ...(c.agent && { agent: true, seated: Boolean(s?.met) }), status: s?.status ?? (t.result?.winner === c.name ? 'won' : t.outs.includes(c.name) ? 'out' : t.status) }; }) },
       events: t.events.since(who, since),
       ...(who && who !== 'operator' && { you: priv(t.seats.find(s => s.name === who)) }),
@@ -137,9 +188,19 @@ export function createTables({
       s.drop = reason => let_go(new Error(reason));
       // The prompt library is written to Steve. Each player is told their own name; an opponent called Steve keeps theirs.
       const messages = (args.messages ?? []).map(m => typeof m.content === 'string' ? { ...m, content: m.content.replaceAll('You are Steve', `You are ${s.name}`) } : m);
-      const call = Promise.resolve().then(() => pilot.call({ ...args, messages }));
+      // Talk is read with every question. The offer to speak comes when there is something new to answer or a new turn, not every time.
+      const again = messages.some(m => m.role === 'assistant'), planning = args.phase === 'planning', key = turnKey(t);
+      if (t.setup.talk && !again) {
+        s.talking = { block: talkBlock(t.talk, s.name, s), offer: !planning && (s.offered !== key || t.talk.some(l => l.seat !== s.name && l.n > s.heard)) };
+        if (!planning) { s.heard = t.talk.length; s.owed = null; if (s.talking.offer) s.offered = key; }
+      }
+      const call = Promise.resolve().then(() => pilot.call({ ...args, messages: t.setup.talk ? weave(messages, s.talking) : messages }));
       call.catch(() => {});
-      try { return await Promise.race([call, gone]); } finally { s.askedAt = null; s.drop = null; t.activeAt = Date.now(); }
+      try {
+        const res = await Promise.race([call, gone]);
+        if (t.setup.talk && !planning) heardFrom(t, s, res?.content ?? '');
+        return res;
+      } finally { s.askedAt = null; s.drop = null; t.activeAt = Date.now(); }
     };
     let designIntent = [];
     if (memory.revision && deckMemoryItems) {
@@ -232,6 +293,8 @@ export function createTables({
     if (t.outs.includes(name) || !t.chairs.some(c => c.name === name)) return;
     t.outs.push(name);
     t.events.emit('out', { player: name, text: `${name} is out of the game.` }, { audience: 'public' });
+    const s = t.seats.find(x => x.name === name);
+    if (s && voiced(t, s)) { s.owed = 'out'; speakUp(t); }
   }
 
   function finishSeat(t, s, { res, error, kind }) {
@@ -254,6 +317,7 @@ export function createTables({
     let opened = null;
     const watch = setInterval(() => {
       if (t.stopping || t.status !== 'playing') return;
+      speakUp(t);
       for (const s of t.seats) if (!s.done && !s.givenUp && openSince(s) && Date.now() - openSince(s) >= limitFor(s)) void giveUp(t, s, 'quiet', `a question went unanswered for ${Math.round(limitFor(s) / 60000)} minutes`);
       // Somebody thinking is not a stall; the clock above is for them.
       if (t.seats.some(s => !s.done && openSince(s))) t.activeAt = Date.now();
@@ -280,6 +344,8 @@ export function createTables({
       t.busy = false;
       changed();
     }
+    // The models may have a last word, once nothing is waiting on them.
+    if (t.result?.winner) await Promise.all(t.seats.filter(s => voiced(t, s)).map(async s => { await s.speaking; s.owed = 'over'; await aside(t, s); }));
   }
 
   /** The table's one result, and each seat's own. */
@@ -315,10 +381,10 @@ export function createTables({
     const folder = path.join(dir ?? tablesDir(), id), names = chairs.map(c => c.name), key = () => randomBytes(18).toString('base64url');
     fs.mkdirSync(folder, { recursive: true });
     const events = createTableEvents({ names, write: e => fs.appendFileSync(path.join(folder, 'events.jsonl'), `${JSON.stringify(e)}\n`) });
-    const t = table = { id, folder, format, chairs, setup: { temperature: 0.2, sequences: true, ...setup }, events, startedAt: new Date().toISOString(), status: 'starting', starting: null, busy: true, stopping: false, error: null, result: null,
+    const t = table = { id, folder, format, chairs, setup: { temperature: 0.2, sequences: true, talk: true, ...setup }, events, talk: [], startedAt: new Date().toISOString(), status: 'starting', starting: null, busy: true, stopping: false, error: null, result: null,
       operatorKey: key(), outs: [], incidents: [], activeAt: Date.now(), bridge: null, opened: null,
       publicLog: createPublicLog({ names, publish: line => events.emit('log', line, { audience: 'public' }) }),
-      seats: chairs.filter(c => !c.bot).map(chair => ({ name: chair.name, chair, key: key(), status: 'starting', tries: 0, incidents: [], board: null, seenAt: 0, state: null, pending: null, ledger: null, last: null, totals: null, askedAt: null, prefs: { every: false, stops: [] }, givenUp: false, conceded: false, met: false, direct: null, done: false, won: false, concede: async () => false })) };
+      seats: chairs.filter(c => !c.bot).map(chair => ({ name: chair.name, chair, key: key(), status: 'starting', tries: 0, incidents: [], board: null, seenAt: 0, state: null, pending: null, ledger: null, last: null, totals: null, askedAt: null, prefs: { every: false, stops: [] }, givenUp: false, conceded: false, met: false, direct: null, done: false, won: false, heard: 0, intents: [], owed: null, speaking: null, offered: null, concede: async () => false })) };
     save(path.join(folder, 'table.json'), summary(t));   // never the keys
     changed();
     t.done = run(t);
@@ -344,7 +410,7 @@ export function createTables({
     return s;
   }
   /** A move, an answer to a prompt, where a person wants to be asked, a concession, or a note for the operator. */
-  async function act(key, { id, reply, content, prefs, concede, flag } = {}) {
+  async function act(key, { id, reply, content, prefs, concede, flag, say: words, intent, heard } = {}) {
     const t = table, s = seatFor(key);
     if (flag != null) {
       const text = String(flag).trim().slice(0, 600);
@@ -352,6 +418,9 @@ export function createTables({
       t.events.emit('flag', { seat: s.name, text, turn: s.state?.turn ?? null });
       return;
     }
+    // Talking and reading are open to a player who is out, and after the game. Neither touches the question.
+    if (heard != null) { if (Number.isInteger(heard)) s.heard = Math.max(s.heard, Math.min(heard, t.talk.length)); if (words == null) return; }
+    if (words != null) return void say(t, s, { text: words, intent });
     if (s.done || !t.busy) throw new Error('Your game is over.');
     if (prefs) {
       if (typeof prefs.every === 'boolean') s.prefs.every = prefs.every;
@@ -371,5 +440,21 @@ export function createTables({
     changed();
   }
 
-  return { start, stop, view, act, sit: key => { if (seatOf(table, key) !== 'operator') try { seatFor(key); } catch { /* a model's chair sits by itself */ } }, busy: () => Boolean(table?.busy), done: () => table?.done ?? null };
+  /** What was said in the last games, newest first. Only what was said out loud. */
+  function talkHistory({ games = 12 } = {}) {
+    const root = dir ?? tablesDir(), out = [];
+    const folders = fs.existsSync(root) ? fs.readdirSync(root).filter(f => /_table_[0-9a-f]{4}$/u.test(f)).sort().reverse() : [];
+    for (const id of folders) {
+      if (out.length >= games) break;
+      try {
+        const lines = fs.readFileSync(path.join(root, id, 'events.jsonl'), 'utf8').split('\n').filter(l => l.includes('"type":"talk"')).map(l => JSON.parse(l)).filter(e => e.type === 'talk' && e.audience === 'public');
+        if (!lines.length) continue;
+        const about = JSON.parse(fs.readFileSync(path.join(root, id, 'table.json'), 'utf8'));
+        out.push({ id, started_at: about.started_at, players: about.chairs.map(c => c.name), winner: about.result?.winner ?? null, lines: lines.map(e => ({ n: e.line, name: e.player, round: e.round, text: e.text })) });
+      } catch { /* a table being written, or a damaged one */ }
+    }
+    return out;
+  }
+
+  return { start, stop, view, act, talkHistory, sit: key => { if (seatOf(table, key) !== 'operator') try { seatFor(key); } catch { /* a model's chair sits by itself */ } }, busy: () => Boolean(table?.busy), done: () => table?.done ?? null };
 }

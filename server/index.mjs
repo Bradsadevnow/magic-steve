@@ -805,6 +805,7 @@ const server = http.createServer(async (req, res) => {
     const action = pathname.slice('/api/table/'.length), key = req.headers['x-table-key'] || null;
     try {
       if (req.method === 'GET' && action === 'state') { if (key && tables.view().table) tables.sit(key); return sendJson(res, 200, { ok: true, ...tables.view(key, { since: Number(reqUrl.searchParams.get('since')) || 0 }) }); }
+      if (req.method === 'GET' && action === 'talk') return sendJson(res, 200, { ok: true, games: tables.talkHistory() });
       if (req.method !== 'POST') return sendJson(res, 405, { ok: false, error: 'Method unavailable.' });
       if (action === 'act') { await tables.act(key, await readJsonBody(req, 64 * 1024)); return sendJson(res, 200, { ok: true }); }
       if (action === 'stop') { await tables.stop(key); return sendJson(res, 200, { ok: true }); }
