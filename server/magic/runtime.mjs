@@ -104,7 +104,7 @@ export function brief(row) {
  *                        governed pipeline (table-talk.mjs talkAtTable). Chat never acts and never touches the ledger.
  */
 /** A brain that is told, with every question, what its player remembers about the other one. */
-const remembering = (call, block) => (block ? args => call({ ...args, messages: weave(args.messages ?? [], { block }) }) : call);
+const remembering = (call, block) => (block ? args => call({ ...args, messages: weave(args.messages ?? [], { block: block() }) }) : call);
 
 export function createMagicRuntime({
   onUpdate = () => {}, onPlay = () => {}, agentQuietMs = AGENT_QUIET_MS, fileGame = null, callModel, resolveModel = async () => 'unknown', bridgeFactory = (url, opts = {}) => createBridge({ url, ...opts }),
@@ -389,7 +389,7 @@ export function createMagicRuntime({
       ...(workshop?.pilot?.plannerCacheMode && { planner_cache_mode: workshop.pilot.plannerCacheMode }),
       ...(workshop?.promptSha && { prompt_sha256: workshop.promptSha, prompt_library_version: workshop.pinnedPrompts.library.version }),
       ...(opts.calibration && { calibration: true }),
-      ...(workshop?.social?.steve && { social_memory: workshop.social.steve }),   // read with every question, and not part of the saved prompts
+      ...(workshop?.social?.steve?.() && { social_memory: workshop.social.steve() }),   // read with every question, and not part of the saved prompts
       ...(recallConfig ? { recall_config: recallConfig } : {}),
       prompt_mode: promptMode,
       retrieval_mode: retrievalMode,
@@ -422,7 +422,7 @@ export function createMagicRuntime({
       fs.writeFileSync(metaFile, `${JSON.stringify({ ...steveMeta, opponent: 'steven', ...(across && { opponent_model: across.pilot.model }), match }, null, 2)}\n`);
       const { id: _id, started_at: _at, workshop: steveWorkshop, matchup: _m, social_memory: _s, ...shared } = steveMeta;
       stevenRecord = createGameRecord({
-        ...shared, ...(workshop.social?.guest && { social_memory: workshop.social.guest }), seat: 'steven', opponent: 'steve', deck: oppLabel, opponent_deck: deckLabel,
+        ...shared, ...(workshop.social?.guest?.() && { social_memory: workshop.social.guest() }), seat: 'steven', opponent: 'steve', deck: oppLabel, opponent_deck: deckLabel,
         match: { id: record.id, seat: 'steven', opponent_seat: 'steve' },
         steven: { deck: { id: workshop.opponent.id, version: workshop.opponent.version }, opponent: { id: workshop.deck.id, version: workshop.deck.version } },
         ...(across && { opponent_model: model, provider: across.pilot.provider, model: across.pilot.model, max_tokens: across.pilot.maxTokens, thinking: across.pilot.thinking,
@@ -443,7 +443,7 @@ export function createMagicRuntime({
     };
     const g = game;
     // What both players could see, told the way a shared table tells it: no line says what somebody drew (player-memory.mjs).
-    if (versusBrad || versusSteven) { g.publicLines = []; g.publicLog = createPublicLog({ names: ['Steve', guest ?? 'Steven'], publish: line => g.publicLines.push(line) }); }
+    if (versusBrad || versusSteven) { g.publicLines = []; g.publicLog = createPublicLog({ names: ['Steve', guest ?? 'Steven'], publish: line => { g.publicLines.push({ ...line, at: new Date().toISOString() }); workshop?.social?.heard?.(line); } }); }
     const format = workshop?.format === 'modern' ? 'modern' : (opts.format === 'modern' ? 'modern' : 'commander');
     const formatSpec = FORMAT_SPECS[format] ?? FORMAT_SPECS.commander;
     // A box of its own for each game: a match deals one pinned pilot many times, and a closed box stays closed.

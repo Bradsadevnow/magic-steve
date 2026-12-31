@@ -228,7 +228,17 @@ function notesFrom(words, flags) {
   try { return JSON.parse(text.trim().replace(/^```(?:json)?\s*|\s*```$/gu, '')); } catch { throw new Error('That isn’t JSON. Send {"remember": [...]} as the question shows it.'); }
 }
 /** What came of them, or the question again when nothing was sent. */
-const notesSaid = out => (out.saved === undefined ? out.question ?? 'There is nothing to look back on.' : [`Remembered ${out.saved}.`, ...out.refused, out.refused.length && !out.saved ? 'Correct them and send all of them again.' : 'You are done.'].join('\n'));
+const notesSaid = out => (out.saved === undefined ? out.question ?? 'There is nothing to look back on.' : [`Remembered ${out.saved}.${out.tended ? ` Older notes: ${out.tended.kept} held, ${out.tended.merged} joined, ${out.tended.retired} let go.` : ''}`, ...out.refused, out.refused.length && !out.saved && !out.tended ? 'Correct them and send all of them again.' : 'You are done.'].join('\n'));
+/**
+ * What an agent playing direct is told of its memories: what it sat down with once a game, and each note the game brought
+ * back once. The reasoning's prompts carry both with every question instead.
+ */
+async function pastOf(ask, memory, full) {
+  const { recall = '', back = [] } = await ask().catch(() => ({})), fresh = back.filter(b => full || b.n > (memory.back ?? 0));
+  const text = [(full || !memory.recalled) && recall, ...fresh.map(b => b.text)].filter(Boolean).join('\n\n');
+  Object.assign(memory, { recalled: true, back: back.at(-1)?.n ?? memory.back ?? 0 });
+  return text;
+}
 /** The look back that follows an ending, for a player whose memory saves. Trouble here never hides how the game ended. */
 const lookBack = async (ask, how) => { const q = await ask().then(m => m.question, () => null); return q && `${q}\n\n${how}`; };
 
@@ -280,10 +290,8 @@ export async function atTable({ flags, words, api, until, print = console.log, s
     if (asked(view) != null && words[0] !== 'concede') {
       if (flags.full !== undefined) { memory.messages = []; memory.rules = []; }
       const table = view.you.ask ? steveText(view.you.ask, memory, view.you.name) : guestText(view.you.seat, memory, 'table --key <your key>', answerWith);
-      // Once a game, before anything is decided. The reasoning's prompts carry it with every question instead.
-      const past = view.you.ask || (memory.recalled && flags.full === undefined) ? '' : await recalled().then(m => m.recall ?? '', () => '');
+      const past = view.you.ask ? '' : await pastOf(recalled, memory, flags.full !== undefined);
       const text = [past, table].filter(Boolean).join('\n\n');
-      memory.recalled = true;
       memory.read = asked(view);
       keep();
       await tell(text, view);
@@ -329,7 +337,7 @@ export async function atDuel({ who, flags, words, api, until, print = console.lo
     return;
   }
   if (words[0] === 'say') {
-    await api('/api/play/say', { seat: who, text: words.slice(1).join(' ') });
+    await api('/api/play/say', { seat: who, text: words.slice(1).join(' '), ...(flags.intent && { intent: flags.intent }) });
     print(`Said.${now.id != null ? ' Your question is still open.' : ''}`);
     return;
   }
@@ -353,7 +361,7 @@ export async function atDuel({ who, flags, words, api, until, print = console.lo
       keep();
     }
     // The move is already in, so a line that can't be said is only reported.
-    if (flags.say) await api('/api/play/say', { seat: who, text: flags.say }).catch(error => print(`Your move is in, but your words weren't said: ${error.message}\n`));
+    if (flags.say) await api('/api/play/say', { seat: who, text: flags.say, ...(flags.intent && { intent: flags.intent }) }).catch(error => print(`Your move is in, but your words weren't said: ${error.message}\n`));
     await sleep(150);
   }
   for (;;) {
@@ -371,9 +379,8 @@ export async function atDuel({ who, flags, words, api, until, print = console.lo
     if (who === 'steve' && now.game && !done && !now.game.agent) throw new Error('Steve has his own brain in this game, so there is nothing to answer for him.');
     if (now.id != null && !done && words[0] !== 'concede') {   // after conceding, the open question is dead
       if (flags.full !== undefined) { memory.messages = []; memory.rules = []; }
-      const past = who === 'steve' || (memory.recalled && flags.full === undefined) ? '' : await recalled().then(m => m.recall ?? '', () => '');
+      const past = who === 'steve' ? '' : await pastOf(recalled, memory, flags.full !== undefined);
       const text = [past, who === 'steve' ? steveText(now.ask, memory) : guestText(now.seat, memory, 'guest', answerWith)].filter(Boolean).join('\n\n');
-      memory.recalled = true;
       memory.read = now.id;
       keep();
       await tell(text);

@@ -78,10 +78,12 @@ export function standings({ names, winner = null, outs = [] }) {
   return names.map(name => ({ name, place: place.get(name) ?? null }));
 }
 
+const labelOf = (n, format) => `${{ 2: 'a duel', 3: 'a three-player game', 4: 'a pod' }[n] ?? 'a game'} of ${format === 'modern' ? 'Modern' : 'Commander'}`;
+
 export function createTables({
   dir = null, openTable = openSeats, play = defaultPlay, bridgeFactory = (url, opts) => createBridge({ url, ...opts }), log = () => {},
   onUpdate = () => {}, busyElsewhere = () => null, recall = null, recallKnowledge = null, deckMemoryItems = null,
-  memories = null, quietMs = AGENT_QUIET_MS, stallMs = 20 * 60 * 1000, retryMs = 5000, tickMs = 5000, asideMs = 60 * 1000, readEnding = readBridgeEnding,
+  memories = null, episodes = null, quietMs = AGENT_QUIET_MS, stallMs = 20 * 60 * 1000, retryMs = 5000, tickMs = 5000, asideMs = 60 * 1000, readEnding = readBridgeEnding,
 } = {}) {
   let table = null, questions = Date.now();   // question numbers never repeat, so a late answer can't reach another game
   const changed = () => { try { onUpdate(view(null)); } catch { /* a viewer never stops a game */ } };
@@ -115,6 +117,7 @@ export function createTables({
     t.events.emit('talk', { line: line.n, player: s.name, text: line.text, round: line.round }, { audience: 'public' });
     if (meant) { s.intents.push({ n: line.n, text: meant }); t.events.emit('intent', { line: line.n, text: meant }, { audience: 'private', to: s.name }); }
     if (!aside) for (const name of named(line.text, t.seats.filter(o => o !== s && voiced(t, o)).map(o => o.name))) t.seats.find(o => o.name === name).owed ??= 'named';
+    void t.social?.notice({ who: s.name, text: line.text, turn: turnKey(t) });
     changed();
     speakUp(t);
     return line;
@@ -349,6 +352,18 @@ export function createTables({
     if (t.result?.winner) await Promise.all(t.seats.filter(s => voiced(t, s)).map(async s => { await s.speaking; s.owed = 'over'; await aside(t, s); }));
     // Then each looks back on the others, once everything has been said (player-memory.mjs).
     if (t.social && t.result?.winner) await Promise.all(t.seats.filter(s => !s.chair.agent && !s.chair.person && !s.givenUp).map(s => t.social.reflect(s.name, s.chair.pilot.call, { result: resultFor(t, s), parse: text => parseReply(text).reply, log })));
+    tell(t);
+  }
+
+  /** The finished game as an episode file (episode.mjs), from the record on disk, which keeps every event. */
+  function tell(t) {
+    if (!episodes || t.busy || !t.result?.winner) return;
+    let events = [];
+    try { events = fs.readFileSync(path.join(t.folder, 'events.jsonl'), 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l)); } catch (e) { log(`The episode file couldn't be written: ${e.message}`); return; }
+    t.finishedAt ??= new Date().toISOString();
+    episodes.write({ id: t.id, kind: labelOf(t.chairs.length, t.format), format: t.format, started_at: t.startedAt, finished_at: t.finishedAt, events,
+      cast: t.chairs.map(c => ({ seat: c.name, id: c.player?.id ?? null, name: c.player?.name ?? c.name, app: c.player?.app ?? null, model: c.pilot?.model ?? null, deck: c.deck.name, commander: c.deck.draft?.commander ?? null, ...(c.person && { person: true }), ...(c.bot && { bot: true }) })),
+      result: { winner: t.result.winner, standings: t.result.standings } });
   }
 
   const resultFor = (t, s) => (t.result?.winner ? `The game is over. ${t.result.winner === s.name ? 'You won.' : `${t.result.winner} won.`}` : t.busy && t.outs.includes(s.name) ? 'You are out, and the others are still playing.' : 'The game is over, with no winner.');
@@ -357,9 +372,11 @@ export function createTables({
     const t = table, s = seatFor(key), off = { recall: '', question: null };
     if (!t.social || !s.chair.agent) return off;
     const over = !t.busy || s.done || t.outs.includes(s.name);
-    if (remember === undefined) return { recall: t.social.recall(s.name), question: over ? t.social.question(s.name, { result: resultFor(t, s) }) : null };
+    if (remember === undefined) return { recall: t.social.first(s.name), back: t.social.back(s.name), question: over ? t.social.question(s.name, { result: resultFor(t, s) }) : null };
     if (!over) throw new Error('Look back once your game is over.');
-    return t.social.remember(s.name, remember, { result: resultFor(t, s) });
+    const out = t.social.remember(s.name, remember, { result: resultFor(t, s) });
+    tell(t);
+    return out;
   }
 
   /** The table's one result, and each seat's own. */
@@ -397,10 +414,11 @@ export function createTables({
     const events = createTableEvents({ names, write: e => fs.appendFileSync(path.join(folder, 'events.jsonl'), `${JSON.stringify(e)}\n`) });
     const t = table = { id, folder, format, chairs, setup: { temperature: 0.2, sequences: true, talk: true, ...setup }, events, talk: [], startedAt: new Date().toISOString(), status: 'starting', starting: null, busy: true, stopping: false, error: null, result: null,
       operatorKey: key(), outs: [], incidents: [], activeAt: Date.now(), bridge: null, opened: null,
-      publicLog: createPublicLog({ names, publish: line => events.emit('log', line, { audience: 'public' }) }),
+      publicLog: createPublicLog({ names, publish: line => { events.emit('log', line, { audience: 'public' }); void t.social?.notice({ text: line.text, kind: 'log', turn: `${line.turn ?? 0}/${line.active ?? ''}` }); } }),
       seats: chairs.filter(c => !c.bot).map(chair => ({ name: chair.name, chair, key: key(), status: 'starting', tries: 0, incidents: [], board: null, seenAt: 0, state: null, pending: null, ledger: null, last: null, totals: null, askedAt: null, prefs: { every: false, stops: [] }, givenUp: false, conceded: false, met: false, direct: null, done: false, won: false, heard: 0, intents: [], owed: null, speaking: null, offered: null, concede: async () => false })) };
     // Each player only ever looks back on what its own seat was shown.
-    if (memories && chairs.some(c => c.player)) t.social = memories.open({ game: id, label: `${{ 2: 'a duel', 3: 'a three-player game', 4: 'a pod' }[chairs.length] ?? 'a game'} of ${format === 'modern' ? 'Modern' : 'Commander'}`, seats: chairs.map(c => ({ seat: c.name, player: c.player ?? null })), history: seat => t.events.since(seat) });
+    if (memories && chairs.some(c => c.player)) t.social = memories.open({ game: id, label: labelOf(chairs.length, format), seats: chairs.map(c => ({ seat: c.name, player: c.player ?? null })), history: seat => t.events.since(seat),
+      onBack: ({ seat, note, because }) => events.emit('came_back', { seat, note, because }), onSaved: ({ seat, notes, tended }) => events.emit('looked_back', { seat, notes, ...(tended && { tended }) }) });
     save(path.join(folder, 'table.json'), summary(t));   // never the keys
     changed();
     t.done = run(t);

@@ -8,6 +8,7 @@ import { agentPilot } from '../server/magic/agent-pilot.mjs';
 import { createCommanderRuns } from '../server/magic/commander-runs.mjs';
 import { duelDoor, tableDoor } from '../server/magic/mcp-doors.mjs';
 import { createMcpSeats } from '../server/magic/mcp-seat.mjs';
+import { createEpisodes } from '../server/magic/episode.mjs';
 import { createPlayerMemory } from '../server/magic/player-memory.mjs';
 import { createTables } from '../server/magic/tables.mjs';
 
@@ -20,9 +21,9 @@ const note = (about, text, evidence, kind = 'concluded') => ({ about: [about], k
 const looking = req => req.messages.at(-1).content.includes('LOOKING BACK');
 
 /** Gemma is a model, Cody an agent playing direct, Brad a person. The test ends the loops. */
-function pod(t, memories, modes = {}) {
+function pod(t, memories, modes = {}, more = {}) {
   const calls = [], seats = {}, over = {}, names = ['Gemma', 'Cody', 'Brad'], ended = new Set();
-  const tables = createTables({ dir: tmp(t), memories, retryMs: 1, tickMs: 100000, readEnding: async () => (ended.size ? { events: ['Gemma has won the game', 'Cody has lost the game', 'Brad has lost the game'], game_over: true } : null),
+  const tables = createTables({ ...more, dir: tmp(t), memories, retryMs: 1, tickMs: 100000, readEnding: async () => (ended.size ? { events: ['Gemma has won the game', 'Cody has lost the game', 'Brad has lost the game'], game_over: true } : null),
     openTable: async () => ({ seats: names.map((name, i) => ({ name, url: `http://localhost:${19100 + i}/mcp` })), bridge: {}, close: async () => {}, endMatch: async () => { ended.add('all'); over.Gemma?.({ endReason: 'stopped' }); } }),
     bridgeFactory: url => { const me = names[new URL(url).port - 19100]; return { url, call: async tool => (tool === 'get_action_choices' ? ended.size ? { game_over: true } : me === 'Cody' ? { action_pending: true, action_type: 'GAME_ASK', message: 'Keep?', response_type: 'boolean', choices: [] } : { action_pending: false }
       : tool === 'get_game_state' ? { available: true, snapshot_id: Math.random(), turn: 1, players: names.map(name => ({ name, life: 40, battlefield: [], ...(name === me && { is_you: true, hand: [] }) })) } : {}) }; },
@@ -87,7 +88,7 @@ test('a match: the brain in Steve’s chair and the agent across both look back 
   const seat_key = runs.seatKeys().guest;
   void use('take_seat', { seat_key });
   await until(() => finish);
-  assert.equal(tables[0].social.steve, '');
+  assert.equal(tables[0].social.steve(), '');
   assert.match(await use('remember', { seat_key, notes: '{"remember":[]}' }), /once the match is over/u);
   finish();
   await until(() => store.read('gpt').memories.length);
@@ -98,11 +99,72 @@ test('a match: the brain in Steve’s chair and the agent across both look back 
   finish = null;
   await until(() => !runs.busy());
   await runs.startMatch(input);
-  assert.match(tables[0].social.steve, /^$/u);
+  assert.match(tables[0].social.steve(), /^$/u);
   assert.match(runs.memory({ seat: 'guest' }).recall, /GPT \(called Steve in this game\):[\s\S]*GPT let me attack/u);
   assert.doesNotMatch(JSON.stringify([runs.matchView(), runs.list()]), /let me attack/u);
   void use('take_seat', { seat_key: runs.seatKeys().guest });
   await until(() => finish);
-  assert.match(tables[1].social.steve, /Cody:\n.*What happened: "Cody attacked me on turn 3\."/u);
+  assert.match(tables[1].social.steve(), /Cody:\n.*What happened: "Cody attacked me on turn 3\."/u);
   finish(); await until(() => !runs.busy());
+});
+
+test('words at the table bring a note back to a model and to an agent once, and the whole game becomes one episode file', { timeout: 20000 }, async t => {
+  const store = createPlayerMemory({ dir: tmp(t) }), dir = tmp(t), more = { episodes: createEpisodes({ dir: () => dir }) }, one = pod(t, store, {}, more), key = { seat_key: one.keys.Cody };
+  await until(() => one.seats.Gemma);
+  await one.use('take_seat', key);
+  await one.use('say', { ...key, text: 'I have a Forest and a pigeon', intent: 'I have neither' });
+  await one.end();
+  await until(() => fs.readdirSync(dir).length);
+  await one.use('remember', { ...key, notes: JSON.stringify({ remember: [note('Gemma', 'Gemma believed the pigeon.', ['T1'])] }) });
+  const file = path.join(dir, fs.readdirSync(dir)[0]), ep = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.deepEqual([ep.result.winner, ep.cast.map(c => c.id), ep.kept.Cody[0].text], ['Gemma', ['gemma', 'cody', 'brad'], 'Gemma believed the pigeon.']);
+  const first = ep.beats.find(b => b.type === 'said');
+  assert.deepEqual([first.who, first.meant, typeof first.t, ep.marks.private_notes], ['Cody', 'I have neither', 'number', [first.n]]);
+
+  // Only the newest 4 of 9 notes about Cody fit beside two others, so the pigeon has to be brought back.
+  const file2 = () => JSON.parse(JSON.stringify(store.read('gemma')));
+  assert.equal(file2().memories.length, 1);
+  for (let i = 0; i < 9; i++) { const g = store.open({ game: `x${i}`, label: 'a duel', seats: [{ seat: 'Gemma', player: who('gemma', 'Gemma', 'write') }, { seat: 'Cody', player: who('cody', 'Cody', 'write') }], history: () => [{ type: 'talk', line: 1, player: 'Cody', text: 'gg' }] }); g.remember('Gemma', [note('Cody', i ? `Filler ${i}.` : 'Cody lies about pigeons.', ['T1'])]); g.remember('Cody', [note('Gemma', `Filler ${i}.`, ['T1'])]); }
+  const two = pod(t, store, {}, more), seat = { seat_key: two.keys.Cody };
+  await until(() => two.seats.Gemma);
+  const ask = async () => { await two.seats.Gemma.callModel({ messages: [{ role: 'system', content: 'You are Steve.' }, { role: 'user', content: 'Your move?' }] }); return two.calls.at(-1).messages[1].content; };
+  assert.doesNotMatch(await ask(), /pigeon/u);
+  assert.doesNotMatch(await two.use('take_seat', seat), /pigeon/u);
+  await two.use('say', { ...seat, text: 'Look, pigeons!' });
+  await new Promise(r => setTimeout(r, 60));
+  assert.match(await ask(), /SOMETHING CAME BACK TO YOU[\s\S]*Cody said "Look, pigeons!"[\s\S]*Cody lies about pigeons/u);
+  assert.doesNotMatch(await two.use('wait_for_question', seat), /CAME BACK/u, 'your own words remind you of nothing');
+  await two.tables.act(two.keys.Brad, { say: 'What pigeon, Cody? Ask Gemma' });
+  await new Promise(r => setTimeout(r, 60));
+  const back = await two.use('wait_for_question', seat);
+  assert.match(back, /CAME BACK TO YOU[\s\S]*Gemma believed the pigeon/u);
+  assert.doesNotMatch(back, /Cody lies/u);
+  assert.doesNotMatch(await two.use('wait_for_question', seat), /CAME BACK/u, 'told once');
+  assert.doesNotMatch(JSON.stringify(two.tables.view(null)), /lies about pigeons|believed the pigeon/u);
+  await two.end();
+});
+
+test('two agents in a duel: a private note stays private, comes back at the look back, and is in the episode file', { timeout: 20000 }, async t => {
+  const dir = tmp(t), store = createPlayerMemory({ dir: path.join(dir, 'players') }), list = path.join(dir, 'a.dck'), eps = path.join(dir, 'episodes');
+  fs.writeFileSync(list, '1 Forest\n');
+  const deck = { ref: 'a', id: 'a', name: 'A', path: list, draft: { cards: [] } };
+  let game = null, finish = null, social = null;
+  const magic = { across: { snapshot: () => ({ game, seat: null }), brain: () => ({ game: null, ask: null }) }, current: () => game, async start(_, table) { social = table.social; const g = game = { id: 'g1', busy: true, status: 'running', totals: { decisions: 3 }, publicLines: [{ text: 'Cody attacked Steve', turn: 3, active: 'Cody', at: new Date().toISOString() }] };
+    g.done = new Promise(r => { finish = () => { Object.assign(g, { busy: false, status: 'finished', result: { winner: 'opponent', events: 5, end_reason: 'game_over', terminal: { ending: { events: ['Steve lost the game'] } } } }); r(); }; }); } };
+  const runs = createCommanderRuns({ magic, memories: store, episodes: createEpisodes({ dir: () => eps }), directory: () => dir, pinPilot: async () => agentPilot('x'), snapshotKnowledge: () => [], prepare: () => list, pause: async () => {}, workshop: { deckChoices: () => [], resolveDeck: () => deck }, readDeckMemory: () => ({ revision: 0 }), getRecallConfig: () => null });
+  store.open({ game: 'old', label: 'a duel', seats: [{ seat: 'Ann', player: who('ann', 'Ann', 'write') }, { seat: 'Cody', player: who('cody', 'Cody', 'write') }], history: () => [{ type: 'talk', line: 1, player: 'Cody', text: 'gg' }] }).remember('Ann', ['Cody lies about pigeons.', ...'abcd'].map(x => note('Cody', x, ['T1'])).slice(0, 4));
+  await runs.startMatch({ format: 'modern', steve: 'a', opponent: 'b', opponent_pilot: 'brad', opponent_name: 'Cody', provider: 'agent', rules: false, shared: false, best_of: 1, players: { steve: who('ann', 'Ann', 'write'), guest: who('cody', 'Cody', 'write') } });
+  const keys = runs.seatKeys(), use = app({ duel: duelDoor({ across: magic.across, runs }) }), cody = { seat_key: keys.guest };
+  runs.checkIn({ seat: 'steve', ready: true }); runs.checkIn({ seat: 'guest', ready: true });
+  await until(() => finish);
+  assert.match(social.steve(), /Cody lies about pigeons/u);
+  assert.match(await use('say', { ...cody, text: 'I have nothing', intent: 'I have two counterspells' }), /Said/u);
+  assert.doesNotMatch(JSON.stringify([runs.matchView(), runs.list()]), /two counterspells/u);
+  finish();
+  await until(() => !runs.busy() && fs.existsSync(eps) && fs.readdirSync(eps).length);
+  assert.match(await use('remember', cody), /\[I1\] when you said T1: "I have two counterspells"/u);
+  assert.doesNotMatch(runs.memory({ seat: 'steve' }).question, /two counterspells/u);
+  assert.match(await use('remember', { ...cody, notes: JSON.stringify({ remember: [note('Ann', 'I bluffed Ann.', ['I1'], 'meant')] }) }), /Remembered 1/u);
+  const ep = JSON.parse(fs.readFileSync(path.join(eps, fs.readdirSync(eps)[0]), 'utf8'));
+  assert.deepEqual([ep.title, ep.result.winner, ep.beats.find(b => b.meant)?.meant, ep.kept.Cody[0].text, ep.beats.some(b => b.text === 'Cody attacked Steve')], ['Ann and Cody: a duel of Modern', 'Cody', 'I have two counterspells', 'I bluffed Ann.', true]);
 });

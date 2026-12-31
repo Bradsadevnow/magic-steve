@@ -22,12 +22,19 @@ Updated December 31, 2026. Resume in the **Magic Steve** checkout on branch `age
 - **Fixed as environment 118:** level up's cost was counted again from its reminder text, `"auto_tap": true` alone was refused as a broken plan, and a refusal that said to leave the plan out was followed by one that forbade it. The first two together lost a main phase. Needs a server restart, no bridge change.
 - **Not checked:** a pod over MCP in real XMage, and environment 118 in a live game.
 
-**Players, their memory, paste boxes and the door are built (December 31). Environment 119, not committed; needs a server restart, no bridge change.** What it does: [What players remember](MAGIC.md#what-players-remember) and [The door](MAGIC.md#the-door-for-web-apps).
+**Agent memory is built (December 31, environment 121), committed; needs a server restart, no bridge change of its own.** What it does: [What players remember](MAGIC.md#what-players-remember) and [Episode files](MAGIC.md#episode-files).
+- **Decided (Brad):** the players are characters in a show, so memory is about people and shared history, not Magic lessons. About 100 notes each, real recall, each player tends its own. Blender, voices and editing are a project of their own that reads the episode files.
+- **Next, agreed:** retire deck memory in a commit of its own (its pages, extraction, review queue, brew notes in prompts and the shared Magic principles). Save a full copy first. Deck and card stats, ratings, records and the Workshop stay.
+- **Craig:** the local model's player is called Craig; the ID is still `gemma`. CraigTwo (`craigtwo`) is a second player on the same model.
+- **Checked:** all 1,224 tests. With the real embedding model on made-up notes, three callbacks came back and seven dull lines brought back nothing. The memory page was looked at with made-up notes.
+- **Not checked:** a live game: whether players tend their notes well, whether Craig can manage the longer look back, and a real episode file.
+
+**Players, their memory, paste boxes and the door are built (December 31). Environment 119, committed.** What it does: [What players remember](MAGIC.md#what-players-remember) and [The door](MAGIC.md#the-door-for-web-apps).
 - **Checked:** all 1,218 tests. In the browser, on a copy of the server with a stand-in for cloudflared: the door opening for ClaudeWeb, a deal, both paste boxes, one player sitting down over MCP, reading and deleting a memory, calling it off, closing the door, and a phone-sized page.
 - **Checked through Brad's real tunnel:** everything but the seats' address answers no ([Security](SECURITY.md)).
 - **First memory:** Claude Code's look back at `2026-12-31_18-39-04_knowledge`, where ClaudeWeb bluffed a Forest. It was written afterwards from the match record, through the same checks as a live one.
 - **First match with memory (`2026-12-31_20-57-52_knowledge` to `2026-12-31_21-09-15_knowledge`, environment 119):** Claude Code (2010 Fauna Shaman, through Steve's reasoning) beat ClaudeWeb (Red Deck Wins, direct, over MCP) 2-1. Both were told their memories, and ClaudeWeb tried its Forest bluff again. Both chats still held the first game, so this doesn't show the memories changed anybody's play. Claude Code's look back saved four memories.
-- **Fixed as environment 120, not committed; needs a bridge build and a server restart:**
+- **Fixed as environment 120, committed; needs a bridge build and a server restart:**
   - A Mana Leak offered as payable with an Island and an Eldrazi Spawn was cancelled one mana short, because the bridge's payment planner left out every source without {T}. It now sacrifices a permanent for its own mana when nothing else can pay.
   - That cancel was found in a window the runtime passed, and the note was dropped. It is kept for the next question now, planning included.
   - A direct seat was told its suspended Rift Bolt had been cancelled, because the check counted a card in exile as one that never left.

@@ -463,7 +463,9 @@ export const TABLE_ENV_VERSION = 40;
 // (player-memory.mjs). With memory off, every prompt is what it was in 118.
 // Environment 120, from the best of three between Claude Code and Claude on the web (2026-12-31_21-09-15): a spell the game
 // cancelled is told at the next question he gets, planning included, and not only if the very next window asks him something.
-export const ENV_VERSION = 120;
+// Environment 121 (2026-12-31, Brad): a player holds up to 100 notes about the others, tends them itself after a game, and
+// something said or done can bring one back while playing (player-memory.mjs). A duel's seats can say what they meant, too.
+export const ENV_VERSION = 121;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who

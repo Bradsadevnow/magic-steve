@@ -11,7 +11,7 @@ import { playerCard } from './player-memory.mjs';
 import { DEFAULT_TACTICAL_REVIEW, tacticalMode } from './tactical-sequence.mjs';
 import { guestName } from './human-seat.mjs';
 import { BEST_OF, createSeatMatch, starts, voidReason } from './seat-match.mjs';
-import { addLine } from './seat-talk.mjs';
+import { addLine, spoken } from './seat-talk.mjs';
 
 /** What Windows answers when another program (antivirus, a backup) has the file open for a moment. */
 const LOCKED = new Set(['EPERM', 'EACCES', 'EBUSY']);
@@ -28,7 +28,7 @@ export function botName(deck, seatNumber) {
 
 export function createCommanderRuns({ magic, workshop, directory, pinPilot, snapshotKnowledge, random = Math.random,
   prepare = workshopDeckFile, readDeckMemory = getDeckMemoryRevision, getRecallConfig = getMagicRecallConfig, pause = delay,
-  rename = fs.renameSync, saveRetryMs = 500, onMatch = () => {}, memories = null }) {
+  rename = fs.renameSync, saveRetryMs = 500, onMatch = () => {}, memories = null, episodes = null }) {
   let active = null;
   let opening = false;
   let openingCalibration = false;
@@ -37,6 +37,7 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
   let talking = null;      // the newest match's run: its talk stays open after the last game
   let seatKeys = {};   // { steve, guest } for the chairs an agent sits in
   let social = null;   // what the two players of the newest match remember about each other: { of, seats, happened }
+  let story = null;    // what the newest match's episode file is told besides its lines: { meant, asides }
   const talkHeard = { steve: 0, guest: 0 };   // the last line each seat's command printed
   const runDir = () => path.join(directory(), 'commander-runs');
   const busy = () => opening || Boolean(active) || Boolean(magic.current()?.busy);
@@ -411,12 +412,16 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
       table = seats;
       talking = run;
       social = null;
+      const told = story = { meant: [], asides: [] };
       if (memories && run.players) {
         const happened = [], names = { steve: 'Steve', guest }, format = pinned.setup.format === 'modern' ? 'Modern' : 'Commander';
-        const heard = () => [...happened, ...run.talk.map(l => ({ type: 'talk', line: l.n, player: names[l.seat], text: l.text, round: l.round, game: bestOf > 1 ? l.number : null }))];
-        social = { of: names, happened, seats: memories.open({ game: run.id, label: `${bestOf > 1 ? `a best of ${bestOf}` : 'a duel'} of ${format}`, seats: ['steve', 'guest'].map(s => ({ seat: names[s], player: players[s] })), history: heard }) };
+        const heard = who => [...happened, ...run.talk.map(l => ({ type: 'talk', line: l.n, player: names[l.seat], text: l.text, round: l.round, game: bestOf > 1 ? l.number : null })), ...told.meant.filter(m => names[m.seat] === who).map(m => ({ type: 'intent', ...m }))];
+        social = { of: names, happened, seats: memories.open({ game: run.id, label: `${bestOf > 1 ? `a best of ${bestOf}` : 'a duel'} of ${format}`, seats: ['steve', 'guest'].map(s => ({ seat: names[s], player: players[s] })), history: heard,
+          onBack: ({ seat, note, because }) => told.asides.push({ type: 'came_back', at: new Date().toISOString(), seat, note, because }), onSaved: ({ seat, notes }) => told.asides.push({ type: 'looked_back', at: new Date().toISOString(), seat, notes }) }) };
         // Read with every question by a brain that goes through the reasoning. An agent playing direct is told when it sits down.
-        pinned.table.social = { steve: social.seats.recall('Steve'), ...(twin && { guest: social.seats.recall(guest) }) };
+        const { seats: notes } = social;
+        pinned.table.social = { steve: () => notes.recall('Steve'), ...(twin && { guest: () => notes.recall(guest) }),
+          heard: line => void notes.notice({ text: line.text, kind: 'log', turn: `${run.current}/${line.turn ?? 0}/${line.active ?? ''}` }) };
       }
       // A key for each chair an agent has to come and sit in. Kept here only, never in the run's file or a view.
       seatKeys = Object.fromEntries([agent && 'steve', !twin && guest !== 'Brad' && 'guest'].filter(Boolean).map(s => [s, randomBytes(18).toString('base64url')]));
@@ -427,8 +432,7 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
         if (!looking || !seats.decided()) return;
         // The brains this server calls look back by themselves; an agent is asked by its own command (seat-client.mjs).
         const back = (seat, pilot) => looking.seats.reflect(looking.of[seat], pilot.call, { result: matchResult(seat), parse: text => parseReply(text).reply, log: m => console.log(`[memory] ${m}`) });
-        if (!agent) void back('steve', pinned.table.pilot);
-        if (twin) void back('guest', pinned.table.across?.pilot ?? pinned.table.pilot);
+        void Promise.all([!agent && back('steve', pinned.table.pilot), twin && back('guest', pinned.table.across?.pilot ?? pinned.table.pilot)]).finally(() => tell(run, looking, told));
       });
       return run;
     } finally { opening = false; }
@@ -442,7 +446,7 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
       const quiet = magic.current()?.quiet ?? null;
       if (social) {
         // The last blow lands after both seats stopped listening, so it comes from the end of the game's own log.
-        const lines = [...magic.current()?.publicLines ?? [], ...(magic.current()?.result?.terminal?.ending?.events ?? []).map(text => ({ text }))];
+        const lines = [...magic.current()?.publicLines ?? [], ...(magic.current()?.result?.terminal?.ending?.events ?? []).map(text => ({ text, at: new Date().toISOString() }))];
         for (const l of lines) social.happened.push({ type: 'log', n: social.happened.length + 1, ...l, game: run.setup.best_of > 1 ? seats.view().number : null });
       }
       const why = voidReason(record, quiet);
@@ -480,13 +484,30 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
     return { flagged: active.notes.length };
   }
 
-  /** One seat says something to the other (seat-talk.mjs). It works between games and after the match, so both can say gg. */
-  function say({ seat, text } = {}) {
+  /** The finished match as an episode file (episode.mjs), lines and private notes in the order they came. */
+  function tell(run, looking, told) {
+    if (!episodes || !looking) return;
+    const { of, happened } = looking, stamp = e => e.at ?? '';
+    const events = [...happened, ...run.talk.map(l => ({ type: 'talk', at: l.at, line: l.n, player: of[l.seat], text: l.text, round: l.round, game: run.setup.best_of > 1 ? l.number : null })), ...told.asides].sort((a, b) => stamp(a).localeCompare(stamp(b)));
+    const score = run.matches[0], brains = { steve: run.settings.model, guest: run.settings.opponent_brain?.model ?? null };
+    episodes.write({ id: run.id, kind: `${run.setup.best_of > 1 ? `a best of ${run.setup.best_of}` : 'a duel'} of ${run.setup.format === 'modern' ? 'Modern' : 'Commander'}`, format: run.setup.format, started_at: run.started_at, finished_at: run.finished_at ?? new Date().toISOString(),
+      events: [...told.meant.map(m => ({ type: 'intent', ...m })), ...events], result: { winner: score.steve === score.opponent ? null : of[score.steve > score.opponent ? 'steve' : 'guest'], score: { [of.steve]: score.steve, [of.guest]: score.opponent } },
+      cast: ['steve', 'guest'].map(s => ({ seat: of[s], id: run.players[s].id, name: run.players[s].name, app: run.players[s].app ?? null, model: brains[s], deck: s === 'steve' ? score.steve_name : score.name, commander: null })) });
+  }
+
+  /**
+   * One seat says something to the other (seat-talk.mjs). It works between games and after the match, so both can say gg.
+   * `intent` is what they meant by it. It is never put in the run or a view: only that seat's own look back sees it.
+   */
+  function say({ seat, text, intent = null } = {}) {
     if (!(seat in heard)) throw new Error('Say which seat is talking: steve or guest.');
     if (!talking) throw new Error('There is no match to talk in.');
     const match = table.view();
     if (talking.setup.provider !== 'agent') throw new Error('Steve is on his own brain in this match, and it can\'t hear the table.');
+    const meant = intent == null || !String(intent).trim() ? null : spoken(intent);
     const line = addLine(talking.talk, { seat, name: match.seats[seat].name, text, game: match.current, number: match.number, round: match.current ? magic.across?.snapshot?.().seat?.turn ?? null : null });
+    if (meant) story.meant.push({ seat, line: line.n, text: meant, at: line.at });
+    void social?.seats.notice({ who: social.of[seat], text: line.text, turn: `${line.game}/${line.round}` });
     write(talking);
     try { onMatch(); } catch { /* a viewer never stops a match */ }
     return { said: line };
@@ -503,10 +524,13 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, snap
   function memory({ seat, remember } = {}) {
     if (!(seat in heard)) throw new Error('Say which seat is looking back: steve or guest.');
     const who = social?.of[seat], over = table?.view().phase === 'over', agent = seat === 'steve' ? talking?.setup.provider === 'agent' : who !== 'Brad' && who !== 'Steven';
-    if (remember === undefined) return { recall: social && agent && seat === 'guest' ? social.seats.recall(who) : '', question: social && agent && over ? social.seats.question(who, { result: matchResult(seat) }) : null };
+    const direct = social && agent && seat === 'guest';
+    if (remember === undefined) return { recall: direct ? social.seats.first(who) : '', back: direct ? social.seats.back(who) : [], question: social && agent && over ? social.seats.question(who, { result: matchResult(seat) }) : null };
     if (!social || !agent) throw new Error('Nobody at that chair keeps memories.');
     if (!over) throw new Error('Look back once the match is over.');
-    return social.seats.remember(who, remember, { result: matchResult(seat) });
+    const out = social.seats.remember(who, remember, { result: matchResult(seat) });
+    tell(talking, social, story);
+    return out;
   }
 
   /** `talk` is the newest lines, or null when nobody in Steve's chair can hear them. */

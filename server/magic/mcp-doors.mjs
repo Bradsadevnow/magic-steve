@@ -33,7 +33,7 @@ export function duelDoor({ across, runs }) {
       switch (path) {
         case `/api/play/memory?seat=${seat}`: return runs.memory({ seat });
         case '/api/play/checkin': return runs.checkIn({ heard: body.heard, ready: body.ready, talk: body.talk, seat });
-        case '/api/play/say': return runs.say({ text: body.text, seat });
+        case '/api/play/say': return runs.say({ text: body.text, intent: body.intent, seat });
         case '/api/play/memory': return runs.memory({ remember: body?.remember ?? null, seat });
         case '/api/play/note': return runs.note({ text: body.text, seat });
         default:

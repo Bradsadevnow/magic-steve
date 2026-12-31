@@ -55,6 +55,8 @@ import { MAGIC_IDENTITY, magicIdentity } from './magic/identity.mjs';
 import { createCommanderRuns } from './magic/commander-runs.mjs';
 import { createTables } from './magic/tables.mjs';
 import { pinTable } from './magic/table-deal.mjs';
+import { embedMemoryText } from './memory-embeddings.mjs';
+import { createEpisodes } from './magic/episode.mjs';
 import { createPlayerMemory } from './magic/player-memory.mjs';
 import { createTunnel } from './magic/tunnel.mjs';
 import { createMcpSeats, createMcpServer } from './magic/mcp-seat.mjs';
@@ -295,10 +297,12 @@ const magic = createMagicRuntime({
 /** The Play page's view, with the match around the game. */
 const withMatch = play => ({ ...play, busy: commanderRuns.busy(), ...commanderRuns.matchView() });
 // What each player remembers about the others, in files of its own beside the games. Never part of Steve's mind.
-const playerMemory = createPlayerMemory({ dir: () => path.join(path.dirname(gamesDir()), 'players') });
+const playerMemory = createPlayerMemory({ dir: () => path.join(path.dirname(gamesDir()), 'players'), embed: text => embedMemoryText(text) });
+// Each finished game or match as one file with times, for making videos (2026-12-31).
+const episodes = createEpisodes({ dir: () => path.join(path.dirname(gamesDir()), 'episodes'), log: m => console.warn(`[episode] ${m}`) });
 const tunnel = createTunnel({ port: MCP_PORT, dir: () => path.dirname(gamesDir()), keeper: path.join(ROOT_DIR, 'tools', 'tunnel.mjs'), instance: BOOT_ID });
 const commanderRuns = createCommanderRuns({
-  memories: playerMemory,
+  memories: playerMemory, episodes,
   onMatch: () => broadcast({ type: 'play_update', play: withMatch(magic.across.snapshot()) }),
   magic, workshop, directory: gamesDir, snapshotKnowledge: () => listKnowledge({ domain: 'mtg' }),
   pinPilot: (provider = magicBrain, requestedModel, thinking) => pinCommanderPilot(provider, requestedModel, thinking),
@@ -306,7 +310,7 @@ const commanderRuns = createCommanderRuns({
 // Two to four equal chairs, each with its own brain, plan, hand, record and key (2026-12-30).
 let dealingTable = false;
 const tables = createTables({
-  memories: playerMemory,
+  memories: playerMemory, episodes,
   busyElsewhere: () => magic.current()?.busy || commanderRuns.busy() ? 'A game is already being played at the Table.' : null,
   recall: recallMagicMemory, recallKnowledge: situatedKnowledge, deckMemoryItems, log: m => console.log(`[table] ${m}`),
 });
@@ -854,7 +858,7 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 200, { ok: true, tunnel: await tunnel[action]() });
       }
       if (pathname === '/api/players') return post ? sendJson(res, 405, { ok: false, error: 'Method unavailable.' }) : sendJson(res, 200, { ok: true, players: playerMemory.list() });
-      if (post) playerMemory.forget(id, String((await readJsonBody(req, 1024)).forget ?? ''));
+      if (post) { const { forget, revive } = await readJsonBody(req, 1024); if (revive) playerMemory.revive(id, String(revive)); else playerMemory.forget(id, String(forget ?? '')); }
       return sendJson(res, 200, { ok: true, player: playerMemory.read(id) });
     } catch (error) { return sendJson(res, 400, { ok: false, error: error.message }); }
   }

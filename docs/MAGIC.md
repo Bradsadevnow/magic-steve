@@ -944,13 +944,26 @@ Built December 31, 2026, environment 119 ([player-memory.mjs](../server/magic/pl
 
 - **A player has a permanent ID.** A new name, picture or seat keeps the memories. **New player** starts with none. Claude Code and Claude on the web are two players.
 - **Each chair chooses:** Off, Remembers (reads only), or Remembers and learns. A person and an XMage bot have none.
-- **Before a game** a player is told what it remembers about whoever is at the table, as its own past impressions and never as facts about this game. A model sees it with every question, an agent once.
+- **Each player holds up to 100 notes** (environment 121). Before a game it is told a few about whoever is at the table, as its own past impressions and never as facts about this game: 8 in a duel, 3 per opponent in a pod. Up to half are ones it chose to hold on to, the rest its newest. A model sees them with every question, an agent once.
+- **The game can bring back more.** When somebody says something, or does something the public log shows, each other player may get back one older note that fits, with what brought it back. At most one in anybody's turn and six in a game. The match is by meaning, with the same small local model as Steve's own memory; names are left out of it. Without that model it matches shared words. The cutoffs and how they were measured are in the code.
 - **After a game** it looks back once and keeps at most four things. It sees only its own view: the public log, what was said aloud, and its own private intents. A duel looks back after the match.
+- **It looks after its own notes** at that same look back: hold on to one, join several into one, let one rest, or say a new one goes with an old one. No other model does it, and nobody corrects it. A joined note keeps every line the old ones rested on. A resting note no longer comes to mind, but stays in the file. Past 100, the oldest note it never held on to rests.
 - **Four kinds stay apart:** said, meant, happened, and concluded. Each must name the lines it rests on. The words of those lines, their round or turn, and the result are saved with it. A memory that names a line that player never saw is refused.
 - **No scores.** Nothing counts trust, and nothing acts on a memory but the player.
-- **💭 Read** in a chair opens a player's memories and what each rests on. Any can be deleted, for good.
+- **💭 Read** in a chair opens a player's memories and what each rests on. Resting ones can be brought back, and any can be deleted, for good.
 
 Files are in `data/magic/players/`, one per player, apart from Steve's own mind. A damaged file turns memory off for that player and is never overwritten.
+
+### Episode files
+
+Built December 31, 2026 ([episode.mjs](../server/magic/episode.mjs)), for making videos. Each finished table and match with saved players leaves one file in `data/magic/episodes/`. It is written when the game is over, and again when an agent sends its look back.
+
+- **`cast`**: who played, by permanent ID, with app, model and deck. **`result`**: who won.
+- **`beats`**, in order, each with its clock time and `t`, the seconds since the start: `said` (with `meant`, the speaker's private note), `game` (draws, lands and single blocks left out), and `remembered` (the note that came back and what brought it back).
+- **`marks`**: the beat numbers of private notes, callbacks, life losses of 8 or more, and players knocked out.
+- **`kept`**: what each player took from the game.
+
+It holds private notes, so it stays on this computer and no seat can read it. A duel records talk only when both chairs are agents or apps, because a model in Steve's chair can't hear the table there.
 
 ### The pod on the page
 
