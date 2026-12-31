@@ -3,7 +3,9 @@
 // never catch clicks, and nothing runs while the level is Off or the tab is hidden.
 
 export const SPARKLE_LEVELS = ['off', 'cozy', 'max'];
-const STORAGE_KEY = 'steve.sparkle';
+// The cockpit and the game board keep their own level: a stream may want a calm board, or a loud one.
+const STORAGE_KEYS = { cockpit: 'steve.sparkle', table: 'steve.sparkle.table' };
+const START_AT = { cockpit: 'cozy', table: 'max' };
 const COLORS = ['#ffd1ee', '#ff9fdc', '#f58ad5', '#c9a6ff', '#fff3ff', '#ffd98a'];
 const DUST = { cozy: 46, max: 96 };
 const BURST_SCALE = { cozy: 1, max: 1.8 };
@@ -14,10 +16,10 @@ const MAX_PARTICLES = 1400;
 const reducedMotion = () => globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
 
 /** The saved level; people who ask their system for less motion start with Off. */
-export function sparkleLevel() {
-  const saved = globalThis.localStorage?.getItem(STORAGE_KEY);
+export function sparkleLevel(place = 'cockpit') {
+  const saved = globalThis.localStorage?.getItem(STORAGE_KEYS[place]);
   if (SPARKLE_LEVELS.includes(saved)) return saved;
-  return reducedMotion() ? 'off' : 'cozy';
+  return reducedMotion() ? 'off' : START_AT[place];
 }
 
 let level = 'off';
@@ -393,11 +395,20 @@ function apply(next) {
 }
 
 /** Save a new level and switch to it everywhere at once. */
-export function setSparkleLevel(next) {
+export function setSparkleLevel(next, place = 'cockpit') {
   if (!SPARKLE_LEVELS.includes(next)) return;
-  globalThis.localStorage?.setItem(STORAGE_KEY, next);
+  globalThis.localStorage?.setItem(STORAGE_KEYS[place], next);
+  if (place !== 'cockpit') return;   // the board is another tab and hears the change itself
   apply(next);
   document.dispatchEvent(new CustomEvent('sparklechange', { detail: { level: next } }));
+}
+
+/** Starts the board's glitter. No cursor trail or button bursts there: they would sit on top of cards people read. */
+export function initTableSparkle() {
+  const start = () => apply(sparkleLevel('table') === 'max' ? 'max' : 'off');   // Cozy is the board's own small stars
+  start();
+  addEventListener('storage', e => { if (e.key === STORAGE_KEYS.table || e.key === null) start(); });
+  keepRunning();
 }
 
 /** Starts the glitter at the saved level. Call once when the page loads. */
@@ -407,6 +418,10 @@ export function initSparkle() {
   // Capture the clicked control before an action can replace it with a new render.
   document.addEventListener('click', onControlClick, { capture: true, passive: true });
   document.addEventListener('pointerleave', () => { lastTrail = null; });
+  keepRunning();
+}
+
+function keepRunning() {
   addEventListener('resize', () => { if (level !== 'off') seedDust(); });
   // A frame asked for while the tab was hidden may never come, so start the loop afresh when it shows.
   document.addEventListener('visibilitychange', () => {

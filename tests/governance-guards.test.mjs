@@ -358,10 +358,7 @@ test('OpenAI streams live proposals through the gate and Sleep thinks with GPT t
   });
 
   const progress = [];
-  memory.saveLlmConfig({ thinkingEnabled: true });
-  assert.equal(memory.getPublicLlmConfig().thinkingEffort, 'low', 'the older toggle still maps to Low');
-  memory.saveLlmConfig({ thinkingEffort: 'high' });
-  const turn = await runGovernedTurn({ message: 'Defend tomatoes.', onProgress: event => progress.push(event) });
+  const turn = await runGovernedTurn({ message: 'Defend tomatoes.', thinkingEffort: 'high', onProgress: event => progress.push(event) });
   assert.equal(turn.ok, true);
   assert.equal(turn.receipt.provider, 'OpenAI');
   assert.equal(turn.receipt.model, 'gpt-5.6-terra');
@@ -392,13 +389,11 @@ test('OpenAI streams live proposals through the gate and Sleep thinks with GPT t
   assert.equal(JSON.parse(events[1].data_json).secondaryReaction, 'assured');
   assert.deepEqual(JSON.parse(events[2].data_json).keywords, ['tomato dinner', 'salad marketing']);
 
-  const quick = await runGovernedTurn({ message: 'One more.', thinking: false });
+  const quick = await runGovernedTurn({ message: 'One more.' });
   assert.equal(quick.ok, true);
   assert.equal(requests[1].body.reasoning_effort, 'none');
   assert.equal(requests[1].body.stream, false);
   assert.doesNotMatch(JSON.stringify(requests[1].body.messages), /model considers a short joke/, 'a summary is never passed back as chat history');
-  assert.equal(memory.getPublicLlmConfig().thinkingEffort, 'high', 'a per-turn override leaves the saved level intact');
-  memory.saveLlmConfig({ thinkingEffort: 'none' });
 
   const tagged = memory.admitFact({ key: 'tomato', fact: 'Tomato makes Steve laugh.', sourceTurnIds: [turn.assistantTurn.id] });
   const contextual = memory.admitFact({ key: 'salad', fact: 'Tomato salad makes dinner.', sourceScope: 'operator' });

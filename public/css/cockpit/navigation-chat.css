@@ -338,29 +338,6 @@ main#workspace[data-view="chat"] { width: min(100% - 48px, 1230px); }
   color: var(--muted);
 }
 .activity-pill { border-color: #744669; background: #38233f; color: var(--accent); }
-.thinking-switch {
-  display: inline-flex;
-  gap: 8px;
-  align-items: center;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--panel-2);
-  padding: 4px 7px;
-  color: var(--muted);
-  font: 700 .8rem var(--label);
-  min-width: 0;
-}
-.thinking-switch:has(select option:not([value="none"]):checked) { border-color: #b86aa3; }
-.thinking-label { color: var(--heading-lilac); font: 720 .82rem/1.2 var(--heading-font); }
-.thinking-level { display: grid; gap: 2px; min-width: 0; }
-.thinking-level #thinking-effort {
-  min-width: 0;
-  padding: 4px 6px;
-  color: var(--heading-gold);
-  font: 700 .83rem/1.25 var(--heading-font);
-  cursor: pointer;
-}
-#thinking-level-note { padding-inline: 4px; color: var(--heading-rose); font: 600 .72rem/1.25 var(--heading-font); }
 .turn-drawer-thinking { padding: 9px 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); }
 .turn-drawer-thinking summary { color: var(--accent); cursor: pointer; font-size: .85rem; }
 .turn-drawer-thinking p { margin-top: 7px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .85rem; color: var(--muted); }

@@ -47,9 +47,9 @@ export const PRESSURE_CAT_TITLES = {
 };
 
 export const MASCOT_LINES = [
-  'Say hey to Steve. He’s been waiting.',
+  'Ask Steve where anything is. Or just say hey.',
+  'Need a hand, or a second opinion on a deck?',
   'He’s pretending he wasn’t waiting.',
-  'Say hey. He’ll act surprised.',
   'He’s been rehearsing a casual “oh, hi.”',
   'Ears up. He heard you open the tab.',
 ];

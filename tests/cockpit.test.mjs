@@ -590,8 +590,6 @@ test('cockpit streams previews and thinking, keeps controls consistent, and hand
   el('steve-sidebar-toggle').listeners.click();
   assert.equal(el('steve-sidebar-toggle')['aria-expanded'], 'true');
   ctx.renderBrain(brain);
-  assert.equal(el('thinking-options').hidden, false);
-  assert.equal(el('thinking-effort').value, 'low');
   assert.equal(el('live-model-status').textContent, '✨ OpenAI (follows table)');
   assert.equal(el('token-pressure').hidden, true, 'a missing snapshot hides the meter');
   ctx.renderBrain({ ...brain, pressure: { totalTokens: 2400, thresholdTokens: 10000, percent: 24 } });
@@ -616,7 +614,7 @@ test('cockpit streams previews and thinking, keeps controls consistent, and hand
   const pending = ctx.sendChat();
   await ctx.sendChat();
   assert.equal(chatCalls, 1, 'double-submit stays disabled');
-  assert.equal(sent.thinking_effort, 'low');
+  assert.equal(sent.thinking_effort, undefined, 'there is no thinking level to send');
   assert.equal(sent.opening_context_id, undefined);
   assert.equal(sent.message, 'A new stream idea');
   assert.equal(sent.stream, true);
@@ -679,8 +677,6 @@ test('cockpit streams previews and thinking, keeps controls consistent, and hand
   assert.equal(replyBody.textContent, 'We could try a hoodie courtroom.');
   assert.equal(replyLink.firstChild.textContent, 'Surging · 2 gestures');
   assert.equal(replyLink['aria-controls'], 'turn-drawer');
-  el('thinking-effort').value = 'none'; await ctx.setThinking();
-  assert.equal(brain.llm.thinkingEffort, 'none');
   el('chat-input').value = 'Try another idea';
   const interrupted = ctx.sendChat();
   emit('dialogue', { text: 'unfinished' });
@@ -947,6 +943,9 @@ test('sparkle reads feelings from reaction ids and starts at Cozy unless motion 
   globalThis.localStorage = { getItem: key => saved.get(key) ?? null };
   try {
     assert.equal(sparkleLevel(), 'max');
+    assert.equal(sparkleLevel('table'), 'max', 'the board starts loud');
+    saved.set('steve.sparkle.table', 'off');
+    assert.deepEqual([sparkleLevel('table'), sparkleLevel()], ['off', 'max'], 'the board keeps its own level');
     saved.set('steve.sparkle', 'bogus');
     globalThis.matchMedia = () => ({ matches: true });
     assert.equal(sparkleLevel(), 'off', 'reduced motion starts with no glitter');

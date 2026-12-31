@@ -38,7 +38,7 @@ export class MagicTable {
     const get = id => document.getElementById(id);
     this.root = get('table-panel');
     if (!this.root) return;
-    this.actionVoice = new ActionVoice(this.root.querySelector('.table-head-actions'));
+    this.actionVoice = new ActionVoice(document.getElementById?.('action-voice-host'));
     this.status = get('table-status');
     this.turnBanner = get('table-turn-banner');
     this.topline = get('table-topline');

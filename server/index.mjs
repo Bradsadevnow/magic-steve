@@ -48,7 +48,7 @@ import { isSeatGame, listSeatGames, seatGameFolder, seatGameHidden } from './mag
 import { plannerAudit } from './magic/planner-audit.mjs';
 import { DEFAULT_TACTICAL_REVIEW, tacticalMode } from './magic/tactical-sequence.mjs';
 import { createMagicRuntime } from './magic/runtime.mjs';
-import { MAGIC_IDENTITY, magicIdentity } from './magic/identity.mjs';
+import { HELPER_IDENTITY, MAGIC_IDENTITY, magicIdentity } from './magic/identity.mjs';
 import { createCommanderRuns } from './magic/commander-runs.mjs';
 import { createTables, tablesDir } from './magic/tables.mjs';
 import { pinTable } from './magic/table-deal.mjs';
@@ -476,7 +476,7 @@ const server = http.createServer(async (req, res) => {
       if (versions.at(-1)?.content !== row.content) versions.push({ id: row.id, content: row.content, createdAt: row.created_at });
     }
     return sendJson(res, 200, {
-      ok: true, charter: [MAGIC_IDENTITY], notes: getIdentityContext(),
+      ok: true, charter: [HELPER_IDENTITY], notes: getIdentityContext(),
       versions: versions.reverse().slice(0, 20), conversationPrompt: getConversationPrompt(), lastPrompt: getLastPrompt(),
     });
   }

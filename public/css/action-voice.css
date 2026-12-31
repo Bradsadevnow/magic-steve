@@ -1,6 +1,6 @@
 .action-voice { position: relative; font-size: .85rem; }
 .action-voice summary { cursor: pointer; color: #ffd6ef; padding: .4rem .65rem; border: 1px solid #b36fb080; border-radius: 12px; background: #302039; }
-.action-voice-panel { position: absolute; left: 0; z-index: 30; display: grid; gap: .65rem; padding: 1rem; width: min(310px, 85vw); border: 1px solid #b36fb0; border-radius: 16px; background: #21162e; box-shadow: 0 0 20px #ff74c830; }
+.action-voice-panel { display: grid; margin-top: 8px; gap: .65rem; padding: 1rem; width: min(310px, 85vw); border: 1px solid #b36fb0; border-radius: 16px; background: #21162e; box-shadow: 0 0 20px #ff74c830; }
 .action-voice-panel select { max-width: 100%; }
 .action-voice-panel input { width: 100%; accent-color: #ff8dcb; }
 .action-voice-panel [role=status] { color: #cfb9db; font-size: .8rem; }
@@ -13,3 +13,6 @@
 .action-voice-why input:focus-visible + .switch { outline: 2px solid #ffd6ef; outline-offset: 2px; }
 .action-voice-why input:checked ~ .label { text-shadow: 0 0 8px #ff8dcb99; }
 .action-voice-why .hint { display: block; color: #cfb9db; font-size: .75rem; }
+#players-settings-title { margin: 0; }
+#prompt-settings .prompt-settings-body { display: grid; gap: 10px; margin-top: 8px; } #prompt-settings label { display: grid; gap: 4px; } #prompt-settings .btn { justify-self: start; }
+[aria-labelledby=players-settings-title] small { display: block; margin: 3px 0 7px; font-weight: 500; }

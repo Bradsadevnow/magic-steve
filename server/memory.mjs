@@ -36,8 +36,6 @@ const DEFAULT_LLM_CONFIG = {
   baseUrl: 'http://127.0.0.1:8888/v1',
   apiKey: process.env.UNSLOTH_API_KEY || '',
   model: '',
-  thinkingEnabled: false,
-  thinkingEffort: 'none',
   temperature: 0.7,
   maxTokens: 1536,
   sleepThresholdTokens: 10_000,
@@ -532,12 +530,10 @@ export function saveMagicRecallConfig(patch = {}) {
 export function getLlmConfig() {
   try {
     const saved = JSON.parse(fs.readFileSync(LLM_CONFIG_PATH, 'utf8'));
-    const { chatMode, collabThinking, ...current } = saved;
-    const thinkingEffort = THINKING_EFFORTS.includes(current.thinkingEffort)
-      ? current.thinkingEffort : current.thinkingEnabled === true ? 'low' : 'none';
+    // Settings that no longer exist; Thinking level went on 2026-12-31.
+    const { chatMode, collabThinking, thinkingEffort, thinkingEnabled, ...current } = saved;
     // A key saved empty (the first boot saves one) must not hide UNSLOTH_API_KEY from .env.local.
-    return { ...DEFAULT_LLM_CONFIG, ...current, apiKey: current.apiKey || DEFAULT_LLM_CONFIG.apiKey,
-      thinkingEffort, thinkingEnabled: thinkingEffort !== 'none' };
+    return { ...DEFAULT_LLM_CONFIG, ...current, apiKey: current.apiKey || DEFAULT_LLM_CONFIG.apiKey };
   } catch {
     return { ...DEFAULT_LLM_CONFIG };
   }
@@ -545,16 +541,11 @@ export function getLlmConfig() {
 
 export function saveLlmConfig(patch = {}) {
   const current = getLlmConfig();
-  if (patch.thinkingEffort !== undefined && !THINKING_EFFORTS.includes(patch.thinkingEffort)) throw new Error('Choose a valid Thinking level.');
-  const thinkingEffort = patch.thinkingEffort
-    ?? (typeof patch.thinkingEnabled === 'boolean' ? patch.thinkingEnabled ? 'low' : 'none' : current.thinkingEffort);
   const next = {
     ...current,
     ...(typeof patch.baseUrl === 'string' ? { baseUrl: patch.baseUrl.trim().replace(/\/+$/, '') } : {}),
     ...(typeof patch.apiKey === 'string' ? { apiKey: patch.apiKey.trim() } : {}),
     ...(typeof patch.model === 'string' ? { model: patch.model.trim() } : {}),
-    thinkingEffort,
-    thinkingEnabled: thinkingEffort !== 'none',
     ...(Number.isFinite(Number(patch.temperature))
       ? { temperature: Math.max(0, Math.min(1.5, Number(patch.temperature))) }
       : {}),
@@ -578,8 +569,6 @@ export function getPublicLlmConfig() {
     hasApiKey: Boolean(cfg.apiKey),
     apiKeyMasked: cfg.apiKey ? `${cfg.apiKey.slice(0, 4)}…${cfg.apiKey.slice(-4)}` : '',
     model: cfg.model,
-    thinkingEnabled: cfg.thinkingEnabled === true,
-    thinkingEffort: cfg.thinkingEffort,
     temperature: cfg.temperature,
     maxTokens: cfg.maxTokens,
     sleepThresholdTokens: cfg.sleepThresholdTokens,

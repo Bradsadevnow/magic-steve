@@ -31,6 +31,8 @@ test('the dock switches channels, lights dots for the ones you are not watching,
   const p = page();
   const dock = new SteveDock(p.document, { storage: p.storage, body: p.body });
   assert.equal(shown(p), 'chat', 'Chat is the first channel');
+  assert.equal(p.body.classList.contains('dock-folded'), true, 'the helper stays out of the way until he is opened');
+  p.ids['dock-fold'].click();
 
   dock.notify('chat');
   assert.equal(p.buttons[0].dot.hidden, true, 'no dot on the channel you are reading');
@@ -51,15 +53,15 @@ test('the dock switches channels, lights dots for the ones you are not watching,
   p.ids['dock-fold'].click();
   assert.equal(p.body.classList.contains('dock-folded'), false);
   assert.equal(p.ids['dock-unread'].hidden, true);
-  assert.equal(p.store.get('steve.dock.folded'), '0');
+  assert.equal(p.store.get('steve.dock.open'), '1');
 });
 
-test('the dock remembers being folded and its channel across reloads', () => {
+test('the dock remembers being open and its channel across reloads', () => {
   const p = page();
-  p.store.set('steve.dock.folded', '1');
+  p.store.set('steve.dock.open', '1');
   p.store.set('steve.dock.channel', 'workshop');
   new SteveDock(p.document, { storage: p.storage, body: p.body });
-  assert.equal(p.body.classList.contains('dock-folded'), true);
+  assert.equal(p.body.classList.contains('dock-folded'), false);
   assert.equal(shown(p), 'workshop');
 });
 
@@ -71,6 +73,7 @@ test('the nav rail Steve face folds and opens him, and carries the unread dot', 
   Object.assign(p.ids['rail-steve'], { title: '', addEventListener: (type, fn) => { listeners[type] = fn; }, click() { listeners.click?.(); },
     setAttribute: (k, v) => { attrs[k] = v; } });
   p.ids['rail-unread'] = { hidden: true };
+  p.store.set('steve.dock.open', '1');
   const dock = new SteveDock(p.document, { storage: p.storage, body: p.body });
   p.ids['rail-steve'].click();
   assert.equal(p.body.classList.contains('dock-folded'), true);
@@ -94,6 +97,8 @@ test('the size pill picks split, side or hidden, and Steve reopens at the last s
   p.document.querySelectorAll = sel => sel === '[data-dock-size]' ? sizes : all(sel);
   const active = () => sizes.filter(b => b.classes.has('active')).map(b => b.dataset.dockSize);
   const dock = new SteveDock(p.document, { storage: p.storage, body: p.body });
+  assert.deepEqual(active(), ['hidden']);
+  sizes[1].click();
   assert.deepEqual(active(), ['side']);
   sizes[0].click();
   assert.equal(p.body.classList.contains('dock-split'), true);

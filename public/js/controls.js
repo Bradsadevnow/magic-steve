@@ -22,23 +22,24 @@ import { burstFrom, feelingOf, fireworks, initSparkle, sendToSky, setSparkleLeve
 
 initSparkle();
 const SPARKLE_HELP = {
-  off: 'Decorative sparkle is off.',
-  cozy: 'Soft stars, a cursor trail, and small bursts.',
-  max: 'Brighter bursts and a thicker glitter trail.',
+  cockpit: { off: 'Decorative sparkle is off.', cozy: 'Soft stars, a cursor trail, and small bursts.', max: 'Brighter bursts and a thicker glitter trail.' },
+  table: { off: 'No glitter over the board.', cozy: 'Stars when a card lands or someone takes a hit.', max: 'Drifting stardust, bigger bursts, and fireworks for the winner.' },
 };
-const sparkleButtons = document.querySelectorAll('[data-sparkle-level]');
+const sparkleRows = [...document.querySelectorAll('[data-sparkle-place]')];
 function renderSparkleLevel() {
-  const current = sparkleLevel();
-  for (const button of sparkleButtons) {
-    const active = button.dataset.sparkleLevel === current;
-    button.classList.toggle('active', active);
-    button.setAttribute('aria-pressed', String(active));
+  for (const row of sparkleRows) {
+    const place = row.dataset.sparklePlace, current = sparkleLevel(place);
+    for (const button of row.querySelectorAll('[data-sparkle-level]')) {
+      const active = button.dataset.sparkleLevel === current;
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-pressed', String(active));
+    }
+    row.querySelector('.subtext').textContent = SPARKLE_HELP[place][current];
   }
-  document.getElementById('sparkle-level-help').textContent = SPARKLE_HELP[current];
 }
-for (const button of sparkleButtons) {
+for (const row of sparkleRows) for (const button of row.querySelectorAll('[data-sparkle-level]')) {
   button.addEventListener('click', () => {
-    setSparkleLevel(button.dataset.sparkleLevel);
+    setSparkleLevel(button.dataset.sparkleLevel, row.dataset.sparklePlace);
     renderSparkleLevel();
     if (sparkleOrigin(button)) burstFrom(button, { count: 16 });
   });
@@ -63,8 +64,6 @@ const binExchange = document.getElementById('bin-exchange');
 const activityLabel = document.getElementById('activity-label');
 let activityBusy = false;
 let clearBusy = false;
-const thinkingEffort = document.getElementById('thinking-effort');
-const thinkingLevelNote = document.getElementById('thinking-level-note');
 const thinkingPanel = document.getElementById('thinking-panel');
 const thinkingSummary = document.getElementById('thinking-summary');
 const thinkingText = document.getElementById('thinking-text');
@@ -129,7 +128,6 @@ function syncChatAvailability() {
   retryChatBtn.hidden = failedChat === null;
   saveExchange.disabled = binExchange.disabled = sendChatBtn.disabled || !currentBrain?.stmTurns?.length || Boolean(currentBrain.sleepRunning);
   chatInput.disabled = chatInFlight;
-  thinkingEffort.disabled = chatInFlight || preferencesBusy || !currentBrain?.llm;
 }
 
 function flushPreview() {
@@ -778,42 +776,6 @@ async function clearChat(disposition) {
   }
 }
 
-async function setThinking() {
-  const requested = thinkingEffort.value;
-  renderThinkingLevel();
-  preferencesBusy = true;
-  syncChatAvailability();
-  chatError.textContent = '';
-  try {
-    const res = await fetch('/api/llm/config', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ thinkingEffort: requested }),
-    });
-    const data = await res.json();
-    if (!res.ok || !data.ok) throw new Error(data.error || 'Could not save thinking preference.');
-    if (data.brain?.llm?.thinkingEffort !== requested) throw new Error('Restart Steve’s server to save Thinking levels.');
-    renderBrain(data.brain);
-  } catch (err) {
-    chatError.textContent = String(err);
-  } finally {
-    preferencesBusy = false;
-    syncThinkingLevel();
-    syncChatAvailability();
-  }
-}
-
-function syncThinkingLevel() {
-  const llm = currentBrain?.llm;
-  if (!llm || preferencesBusy) return;
-  thinkingEffort.value = llm.thinkingEffort ?? (llm.thinkingEnabled ? 'low' : 'none');
-  renderThinkingLevel();
-}
-
-function renderThinkingLevel() {
-  const option = thinkingEffort.selectedOptions?.[0];
-  if (option) thinkingLevelNote.textContent = `${option.dataset.effort} · ${option.dataset.note}`;
-}
-
 function renderBrain(brain) {
   if (!brain) return;
   const latest = brain.stmTurns?.findLast(turn => turn.role === 'assistant' && turn.trace_id);
@@ -825,7 +787,6 @@ function renderBrain(brain) {
   renderActivity(brain);
 
   if (brain.llm) {
-    syncThinkingLevel();
     // The brain the next reply goes to and its model; "follows table" says why it may change under a game.
     const where = brain.llm.liveProvider === 'openai' ? '✨ OpenAI' : brain.llm.liveProvider === 'unsloth' ? '🏠 Local' : '—';
     const follows = (brain.llm.chatBrain ?? 'table') === 'table' ? ' (follows table)' : '';
@@ -900,11 +861,9 @@ async function sendChat({ openingContextId, retry } = {}) {
   const message = retry?.message ?? chatInput.value.trim();
   const speaker = retry?.speaker ?? (speakerInput.value.trim() || 'Brad');
   if (!isOpening && !message) return;
-  const effort = thinkingEffort.value || 'none';
-  const thinking = effort !== 'none';
 
   chatError.textContent = '';
-  chatStatus.textContent = thinking ? 'Thinking…' : 'Replying…';
+  chatStatus.textContent = 'Replying…';
   failedChat = null;
   chatInFlight = true;
   if (!isOpening && !retry && sparkleOrigin(sendChatBtn)) {
@@ -912,8 +871,7 @@ async function sendChat({ openingContextId, retry } = {}) {
     burstFrom(sendChatBtn, { count: 8, speed: 65, size: 3, colors: ['#ffafd8', '#ffd8ef'] });
   }
   liveLabel.classList.remove('reply-first-star');
-  // Paw prints wait for a reply; a swishing tail waits while he thinks. Both step aside when his words arrive.
-  chatLive.classList.toggle('is-thinking', thinking);
+  // Paw prints wait for a reply and step aside when his words arrive.
   chatLive.classList.remove('has-words');
   let firstWords = true;
   syncChatAvailability();
@@ -927,7 +885,7 @@ async function sendChat({ openingContextId, retry } = {}) {
   liveUserLabel.textContent = 'You';
   liveUserBubble.hidden = isOpening;
   liveUser.textContent = isOpening ? '' : message;
-  liveLabel.textContent = thinking ? 'Steve · thinking…' : 'Steve · replying…';
+  liveLabel.textContent = 'Steve · replying…';
   chatLive.hidden = false;
   chatLive.setAttribute('aria-busy', 'true');
   scrollToLatest();
@@ -939,7 +897,6 @@ async function sendChat({ openingContextId, retry } = {}) {
       body: JSON.stringify({
         ...(retry ? { retry_id: retry.id, speaker }
           : isOpening ? { opening_context_id: openingContextId } : { message, speaker }),
-        thinking_effort: effort,
         stream: true,
       }),
     });
@@ -1225,7 +1182,6 @@ sendChatBtn.addEventListener('click', () => sendChat());
 retryChatBtn.addEventListener('click', () => { if (failedChat) return sendChat({ retry: failedChat }); });
 saveExchange.addEventListener('click', () => clearChat('saved_for_training'));
 binExchange.addEventListener('click', () => clearChat('binned'));
-thinkingEffort.addEventListener('change', setThinking);
 chatInput.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !e.shiftKey) {
     e.preventDefault();

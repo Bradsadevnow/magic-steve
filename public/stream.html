@@ -93,6 +93,7 @@ button, select, input { font-family: var(--label); color: var(--text); } button 
 .spark { position: fixed; z-index: 30; pointer-events: none; color: #ffe1a6; animation: spark var(--d, 1s) forwards ease-out; } @keyframes spark { to { translate: var(--dx) var(--dy); opacity: 0; rotate: 200deg; scale: .3; } }
 #mock { position: fixed; z-index: 50; left: 50%; bottom: 10px; translate: -50% 0; display: flex; gap: 7px; align-items: center; padding: 7px 10px; border-radius: 99px; background: #120a1af5; border: 1px solid var(--gold); font-size: .82rem; transition: opacity .3s; } #mock.quiet:not(:hover, :focus-within, .peek) { opacity: 0; pointer-events: none; } #mock b { color: var(--gold); padding: 0 5px; } #mock .pill { padding: 4px 11px; font-size: .8rem; } #mock .pill[aria-pressed="true"] { background: var(--gold); color: #301d10; }
 #toast { position: fixed; z-index: 60; left: 50%; top: 24px; translate: -50% 0; background: #fff1f9; color: #45204a; font: 700 1rem var(--heading-font); border-radius: 14px; padding: 10px 18px; box-shadow: 0 8px 30px #000a; }
+.sparkle-dust, .sparkle-overlay { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; z-index: -1; } .sparkle-overlay { z-index: 30; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01s !important; animation-iteration-count: 1 !important; transition: none !important; } }
 </style>
 </head>
@@ -109,6 +110,7 @@ import { boardAt, identity, liveFrame, podFrame, podPlaying, replayTable } from 
 import { createSeat, isBrads, podPlay } from './js/table-seat.js';
 import { PLAYERS } from './js/table-plan.js';
 import { createSetup } from './js/table-setup.js';
+import { burstFrom, initTableSparkle, sparkleLevel, victory } from './js/sparkle.js';
 const $ = s => document.querySelector(s), esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const art = n => `style="background-image:url('/api/magic/art?name=${encodeURIComponent(n).replace(/'/g, '%27')}${/\s+token$/i.test(n) ? '&amp;face=2' : ''}')"`;
 const S = { hands: 'auto', cam: false, talk: true };
@@ -193,7 +195,7 @@ function demoFrame(n) {
   const src = pod ? dense ? packed(f.s) : f.s : [f.s.b, f.s.a], to = f.beam ? idx(f.beamTo ?? 'a') : null, fix = (c, i) => ({ ...c, x: c.x ?? 1, key: `${c.n}${c.token ?? ''}${i}`, atk: c.atk ? to ?? 0 : undefined });
   return { id: game, pod, running: !f.win, on: idx(f.on), ph: f.ph, turn: f.t, now: { who: idx(f.who), do: fill(f.do), why: f.why }, talk: log, beams: f.beam ? [{ to, label: f.beam }] : [], pop: f.pop ? { ...f.pop, id: `${n}`, who: idx(f.who) } : null,
     score: pod ? null : { of: 3, n: 2, won: f.win ? [2, 0] : [1, 0] }, win: f.win ? { who: idx(f.win), match: true } : null,
-    players: src.map((s, i) => ({ ...st[i], sub: st[i].sub ?? '', life: s.life, lib: s.lib, gy: s.gy ?? s.grave, handSize: pod ? s.hand : s.hand.length, hand: pod ? [] : s.hand.map(c => shown(st[i]) ? c : null),
+    players: src.map((s, i) => ({ ...st[i], sub: st[i].sub ?? '', life: s.life, lib: s.lib, gy: s.gy ?? s.grave, handSize: pod ? s.hand : s.hand.length, hand: pod ? [] : s.hand.map(c => shown(st[i]) ? C(c) : null),
       cr: (pod ? s.cr : s.field).map(fix), o: (pod ? s.o : []).map(fix), lands: (s.lands ?? []).map(fix), up: s.up, all: s.all, u: s.u ?? [], pact: f.pact && i < 2 ? `${st[1 - i].name} · until round 11` : '' })) };
 }
 /** Changes only what changed, so cards keep their place, taps turn smoothly and nothing blinks. */
@@ -327,7 +329,7 @@ function draw(f) {
   if (!drawn.quiet) for (const e of [...document.querySelectorAll('#stage :is(.c, .t).new')].filter(e => !drawn.seen.get(`!${e.dataset.k}`)).slice(0, 5)) { drawn.seen.set(`!${e.dataset.k}`, 1); burst(e, 9); }
   requestAnimationFrame(() => { if (F === f) beams(f.beams); });
   if (!f.playing) pop(f.pop, who);   // while he plays, the stack beside his button says it, and nothing covers his cards
-  if (f.win && (drawn.ran || demo()) && !drawn.won) { drawn.won = true; const id = drawn.id; setTimeout(() => { if (drawn.id !== id || stage.hidden) return; const p = who(f.win.who); stage.insertAdjacentHTML('beforeend', `<div id="win" style="--c:${p.c}">${face(p)}<h1>${esc(p.name)} wins ${f.pod ? 'the pod' : f.win.match && f.score?.of > 1 ? 'the match' : 'the game'}!</h1><p>${esc(p.sub)}${f.score && f.score.of > 1 ? ` · ${f.score.won[f.win.who]}–${f.score.won[1 - f.win.who]}` : ''}</p></div>`); burst($('#win .face'), 46); if (!demo()) setTimeout(() => $('#win')?.remove(), 12000); }, 1500); }
+  if (f.win && (drawn.ran || demo()) && !drawn.won) { drawn.won = true; const id = drawn.id; setTimeout(() => { if (drawn.id !== id || stage.hidden) return; const p = who(f.win.who); stage.insertAdjacentHTML('beforeend', `<div id="win" style="--c:${p.c}">${face(p)}<h1>${esc(p.name)} wins ${f.pod ? 'the pod' : f.win.match && f.score?.of > 1 ? 'the match' : 'the game'}!</h1><p>${esc(p.sub)}${f.score && f.score.of > 1 ? ` · ${f.score.won[f.win.who]}–${f.score.won[1 - f.win.who]}` : ''}</p></div>`); burst($('#win .face'), 46); victory(); if (!demo()) setTimeout(() => $('#win')?.remove(), 12000); }, 1500); }
   if (f.running) drawn.ran = true; drawn.quiet = false; bar();
 }
 /** A spell being cast pops up big, for as long as someone needs to read it. */
@@ -354,7 +356,8 @@ function beam(label, to) {
   if (strip) { const a = strip.top - o.top, b = strip.bottom - o.top; $('#beam').style.clipPath = `path(evenodd, "M0 0H${o.width}V${o.height}H0Z M0 ${a}H${o.width}V${b}H0Z")`; }
   const m = [...document.querySelectorAll('#beam path:not(.g):not(.f)')].at(-1), pt = duel ? { x: 16 * u, y: Y + (up ? 14 : -20) * u } : { x: X - 13 * u, y: Y + (F.table ? 5 : 0) * u }; $('#stage').insertAdjacentHTML('beforeend', `<div class="blow" style="left:${pt.x}px;top:${pt.y}px">${label}</div>`);
 }
-function burst(e, n) { if (!e || matchMedia('(prefers-reduced-motion: reduce)').matches) return; const r = e.getBoundingClientRect(); for (let i = 0; i < n; i++) { const s = document.createElement('i'); s.className = 'spark'; s.textContent = '✦✧★'[i % 3]; const a = Math.random() * 6.28, d = 50 + Math.random() * Math.max(r.width, 90); s.style.cssText = `left:${r.left + r.width / 2}px;top:${r.top + r.height / 2}px;font-size:${10 + Math.random() * 20}px;--dx:${Math.cos(a) * d}px;--dy:${Math.sin(a) * d}px;--d:${.7 + Math.random()}s`; document.body.append(s); setTimeout(() => s.remove(), 1900); } }
+initTableSparkle();
+function burst(e, n) { if (!e || matchMedia('(prefers-reduced-motion: reduce)').matches || sparkleLevel('table') === 'off') return; burstFrom(e, { count: n, speed: 190, size: 6 }); const r = e.getBoundingClientRect(); for (let i = 0; i < n; i++) { const s = document.createElement('i'); s.className = 'spark'; s.textContent = '✦✧★'[i % 3]; const a = Math.random() * 6.28, d = 50 + Math.random() * Math.max(r.width, 90); s.style.cssText = `left:${r.left + r.width / 2}px;top:${r.top + r.height / 2}px;font-size:${10 + Math.random() * 20}px;--dx:${Math.cos(a) * d}px;--dy:${Math.sin(a) * d}px;--d:${.7 + Math.random()}s`; document.body.append(s); setTimeout(() => s.remove(), 1900); } }
 const TABS = [['setup', '🎲 New game'], ['live', 'Live'], ['duel', 'Demo: duel'], ['pod', 'Demo: pod']], HANDS = { auto: 'all', all: 'none', none: 'auto' };
 /* Out of the picture while the board shows, until the mouse reaches the top edge. */
 let peeking; function peek(ms) { $('#mock').classList.add('peek'); clearTimeout(peeking); peeking = setTimeout(() => $('#mock').classList.remove('peek'), ms); }

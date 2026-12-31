@@ -305,7 +305,7 @@ async function runAttempt({ trace, started, activity, sessionId, speaker, userTe
   // Tools are off unless STEVE_TOOLS is set. When off, `tools` is null and the
   // prompt and turn are exactly as they were before any of this existed.
   const tools = toolsEnabled() ? toolRuntimeFor(sessionId) : null;
-  const effort = thinkingEffort ?? (typeof thinking === 'boolean' ? thinking ? 'low' : 'none' : cfg.thinkingEffort);
+  const effort = thinkingEffort ?? (typeof thinking === 'boolean' ? thinking ? 'low' : 'none' : 'none');
   const enableThinking = effort !== 'none';
   const summaryMode = Boolean(openAi && enableThinking);
 

@@ -290,7 +290,6 @@
             <div class="table-screen-tabs" role="group" aria-label="Table screens">
               <button id="table-screen-btn-mind" class="btn sm active" type="button" data-table-screen="mind" aria-pressed="true">🧠 Decisions</button>
               <button id="table-screen-btn-planner" class="btn sm" type="button" data-table-screen="planner" aria-pressed="false">🗺️ Planner</button>
-              <button id="table-brain-toggle" class="btn sm" type="button" title="Switch Magic gameplay brain between Local (Unsloth) and OpenAI">🏠 Local</button>
               <a id="table-open" class="btn sm glitter-btn" href="/stream.html" target="steve-stream" title="The Table in its own tab: start a game, play, or watch one">🎴 Open the Table</a>
             </div>
             <div id="table-controls" class="table-controls" role="toolbar" aria-label="Game controls">
@@ -511,16 +510,25 @@
         <div class="settings-workspace">
           <section class="settings-sheet" aria-labelledby="stage-settings-title">
             <header class="settings-sheet-head">
-              <h2 id="stage-settings-title">Appearance</h2>
+              <h2 id="stage-settings-title">✨ Sparkle</h2>
             </header>
-            <fieldset class="settings-field settings-sparkle">
-              <legend>Sparkle</legend>
+            <fieldset class="settings-field settings-sparkle" data-sparkle-place="cockpit">
+              <legend>In the app</legend>
               <div class="row sparkle-levels">
                 <button class="seg-btn" type="button" data-sparkle-level="off" data-sparkle-click="custom" aria-pressed="false">Off</button>
                 <button class="seg-btn" type="button" data-sparkle-level="cozy" data-sparkle-click="custom" aria-pressed="false">Cozy</button>
                 <button class="seg-btn" type="button" data-sparkle-level="max" data-sparkle-click="custom" aria-pressed="false">Max ✨</button>
               </div>
-              <p id="sparkle-level-help" class="subtext"></p>
+              <p class="subtext"></p>
+            </fieldset>
+            <fieldset class="settings-field settings-sparkle" data-sparkle-place="table">
+              <legend>During games</legend>
+              <div class="row sparkle-levels">
+                <button class="seg-btn" type="button" data-sparkle-level="off" data-sparkle-click="custom" aria-pressed="false">Off</button>
+                <button class="seg-btn" type="button" data-sparkle-level="cozy" data-sparkle-click="custom" aria-pressed="false">Cozy</button>
+                <button class="seg-btn" type="button" data-sparkle-level="max" data-sparkle-click="custom" aria-pressed="false">Max ✨</button>
+              </div>
+              <p class="subtext"></p>
             </fieldset>
           </section>
 
@@ -550,7 +558,7 @@
             </div>
             <form id="memory-preferences" class="settings-memory-form">
               <fieldset class="chat-brain-picker">
-                <legend class="field-label">Chat brain <small class="subtext">Steve's chat, Brew, and memory jobs (extraction, links). The Table's button only moves gameplay unless this follows it.</small></legend>
+                <legend class="field-label">Chat brain <small class="subtext">Steve's chat, Brew, and memory jobs (extraction, links). “Follow table” uses the bench brain, under Players.</small></legend>
                 <div class="chat-brain-options" role="radiogroup">
                   <label class="chat-brain-option"><input type="radio" name="chat-brain" value="table" /><span>🔗 Follow table</span></label>
                   <label class="chat-brain-option"><input type="radio" name="chat-brain" value="local" /><span>🏠 Local</span></label>
@@ -570,10 +578,17 @@
                 <span id="memory-settings-status" class="subtext" role="status"></span>
               </div>
             </form>
-            <section class="card" aria-labelledby="prompt-settings-title">
-          <h2 id="prompt-settings-title">Players’ prompts</h2>
-          <p class="subtext">How GPT, Craig and CraigTwo are asked for a move. Leave these alone unless you’re testing.</p>
-          <div class="prompt-settings-body">
+          </section>
+
+          <section class="settings-sheet" aria-labelledby="players-settings-title">
+            <header class="settings-sheet-head"><h2 id="players-settings-title">🎴 Players</h2></header>
+            <div class="settings-field">
+              <span class="field-label">Bench brain <small class="subtext">Which model plays in bench runs. At the Table you pick each chair’s player when you start the game.</small></span>
+              <div class="row"><button id="table-brain-toggle" class="btn sm" type="button" title="Switch Magic gameplay brain between Local (Unsloth) and OpenAI">🏠 Local</button></div>
+            </div>
+            <div class="settings-field" id="prompt-settings">
+              <span class="field-label">How GPT, Craig and CraigTwo are asked for a move <small class="subtext">Leave these alone unless you’re testing.</small></span>
+              <div class="prompt-settings-body">
                 <label>Prompt <select id="table-prompt-mode">
                   <option value="modular">Modular: only the parts this moment needs</option>
                   <option value="monolithic">Monolithic: everything, every time</option>
@@ -585,7 +600,10 @@
                 <button id="table-prompt-reset" type="button" class="btn sm quiet">Reset</button>
                 <span id="table-prompt-status" class="subtext" role="status">Applies from the next game.</span>
               </div>
-        </section>
+            </div>
+            <div class="settings-field" id="action-voice-host"></div>
+          </section>
+        </div>
         <h2 class="stats-hood">🔧 Under Steve’s hood</h2>
         <details class="card nerdstats-section">
           <summary>Governance <span class="subtext">Tool permissions and receipts</span></summary>
@@ -627,7 +645,7 @@
                 <header class="ns-band-head"><span class="ns-glyph" aria-hidden="true">💭</span><div><h2 id="ns-reads-title">Reads</h2><p class="subtext">How each moment lands. Pick a square to look at just those turns.</p></div></header>
                 <div id="behavior-tiles-reads" class="ns-tiles"></div>
                 <div class="behavior-scroll"><table id="behavior-heatmap" class="behavior-heatmap"></table></div>
-              </section>
+</section>
               <section class="ns-band" data-band="remembers" aria-labelledby="ns-remembers-title">
                 <header class="ns-band-head"><span class="ns-glyph" aria-hidden="true">🧠</span><div><h2 id="ns-remembers-title">Remembers</h2><p class="subtext">What recall brought up, and how much his mood tinted it.</p></div></header>
                 <div id="behavior-tiles-remembers" class="ns-tiles"></div>
@@ -664,8 +682,6 @@
           </div>
         </details>
       </section>
-        </div>
-      </section>
     </main>
 
     <aside id="steve-dock" class="steve-dock" aria-label="Steve">
@@ -701,20 +717,6 @@
               <div class="row">
                 <button id="save-exchange" data-sticker="save" class="btn quiet sm" type="button" title="Save this exchange for later review and clear the chat" disabled>Save for training</button>
                 <button id="bin-exchange" data-sticker="trash" class="btn quiet sm" type="button" title="Clear the chat without saving a training copy" disabled>Bin exchange</button>
-                <div id="thinking-options" class="thinking-switch">
-                  <label for="thinking-effort" class="thinking-label">Thinking level</label>
-                  <div class="thinking-level">
-                    <select id="thinking-effort" aria-describedby="thinking-level-note" disabled>
-                      <option value="none" data-note="Paste is good." data-effort="Off">1 · Steve Stifler</option>
-                      <option value="low" data-note="Intelligence overridden by impulse." data-effort="Low">2 · Steve-O</option>
-                      <option value="medium" data-note="Functional adult." data-effort="Medium">3 · Steve Harvey</option>
-                      <option value="high" data-note="Visionary." data-effort="High">4 · Steve Jobs</option>
-                      <option value="xhigh" data-note="Engineering wizard." data-effort="Extra high">5 · Steve Wozniak</option>
-                      <option value="max" data-note="Smartest in the cosmos." data-effort="Max">6 · Stephen Hawking</option>
-                    </select>
-                    <span id="thinking-level-note">Off · Paste is good.</span>
-                  </div>
-                </div>
               </div>
             </div>
             <div id="chat-scroll" class="chat-scroll">

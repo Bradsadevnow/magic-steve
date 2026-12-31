@@ -27,7 +27,8 @@ export class SteveDock {
     this.setSize(this.read('steve.dock.size') === 'split' ? 'split' : 'side', { open: false });
     const saved = this.read('steve.dock.channel');
     if (saved && saved !== 'table') this.setChannel(saved);
-    this.setFolded(this.read('steve.dock.folded') === '1');
+    // Hidden until someone wants him (2026-12-31): the helper isn't playing. A new key, so everyone starts folded once.
+    this.setFolded(this.read('steve.dock.open') !== '1');
   }
 
   read(key) { try { return this.storage?.getItem(key) ?? null; } catch { return null; } }
@@ -38,7 +39,7 @@ export class SteveDock {
 
   setFolded(folded) {
     this.body?.classList?.toggle('dock-folded', folded);
-    this.write('steve.dock.folded', folded ? '1' : '0');
+    this.write('steve.dock.open', folded ? '0' : '1');
     if (!folded) this.markRead(this.channel);
     this.showSize();
     this.syncFold();

@@ -211,6 +211,7 @@ test('cockpit API streams drafts, commits once, persists thinking, and aborts cl
   const openChatPromptVersion = stream.at(-1).data.receipt.promptVersion;
   assert.match(openChatPromptVersion, /^[0-9a-f]{16}$/);
   assert.match(requests.at(-1).messages[0].content, /plain, everyday English/);
+  assert.match(requests.at(-1).messages[0].content, /the helper inside Magic Steve[\s\S]*Bug reports: /u, 'in chat Steve is the app’s helper and knows its pages');
   assert.doesNotMatch(requests.at(-1).messages[0].content, /\bBrad\b/);
   assert.equal(requests.at(-1).messages.at(-1).content, 'hello');
   assert.ok(stream.filter(e => e.event === 'dialogue').every(e => !e.data.text.includes('"pose"')));
@@ -221,15 +222,8 @@ test('cockpit API streams drafts, commits once, persists thinking, and aborts cl
   assert.equal(collab.at(-1).data.receipt.promptVersion, openChatPromptVersion);
   assert.equal(collab.at(-1).data.receipt.reasoningText, 'Explore a stream idea.');
   assert.ok(collab.at(-1).data.brain.stmTurns.every(x => !x.content.includes('Explore a stream idea.')));
-  const savedLevel = await (await post('/api/llm/config', { thinkingEffort: 'xhigh' })).json();
-  assert.equal(savedLevel.brain.llm.thinkingEffort, 'xhigh');
-  const reloaded = await (await fetch(base + '/api/brain')).json();
-  assert.equal(reloaded.brain.llm.thinkingEffort, 'xhigh');
-  await post('/api/llm/config', { thinkingEnabled: false });
   const fast = await chat({ speaker: 'Display Name Only' });
   assert.equal(requests.at(-1).enable_thinking, false);
-  assert.equal(fast.at(-1).data.brain.llm.thinkingEnabled, false);
-  assert.equal(fast.at(-1).data.brain.llm.thinkingEffort, 'none');
   assert.equal(fast.at(-1).data.receipt.speaker, 'Display Name Only');
   assert.ok(requests.at(-1).messages.every(m => !m.content.includes('Display Name Only')));
   assert.equal(fast.at(-1).data.activity.activity_id, 'open_conversation');
@@ -417,7 +411,7 @@ test('cockpit API streams drafts, commits once, persists thinking, and aborts cl
   const identity = await (await fetch(base + '/api/identity')).json();
   assert.equal(identity.ok, true);
   assert.match(identity.conversationPrompt, /Talk about Magic/);
-  assert.match(identity.charter.join(' '), /a Magic: The Gathering player/);
+  assert.match(identity.charter.join(' '), /the helper inside Magic Steve/);
   assert.ok(identity.lastPrompt.systemPrompt.includes(identity.conversationPrompt), 'the last prompt carries the conversation prompt');
   assert.ok(identity.charter.every(line => identity.lastPrompt.systemPrompt.includes(line)), 'and the charter');
   assert.ok(Array.isArray(identity.versions));
