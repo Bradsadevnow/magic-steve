@@ -8,6 +8,9 @@
  * Two models can meet with Steve's reasoning in both chairs of a duel, each with its own brain, plan, hand and memory. An
  * agent's reasoning still needs the other chair to play directly. planGame() works out which chair is the server's "steve"
  * and says in plain words when the chairs can't be dealt yet. When the server learns more, only planGame() has to change.
+ *
+ * A Commander pod has no such chair: four equal players, any mix (server/magic/tables.mjs). One model against three XMage
+ * bots is the exception and still runs the older way, which saves it as one of Steve's games.
  */
 export const CONTROLLERS = { human: 'You', agent: 'Coding agent', api: 'GPT (OpenAI)', local: 'Local model', xmage: 'XMage bot' };
 export const PLAYERS = {
@@ -28,7 +31,7 @@ export const SHAPES = {
 };
 /** What each board can seat today. The rest show as "soon". */
 export const SEATS = { duel: [['human', 'agent', 'api', 'local', 'xmage'], ['human', 'agent', 'api', 'local', 'xmage']],
-  pod: [['api', 'local'], ['xmage'], ['xmage'], ['xmage']], bench: [['api', 'local'], ['api', 'local', 'xmage']] };
+  pod: Array(4).fill(['human', 'agent', 'api', 'local', 'xmage']), bench: [['api', 'local'], ['api', 'local', 'xmage']] };
 
 /** Speech and sound models sit in the same list as the ones that can play. */
 export const playsMagic = id => !/chatterbox|kokoro|maya\d|voxcpm|audio|whisper|embed|rerank/iu.test(id);
@@ -42,7 +45,7 @@ export function chair(who, players = PLAYERS, decks = { modern: [], commander: [
 }
 export const fresh = () => ({ board: 'duel', format: { duel: 'modern', bench: 'modern' }, best: 3, shape: 'gauntlet', games: 10, repeat: false, podBatch: false,
   test: { mode: 'benchmark', temperature: 0.2, rules: true, tactical: 'both' },
-  chairs: { duel: [chair('steve'), chair('brad')], pod: [chair('steve'), chair('xmage'), chair('xmage'), chair('xmage')], bench: [chair('gemma'), chair('xmage')] } });
+  chairs: { duel: [chair('steve'), chair('brad')], pod: [chair('brad'), chair('gpt'), chair('claude'), chair('codex')], bench: [chair('gemma'), chair('xmage')] } });
 export const formatOf = s => (s.board === 'pod' ? 'commander' : s.format[s.board] ?? 'modern');
 /** How many decks each chair may hold. */
 export const room = (s, i) => (s.board === 'bench' ? (SHAPES[s.shape] ?? SHAPES.batch).many[i] : 1);
@@ -61,10 +64,11 @@ export function planGame(s, { decks = [], ready = null, random = Math.random } =
   const no = why => ({ why });
   if (!decks.length) return no('Getting the decks…');
   const wrong = chairs.findIndex((c, i) => !SEATS[s.board][i].includes(c.ctl));
-  if (wrong >= 0) return no(pod ? 'For now a pod is one player with Steve’s reasoning and three XMage bots.' : 'A bench runs by itself, so it needs a model in the first chair.');
+  if (wrong >= 0) return no('A bench runs by itself, so it needs a model in the first chair.');
+  if (pod && !(chairs.filter(c => c.ctl === 'xmage').length === 3 && chairs.some(c => c.ctl === 'api' || c.ctl === 'local'))) return planTable(chairs, { decks, ready, random });
   const thinking = chairs.flatMap((c, i) => (reasons(c) ? [i] : []));
   if (!thinking.length) return no('One chair needs Steve’s reasoning. Two players without it can’t meet yet.');
-  const at = thinking[0], me = chairs[at], across = pod ? 1 : 1 - at, other = chairs[across];
+  const at = thinking[0], me = chairs[at], across = pod ? chairs.findIndex((_, i) => i !== at) : 1 - at, other = chairs[across];
   const twin = thinking.length > 1;
   const model = c => (c.ctl === 'local' ? c.model ?? ready?.local_default ?? null : null), same = twin && me.ctl === other.ctl && model(me) === model(other);
   if (twin && (me.ctl === 'agent' || other.ctl === 'agent')) return no(`${(me.ctl === 'agent' ? me : other).name} can’t use Steve’s reasoning against another player who does yet. Set ${(me.ctl === 'agent' ? me : other).name} to play on its own.`);
@@ -97,7 +101,7 @@ export function planGame(s, { decks = [], ready = null, random = Math.random } =
   const named = i => held[i].map(ref => decks.find(d => d.ref === ref).name);
   const out = (action, body) => ({ action, body, pairs, at: { steve: at, guest: across },
     cast: { faces: { steve: face(me), ...(!pod && { guest: face(other) }) }, flip: at === 1, decks: { steve: named(at), guest: named(across) }, opponent_name: base.opponent_name ?? null } });
-  if (pod) return out('deal', { ...one, pod: true, pod_opponents: [held[2][0], held[3][0]] });
+  if (pod) return out('deal', { ...one, pod: true, pod_opponents: held.filter((_, i) => i !== at && i !== across).map(h => h[0]) });
   if (bench) {
     if (podBatch(s)) return out('runs', { ...one, pod: true, count: s.games });
     return out('runs', { ...base, steves: held[at], opponents: held[across], repeat: s.repeat, ...(s.shape === 'batch' ? { games: s.games } : { best_of: s.best }) });
@@ -106,6 +110,35 @@ export function planGame(s, { decks = [], ready = null, random = Math.random } =
   // Table talk belongs to a match, so a game with an agent in it is always one, even best of 1.
   if (base.opponent_pilot === 'brad') return me.ctl === 'agent' || other.ctl === 'agent' || s.best > 1 ? out('match', { ...one, best_of: s.best }) : out('deal', one);
   return s.best > 1 ? out('runs', { ...base, steves: held[at], opponents: held[across], best_of: s.best, repeat: false }) : out('deal', one);
+}
+
+/** What a pod of any players needs (server/magic/table-deal.mjs), or { why }. Every chair is asked the same things. */
+function planTable(chairs, { decks, ready, random }) {
+  const no = why => ({ why }), name = c => c.name.trim(), locals = chairs.filter(c => c.ctl === 'local'), model = c => c.model ?? ready?.local_default ?? null;
+  if (chairs.filter(c => c.ctl !== 'xmage').length < 2) return no('Three XMage bots need a model across from them. Put another player in one of those chairs.');
+  if (chairs.filter(c => c.ctl === 'human').length > 1) return no('You can hold one chair. Give the other one to somebody else.');
+  const odd = chairs.find(c => !/^[A-Za-z]{3,14}$/u.test(name(c)));
+  // XMage's bots are only told apart by number, so they get names of their own below.
+  if (odd && odd.ctl !== 'xmage') return no(`“${name(odd)}” won’t fit at the table. A name is 3 to 14 letters.`);
+  const twice = chairs.find((c, i) => c.ctl !== 'xmage' && chairs.some((o, k) => k !== i && o.ctl !== 'xmage' && name(o).toLowerCase() === name(c).toLowerCase()));
+  if (twice) return no(`Two players are called ${name(twice)}. Change one so we can tell them apart.`);
+  if (new Set(locals.map(model)).size > 1) return no('Unsloth keeps one local model loaded at a time. Pick the same one for every local chair.');
+  if (ready?.xmage === false) return no('XMage isn’t running. Start it, then deal.');
+  if (ready && !ready.hasOpenAi && chairs.some(c => c.ctl === 'api')) return no('There’s no OpenAI key in .env.local.');
+  if (ready && locals.some(c => !(ready.unsloth && (c.model ? ready.local_models?.includes(c.model) : ready.local_default)))) return no('The local model isn’t answering. Load it in Unsloth, then deal.');
+  const taken = new Set(chairs.flatMap(c => c.decks.commander.slice(0, 1))), pool = decks.filter(d => !taken.has(d.ref));
+  const held = chairs.map(c => c.decks.commander.find(ref => decks.some(d => d.ref === ref)) ?? (pool.length ? pool.splice(Math.floor(random() * pool.length), 1)[0].ref : null));
+  if (held.some(h => !h)) return no('There aren’t enough decks to go around.');
+  const used = new Set(chairs.filter(c => c.ctl !== 'xmage').map(c => name(c).toLowerCase())), names = chairs.map(c => {
+    if (c.ctl !== 'xmage') return name(c);
+    const free = [name(c), 'Ember', 'Moss', 'Tide', 'Dusk'].find(n => /^[A-Za-z]{3,14}$/u.test(n) && !used.has(n.toLowerCase())); used.add(free.toLowerCase()); return free;
+  });
+  const seat = (c, i) => ({ name: names[i], deck: held[i], ...(c.ctl === 'xmage' ? { plays: 'bot' } : c.ctl === 'human' ? { plays: 'person' }
+    : c.ctl === 'agent' ? { plays: 'agent', harness: reasons(c) ? 'reasoning' : 'direct', model: slug(names[i]) }
+    : { plays: 'model', provider: brain(c), ...(c.ctl === 'local' && c.model && { model: c.model }), memory: { deck: ['deck', 'both'].includes(c.mem), knowledge: ['shared', 'both'].includes(c.mem) } }) });
+  const you = chairs.findIndex(c => c.ctl === 'human');
+  return { action: 'table', pairs: 1, body: { format: 'commander', chairs: chairs.map(seat) },
+    cast: { names, person: you < 0 ? null : names[you], faces: Object.fromEntries(chairs.map((c, i) => [names[i], { ...face(c), name: names[i] }])) } };
 }
 
 /** The faces picked at setup belong to this game: same decks, same guest, dealt after they were picked. */
@@ -148,4 +181,31 @@ Answer by adding your move to the same command, for example \`play p12\`, \`yes\
 
 - If your answer was refused, read why and answer again. Add \`--q\` with the question's number if it asks for one.
 ${shared}`;
+}
+
+/** An agent's invite to a pod. Its key opens only its own chair, so it exists once the table is dealt. */
+export function tableInvite({ name, others, deck, key, reasoning = false, script, port = '3740' }) {
+  const cmd = `node ${/\s/u.test(script) ? `"${script}"` : script}${String(port) === '3740' ? '' : ` --port ${port}`} table --key ${key}`;
+  return `You are ${name}, playing a ${['two', 'three', 'four'][others.length - 1] ?? 'four'}-player game of Commander against ${others.slice(0, -1).join(', ')}${others.length > 1 ? ' and ' : ''}${others.at(-1)}. Everybody for themselves. Your deck is ${deck}. Play to win.${reasoning ? '\n\nYou answer through a reasoning harness: it keeps your plan, checks your plays and pays for them, and asks you for each decision.' : ''}
+
+Run this command and read what it prints. It shows the table, your hand, your question and how to answer:
+
+${cmd}
+
+${reasoning ? `Write your reply to a file, such as answer.json, then send it with the same command:
+
+${cmd} answer.json
+
+- Planner questions want {"ops":[...]}. Decisions want the action JSON the question describes.` : `Answer by adding your move to the end of the same command, with --q and the question's number:
+  play p12 --q 123        play a card, use an ability, or pick a choice (add --mana p1,p2 to say which lands pay)
+  yes --q 123             or no. "no" also passes
+  attack p4,p7 --q 123    you are then asked whom each creature attacks
+  block p9:p4 --q 123     blocker:attacker
+  endturn --q 123
+`}
+- Each answer also waits for your next question, so it is one command per decision.
+- If it prints STILL WAITING, run it again without an answer. Waiting can take a while with ${['two', 'three', 'four'][others.length - 1] ?? 'four'} players. Keep going, and don't stop to ask whether to continue. Stop only when it says you are done.
+- If an answer is refused, read why and answer again. A question left open for 12 minutes means you concede.
+- Work in an empty folder, and use only this command. Don't open the game's files or any other address on port ${port}.
+- If the game itself seems wrong, run it with: flag "what was wrong". That is not a move.`;
 }

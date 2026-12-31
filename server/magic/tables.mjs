@@ -19,7 +19,7 @@ import { ENV_VERSION, renderDecision } from './decide.mjs';
 import { designIntentFrom } from './design-intent.mjs';
 import { seatTable as openSeats } from './launch.mjs';
 import { classifyFailure } from './pair.mjs';
-import { createHumanSeat } from './human-seat.mjs';
+import { createHumanSeat, PHASES } from './human-seat.mjs';
 import { finishTotals, playGame as defaultPlay } from './play.mjs';
 import { renderLedger } from './plans.mjs';
 import { createGameRecord, gamesDir } from './record.mjs';
@@ -48,13 +48,13 @@ export function endingBridge(bridge, { over }) {
 }
 
 /**
- * An agent playing direct: no prompts, no planner. Its own seat's view goes to the agent and the agent's moves come back,
- * the way the chair across from Steve works in a duel. Resolves in the shape play.mjs returns, where "steve" is this seat.
+ * An agent playing direct, or a person: no prompts, no planner. The seat's own view goes out and its moves come back, the
+ * way the chair across from Steve works in a duel. Resolves in the shape play.mjs returns, where "steve" is this seat.
  */
-export async function playDirect({ bridge, name, record, control, number, onSeat = () => {}, readEnding = async () => null }) {
+export async function playDirect({ bridge, name, record, control, number, onSeat = () => {}, prefs = { every: false, stops: [] }, readEnding = async () => null }) {
   let last = null, moves = 0;
   const own = { ...bridge, call: async (...a) => { const r = await bridge.call(...a); if (r?.game_over || r?.player_dead) last = r; return r; } };
-  const seat = createHumanSeat({ bridge: own, name, number, prefs: { every: false, stops: [] }, onLog: text => control.onEvent('speech-history', { text }), onChange: () => control.onEvent('direct', seat.view()),
+  const seat = createHumanSeat({ bridge: own, name, number, prefs, onLog: text => control.onEvent('speech-history', { text }), onChange: () => control.onEvent('direct', seat.view()),
     onMove: row => { moves++; fs.appendFileSync(path.join(record.folder, 'moves.jsonl'), `${JSON.stringify(row)}\n`); } });
   onSeat(seat);
   await seat.run();
@@ -65,11 +65,14 @@ export async function playDirect({ bridge, name, record, control, number, onSeat
   return { endReason, winner: won ? 'steve' : lost ? 'opponent' : 'unknown', events: moves || (saw ? 1 : 0), ledger: null, totals: { moves, think_ms: [], outcomes: {} } };
 }
 
-/** Who finished where. `outs` lists the players in the order they left; the winner is first and nobody else is guessed. */
+/** Who finished where. `outs` lists the players in the order they left; the winner is first. The game
+ * ends on the last player's death, which nobody may be left to see, so one player missing beside a winner came second. */
 export function standings({ names, winner = null, outs = [] }) {
   const gone = [...new Set(outs)].filter(n => names.includes(n) && n !== winner);
   const place = new Map(gone.map((n, i) => [n, names.length - i]));
+  const missing = names.filter(n => n !== winner && !place.has(n));
   if (winner) place.set(winner, 1);
+  if (winner && missing.length === 1) place.set(missing[0], 2);
   return names.map(name => ({ name, place: place.get(name) ?? null }));
 }
 
@@ -92,22 +95,22 @@ export function createTables({
   /** When this seat's open question was asked, or null. */
   const openSince = s => s.askedAt ?? s.direct?.askedAt() ?? null;
   /** An agent has longer to sit down than to answer: somebody has to paste its invite first. */
-  const limitFor = s => s.chair.agent && !s.met ? quietMs * 3 : quietMs;
+  const limitFor = s => s.chair.person ? Infinity : s.chair.agent && !s.met ? quietMs * 3 : quietMs;   // nobody times a person
 
   /** What one viewer may see: anybody without a key, one player with theirs, or the operator. */
   function view(key = null, { since = 0 } = {}) {
     if (!table) return { active: false, table: null };
     const t = table, who = seatOf(t, key), names = t.chairs.map(c => c.name);
-    const watching = t.seats.filter(s => s.board).map(s => ({ name: s.name, at: s.seenAt, board: s.board }));
+    const watching = t.seats.filter(s => s.board).map(s => ({ name: s.name, at: s.seenAt, board: s.board, out: t.outs.includes(s.name) }));
     const newest = t.seats.filter(s => s.board).sort((a, b) => b.seenAt - a.seenAt)[0];
     const priv = s => ({ name: s.name, hand: s.board?.find(p => p.is_you)?.hand ?? [], plan: s.ledger ? renderLedger(s.ledger) : '',
-      asked: s.pending ? renderDecision(s.pending) : null, last: s.last, thinking: Boolean(openSince(s)), ...(s.direct && { seat: s.direct.view() }), ...(s.chair.pilot.mailbox && s.chair.harness === 'reasoning' && { ask: s.chair.pilot.mailbox.pending() }) });
+      asked: s.pending ? renderDecision(s.pending) : null, last: s.last, thinking: Boolean(openSince(s)), ...(s.direct && { seat: s.direct.view() }), ...(s.chair.person && { prefs: s.prefs }), ...(s.chair.pilot.mailbox && s.chair.harness === 'reasoning' && { ask: s.chair.pilot.mailbox.pending() }) });
     return {
       active: t.busy, as: who,
-      table: { id: t.id, status: t.status, starting: t.starting, format: t.format, error: t.error, result: t.result, turn: newest?.state?.turn ?? null, phase: newest?.state?.phase ?? null,
+      table: { id: t.id, started_at: t.startedAt, status: t.status, starting: t.starting, format: t.format, error: t.error, result: t.result, turn: newest?.state?.turn ?? null, phase: newest?.state?.phase ?? null,
         step: newest?.state?.step ?? null, active_player: newest?.state?.active_player ?? null, board: publicBoard(watching, names),
         stack: publicStack(newest?.state?.stack), combat: newest?.state?.combat ?? [],
-        chairs: t.chairs.map(c => { const s = t.seats.find(x => x.name === c.name); return { name: c.name, plays: c.plays, deck: c.deck.name, commander: c.deck.draft?.commander ?? null, bot: Boolean(c.bot), ...(c.agent && { agent: true, seated: Boolean(s?.met) }), status: s?.status ?? (t.result?.winner === c.name ? 'won' : t.outs.includes(c.name) ? 'out' : t.status) }; }) },
+        chairs: t.chairs.map(c => { const s = t.seats.find(x => x.name === c.name); return { name: c.name, plays: c.plays, deck: c.deck.name, commander: c.deck.draft?.commander ?? null, bot: Boolean(c.bot), ...(c.person && { person: true }), ...(c.agent && { agent: true, seated: Boolean(s?.met) }), status: s?.status ?? (t.result?.winner === c.name ? 'won' : t.outs.includes(c.name) ? 'out' : t.status) }; }) },
       events: t.events.since(who, since),
       ...(who && who !== 'operator' && { you: priv(t.seats.find(s => s.name === who)) }),
       ...(who === 'operator' && { seats: t.seats.map(s => ({ ...priv(s), status: s.status, tries: s.tries, incidents: s.incidents, totals: s.totals, record: s.record?.folder ?? null })) }),
@@ -175,7 +178,7 @@ export function createTables({
       s.first ??= s.record.id;
       let res = null, error = null;
       try {
-        res = s.chair.harness === 'direct' ? await playDirect({ bridge, name: s.name, record: s.record, control, number: () => ++questions, readEnding: () => readEnding(logFile, { since: began }),
+        res = s.chair.harness === 'direct' ? await playDirect({ bridge, name: s.name, record: s.record, control, prefs: s.prefs, number: () => ++questions, readEnding: () => readEnding(logFile, { since: began }),
           onSeat: seat => { s.direct = seat; s.drop = () => seat.finish(); } }) : await play({
           bridge, callModel, record: s.record, mode: 'knowledge', temperature: t.setup.temperature, maxTokens: pilot.maxTokens, log: m => log(`${s.name}: ${m}`), control, seatName: s.name, designIntent,
           captureVisibleState: true, commander: true, format: t.format, sideboard: s.chair.deck.draft?.sideboard ?? [], deckList: s.chair.deck.draft ?? null, matchup, deckIntel: false,
@@ -315,7 +318,7 @@ export function createTables({
     const t = table = { id, folder, format, chairs, setup: { temperature: 0.2, sequences: true, ...setup }, events, startedAt: new Date().toISOString(), status: 'starting', starting: null, busy: true, stopping: false, error: null, result: null,
       operatorKey: key(), outs: [], incidents: [], activeAt: Date.now(), bridge: null, opened: null,
       publicLog: createPublicLog({ names, publish: line => events.emit('log', line, { audience: 'public' }) }),
-      seats: chairs.filter(c => !c.bot).map(chair => ({ name: chair.name, chair, key: key(), status: 'starting', tries: 0, incidents: [], board: null, seenAt: 0, state: null, pending: null, ledger: null, last: null, totals: null, askedAt: null, givenUp: false, conceded: false, met: false, direct: null, done: false, won: false, concede: async () => false })) };
+      seats: chairs.filter(c => !c.bot).map(chair => ({ name: chair.name, chair, key: key(), status: 'starting', tries: 0, incidents: [], board: null, seenAt: 0, state: null, pending: null, ledger: null, last: null, totals: null, askedAt: null, prefs: { every: false, stops: [] }, givenUp: false, conceded: false, met: false, direct: null, done: false, won: false, concede: async () => false })) };
     save(path.join(folder, 'table.json'), summary(t));   // never the keys
     changed();
     t.done = run(t);
@@ -336,12 +339,12 @@ export function createTables({
   function seatFor(key) {
     if (!table) throw new Error('No table has been dealt.');
     const who = seatOf(table, key), s = table.seats.find(x => x.name === who);
-    if (!s?.chair.agent) throw new Error('That key doesn’t open an agent’s seat.');
+    if (!s?.chair.agent && !s?.chair.person) throw new Error('That key doesn’t open a seat anybody plays by hand.');
     s.met = true;
     return s;
   }
-  /** An agent's move, its answer to a prompt, a concession, or a note for the operator. */
-  async function act(key, { id, reply, content, concede, flag } = {}) {
+  /** A move, an answer to a prompt, where a person wants to be asked, a concession, or a note for the operator. */
+  async function act(key, { id, reply, content, prefs, concede, flag } = {}) {
     const t = table, s = seatFor(key);
     if (flag != null) {
       const text = String(flag).trim().slice(0, 600);
@@ -350,6 +353,11 @@ export function createTables({
       return;
     }
     if (s.done || !t.busy) throw new Error('Your game is over.');
+    if (prefs) {
+      if (typeof prefs.every === 'boolean') s.prefs.every = prefs.every;
+      if (Array.isArray(prefs.stops)) s.prefs.stops = PHASES.filter(x => prefs.stops.includes(x));
+      return changed();
+    }
     t.activeAt = Date.now();
     if (concede === true) {
       if (!await s.concede()) throw new Error('The game didn’t take that. Try again.');

@@ -4,7 +4,22 @@ Updated December 30, 2026. Resume in the **Magic Steve** checkout on branch `age
 
 ## Next session
 
-**Four open chairs, stage 2 of 5 (December 30): four equal seats on the server. Pushed; the desktop's Steve server needs a restart, and the laptop needs both repositories pulled, the bridge rebuilt and a restart.** Each has its own brain, plan, hand, record and key, and every event is public, private or for the operator ([Equal seats](MAGIC.md#equal-seats)). Nothing on the page deals one yet, and duels don't use the new code. Next is stage 3, the players.
+**Four open chairs, stages 3 and 4 (December 30): Brad's own chair and the four-player page. Built, not committed.** New game deals any four players, and the board, buttons and log for a pod are on the page ([the pod on the page](MAGIC.md#the-pod-on-the-page)). No environment or bridge change; the server side needs a restart on any machine that pulls it.
+- **First pod dealt from the page (environment 114):** `data/magic/tables/2026-12-30_23-45-30_table_07dd`. Codex (direct, Jeskai Striker) beat Antigravity (direct, Elven Empire), GPT (`gpt-5.6-terra`, Rebellion Rising) and Claude (direct, Squirreled Away), in that order, in 18 minutes. No incidents: four clean pods in a row. The page opened the board by itself once everyone sat down, drew a 21-creature attack, and came back after a reload in the middle of the game.
+  - Found and fixed while watching: nothing said a player was out. The strip and log now say it, and the corner shows a skull.
+  - While a person plays, a creature attacking somebody else is dimmed and says whom, so only what is coming at them glows.
+  - Menace with one blocker (environment 114) read correctly in a live game.
+  - Claude skipped its own turns 2 and 6 by sending `endturn` before looking, so its last place says nothing about the deck.
+- **Two more pods, Claude (direct) against Gemma and two XMage bots.** Both had no incidents and no Gemma retries, so six clean pods in a row.
+  - `data/magic/tables/2026-12-31_00-04-03_table_d8b3` (25 minutes): Gemma (Veloci-Ramp-Tor) won, then Claude (Vampiric Bloodlust), Ember (Plunder the Graves) and Moss (Power Hungry).
+  - `data/magic/tables/2026-12-31_00-29-09_table_c763` (13 minutes): Claude (Feline Ferocity) won, then Ember (Swell the Host), Gemma (Abzan Armor) and Moss (Heavenly Inferno).
+  - **Fixed, needs a server restart:** the board froze the winner's side once another watched seat died, because it kept using the dead player's last look (Claude showed 41 life at 14). The last player to die had no place, and is now 2nd. Questions showed a raw `&mdash;`. The first two have tests; none of the three has been seen in a live game.
+  - **Not fixed:** several identical triggers have to be put in order one click at a time, and paying for a commander with every land can still ask which color a land makes.
+- **Checked:** the full suite, and a person's chair in the browser on recorded positions (first player, mulligan, main phase, attackers, targets, blocks, concede, and watching once out).
+- **Not checked:** Brad in the chair in a live pod, and the end screen with a person dealt in.
+- **Next:** Brad plays a pod, then the public chat ledger, which needs Brad's go.
+
+**Four open chairs, stage 2 of 5 (December 30): four equal seats on the server. Pushed; the desktop's Steve server needs a restart, and the laptop needs both repositories pulled, the bridge rebuilt and a restart.** Each has its own brain, plan, hand, record and key, and every event is public, private or for the operator ([Equal seats](MAGIC.md#equal-seats)). Duels don't use the new code.
 - **Environment 112 comes with it:** an ability's cost can be paid with named lands, which cost Claude the Titan against Brad. No bridge change.
 - **Tried live with scripted brains, no model:** a four-player Modern game to its end with the right winner and order; a Commander table where one seat's brain failed three times, conceded, and the others played on; and a table where abilities tapped exactly the lands named. About 25,000 looks at hidden cards found none in another seat's view. The `/api/table` route was only tried for its refusals, on a throwaway server.
 - **First real pod (December 30, environment 112): finished clean, and it counts.** `data/magic/tables/2026-12-30_20-50-38_table_bb07`. Claude (direct, Sultai Arisen) beat Gemma (Veloci-Ramp-Tor), GPT (`gpt-5.6-terra`, Vampiric Bloodline) and Antigravity (direct, Abzan Armor), in that placing order, in 34 minutes. No incidents, every seat on its first try.

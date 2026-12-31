@@ -73,6 +73,56 @@ export function deeds(text, names) {
   return out;
 }
 
+/** Who attacks whom, what waits on the stack and what each player has out: the same for a duel and a pod. */
+function battlefield(board, state, names, running, marks) {
+  const all = board.flatMap(p => p.battlefield ?? []);
+  // Who attacks whom. A planeswalker is attacked through whoever controls it.
+  const attacking = new Map(), beams = new Map();
+  for (const group of running ? state.combat ?? [] : []) {
+    let to = names.indexOf(group.defending);
+    if (to < 0) to = names.indexOf(board.find(p => (p.battlefield ?? []).some(c => c.name === group.defending || (group.defending_id != null && c.id === group.defending_id)))?.name);
+    for (const a of group.attackers ?? []) {
+      if (to < 0 || !all.some(c => c.id === a.id)) continue;
+      attacking.set(String(a.id), to);
+      const b = beams.get(to) ?? { to, n: 0, blocked: 0 };
+      b.n++; if (group.blocked || group.blockers?.length) b.blocked++;
+      beams.set(to, b);
+    }
+  }
+  const fight = new Map();
+  for (const g of running ? state.combat ?? [] : []) {
+    const by = [...new Set((g.blockers ?? []).map(b => shortName(b.name)))].join(', '), on = [...new Set((g.attackers ?? []).map(a => shortName(a.name)))].join(', ');
+    for (const a of g.attackers ?? []) if (by || g.blocked) fight.set(String(a.id), by ? `🛡 Blocked by ${by}` : '🛡 Blocked');
+    for (const b of g.blockers ?? []) fight.set(String(b.id), `🛡 Blocks ${on}`);
+  }
+  const stack = running ? state.stack ?? [] : [], aims = stackTargets(stack, board);
+  const hosts = new Set(all.flatMap(c => (c.attachments ?? []).map(a => String(a.id ?? ''))));
+  const attached = new Set([...hosts].filter(id => id && all.some(c => String(c.id) === id)));
+  const place = c => isLand(c) && !(c.power != null && c.power !== '') ? 'land' : classifyPermanent(c) === 'creature' ? 'cr' : 'o', listed = list => (list ?? []).map(c => c.name ?? c).filter(Boolean);
+  const read = (p, name) => {
+    const commanders = p.commanders ?? [], sort = kind => tiles((p.battlefield ?? []).filter(c => place(c) === kind), { attacking, attached, commanders, fight, aims: aims.cards, marks });
+    const lands = (p.battlefield ?? []).filter(c => place(c) === 'land'), cmdr = Object.entries(p.commander_damage_from ?? {}).sort((a, b) => b[1] - a[1])[0];
+    return { life: p.life ?? 0, out: Boolean(p.gone || p.has_lost || p.has_left || p.life <= 0), lib: p.library_size ?? 0, gy: p.graveyard?.length ?? 0,
+      cr: sort('cr'), o: sort('o'), lands: sort('land').sort((a, b) => a.n.localeCompare(b.n)),
+      up: lands.filter(c => !c.tapped).length, all: lands.length, u: [...new Set(lands.map(c => c.name).filter(n => !BASIC.test(n)))].slice(0, 3),
+      zone: (p.command_zone ?? []).map(c => c.name).filter(n => commanders.includes(n)), tax: p.commander_tax ?? 0,
+      grave: listed(p.graveyard), exile: listed(p.exile), pool: Object.entries(p.mana_pool ?? {}).filter(([, n]) => Number(n) > 0).map(([k, n]) => `{${k[0].toUpperCase() === 'B' && /^blue$/iu.test(k) ? 'U' : k[0].toUpperCase()}}`.repeat(Math.min(6, Number(n)))).join(''),
+      aim: [...new Set([...(aims.players.get(name) ?? []), ...(aims.hands.get(name) ?? [])].map(a => a.source))].join(', '), ...(cmdr && { cmdr: { n: cmdr[1], by: cmdr[0] } }) };
+  };
+  return { attacking, beams, attached, stack, aims, read };
+}
+const marker = marks => c => { const mark = marks.get(String(c.id)); return mark && { mark, ...(mark.why && { why: mark.why }) }; };
+/** Cards in a hand, as the board draws them. */
+const inHand = (cards, marked, more = {}) => (cards ?? []).map(c => ({ ...words(c), ...marked(c), n: c.name, id: String(c.id ?? ''), ...more, ...(c.power != null && c.power !== '' && { pt: `${c.power}/${c.toughness}` }) }));
+/** A commander waits with its player's hand, because that is where it is cast from. */
+const waiting = (p, marked) => Array.isArray(p.command_zone) ? inHand(p.command_zone.filter(c => c?.id != null && c.name), marked, { cmd: true, note: '👑 Commander' }) : [];
+/** The stack, next to resolve first. */
+const pileOf = (stack, names, marks, label = String) => stack.map((s, i) => ({ key: String(s.id ?? i), n: s.source_card ?? s.name ?? s.description ?? 'Something', ability: Boolean(s.ability_text), who: names.indexOf(s.owner), ids: [String(s.id ?? '')], ...(marks.has(String(s.id)) && { mark: marks.get(String(s.id)) }),
+  name: s.source_card ?? s.name ?? '', cost: s.ability_text ? '' : s.mana_cost ?? '', lines: rulesText(s.ability_text ? [s.ability_text] : s.rules, s.source_card ?? s.name),
+  // XMage lists an ability's controller as its "target" when the text targets nothing (environment 48).
+  to: s.ability_text && !/\btarget/iu.test(s.ability_text) ? [] : [...new Set((s.targets ?? []).map(t => label(String(t?.name ?? t).replace(/\s*\(you\)\s*$/u, '').replace(/\s*(?:\([^)]*\)|\[[^\]]*\])/gu, ''))))] }));
+const beamList = beams => [...beams.values()].map(b => ({ to: b.to, label: `⚔️ ${b.n} attacker${b.n === 1 ? '' : 's'}${b.blocked ? ` · ${b.blocked} blocked` : ''}` }));
+
 /**
  * One frame, or null when no game has been dealt. `seen` keeps the players' places for the game, so nobody changes chairs.
  * hands: 'auto' shows every hand unless a person is playing, when it shows only theirs. Reasons follow the same rule: they
@@ -99,57 +149,24 @@ export function liveFrame(table, play, { hands = 'auto', seen = {}, marks = new 
   const names = seen.order, pod = names.length > 2;
   const running = g.status === 'running' || g.status === 'starting';
   const state = own ?? table.seat_state ?? mine?.seat ?? {};
-  const all = board.flatMap(p => p.battlefield ?? []);
 
-  // Who attacks whom. A planeswalker is attacked through whoever controls it.
-  const attacking = new Map(), beams = new Map();
-  for (const group of running ? state.combat ?? [] : []) {
-    let to = names.indexOf(group.defending);
-    if (to < 0) to = names.indexOf(board.find(p => (p.battlefield ?? []).some(c => c.name === group.defending || (group.defending_id != null && c.id === group.defending_id)))?.name);
-    for (const a of group.attackers ?? []) {
-      if (to < 0 || !all.some(c => c.id === a.id)) continue;
-      attacking.set(String(a.id), to);
-      const b = beams.get(to) ?? { to, n: 0, blocked: 0 };
-      b.n++; if (group.blocked || group.blockers?.length) b.blocked++;
-      beams.set(to, b);
-    }
-  }
-  const fight = new Map();
-  for (const g of running ? state.combat ?? [] : []) {
-    const by = [...new Set((g.blockers ?? []).map(b => shortName(b.name)))].join(', '), on = [...new Set((g.attackers ?? []).map(a => shortName(a.name)))].join(', ');
-    for (const a of g.attackers ?? []) if (by || g.blocked) fight.set(String(a.id), by ? `🛡 Blocked by ${by}` : '🛡 Blocked');
-    for (const b of g.blockers ?? []) fight.set(String(b.id), `🛡 Blocks ${on}`);
-  }
-  const stack = running ? state.stack ?? [] : [], aims = stackTargets(stack, board);
-  const hosts = new Set(all.flatMap(c => (c.attachments ?? []).map(a => String(a.id ?? ''))));
-  const attached = new Set([...hosts].filter(id => id && all.some(c => String(c.id) === id)));
+  const { attacking, beams, attached, stack, aims, read } = battlefield(board, state, names, running, marks);
 
+  const marked = marker(marks);
   const players = names.map((name, i) => {
     const p = board.find(x => x.name === name) ?? { gone: true };
     const steve = name === steveName;
     const commanders = p.commanders ?? [];
-    const place = c => isLand(c) && !(c.power != null && c.power !== '') ? 'land' : classifyPermanent(c) === 'creature' ? 'cr' : 'o';
-    const sort = kind => tiles((p.battlefield ?? []).filter(c => place(c) === kind), { attacking, attached, commanders, fight, aims: aims.cards, marks });
-    const lands = (p.battlefield ?? []).filter(c => place(c) === 'land');
     const open = hands === 'all' || (hands === 'auto' && (!human || !steve));
     const held = steve ? own ? table.seat_board?.find(x => x.name === name)?.hand : p.hand : (mine?.seat?.board ?? []).find(x => x.is_you && x.name === name)?.hand ?? mine?.seat?.prompt?.your_hand ?? table.steven?.hand;
     const size = p.hand_size ?? held?.length ?? 0;
-    const marked = c => { const mark = marks.get(String(c.id)); return mark && { mark, ...(mark.why && { why: mark.why }) }; };
-    const known = open ? (held ?? []).slice(0, size).map(c => ({ ...words(c), ...marked(c), n: c.name, id: String(c.id ?? ''), ...(c.power != null && c.power !== '' && { pt: `${c.power}/${c.toughness}` }) })) : [];
-    // His commander waits with his hand, because that is where he casts it from.
-    const waits = own && !steve && Array.isArray(p.command_zone) ? p.command_zone.filter(c => c?.id != null && c.name).map(c => ({ ...words(c), ...marked(c), n: c.name, id: String(c.id), cmd: true, note: '👑 Commander', ...(c.power != null && c.power !== '' && { pt: `${c.power}/${c.toughness}` }) })) : [];
-    const listed = list => (list ?? []).map(c => c.name ?? c).filter(Boolean);
-    const cmdr = Object.entries(p.commander_damage_from ?? {}).sort((a, b) => b[1] - a[1])[0];
+    const known = open ? inHand((held ?? []).slice(0, size), marked) : [];
+    const waits = own && !steve ? waiting(p, marked) : [];
     return { ...identity(name, { steve, model: steve ? inMatch?.seats?.steve?.plays ?? g.model ?? '' : table.steven && table.steven.model !== g.model ? table.steven.model ?? '' : '', i }), ...picked(steve), xmage: name,
       sub: pod ? commanders.join(' + ') : (steve ? g.deck : g.opponent_deck) ?? '',
-      life: p.life ?? 0, out: Boolean(p.gone || p.has_lost || p.life <= 0), lib: p.library_size ?? 0, gy: p.graveyard?.length ?? 0, handSize: size,
+      ...read(p, name), handSize: size,
       ...(own && { seat: steve ? 'him' : 'me', mark: marks.get(steve ? 'him' : 'me') }),
-      hand: [...waits, ...known, ...Array(Math.max(0, size - known.length)).fill(null)],
-      cr: sort('cr'), o: sort('o'), lands: sort('land').sort((a, b) => a.n.localeCompare(b.n)),
-      up: lands.filter(c => !c.tapped).length, all: lands.length, u: [...new Set(lands.map(c => c.name).filter(n => !BASIC.test(n)))].slice(0, 3),
-      zone: (p.command_zone ?? []).map(c => c.name).filter(n => commanders.includes(n)), tax: p.commander_tax ?? 0,
-      grave: listed(p.graveyard), exile: listed(p.exile), pool: Object.entries(p.mana_pool ?? {}).filter(([, n]) => Number(n) > 0).map(([k, n]) => `{${k[0].toUpperCase() === 'B' && /^blue$/iu.test(k) ? 'U' : k[0].toUpperCase()}}`.repeat(Math.min(6, Number(n)))).join(''),
-      aim: [...new Set([...(aims.players.get(name) ?? []), ...(aims.hands.get(name) ?? [])].map(a => a.source))].join(', '), ...(cmdr && { cmdr: { n: cmdr[1], by: cmdr[0] } }) };
+      hand: [...waits, ...known, ...Array(Math.max(0, size - known.length)).fill(null)] };
   });
   const label = text => players.reduce((t, p) => p.xmage === p.name ? t : t.replace(new RegExp(`(?<![\\p{L}])${p.xmage}(?![\\p{L}\\d])`, 'gu'), p.name), String(text));
 
@@ -165,19 +182,56 @@ export function liveFrame(table, play, { hands = 'auto', seen = {}, marks = new 
   const played = inMatch ? inMatch.games.findIndex(x => x.id === g.id) : -1;
   if (!running) now = won != null && won >= 0 ? { who: won, do: decided || !inMatch ? pod ? 'wins the pod' : inMatch?.best_of > 1 ? 'wins the match' : 'wins the game' : 'takes this game', why: '' } : { who: Math.max(0, active), do: 'was the last to move', why: g.error || stopped ? 'The game stopped early.' : 'The game is over.' };
 
-  const target = t => label(String(t?.name ?? t).replace(/\s*\(you\)\s*$/u, '').replace(/\s*(?:\([^)]*\)|\[[^\]]*\])/gu, ''));
-  const pile = stack.map((s, i) => ({ key: String(s.id ?? i), n: s.source_card ?? s.name ?? s.description ?? 'Something', ability: Boolean(s.ability_text), who: names.indexOf(s.owner), ids: [String(s.id ?? '')], ...(marks.has(String(s.id)) && { mark: marks.get(String(s.id)) }),
-    name: s.source_card ?? s.name ?? '', cost: s.ability_text ? '' : s.mana_cost ?? '', lines: rulesText(s.ability_text ? [s.ability_text] : s.rules, s.source_card ?? s.name),
-    // XMage lists an ability's controller as its "target" when the text targets nothing (environment 48).
-    to: s.ability_text && !/\btarget/iu.test(s.ability_text) ? [] : [...new Set((s.targets ?? []).map(target))] }));
+  const pile = pileOf(stack, names, marks, label);
   const spell = running ? (state.stack ?? []).find(s => !s.ability_text && s.name) : null;
   return { id: g.id, pod, running, players, stack: pile, on: active, ph: phaseIndex(state), turn: state.turn ?? null, now,
-    beams: [...beams.values()].map(b => ({ to: b.to, label: `⚔️ ${b.n} attacker${b.n === 1 ? '' : 's'}${b.blocked ? ` · ${b.blocked} blocked` : ''}` })),
+    beams: beamList(beams),
     talk: (mine || inMatch ? play?.talk ?? [] : []).map(l => ({ who: l.seat === 'steve' ? names.indexOf(steveName) : names.findIndex(n => n !== steveName), text: l.text, n: l.n })),
     score: inMatch ? { of: inMatch.best_of, n: played >= 0 ? inMatch.games.slice(0, played + 1).filter(x => x.winner).length || 1 : inMatch.number, won: names.map(n => (n === steveName ? inMatch.score.steve : inMatch.score.guest)) } : null,
     win: !running && won != null && won >= 0 ? { who: won, match: decided || !inMatch } : null,
     pop: spell ? { id: String(spell.id ?? spell.name), n: spell.name, cost: spell.mana_cost ?? '', rules: spell.rules ?? [], who: names.indexOf(spell.owner) } : null };
 }
+
+/**
+ * One frame of a pod of equal players (server/magic/tables.mjs), or null when none has been dealt. `view` is what
+ * /api/table/state answered for whichever key the page holds, with every event so far in `events`. `mine` is what New game
+ * kept when it dealt: { person, names, faces }.
+ *
+ * While Brad plays, he is asked for with his own key, so nobody else's hand or reasons are even in the page. He sits at the
+ * bottom left and the others follow clockwise. Watching, or once he is out, the dealer's key shows every hand and reason.
+ */
+export function podFrame(view, { hands = 'auto', marks = new Map(), mine = null } = {}) {
+  const t = view?.table;
+  if (!t) return null;
+  const chairs = t.chairs, known = view.seats ?? (view.you ? [view.you] : []), at = name => known.find(s => s.name === name), person = mine?.person ?? chairs.find(c => c.person)?.name ?? null;
+  const playing = podPlaying(view, person), me = person ? at(person) : null, own = playing && me?.seat?.board?.length > 1 ? me.seat : null;
+  const dealt = chairs.map(c => c.name), turned = person ? dealt.indexOf(person) + 1 : 0, names = [...dealt.slice(turned), ...dealt.slice(0, turned)];
+  const face = (name, i) => ({ ...identity(name, { i }), name, ...mine?.faces?.[name] }), chair = name => chairs.find(c => c.name === name);
+  const board = own?.board ?? t.board ?? [], running = Boolean(view.active) && !t.result;
+  if (!board.length) return { waiting: true, pod: true, id: t.id, person, running, note: t.error ?? (t.status === 'starting' ? t.starting ?? 'Opening the table. This takes a minute.' : ''), players: names.map((n, i) => ({ ...face(n, i), sub: chair(n).commander ?? chair(n).deck, ready: !chair(n).agent || chair(n).seated })) };
+  const state = own ? { ...own, active_player: own.active } : t;
+  const { beams, stack, read } = battlefield(board, state, names, running, marks), marked = marker(marks);
+  const open = name => name === person && playing ? true : hands === 'all' || (hands === 'auto' && !playing);
+  const players = names.map((name, i) => {
+    const p = board.find(x => x.name === name) ?? { gone: true }, seat = at(name), yours = name === person && playing;
+    const held = open(name) ? inHand(yours && own ? board.find(x => x.is_you)?.hand : seat?.hand, marked) : [], size = p.hand_size ?? held.length, zones = read(p, name), left = ['out', 'gave up'].includes(chair(name).status);
+    return { ...face(name, i), xmage: name, sub: chair(name).commander ?? '', ...zones, out: zones.out || left, handSize: size,
+      ...(playing && { seat: yours ? 'me' : `p:${name}`, mark: marks.get(yours ? 'me' : `p:${name}`) }), yours,
+      // Hand and size come from different looks, so a card on its way out is never drawn twice.
+      hand: [...(yours && own ? waiting(p, marked) : []), ...held], place: t.result?.standings?.find(x => x.name === name)?.place ?? null,
+      why: open(name) && !yours && running && !left ? seat?.last?.why ?? '' : '', thinking: open(name) && !yours && running && Boolean(seat?.thinking) };
+  });
+  // While the person plays, a creature going at somebody else says whom, so only what is coming at them glows.
+  if (playing) for (const p of players) for (const c of p.cr ?? []) if (c.atk != null && c.atk !== names.indexOf(person)) c.away = names[c.atk];
+  const said = (view.events ?? []).filter(e => e.type === 'log' || e.type === 'out').slice(-160), log = said.flatMap(e => e.type === 'out' ? { who: e.player, did: 'is out of the game 💀', line: `out ${e.player}`, x: 1, n: e.n } : deeds(` - ${e.text}`, names).map(d => ({ ...d, n: e.n }))).reduce((l, d) => { const last = l.at(-1); if (last?.line === d.line) last.x++; else l.push(d); return l; }, []).slice(-14).map(d => ({ who: names.indexOf(d.who), do: `${d.did}${d.x > 1 ? ` ×${d.x}` : ''}`, n: d.n }));
+  const active = names.indexOf(state.active_player), won = names.indexOf(t.result?.winner), done = log.at(-1);
+  const now = !running ? won >= 0 ? { who: won, do: 'wins the pod', why: '' } : { who: Math.max(0, active), do: 'was the last to move', why: t.error ?? 'The game stopped early.' } : done ? { who: done.who, do: done.do, why: '' } : { who: Math.max(0, active), do: 'has the turn', why: '' };
+  const spell = running ? stack.find(s => !s.ability_text && s.name) : null;
+  return { id: t.id, pod: true, table: true, person, playing, running, players, stack: pileOf(stack, names, marks), on: active, ph: phaseIndex(state), turn: state.turn ?? null, now, log, beams: beamList(beams), talk: [], score: null,
+    win: !running && won >= 0 ? { who: won, match: false } : null, pop: spell ? { id: String(spell.id ?? spell.name), n: spell.name, cost: spell.mana_cost ?? '', rules: spell.rules ?? [], who: names.indexOf(spell.owner) } : null };
+}
+/** True while the person dealt in still has a game to play. */
+export const podPlaying = (view, person) => Boolean(person && view?.active && ['starting', 'playing'].includes(view.table?.chairs.find(c => c.name === person)?.status));
 
 /** A past game's observations as the live table would have sent them, so the layout can be tried on real boards. */
 export function replayTable(history, i) {

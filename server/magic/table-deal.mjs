@@ -2,7 +2,7 @@
  * Pins what a shared table needs before anybody sits down (2026-12-30): each chair's deck, brain and memory, fixed for the
  * whole game. Every chair is asked the same questions. A mix that can't be dealt says why.
  *
- *   { format, chairs: [{ name, deck, plays: 'model' | 'agent' | 'bot', harness: 'direct' | 'reasoning' (agents), provider, model, thinking, memory: { deck, knowledge } }] }
+ *   { format, chairs: [{ name, deck, plays: 'model' | 'agent' | 'person' | 'bot', harness: 'direct' | 'reasoning' (agents), provider, model, thinking, memory: { deck, knowledge } }] }
  *
  * Memory is off unless a chair asks for it. `deck` reads that deck's own memory and `knowledge` the shared MTG knowledge.
  */
@@ -27,18 +27,21 @@ export async function pinTable(input = {}, { workshop, pinPilot, snapshotKnowled
   const choices = workshop.deckChoices(format), chairs = [];
   for (const c of asked) {
     const name = String(c.name ?? '').trim(), bot = c.plays === 'bot';
-    if (!['bot', 'model', 'agent'].includes(c.plays)) throw new Error(`${name || 'A chair'} needs a player: a model, an agent or an XMage bot. People can’t sit here yet.`);
+    if (!['bot', 'model', 'agent', 'person'].includes(c.plays)) throw new Error(`${name || 'A chair'} needs a player: a person, a model, an agent or an XMage bot.`);
     if (c.plays === 'agent' && c.harness != null && !['direct', 'reasoning'].includes(c.harness)) throw new Error('An agent plays direct or through the reasoning.');
     if (c.plays === 'model' && !['local', 'openai'].includes(c.provider)) throw new Error(`${name || 'A chair'} needs a brain: a local model or GPT.`);
     const deck = workshop.resolveDeck(c.deck, choices, format);
     chairs.push({ name, bot, deck, ref: c.deck, asked: c });
   }
+  if (asked.filter(c => c.plays === 'person').length > 1) throw new Error('One person can sit at this table for now.');   // the page holds one hand
   // Names and seats are checked before any model is asked for.
   tableLaunch(chairs.map(c => ({ name: c.name, bot: c.bot, deckFile: 'pinned later' })), {});
   let local = null;
   for (const c of chairs) {
     c.deckFile = prepare(c.deck, path.join(directory(), 'workshop-lists'));
     if (c.bot) { c.plays = 'XMage'; delete c.asked; continue; }
+    // A person plays by clicking: no brain, no memory, and no clock (tables.mjs).
+    if (c.asked.plays === 'person') { Object.assign(c, { person: true, harness: 'direct', plays: 'a person', pilot: { provider: 'person', model: 'person', endpoint: null, maxTokens: 0 }, memory: { revision: 0, library: [] } }); delete c.asked; continue; }
     if (c.asked.plays === 'agent') { c.agent = true; c.harness = c.asked.harness ?? 'direct'; c.pilot = agentPilot(c.asked.model ?? 'agent'); }
     else c.pilot = await pinPilot(c.asked.provider, c.asked.model, c.asked.thinking);
     if (c.pilot.provider === 'local') {

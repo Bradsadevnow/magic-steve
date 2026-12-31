@@ -9,7 +9,7 @@ export function promptKind(p) {
   if (p.response_type === 'amount') return 'amount';
   if (/^GAME_PLAY_X?MANA$/u.test(p.action_type)) return 'mana';
   // XMage asks this as a target, and with no words on the board nobody knew to click a name (Brad, 2026-12-30).
-  if (p.action_type === 'GAME_TARGET') return /starting player/iu.test(p.message) && (p.choices ?? []).length === 2 && p.choices.every(c => c.target_type === 'player') ? 'start' : 'target';
+  if (p.action_type === 'GAME_TARGET') return /starting player/iu.test(p.message) && (p.choices ?? []).length > 1 && p.choices.every(c => c.target_type === 'player') ? 'start' : 'target';
   if (p.action_type === 'GAME_ASK' && /^Mulligan/iu.test(p.message)) return 'mulligan';
   if (p.response_type === 'boolean') return 'ask';
   return 'pick';
@@ -27,7 +27,7 @@ const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
  * The line in the middle and the big button for a prompt. `go`: { label, reply, space } where space says the Space key
  * may press it (never for anything that gives something up). `alt` is the smaller button above it.
  */
-export function controlsFor(p, { yourTurn, phase, attackers = [], blocks = [], canAttack = 0, paying = null } = {}) {
+export function controlsFor(p, { yourTurn, phase, attackers = [], blocks = [], canAttack = 0, paying = null, them = 'Steve' } = {}) {
   const kind = promptKind(p);
   const no = { choice: 'no' };
   if (paying) return { hint: `Click the lands that pay for ${paying.name}.`, go: { label: paying.lands ? `Cast with ${plural(paying.lands, 'land')}` : 'Pick lands', local: 'pay', off: !paying.lands }, alt: { label: 'Never mind', local: 'unpay' } };
@@ -39,7 +39,7 @@ export function controlsFor(p, { yourTurn, phase, attackers = [], blocks = [], c
   if (kind === 'block') return { hint: (p.incoming ?? []).length === 1 ? `${p.incoming[0].name} is coming at you. Click a creature to block with it.` : 'Block? Click your creature, then the attacker.',
     go: { label: blocks.length ? 'Block!' : 'No blocks', reply: blocks.length ? { blockers: blocks.map(b => b.join(':')).join(',') } : no, space: true } };
   if (kind === 'respond') {
-    const hint = { respond: 'Respond, or let it happen?', combat: 'Combat. Anything before damage?', end: 'Steve’s end step. Last chance to do something.', stop: `${phase ?? 'This step'}. Do anything?` }[p.why] ?? 'You could act here.';
+    const hint = { respond: 'Respond, or let it happen?', combat: 'Combat. Anything before damage?', end: `${them}’s end step. Last chance to do something.`, stop: `${phase ?? 'This step'}. Do anything?` }[p.why] ?? 'You could act here.';
     return { hint, go: { label: p.why === 'respond' ? 'Let it happen' : 'Continue', reply: no, space: true } };
   }
   if (kind === 'target') {
@@ -51,12 +51,12 @@ export function controlsFor(p, { yourTurn, phase, attackers = [], blocks = [], c
   return { hint: plain(p?.message) || (kind === 'wait' ? '' : 'Your choice.'), go: { label: kind === 'wait' ? '…' : 'Answer above', off: true } };
 }
 
-/** Everything clickable for a prompt: card id -> the choice's own key. Players go under "me" and "him". */
-export function clickTargets(p) {
+/** Everything clickable for a prompt: card id -> the choice's own key. Players go under "me" and "him", or "p:Name" at a table of four. */
+export function clickTargets(p, { many = false } = {}) {
   const out = new Map();
   for (const c of p?.choices ?? []) {
     const key = String(c.id ?? c.index);
-    if (c.target_type === 'player') out.set(c.is_you ? 'me' : 'him', { key, choices: [c] });
+    if (c.target_type === 'player') out.set(c.is_you ? 'me' : many ? `p:${c.name}` : 'him', { key, choices: [c] });
     else if (c.id != null && c.id !== 'all') { const had = out.get(key); had ? had.choices.push(c) : out.set(key, { key, choices: [c] }); }
   }
   return out;

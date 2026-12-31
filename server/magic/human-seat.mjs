@@ -5,6 +5,7 @@
  * player may see. It reads the seat's pending decision, passes the windows where there is nothing to decide, publishes
  * the rest, and sends Brad's answer. It never calls pass_priority: that tool answers a pending window by itself.
  */
+import { decodeEntities } from './entities.mjs';
 import { startingPick } from './seat-match.mjs';
 import { createAttackList } from './split-attack.mjs';
 import { cancelledCastLine, historyChunk, gameEnded, silentCancel } from './play.mjs';
@@ -279,7 +280,7 @@ export function createHumanSeat({ bridge, name = 'Brad', prefs = {}, onChange = 
         turn: table?.turn ?? at.turn, active: table?.active_player || at.active,
         phase: momentOf(`T0 ${table?.phase ?? ''}/${table?.step ?? ''} ()`).phase ?? at.phase, step: table?.step ?? at.step,
         board, stack: p?.stack ?? table?.stack ?? [], combat: p?.combat ?? table?.combat ?? [], log,
-        prompt: p && !sending ? { id: prompt.id, why: prompt.why, action_type: p.action_type, response_type: p.response_type, message: p.message ?? '',
+        prompt: p && !sending ? { id: prompt.id, why: prompt.why, action_type: p.action_type, response_type: p.response_type, message: decodeEntities(p.message ?? ''),
           detail: p.detail ?? null, yes_label: p.yes_label ?? null, no_label: p.no_label ?? null, note: [attackerAsked(p), p.note].filter(Boolean).join(' ') || null, respond_with: p.respond_with ?? null,
           choices: p.choices ?? [], revealed: p.revealed ?? [], looked_at: p.looked_at ?? [], incoming: p.incoming_attackers ?? [], your_hand: p.your_hand ?? null, required: p.required ?? null, can_cancel: p.can_cancel ?? null,
           min: p.min ?? null, max: p.max ?? null, total_min: p.total_min ?? null, total_max: p.total_max ?? null, items: p.items ?? null,

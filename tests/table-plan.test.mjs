@@ -2,7 +2,7 @@
 // goes on which chair. The rule that must hold: a model never plays without Steve's reasoning.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { castFor, chair, fresh, inviteFor, planGame, reasons, SEATS } from '../public/js/table-plan.js';
+import { castFor, chair, fresh, inviteFor, planGame, reasons, SEATS, tableInvite } from '../public/js/table-plan.js';
 import { grid, pastRuns, progress } from '../public/js/run-results.js';
 import { guestReply } from '../tools/seat.mjs';
 
@@ -47,7 +47,6 @@ test('chairs the server can’t deal yet say why and post nothing', () => {
   assert.match(why(seat('steve', 'Jund'), seat('codex', 'Tron', { name: 'Brad' })), /not Steve or Brad/u);
   assert.match(plan(table('duel', [seat('steve', 'Jund'), seat('brad', 'Tron')]), { ready: { ...ready, xmage: false } }).why, /XMage isn’t running/u);
   assert.match(plan(table('duel', [seat('steve', 'Jund'), seat('brad', 'Tron')]), { ready: { ...ready, local_default: null } }).why, /Unsloth/u);
-  assert.match(plan(table('pod', [seat('steve'), seat('codex'), seat('xmage'), seat('xmage')])).why, /three XMage bots/u);
   assert.ok(!SEATS.bench[0].includes('human'));
 });
 
@@ -117,4 +116,32 @@ test('results read old and new runs, and keep names out of the markup', () => {
   const html = pastRuns([now, old], 'r1');
   assert.ok(!html.includes('<b>Tron'));
   assert.ok(!html.includes('data-again="r2"') && html.includes('data-again="r1"'), 'a run that is going can’t be set up again');
+});
+
+test('a pod seats any mix of four, each with a name, a deck and a brain of its own', () => {
+  const p = plan(table('pod', [seat('brad', 'Jund'), seat('gpt', 'Tron', { mem: 'both' }), seat('claude'), seat('xmage')]));
+  assert.equal(p.action, 'table');
+  const [brad, gpt, claude, bot] = p.body.chairs;
+  assert.deepEqual([brad.plays, gpt.plays, gpt.provider, claude.plays, claude.harness, bot.plays], ['person', 'model', 'openai', 'agent', 'reasoning', 'bot']);
+  assert.deepEqual(gpt.memory, { deck: true, knowledge: true });
+  assert.equal(new Set(p.body.chairs.map(c => c.deck)).size, 4);
+  assert.deepEqual([p.cast.person, p.cast.names, p.cast.faces.GPT.face], ['Brad', ['Brad', 'GPT', 'Claude', 'XMage'], '🐙']);
+  const bots = plan(table('pod', [seat('gpt'), seat('codex'), seat('xmage'), seat('xmage')])).body.chairs.map(c => c.name);
+  assert.equal(new Set(bots).size, 4, 'two bots get names of their own');
+});
+
+test('a pod that can’t be dealt says why', () => {
+  const why = (...chairs) => plan(table('pod', chairs)).why;
+  assert.match(why(seat('brad'), seat('xmage'), seat('xmage'), seat('xmage')), /need a model across/u);
+  assert.match(why(seat('brad'), seat('brad', null, { name: 'Ann' }), seat('gpt'), seat('codex')), /one chair/u);
+  assert.match(why(seat('brad'), seat('gpt'), seat('gpt'), seat('codex')), /Two players are called GPT/u);
+  assert.match(why(seat('brad'), seat('gemma'), seat('steve', null, { model: 'oss' }), seat('codex')), /one local model/u);
+  assert.match(why(seat('brad', null, { name: 'B2' }), seat('gpt'), seat('claude'), seat('codex')), /3 to 14 letters/u);
+});
+
+test('a pod invite carries that chair’s key and how it answers', () => {
+  const ask = { name: 'Codex', others: ['Claude', 'GPT', 'Brad'], deck: 'Tron', key: 'k1', script: 'C:/x/seat.mjs' };
+  assert.match(tableInvite(ask), /four-player game of Commander against Claude, GPT and Brad/u);
+  assert.match(tableInvite(ask), /node C:\/x\/seat\.mjs table --key k1\n/u);
+  assert.match(tableInvite({ ...ask, reasoning: true, port: '3750' }), /--port 3750 table --key k1 answer\.json/u);
 });

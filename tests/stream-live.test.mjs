@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { deeds, identity, liveFrame, phaseIndex, replayTable, tiles } from '../public/js/stream-live.js';
+import { deeds, identity, liveFrame, phaseIndex, replayTable, tiles, podFrame } from '../public/js/stream-live.js';
 
 const creature = (id, name, more = {}) => ({ id, name, power: '1', toughness: '4', card_types: ['Creature'], tapped: false, ...more });
 const land = (id, name, tapped = false) => ({ id, name, card_types: ['Land'], tapped });
@@ -135,4 +135,29 @@ test('two models: both hands and both players’ reasons, each named for its bra
   assert.deepEqual([f.now.who, f.now.do, f.now.why], [1, 'cast Boom', 'Two lands for one.']);
   table.steven.model = table.game.model;
   assert.equal(liveFrame(table, {}).players[1].name, 'Steven', 'the same brain twice keeps his own name');
+});
+
+test('a pod of equals: Brad sits bottom left with his own hand, and nobody else’s hand or reasons show until he is out', () => {
+  const names = ['Claude', 'Brad', 'GPT', 'Codex'], seat = (name, more = {}) => ({ name, life: 40, hand_size: 2, library_size: 90, graveyard: [], battlefield: [], ...more });
+  const chairs = names.map(name => ({ name, plays: 'x', deck: `${name} deck`, commander: `${name} the Bold`, status: 'playing', ...(name === 'Brad' && { person: true }) }));
+  const board = [seat('Claude'), seat('Brad'), seat('GPT', { battlefield: [creature('a', 'Bear')] }), seat('Codex')];
+  const own = { name: 'Brad', turn: 3, active: 'GPT', phase: 'Combat', step: 'Declare Attackers', stack: [], combat: [{ defending: 'Brad', attackers: [{ id: 'a' }] }], board: board.map(p => p.name === 'Brad' ? { ...p, is_you: true, hand: [{ id: 'h1', name: 'Fog' }], command_zone: [{ id: 'c1', name: 'Brad the Bold' }] } : p) };
+  const table = { id: 't', status: 'playing', chairs, board, turn: 3, phase: 'Combat', step: 'Declare Attackers', active_player: 'GPT', stack: [], combat: own.combat, result: null };
+  const events = [{ n: 1, type: 'log', text: 'GPT drew a card' }, { n: 2, type: 'log', text: 'GPT cast Bear' }], mine = { person: 'Brad', faces: { GPT: { name: 'GPT', face: '🐸', c: '#fff' } } };
+  const f = podFrame({ active: true, table, events, you: { name: 'Brad', seat: own } }, { mine });
+  assert.deepEqual(f.players.map(p => p.name), ['GPT', 'Codex', 'Claude', 'Brad']);
+  assert.deepEqual(f.players[3].hand.map(c => c.n), ['Brad the Bold', 'Fog']);
+  assert.deepEqual([f.players[0].seat, f.players[3].seat, f.players[0].face, f.now.do], ['p:GPT', 'me', '🐸', 'cast Bear']);
+  assert.deepEqual(f.beams.map(b => b.to), [3]);
+  assert.equal(f.players[0].cr[0].away, undefined, 'it is coming at Brad');
+  const other = { ...own, combat: [{ defending: 'Codex', attackers: [{ id: 'a' }] }] };
+  assert.equal(podFrame({ active: true, table, events, you: { name: 'Brad', seat: other } }, { mine }).players[0].cr[0].away, 'Codex');
+  const seats = names.map(name => ({ name, hand: [{ id: `s${name}`, name: `${name} secret` }], last: { why: `${name} thinks` } }));
+  assert.doesNotMatch(JSON.stringify(podFrame({ active: true, table, events, seats: seats.map(s => s.name === 'Brad' ? { ...s, seat: own } : s) }, { mine })), /secret|thinks/u, 'even with the dealer’s key, playing hides them');
+  chairs[1].status = 'out';
+  const after = podFrame({ active: true, table, events: [...events, { n: 3, type: 'out', player: 'Brad', text: 'Brad is out of the game.' }], seats }, { mine });
+  assert.deepEqual([after.now.who, after.now.do], [3, 'is out of the game 💀']);
+  assert.deepEqual([after.players[0].hand[0].n, after.players[0].why, after.playing], ['GPT secret', 'GPT thinks', false]);
+  const wait = podFrame({ active: true, table: { ...table, status: 'starting', board: [] }, events: [] }, { mine });
+  assert.deepEqual([wait.waiting, wait.players.length], [true, 4]);
 });

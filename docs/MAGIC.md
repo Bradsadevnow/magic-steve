@@ -65,7 +65,7 @@ In [New game](#new-game), a chair can play **GPT (OpenAI)** or a **Local model**
 
 The older way still works: host a Two Player Duel (Constructed - Standard) in the XMage client with a Human seat open, run `C:/Users/bradl/dev/run-steve-bridge.sh`, then `play.mjs --opponent brad`.
 
-The board is one tab, `/stream.html`: live games, `?replay=<game id>` for a finished one, and `&decision=<n>` for the position a decision was made at. The cockpit draws no board. For a four-player example, open `/stream.html#pod`.
+The board is one tab, `/stream.html`: live games, `?replay=<game id>` for a finished one, and `&decision=<n>` for the position a decision was made at. The cockpit draws no board. For a four-player example, open `/stream.html#pod`; for a real one, see [the pod on the page](#the-pod-on-the-page).
 
 The cockpit's game page has three screens: Decisions, Planner and Memory. While Brad plays Steve (`opponent: brad`, no agent name), they are covered until the game ends, and so is the Cognition page (`showScreen` in [magic-table.js](../public/js/magic-table.js)). An agent in that chair covers nothing.
 
@@ -87,10 +87,10 @@ Every game and every run starts in one place: **🎲 New game** at the Table (`/
 | Chairs | Why |
 | --- | --- |
 | Two different local models, such as Gemma against OSS | Unsloth keeps one local model loaded at a time. GPT against a local model works, and so does the same model in both chairs. |
-| An agent using Steve's reasoning against a model | Set the agent to play on its own. |
-| Two chairs without Steve's reasoning, such as Brad against Codex | One chair needs it. |
-| An agent against an XMage bot | An agent plays Brad, another agent, or a model. |
-| A pod with anyone but one model and three XMage bots | Four open chairs come later. |
+| In a duel, an agent using Steve's reasoning against a model | Set the agent to play on its own. |
+| A duel of two chairs without Steve's reasoning, such as Brad against Codex | One chair needs it. |
+| A duel of an agent against an XMage bot | An agent plays Brad, another agent, or a model. |
+| A pod with no model or agent, or with two people | XMage bots alone aren't dealt here, and the page has one person's controls. |
 
 **Bench** takes up to 30 decks a chair and 144 pairings:
 - **Batch** (one deck against one, a set number of games), **Gauntlet** (one against many), **Roulette** (many against one) or **Matrix** (all against all).
@@ -112,7 +112,7 @@ Stock precons are XMage's Commander sample decks (`commanderPrecons` in [decks.m
 
 ### Four-player Commander
 
-Since 2026-12-21 (environment 63, Brad's greenlight) Commander can be a four-player pod: Steve's reasoning and three XMage bots, picked as **Commander pod** in [New game](#new-game). A bot left without a deck gets a random one. The API takes the same choice as `pod_opponents`. On the Bench, **Four-player pod** pins one table for a whole batch. Bots are named after their commander (`ProsshMage1`, `DarettiMage2`, …). XMage bots only: Steven can't take a pod seat.
+Since 2026-12-21 (environment 63, Brad's greenlight) Commander can be a four-player pod: Steve's reasoning and three XMage bots, picked as **Commander pod** in [New game](#new-game). Any other four players are dealt as a [shared table](#shared-tables), and this section doesn't cover them. A bot left without a deck gets a random one. The API takes the same choice as `pod_opponents`. On the Bench, **Four-player pod** pins one table for a whole batch. Bots are named after their commander (`ProsshMage1`, `DarettiMage2`, …). XMage bots only: Steven can't take a pod seat.
 - **What Steve is told.** The matchup line names the format and every opponent with their deck. RECENT TURNS counts four turns a round. A player who has lost reads `OUT OF THE GAME`, and their life shows as `out`.
 - **Eliminations.** Each opponent who leaves (`has_left`, or no life) is logged once with the turn and decision. It calls a `pod_changed` re-plan, whose prompt opens with THE TABLE: who is out and who is still in, with their life.
 - **Criteria.** `"player": "opponent"` means any one opponent still in meets the criterion on their own: control, counters, zone counts and life are judged seat by seat, never summed across the table. `"opponent": "<name>"` (or a name as `"player"`) aims a criterion at one opponent, checked against the seats; a name not at the table is refused with the names that are. A criterion never picks an action's target.
@@ -888,7 +888,7 @@ Replayed on GPT against that game's records, plan 1 set "Ramp through land sacri
 
 ## Shared tables
 
-Built December 30, 2026 as stages 1 and 2 of four open chairs for Commander. `seatTable` in [launch.mjs](../server/magic/launch.mjs) opens a table for two to four chairs, and [tables.mjs](../server/magic/tables.mjs) plays it. **Nothing on the page deals one yet**, and duels still use `openPair` and [runtime.mjs](../server/magic/runtime.mjs).
+Built December 30, 2026 as four open chairs for Commander. `seatTable` in [launch.mjs](../server/magic/launch.mjs) opens a table for two to four chairs, and [tables.mjs](../server/magic/tables.mjs) plays it. A **Commander pod** in [New game](#new-game) deals one, except for one model against three XMage bots. Duels still use `openPair` and [runtime.mjs](../server/magic/runtime.mjs).
 
 - **Every chair is a player with their own name** (3 to 14 letters, all different). The first player's bridge hosts, which says nothing about who they are. "Steve" is a name like any other.
 - **Each player has their own bridge**, on ports 19000 to 19003, which only ever receives that player's hand. XMage bots need no bridge; the host seats them.
@@ -898,15 +898,25 @@ Built December 30, 2026 as stages 1 and 2 of four open chairs for Commander. `se
 
 ### Equal seats
 
-No chair is Steve's. Each has its own name, deck, brain, plan, hand, record and key, and runs the same decision loop a duel does. A chair is played by a model, a coding agent or an XMage bot. People come later.
+No chair is Steve's. Each has its own name, deck, brain, plan, hand, record and key, and runs the same decision loop a duel does. A chair is played by a model, a coding agent, a person (one per table) or an XMage bot.
 
-- **Dealing** ([table-deal.mjs](../server/magic/table-deal.mjs)). `POST /api/table/deal` with `{format, chairs: [{name, deck, plays: 'model', 'agent' or 'bot', harness, provider, model, thinking, memory: {deck, knowledge}}]}`. Decks, brains, prompts and memory are fixed before anybody sits down. Memory is off unless a chair asks for it. Two different local models are refused, because Unsloth keeps one loaded. A shared table and a duel never run together.
+- **Dealing** ([table-deal.mjs](../server/magic/table-deal.mjs)). `POST /api/table/deal` with `{format, chairs: [{name, deck, plays: 'model', 'agent', 'person' or 'bot', harness, provider, model, thinking, memory: {deck, knowledge}}]}`. Decks, brains, prompts and memory are fixed before anybody sits down. Memory is off unless a chair asks for it. Two different local models are refused, because Unsloth keeps one loaded. A shared table and a duel never run together.
 - **Keys.** The answer holds one key per seat and one for the operator, and they are shown only once. A key goes in the `x-table-key` header, never in an address, and is never written to disk. `GET /api/table/state` without a key shows what everybody can see; a seat's key adds that seat's hand, plan, reasons and open question; the operator's key shows everything. `POST /api/table/stop` needs the operator's.
 - **Events** ([table-events.mjs](../server/magic/table-events.mjs)). Every event is public, private to one seat, or for the operator. One that nobody labelled goes to the operator only. There are no deals between chosen seats: politics happen at the table.
 - **The public board and log** are built from other players' views, never the player's own, so a hand, a face-down card or the name of a drawn card isn't in them. When only one seat is still watching, its board is used with those parts taken out.
 - **Agents** (December 30, 2026) play `direct`, from their own seat with no prompts, or through the `reasoning`. Either way they use `node tools/seat.mjs table --key KEY` ([the sheet](AGENT-SEAT.md#a-chair-at-a-shared-table)). An agent that hasn't sat down yet has 36 minutes for its first question instead of 12. Direct seats keep `moves.jsonl` in place of decisions.
+- **A person** plays direct and is never timed out by Steve's server. XMage's own server still concedes for anyone idle for 10 minutes (`maxSecondsIdle`), so the page warns after 7 minutes on one question. Where to stop is changed during the game with `prefs: {every, stops}`.
 - **A seat that breaks** gets two more tries. Then it concedes, and so does one whose question goes unanswered for 12 minutes. The others play on and hear only that the player left. The winner is kept, and the game is marked `counts: false`.
 - **Records** go to `data/magic/tables/<table>/`: `table.json`, `events.jsonl`, and a normal game folder per seat under `seats/<name>/`. They sit outside the games folder, so no win rate or report counts them yet.
+
+### The pod on the page
+
+The board is the same tab as a duel (`/stream.html`): [stream-live.js](../public/js/stream-live.js) `podFrame` reads the table, and [table-seat.js](../public/js/table-seat.js) `podPlay` is the person's side.
+
+- **Dealing** shows a **Copy invite** button in each agent's chair and says who has sat down. The board opens by itself once they all have. **Call it off** and **Stop** use the operator key, which stays in the browser that dealt the table. Any other browser sees only the public board.
+- **Layout:** four corners, one player each, with the turn, the last thing done, and the phases or stack across the middle. A person sits bottom left and the others follow clockwise. Someone who is out turns grey.
+- **Playing:** the controls are the duel's, with a button for each opponent when a player can be targeted. The person's hand runs along the bottom, and the stack, the log and the buttons are in a column on the side. **Flag** works; **Freeze** is for duels only.
+- **Hands and reasons** are hidden while a person is playing. When nobody is, or once they are out, the browser that dealt shows every hand and each model's reason. An agent that plays in the same machine shouldn't open that browser's board during its own game.
 
 [pod-check.mjs](../tools/pod-check.mjs) plays a table of scripted players with no model, for trying seats, knockouts and crashes. See [Testing](TESTING.md).
 

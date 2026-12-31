@@ -2,6 +2,9 @@
  * Brad's chair at the Table (/stream.html, 2026-12-30; it replaced the Play page). While he plays Steve, this turns the
  * stream board into something he can click: which cards light up, the buttons beside the board, and the questions that need
  * a box of their own. table-setup.js deals him in. The page keeps the drawing. When he isn't playing, nothing here shows.
+ *
+ * At a table of four (podPlay) it is the same chair with three players across. Its moves go to /api/table with his key, and
+ * there is nobody to freeze.
  */
 import { clickTargets, controlsFor, landPlan, manaLines, nextTap, offTable, plain, promptKind } from './play-prompt.js';
 import { missingMana, rich, shortName } from './card-tile.js';
@@ -10,16 +13,26 @@ const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '
 const live = play => ['starting', 'running'].includes(play?.game?.status);
 /** Brad himself in the chair, not an agent holding it. */
 export const isBrads = play => Boolean(play?.game) && (play.game.opponent_name ?? 'Brad') === 'Brad';
-const mine = play => play?.seat?.board?.find(p => p.is_you), theirs = play => play?.seat?.board?.find(p => !p.is_you);
+const mine = play => play?.seat?.board?.find(p => p.is_you), theirs = play => (play?.seat?.board ?? []).filter(p => !p.is_you);
+/** The open question's clickable things. Three players across need names of their own. */
+const targetsOf = play => clickTargets(play?.seat?.prompt, { many: Boolean(play?.pod) });
+
+/** A pod (/api/table/state) in the shape this file reads, or null when no person was dealt into it. */
+export function podPlay(view, person) {
+  const me = view?.seats?.find(s => s.name === person) ?? (view?.you?.name === person ? view.you : null), chair = view?.table?.chairs.find(c => c.name === person);
+  if (!person || !chair) return null;
+  const status = !view.active || view.table.result ? 'finished' : !['starting', 'playing'].includes(chair.status) ? 'out' : view.table.status === 'starting' ? 'starting' : 'running';
+  return { pod: true, busy: view.active, game: { id: view.table.id, status, opponent_name: 'Brad', result: view.table.result, error: view.table.error }, seat: me?.seat ?? null, prefs: me?.prefs ?? { every: false, stops: [] }, person };
+}
 export const newPicks = () => ({ id: null, attackers: new Set(), blocks: new Map(), pick: null, paying: null, lands: [], hidden: false, at: 0 });
 const attacks = hot => hot?.choices.some(c => c.choice_type === 'attacker'), blocks = hot => hot?.choices.some(c => c.choice_type === 'blocker');
 const makesMana = c => !c.tapped && (manaLines(c).length > 0 || Boolean(c.card_types?.includes('Land')));
 
 /** What lights up for the open question: id -> { can | aim, on, own, note, why, tips }. Players go under "me" and "him". */
 export function marksFor(play, picks = newPicks(), { busy = false, facts = () => null } = {}) {
-  const out = new Map(), q = busy ? null : play?.seat?.prompt, me = mine(play), him = theirs(play);
-  if (!q || !me || !him) return out;
-  const kind = promptKind(q), targets = clickTargets(q), field = [...(me.battlefield ?? []), ...(him.battlefield ?? [])];
+  const out = new Map(), q = busy ? null : play?.seat?.prompt, me = mine(play), them = theirs(play);
+  if (!q || !me || !them.length) return out;
+  const kind = promptKind(q), targets = targetsOf(play), field = [me, ...them].flatMap(p => p.battlefield ?? []);
   const nameOf = id => shortName(field.find(c => String(c.id) === String(id))?.name ?? '');
   const yours = play.seat.active === (play.seat.name ?? 'Brad');
   const put = (c, zone) => {
@@ -44,10 +57,10 @@ export function marksFor(play, picks = newPicks(), { busy = false, facts = () =>
     if (Object.keys(m).length) out.set(id, m);
   };
   for (const c of me.battlefield ?? []) put(c, 'mine');
-  for (const c of him.battlefield ?? []) put(c, 'his');
+  for (const c of them.flatMap(p => p.battlefield ?? [])) put(c, 'his');
   for (const c of [...(me.hand ?? []), ...(Array.isArray(me.command_zone) ? me.command_zone.filter(c => c?.id != null) : [])]) put(c, 'hand');
   for (const s of play.seat.stack ?? []) if (s.id != null) put(s, 'stack');
-  if (kind === 'target') for (const who of ['me', 'him']) if (targets.has(who)) out.set(who, { aim: true });
+  if (kind === 'target') for (const who of targets.keys()) if (/^(?:me|him|p:.+)$/u.test(who)) out.set(who, { aim: true });
   return out;
 }
 
@@ -58,6 +71,7 @@ const kept = (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { re
 /**
  * page: { got(play), redraw(), toast(text), burst(element, n), facts(name), cardFace(card, key), zoomOff(), newGame(), showing(), names() }
  *   got     takes a newer table from a reply      redraw   draws the board again now
+ *   podAct, podStop  a move, or the end, of a pod
  *   showing whether the live board is on screen   names    { him } as the board calls him
  */
 export function createSeat(page) {
@@ -73,14 +87,19 @@ export function createSeat(page) {
     if (!data.ok) throw new Error(data.error || 'That didn’t work.');
     return data;
   }
-  const post = async (action, body = {}) => { try { const d = await api(`/api/play/${action}`, body); if (d.play) page.got(d.play); return true; } catch (e) { page.toast(plain(e.message)); return false; } };
+  /** A pod's own routes for the same moves. Reading the table again afterwards is the page's job. */
+  const POD = { act: b => b, prefs: b => ({ prefs: b }), concede: () => ({ concede: true }), flag: b => ({ flag: b.note }) };
+  const post = async (action, body = {}) => {
+    if (play?.pod) { try { await page.podAct(POD[action](body)); return true; } catch (e) { page.toast(plain(e.message)); return false; } }
+    try { const d = await api(`/api/play/${action}`, body); if (d.play) page.got(d.play); return true; } catch (e) { page.toast(plain(e.message)); return false; }
+  };
   const refresh = async () => { try { page.got((await api('/api/play/state')).play); } catch { /* the socket tries again */ } };
 
   const q = () => play?.seat?.prompt ?? null, me = () => mine(play);
   const seated = () => isBrads(play) && play.game.status === 'running' && Boolean(me());
   const kind = () => (sending ? 'wait' : promptKind(q())), yours = () => play?.seat?.active === (play?.seat?.name ?? 'Brad');
   const byLands = () => kept('playByLands') === '1';
-  const his = () => page.names().him;
+  const his = () => page.names().him, waitingOn = () => (play?.pod ? play.seat?.active && !yours() ? `${play.seat.active}’s turn…` : 'The others are thinking…' : `${his()} is thinking…`);
   const match = () => (play?.match?.seats?.guest?.name === 'Brad' ? play.match : null);
 
   function take(next) {
@@ -107,13 +126,13 @@ export function createSeat(page) {
   }
 
   // ---------- clicking ----------
-  const cardAt = id => [...(me()?.battlefield ?? []), ...(theirs(play)?.battlefield ?? [])].find(c => String(c.id) === id);
+  const cardAt = id => [me(), ...theirs(play)].flatMap(p => p?.battlefield ?? []).find(c => String(c.id) === id);
   function clickCard(ids, el) {
     if (sending || !q()) return;
     const marks = marksFor(play, picks), id = ids.find(x => marks.get(x)?.can || marks.get(x)?.aim);
     if (!id) return;
     page.zoomOff();
-    const hot = clickTargets(q()).get(id), k = kind();
+    const hot = targetsOf(play).get(id), k = kind();
     if (picks.paying) { picks.lands = nextTap(picks.lands, cardAt(id)); return page.redraw(); }
     if (k === 'block') {
       if (picks.pick && !blocks(hot)) { picks.blocks.set(picks.pick, id); picks.pick = null; return page.redraw(); }
@@ -133,11 +152,11 @@ export function createSeat(page) {
     if (el && ['land', 'cast'].includes(pick.action)) page.burst(el, 14);
     void answer({ choice: hot.key });
   }
-  const clickPlayer = who => { const hot = clickTargets(q()).get(who); if (hot && ['target', 'start'].includes(kind())) void answer({ choice: hot.key }); };
+  const clickPlayer = who => { const hot = targetsOf(play).get(who); if (hot && ['target', 'start'].includes(kind())) void answer({ choice: hot.key }); };
 
   function controls() {
-    const targets = clickTargets(q()), canAttack = [...targets.values()].filter(attacks).length;
-    const c = controlsFor(sending ? null : q(), { yourTurn: yours(), phase: play.seat.phase, attackers: [...picks.attackers], blocks: [...picks.blocks], canAttack, paying: picks.paying && { ...picks.paying, lands: picks.lands.length } });
+    const targets = targetsOf(play), canAttack = [...targets.values()].filter(attacks).length;
+    const c = controlsFor(sending ? null : q(), { yourTurn: yours(), them: play.pod ? play.seat.active : 'Steve', phase: play.seat.phase, attackers: [...picks.attackers], blocks: [...picks.blocks], canAttack, paying: picks.paying && { ...picks.paying, lands: picks.lands.length } });
     if (boxed()) return picks.hidden ? { ...c, hint: c.hint, go: { label: 'Back to the question', local: 'back' }, alt: null } : PANELS.includes(kind()) ? { hint: '', go: { label: 'Answer in the box', off: true } } : c;
     return c;
   }
@@ -148,28 +167,40 @@ export function createSeat(page) {
     if (b.local === 'back') { picks.hidden = false; panelFor = null; return page.redraw(); }
     if (b.local === 'pay') return void answer({ choice: picks.paying.key, mana_plan: landPlan(picks.lands) });
     if (b.local === 'unpay') { picks.paying = null; picks.lands = []; return page.redraw(); }
-    if (b.local === 'all') { for (const [id, h] of clickTargets(q())) if (attacks(h)) picks.attackers.add(id); return page.redraw(); }
+    if (b.local === 'all') { for (const [id, h] of targetsOf(play)) if (attacks(h)) picks.attackers.add(id); return page.redraw(); }
     void answer(b.reply);
   }
 
   // ---------- beside the board ----------
   const btn = (act, label, cls = 's-mini', more = '') => `<button class="${cls}" data-act="${act}" ${more}>${label}</button>`;
+  /** The players a question may be answered with, as [key, name]. */
+  const people = () => [...targetsOf(play).keys()].flatMap(w => (w === 'me' ? [[w, 'You']] : w === 'him' ? [[w, his()]] : w.startsWith('p:') ? [[w, w.slice(2)]] : []));
   /** The box under the talk: what is asked and the big button while he plays, the ending and the next game after. */
   function box() {
     if (seated()) {
       const c = controls(), steve = play.steve ?? {}, asking = q() && !sending, bad = play.seat.error && asking;
       const last = String(play.seat.log ?? '').trim().split('\n').findLast(l => /^\s*- /u.test(l))?.replace(/^\s*- /u, '');
-      const hint = bad ? plain(play.seat.error) : asking ? c.hint : steve.held != null ? `${his()} is frozen, holding the next move.` : last ?? '';
-      const go = asking ? c.go : null, faces = asking && kind() === 'target' ? [['me', 'You'], ['him', his()]].filter(([w]) => clickTargets(q()).has(w)) : [];
+      const long = play.pod && asking && Date.now() - picks.at > 7 * 60000;   // XMage gives a chair up after ten quiet minutes
+      const hint = long ? 'Still there? XMage takes you out of the game after 10 quiet minutes.' : bad ? plain(play.seat.error) : asking ? c.hint : steve.held != null ? `${his()} is frozen, holding the next move.` : last ?? '';
+      const go = asking ? c.go : null, faces = asking && kind() === 'target' ? people() : [];
       const extra = asking && ['main', 'respond', 'attack', 'block'].includes(kind()) && !picks.paying && off.length;
       return `<div class="box s-box${bad ? ' bad' : ''}${asking ? ' ask' : ''}" data-k="seat">${hint ? `<div class="s-hint" aria-live="polite">${rich(hint)}</div>` : ''}
-        ${faces.length ? `<div class="s-two">${faces.map(([w, l]) => btn(w, `🎯 ${esc(l)}`, 's-alt aim')).join('')}</div>` : ''}${extra ? btn('extra', `✨ Also playable: ${esc(off.length === 1 ? off[0].name : off.length)}`, 's-alt') : ''}${asking && c.alt ? btn('alt', esc(c.alt.label), 's-alt') : ''}
-        ${btn('go', go ? `${esc(go.label)}${go.space ? '<small>Space</small>' : ''}` : sending ? '…' : steve.held != null ? `${esc(his())} is frozen` : `${esc(his())} is thinking…`, 's-go', !go || go.off ? 'disabled' : '')}
-        <div class="s-tools">${btn('freeze', steve.frozen ? '▶ Unfreeze' : '❄ Freeze', 's-mini', `aria-pressed="${Boolean(steve.frozen)}" title="Hold ${esc(his())}'s next move before it happens (Z)"`)}${btn('flag', '🚩 Flag', 's-mini', 'title="Mark a move that looked wrong (F)"')}${btn('log', '📜 Log', 's-mini', 'title="What has happened (L)"')}${btn('concede', sure ? 'Sure? Again' : '🏳 Concede', `s-mini${sure ? ' sure' : ''}`)}
+        ${faces.length ? `<div class="s-two">${faces.map(([w, l]) => btn('who', `🎯 ${esc(l)}`, 's-alt aim', `data-to="${esc(w)}"`)).join('')}</div>` : ''}${extra ? btn('extra', `✨ Also playable: ${esc(off.length === 1 ? off[0].name : off.length)}`, 's-alt') : ''}${asking && c.alt ? btn('alt', esc(c.alt.label), 's-alt') : ''}
+        ${btn('go', go ? `${esc(go.label)}${go.space ? '<small>Space</small>' : ''}` : sending ? '…' : steve.held != null ? `${esc(his())} is frozen` : esc(waitingOn()), 's-go', !go || go.off ? 'disabled' : '')}
+        <div class="s-tools">${play.pod ? '' : btn('freeze', steve.frozen ? '▶ Unfreeze' : '❄ Freeze', 's-mini', `aria-pressed="${Boolean(steve.frozen)}" title="Hold ${esc(his())}'s next move before it happens (Z)"`)}${btn('flag', '🚩 Flag', 's-mini', 'title="Mark a move that looked wrong (F)"')}${btn('log', '📜 Log', 's-mini', 'title="What has happened (L)"')}${btn('concede', sure ? 'Sure? Again' : '🏳 Concede', `s-mini${sure ? ' sure' : ''}`)}
         ${btn('every', '✋ Stop always', 's-mini', `aria-pressed="${Boolean(play.prefs?.every)}" title="On: you're asked at every chance to respond, even with nothing to play."`)}${btn('lands', '🌲 Pick lands', 's-mini', `aria-pressed="${byLands()}" title="On: after you click a card, you click the lands that pay for it."`)}</div></div>`;
     }
+    if (play?.pod) return podBox();
     if (live(play) || play?.busy) return '';
     return isBrads(play) && play.game.result ? ending() : play && !(play.match && play.match.phase !== 'over') ? `<div class="box s-box" data-k="seat">${btn('newgame', '🎲 New game', 's-go')}</div>` : '';
+  }
+  /** A pod before the cards are out, after he is out of it, and at the end. */
+  function podBox() {
+    const g = play.game, place = g.result?.standings?.find(x => x.name === play.person)?.place, th = ['', '1st', '2nd', '3rd', '4th'][place];
+    if (g.status === 'starting' || g.status === 'running') return '';
+    if (g.status === 'out') return `<div class="box s-box" data-k="seat"><div class="s-end">You’re out 💀</div><div class="s-hint">The others play on, and you can see every hand now.</div><div class="s-tools">${btn('log', '📜 Log')}${btn('stoptable', sure ? 'Sure? Again' : '■ End it here', `s-mini${sure ? ' sure' : ''}`)}</div></div>`;
+    const w = g.result?.winner;
+    return `<div class="box s-box ask" data-k="seat"><div class="s-end">${w === play.person ? 'You won the pod! 🏆' : w ? `${esc(w)} wins the pod 😼` : 'Game stopped'}</div>${w && w !== play.person && th ? `<div class="s-hint">You came ${th}.</div>` : !w && g.error ? `<div class="s-hint">${esc(g.error)}</div>` : ''}${btn('newgame', '🎲 New game', 's-go')}<div class="s-tools">${btn('log', '📜 Log')}</div></div>`;
   }
   function ending() {
     const g = play.game, m = match()?.games.some(x => x.id === g.id) ? match() : null, w = g.result?.winner, stopped = g.status === 'failed' || g.result?.end_reason === 'stopped', flags = play.steve?.flags?.length ?? 0;
@@ -181,6 +212,7 @@ export function createSeat(page) {
   }
   /** Under "The table is set", before any game or between a match's chairs. */
   const waiting = () => {
+    if (play?.pod && play.busy) return '';
     if (match()?.phase === 'waiting' && !match().seats.guest.ready) return btn('ready', 'I’m ready', 's-go');
     return play && !play.busy && !live(play) && play.match?.phase !== 'waiting' ? btn('newgame', '🎲 New game', 's-go') : '';
   };
@@ -199,7 +231,7 @@ export function createSeat(page) {
     const answers = list => { const row = add('<div class="s-answers"></div>'); for (const [label, reply, yes] of list) { const b = document.createElement('button'); b.innerHTML = rich(label); if (yes) b.className = 'yes'; b.onclick = () => answer(typeof reply === 'function' ? reply() : reply); row.append(b); } return row; };
     const key = c => ({ choice: String(c.id ?? c.index) });
     const cards = (list, into, onPick) => list.forEach((c, i) => into.append(faceButton(c, `q${p.id}-${c.id ?? i}`, onPick)));
-    if (k === 'start') { const [you, him] = ['me', 'him'].map(w => clickTargets(p).get(w).key); box.classList.add('start'); answers([['⚔️ I’ll go first', { choice: you }, true], [`🐾 ${esc(his())} goes first`, { choice: him }, true]]); }
+    if (k === 'start') { box.classList.add('start'); answers(people().sort((a, b) => (b[0] === 'me') - (a[0] === 'me')).map(([w, name]) => [w === 'me' ? '⚔️ I’ll go first' : `🐾 ${esc(name)} goes first`, { choice: targetsOf(play).get(w).key }, true])); }
     else if (k === 'mulligan') { box.classList.add('wide'); cards(p.your_hand ?? me()?.hand ?? [], add('<div class="s-cards"></div>')); const down = /down to (\d+)/iu.exec(p.message)?.[1]; answers([[down ? `Mulligan to ${down}` : 'Mulligan', { choice: 'yes' }], ['Keep it', { choice: 'no' }, true]]); }
     else if (k === 'ask') answers([[plain(p.no_label) || 'No', { choice: 'no' }], [plain(p.yes_label) || 'Yes', { choice: 'yes' }, true]]);
     else if (k === 'amount') {
@@ -242,6 +274,13 @@ export function createSeat(page) {
   const flagOf = n => (play?.steve?.flags ?? []).find(f => f.n === n);
   /** One of his moves at a time. Only what he did: his reasons and hand stay in the cockpit. */
   async function openFlag(n) {
+    if (play?.pod) {
+      const box = $('#s-flag'); box.hidden = false;
+      box.innerHTML = `<h3>🚩 What looked wrong?</h3><p>It’s saved with this game, and the game keeps going.</p><textarea aria-label="What looked wrong"></textarea><div class="s-answers">${btn('unflag', 'Cancel', '')}<button class="yes" data-save>Save flag</button></div>`;
+      box.querySelector('textarea').focus();
+      box.querySelector('[data-save]').onclick = async () => { const note = box.querySelector('textarea').value.trim(); if (note && await post('flag', { note })) { box.hidden = true; page.toast('Flagged.'); } };
+      return;
+    }
     n ??= play?.steve?.held ?? play?.steve?.last;
     if (n == null) return page.toast(`${his()} hasn’t done anything yet.`);
     const rows = (await api('/api/play/peek').catch(() => null))?.decisions ?? [], at = rows.findIndex(d => d.n === n), had = flagOf(n), box = $('#s-flag');
@@ -254,16 +293,19 @@ export function createSeat(page) {
   }
   const flagText = () => `I played Steve in game ${play.game.id} (data/magic/games/${play.game.id}, notes in flags.jsonl). Look at ${play.steve.flags.map(f => `#${f.n} turn ${f.turn}: ${f.move}. He said: "${f.why}". I flagged it: ${[f.kind, f.note].filter(Boolean).join(', ') || 'no note'}`).join('\n')}`;
   function log() {
-    const b = $('#s-log'), text = String(play?.seat?.log ?? ''); if (b.hidden || b.dataset.of === `${play?.game?.id}${text.length}`) return;
+    const b = $('#s-log'), text = String(play?.seat?.log ?? '');
+    if (!b.hidden && !play) b.hidden = true;
+    if (b.hidden || b.dataset.of === `${play?.game?.id}${text.length}`) return;
     b.dataset.of = `${play?.game?.id}${text.length}`; b.innerHTML = `<h3>What happened ${btn('log', '✕', 's-mini', 'aria-label="Close"')}</h3>${text.split('\n').map(l => (/^Turn/u.test(l) ? `<b>${esc(l)}</b>` : /^\s*- /u.test(l) ? `<div>${esc(l.replace(/^\s*- /u, ''))}</div>` : '')).join('') || 'Nothing yet.'}`; b.scrollTop = b.scrollHeight;
   }
   const toggleLog = () => { const b = $('#s-log'); b.hidden = !b.hidden; b.dataset.of = ''; log(); };
 
   // ---------- wiring ----------
-  const ACTS = { go: () => press('go'), alt: () => press('alt'), me: () => clickPlayer('me'), him: () => clickPlayer('him'), freeze, flag: () => openFlag(), flagto: b => openFlag(+b.dataset.n), unflag: () => { $('#s-flag').hidden = true; }, log: toggleLog,
+  const ACTS = { go: () => press('go'), alt: () => press('alt'), who: b => clickPlayer(b.dataset.to), freeze: () => (play?.pod ? null : freeze()), flag: () => openFlag(), flagto: b => openFlag(+b.dataset.n), unflag: () => { $('#s-flag').hidden = true; }, log: toggleLog,
     extra: () => tray(off), untray: () => { $('#s-tray').hidden = true; }, hide: () => { picks.hidden = true; page.redraw(); },
     every: () => post('prefs', { every: !play.prefs.every }), lands: () => { keep('playByLands', byLands() ? '' : '1'); page.redraw(); },
     concede: () => { clearTimeout(sureT); if (sure) { sure = false; void post('concede'); } else { sure = true; sureT = setTimeout(() => { sure = false; page.redraw(); }, 3000); } page.redraw(); },
+    stoptable: () => { clearTimeout(sureT); if (sure) { sure = false; page.podStop().catch(e => page.toast(e.message)); } else { sure = true; sureT = setTimeout(() => { sure = false; page.redraw(); }, 3000); } page.redraw(); },
     ready: () => post('checkin', { seat: 'guest', ready: true, ...(play.game && { heard: play.game.id }) }),
     endmatch: async () => { try { await api('/api/commander/stop', {}); } catch (e) { page.toast(e.message); } await refresh(); },
     flags: () => navigator.clipboard?.writeText(flagText()).then(() => page.toast('Copied. Paste it to Claude.'), () => page.toast('Couldn’t copy.')),
@@ -285,7 +327,7 @@ export function createSeat(page) {
     // Space only presses buttons that give nothing up, and never one that appeared under his thumb a moment ago.
     if (k === ' ') { e.preventDefault(); if (!e.repeat && controls().go?.space && Date.now() - picks.at > 350) press('go'); }
     else if (k === 'enter' && e.target.matches?.('[data-ids], [data-who]')) e.target.click();
-    else if (k === 'f') { e.preventDefault(); void openFlag(); } else if (k === 'z') void freeze(); else if (k === 'l') toggleLog();
+    else if (k === 'f') { e.preventDefault(); void openFlag(); } else if (k === 'z') void ACTS.freeze(); else if (k === 'l') toggleLog();
   });
 
   return {

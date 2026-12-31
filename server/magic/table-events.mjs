@@ -87,13 +87,15 @@ const publicSeat = p => ({ ...Object.fromEntries(PUBLIC_SEAT.filter(k => p[k] !=
 
 /**
  * The board anybody may see. Each player is drawn from the newest view that isn't their own, so a hand or a face-down card
- * can't come along by accident. `views` is a list of { name, at, board }. A player nobody else watches is drawn from their
- * own view with the hidden parts left out.
+ * can't come along by accident. `views` is a list of { name, at, board, out }. A player nobody else watches is drawn from
+ * their own view with the hidden parts left out. Somebody who is out stopped watching when they left, so their last look
+ * is only used when there is no other.
  */
 export function publicBoard(views, names) {
   const fresh = [...views].filter(v => v.board?.length).sort((a, b) => b.at - a.at);
   return names.flatMap(name => {
-    const from = fresh.find(v => v.name !== name && v.board.some(p => p.name === name)) ?? fresh.find(v => v.board.some(p => p.name === name));
+    const sees = v => v.board.some(p => p.name === name), live = fresh.filter(v => !v.out);
+    const from = live.find(v => v.name !== name && sees(v)) ?? live.find(sees) ?? fresh.find(v => v.name !== name && sees(v)) ?? fresh.find(sees);
     const p = from?.board.find(x => x.name === name);
     return p ? [publicSeat(p)] : [];
   });

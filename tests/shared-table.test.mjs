@@ -64,6 +64,11 @@ test('the public board has no hand and no name on a face-down card', () => {
   assert.equal(publicBoard(views, NAMES).length, 4);
   // The last seat still watching is drawn from its own view, still without the hand.
   assert.doesNotMatch(JSON.stringify(publicBoard([views[0]], ['Gemma'])), /secret|Angel/u);
+  // Somebody who died earlier no longer sees what happens, so the board doesn't freeze at their last look.
+  const [gemma, codex] = views.map((v, i) => ({ ...v, out: i === 1, at: i ? 1 : 9, board: v.board.map(p => ({ ...p, life: i ? 41 : 14 })) }));
+  const late = publicBoard([gemma, codex], NAMES);
+  assert.deepEqual(late.map(p => p.life), NAMES.map(() => 14));
+  assert.doesNotMatch(JSON.stringify(late.find(p => p.name === 'Gemma')), /secret|Angel|"hand"/u);
 });
 
 test('each key opens its own seat and nothing else', async t => {
@@ -169,7 +174,8 @@ test('a bridge that closed because the game ended is the end, not a failure', as
 });
 
 test('places are only given to players who were seen to leave', () => {
-  assert.deepEqual(standings({ names: NAMES, winner: 'Brad', outs: ['Codex', 'Gemma'] }).map(s => s.place), [3, 4, null, 1]);
+  assert.deepEqual(standings({ names: NAMES, winner: 'Brad', outs: ['Codex', 'Gemma'] }).map(s => s.place), [3, 4, 2, 1], 'the last to die is second even if nobody was left to see it');
+  assert.deepEqual(standings({ names: NAMES, winner: 'Brad', outs: ['Codex'] }).map(s => s.place).filter(p => p === null).length, 2, 'with two missing, nobody is guessed');
 });
 
 test('every chair is pinned the same way, and a mix that can’t be dealt says why', async () => {
@@ -187,7 +193,10 @@ test('every chair is pinned the same way, and a mix that can’t be dealt says w
   await refuse({ format: 'modern', chairs: [chair('Ann'), chair('Bob'), chair('Cat')] }, /Modern is for two/u);
   await refuse({ chairs: [chair('Gemma'), chair('Gemma')] }, /called Gemma/u);
   await refuse({ chairs: [chair('Gemma'), chair('Oss', { model: 'oss' })] }, /one local model/u);
-  await refuse({ chairs: [chair('Gemma'), chair('Brad', { plays: 'person' })] }, /can’t sit here yet/u);
+  await refuse({ chairs: [chair('Gemma'), chair('Brad', { plays: 'ghost' })] }, /needs a player/u);
+  await refuse({ chairs: [chair('Ann', { plays: 'person' }), chair('Brad', { plays: 'person' })] }, /One person/u);
+  const [me] = (await pinTable({ chairs: [chair('Brad', { plays: 'person', provider: undefined }), chair('Gemma')] }, deps)).chairs;
+  assert.deepEqual([me.person, me.harness, me.pilot.provider, me.memory.revision], [true, 'direct', 'person', 0]);
   const agents = (await pinTable({ chairs: [chair('Claude', { plays: 'agent', model: 'claude' }), chair('Codex', { plays: 'agent', harness: 'reasoning' })] }, deps)).chairs;
   assert.deepEqual(agents.map(c => [c.agent, c.harness, c.pilot.model]), [[true, 'direct', 'claude'], [true, 'reasoning', 'gemma']]);
 });
@@ -199,7 +208,7 @@ test('a table of three is told there are two opponents', () => {
 });
 
 /** Two agents playing direct, on a made-up bridge that asks each one question and then ends the game. */
-function agentsTable(t, { harness = 'direct', quietMs = 5000 } = {}) {
+function agentsTable(t, { harness = 'direct', quietMs = 5000, person = null } = {}) {
   const asked = { Ann: 0, Bob: 0 }, sent = [], over = new Set(), names = ['Ann', 'Bob'];
   const seat = name => ({
     call: async (tool, args) => {
@@ -213,7 +222,7 @@ function agentsTable(t, { harness = 'direct', quietMs = 5000 } = {}) {
     openTable: async () => ({ seats: names.map((name, i) => ({ name, url: `http://localhost:1900${i}/mcp` })), close: async () => {}, endMatch: async () => true }),
     bridgeFactory: url => seat(names[Number(/1900(\d)/u.exec(url)[1])]),
     ...(harness === 'reasoning' && { play: async o => { const r = await o.callModel({ messages: [{ role: 'user', content: 'You are Steve. Move?' }], phase: 'executor' }); sent.push([o.seatName, r.content]); return { endReason: 'game_over', winner: o.seatName === 'Ann' ? 'steve' : 'opponent', events: 1, ledger: null, totals: { think_ms: [], outcomes: {} } }; } }) });
-  return { sent, tables, ...tables.start({ chairs: names.map(name => ({ name, deck: deck(name), plays: 'x', agent: true, harness, deckFile: 'x', pilot: agentPilot('x') })) }) };
+  return { sent, tables, ...tables.start({ chairs: names.map(name => ({ name, deck: deck(name), plays: 'x', ...(name === person ? { person: true } : { agent: true }), harness, deckFile: 'x', pilot: agentPilot('x') })) }) };
 }
 
 test('two agents play direct, each from its own seat only', async t => {
@@ -225,7 +234,7 @@ test('two agents play direct, each from its own seat only', async t => {
   const id = mine('Ann').seat.prompt.id;
   assert.notEqual(id, mine('Bob').seat.prompt.id);
   await assert.rejects(() => g.tables.act(g.keys.Bob, { id, reply: { choice: 'no' } }), /passed/u);
-  await assert.rejects(() => g.tables.act(null, { id, reply: { choice: 'no' } }), /agent’s seat/u);
+  await assert.rejects(() => g.tables.act(null, { id, reply: { choice: 'no' } }), /plays by hand/u);
   await g.tables.act(g.keys.Ann, { flag: 'odd card' });
   assert.match(JSON.stringify(g.tables.view(g.operator_key).events), /odd card/u);
   assert.doesNotMatch(JSON.stringify(g.tables.view(g.keys.Bob)), /odd card/u);
@@ -263,4 +272,19 @@ test('an agent nobody seated yet has three times as long', async t => {
   assert.equal(g.tables.view(g.operator_key).seats[1].incidents.length, 0);
   await g.done;
   assert.equal(g.tables.view().table.result.counts, false);
+});
+
+test('a person has no clock, says where to stop, and sees only their own hand', async t => {
+  const g = agentsTable(t, { quietMs: 40, person: 'Ann' }), ann = () => g.tables.view(g.keys.Ann);
+  await until(() => ann().you?.seat?.prompt);
+  g.tables.sit(g.keys.Bob);
+  await until(() => g.tables.view(g.operator_key).seats[1].incidents.length);
+  assert.equal(g.tables.view(g.operator_key).seats[0].incidents.length, 0, 'the agent timed out, the person did not');
+  assert.equal(ann().table.chairs[0].person, true);
+  assert.doesNotMatch(JSON.stringify(ann()), /Bob secret/u);
+  await g.tables.act(g.keys.Ann, { prefs: { every: true, stops: ['End', 'nonsense'] } });
+  assert.deepEqual(ann().you.prefs, { every: true, stops: ['End'] });
+  await g.tables.act(g.keys.Ann, { id: ann().you.seat.prompt.id, reply: { choice: 'no' } });
+  await g.done;
+  assert.equal(g.tables.view().table.result.winner, 'Ann');
 });

@@ -12,7 +12,7 @@ import { createWorkshop, workshopDeckFile, workshopRef } from '../server/magic/w
 import { createMagicRuntime } from '../server/magic/runtime.mjs';
 import { pairSeatLaunch, STEVEN_PORT } from '../server/magic/launch.mjs';
 import { clickTargets, controlsFor, landPlan, nextTap, offTable, promptKind } from '../public/js/play-prompt.js';
-import { isBrads, marksFor, newPicks } from '../public/js/table-seat.js';
+import { isBrads, marksFor, newPicks, podPlay } from '../public/js/table-seat.js';
 import { cover, handPattern } from '../public/js/planner-cover.js';
 
 const until = async (check, what) => {
@@ -264,4 +264,17 @@ test('the planner cover hides every card in his hand, short names too, and nothi
 test('updates to the page are numbered so a late one can be ignored', () => {
   const rt = fs.readFileSync(new URL('../server/magic/runtime.mjs', import.meta.url), 'utf8');
   assert.match(rt, /seq: playSeq = Math\.max\(playSeq \+ 1, Date\.now\(\)\)/);
+});
+
+test('at a table of four every opponent is a target of their own', () => {
+  const p = { action_type: 'GAME_TARGET', message: 'Select any target', choices: [{ id: 'p1', name: 'Brad', is_you: true, target_type: 'player' }, { id: 'p2', name: 'GPT', target_type: 'player' }, { id: 'p3', name: 'Codex', target_type: 'player' }] };
+  assert.deepEqual([...clickTargets(p, { many: true })].map(([k, t]) => [k, t.key]), [['me', 'p1'], ['p:GPT', 'p2'], ['p:Codex', 'p3']]);
+  assert.equal(promptKind({ ...p, message: 'Select a starting player' }), 'start');
+  const seat = { name: 'Brad', active: 'Brad', board: [{ name: 'Brad', is_you: true, battlefield: [] }, { name: 'GPT', battlefield: [] }, { name: 'Codex', battlefield: [] }], prompt: p };
+  const view = { active: true, table: { id: 't', status: 'playing', chairs: [{ name: 'Brad', status: 'playing' }], result: null }, you: { name: 'Brad', seat, prefs: { every: false, stops: [] } } };
+  const play = podPlay(view, 'Brad');
+  assert.ok(isBrads(play));
+  assert.deepEqual([...marksFor(play).keys()], ['me', 'p:GPT', 'p:Codex']);
+  assert.equal(podPlay(view, null), null, 'nobody was dealt in, so nothing can be clicked');
+  assert.equal(podPlay({ ...view, table: { ...view.table, chairs: [{ name: 'Brad', status: 'out' }] } }, 'Brad').game.status, 'out');
 });
