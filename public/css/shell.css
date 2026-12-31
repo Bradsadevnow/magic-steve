@@ -183,6 +183,7 @@ body.shell-enabled.shell-rail-collapsed .shell-rail {
   padding: 10px 6px;
 }
 
+a.shell-nav-btn { text-decoration: none; }
 .shell-nav-btn {
   display: flex;
   align-items: center;

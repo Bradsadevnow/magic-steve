@@ -1,3 +1,4 @@
+import { createCognition } from './cognition.js';
 import { readSseEvents } from './sse.js';
 import { SteveSidebar } from './steve-sidebar.js';
 import { BehaviorControls } from './behavior-controls.js';
@@ -158,7 +159,6 @@ function sendWs(payload) {
   }
 }
 
-
 const workspace = document.getElementById('workspace');
 const conversation = document.getElementById('conversation');
 const memoryPanel = document.getElementById('memory-panel');
@@ -188,6 +188,7 @@ const workshop = workshopPanel ? new Workshop(document, {
   onDeal: table => { showView('table'); magicTable.render(table); magicTable.setScreen('mind'); },
 }) : null;
 const cognitionPanel = document.getElementById('cognition-panel');
+const cognition = createCognition({ host: document.getElementById('cognition-host') });
 const memoryDreamsPanel = document.getElementById('memory-dreams-panel');
 const behavior = new BehaviorControls(document);
 const tools = new ToolsPanel(document, {
@@ -326,6 +327,7 @@ function showView(requestedView, { skipWorkshopRefresh = false } = {}) {
   if (tablePanel) tablePanel.hidden = view !== 'table';
   magicTable.showScreen?.();   // the Planner's frame rests while its page is away
   if (cognitionPanel) cognitionPanel.hidden = view !== 'cognition';
+  cognition?.setVisible(view === 'cognition');
   if (workshopPanel) workshopPanel.hidden = view !== 'workshop';
   if (view === 'workshop') {
     steveDock.setChannel('workshop');
@@ -370,6 +372,7 @@ proposalCount.addEventListener('click', event => {
 for (const button of viewButtons) {
   button.addEventListener('click', () => showView(button.dataset.view));
 }
+for (const button of document.querySelectorAll('[data-show-view]')) button.addEventListener('click', () => showView(button.dataset.showView));
 for (const button of document.querySelectorAll('[data-open-chat]')) {
   button.addEventListener('click', () => steveDock.setChannel('chat', { focus: true }));
 }
@@ -1244,7 +1247,7 @@ syncMemorySettings();
 // The Table is home; ?view= opens another tab.
 const startParams = new URLSearchParams(window.location.search);
 const startDeck = startParams.get('view') === 'workshop' ? startParams.get('deck') : null;   // the Table's ✎ opens a deck here
-showView(startParams.get('view') || 'table', { skipWorkshopRefresh: Boolean(startDeck) });
+showView(startParams.get('view') || 'cognition', { skipWorkshopRefresh: Boolean(startDeck) });
 if (startParams.get('table')) magicTable.setScreen(startParams.get('table'));
 if (startDeck) void workshop.open(startDeck);
 

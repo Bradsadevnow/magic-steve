@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createCockpitState, WORKSPACE_BY_VIEW, WORKSPACES } from '../public/js/cockpit-state.js';
-import { buildTimelineItems } from '../public/js/cognition-workspace.js';
+import { byPlayer } from '../public/js/cognition.js';
 
 function fakeStorage() {
   const map = new Map();
@@ -22,64 +22,32 @@ function fakeChannelPair() {
   return [make(aListeners, bListeners), make(bListeners, aListeners)];
 }
 
-test('cockpit state defines the six workflow destinations and maps every legacy view', () => {
-  assert.deepEqual(WORKSPACES.map((w) => w.id), ['play', 'cognition', 'review', 'workshop', 'laboratory', 'settings']);
-  assert.equal(WORKSPACE_BY_VIEW.table, 'play');
-  assert.equal(WORKSPACE_BY_VIEW.cognition, 'cognition');
-  assert.equal(WORKSPACE_BY_VIEW['memory-dreams'], 'review');
-  assert.equal(WORKSPACE_BY_VIEW.workshop, 'workshop');
-  assert.equal(WORKSPACE_BY_VIEW.nerdstats, 'laboratory');
-  assert.equal(WORKSPACE_BY_VIEW.settings, 'settings');
+test('the cockpit has six places, and the Table opens in its own tab', () => {
+  assert.deepEqual(WORKSPACES.map((w) => w.id), ['table', 'cognition', 'review', 'workshop', 'laboratory', 'settings']);
+  assert.equal(WORKSPACES[0].href, '/stream.html');
+  for (const w of WORKSPACES.slice(1)) assert.equal(WORKSPACE_BY_VIEW[w.view], w.id);
+  assert.equal(WORKSPACE_BY_VIEW.table, 'cognition', 'the Bench’s live page belongs to Cognition');
 });
 
-test('cockpit state syncs selection context across main window and popout via BroadcastChannel', () => {
+test('the open page and the folded rail follow between tabs', () => {
   const [chanA, chanB] = fakeChannelPair();
   const main = createCockpitState({ storage: fakeStorage(), channel: chanA });
-  const popout = createCockpitState({ storage: fakeStorage(), channel: chanB });
-
-  let popoutSeen = null;
-  popout.subscribe((s) => { popoutSeen = s; });
-
-  main.update({
-    activeWorkspace: 'cognition',
-    mode: 'replay',
-    gameId: '2026-12-20_02-05-40_knowledge',
-    turn: 5,
-    decision: 48,
-    planningCall: 10,
-    ledgerRevision: 12,
-  });
-
-  assert.equal(popoutSeen?.activeWorkspace, 'cognition');
-  assert.equal(popoutSeen?.mode, 'replay');
-  assert.equal(popoutSeen?.decision, 48);
-  assert.equal(popoutSeen?.ledgerRevision, 12);
-
-  // Switching workspace preserves selected evidence.
-  main.update({ activeWorkspace: 'review' });
-  assert.equal(main.get().decision, 48);
-  assert.equal(main.get().gameId, '2026-12-20_02-05-40_knowledge');
-  assert.equal(popout.get().activeWorkspace, 'review');
-
-  // Rail collapse persists in state without touching selection.
-  main.update({ navCollapsed: true });
-  assert.equal(main.get().navCollapsed, true);
-  assert.equal(main.get().decision, 48);
-
+  const other = createCockpitState({ storage: fakeStorage(), channel: chanB });
+  let seen = null;
+  other.subscribe((s) => { seen = s; });
+  main.update({ activeWorkspace: 'workshop', navCollapsed: true, nonsense: 1 });
+  assert.deepEqual(seen, { activeWorkspace: 'workshop', navCollapsed: true });
   main.close();
-  popout.close();
+  other.close();
 });
 
-test('cognition timeline orders newest turn and decision first, with plans before same-decision choices', () => {
-  const items = buildTimelineItems({
-    plans: [
-      { n: 1, turn: 1, at_decision: 2, outcome: 'planned', trigger: { reason: 'required_context_available' } },
-      { n: 10, turn: 5, at_decision: 48, outcome: 'partial', trigger: { reason: 'scheduled_review' } },
-    ],
-    decisions: [
-      { n: 2, turn: 1, outcome: 'chose', message: 'Play spells' },
-      { n: 48, turn: 5, outcome: 'chose', message: 'Play spells' },
-    ],
+test('Cognition groups a table’s games by who planned them, and keeps the Bench apart', () => {
+  const players = byPlayer({
+    seats: [{ id: 'a~GPT~1', player: 'GPT', against: ['Craig'], won: true, live: false, started_at: '2026-12-31T16:00:00Z' }, { id: 'a~Craig~1', player: 'Craig', against: ['GPT'], won: false, live: true }],
+    games: [{ id: '2026-12-20_02-05-40_knowledge', deck: 'Elves', winner: 'steve' }],
   });
-  assert.deepEqual(items.map((x) => x.key), ['plan:10', 'dec:48', 'plan:1', 'dec:2']);
+  assert.deepEqual([...players.keys()], ['GPT', 'Craig', 'Bench']);
+  assert.match(players.get('GPT')[0].label, /vs Craig · 🏆 won/u);
+  assert.match(players.get('Craig')[0].label, /live now/u);
+  assert.equal(players.get('Bench')[0].id, '2026-12-20_02-05-40_knowledge');
 });

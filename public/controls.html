@@ -80,7 +80,7 @@
       </div>
     </header>
 
-    <main id="workspace" data-view="table">
+    <main id="workspace" data-view="cognition">
       <section id="memory-dreams-panel" class="settings memory-dreams-page" aria-labelledby="memory-dreams-title" hidden>
         <header class="memory-dreams-head">
           <h1 id="memory-dreams-title">Memory</h1>
@@ -279,14 +279,14 @@
       </section>
       </section>
 
-
-      <section id="table-panel" class="settings table-page" aria-labelledby="table-title">
+      <section id="table-panel" class="settings table-page" aria-labelledby="table-title" hidden>
         <header class="table-head">
           <div class="table-title-wrap">
-            <h2 id="table-title" class="table-title">Steve’s Mind <span class="table-sparkle" aria-hidden="true">✦</span></h2>
+            <h2 id="table-title" class="table-title">Bench, live <span class="table-sparkle" aria-hidden="true">✦</span></h2>
             <p id="table-status" class="table-status" role="status">No game yet.</p>
           </div>
           <div class="table-head-actions">
+            <button class="btn sm quiet" type="button" data-show-view="cognition">← Players’ plans</button>
             <div class="table-screen-tabs" role="group" aria-label="Table screens">
               <button id="table-screen-btn-mind" class="btn sm active" type="button" data-table-screen="mind" aria-pressed="true">🧠 Decisions</button>
               <button id="table-screen-btn-planner" class="btn sm" type="button" data-table-screen="planner" aria-pressed="false">🗺️ Planner</button>
@@ -469,9 +469,14 @@
         </div>
       </section>
 
-      <section id="cognition-panel" class="settings cognition-page" aria-label="Cognition" hidden>
-        <p class="card cognition-lock">🙈 You’re playing Steve. This opens again when the game ends.</p>
-        <div id="cognition-workspace-host"></div>
+      <section id="cognition-panel" class="settings cognition-page" aria-labelledby="cognition-title">
+        <header class="table-head">
+          <div class="table-title-wrap"><h2 id="cognition-title" class="table-title">Cognition <span class="table-sparkle" aria-hidden="true">✦</span></h2>
+            <p class="table-status">What each player was planning, move by move</p></div>
+          <div class="table-head-actions"><button class="btn sm quiet" type="button" data-show-view="table">🏋️ Bench, live</button></div>
+        </header>
+        <p class="card cognition-lock">🙈 You’re playing in the live game. This opens again when it ends.</p>
+        <div id="cognition-host" class="cog-page"></div>
       </section>
 
       <section id="nerdstats-panel" class="settings nerdstats-panel" aria-labelledby="nerdstats-title" hidden>

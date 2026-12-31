@@ -546,7 +546,7 @@ test('cockpit streams previews and thinking, keeps controls consistent, and hand
   }
   const ctx = vm.createContext({
     readSseEvents, SteveSidebar, BehaviorControls, TurnDrawer, MemoryGraph, memoryLabel,
-    MemoryConversations, appendMemoryEvidence, ConsolidationPanel, SnapshotsPanel, IdentityPanel, ToolsPanel, toolCard, MagicTable, PromptSettings: class { load() {} }, SteveDock, MagicStats, HarnessLab: class { load() {} }, Workshop: class {}, URLSearchParams, console, setTimeout, clearTimeout, setInterval, clearInterval, WebSocket: Socket,
+    MemoryConversations, appendMemoryEvidence, ConsolidationPanel, SnapshotsPanel, IdentityPanel, ToolsPanel, toolCard, MagicTable, createCognition: () => null, PromptSettings: class { load() {} }, SteveDock, MagicStats, HarnessLab: class { load() {} }, Workshop: class {}, URLSearchParams, console, setTimeout, clearTimeout, setInterval, clearInterval, WebSocket: Socket,
     // Glitter is drawn on a canvas the test page doesn't have; the cockpit only needs its calls to exist.
     initSparkle() {}, setSparkleLevel() {}, sparkleLevel: () => 'off', burstFrom() {}, fireworks() {}, sendToSky() {},
     sparklePage: page => pageSweeps.push(page.dataset.view),
@@ -642,7 +642,7 @@ test('cockpit streams previews and thinking, keeps controls consistent, and hand
   ctx.showView('nerdstats');
   assert.equal(el('memory-dreams-panel').hidden, true);
   assert.equal(el('nerdstats-panel').hidden, false);
-  assert.deepEqual(pageSweeps.slice(0, 3), ['table', 'memory-dreams', 'nerdstats'],
+  assert.deepEqual(pageSweeps.slice(0, 3), ['cognition', 'memory-dreams', 'nerdstats'],
     'the page sweep plays on navigation and skips repeat views and aliases');
   ctx.showView('settings');
   assert.equal(el('nerdstats-panel').hidden, true);

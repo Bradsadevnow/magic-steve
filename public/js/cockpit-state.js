@@ -1,26 +1,20 @@
-/**
- * Shared cockpit selection context across Play, Cognition, Review, Workshop, Laboratory, Settings,
- * and detachable popout windows (e.g. planner.html).
- *
- * Different workspaces, same underlying evidence:
- * selecting a game, turn, decision, planning call, ledger revision, or snapshot in one view
- * updates every listener in this tab and across popouts via BroadcastChannel.
- */
+/** The cockpit's pages, and which one is open. Tabs of the same cockpit stay in step through a BroadcastChannel. */
 
 const STORAGE_KEY = 'magic-steve-cockpit-state-v1';
 const CHANNEL_NAME = 'magic-steve-cockpit';
 
 export const WORKSPACES = Object.freeze([
-  { id: 'play', label: 'Play', icon: '🃏', question: "What's happening in the game?", view: 'table' },
-  { id: 'cognition', label: 'Cognition', icon: '✦', question: 'What is Steve thinking and trying to accomplish?', view: 'cognition' },
+  { id: 'table', label: 'Table', icon: '🎴', question: 'Play and watch, in its own tab.', href: '/stream.html', target: 'steve-stream' },
+  { id: 'cognition', label: 'Cognition', icon: '✦', question: 'What is this player planning, and why?', view: 'cognition' },
   { id: 'review', label: 'Review', icon: '🔍', question: 'Why did something happen, and what actually happened?', view: 'memory-dreams' },
   { id: 'workshop', label: 'Workshop', icon: '🛠', question: 'How can this deck be improved?', view: 'workshop' },
   { id: 'laboratory', label: 'Laboratory', icon: '📊', question: 'Is the architecture improving performance?', view: 'nerdstats' },
   { id: 'settings', label: 'Settings', icon: '⚙', question: 'How is the system configured?', view: 'settings' },
 ]);
 
+/** The Bench's live page is a second screen of Cognition. */
 export const WORKSPACE_BY_VIEW = Object.freeze({
-  table: 'play',
+  table: 'cognition',
   cognition: 'cognition',
   'memory-dreams': 'review',
   workshop: 'workshop',
@@ -29,16 +23,8 @@ export const WORKSPACE_BY_VIEW = Object.freeze({
 });
 
 const DEFAULT_STATE = Object.freeze({
-  activeWorkspace: 'play',
+  activeWorkspace: 'cognition',
   navCollapsed: false,
-  mode: 'live',
-  gameId: null,
-  turn: null,
-  decision: null,
-  planningCall: null,
-  ledgerRevision: null,
-  snapshotId: null,
-  inspectorTarget: null,
 });
 
 function loadInitialState() {
@@ -106,18 +92,6 @@ export function createCockpitState({ storage = globalThis.localStorage, channel 
       }
       notify(clean, 'local');
       return { ...state };
-    },
-    resetSelection() {
-      return this.update({
-        mode: 'live',
-        gameId: null,
-        turn: null,
-        decision: null,
-        planningCall: null,
-        ledgerRevision: null,
-        snapshotId: null,
-        inspectorTarget: null,
-      });
     },
     close() {
       try { bc?.close?.(); } catch { /* ignore */ }

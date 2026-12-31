@@ -42,12 +42,13 @@ import { deleteMemoryExchange, extractMemoryExchange, getMemoryExchange, listMem
 import { binTableTalk, talkAtTable } from './magic/table-talk.mjs';
 import net from 'node:net';
 import { gamesDir, listRecentGames, playedByBrad, readGameStats } from './magic/record.mjs';
+import { isSeatGame, listSeatGames, seatGameFolder, seatGameHidden } from './magic/seat-records.mjs';
 import { plannerAudit } from './magic/planner-audit.mjs';
 import { DEFAULT_TACTICAL_REVIEW, tacticalMode } from './magic/tactical-sequence.mjs';
 import { createMagicRuntime } from './magic/runtime.mjs';
 import { MAGIC_IDENTITY, magicIdentity } from './magic/identity.mjs';
 import { createCommanderRuns } from './magic/commander-runs.mjs';
-import { createTables } from './magic/tables.mjs';
+import { createTables, tablesDir } from './magic/tables.mjs';
 import { pinTable } from './magic/table-deal.mjs';
 import { embedMemoryText } from './memory-embeddings.mjs';
 import { createEpisodes } from './magic/episode.mjs';
@@ -182,7 +183,6 @@ async function buildWorkshopReferences() {
   return workshopBuild;
 }
 
-
 // 8,192 tokens lets a Brew answer be a whole pilot's guide (2026-12-14); Gemma's context is 131k, so it fits.
 const workshopModel = ({ messages }) => callChat({ messages, maxTokens: 8192, timeoutMs: 300000, enableThinking: false }, getChatConfig());
 const workshop = createWorkshop({
@@ -246,6 +246,7 @@ const commanderRuns = createCommanderRuns({
 });
 // Two to four equal chairs, each with its own brain, plan, hand, record and key (2026-12-30).
 let dealingTable = false;
+const liveTable = () => (tables.busy() ? tables.view().table?.id ?? null : null);
 const tables = createTables({
   memories: playerMemory, episodes,
   busyElsewhere: () => magic.current()?.busy || commanderRuns.busy() ? 'A game is already being played at the Table.' : null,
@@ -984,11 +985,14 @@ const server = http.createServer(async (req, res) => {
         if (what === 'choices') return sendJson(res, 200, { ok: true, pending: table.pending });
         if (what === 'plans') return sendJson(res, 200, { ok: true, ledger: table.ledger, plans: magic.history()?.plans ?? [] });
         if (what === 'observation') return sendJson(res, 200, { ok: true, observation: magic.observation() });
-        if (what === 'recent') return sendJson(res, 200, { ok: true, games: listRecentGames(gamesDir()) });
+        if (what === 'recent') return sendJson(res, 200, { ok: true, games: listRecentGames(gamesDir()), seats: listSeatGames(tablesDir(), { live: liveTable() }) });
         if (what === 'history' || what === 'planner') {
           const id = reqUrl.searchParams.get('id');
-          if (id && !/^[0-9_-]+_[a-z]+$/u.test(id)) return sendJson(res, 400, { ok: false, error: 'That is not a game id.' });
-          const history = magic.history(id || null, { includeFinalLedger: what === 'planner' });
+          const seated = id && isSeatGame(id) ? seatGameFolder(tablesDir(), id) : null;
+          if (id && !seated && !/^[0-9_-]+_[a-z]+$/u.test(id)) return sendJson(res, 400, { ok: false, error: 'That is not a game id.' });
+          if (seated && reqUrl.searchParams.get('peek') !== '1' && seatGameHidden(tablesDir(), id, liveTable())) return sendJson(res, 423, { ok: false, hidden: true, error: 'A person is playing in this game. It opens when the game ends.' });
+          const history = magic.history(seated ? null : id || null, { includeFinalLedger: what === 'planner', folder: seated });
+          if (history && seated) history.id = id;
           if (what === 'planner') {
             const selected = reqUrl.searchParams.get('n');
             if (selected != null && !/^[1-9][0-9]*$/u.test(selected)) return sendJson(res, 400, { ok: false, error: 'That is not a decision number.' });

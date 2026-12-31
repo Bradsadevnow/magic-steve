@@ -1,12 +1,8 @@
 /**
- * Phase 1 unified application shell controller.
- * Mounts the compact global status bar and collapsible left navigation rail with the six
- * workflow destinations (Play, Cognition, Review, Workshop, Laboratory, Settings) on top of
- * the existing views — zero panel removals and zero server changes.
+ * The navigation rail: the Table in its own tab, and the cockpit's pages over the existing views.
  */
 
 import { getCockpitState, WORKSPACE_BY_VIEW, WORKSPACES } from './cockpit-state.js';
-import { createCognitionWorkspace } from './cognition-workspace.js';
 
 function el(tag, className, text = '') {
   const node = document.createElement(tag);
@@ -41,23 +37,16 @@ export function initShell({ doc = document, win = window, state = getCockpitStat
   rail.append(railHead);
 
   const navButtons = new Map();
-  let cognitionMounted = null;
-  const ensureCognition = () => {
-    if (cognitionMounted) return;
-    const host = doc.getElementById('cognition-workspace-host');
-    if (host) cognitionMounted = createCognitionWorkspace({ container: host, state });
-  };
   for (const ws of WORKSPACES) {
-    const btn = el('button', 'shell-nav-btn');
-    btn.type = 'button';
+    const btn = el(ws.href ? 'a' : 'button', 'shell-nav-btn');
+    if (ws.href) { btn.href = ws.href; btn.target = ws.target; } else btn.type = 'button';
     btn.dataset.workspace = ws.id;
     btn.title = `${ws.label} — ${ws.question}`;
     btn.append(el('span', 'shell-nav-icon', ws.icon), el('span', 'shell-nav-label', ws.label));
-    btn.addEventListener('click', () => {
+    if (!ws.href) btn.addEventListener('click', () => {
       state.update({ activeWorkspace: ws.id });
       const legacyBtn = doc.querySelector(`.view-btn[data-view="${ws.view}"]`);
       if (legacyBtn) legacyBtn.click();
-      if (ws.id === 'cognition') ensureCognition();
     });
     navButtons.set(ws.id, btn);
     rail.append(btn);
@@ -73,7 +62,7 @@ export function initShell({ doc = document, win = window, state = getCockpitStat
     doc.body.classList.toggle('shell-rail-collapsed', Boolean(s.navCollapsed));
     toggleBtn.setAttribute('aria-expanded', String(!s.navCollapsed));
 
-    const active = WORKSPACES.find((w) => w.id === s.activeWorkspace) ?? WORKSPACES[0];
+    const active = WORKSPACES.find((w) => w.id === s.activeWorkspace) ?? WORKSPACES.find((w) => !w.href);
     for (const [id, btn] of navButtons) {
       const on = id === active.id;
       btn.classList.toggle('active', on);
@@ -102,7 +91,6 @@ export function initShell({ doc = document, win = window, state = getCockpitStat
   if (initialView && WORKSPACE_BY_VIEW[initialView]) {
     state.update({ activeWorkspace: WORKSPACE_BY_VIEW[initialView] }, { broadcast: false });
   }
-  if (state.get().activeWorkspace === 'cognition') ensureCognition();
   render(state.get());
   const unsubscribe = state.subscribe((next) => render(next));
 

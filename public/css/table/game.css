@@ -130,7 +130,7 @@ main#workspace[data-view="table"] { width: calc(100% - 24px); max-width: none; m
 @media (prefers-reduced-motion: reduce) { .table-lock-face { animation: none; } }
 .cognition-lock { display: none; margin: 0 0 14px; padding: 18px; text-align: center; }
 body.playing-steve .cognition-lock { display: block; }
-body.playing-steve #cognition-workspace-host { display: none; }
+body.playing-steve #cognition-host { display: none; }
 .table-planner-frame { display: block; width: 100%; height: calc(100vh - 190px); min-height: 520px; border: 1px solid #c7a0ff33; border-radius: 16px; background: #150a20; }
 .recall-memory { --recall-accent: #c7a0ff; }
 .recall-knowledge { --recall-accent: #7dd4b2; }

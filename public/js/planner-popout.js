@@ -8,7 +8,10 @@ const params = new URLSearchParams(location.search);
 const seat = params.get('seat') === 'steven' ? 'steven' : 'steve';
 const split = params.get('split') === '1';
 const embedded = params.get('embed') === '1';
-const seatName = seat === 'steven' ? 'Steven' : 'Steve';
+// One player's game from a shared table (2026-12-31): Cognition picked the player and the game, so this page doesn't ask again.
+const player = params.get('player');
+const chosen = Boolean(player && params.get('game'));
+const seatName = player || (seat === 'steven' ? 'Steven' : 'Steve');
 document.body?.classList.add('pp-seat-' + seat);
 if (embedded) document.body?.classList.add('pp-embedded');
 const unavailable = 'Unavailable in this recording.';
@@ -55,7 +58,7 @@ const pauseButton = btn('⏸ Pause', () => changePause('pause'));
 const resumeButton = btn('▶ Resume', () => changePause('resume'));
 const pauseStatus = el('span', 'pp-pause-status');
 pauseStatus.setAttribute('role', 'status');
-pauseButton.title = 'Pause at Steve’s next decision';
+pauseButton.title = `Pause at ${seatName}’s next decision`;
 pauseControls.append(pauseButton, resumeButton, pauseStatus);
 
 function renderPauseControls() {
@@ -98,6 +101,7 @@ function deepLink(game, n = null) {
   if (n != null) query.set('decision', n);
   if (seat === 'steven') query.set('seat', 'steven');
   if (embedded) query.set('embed', '1');
+  if (chosen) for (const key of ['player', 'live', 'peek']) if (params.get(key)) query.set(key, params.get(key));
   if (state.tactical !== 'both') query.set('tactical', state.tactical);
   return '/planner.html?' + query;
 }
@@ -118,6 +122,7 @@ async function load() {
   const pinned = state.pinned;
   const query = new URLSearchParams({ id: game });
   if (pinned != null) query.set('n', pinned);
+  if (params.get('peek') === '1') query.set('peek', '1');
   query.set('tactical', state.game || pinned != null || !state.live?.id ? state.tactical : 'off');
   state.loading = state.frame == null;
   state.error = null;
@@ -198,8 +203,8 @@ function header() {
   title.append(el('h1', null, `${seatName}’s Planner`), sub(seat === 'steven' ? 'Game timeline · the opponent seat' : 'Game timeline'));
   const nav = el('div', 'pp-nav');
   const selected = state.game ?? state.live?.id ?? state.games[0]?.id;
-  const live = !state.game && state.live?.active;
-  const liveButton = btn('● Live', () => select(null));
+  const live = chosen ? params.get('live') === '1' && state.pinned == null : !state.game && state.live?.active;
+  const liveButton = btn(chosen ? '● Newest' : '● Live', () => select(chosen ? state.game : null));
   liveButton.setAttribute('aria-pressed', String(Boolean(live)));
   const selectGame = el('select', 'pp-game-select');
   selectGame.setAttribute('aria-label', 'Recorded game');
@@ -214,7 +219,7 @@ function header() {
   }
   selectGame.addEventListener('change', () => select(selectGame.value));
   nav.append(el('span', 'pp-badge ' + (live ? 'live' : 'last'), state.reconnecting && live ? 'Reconnecting' : live ? 'Live' : 'Replay'),
-    liveButton, pauseControls, selectGame);
+    liveButton, ...(chosen ? [] : [pauseControls, selectGame]));
   renderPauseControls();
   if (!embedded && state.hasSteven) {
     const both = el('a', 'btn sm quiet glitter-btn pp-split-link', '⇆ Steve | Steven');
@@ -228,7 +233,7 @@ function header() {
 
 function renderOverview() {
   const selected = state.game ?? state.live?.id ?? state.games[0]?.id;
-  const live = state.live?.active;
+  const live = !chosen && state.live?.active;
   const observed = state.loadedGame === selected ? state.overview : null;
   const useLive = live || (state.live?.id === selected && state.liveLedger && observed?.source !== 'final');
   const ledger = useLive ? state.liveLedger : observed?.ledger;
@@ -464,7 +469,7 @@ function boardView(board) {
   }
   for (const seat of board) {
     const side = el('section', 'pp-seat');
-    side.append(el('h3', null, [seat.name ?? (seat.is_you ? 'Steve' : 'Seat'), seat.life != null ? seat.life + ' life' : 'life unavailable'].join(' · ')));
+    side.append(el('h3', null, [seat.name ?? (seat.is_you ? seatName : 'Seat'), seat.life != null ? seat.life + ' life' : 'life unavailable'].join(' · ')));
     const cards = el('div', 'pp-card-tags');
     if (!Array.isArray(seat.battlefield)) cards.append(sub('Battlefield unavailable.'));
     else if (!seat.battlefield.length) cards.append(sub('Empty battlefield.'));
@@ -504,7 +509,7 @@ function positionDetails(container, position) {
 
 function observations(frame) {
   const pair = el('div', 'pp-observation-grid');
-  const before = panel('Before Steve decided');
+  const before = panel(`Before ${seatName} decided`);
   if (seat !== 'steven' && Array.isArray(frame.before.board) && boardReplayRef(state.loadedGame, frame.n)) {
     const link = el('a', 'btn sm quiet', 'See it on the board');
     link.href = tableReplayHref(state.loadedGame, frame.n);
@@ -550,7 +555,7 @@ function executionView(frame) {
   }
   for (const attempt of frame.attempts) {
     const step = frame.execution.find(row => row.actor === 'steve' && row.attempt === attempt.n);
-    const details = fold('Steve’s attempt ' + attempt.n + ' · ' + human(attempt.result), true);
+    const details = fold(`${seatName}’s attempt ` + attempt.n + ' · ' + human(attempt.result), true);
     if (attempt.observation || attempt.revision != null) details.append(sub([attempt.observation, attempt.revision != null ? 'seat r' + attempt.revision : null].filter(Boolean).join(' · ')));
     details.append(el('h3', null, 'Requested'), el('pre', 'pp-record-text', payload(attempt.request)));
     if (attempt.error) details.append(el('p', 'pp-alert', attempt.error));
@@ -645,7 +650,7 @@ function trackerView(frame) {
   if (!frame.schedule && !frame.tracker && !frame.attempt && !frame.attemptsClosed?.length) return null;
   const box = panel('Task tracker', 'pp-tracker');
   if (!frame.tracker) {
-    box.append(sub('Not shown to Steve: this decision was recorded before environment 33.'));
+    box.append(sub(`Not shown to ${seatName}: this decision was recorded before environment 33.`));
   } else if (!frame.tracker.length) {
     box.append(sub('Nothing to track at this decision, so his prompt had no TASK TRACKER block.'));
   } else {
@@ -692,7 +697,7 @@ function taskStrip(t) {
   chip('ready taken', `${t.took_ready}/${t.ready_decisions}`, `Uptake ${pct(t.took_ready, t.ready_decisions)}. A baseline, not a target: a justified deferral is good play.`, 'is-ready');
   chip('deferred', `${t.deferred}`, `${t.deferred_with_reason} with a stated reason${reasons ? ` (${reasons})` : ''}.`, 'is-defer');
   chip('done, verified', `${t.completed_verified}`, `Completed by the game's own evidence. ${t.completed_with_plan} more closed when their plan completed.`, 'is-done');
-  chip('dropped by Steve', `${t.abandoned_by_steve}`, `Tasks he abandoned or invalidated himself. ${t.closed_otherwise} more were closed by the engine or a cascade.`, 'is-drop');
+  chip(`dropped by ${seatName}`, `${t.abandoned_by_steve}`, `Tasks he abandoned or invalidated himself. ${t.closed_otherwise} more were closed by the engine or a cascade.`, 'is-drop');
   chip('ahead of plan', `${t.dependency_violations}`, 'Moves that cast a task still waiting on another task.', t.dependency_violations ? 'is-early' : '');
   chip('name a task', `${t.serves_a_task}/${t.decisions_with_tasks}`, 'Decisions whose "serves" names a specific task.', 'is-serves');
   return strip;
@@ -722,7 +727,7 @@ function reasoningView(frame) {
   const execBlock = el('div', 'pp-reason-section');
   execBlock.append(el('h3', null, 'Executor · Recorded rationale'));
   if (frame.reasoning?.is_automatic) {
-    execBlock.append(sub('Automatic runtime pass — Steve was not consulted at this decision.'));
+    execBlock.append(sub(`Automatic runtime pass. ${seatName} was not asked at this decision.`));
   } else if (frame.reasoning?.rationale) {
     execBlock.append(el('p', 'pp-rationale-text', frame.reasoning.rationale));
     const meta = [
@@ -813,7 +818,7 @@ function frameView(frame) {
     intro.append(label);
   }
   body.append(intro);
-  for (const [heading, notes] of [['Tactical review Steve saw', frame.tactical],
+  for (const [heading, notes] of [[`Tactical review ${seatName} saw`, frame.tactical],
     ['Tactical review of the recorded position', frame.tactical_preview]]) {
     if (!notes) continue;
     const review = panel(heading);
@@ -830,7 +835,7 @@ function frameView(frame) {
       const { event, reason, checkpoint } = frame.sequence_transition;
       box.append(sub([human(event), reason ?? checkpoint?.do].filter(Boolean).join(' · ')));
     }
-    if (update) box.append(sub(update.error ?? update.line?.goal ?? 'Steve abandoned the line.'));
+    if (update) box.append(sub(update.error ?? update.line?.goal ?? `${seatName} abandoned the line.`));
     body.append(box);
   }
   body.append(reasoningView(frame), ...[frame.tableRead && tableReadView(frame.tableRead, { scope: `Frozen before decision #${frame.n}: what he knew, believed and intended then` })].filter(Boolean),
@@ -962,6 +967,8 @@ else startPlanner();
 
 function startPlanner() {
 render();
+// A shared table's game writes to its own folder, so a live one is read again now and then while it shows its newest move.
+if (chosen && params.get('live') === '1') setInterval(() => { if (!document.hidden && state.pinned == null) void load(); }, 20_000);
 Promise.allSettled([getJson('/api/magic/recent'), getJson('/api/magic/state')]).then(([recent, table]) => {
   if (recent.status === 'fulfilled') state.games = recent.value.games ?? [];
   if (table.status === 'fulfilled' && !liveStamp) take(table.value);

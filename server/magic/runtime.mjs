@@ -839,8 +839,8 @@ export function createMagicRuntime({
         }
       }
     },
-    history(id, { includeFinalLedger = false } = {}) {
-      const folder = id ? path.join(dir || gamesDir(), id) : game?.folder;
+    history(id, { includeFinalLedger = false, folder: at = null } = {}) {
+      const folder = at ?? (id ? path.join(dir || gamesDir(), id) : game?.folder);
       if (!folder || !fs.existsSync(folder)) return null;
       const read = (name) => (fs.existsSync(path.join(folder, name)) ? fs.readFileSync(path.join(folder, name), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
       const metaPath = path.join(folder, 'meta.json');
