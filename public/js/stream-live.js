@@ -2,7 +2,7 @@
  * What the stream tab (/stream.html) shows of a live game (2026-12-30, Brad): the server's table and play updates, turned
  * into one frame. It only reads. A duel or a pod gives the same shape, so the page has one way to draw both.
  */
-import { beefOf } from './beef-board.js';
+import { beefOf, worthIt } from './beef-board.js';
 import { classifyPermanent, isLand, stackTargets } from './permanents.js';
 import { counterWords, grown, keywords, landLines, landMana, rulesText, shortName, untold } from './card-tile.js';
 
@@ -227,10 +227,17 @@ export function podFrame(view, { hands = 'auto', marks = new Map(), mine = null 
   const said = (view.events ?? []).filter(e => e.type === 'log' || e.type === 'out').slice(-160), log = said.flatMap(e => e.type === 'out' ? { who: e.player, did: 'is out of the game 💀', line: `out ${e.player}`, x: 1, n: e.n } : deeds(` - ${e.text}`, names).map(d => ({ ...d, n: e.n }))).reduce((l, d) => { const last = l.at(-1); if (last?.line === d.line) last.x++; else l.push(d); return l; }, []).slice(-14).map(d => ({ who: names.indexOf(d.who), do: `${d.did}${d.x > 1 ? ` ×${d.x}` : ''}`, n: d.n }));
   const active = names.indexOf(state.active_player), won = names.indexOf(t.result?.winner), done = log.at(-1);
   const now = !running ? won >= 0 ? { who: won, do: 'wins the pod', why: '' } : { who: Math.max(0, active), do: 'was the last to move', why: t.error ?? 'The game stopped early.' } : done ? { who: done.who, do: done.do, why: '' } : { who: Math.max(0, active), do: 'has the turn', why: '' };
-  const beef = beefOf(view, names);
+  const beef = beefOf(view, names), talk = (t.talk ?? []).map(l => ({ who: names.indexOf(l.name), text: l.text, n: l.n, round: l.round }));
+  const deals = (t.deals ?? []).map(d => ({ ...d, a: names.indexOf(d.from), b: names.indexOf(d.to) })).filter(d => d.a >= 0 && d.b >= 0);
   const spell = running ? stack.find(s => !s.ability_text && s.name) : null;
-  return { id: t.id, pod: true, table: true, person, playing, running, players, stack: pileOf(stack, names, marks), on: active, ph: phaseIndex(state), turn: state.turn ?? null, now, log, beams: beamList(beams), talking: Boolean(t.talk), beef, talk: (t.talk ?? []).map(l => ({ who: names.indexOf(l.name), text: l.text, n: l.n, round: l.round })), score: null,
+  return { id: t.id, pod: true, table: true, person, playing, running, players, stack: pileOf(stack, names, marks), on: active, ph: phaseIndex(state), turn: state.turn ?? null, now, log, beams: beamList(beams), talking: Boolean(t.talk), beef, deals, talk, feed: feedOf(view.events, talk, beef, names), score: null,
     win: !running && won >= 0 ? { who: won, match: false } : null, pop: spell ? { id: String(spell.id ?? spell.name), n: spell.name, cost: spell.mana_cost ?? '', rules: spell.rules ?? [], who: names.indexOf(spell.owner) } : null };
+}
+/** The conversation with every change of heart in its place. Lines count by themselves, so events say where they go. */
+export function feedOf(events, talk, beef, names) {
+  const at = new Map((events ?? []).filter(e => e.type === 'talk').map(e => [e.line, e.n])), first = talk[0] ? at.get(talk[0].n) ?? 0 : 0;
+  const ends = (events ?? []).filter(e => e.type === 'deal' && e.state === 'over').map(e => ({ kind: 'over', at: e.n, n: e.n, a: names.indexOf(e.from), b: names.indexOf(e.to) })).filter(e => e.a >= 0 && e.b >= 0);
+  return [...talk.map(l => ({ kind: 'say', at: at.get(l.n) ?? Infinity, ...l })), ...beef.news.filter(worthIt).map(e => ({ kind: 'beef', at: e.n, ...e })), ...ends].filter(x => x.at >= first).sort((a, b) => a.at - b.at || a.n - b.n);
 }
 /** True while the person dealt in still has a game to play. */
 export const podPlaying = (view, person) => Boolean(person && view?.active && ['starting', 'playing'].includes(view.table?.chairs.find(c => c.name === person)?.status));

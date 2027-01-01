@@ -39,7 +39,7 @@ button, select, input { font-family: var(--label); color: var(--text); } button 
 .c.many { box-shadow: 0 0 0 calc(var(--u) * .18) var(--t, #a58fb3), calc(var(--u) * .8) calc(var(--u) * -.7) 0 calc(var(--u) * -.05) #4d3560, calc(var(--u) * 1.6) calc(var(--u) * -1.4) 0 calc(var(--u) * -.1) #3a2748, 0 calc(var(--u) * .6) calc(var(--u) * 1.8) #000b; }
 .c.atk { filter: none; rotate: 0deg; outline: calc(var(--u) * .35) solid #ff7aa8; outline-offset: calc(var(--u) * .35); } .field.b .c.atk { translate: 0 calc(var(--u) * -1.5); }
 .c.back { --t: #c9a6ff; background: radial-gradient(circle at 50% 50%, #ffd3ee 0 9%, #c778dc 11% 22%, #4a2a66 24%); } .c.new { animation: land .7s cubic-bezier(.2, 1.4, .4, 1); } @keyframes land { from { opacity: 0; scale: 1.7; filter: brightness(2.4); } }
-.c.aim, .t.aim { box-shadow: 0 0 0 calc(var(--u) * .35) #7ff0e0, 0 0 calc(var(--u) * 2.4) #7ff0e0aa; } .c.cmd { --t: var(--gold); }
+.c.aim, .band .t.aim { box-shadow: 0 0 0 calc(var(--u) * .35) #7ff0e0, 0 0 calc(var(--u) * 2.4) #7ff0e0aa; } .c.cmd { --t: var(--gold); }
 .stackbox { flex: none; } .stackbox .it { display: grid; grid-template-columns: calc(var(--u) * 6) minmax(0, 1fr); gap: calc(var(--u) * 1); margin-top: calc(var(--u) * .9); align-items: start; font-size: calc(var(--u) * 1.75); line-height: 1.3; } .stackbox .art { height: calc(var(--u) * 5); border-radius: calc(var(--u) * .8); } .stackbox b { display: block; font-weight: 750; } .stackbox small { color: #f3dff0; font-size: calc(var(--u) * 1.6); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; } .stackbox .it { cursor: help; } .stackbox .cost { white-space: nowrap; } .stackbox.spent { opacity: .72; transition: opacity .2s; } .stackbox.spent:hover { opacity: 1; } .stackbox .to { color: #7ff0e0; font-weight: 700; font-size: calc(var(--u) * 1.65); }
 #zoom { position: fixed; z-index: 40; pointer-events: none; } .counts span, .quad .ct { cursor: default; } .chip { color: var(--gold); font-weight: 700; font-size: calc(var(--u) * 1.7); line-height: 1.25; } .chip.hot { color: #7ff0e0; }
 .mid { grid-column: 1 / -1; grid-row: 3; display: flex; gap: calc(var(--u) * 1); align-items: center; justify-content: center; } .turn { font: 760 calc(var(--u) * 2.7) var(--heading-font); color: var(--gold); margin-right: calc(var(--u) * 1.6); } .ph { padding: calc(var(--u) * .6) calc(var(--u) * 1.7); border-radius: 99px; background: #1c1226cc; color: var(--muted); font-weight: 650; font-size: calc(var(--u) * 1.75); } .ph.on { background: var(--glitter-gradient); color: var(--heading-ink); }
@@ -68,18 +68,25 @@ button, select, input { font-family: var(--label); color: var(--text); } button 
 .quad .cmdn { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--c); font-size: calc(var(--u) * 1.45); } .quad .busy { animation: bob .8s infinite alternate ease-in-out; } @keyframes bob { from { translate: 0 calc(var(--u) * .3); opacity: .5; } to { translate: 0 calc(var(--u) * -.3); } }
 .quad header.take, .quad header.on { border-radius: calc(var(--u) * 1.4); } .t .own { position: absolute; inset: 22% 0 auto; text-align: center; font-size: calc(var(--u) * 2.2); filter: drop-shadow(0 1px 4px #000); z-index: 4; } .t .say { position: absolute; inset: 24% 0 auto; padding: calc(var(--u) * .3); text-align: center; gap: 0; display: block; background: #ff74c8; color: #2a0d20; font-weight: 800; font-size: calc(var(--u) * 1.25); line-height: 1.1; }
 .strip .phs { display: flex; gap: calc(var(--u) * .5); justify-content: flex-end; } .strip .ph { font-size: calc(var(--u) * 1.5); padding: calc(var(--u) * .5) calc(var(--u) * 1.1); white-space: nowrap; } .strip .pile { gap: calc(var(--u) * .8); overflow: hidden; } .strip .st { display: flex; align-items: center; gap: calc(var(--u) * .7); min-width: 0; cursor: help; } .strip .st .art { flex: none; width: calc(var(--u) * 6); height: calc(var(--u) * 4.4); border-radius: calc(var(--u) * .7); } .strip .st b { color: #fff; } .strip .st i { font-style: normal; color: #7ff0e0; font-weight: 700; }
-#stage.podded .talk .lines { justify-content: flex-end; }
-/* a pod's conversation: scrolls, newest at the bottom, and pops up over whoever said it */
-#stage.podded .said { flex: 1.5; } #stage.podded .said .lines { justify-content: flex-start; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #ff74c866 transparent; overscroll-behavior: contain; } #stage.podded .said .lines > :first-child { margin-top: auto; } #stage.podded .said .say, #stage.podded .said .rd { flex: none; } .did { font-size: .94em; }
+/* beside a pod: the stack keeps its place even when it's empty, and everything else is a tab */
+#stage.wide .stackbox { height: calc(var(--u) * 17.5); overflow: hidden; } #stage.wide .stackbox.idle { opacity: .62; } #stage.wide.roomy .stackbox, #stage.wide .stackbox:has(~ .cam) { height: calc(var(--u) * 14); }
+.tabbed { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: calc(var(--u) * .9); padding: calc(var(--u) * .9) calc(var(--u) * 1.1) calc(var(--u) * 1.1); } .tabs { display: flex; flex: none; gap: calc(var(--u) * .4); padding: calc(var(--u) * .4); border-radius: 99px; background: #0f0816b3; }
+.tab { position: relative; flex: 1 1 auto; border: 0; border-radius: 99px; padding: calc(var(--u) * .75) calc(var(--u) * .6); background: none; color: #dccbe0; font: 720 calc(var(--u) * 1.5)/1 var(--label); white-space: nowrap; transition: background .2s, color .2s; } .tab:hover { color: #fff; background: #ffffff14; } .tab[aria-selected="true"] { background: var(--glitter-gradient); color: var(--heading-ink); box-shadow: 0 0 calc(var(--u) * 1.6) #ff74c866; }
+.tab em { display: inline-block; margin-left: calc(var(--u) * .5); min-width: 1.5em; padding: calc(var(--u) * .25) calc(var(--u) * .4); border-radius: 99px; background: #ff4f7d; color: #fff; font-style: normal; font-size: .85em; animation: hop .4s cubic-bezier(.2, 1.6, .4, 1); } .tab.hot { color: #ffd1ee; }
+.tabbed .lines { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: calc(var(--u) * .9); overflow: hidden auto; padding: calc(var(--u) * .2); scrollbar-width: thin; scrollbar-color: #ff74c866 transparent; overscroll-behavior: contain; } .tabbed .lines > * { flex: none; } .tabbed .lines:is(.talk, .log) > :first-child { margin-top: auto; } .tabbed > .old { float: none; align-self: flex-end; margin-top: calc(var(--u) * -.5); }
+.say.pact { padding: calc(var(--u) * .7); border-radius: calc(var(--u) * 1.4); background: #f7d4a01f; box-shadow: inset 0 0 0 1px #f7d4a066; }
 .rd { display: flex; align-items: center; gap: calc(var(--u) * .8); color: var(--gold); font: 700 calc(var(--u) * 1.4) var(--heading-font); opacity: .8; } .rd::before, .rd::after { content: ""; flex: 1; height: 1px; background: linear-gradient(90deg, transparent, #f7d4a066, transparent); } .hush { color: var(--muted); font-size: calc(var(--u) * 1.6); }
 .old { float: right; border: 0; background: none; color: var(--muted); font: 650 calc(var(--u) * 1.4) var(--label); cursor: pointer; padding: 2px 4px; border-radius: 8px; } .old:hover, .old:focus-visible { color: #ffd1ee; }
 .bubble { position: absolute; z-index: 9; pointer-events: none; margin: calc(var(--u) * 6.2) 0 0 calc(var(--u) * 1.2); padding: calc(var(--u) * 1) calc(var(--u) * 1.6); border-radius: calc(var(--u) * 2); background: #fff4fb; color: #3a1737; font: 650 calc(var(--u) * 2)/1.3 var(--label); border: calc(var(--u) * .3) solid var(--c); box-shadow: 0 0 calc(var(--u) * 3) color-mix(in srgb, var(--c) 70%, transparent), 0 calc(var(--u) * .8) calc(var(--u) * 2) #000a; animation: hop .5s cubic-bezier(.2, 1.6, .4, 1); transform-origin: calc(var(--u) * 2) 0; overflow-wrap: anywhere; } .bubble::before { content: ""; position: absolute; left: calc(var(--u) * 1.6); top: calc(var(--u) * -1.15); width: calc(var(--u) * 1.7); height: calc(var(--u) * 1.7); background: inherit; border: inherit; border-right: 0; border-bottom: 0; rotate: 45deg; } .bubble.bye { opacity: 0; translate: 0 calc(var(--u) * -1); transition: .4s; } @keyframes hop { from { scale: .3; opacity: 0; } }
 #talkbook { position: fixed; z-index: 36; right: 14px; top: 8vh; bottom: 8vh; width: min(420px, 92vw); --u: 9px; overflow: auto; border: 1px solid var(--accent); border-radius: 20px; background: #241731fa; box-shadow: 0 16px 50px #000c, 0 0 30px #ff74c84d; padding: 15px 17px; font-size: .92rem; line-height: 1.45; } #talkbook[hidden] { display: none; } #talkbook h3 { font-size: 1.15rem; } #talkbook h4 { margin: 14px 0 6px; color: var(--gold); font: 750 1rem var(--heading-font); } #talkbook h4 small { display: block; color: var(--muted); font: 600 .8rem var(--label); } #talkbook .old { font-size: 1rem; }
-.tiles { flex: 1; overflow: hidden; display: flex; flex-direction: column; justify-content: center; gap: calc(var(--u) * .8); padding: 0 calc(var(--u) * 1); min-height: 0; } .tr { display: flex; flex-wrap: wrap; gap: calc(var(--u) * .8); }
+.tiles { flex: 1; overflow: hidden; display: flex; flex-direction: column; justify-content: space-evenly; gap: calc(var(--u) * .3); padding: calc(var(--u) * .3) calc(var(--u) * 1) calc(var(--u) * .7); min-height: 0; } .tr { display: flex; flex-wrap: wrap; justify-content: center; gap: calc(var(--u) * .8); }
+/* each kind of card in a band of its own, with its name on a thin line */
+.band { --g: #ff9ac8; } .band.o { --g: #c9a6ff; } .band.land { --g: #8ce5b6; } .gp { display: flex; align-items: center; gap: calc(var(--u) * .8); height: calc(var(--u) * 2.1); margin-bottom: calc(var(--u) * .5); font: 650 calc(var(--u) * 1.35)/1 var(--label); color: #dccbe0; white-space: nowrap; overflow: hidden; } .gp b { color: var(--g); font: 760 calc(var(--u) * 1.5)/1 var(--heading-font); } .gp::after { content: ""; flex: 1; height: 1px; background: linear-gradient(90deg, color-mix(in srgb, var(--g) 55%, transparent), transparent); } .band .t { box-shadow: 0 0 0 calc(var(--u) * .14) color-mix(in srgb, var(--g) 62%, #2a1a35), 0 calc(var(--u) * .4) calc(var(--u) * 1.1) #000b; }
+.band .t.many { box-shadow: 0 0 0 calc(var(--u) * .14) color-mix(in srgb, var(--g) 62%, #2a1a35), calc(var(--u) * .45) calc(var(--u) * -.45) 0 0 #553a69, calc(var(--u) * .9) calc(var(--u) * -.9) 0 calc(var(--u) * -.05) #3a2748, 0 calc(var(--u) * .4) calc(var(--u) * 1.1) #000b; }
 .t { position: relative; width: calc(var(--u) * var(--k)); height: calc(var(--u) * var(--k) * .68); border-radius: calc(var(--u) * .7); box-shadow: 0 0 0 calc(var(--u) * .13) #a58fb3aa, 0 calc(var(--u) * .3) calc(var(--u) * .8) #000a; font-size: calc(var(--u) * max(1.3, var(--k) * .135)); transition: filter .3s, translate .4s; } .t .art { position: absolute; inset: 0; border-radius: inherit; background-position: 50% 30%; }
 .t .n { position: absolute; inset: auto 0 0; padding: calc(var(--u) * 1.2) calc(var(--u) * .5) calc(var(--u) * .25); border-radius: inherit; background: linear-gradient(transparent, #120a1af7 58%); font-weight: 750; line-height: 1.08; color: #fff; text-shadow: 0 1px 2px #000; } .t .n span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; } .t .p { position: absolute; right: 0; top: 0; padding: calc(var(--u) * .2) calc(var(--u) * .5); border-radius: 0 calc(var(--u) * .7) 0 calc(var(--u) * .7); background: #150d1ef2; font: 850 calc(var(--u) * 1.6)/1.1 var(--label); } .t .m { position: absolute; left: 0; top: 0; padding: calc(var(--u) * .2) calc(var(--u) * .55); border-radius: calc(var(--u) * .7) 0 calc(var(--u) * .7) 0; background: var(--glitter-gradient); color: var(--heading-ink); font: 850 calc(var(--u) * 1.6)/1.1 var(--label); }
-.t.tap { filter: brightness(.5) saturate(.7); } .t.cmd { box-shadow: 0 0 0 calc(var(--u) * .25) var(--gold), 0 0 calc(var(--u) * 1.4) #f7d4a077; } .t.atk { filter: none; box-shadow: 0 0 0 calc(var(--u) * .28) #ff6fa6, 0 0 calc(var(--u) * 1.6) #ff5fa8aa; } .t.atk.away { filter: brightness(.72); box-shadow: 0 0 0 calc(var(--u) * .18) #ff6fa677; } .t.new { animation: land .7s cubic-bezier(.2, 1.4, .4, 1); } .t .e { position: absolute; right: calc(var(--u) * .3); bottom: 32%; font-size: calc(var(--u) * 1.3); }
-.quad footer { flex: 0 0 calc(var(--u) * 3.6); box-sizing: border-box; display: flex; align-items: center; gap: calc(var(--u) * .7); padding: 0 calc(var(--u) * 1) calc(var(--u) * .4); font-size: calc(var(--u) * 1.4); font-weight: 650; color: #dccbe0; white-space: nowrap; overflow: hidden; } .lb { width: calc(var(--u) * 11); height: calc(var(--u) * .8); border-radius: 9px; background: #ffffff22; overflow: hidden; } .lb i { display: block; height: 100%; background: linear-gradient(90deg, #8ce5b6, #f7d4a0); } .ul { display: inline-flex; align-items: center; gap: calc(var(--u) * .4); padding-right: calc(var(--u) * .8); border-radius: 99px; background: #ffffff14; } .ul .art { width: calc(var(--u) * 2.4); height: calc(var(--u) * 2.4); border-radius: 50%; }
+.t.tap { filter: brightness(.66) saturate(.65); rotate: 2.5deg; } .band .t.cmd { box-shadow: 0 0 0 calc(var(--u) * .25) var(--gold), 0 0 calc(var(--u) * 1.4) #f7d4a077; } .band .t.atk { filter: none; rotate: 0deg; box-shadow: 0 0 0 calc(var(--u) * .28) #ff6fa6, 0 0 calc(var(--u) * 1.6) #ff5fa8aa; } .band .t.atk.away { filter: brightness(.72); box-shadow: 0 0 0 calc(var(--u) * .18) #ff6fa677; } .t.new { animation: land .7s cubic-bezier(.2, 1.4, .4, 1); } .t .e { position: absolute; right: calc(var(--u) * .3); bottom: 32%; font-size: calc(var(--u) * 1.3); }
+.lb { width: calc(var(--u) * 11); height: calc(var(--u) * .8); border-radius: 9px; background: #ffffff22; overflow: hidden; } .lb i { display: block; height: 100%; background: linear-gradient(90deg, #8ce5b6, #f7d4a0); } .ul { display: inline-flex; align-items: center; gap: calc(var(--u) * .4); padding-right: calc(var(--u) * .8); border-radius: 99px; background: #ffffff14; } .ul .art { width: calc(var(--u) * 2.4); height: calc(var(--u) * 2.4); border-radius: 50%; }
 .strip { grid-area: 2 / 1 / 3 / -1; display: grid; grid-template-columns: auto minmax(0, 1.5fr) minmax(0, 1fr); gap: calc(var(--u) * 1.4); align-items: center; padding: 0 calc(var(--u) * 1.4); border-radius: calc(var(--u) * 1.6); background: linear-gradient(90deg, #2b1a38f2, color-mix(in srgb, var(--c) 28%, #1c1127) 45%, #1c1127f2); border: 1px solid #ffafd840; } .strip .tn { font: 760 calc(var(--u) * 2)/1.15 var(--heading-font); color: var(--gold); } .strip .tn small { display: block; color: #fff; font-size: calc(var(--u) * 1.5); }
 .now, .chat { display: flex; align-items: center; gap: calc(var(--u) * 1); min-width: 0; } .strip .face { width: calc(var(--u) * 4.2); height: calc(var(--u) * 4.2); font-size: calc(var(--u) * 2.3); border-width: 1.5px; } .now b { font: 760 calc(var(--u) * 2)/1.15 var(--heading-font); color: #fff; display: block; } .now small, .chat span { font-size: calc(var(--u) * 1.6); line-height: 1.25; color: #f3dff0; } .chat { border-left: 1px solid #ffffff26; padding-left: calc(var(--u) * 1.4); animation: up .45s; } .chat b { color: var(--c); }
 .blow { font-size: calc(var(--u) * 1.8); padding: calc(var(--u) * .7) calc(var(--u) * 1.3); } .wide .blow { font-size: calc(var(--u) * 1.7); padding: calc(var(--u) * .5) calc(var(--u) * 1.2); }
@@ -102,7 +109,6 @@ button, select, input { font-family: var(--label); color: var(--text); } button 
 <main id="setup" hidden></main>
 <div id="stage" hidden></div>
 <div id="talkbook" hidden></div>
-<div id="beefbook" hidden></div>
 <div id="sheet" role="dialog" aria-modal="true" hidden></div>
 <div id="toast" role="status" hidden></div>
 <nav id="mock" aria-label="Table views"></nav>
@@ -111,12 +117,12 @@ import { faceHtml, keywords, landChange, rich, rulesText, trimText, zoomHtml } f
 import { boardAt, identity, liveFrame, podFrame, podPlaying, replayTable } from './js/stream-live.js';
 import { createSeat, isBrads, podPlay } from './js/table-seat.js';
 import { PLAYERS } from './js/table-plan.js';
-import { beefBook, beefCard, beefTags, worthIt } from './js/beef-board.js';
+import { beefLine, beefTab, beefTags, worthIt } from './js/beef-board.js';
 import { createSetup } from './js/table-setup.js';
 import { burstFrom, initTableSparkle, sparkleLevel, victory } from './js/sparkle.js';
 const $ = s => document.querySelector(s), esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const art = n => `style="background-image:url('/api/magic/art?name=${encodeURIComponent(n).replace(/'/g, '%27')}${/\s+token$/i.test(n) ? '&amp;face=2' : ''}')"`;
-const S = { hands: 'auto', cam: false, talk: true, beef: true };
+const S = { hands: 'auto', cam: false, talk: true, beef: true, tab: null };
 const DEMO = { duel: [{ ...PLAYERS.claude, sub: 'Surprise Twins' }, { ...PLAYERS.codex, sub: 'Right of Way' }], pod: ['claude', 'codex', 'steve', 'brad'].map(k => PLAYERS[k]) };
 const face = s => `<span class="face" style="--c:${s.c}" aria-hidden="true">${s.face}</span>`;
 let toastT; const toast = t => { $('#toast').textContent = t; $('#toast').hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { $('#toast').hidden = true; }, 2600); };
@@ -189,12 +195,13 @@ function card(c, k, level) {
   if (level === 'land') { d.cost = ''; if (!says && c.mana) d.cost = c.mana; }
   return `<div data-k="${esc(k)}"${idsOf(c)}${press(c)} class="c${c.land ? ' land' : ''}${says ? ' says' : ''}${c.tap ? ' tap' : ''}${c.atk != null ? ' atk' : ''}${c.cmd ? ' cmd' : ''}${c.aim ? ' aim' : ''}${c.x > 1 && !c.land ? ' many' : ''}${c.x > 9 ? ' big' : ''}${state(c)}${key(k)}" ${atkOf(c)}>${faceHtml(says ? { ...d, lines: c.says } : c.left ? { ...d, lines: c.left } : d, says ? 'wide' : level)}${c.x > 1 ? `<div class="x">×${c.x}</div>` : ''}${c.mark?.own ? `<div class="own">${rich(c.mark.own)}</div>` : ''}</div>`;
 }
-const tile = (c, k, roomy) => { const note = c.mark?.note, d = dress(c, k), say = c.away ? `⚔ ${c.away}` : [d.kw.join(' · '), c.aura && `✨ ${c.aura}`].filter(Boolean).join(' · '); return `<div data-k="${esc(k)}"${idsOf(c)}${press(c)} class="t${c.tap ? ' tap' : ''}${c.cmd ? ' cmd' : ''}${c.atk != null ? ' atk' : ''}${c.away ? ' away' : ''}${c.aim ? ' aim' : ''}${state(c)}${key(k)}" ${atkOf(c)}><div class="art" ${art(c.art ?? c.n)}></div><div class="n"><span>${esc(c.n.split(',')[0].replace(/ Token$/, ''))}</span>${roomy && say ? `<em>${esc(say)}</em>` : ''}</div>${c.pt ? `<div class="p">${esc(c.pt)}</div>` : ''}${c.x > 1 ? `<div class="m">×${c.x}</div>` : ''}${c.on || c.aura ? `<div class="e">🔗</div>` : ''}${c.mark?.own ? `<div class="own">${rich(c.mark.own)}</div>` : ''}${note ? `<div class="say">${esc(note)}</div>` : ''}</div>`; };
+const tile = (c, k, roomy) => { const note = c.mark?.note, d = dress(c, k), say = c.away ? `⚔ ${c.away}` : [d.kw.join(' · '), c.aura && `✨ ${c.aura}`].filter(Boolean).join(' · '); return `<div data-k="${esc(k)}"${idsOf(c)}${press(c)} class="t${c.tap ? ' tap' : ''}${c.cmd ? ' cmd' : ''}${c.atk != null ? ' atk' : ''}${c.away ? ' away' : ''}${c.x > 1 ? ' many' : ''}${c.aim ? ' aim' : ''}${state(c)}${key(k)}" ${atkOf(c)}><div class="art" ${art(c.art ?? c.n)}></div><div class="n"><span>${esc(c.n.split(',')[0].replace(/ Token$/, ''))}</span>${roomy && say ? `<em>${esc(say)}</em>` : ''}</div>${c.pt ? `<div class="p">${esc(c.pt)}</div>` : ''}${c.x > 1 ? `<div class="m">×${c.x}</div>` : ''}${c.on || c.aura ? `<div class="e">🔗</div>` : ''}${c.mark?.own ? `<div class="own">${rich(c.mark.own)}</div>` : ''}${note ? `<div class="say">${esc(note)}</div>` : ''}</div>`; };
 /** The demo's ledgers grow with its four moves. Seats: 0 Claude, 1 Codex, 2 Steve, 3 Brad. */
 function demoBeef(n) {
-  const all = [{ n: 1, by: 1, who: 0, stands: 'allies', was: null, why: 'Shook on two quiet rounds', because: [{ text: fill('{0}, round 9: "Deal. Two rounds."') }], angle: 'Refuel, then crack the Stone' }, { n: 2, by: 0, who: 1, stands: 'i_owe_them', was: null, why: 'They left the Stone alone for me', because: [{ text: 'Codex, round 9: "Nobody attacks me, the Stone stays quiet."' }] },
-    { n: 3, by: 2, who: 0, stands: 'beef', was: 'even', why: 'I was polite all night and ate ten elves anyway', because: [{ text: fill('on {0}’s turn: {2} lost 20 life') }], wants: 'The whole table too scared to block', angle: 'Lathril dies first, whatever it costs' }], news = all.slice(0, [0, 2, 2, 3][n] ?? 3);
-  return { on: true, open: true, news, rows: [0, 1, 2, null].map(i => i === null ? null : news.filter(e => e.by === i).map(e => ({ ...e, round: 9 }))) };
+  const all = [{ n: 1, by: 3, who: 1, stands: 'beef', was: null, why: 'Blew up my Sol Ring on round two', because: [{ text: 'on Codex’s turn: Sol Ring was destroyed (Brad)' }] }, { n: 2, by: 1, who: 0, stands: 'allies', was: null, why: 'Shook on a quiet round', because: [{ text: fill('{0}, round 9: "Deal. One round."') }], angle: 'Refuel, then crack the Stone' },
+    { n: 3, by: 0, who: 1, stands: 'i_owe_them', was: null, why: 'They left the Stone alone for me', because: [{ text: 'Codex, round 9: "Nobody attacks me, the Stone stays quiet."' }] }, { n: 4, by: 3, who: 1, stands: 'squashed', was: 'beef', why: 'They said sorry and killed the dragon for me', because: [] },
+    { n: 5, by: 2, who: 0, stands: 'beef', was: 'even', why: 'I was polite all night and ate ten elves anyway', because: [{ text: fill('on {0}’s turn: {2} lost 20 life') }], wants: 'The whole table too scared to block', angle: 'Lathril dies first, whatever it costs' }].map(e => ({ ...e, round: e.n < 2 ? 2 : 9 })), news = all.slice(0, [1, 3, 4, 5][n] ?? 5);
+  return { on: true, open: true, news, rows: [0, 1, 2, 3].map(i => [...new Map(news.filter(e => e.by === i).map(e => [e.who, e])).values()]) };
 }
 /** A made-up move in the shape of a live frame. */
 function demoFrame(n) {
@@ -203,7 +210,7 @@ function demoFrame(n) {
   if (f.say && log.at(-1)?.text !== f.say[1]) log.push({ who: idx(f.say[0]), text: f.say[1], n: log.length + 1 });
   const src = pod ? dense ? packed(f.s) : f.s : [f.s.b, f.s.a], to = f.beam ? idx(f.beamTo ?? 'a') : null, fix = (c, i) => ({ ...c, x: c.x ?? 1, key: `${c.n}${c.token ?? ''}${i}`, atk: c.atk ? to ?? 0 : undefined });
   return { id: game, pod, running: !f.win, on: idx(f.on), ph: f.ph, turn: f.t, now: { who: idx(f.who), do: fill(f.do), why: f.why }, talk: log, beams: f.beam ? [{ to, label: f.beam }] : [], pop: f.pop ? { ...f.pop, id: `${n}`, who: idx(f.who) } : null,
-    beef: pod ? demoBeef(n) : null, score: pod ? null : { of: 3, n: 2, won: f.win ? [2, 0] : [1, 0] }, win: f.win ? { who: idx(f.win), match: true } : null,
+    beef: pod ? demoBeef(n) : null, deals: pod && n > 0 ? [{ n: 1, a: 0, b: 1, terms: 'No attacks between us, and the Stone stays quiet', state: 'on', until: { round: 10, player: st[0].name } }] : [], score: pod ? null : { of: 3, n: 2, won: f.win ? [2, 0] : [1, 0] }, win: f.win ? { who: idx(f.win), match: true } : null,
     players: src.map((s, i) => ({ ...st[i], sub: st[i].sub ?? '', life: s.life, lib: s.lib, gy: s.gy ?? s.grave, handSize: pod ? s.hand : s.hand.length, hand: pod ? [] : s.hand.map(c => shown(st[i]) ? C(c) : null),
       cr: (pod ? s.cr : s.field).map(fix), o: (pod ? s.o : []).map(fix), lands: (s.lands ?? []).map(fix), up: s.up, all: s.all, u: s.u ?? [] })) };
 }
@@ -248,19 +255,30 @@ function duelSide(f, i) {
     <div class="hand ${k}${handRow(p) > 9 ? ' open' : ''}" style="--hw:${hw.toFixed(2)}">${p.hand.map((c, h) => c ? card({ ...c, x: 1, quiet: 1 }, `h${i}${c.id || h}`, hw >= 11 ? 'full' : 'words') : '<div class="c back"></div>').join('')}</div>
     <div class="field ${k}" style="--lk:${lk.toFixed(2)}">${rows.map(r => `<div class="rowc" style="--cw:${fit.w.toFixed(2)};--ch:${fit.h.toFixed(2)};--cf:${fit.fs};min-height:0">${r.map(c => card(c, `${i}${c.key}`, fit.level)).join('')}</div>`).join('')}<div class="rowc" style="min-height:0">${lands.map(c => card(c, `${i}L${c.key}`, 'land')).join('')}</div></div>`;
 }
-/** Beside a pod: the talk, the stack and the log, his buttons when Brad was dealt in, and his camera's corner. */
-const sideOpen = f => S.cam || Boolean(f.table && (f.person || (S.talk && f.talking)));
+/** A pod always has its side: the stack, then the Beef Ledger, the talk and the log in tabs. */
+const sideOpen = f => S.cam || Boolean(f.pod);
 /** Where each player of a pod sits. A table goes clockwise from the top left, so Brad, who comes last, is bottom left. */
 const CORNERS = { 2: ['1 / 1 / 2 / 3', '3 / 1 / 4 / 3'], 3: ['1 / 1', '1 / 2', '3 / 1 / 4 / 3'], 4: ['1 / 1', '1 / 2', '3 / 2', '3 / 1'] };
 const handStrip = f => (f.table ? f.players.find(p => p.yours && p.hand.length) : null);
+/**
+ * One player's side: creatures, then what backs them up, then lands, each with its name over it. Cards take the biggest size
+ * that fits everything, so three creatures are large and thirty still show.
+ */
 function podSide(f, i) {
-  const p = f.players[i], n = f.players.length, area = f.table ? CORNERS[n]?.[i] : '', full = area?.endsWith('/ 3') && area.length > 5, board = sideOpen(f) ? 152 : 192, W = (full ? board : board / 2) - 4;
-  const held = f.table && !p.yours ? p.hand.filter(Boolean) : [], lands = p.yours ? p.lands : [], hk = Math.min(8.4, (W + .4) / Math.max(1, held.length) - .6);
-  const room = (98.2 - (handStrip(f) ? 17.6 : 0)) / 2 - 11 - (p.why ? 4.5 : 0) - (held.length ? hk * .68 + 1 : 0), lines = (list, k) => Math.ceil(list.length / Math.max(1, Math.floor((W + .8) / (k + .8)))), small = k => Math.max(5, k * .72);
-  let k = 13.5; for (; k > 4; k -= .1) if ((lines(p.cr, k) + lines(p.o, k)) * (k * .68 + .8) + lines(lands, small(k)) * (small(k) * .68 + .8) <= room) break;
-  const row = (l, size = k) => l.length ? `<div class="tr"${size === k ? '' : ` style="--k:${size.toFixed(2)}"`}>${l.map(c => tile(c, `${i}${c.key}`, size > 10.5)).join('')}</div>` : '';
+  const p = f.players[i], n = f.players.length, area = f.table ? CORNERS[n]?.[i] : '', full = area?.endsWith('/ 3') && area.length > 5, board = sideOpen(f) ? 149 : 192, W = (full ? board : board / 2) - 4.5;
+  const held = f.table && !p.yours ? p.hand.filter(Boolean) : [], hk = Math.min(8.4, (W + .4) / Math.max(1, held.length) - .6);
+  const zone = (p.zone ?? []).map(z => `<span class="ul" title="In the command zone"><span class="art" ${art(z)}></span>👑 ${esc(z.split(',')[0])}${p.tax ? ` +${p.tax * 2}` : ''}</span>`).join(''), named = p.lands.length ? '' : p.u.map(u => `<span class="ul"><span class="art" ${art(u)}></span>${esc(u)}</span>`).join('');
+  const count = l => l.reduce((t, c) => t + (c.x ?? 1), 0), groups = [['cr', 'Creatures', p.cr], ['o', 'Support', p.o], ['land', 'Lands', p.lands]].filter(([k, , l]) => l.length || (k === 'land' && (p.all || zone)));
+  const room = (98.2 - (handStrip(f) ? 17.6 : 0)) / 2 - 6.2 - (p.why ? 4.7 : 0) - (held.length ? hk * .68 + 1.2 : 0), rowsOf = (l, k) => Math.ceil(l.length / Math.max(1, Math.floor((W + .8) / (k + .8))));
+  const size = { cr: 23 }, fits = () => groups.reduce((t, [kind, , l]) => t + 2.9 + rowsOf(l, size[kind]) * (size[kind] * .68 + .8), 0) <= room, least = p.yours ? 6.4 : 5;
+  const scale = k => Object.assign(size, { cr: k, o: Math.max(4.6, k * .78), land: Math.max(least, Math.min(8.6, k * .5)) });
+  for (let k = 23; k > 4; k -= .1) { scale(k); if (fits()) break; }
+  // A full row of creatures can't grow sideways. What room is left goes to the rest.
+  for (const [kind, most] of [['land', Math.min(9, Math.max(least, size.cr))], ['o', size.cr]]) while (size[kind] < most) { size[kind] += .1; if (!fits()) { size[kind] -= .1; break; } }
+  const mana = `<span>${p.up} of ${p.all} untapped</span><span class="lb"><i style="width:${p.all ? p.up / p.all * 100 : 0}%"></i></span>`;
+  const band = ([kind, title, l]) => `<div class="band ${kind}" data-k="g${kind}" style="--k:${size[kind].toFixed(2)}"><div class="gp"><b>${title}</b>${kind === 'land' ? mana + named + zone : `<span>${count(l)}</span>`}</div>${l.length ? `<div class="tr">${l.map(c => tile(c, `${i}${kind === 'land' ? 'L' : ''}${c.key}`, size[kind] > 10.5)).join('')}</div>` : ''}</div>`;
   return `<section class="quad${f.on === i ? ' on' : ''}${p.out ? ' out' : ''}" style="--c:${p.c}${area ? `;grid-area:${area}` : ''}"><header class="${state({ mark: p.mark }).trim()}"${p.seat ? ` data-who="${esc(p.seat)}"${press({ mark: p.mark, n: p.name })}` : ''}>${face(p)}<span class="nm">${esc(p.name)}</span>${p.thinking ? '<span class="busy" title="Thinking">💭</span>' : ''}${f.table ? `<span class="cmdn">${p.place ? `${['', '🥇 1st', '2nd', '3rd', '4th'][p.place]} · ` : ''}${esc(p.sub.split(',')[0])}</span>` : ''}<span class="ct">✋ ${p.handSize}</span><span class="ct">📚 ${p.lib}</span><span class="ct"${p.grave?.length ? ` data-list="${esc(['Graveyard', ...p.grave].join('\n'))}"` : ''}>🪦 ${p.gy}</span>${p.exile?.length ? `<span class="ct" data-list="${esc(['Exile', ...p.exile].join('\n'))}">🌀 ${p.exile.length}</span>` : ''}${p.cmdr ? `<span class="ct" title="Most commander damage from one commander">👑 ${p.cmdr.n}/21</span>` : ''}${p.pool ? `<span class="ct">${rich(p.pool)}</span>` : ''}${S.beef ? beefTags(f.beef?.rows[i], j => f.players[j]) : ''}<span class="lf${hitNow(i)}" data-life="${i}">${p.life}</span></header>${p.out && f.table ? `<div class="gone">💀<b>${p.place ? ['', '1st', '2nd', '3rd', '4th'][p.place] : 'Out'}</b></div>` : ''}
-    ${p.why ? `<div class="why" title="${esc(p.why)}">${esc(p.why)}</div>` : ''}<div class="tiles" style="--k:${k.toFixed(2)}">${row(p.cr)}${row(p.o)}${row(lands, small(k))}</div>${held.length ? `<div class="held" style="--k:${hk.toFixed(2)}">${held.map((c, h) => tile({ ...c, x: 1, cmd: false }, `h${i}${c.id || h}`)).join('')}</div>` : ''}<footer>${(p.zone ?? []).map(n => `<span class="ul" title="In the command zone"><span class="art" ${art(n)}></span>👑 ${esc(n.split(',')[0])}${p.tax ? ` +${p.tax * 2}` : ''}</span>`).join('')}<span>${p.up} of ${p.all} lands untapped</span><span class="lb"><i style="width:${p.all ? p.up / p.all * 100 : 0}%"></i></span>${p.yours ? '' : p.u.map(n => `<span class="ul"><span class="art" ${art(n)}></span>${esc(n)}</span>`).join('')}</footer></section>`;
+    ${p.why ? `<div class="why" title="${esc(p.why)}">${esc(p.why)}</div>` : ''}<div class="tiles">${groups.map(band).join('')}</div>${held.length ? `<div class="held" style="--k:${hk.toFixed(2)}">${held.map((c, h) => tile({ ...c, x: 1, cmd: false }, `h${i}${c.id || h}`)).join('')}</div>` : ''}</section>`;
 }
 /** Brad's own hand, along the bottom and big enough to read. */
 function podHand(f) {
@@ -268,11 +286,10 @@ function podHand(f) {
   const hw = Math.min(20, 149 / p.hand.length - .7);
   return `<div class="hand b open" data-k="hand" style="--hw:${hw.toFixed(2)}">${p.hand.map((c, h) => card({ ...c, x: 1 }, `h${c.id || h}`, hw >= 11 ? 'full' : 'words')).join('')}</div>`;
 }
-/** The middle of a pod: whose turn, the last thing done, and the phases while Brad plays or what waits on the stack. */
+/** The middle of a pod: whose turn, the last thing done, and the phases while Brad plays or what came before it. */
 function podStrip(f, who) {
-  const w = who(f.now.who), last = f.talk.at(-1), top = f.table && f.stack[0], before = f.table && f.running ? f.log.at(-2) : null;
+  const w = who(f.now.who), last = f.talk.at(-1), before = f.table && f.running ? f.log.at(-2) : null;
   const third = f.playing ? `<div class="phs">${phases(f)}</div>`
-    : top ? (dress({ ...top, note: '' }, `s${top.key}`), `<div class="chat pile stackbox" style="--c:${who(top.who).c}"><div class="st" data-k="s${esc(top.key)}"><span class="art" ${art(top.n)}></span><span>⚡ <b>${esc(top.n)}${top.ability ? '’s ability' : ''}</b>${top.to.length ? ` <i>🎯 ${esc(top.to.join(', '))}</i>` : ''}${f.stack.length > 1 ? ` +${f.stack.length - 1} more` : ''}</span></div></div>`)
     : before ? `<div class="chat" data-k="b${before.n}" style="--c:${who(before.who).c}">${face(who(before.who))}<span><b>${esc(who(before.who).name)}</b> ${esc(before.do)}</span></div>`
     : S.talk && last ? `<div class="chat" data-k="s${last.n}" style="--c:${who(last.who).c}">${face(who(last.who))}<span><b>${esc(who(last.who).name)}</b> ${esc(last.text)}</span></div>` : '';
   return `<div class="strip" style="--c:${w.c}"><div class="tn">${roundOf(f)}<small>${esc(who(f.on).name)} · ${PH[f.ph]}</small></div><div class="now">${face(w)}<div><b>${esc(w.name)} ${esc(f.now.do)}</b><small>${quote(f.now.why)}</small></div></div>${third}</div>`;
@@ -287,15 +304,36 @@ function stackBox(f) {
   else if (lately && (lately.id !== f.id || f.turn < lately.turn)) lately = null;
   else if (lately) latelyT ??= setTimeout(letGo, LINGER);
   const now = Boolean(f.stack?.length), list = now ? f.stack : f.running ? lately?.stack ?? [] : [];
-  return !list.length ? '' : `<div class="box stackbox${now ? '' : ' spent'}"><h3>${now ? '⚡ Stack' : '✨ Last on the stack'}</h3>${list.slice(0, 4).map((s, i) => { const d = dress({ ...s, note: '' }, `s${s.key}`), cost = s.ability ? '' : rich(d.cost); return `<div class="it${state(s)}" data-k="s${esc(s.key)}"${idsOf(s)}${press(s)}><div class="art" ${art(s.n)}></div><div><b>${esc(s.n)}${s.ability ? '’s ability' : ''}${cost ? ` <span class="cost">${cost}</span>` : ''}</b>${s.to.length ? `<div class="to">🎯 ${esc(s.to.join(', '))}</div>` : ''}${i || !now ? '' : `<small>${rich(s.lines.join(' '))}</small>`}</div></div>`; }).join('')}${list.length > 4 ? `<small>+${list.length - 4} more</small>` : ''}</div>`;
+  if (!list.length) return f.pod ? '<div class="box stackbox idle"><h3>⚡ Stack</h3><div class="hush">Nothing waiting to resolve.</div></div>' : '';
+  return `<div class="box stackbox${now ? '' : ' spent'}"><h3>${now ? '⚡ Stack' : '✨ Last on the stack'}</h3>${list.slice(0, 4).map((s, i) => { const d = dress({ ...s, note: '' }, `s${s.key}`), cost = s.ability ? '' : rich(d.cost); return `<div class="it${state(s)}" data-k="s${esc(s.key)}"${idsOf(s)}${press(s)}><div class="art" ${art(s.n)}></div><div><b>${esc(s.n)}${s.ability ? '’s ability' : ''}${cost ? ` <span class="cost">${cost}</span>` : ''}</b>${s.to.length ? `<div class="to">🎯 ${esc(s.to.join(', '))}</div>` : ''}${i || !now ? '' : `<small>${rich(s.lines.join(' '))}</small>`}</div></div>`; }).join('')}${list.length > 4 ? `<small>+${list.length - 4} more</small>` : ''}</div>`;
 }
-/** What the players of a pod say, all of it, with a line for each round. It follows the newest line unless he scrolled up to read. */
-function tableTalk(f, who) {
-  let round = null;
-  const lines = f.talk.map(l => { const mark = l.round != null && l.round !== round ? `<div class="rd" data-k="r${l.round}-${l.n}">Round ${l.round}</div>` : ''; round = l.round ?? round; return `${mark}<div data-k="s${l.n}" class="say${l === f.talk.at(-1) ? ' new' : ''}" style="--c:${who(l.who).c}">${face(who(l.who))}<span><b>${esc(who(l.who).name)}</b> ${esc(l.text)}</span></div>`; }).join('');
-  return `<div class="box talk said"><h3>💬 Table talk<button class="old" data-book="1" title="What was said in earlier games">Past games</button>${f.beef?.on && S.beef ? '<button class="old" data-beefbook="1" title="How each player thinks they stand with the others">🥩 Beef Ledger</button>' : ''}</h3><div class="lines" id="talklines" tabindex="0">${lines || `<div class="hush" data-k="hush">Nobody has said anything yet.</div>`}</div>${onLive() ? mySeat.chat() : ''}</div>`;
+/** What the players of a pod say, all of it, with a line for each round and every change of heart where it happened. It follows the newest line unless he scrolled up to read. */
+function talkTab(f, who) {
+  let round = null; const feed = (f.feed ?? f.talk.map(l => ({ kind: 'say', ...l }))).filter(x => x.kind !== 'beef' || S.beef), last = feed.at(-1);
+  return feed.map(l => {
+    if (l.kind === 'beef') return beefLine(l, who);
+    if (l.kind === 'over') return `<div class="bf-line over" data-k="o${l.n}"><span>🤝 The deal between <b>${esc(who(l.a).name)}</b> and <b>${esc(who(l.b).name)}</b> is over.</span></div>`;
+    const mark = l.round != null && l.round !== round ? `<div class="rd" data-k="r${l.round}-${l.n}">Round ${l.round}</div>` : ''; round = l.round ?? round;
+    return `${mark}<div data-k="s${l.n}" class="say${/^🤝/u.test(l.text) ? ' pact' : ''}${l === last ? ' new' : ''}" style="--c:${who(l.who).c}">${face(who(l.who))}<span><b>${esc(who(l.who).name)}</b> ${esc(l.text)}</span></div>`; }).join('') || '<div class="hush" data-k="hush">Nobody has said anything yet.</div>';
 }
-const scrolledUp = () => { const e = $('#talklines'); return Boolean(e) && e.scrollHeight - e.scrollTop - e.clientHeight > 24; };
+const logTab = (f, who) => (f.log ?? []).map((l, i, all) => `<div data-k="l${l.n}" class="say${l === all.at(-1) ? ' new' : ''}" style="--c:${who(l.who).c}">${face(who(l.who))}<span><b>${esc(who(l.who).name)}</b> ${esc(l.do)}</span></div>`).join('') || '<div class="hush" data-k="hush">Nothing has happened yet.</div>';
+/** The tabs beside a pod. The one nobody is looking at counts what it has that is new. */
+function podTabs(f, who) {
+  const deals = (f.deals ?? []).map(d => ({ ...d, mine: f.playing && f.players[d.b]?.yours })), on = deals.filter(d => d.state === 'on'), still = f.players.map((p, i) => ({ ...p, i })).filter(p => !p.out), me = still.find(p => p.yours);
+  const offer = f.playing && onLive() && S.talk && f.talking && me && still.length > 2 && !on.some(d => d.a === me.i || d.b === me.i) ? still.filter(p => p !== me && !on.some(d => d.a === p.i || d.b === p.i)).map(p => p.name) : [];
+  const book = S.beef && f.beef?.on ? f.beef : null, beefy = book || offer.length || deals.some(d => d.state === 'on' || d.state === 'offered'), chatty = S.talk && (f.talking || !f.table), tabs = [beefy && ['beef', book ? '🥩 Beef Ledger' : '🤝 Deals', (book?.news ?? []).filter(worthIt).at(-1)?.n ?? 0], chatty && ['talk', '💬 Table talk', f.talk.at(-1)?.n ?? 0], ['log', '📜 Log', null]].filter(Boolean);
+  const want = S.tab ?? (f.playing && !book?.open ? 'talk' : 'beef'), tab = tabs.some(t => t[0] === want) ? want : tabs[0][0], seen = drawn.read ??= Object.fromEntries(tabs.map(t => [t[0], t[2]]));
+  const fresh = ([k, , n]) => n == null || k === tab ? 0 : k === 'beef' ? (book?.news ?? []).filter(e => worthIt(e) && e.n > (seen.beef ?? 0)).length : f.talk.filter(l => l.n > (seen.talk ?? 0)).length;
+  const bar = tabs.map(t => { const n = fresh(t); return `<button role="tab" aria-selected="${t[0] === tab}" data-k="t${t[0]}" data-tab="${t[0]}" class="tab${n ? ' hot' : ''}">${t[1]}${n ? `<em>${n}</em>` : ''}</button>`; }).join('');
+  for (const [k, , n] of tabs) if (k === tab) seen[k] = n;
+  const body = tab === 'beef' ? beefTab(book, deals, who, offer) : tab === 'talk' ? talkTab(f, who) : logTab(f, who);
+  return `<div class="box tabbed"><div class="tabs" role="tablist">${bar}</div><div class="lines ${tab}" data-k="in-${tab}" id="in-${tab}" tabindex="0">${body}</div>${tab === 'talk' && f.table ? '<button class="old" data-k="past" data-book="1" title="What was said in earlier games">Past games</button>' : ''}${onLive() ? mySeat.chat() : ''}</div>`;
+}
+document.addEventListener('click', e => { const t = e.target.closest('[data-tab]'); if (!t) return; S.tab = t.dataset.tab; again(); });
+document.addEventListener('click', e => { const b = e.target.closest('[data-offer]'), say = $('#s-say'); if (!b || !say) return; say.value = `🤝 ${b.dataset.offer}, a deal? `; say.focus(); });
+document.addEventListener('click', async e => { const b = e.target.closest('[data-shake]'); if (!b) return; b.disabled = true; try { await podAct({ deal: { with: b.dataset.shake } }); burst(b, 26); } catch (err) { toast(err.message); b.disabled = false; } });
+const LINES = '#in-talk, #in-log';
+const scrolledUp = () => { const e = $(LINES); return Boolean(e) && e.scrollHeight - e.scrollTop - e.clientHeight > 24; };
 /** A line pops up over whoever said it, long enough to read. */
 function bubble(f, who) {
   const last = f.talk.at(-1), old = drawn.said ?? 0;
@@ -308,22 +346,6 @@ function bubble(f, who) {
     $('#stage').append(b); burst(b, 7); const ms = f.playing ? 2200 + l.text.length * 25 : 3600 + l.text.length * 45; setTimeout(() => b.classList.add('bye'), ms); setTimeout(() => b.remove(), ms + 400);
   }
 }
-/** A card slams down on whoever just wrote in their Beef Ledger, long enough to read the receipt. */
-function beefPop(f, who) {
-  const news = f.beef?.news ?? [], old = drawn.beef;
-  drawn.beef = news.at(-1)?.n ?? 0;
-  if (!$('#beefbook').hidden) drawBook(f);
-  if (old == null || !S.beef || drawn.quiet) return;   // what was written before this page opened is in the book
-  for (const e of news.filter(e => e.n > old && worthIt(e)).slice(-3)) {
-    const quad = document.querySelectorAll('#board .quad')[e.by], o = $('#stage').getBoundingClientRect(), r = quad?.getBoundingClientRect(); if (!r) continue;
-    document.querySelector(`.beefpop[data-of="${e.by}"]`)?.remove();
-    const b = document.createElement('div'); b.className = `beefpop ${e.stands}`; b.dataset.of = e.by; b.style.cssText = `left:${r.left - o.left + r.width * .2}px;top:${r.bottom - o.top - 10}px;width:${r.width * .6}px`; b.innerHTML = beefCard(e, who);
-    $('#stage').append(b); burst(b, 22); const ms = 6500 + e.why.length * 30; setTimeout(() => b.classList.add('bye'), ms); setTimeout(() => b.remove(), ms + 400);
-  }
-}
-const drawBook = f => { const next = $('#beefbook').cloneNode(false); next.innerHTML = beefBook(f?.pod ? f.beef : null, i => f.players[i]); morph($('#beefbook'), next); };
-document.addEventListener('click', e => { if (!e.target.closest('[data-beefbook]')) return; const b = $('#beefbook'); b.hidden = !b.hidden; if (!b.hidden) drawBook(F); });
-document.addEventListener('keydown', e => { if (e.key === 'Escape') $('#beefbook').hidden = true; });
 /** What was said at the last tables, newest first. */
 async function talkBook() {
   const box = $('#talkbook'); if (!box.hidden) return void (box.hidden = true);
@@ -349,8 +371,8 @@ function draw(f) {
   const [me, them] = f.players, reading = scrolledUp();
   put('#side', `${f.pod ? '' : `<div class="box score"><span style="color:${me.c}">${esc(me.name)}</span><big>${f.score && f.score.of > 1 ? `${f.score.won[0]}–${f.score.won[1]}` : 'vs'}</big><span style="color:${them.c}">${esc(them.name)}</span><small>${f.score && f.score.of > 1 ? `Game ${f.score.n} · best of ${f.score.of}` : 'One game'}</small></div>
     <div class="box play" style="--c:${w.c}"><h3>${w.face} ${esc(w.name)}</h3><div class="do">${esc(f.now.do)}</div><div class="why">${quote(f.now.why)}</div></div>`}${stackBox(f)}
-    ${f.table && S.talk && f.talking ? tableTalk(f, who) : ''}${f.table ? `<div class="box talk did"><h3>📜 What happened</h3><div class="lines">${f.log.slice(S.cam ? -5 : S.talk && f.talking ? -7 : -12).map((l, i, all) => `<div data-k="l${l.n}" class="say${l === all.at(-1) ? ' new' : ''}" style="--c:${who(l.who).c}">${face(who(l.who))}<span><b>${esc(who(l.who).name)}</b> ${esc(l.do)}</span></div>`).join('')}</div></div>` : S.talk ? `<div class="box talk"><h3>💬 Table talk</h3><div class="lines">${lines.map(l => `<div data-k="s${l.n}" class="say${l === last ? ' new' : ''}" style="--c:${who(l.who).c}">${face(who(l.who))}<span><b>${esc(who(l.who).name)}</b> ${esc(l.text)}</span></div>`).join('')}</div>${onLive() ? mySeat.chat() : ''}</div>` : '<div style="flex:1"></div>'}${onLive() ? mySeat.box() : ''}${S.cam ? '<div class="box cam">Your camera<br>goes here</div>' : ''}`);
-  trimText(stage); if (!reading) { const e = $('#talklines'); if (e) e.scrollTop = e.scrollHeight; } if (f.table) bubble(f, who); if (f.pod) beefPop(f, who);
+    ${f.pod ? podTabs(f, who) : S.talk ? `<div class="box talk"><h3>💬 Table talk</h3><div class="lines">${lines.map(l => `<div data-k="s${l.n}" class="say${l === last ? ' new' : ''}" style="--c:${who(l.who).c}">${face(who(l.who))}<span><b>${esc(who(l.who).name)}</b> ${esc(l.text)}</span></div>`).join('')}</div>${onLive() ? mySeat.chat() : ''}</div>` : '<div style="flex:1"></div>'}${onLive() ? mySeat.box() : ''}${S.cam ? '<div class="box cam">Your camera<br>goes here</div>' : ''}`);
+  trimText(stage); if (!reading) { const e = $(LINES); if (e) e.scrollTop = e.scrollHeight; } if (f.table) bubble(f, who);
   if (!drawn.quiet) for (const e of [...document.querySelectorAll('#stage :is(.c, .t).new')].filter(e => !drawn.seen.get(`!${e.dataset.k}`)).slice(0, 5)) { drawn.seen.set(`!${e.dataset.k}`, 1); burst(e, 9); }
   requestAnimationFrame(() => { if (F === f) beams(f.beams); });
   if (!f.playing) pop(f.pop, who);   // while he plays, the stack beside his button says it, and nothing covers his cards
@@ -397,7 +419,7 @@ function bar() {
 let table = null, play = null, pod = null, linked = false, due = null, replay = null, places = {};
 const onLive = () => game === 'live' && !replay && !$('#stage').hidden;
 /** Every id on the board, so a choice that isn't on it gets offered in a box instead. */
-const onBoard = f => new Set(!f || f.waiting ? [] : [...f.players.flatMap(p => [...p.cr, ...p.o, ...(f.pod && !p.yours ? [] : p.lands)].flatMap(c => c.ids).concat(p.hand.map(c => c?.id))), ...f.stack.slice(0, 4).flatMap(s => s.ids)].filter(Boolean));
+const onBoard = f => new Set(!f || f.waiting ? [] : [...f.players.flatMap(p => [...p.cr, ...p.o, ...p.lands].flatMap(c => c.ids).concat(p.hand.map(c => c?.id))), ...f.stack.slice(0, 4).flatMap(s => s.ids)].filter(Boolean));
 /* A pod of equal players. The server answers whichever key it is asked with: Brad's own while he plays, so no other hand
    ever reaches this page, and the dealer's when he watches, is out, or chose to show every hand. */
 let podKey = null, badKey = null, podSaid = '', podT = null, asking = null;
@@ -455,7 +477,7 @@ function past() { clearTimeout(timer); const n = replay.observations.length; at 
 const show = n => { if (demo()) return frame(n); if (replay && game === 'live') { at = n; past(); } };
 const keep = () => { try { localStorage.setItem('magic-steve-stream', JSON.stringify(S)); } catch { /* private window */ } };
 const again = () => { keep(); void look(); demo() ? draw(demoFrame(at)) : live(); bar(); };
-document.addEventListener('click', e => { const d = e.target.closest('#mock [data-hands], #mock [data-camera], #mock [data-chatter], #mock [data-beef]')?.dataset; if (!d) return; if (d.hands) S.hands = HANDS[S.hands] ?? 'auto'; if (d.camera) S.cam = !S.cam; if (d.chatter) S.talk = !S.talk; if (d.beef) { S.beef = !S.beef; if (!S.beef) document.querySelectorAll('.beefpop').forEach(b => b.remove()); } again(); });
+document.addEventListener('click', e => { const d = e.target.closest('#mock [data-hands], #mock [data-camera], #mock [data-chatter], #mock [data-beef]')?.dataset; if (!d) return; if (d.hands) S.hands = HANDS[S.hands] ?? 'auto'; if (d.camera) S.cam = !S.cam; if (d.chatter) S.talk = !S.talk; if (d.beef) { S.beef = !S.beef; } again(); });
 function go(v) {
   if (v === 'setup' && old) return location.assign('/stream.html#setup');
   clearTimeout(timer); setup.close(); const st = v !== 'setup', ask = new URLSearchParams(location.search), want = { steve: ask.get('steve'), opp: ask.get('opp') };
@@ -478,7 +500,7 @@ function enlarge(e, far) { const list = e?.dataset.list?.split('\n'), c = !list 
 document.addEventListener('mouseover', e => { const t = e.target.closest('#stage :is([data-list], .c[data-k], .t[data-k], .stackbox [data-k]), .s-card'); if (t !== over) hover(t); });
 document.documentElement.addEventListener('mouseleave', () => hover(null));
 let rs; addEventListener('resize', () => { clearTimeout(rs); rs = setTimeout(() => { if (!$('#stage').hidden && F && !F.waiting) onLive() ? live() : draw(F); }, 200); });
-try { const kept = JSON.parse(localStorage.getItem('magic-steve-stream')); if (kept) Object.assign(S, { hands: kept.hands in HANDS ? kept.hands : 'auto', cam: kept.cam === true, talk: kept.talk !== false, beef: kept.beef !== false }); } catch { /* first visit */ }
+try { const kept = JSON.parse(localStorage.getItem('magic-steve-stream')); if (kept) Object.assign(S, { hands: kept.hands in HANDS ? kept.hands : 'auto', cam: kept.cam === true, talk: kept.talk !== false, beef: kept.beef !== false, tab: ['beef', 'talk', 'log'].includes(kept.tab) ? kept.tab : null }); } catch { /* first visit */ }
 if (old) fetch(`/api/magic/history?id=${encodeURIComponent(old)}`).then(r => r.json()).then(h => { if (h.observations?.length) replay = h; go('live'); const q = new URLSearchParams(location.search), n = Number(q.get('at')) || (replay ? boardAt(replay, Number(q.get('decision'))) : 0); if (n) { auto = false; show(n); } }); else { listen(); void look(); }
 go(TABS.some(([k]) => k === location.hash.slice(1)) ? location.hash.slice(1) : 'live');
 </script>

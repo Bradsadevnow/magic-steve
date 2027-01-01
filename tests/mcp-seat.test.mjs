@@ -49,7 +49,7 @@ test('the port answers MCP and nothing else', async t => {
   assert.deepEqual([hello.protocolVersion, hello.serverInfo.name, Object.keys(hello.capabilities)], ['2025-06-18', 'magic-table', ['tools']]);
   assert.equal((await c.rpc('initialize', { protocolVersion: '1999-01-01' })).result.protocolVersion, '2025-11-25');
   const { tools } = (await c.rpc('tools/list')).result;
-  assert.deepEqual(tools.map(x => x.name), ['take_seat', 'wait_for_question', 'answer', 'say', 'beef', 'flag', 'remember', 'concede']);
+  assert.deepEqual(tools.map(x => x.name), ['take_seat', 'wait_for_question', 'answer', 'say', 'beef', 'deal', 'flag', 'remember', 'concede']);
   assert.ok(tools.every(x => x.inputSchema.required.includes('seat_key')));
   assert.deepEqual(tools.filter(x => x.annotations.readOnlyHint).map(x => x.name), ['wait_for_question'], 'only looking is called reading');
   const status = async (where, init) => (await fetch(`http://127.0.0.1:${c.port}${where}`, init)).status;

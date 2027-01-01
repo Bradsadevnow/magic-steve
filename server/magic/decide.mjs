@@ -470,7 +470,9 @@ export const TABLE_ENV_VERSION = 40;
 // that has notes on them is told to use them. A model without notes reads what it read in 122.
 // Environment 124 (2026-12-31, Brad): at a Commander table each player keeps a Beef Ledger, how it stands with every other
 // player, read with every question and while talking (beef-ledger.mjs). With it off, every prompt is what it was in 123.
-export const ENV_VERSION = 124;
+// Environment 125 (2026-12-31, Brad), from the first Beef Ledger pod: a beef can be squashed, a player is told when its ledger has
+// fallen behind the game, and deals are a handshake with a cap: one lap, one at a time, no two in a row (table-pacts.mjs).
+export const ENV_VERSION = 125;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who

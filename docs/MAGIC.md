@@ -826,16 +826,26 @@ Files are in `data/magic/players/`, one per player, apart from Steve's own mind.
 
 ### The Beef Ledger
 
-Built December 31, 2026, environment 124 ([beef-ledger.mjs](../server/magic/beef-ledger.mjs), [D-060](DECISIONS.md)). Commander tables only. Each player keeps how it stands with every other player: **beef, even, allies, you owe them, or they owe you**, with why, what they want, and its own angle. The planner's table read is about the board; this is the social half.
+Built December 31, 2026, environment 124 ([beef-ledger.mjs](../server/magic/beef-ledger.mjs), [D-060](DECISIONS.md)). Commander tables only. Each player keeps how it stands with every other player: **beef, squashed, even, allies, you owe them, or they owe you**, with why, what they want, and its own angle. The planner's table read is about the board; this is the social half.
 
 - **It rides along.** A model reads it with every question, while planning and while talking, and may update it in the same JSON it was replying with. There are no extra calls. An agent playing direct is shown it once a round and changes it with `beef`, or the `beef` tool over MCP. An app connected before this needs to be connected again to see the tool.
-- **It needs a receipt.** Anything but "even" names a line of this game that player saw, or one of its own older notes, and the line has to concern the player it is about. The words are copied in. An entry that points at nothing is refused and its writer is told why.
+- **Beef can be squashed** (environment 125). A squashed beef stays on the board with what it was about and how it ended. It takes two: until the other player squashes its side, the board says who hasn't let it go.
+- **It says when it is behind** (environment 125). When somebody does something to a player or a deal changes after its last entry, its ledger names who and quotes the line. It asks and never writes the entry itself.
+- **It needs a receipt.** Anything but "even" and "squashed" names a line of this game that player saw, or one of its own older notes, and the line has to concern the player it is about. The words are copied in. An entry that points at nothing is refused and its writer is told why.
 - **A game line says whose turn it was, not who did it,** because that is all XMage's log says ("on GPT's turn: Codex lost 14 life"). The prompt says so.
-- **It is private.** No other player is shown it. Watching, or once he is out, Brad sees all of them on the board: a tag by each name, a card when one changes, and the book behind **🥩 Beef Ledger**. While he plays the server doesn't send them, unless he shows every hand.
+- **It is private.** No other player is shown it. Watching, or once he is out, Brad sees all of them on the board: a tag by each name, and the **🥩 Beef Ledger** tab beside the board with what is going on, what was squashed and who died with beef open. While he plays the server doesn't send them, unless he shows every hand.
 - **It decides nothing.** No score, no trigger, no correction. A receipt shows where a reason came from, never that it caused a move.
 - **It ends with the game.** The look back is told how it stood, and what should last has to become a memory.
 
 A person and an XMage bot keep none, but the others write about them. New game has a switch. Off, the prompts are those of environment 123.
+
+### Deals
+
+Built December 31, 2026, environment 125 ([table-pacts.mjs](../server/magic/table-pacts.mjs), [D-061](DECISIONS.md)). Commander tables with talk on. A deal is an offer and a handshake, both said out loud, so nothing here is secret.
+
+- **The cap:** one live deal per player. It ends after one lap of the table. The same two players then need one full lap off before they can shake again. With two players left there are no deals.
+- **How:** a model adds `deal` to its JSON, a direct agent uses `deal "name" "terms"`, an app uses the `deal` tool, and Brad picks a name under **Deals**, types the terms in the talk box, and presses **Shake on it** on an offer made to him. Only the players who were asked can accept.
+- **Nobody enforces the terms.** A deal can be broken, and that is what the ledger is for. Ordinary talk can still promise anything, but only a handshake counts as a deal on the board.
 
 ### Episode files
 
@@ -844,6 +854,8 @@ Each finished table and match with saved players leaves one file in `data/magic/
 It holds private notes, so it stays on this computer and no seat can read it. A duel records talk only when both chairs are agents or apps, because a model in Steve's chair can't hear the table there.
 
 ### The pod on the page
+
+Each player's cards are in three bands, Creatures, Support and Lands, sized to fit. On the right, the stack is on top with tabs under it: **🥩 Beef Ledger** with the deals, **💬 Table talk** with squashes and broken-off deals where they happened, and **📜 Log**. A tab nobody is looking at counts what is new.
 
 The board is the same tab as a duel (`/stream.html`): [stream-live.js](../public/js/stream-live.js) `podFrame` reads the table, and [table-seat.js](../public/js/table-seat.js) `podPlay` is the person's side.
 

@@ -230,15 +230,20 @@ function notesFrom(words, flags) {
 /** What came of them, or the question again when nothing was sent. */
 const notesSaid = out => (out.saved === undefined ? out.question ?? 'There is nothing to look back on.' : [`Remembered ${out.saved}.${out.tended ? ` Older notes: ${out.tended.kept} held, ${out.tended.merged} joined, ${out.tended.retired} let go.` : ''}`, ...out.refused, out.refused.length && !out.saved && !out.tended ? 'Correct them and send all of them again.' : 'You are done.'].join('\n'));
 /** How an agent writes in its Beef Ledger (beef-ledger.mjs). mcp-seat.mjs has a tool for it. */
-const BEEF_HOW = 'To change an entry: beef "name" beef --why "took my deal, then hit me" --because T12,L88 --wants "what they are after" --angle "what you will do about it". The second word is beef, even, allies, i_owe_them or they_owe_me. It is not a move.';
+const BEEF_HOW = 'To change an entry: beef "name" beef --why "took my deal, then hit me" --because T12,L88 --wants "what they are after" --angle "what you will do about it". The second word is beef, even, squashed, allies, i_owe_them or they_owe_me. It is not a move.';
+/** How an agent makes a deal (table-pacts.mjs). mcp-seat.mjs has a tool for it. */
+const DEAL_HOW = 'To offer one: deal "name" "what each of you does". To shake on one you were offered: deal "name". It is not a move.';
 /**
  * What an agent playing direct is told of its memories: what it sat down with once a game, and each note the game brought
  * back once. The reasoning's prompts carry both with every question instead.
  */
 async function pastOf(ask, memory, full, round = null) {
-  const { recall = '', back = [], beef = '' } = await ask().catch(() => ({})), fresh = back.filter(b => full || b.n > (memory.back ?? 0));
-  const text = [(full || !memory.recalled) && recall, ...fresh.map(b => b.text), (full || memory.beefed !== String(round)) && beef && `${beef}\n${BEEF_HOW}`].filter(Boolean).join('\n\n');
-  Object.assign(memory, { recalled: true, beefed: String(round), back: back.at(-1)?.n ?? memory.back ?? 0 });
+  const { recall = '', back = [], beef = '', due = null, deals = '' } = await ask().catch(() => ({})), fresh = back.filter(b => full || b.n > (memory.back ?? 0));
+  // The whole ledger comes once a round. In between, only what makes it out of date does, once. Deals come when they change.
+  const whole = beef && (full || memory.beefed !== String(round));
+  const text = [(full || !memory.recalled) && recall, ...fresh.map(b => b.text), whole ? `${beef}\n${BEEF_HOW}` : due && due.key !== memory.due && `${due.text}\n${BEEF_HOW}`,
+    (full || memory.dealt !== deals) && deals && `${deals}\n${DEAL_HOW}`].filter(Boolean).join('\n\n');
+  Object.assign(memory, { recalled: true, beefed: String(round), due: due?.key ?? null, dealt: deals, back: back.at(-1)?.n ?? memory.back ?? 0 });
   return text;
 }
 /**
@@ -286,6 +291,11 @@ export async function atTable({ flags, words, api, until, print = console.log, s
     const entry = { player: words[1], stands: words[2], ...Object.fromEntries(['why', 'because', 'wants', 'angle'].filter(k => flags[k] != null).map(k => [k, flags[k]])) };
     await send({ beef: [entry] });
     print(`Your Beef Ledger is updated.${asked(view) != null ? ' Your question is still open.' : ''}`);
+    return;
+  }
+  if (words[0] === 'deal') {
+    await send({ deal: { with: words[1], terms: words.slice(2).join(' ') } });
+    print(`${words.length > 2 ? 'Offered. They can shake on it, or not.' : 'Deal. It lasts one lap of the table.'}${asked(view) != null ? ' Your question is still open.' : ''}`);
     return;
   }
   if (words[0] === 'concede') await send({ concede: true });

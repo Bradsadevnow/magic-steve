@@ -22,6 +22,7 @@ const clean = text => String(text).replace(/ \[[0-9a-f]{3}\]/gu, '');
  * `cast`: [{ seat, id, name, app, deck, commander, model, person, bot }]. `events`, in order, each with `at`:
  *   { type: 'talk', line, player, text, game }     { type: 'intent', line, text }     { type: 'log', text, turn, active, game }
  *   { type: 'beef', to, player, stands, was, why, wants, angle, because, round }
+ *   { type: 'deal', deal, from, to, terms, state: 'offered' | 'on' | 'over' | 'gone', round }
  *   { type: 'came_back', seat, id, note, because }     { type: 'looked_back', seat, notes }
  */
 export function buildEpisode({ id, kind, format, started_at, finished_at, cast, result, events }) {
@@ -41,6 +42,7 @@ export function buildEpisode({ id, kind, format, started_at, finished_at, cast, 
     } else if (e.type === 'talk') beats.push({ ...beat, type: 'said', turn: e.round ?? turn, active, who: e.player, line: e.line, text: e.text, ...(meant.has(e.line) && { meant: meant.get(e.line) }) });
     else if (e.type === 'came_back') beats.push({ ...beat, type: 'remembered', turn, active, who: e.seat, memory: e.id ?? null, text: e.note, because: e.because });
     else if (e.type === 'beef') beats.push({ ...beat, type: 'beef', turn: e.round ?? turn, active, who: e.to, about: e.player, stands: e.stands, was: e.was ?? null, text: e.why, ...(e.wants && { wants: e.wants }), ...(e.angle && { angle: e.angle }), rests_on: e.because });
+    else if (e.type === 'deal' && e.state !== 'gone') beats.push({ ...beat, type: 'deal', turn: e.round ?? turn, active, who: e.from, about: e.to, text: e.terms, state: e.state, deal: e.deal });
     else if (e.type === 'looked_back') kept[e.seat] = e.notes;   // looking back again replaces it
   }
   beats.forEach((b, i) => { b.n = i + 1; });
@@ -49,7 +51,7 @@ export function buildEpisode({ id, kind, format, started_at, finished_at, cast, 
     version: EPISODE_VERSION, id, title: `${cast.map(c => c.name).join(', ').replace(/, ([^,]*)$/u, ' and $1')}: ${kind}`, kind, format, started_at, finished_at,
     seconds: Math.round((Date.parse(finished_at) - start) / 1000), cast, result, names,
     /** Beat numbers, for finding the good parts first. */
-    marks: { private_notes: pick(b => b.meant), callbacks: pick(b => b.type === 'remembered'), beef: pick(b => b.type === 'beef'), big_swings: pick(b => b.swing), knocked_out: pick(b => b.type === 'game' && /has lost the game/u.test(b.text)) },
+    marks: { private_notes: pick(b => b.meant), callbacks: pick(b => b.type === 'remembered'), beef: pick(b => b.type === 'beef'), squashed: pick(b => b.type === 'beef' && b.was && !['even', 'squashed'].includes(b.was) && ['even', 'squashed'].includes(b.stands)), deals: pick(b => b.type === 'deal' && b.state === 'on'), big_swings: pick(b => b.swing), knocked_out: pick(b => b.type === 'game' && /has lost the game/u.test(b.text)) },
     beats, kept,
   };
 }

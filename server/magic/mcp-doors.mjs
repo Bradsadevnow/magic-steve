@@ -15,8 +15,8 @@ export function tableDoor(tables) {
       if (path === '/api/table/state' && body === undefined) { tables.sit(key); return tables.view(key); }
       if (path === '/api/table/memory') return tables.memory(key, { remember: body?.remember });
       if (path !== '/api/table/act') return closed();
-      const { id, reply, content, concede, flag, say, intent, heard, beef } = body ?? {};
-      return tables.act(key, { id, reply, content, concede, flag, say, intent, heard, beef });
+      const { id, reply, content, concede, flag, say, intent, heard, beef, deal } = body ?? {};
+      return tables.act(key, { id, reply, content, concede, flag, say, intent, heard, beef, deal });
     },
   };
 }

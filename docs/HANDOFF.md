@@ -6,7 +6,14 @@ Updated December 31, 2026. Resume in the **Magic Steve** checkout on branch `age
 
 **Magic Steve v1.0, the last list (December 31).** Brad's order: the chat ledger (this one), then seats over MCP, then memory for each player (off, read-only or read and write), then polish, a launcher, keys, tests and release. MCP exposes seats and never the cockpit.
 
-**The Beef Ledger is built (December 31, environment 124), committed, not pushed; needs a server restart, no bridge change.** What it does: [The Beef Ledger](MAGIC.md#the-beef-ledger). Checked with scripted players at a real table server, and on the board in the browser with a made-up game. **Not checked:** a live pod, whether Gemma writes usable entries, and how much longer its prompts get. The pod demo on the board, broken before this, works again.
+**Squashed beef, capped deals and the new side of the board are built (December 31, environment 125), pushed; needs a server restart, no bridge change.** MCP apps must reconnect to see the `deal` tool. What it does: [the ledger](MAGIC.md#the-beef-ledger), [deals](MAGIC.md#deals), [the board](MAGIC.md#the-pod-on-the-page), [D-061](DECISIONS.md).
+- **Why:** the first pod with the ledger (`2027-01-01_02-46-52_table_c76b`, ClaudeCode won). Brad found the battlefield badly grouped, the ledger covering the game and behind it, squashed beef missing, and too many deals.
+- **Game bugs from that pod, fixed:** a play with a bad payment plan gets four tries, not two, before the game passes (ClaudeCode lost a main phase at decision 349). A Vivid land pays any color when the plan names it, like `p370:W`. A goal about a card's counters no longer reads 0 from an opponent who doesn't have the card. Talk sent beside a plan is heard.
+- **Checked:** the whole suite, and that pod replayed on the board, as a watcher and from a player's seat.
+- **Not checked:** a live pod, a Vivid land's color in real XMage (the bridge code for it is older and was only read), and whether models use deals and squashing well.
+- **Left alone:** XMage asks a "choose up to two" question again after a no. Seen once, at decision 190.
+
+**The Beef Ledger is built (December 31, environment 124), pushed; needs a server restart, no bridge change.** What it does: [The Beef Ledger](MAGIC.md#the-beef-ledger). Checked with scripted players at a real table server, and on the board in the browser with a made-up game. **Not checked:** a live pod, whether Gemma writes usable entries, and how much longer its prompts get. The pod demo on the board, broken before this, works again.
 
 **AI players are told to use their own memory (December 31, environment 123), pushed; needs a server restart, no bridge change.** The words are in every AI's invite and in the game prompts: [what players remember](MAGIC.md#what-players-remember). Brad chose this over a separate memory server and a recall display, which weren't worth building. Agents with a shell also get a notes file, since Codex's memory is off on this computer and Antigravity has no knowledge folder (committed after, not pushed). **Not checked:** a live game, and whether each app really searches or saves when told to.
 

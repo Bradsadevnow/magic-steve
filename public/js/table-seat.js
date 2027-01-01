@@ -318,7 +318,7 @@ export function createSeat(page) {
     const card = e.target.closest('[data-ids]'); if (card) return clickCard(card.dataset.ids.split(' '), card);
     const who = e.target.closest('[data-who]'); if (who) clickPlayer(who.dataset.who);
   });
-  document.addEventListener('submit', async e => { if (!e.target.matches('.s-say')) return; e.preventDefault(); const input = e.target.querySelector('input'), text = input.value.trim(); if (!text) return; input.value = ''; try { await (play?.pod ? page.podAct({ say: text }) : api('/api/play/say', { seat: 'guest', text })); } catch (x) { page.toast(x.message); input.value = text; } });
+  document.addEventListener('submit', async e => { if (!e.target.matches('.s-say')) return; e.preventDefault(); const input = e.target.querySelector('input'), text = input.value.trim(); if (!text) return; input.value = ''; try { const deal = play?.pod && /^🤝\s*(.+?), a deal\?\s*(.*)$/u.exec(text); if (deal && !deal[2]) throw new Error('Say what the deal is, after the question mark.'); await (deal ? page.podAct({ deal: { with: deal[1], terms: deal[2] } }) : play?.pod ? page.podAct({ say: text }) : api('/api/play/say', { seat: 'guest', text })); } catch (x) { page.toast(x.message); input.value = text; } });
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape') { $('#s-tray').hidden = $('#s-flag').hidden = true; if (e.target.id === 's-say') e.target.blur(); if (picks.paying || picks.pick) { picks.paying = picks.pick = null; picks.lands = []; page.redraw(); } return; }
     if (e.target.matches('textarea, input, select') || e.ctrlKey || e.metaKey || e.altKey || !page.showing()) return;

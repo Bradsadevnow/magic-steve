@@ -558,7 +558,10 @@ export function permanentCounters(rule, board) {
     }).map(card => ({ id: card.id ?? null, name: card.name, count: readCardCounters(card, rule.counter) }));
     return { seat, counts, value: counts.length ? Math.max(...counts.map(c => c.count)) : 0 };
   });
-  const best = bestSeat(rule, rows);
+  // At a pod, a seat without the card says nothing about it. Codex's Saheeli had seven loyalty and read as 0, because "at most
+  // three" took the lowest of three opponents and two of them had no Saheeli (environment 125).
+  const holders = rule.name || rule.instance ? rows.filter(row => row.counts.length) : [];
+  const best = bestSeat(rule, holders.length ? holders : rows);
   return { count: best.value, cards: best.counts, ...(rows.length > 1 && { seat: best.seat.name }) };
 }
 export const countersMet = (rule, n) => (rule.max != null ? n <= rule.max : n >= rule.min);

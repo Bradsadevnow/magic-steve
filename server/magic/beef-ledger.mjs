@@ -15,7 +15,9 @@
  */
 import { historyLines } from './player-memory.mjs';
 
-export const STANDS = { beef: 'beef', even: 'even', allies: 'allies', i_owe_them: 'you owe them', they_owe_me: 'they owe you' };
+export const STANDS = { beef: 'beef', even: 'even', allies: 'allies', i_owe_them: 'you owe them', they_owe_me: 'they owe you', squashed: 'squashed' };
+/** These two claim nothing about anybody, so they need no receipt. */
+const SETTLED = ['even', 'squashed'];
 export const LINE = 200;
 const RECEIPTS = 3, LATELY = 4;
 /** One's own draws, casts and gains say nothing about how somebody was treated. Blocks come many to an attack. */
@@ -63,16 +65,17 @@ export function createBeefLedger({ players, history, notes = () => [], onEntry =
       const who = players.find(p => p.toLowerCase() === clean(e?.player).toLowerCase()), no = why => refused.push(`${who ?? (clean(e?.player) || 'An entry')}: ${why}`);
       if (!who || who === seat) { no(`name one of ${others(seat).join(', ')} as "player".`); continue; }
       if (out.has(who)) { no('they are out of the game.'); continue; }
-      const old = mine.rows[who] ?? null, stands = clean(e.stands ?? old?.stands).toLowerCase().replace(/[\s-]+/gu, '_');
+      const old = mine.rows[who] ?? null; let stands = clean(e.stands ?? old?.stands).toLowerCase().replace(/[\s-]+/gu, '_');
       if (!Object.hasOwn(STANDS, stands)) { no(`"stands" is one of ${Object.keys(STANDS).join(', ')}.`); continue; }
+      // Only something can be squashed. With nothing between them, they are even.
+      if (stands === 'squashed' && (!old || old.stands === 'even')) stands = 'even';
       const same = old?.stands === stands, why = clean(e.why) || (same ? old.why : ''), asked = refs(e.because);
       if (!why) { no('say why, in a few words.'); continue; }
       const missing = asked.filter(r => !lines.has(r)), off = asked.filter(r => lines.has(r) && !concerns(lines.get(r), who));
       if (missing.length) { no(`there is no ${missing.join(' or ')} in what you saw.`); continue; }
       if (off.length) { no(`${off.join(' and ')} has nothing to do with ${who}.`); continue; }
       const because = asked.length ? asked.map(r => { const l = lines.get(r); return { ref: r, text: told(l), ...(l.who && { who: l.who }), ...(l.turn && { turn: l.turn }), ...(l.round && { round: l.round }), ...(l.memory && { memory: l.memory }) }; }) : same && why === old.why ? old.because : [];
-      // Being even needs no receipt. Anything else is a claim about somebody.
-      if (!because.length && stands !== 'even') { no('say what it rests on in "because", such as ["L88"] or ["T12"].'); continue; }
+      if (!because.length && !SETTLED.includes(stands)) { no('say what it rests on in "because", such as ["L88"] or ["T12"].'); continue; }
       const row = { stands, why, wants: clean(e.wants) || old?.wants || '', angle: clean(e.angle) || old?.angle || '', because };
       if (old && JSON.stringify({ ...row }) === JSON.stringify({ stands: old.stands, why: old.why, wants: old.wants, angle: old.angle, because: old.because })) continue;
       mine.rows[who] = { ...row, round, n: last(seat) };
@@ -82,6 +85,17 @@ export function createBeefLedger({ players, history, notes = () => [], onEntry =
     }
     mine.refused = refused;
     return { saved, refused };
+  }
+
+  /**
+   * What the game did between two players since the entry was written, by name: the entry may be out of date. Table talk
+   * alone doesn't count, or a chatty table would never stop asking. In the first pod three of four players let theirs lie.
+   */
+  const stale = seat => others(seat).flatMap(who => { const l = between(seat, who, kept[seat].rows[who]?.n ?? 0).findLast(l => l.ref[0] === 'L' || /^🤝 Deal,/u.test(l.text)); return l ? [{ player: who, ref: l.ref, line: told({ ...l, text: clean(l.text) }) }] : []; });
+  /** The short word about that, for a player who isn't shown the whole ledger with every question. `key` changes with the news. */
+  function due(seat) {
+    const list = stale(seat);
+    return list.length ? { key: list.map(l => l.ref).join(), text: `YOUR BEEF LEDGER IS BEHIND. Since you last wrote:\n${list.map(l => `  ${l.player}: [${l.ref}] ${l.line}`).join('\n')}\nSay where you stand now. If it is over between you, it can be squashed.` } : null;
   }
 
   /** The ledger as its owner reads it, with what happened since each entry and what can be pointed at. */
@@ -95,7 +109,9 @@ export function createBeefLedger({ players, history, notes = () => [], onEntry =
       const head = r ? `  ${who}: ${STANDS[r.stands]}${r.round ? ` (round ${r.round})` : ''}. ${r.why}${r.because.length ? ` [${r.because.map(b => b.text).join(' | ')}]` : ''}${r.wants ? `\n      What they want: ${r.wants}` : ''}${r.angle ? `\n      Your angle: ${r.angle}` : ''}` : `  ${who}: nothing written yet.`;
       return [head, ...memories, ...(since.length ? [`      ${r ? 'Since then' : 'So far'}:`, ...since] : [])];
     });
+    const behind = stale(seat).map(l => l.player);
     return ['=== YOUR BEEF LEDGER ===', 'How you stand with everybody, as you see it. Only you can read it. It is your own read and not a fact, and it never decides a move for you. Use it to bargain, threaten, collect on a favor, or pick who pays. A game line says whose turn it was, not who did it.', ...rows,
+      ...(behind.length ? [`Out of date: ${behind.join(', ')}. Something happened since you wrote that. Say where you stand now.`] : []),
       ...(mine.refused.length ? [`Your last entry wasn't kept. ${mine.refused.join(' ')}`] : [])].join('\n');
   }
 
@@ -103,10 +119,10 @@ export function createBeefLedger({ players, history, notes = () => [], onEntry =
   // Only this game's lines are named: the look back numbers them the same way.
   const closing = seat => Object.entries(kept[seat]?.rows ?? {}).map(([who, r]) => { const here = r.because.map(b => b.ref).filter(x => x[0] !== 'M'); return `  ${who}: ${STANDS[r.stands]}. ${r.why}${here.length ? ` [${here.join(', ')}]` : ''}`; }).join('\n');
 
-  return { write, block, closing, rows: seat => structuredClone(kept[seat]?.rows ?? {}), left: who => { out.add(who); } };
+  return { write, block, due, closing, rows: seat => structuredClone(kept[seat]?.rows ?? {}), left: who => { out.add(who); } };
 }
 
 /** What a model may add to the JSON it is replying with anyway. */
 export const BEEF_OFFER = `=== YOU MAY ALSO UPDATE YOUR BEEF LEDGER ===
 The same JSON may carry "beef": a list with an entry for each player whose standing with you changed, or who has nothing written yet. For example: {"beef": [{"player": "their name", "stands": "beef", "why": "took my deal, then hit me anyway", "because": ["T12", "L88"], "wants": "somebody else to deal with the elves", "angle": "offer a truce, collect later"}]}.
-"stands" is ${Object.keys(STANDS).join(', ')}. "because" names lines or memories shown in brackets above, and only "even" can go without. Leave "beef" out when nothing changed. It is never a move.`;
+"stands" is ${Object.keys(STANDS).join(', ')}. "because" names lines or memories shown in brackets above, and only "even" and "squashed" can go without. "squashed" ends a beef, a debt or an alliance: say how in "why", and say it out loud if they should know. Leave "beef" out when nothing changed. It is never a move.`;

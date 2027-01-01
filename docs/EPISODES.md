@@ -23,7 +23,7 @@ One finished game as a story, for programs outside Magic Steve: animation, voice
 | `names` | From `seat` to the player's name |
 | `result` | `winner` (a seat, or null when a match stopped level), `score` by seat for a match, `standings` for a table. The one that doesn't apply is null |
 | `beats` | Everything worth telling, in order |
-| `marks` | Beat numbers for finding the good parts: `private_notes`, `callbacks`, `beef`, `big_swings`, `knocked_out` |
+| `marks` | Beat numbers for finding the good parts: `private_notes`, `callbacks`, `beef`, `squashed` (also in `beef`), `deals`, `big_swings`, `knocked_out` |
 | `kept` | By seat, what each player chose to remember. A player that kept nothing may be missing |
 
 **`cast`:** `seat` (the name this game used), `id` (permanent, so the same character in every episode; null for a bot), `name`, `app`, `model`, `deck`, `commander`, and `person: true` or `bot: true` when they are one. Tie voices and models to `id`, never to `name`: names can change.
@@ -37,7 +37,7 @@ Every beat has `n` (its number, from 1), `type`, `at` (clock time), `t` (seconds
 | `said` | `who`, `line` (its number in this game's table talk), `text`, and `meant`: the speaker's private reason, when they gave one |
 | `game` | `text`, and `swing`: life lost at once, when it was 8 or more. Draws, lands, mana and single blocks are left out |
 | `remembered` | `who`, `memory` (the note's ID), `text` (the note), `because` (what brought it back) |
-| `beef` | A change in one player's [Beef Ledger](MAGIC.md#the-beef-ledger): `who` wrote it, `about` whom, `stands` (`beef`, `even`, `allies`, `i_owe_them`, `they_owe_me`), `was` (the same, or null the first time), `text` (why), `rests_on` (each with `ref` and `text`; `memory` when it is an older note's ID), and `wants` and `angle` when given. Private, like `meant` |
+| `beef` | A change in one player's [Beef Ledger](MAGIC.md#the-beef-ledger): `who` wrote it, `about` whom, `stands` (`beef`, `squashed`, `even`, `allies`, `i_owe_them`, `they_owe_me`), `was` (the same, or null the first time), `text` (why), `rests_on` (each with `ref` and `text`; `memory` when it is an older note's ID), and `wants` and `angle` when given. Private, like `meant` |
 
 `who`, `about` and `active` are seats.
 

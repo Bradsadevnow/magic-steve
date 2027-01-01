@@ -536,7 +536,17 @@ export function checkPayment(reply, p) {
         wire.push(`${id}:${color}`);
         continue;
       }
-      const pip = fits.length > 1 && !color ? ` Name the color it should make, like "${id}:${fits[0].produces[0]}".` : fits.length === 1 ? ` At this point in the plan it can only pay {${fits[0].produces[0]}}: name it "${id}:${fits[0].produces[0]}".` : '';
+      // Environment 125: a Vivid land makes its own color, or any color for a charge counter. When he names a color that is still
+      // owed and only the counter ability makes it, XMage has one ability to use, then asks the color, which the bridge answers
+      // with his. (ClaudeCode lost a whole main phase to this, 2027-01-01_02-46-52 #349.)
+      const spends = c => liveManaAbilities(card, board).filter(a => /^\{T\}, Remove a [\w/+-]+ counter from [^,:]+$/u.test(a.cost) && !a.unavailable && !a.sacrifice && !a.uncertain && a.options?.some(o => o.length === 1 && o[0] === c)).length === 1;
+      if (color && !fits.length && unpaid.includes(color) && spends(color)) {
+        produced.push(color);
+        perEntry.push([color]);
+        wire.push(`${id}:${color}`);
+        continue;
+      }
+      const pip = fits.length > 1 && !color ? ` Name the color it should make, like "${id}:${fits[0].produces[0]}".` : fits.length === 1 ? ` At this point in the plan it can only pay {${fits[0].produces[0]}}: name it "${id}:${fits[0].produces[0]}".` : !color && unpaid.some(spends) ? ` Name the color to spend a counter for, like "${id}:${unpaid.find(spends)}".` : '';
       return bad('unsupported', `${source.reason}.${pip} Move it to where it pays an unpaid colored pip, name other sources, or leave mana_plan out to let auto-tap use it.`);
     }
     // Environment 107: Mox Opal, Mox Amber and the like make a color he names. The bridge answers XMage's color question with it.

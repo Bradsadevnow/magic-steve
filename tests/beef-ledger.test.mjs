@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { beefBook, beefCard, beefOf, beefTags, worthIt } from '../public/js/beef-board.js';
+import { beefLine, beefOf, beefStory, beefTab, beefTags, worthIt } from '../public/js/beef-board.js';
 import { mcpInvite, planGame, fresh, tableInvite } from '../public/js/table-plan.js';
 import { createBeefLedger } from '../server/magic/beef-ledger.mjs';
 import { parseReply, validateReply } from '../server/magic/decide.mjs';
@@ -98,12 +98,30 @@ test('the look back is told how it stood, and the episode keeps every turn of it
   const { who: by, about, stands, was, text, rests_on, turn } = ep.beats[0]; assert.deepEqual([by, about, stands, was, text, rests_on[0].ref, turn, ep.marks.beef], ['Claude', 'Codex', 'beef', 'allies', 'Hit me', 'L2', 4, [1]]);
 });
 
+test('a beef can be squashed, and a player hears when its ledger has fallen behind', () => {
+  const l = ledger(), put = (stands, more) => l.write('Claude', { player: 'Codex', stands, why: 'x', ...more }, { round: 4 });
+  put('squashed'); assert.equal(l.rows('Claude').Codex.stands, 'even', 'there was nothing to squash');
+  put('beef', { why: 'Hit me', because: 'L2' }); assert.equal(l.due('Claude').key, 'L4', 'only GPT is news'); put('squashed', { why: 'They said sorry' });
+  assert.deepEqual(l.heard.map(e => [e.was, e.stands]), [[null, 'even'], ['even', 'beef'], ['beef', 'squashed']]); assert.match(l.block('Claude'), /Codex: squashed/u);
+  l.write('Claude', { player: 'GPT', stands: 'even', why: 'x' }); assert.equal(l.due('Claude'), null);
+  l.events.push({ n: 5, type: 'talk', line: 2, player: 'Codex', text: 'Claude, nice board', round: 5 }); assert.equal(l.due('Claude'), null, 'talk alone is no news');
+  l.events.push({ n: 6, type: 'log', text: 'Claude lost 9 life', turn: 18, active: 'Codex' }); assert.match(l.due('Claude').text, /Codex: \[L6\]/u); assert.match(l.block('Claude'), /Out of date: Codex\./u);
+});
+
+test('the tab tells what is going on, what was squashed and how, and what somebody died with', () => {
+  const who = i => ({ name: ['A', 'B', 'C'][i], out: i === 2 }), ev = (n, by, to, stands, was, why) => ({ n, by, who: to, stands, was, why, round: n });
+  const news = [ev(1, 0, 1, 'beef', null, 'ate my elf'), ev(2, 1, 0, 'beef', null, 'started it'), ev(3, 0, 2, 'beef', null, 'stole my ring'), ev(4, 0, 1, 'squashed', 'beef', 'bought me a new elf')], rows = [[{ ...news[3] }, { ...news[2] }], [{ ...news[1] }], []];
+  const s = beefStory({ news, rows }, who); assert.deepEqual([s.live.map(r => r.n), s.grave.map(r => r.n), s.squashed.map(r => [r.about, r.why, r.both])], [[2], [3], [['ate my elf', 'bought me a new elf', false]]]);
+  const html = beefTab({ on: true, open: true, news, rows }, [], who); assert.match(html, /B hasn’t let it go/u); assert.match(html, /C died with this open/u);
+  rows[1][0] = ev(5, 1, 0, 'squashed', 'beef', 'fine'); assert.ok(beefStory({ news: [...news, rows[1][0]], rows }, who).squashed.every(r => r.both));
+});
+
 test('the board draws it safely, and New game and the invites know it', () => {
   const who = i => ({ name: ['<b>A', 'B'][i], c: '#fff', face: 'x' }), e = { by: 0, who: 1, stands: 'beef', was: null, why: '<img>', because: [{ text: '<i>' }] };
-  const html = beefTags([e, { ...e, stands: 'even' }], who) + beefCard(e, who) + beefBook({ on: true, open: true, rows: [[e], null] }, who);
+  const html = beefTags([e, { ...e, stands: 'even' }, { ...e, stands: 'squashed' }], who) + beefLine(e, who) + beefTab({ on: true, open: true, rows: [[e], null], news: [] }, [], who);
   assert.doesNotMatch(html, /<img>|<i>\s*<|<b>A/u); assert.equal(html.match(/class="bf beef"/gu).length, 1); assert.match(html, /Beef with B/u);
-  assert.match(beefBook({ on: true, open: false }, who), /Hidden while you play/u);
-  assert.deepEqual([e, { ...e, stands: 'even' }, { ...e, stands: 'even', was: 'beef' }, { ...e, was: 'beef' }].map(worthIt), [true, false, true, false]);
+  assert.match(beefTab({ on: true, open: false }, [], who), /Hidden while you play/u);
+  assert.deepEqual([e, { ...e, stands: 'even' }, { ...e, stands: 'even', was: 'beef' }, { ...e, was: 'beef' }, { ...e, stands: 'squashed', was: 'even' }].map(worthIt), [true, false, true, false, false]);
   const ask = { name: 'A', others: ['B', 'C', 'D'], deck: 'Elves', key: 'k', script: 'x.mjs' };
   assert.match(tableInvite({ ...ask, beef: true }), /Beef Ledger[\s\S]*beef "name" beef --why/u); assert.match(mcpInvite({ ...ask, beef: true }), /beef tool/u); assert.doesNotMatch(tableInvite(ask) + mcpInvite(ask), /Beef/u);
   const s = { ...fresh(), board: 'pod' }, decks = [1, 2, 3, 4].map(n => ({ ref: `d${n}`, name: `D${n}` })), plan = beef => planGame({ ...s, beef }, { decks, ready: null }).body.beef; assert.deepEqual([plan(true), plan(undefined), plan(false)], [true, true, false]);

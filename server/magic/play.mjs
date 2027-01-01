@@ -1790,7 +1790,9 @@ async function playGameLoop({
       if (commander) row.initial_system_prompt = assembled.system;
       let messages = [{ role: 'system', content: assembled.system }, { role: 'user', content: row.prompt }];
       let moved = null;
-      let failures = 0;
+      let failures = 0, payingWrong = 0, planless = false;
+      // Environment 125: a legal play whose lands were named wrong costs no phase. It gets two more tries than other mistakes.
+      const mayRetry = () => failures < (payingWrong === failures ? 4 : 2);
       let reconsideredState = false;
       let superseded = false;
       let brad = null;          // Brad's own move, when he takes over this decision (coaching)
@@ -1848,7 +1850,7 @@ async function playGameLoop({
         return null;
       }
 
-      for (let attempt = 1; !moved && !brad && !superseded && failures < 2; attempt++) {
+      for (let attempt = 1; !moved && !brad && !superseded && mayRetry(); attempt++) {
         if (calibration) row.calibration_system = messages[0].content;
         const a = { n: attempt, ...(situation && { state_revision: basedOn?.revision ?? null, observation: basedOn?.observation ?? null }) };
         const callStart = clock();
@@ -2015,7 +2017,10 @@ async function playGameLoop({
         const lastFailed = [...row.attempts].reverse().find(x => !nonFailures.includes(x.result));
         if (failures === 1 && lastFailed && content.trim() && content.trim() === String(lastFailed.raw || '').trim()) a.repeated_first = true;
         row.attempts.push(a);
-        if (failed) failures += 1;
+        if (failed) {
+          failures += 1;
+          if (a.result === 'illegal' && a.parsed && hasPayment(a.parsed)) { const { mana_plan: _plan, auto_tap: _auto, ...rest } = a.parsed; if (validateReply(rest, p).ok) { payingWrong += 1; planless = validateMove(rest).ok; } }
+        }
         if (a.result === 'situation_reconsider') {
           basedOn = situation.current?.game_seq === p.game_seq ? situation.current : null;
           const refreshed = await decisionPrompt();
@@ -2026,8 +2031,8 @@ async function playGameLoop({
           });
           messages = [{ role: 'system', content: refreshedSystem.system },
             { role: 'user', content: `A premise of your earlier move changed. Evaluate this updated situation.\n\n${refreshed.prompt}` }];
-        } else if (!moved && !brad && failed && failures === 1) {
-          messages.push({ role: 'assistant', content: content || '(no reply)' }, { role: 'user', content: retryText(a.error) });
+        } else if (!moved && !brad && failed && mayRetry()) {
+          messages.push({ role: 'assistant', content: content || '(no reply)' }, { role: 'user', content: `${retryText(a.error)}${payingWrong > 1 && planless ? ' The play itself is legal. Leave mana_plan and auto_tap out and the game pays for it.' : ''}` });
         } else if (a.result === 'reconsider') {
           const latestCoach = control?.coachNotes?.() || '';
           messages.push({ role: 'assistant', content }, { role: 'user', content: reconsiderText(note, latestCoach) });

@@ -632,3 +632,11 @@ A hand review of the batch found that every useful lesson came from setting the 
 **Decision** (Brad). A live read of every other player, like the planner's table read but about people, carried into planning, moves and table talk. Commander only. Each claim names the line or memory it rests on, and the server checks that it exists, that its player could see it, and that it concerns the player named.
 
 **Consequence.** Environment 124. The reason is on the record before the move, but nothing claims it caused the move. It is private, unscored and never corrected, and it dies with the game unless the player makes a memory of it. Episode files gain a `beef` beat; the version stays 1, since nothing old changed.
+
+## D-061 Deals are public handshakes with a cap, and beef can be squashed (2026-12-31, status: accepted)
+
+**Context.** In the first pod with the Beef Ledger, players signed deal after deal and nobody attacked. Ten quarrels were settled, and the board showed none of it.
+
+**Decision** (Brad: cap the deals, let beefs be resolved). One live deal per player, one lap long, and a full lap off before the same two shake again. None with two players left. A squashed beef stays visible with its story, and a player is told when its ledger is behind.
+
+**Consequence.** Environment 125. The game counts handshakes and still enforces no terms. Promises in ordinary talk can't be capped, so a model could make one without a handshake. Episode files gain a `deal` beat; the version stays 1, since nothing old changed.

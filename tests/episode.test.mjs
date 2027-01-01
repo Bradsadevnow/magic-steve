@@ -25,7 +25,7 @@ test('the episode file keeps the shape other programs read (version 1)', () => {
   assert.deepEqual(buildEpisode(game), {
     version: 1, id: 'g1', title: 'Ann and Bob: a duel', kind: 'a duel', format: 'commander', started_at: at(0), finished_at: at(600), seconds: 600,
     cast: game.cast, result: game.result, names: { Ann: 'Ann', Bob: 'Bob' },
-    marks: { private_notes: [2], callbacks: [3], beef: [], big_swings: [4], knocked_out: [5] },
+    marks: { private_notes: [2], callbacks: [3], beef: [], squashed: [], deals: [], big_swings: [4], knocked_out: [5] },
     beats: [
       { at: at(2), t: 2, type: 'game', turn: 1, active: 'Ann', text: 'Ann cast Lathril', n: 1 },
       { at: at(3), t: 3, type: 'said', turn: 1, active: 'Ann', who: 'Ann', line: 1, text: 'I come in peace', meant: 'I do not', n: 2 },

@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { playGame } from '../server/magic/play.mjs';
 import { validateReply } from '../server/magic/decide.mjs';
+import { checkPayment } from '../server/magic/mana-payment.mjs';
+import { permanentCounters } from '../server/magic/plans.mjs';
 import { createTableWarden } from '../server/magic/table-boundary.mjs';
 
 const forest = id => ({ id, name: 'Forest', tapped: false, rules: ['{T}: Add {G}.'], card_types: ['Land'] });
@@ -134,6 +136,27 @@ test('the play loop supplies Warden with live bridge reads for explicit payment'
   assert.deepEqual(sent, [{ name: 'choose_action', args: payment }]);
   assert.equal(rows[0].delegated_payments[0].observed.status, 'matched');
   assert.equal(receipts[0].delegated_payment.observed.status, 'matched');
+});
+
+test('a legal spell paid wrong gets four tries before its turn is passed, and another mistake two', async () => {
+  const { bridge, sent } = makeBridge(), call = bridge.call.bind(bridge), asked = [];
+  bridge.call = async (name, args) => name === 'pass_priority' ? pending() : name === 'choose_action' ? { ...(await call(name, args)), game_over: true } : name === 'get_game_history' ? { history: '', cursor: 1, event_count: 0 } : name === 'get_game_log' ? { log: '', cursor: 1 } : {};
+  const rows = [], tries = [{ ...payment, mana_plan: 'p39' }, { ...payment, mana_plan: 'p40' }, { ...payment, mana_plan: 'p49' }, payment];
+  await playGame({ bridge, commander: true, mode: 'planning', callModel: async ({ maxTokens, messages }) => { if (maxTokens === 600) return { content: '{"ops":[]}' }; asked.push(messages.at(-1).content); return { content: JSON.stringify(tries[asked.length - 1] ?? payment) }; },
+    record: { decision: row => rows.push(row), receipt() {}, events() {}, appendLog() {} } });
+  assert.equal(rows[0].attempts.length, 4); assert.notEqual(rows[0].outcome, 'invalid_fallback'); assert.equal(sent.length, 1);
+});
+
+test('a Vivid land spends its counter when he names the color (2027-01-01_02-46-52 #349)', () => {
+  const grove = charge => ({ id: 'p370', name: 'Vivid Grove', tapped: false, card_types: ['Land'], counters: charge ? { charge } : {}, rules: ['{T}: Add {G}.', '{T}, Remove a charge counter from {this}: Add one mana of any color.'] });
+  const check = (plan, charge = 3) => checkPayment({ choice: 'p1', mana_plan: plan, auto_tap: false }, { action_type: 'GAME_SELECT', choices: [{ id: 'p1', name: 'Test', action: 'cast', mana_cost: '{G}{W}' }], board: [{ is_you: true, mana_pool: {}, battlefield: [forest('p39'), grove(charge)] }] });
+  assert.equal(check('p39,p370:W').wire, 'p39,p370:W'); assert.match(check('p39,p370').message, /like "p370:W"/u); assert.equal(check('p39,p370:W', 0).ok, false);
+});
+
+test('at a pod, a player without the card says nothing about its counters', () => {
+  const s = (name, loyalty) => ({ name, life: 40, battlefield: loyalty ? [{ id: 'p6', name: 'Saheeli', counters: { loyalty } }] : [] }), board = [{ ...s('Me'), is_you: true }, s('A'), s('B', 7), s('C')];
+  const rule = { kind: 'counters', player: 'opponent', name: 'Saheeli', counter: 'loyalty', max: 3 };
+  assert.deepEqual([permanentCounters(rule, board).count, permanentCounters(rule, board).seat], [7, 'B']); board[2].battlefield = []; assert.equal(permanentCounters(rule, board).count, 0);
 });
 
 test('after a strict payment the next ordinary selection tells the bridge to drop the leftover plan, once', async () => {
