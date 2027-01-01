@@ -6,7 +6,7 @@
  * At a table of four (podPlay) it is the same chair with three players across. Its moves go to /api/table with his key, and
  * there is nobody to freeze.
  */
-import { clickTargets, controlsFor, landPlan, manaLines, nextTap, offTable, plain, promptKind } from './play-prompt.js';
+import { clickTargets, controlsFor, landPlan, manaLines, named, nextTap, offTable, plain, promptKind } from './play-prompt.js';
 import { missingMana, rich, shortName } from './card-tile.js';
 
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -185,7 +185,7 @@ export function createSeat(page) {
       const go = asking ? c.go : null, faces = asking && kind() === 'target' ? people() : [];
       const extra = asking && ['main', 'respond', 'attack', 'block'].includes(kind()) && !picks.paying && off.length;
       return `<div class="box s-box${bad ? ' bad' : ''}${asking ? ' ask' : ''}" data-k="seat">${hint ? `<div class="s-hint" aria-live="polite">${rich(hint)}</div>` : ''}
-        ${faces.length ? `<div class="s-two">${faces.map(([w, l]) => btn('who', `🎯 ${esc(l)}`, 's-alt aim', `data-to="${esc(w)}"`)).join('')}</div>` : ''}${extra ? btn('extra', `✨ Also playable: ${esc(off.length === 1 ? off[0].name : off.length)}`, 's-alt') : ''}${asking && c.alt ? btn('alt', esc(c.alt.label), 's-alt') : ''}
+        ${faces.length ? `<div class="s-two">${faces.map(([w, l]) => btn('who', `🎯 ${esc(l)}`, 's-alt aim', `data-to="${esc(w)}"`)).join('')}</div>` : ''}${extra ? btn('extra', off.length === 1 && off[0].companion ? `🎒 Companion: ${esc(shortName(off[0].name))} to hand, costs 3` : `✨ Also playable: ${esc(off.length === 1 ? off[0].name : off.length)}`, 's-alt') : ''}${asking && c.alt ? btn('alt', esc(c.alt.label), 's-alt') : ''}
         ${btn('go', go ? `${esc(go.label)}${go.space ? '<small>Space</small>' : ''}` : sending ? '…' : steve.held != null ? `${esc(his())} is frozen` : esc(waitingOn()), 's-go', !go || go.off ? 'disabled' : '')}
         <div class="s-tools">${play.pod ? '' : btn('freeze', steve.frozen ? '▶ Unfreeze' : '❄ Freeze', 's-mini', `aria-pressed="${Boolean(steve.frozen)}" title="Hold ${esc(his())}'s next move before it happens (Z)"`)}${btn('flag', '🚩 Flag', 's-mini', 'title="Mark a move that looked wrong (F)"')}${btn('log', '📜 Log', 's-mini', 'title="What has happened (L)"')}${btn('concede', sure ? 'Sure? Again' : '🏳 Concede', `s-mini${sure ? ' sure' : ''}`)}
         ${btn('every', '✋ Stop always', 's-mini', `aria-pressed="${Boolean(play.prefs?.every)}" title="On: you're asked at every chance to respond, even with nothing to play."`)}${btn('lands', '🌲 Pick lands', 's-mini', `aria-pressed="${byLands()}" title="On: after you click a card, you click the lands that pay for it."`)}</div></div>`;
@@ -336,7 +336,7 @@ export function createSeat(page) {
     marks: () => (seated() ? marksFor(play, picks, { busy: sending, facts: page.facts }) : new Map()),
     stops: () => (seated() ? play.prefs?.stops ?? [] : null),
     /** Before the board is drawn: which choices it will not be able to show. `visible` holds every id on it. */
-    look(visible) { off = seated() && q() && !sending ? offTable(q(), visible) : []; },
+    look(visible) { off = seated() && q() && !sending ? offTable(q(), visible).map(named) : []; },
     /** After it: the box, the frost and the log follow the same table. */
     after() { panel(); log(); $('#s-frost').hidden = !(page.showing() && seated() && play.steve?.frozen); if (!page.showing() || !seated()) { $('#s-tray').hidden = $('#s-flag').hidden = true; } if (!page.showing()) $('#s-log').hidden = true; },
   };

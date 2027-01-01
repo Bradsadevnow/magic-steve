@@ -124,6 +124,15 @@ function boardFaces(considering = [], catalog = null) {
   return faces;
 }
 
+/**
+ * The companion beside a Commander deck: a second sideboard card with Companion, as XMage writes it. A legend alone there is
+ * the commander, whatever it says. It is the 101st card, and XMage checks its deck rule when the table opens.
+ */
+export function companionIn(source, leader, catalog) {
+  if (source.sideCount !== 2) return null;
+  return source.sideboard.map(({ name }) => cardByName(catalog, name)).find(card => card && card.name !== leader && card.keywords?.includes('Companion'))?.name ?? null;
+}
+
 export function checkDraft(draft, catalog) {
   const format = deckFormat(draft?.format);
   const commander = format === 'commander' ? cardByName(catalog, draft.commander) : null;
@@ -481,6 +490,9 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
       const sbCommanders = source.sideboard.filter(({ name }) => {
         return poolStatus(catalog, name, { format: 'commander', asCommander: true }).eligible;
       }).map(({ name }) => cardByName(catalog, name)?.name ?? name);
+      // A companion can be a legend too (Gyruda beside Be'lakor), so the other one leads.
+      const spare = name => Number(Boolean(cardByName(catalog, name)?.keywords?.includes('Companion')));
+      sbCommanders.sort((a, b) => spare(a) - spare(b));
       if (sbCommanders.length) return { source, commanders: sbCommanders, marked: true };
     }
     const deckColors = new Set();
@@ -527,6 +539,8 @@ export function createWorkshop({ db, callModel, load = loadCatalog, directory = 
       cards.set(key, { name, count: (cards.get(key)?.count ?? 0) + entry.count });
     }
     const draft = { name: deckName(source.name), format: 'commander', commander: cardByName(catalog, leader)?.name ?? leader, cards: [...cards.values()] };
+    const companion = companionIn(source, draft.commander, catalog);
+    if (companion) draft.sideboard = [{ name: companion, count: 1 }];
     return insert(draft, { path: source.path, draft: structuredClone(draft) });
   }
 

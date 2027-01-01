@@ -67,6 +67,15 @@ export function offTable(p, visible) {
   return (p?.choices ?? []).filter(c => c.target_type !== 'player' && c.choice_type !== 'special' && (c.id == null || !visible.has(String(c.id))));
 }
 
+/** XMage offers a companion by its deck rule alone, because the card waits outside the game. */
+const COMPANIONS = [[/even mana values/u, 'Gyruda, Doom of Depths'], [/same mana symbol/u, 'Jegantha, the Wellspring'], [/Cat, Elemental/u, 'Kaheera, the Orphanguard'], [/mana value 3 or greater/u, 'Keruga, the Macrosage'], [/mana value 2 or less/u, 'Lurrus of the Dream-Den'],
+  [/different name/u, 'Lutri, the Spellchaser'], [/odd mana values/u, 'Obosh, the Preypiercer'], [/shares a card type/u, 'Umori, the Collector'], [/twenty cards more/u, 'Yorion, Sky Nomad'], [/activated ability/u, 'Zirda, the Dawnwaker']];
+/** The same choice with the companion's own name on it, or untouched. */
+export function named(c) {
+  if (!/^Not on the board shown: Companion\b/u.test(c.name ?? '')) return c;
+  return { ...c, name: COMPANIONS.find(([rule]) => rule.test(c.name))?.[1] ?? 'Your companion', companion: true };
+}
+
 /** A land's mana abilities in the order the game lists them. */
 export const manaLines = c => (c.rules ?? []).map(plain).filter(r => /^[^:]*:\s*Add\b/iu.test(r));
 
