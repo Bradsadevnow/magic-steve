@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { companionIn, deckFileText } from '../server/magic/workshop.mjs';
+import { playable } from '../server/magic/catalog.mjs';
 import { named } from '../public/js/play-prompt.js';
 
 const card = (name, keywords = []) => [name.toLowerCase(), { name, keywords }];
@@ -27,4 +28,11 @@ test('a companion waiting outside the game is offered by name', () => {
   assert.equal(named({ name: 'Not on the board shown: Companion — Something newer.' }).name, 'Your companion');
   const other = { id: 'p1', name: 'Not on the board shown: Play Wastes' };
   assert.equal(named(other), other);
+});
+
+test('a name with an accent is found the way XMage writes it', () => {
+  assert.equal(playable(new Set(['Seance Board']), 'Séance Board'), true);
+  assert.equal(playable(new Set(['Jotun Grunt']), 'Séance Board'), false);
+  const text = deckFileText({ name: 'x', draft: { cards: [{ name: 'Séance Board', count: 1 }] } }, new Map([['seance board', { set: 'DSC', number: 40, name: 'Seance Board' }]]));
+  assert.match(text, /1 \[DSC:40\] Seance Board/u);
 });

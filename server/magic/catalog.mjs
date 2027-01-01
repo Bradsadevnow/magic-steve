@@ -25,6 +25,11 @@ function canCommand(raw, typeLine, text) {
   return (/\bLegendary\b/u.test(front) && /\bCreature\b/u.test(front)) || /can be your commander/iu.test(text);
 }
 
+/** A name as XMage writes it: no accents, so Scryfall's Séance Board is its Seance Board. */
+export const plainName = name => String(name ?? '').normalize('NFD').replace(/\p{M}/gu, '');
+/** Whether XMage's own card names include this one. */
+export const playable = (names, name) => [name, name.split(' // ')[0]].some(n => names.has(n) || names.has(plainName(n)));
+
 /** One Scryfall card → one catalog entry, or null for tokens, emblems and the like. */
 export function slimCard(raw, { xmage = null, tags = null } = {}) {
   if (!raw || NOT_CARDS.has(raw.layout) || raw.set_type === 'token' || raw.set_type === 'memorabilia') return null;
@@ -50,7 +55,7 @@ export function slimCard(raw, { xmage = null, tags = null } = {}) {
     legal,
     ...(raw.edhrec_rank ? { edhrec_rank: raw.edhrec_rank } : {}),
     ...(art ? { art } : {}),
-    xmage: xmage ? (xmage.has(raw.name) || xmage.has(front)) : null,
+    xmage: xmage ? playable(xmage, raw.name) : null,
     commander: canCommand(raw, typeLine, text),
     tags: tags?.get(raw.oracle_id) ?? [],
   };
@@ -96,6 +101,8 @@ export function loadCatalog(file = catalogFile()) {
     data.byName.set(c.name.toLowerCase(), c);
     if (c.front && !data.byName.has(c.front.toLowerCase())) data.byName.set(c.front.toLowerCase(), c);
   }
+  // The table says Seance Board, and people type it that way.
+  for (const c of data.cards) { const plain = plainName(c.name).toLowerCase(); if (!data.byName.has(plain)) data.byName.set(plain, c); }
   cache = { file, data };
   return data;
 }

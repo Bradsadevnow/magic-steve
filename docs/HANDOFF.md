@@ -6,6 +6,8 @@ Updated January 1, 2027. Resume in the **Magic Steve** checkout on branch `agent
 
 **Magic Steve v1.0, the last list (December 31).** Brad's order: the chat ledger (this one), then seats over MCP, then memory for each player (off, read-only or read and write), then polish, a launcher, keys, tests and release. MCP exposes seats and never the cockpit.
 
+**Cards with an accent can be played (January 1).** XMage writes Seance Board where Scryfall writes Séance Board, so 86 cards it has were refused by the Workshop. `node scripts/build-catalog.mjs --marks` marks the catalog you have again, without a download; done on the desktop, and the laptop needs it once.
+
 **A Commander deck can bring a companion (January 1); needs a server restart.** Importing a `.dck` with two `SB:` cards keeps the one with Companion as the 101st card (`companionIn` in workshop.mjs); before, it was dropped without a word. XMage asks at the start of the game whether to use it. From a chair, the button names it. An agent still sees XMage's own label, "Not on the board shown: Companion".
 - **Checked:** import, save and the table's file with Be'lakor and Gyruda, in a throwaway library. **Not checked:** a companion in a real game.
 

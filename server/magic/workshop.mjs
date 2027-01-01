@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { magicIdentity } from './identity.mjs';
 import { extractJsonProposal, stripModelWrapper } from '../llm.mjs';
-import { cardByName, loadCatalog, searchCards } from './catalog.mjs';
+import { cardByName, loadCatalog, searchCards, plainName } from './catalog.mjs';
 import { cardSearch, cardResultText, rulesLookup } from './card-tools.mjs';
 import { catalogRevision, copyLimit, deckFormat, formatName, poolCard, poolSearch, poolStatus } from './card-pool.mjs';
 import { checkRecommendations, recommendationNote, recordResearch, researchLines } from './brew-admission.mjs';
@@ -1268,7 +1268,7 @@ function xmagePrintings() {
 export function deckFileText(saved, printings = null) {
   const line = ({ name, count }) => {
     printings ??= xmagePrintings();
-    const printing = printings.get(name.toLowerCase()) || printings.get(name.split(' // ')[0].toLowerCase());
+    const printing = [name, name.split(' // ')[0]].flatMap(n => [n, plainName(n)]).map(n => printings.get(n.toLowerCase())).find(Boolean);
     if (!printing) throw new Error('No XMage printing found for ' + name + '.');
     return count + ' [' + printing.set + ':' + printing.number + '] ' + printing.name;
   };
