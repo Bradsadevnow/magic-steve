@@ -115,6 +115,9 @@ function select(game, n = null) {
   load();
 }
 
+/** A link to one move opens on that move, once; the plan above it is one scroll away. */
+let jump = chosen && params.has('decision');
+
 async function load() {
   const game = state.game ?? state.live?.id ?? state.games[0]?.id;
   if (!game) return render();
@@ -142,6 +145,7 @@ async function load() {
   if (version === requestVersion) {
     state.loading = false;
     render();
+    if (jump && state.frame) { jump = false; root.querySelector('.pp-decision-link')?.parentElement?.scrollIntoView?.({ block: 'start' }); }
   }
 }
 

@@ -171,7 +171,8 @@ const workshopPanel = document.getElementById('workshop-panel');
 const workshop = workshopPanel ? new Workshop(document, {
   onDeal: table => { showView('table'); magicTable.render(table); magicTable.setScreen('mind'); },
 }) : null;
-const openMoment = report => { showView('cognition'); void cognition?.open(report.link, report.n); };
+// Through its own button, so the rail shows where you ended up.
+const openMoment = report => { document.querySelector('.view-btn[data-view="cognition"]')?.click(); void cognition?.open(report.link, report.n); };
 const bugReports = createBugReportsPage({ host: document.getElementById('bugs-host'), onOpen: openMoment });
 document.getElementById('bugs-refresh')?.addEventListener('click', () => void bugReports?.load());
 const winRecord = createWinRecord({ host: document.getElementById('win-records'), onDeck: id => void workshop?.open(id) });
