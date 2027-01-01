@@ -818,6 +818,7 @@ Built December 31, 2026, environment 119 ([player-memory.mjs](../server/magic/pl
 - **After a game** it looks back once and keeps at most four things. It sees only its own view: the public log, what was said aloud, and its own private intents. A duel looks back after the match.
 - **It looks after its own notes** at that same look back: hold on to one, join several into one, let one rest, or say a new one goes with an old one. No other model does it, and nobody corrects it. A joined note keeps every line the old ones rested on. A resting note no longer comes to mind, but stays in the file. Past 100, the oldest note it never held on to rests.
 - **Four kinds stay apart:** said, meant, happened, and concluded. Each must name the lines it rests on. The words of those lines, their round or turn, and the result are saved with it. A memory that names a line that player never saw is refused.
+- **An agent's own app remembers too** (environment 123, Brad). Every AI's invite ends by asking it to reflect after the game and save Magic memories worth keeping, and once a round its seat tells it to search them. That memory lives in the agent's app: the table can't read it, show it or check it. A model Steve's server calls has no search, so it is told to use the notes above, when it has any.
 - **No scores.** Nothing counts trust, and nothing acts on a memory but the player.
 - **💭 Read** in a chair opens a player's memories and what each rests on. Resting ones can be brought back, and any can be deleted, for good.
 

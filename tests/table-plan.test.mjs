@@ -2,7 +2,7 @@
 // goes on which chair. The rule that must hold: a model never plays without Steve's reasoning.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { castFor, chair, fresh, inviteFor, planGame, mcpInvite, connectStep, mixedUp, needsDoor, playerFor, reasons, SEATS, tableInvite } from '../public/js/table-plan.js';
+import { AFTER_GAME, castFor, chair, fresh, inviteFor, planGame, mcpInvite, connectStep, mixedUp, needsDoor, playerFor, reasons, SEATS, tableInvite } from '../public/js/table-plan.js';
 import { grid, pastRuns, progress } from '../public/js/run-results.js';
 import { guestReply } from '../tools/seat.mjs';
 
@@ -145,6 +145,7 @@ test('a pod invite carries that chair’s key and how it answers', () => {
   const ask = { name: 'Codex', others: ['Claude', 'GPT', 'Brad'], deck: 'Tron', key: 'k1', script: 'C:/x/seat.mjs' };
   assert.match(tableInvite(ask), /four-player game of Commander against Claude, GPT and Brad/u);
   assert.match(tableInvite(ask), /node C:\/x\/seat\.mjs table --key k1\n/u);
+  for (const reasoning of [true, false]) for (const text of [tableInvite({ ...ask, reasoning }), mcpInvite({ ...ask, reasoning }), inviteFor(reasoning ? 'steve' : 'guest', { name: 'A', other: 'B', script: 'x.mjs' })]) assert.ok(text.endsWith(`\n- ${AFTER_GAME}`), 'every AI is told to keep its own memories');
   assert.match(tableInvite({ ...ask, reasoning: true, port: '3750' }), /--port 3750 table --key k1 answer\.json/u);
 });
 

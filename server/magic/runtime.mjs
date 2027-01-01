@@ -670,7 +670,7 @@ export function createMagicRuntime({
     brain() {
       const g = game?.opts.opponent === 'brad' ? game : null;
       const mailbox = g?.mailbox;
-      return { game: g ? { id: g.id, status: g.status, error: g.error, starting: g.starting ?? null, result: g.result, ...(g.quiet && { quiet: g.quiet }), deck: g.opts.deck, opponent_deck: g.opts.opponent_deck,
+      return { game: g ? { id: g.id, turn: g.seatState?.turn ?? null, status: g.status, error: g.error, starting: g.starting ?? null, result: g.result, ...(g.quiet && { quiet: g.quiet }), deck: g.opts.deck, opponent_deck: g.opts.opponent_deck,
         opponent_name: g.opts.opponent_name ?? 'Brad', agent: Boolean(mailbox) } : null, ask: mailbox?.pending() ?? null };
     },
     think(id, content) {

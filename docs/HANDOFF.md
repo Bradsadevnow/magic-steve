@@ -6,7 +6,9 @@ Updated December 31, 2026. Resume in the **Magic Steve** checkout on branch `age
 
 **Magic Steve v1.0, the last list (December 31).** Brad's order: the chat ledger (this one), then seats over MCP, then memory for each player (off, read-only or read and write), then polish, a launcher, keys, tests and release. MCP exposes seats and never the cockpit.
 
-**The cockpit cleanup is built (December 31), committed, not pushed; needs a server restart, no environment number, no bridge change.** What and why: [D-059](DECISIONS.md), [the pages](../FEATURES.md#cockpit-at-a-glance), [Episode files](EPISODES.md).
+**AI players are told to use their own memory (December 31, environment 123), committed, not pushed; needs a server restart, no bridge change.** The words are in every AI's invite and in the game prompts: [what players remember](MAGIC.md#what-players-remember). Brad chose this over a separate memory server and a recall display, which weren't worth building. **Not checked:** a live game, and whether each app really searches or saves when told to.
+
+**The cockpit cleanup is built (December 31), pushed; needs a server restart, no environment number, no bridge change.** What and why: [D-059](DECISIONS.md), [the pages](../FEATURES.md#cockpit-at-a-glance), [Episode files](EPISODES.md).
 - **Checked:** the whole suite after every commit, and every page in the browser on a copy of two real pods with made-up memories. Bug reports and win records were also read, without writing, from Brad's real games: 94 reports (80 refused moves, 14 flags) and 378 counted games.
 - **About 1,500 lines of CSS went.** None of the 832 removed selectors matched anything on the six pages. Pages in a live game weren't part of that check.
 - **Not checked:** a live game with the new sparkle, chat with the helper's new wording on a real model, and a real episode file.

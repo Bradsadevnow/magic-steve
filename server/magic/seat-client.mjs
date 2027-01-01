@@ -239,6 +239,17 @@ async function pastOf(ask, memory, full) {
   Object.assign(memory, { recalled: true, back: back.at(-1)?.n ?? memory.back ?? 0 });
   return text;
 }
+/**
+ * Told to an outside agent with its first question of a round (2026-12-31, Brad). Its app has a memory of its own, which the
+ * table can't search for it. A model this server calls is told something like it with its notes (player-memory.mjs).
+ */
+export const NUDGE = 'Search your memory to see if they pulled Some Bullshit™️ before. This is a social game. You have the machinery for agency. Use it.';
+function nudge(memory, round, full) {
+  const now = String(round ?? '');
+  if (memory.nudged === now && !full) return '';
+  memory.nudged = now;
+  return NUDGE;
+}
 /** The look back that follows an ending, for a player whose memory saves. Trouble here never hides how the game ended. */
 const lookBack = async (ask, how) => { const q = await ask().then(m => m.question, () => null); return q && `${q}\n\n${how}`; };
 
@@ -291,7 +302,7 @@ export async function atTable({ flags, words, api, until, print = console.log, s
       if (flags.full !== undefined) { memory.messages = []; memory.rules = []; }
       const table = view.you.ask ? steveText(view.you.ask, memory, view.you.name) : guestText(view.you.seat, memory, 'table --key <your key>', answerWith);
       const past = view.you.ask ? '' : await pastOf(recalled, memory, flags.full !== undefined);
-      const text = [past, table].filter(Boolean).join('\n\n');
+      const text = [past, nudge(memory, view.you.seat?.turn ?? view.table.turn, flags.full !== undefined), table].filter(Boolean).join('\n\n');
       memory.read = asked(view);
       keep();
       await tell(text, view);
@@ -380,7 +391,7 @@ export async function atDuel({ who, flags, words, api, until, print = console.lo
     if (now.id != null && !done && words[0] !== 'concede') {   // after conceding, the open question is dead
       if (flags.full !== undefined) { memory.messages = []; memory.rules = []; }
       const past = who === 'steve' ? '' : await pastOf(recalled, memory, flags.full !== undefined);
-      const text = [past, who === 'steve' ? steveText(now.ask, memory) : guestText(now.seat, memory, 'guest', answerWith)].filter(Boolean).join('\n\n');
+      const text = [past, nudge(memory, now.seat?.turn ?? now.game?.turn, flags.full !== undefined), who === 'steve' ? steveText(now.ask, memory) : guestText(now.seat, memory, 'guest', answerWith)].filter(Boolean).join('\n\n');
       memory.read = now.id;
       keep();
       await tell(text);

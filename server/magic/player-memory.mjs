@@ -27,6 +27,8 @@ export const HOLDS = 100;
 const AT_FIRST = others => (others === 1 ? 8 : Math.floor(9 / others));
 /** How many more the game itself may bring back, at most one in anybody's turn. */
 export const COMES_BACK = 6;
+/** Goes with the notes of a model this server calls. It can't search a memory, so its notes are already in front of it. */
+export const USE_THEM = 'These are your memories of them. See if they pulled Some Bullshit™️ before. This is a social game. You have the machinery for agency. Use it.';
 /**
  * How alike two lines must be before one brings the other back. Measured 2026-12-31 on 18 notes: lines that should bring
  * one back scored 0.55 to 0.80 (one missed, at 0.32), idle talk at most 0.35, and a plain attack or life gain up to 0.41.
@@ -321,7 +323,7 @@ Use each older note at most once in keep, merge and retire. Being wrong about so
         }
       } catch (e) { log(`${sat[seat].player.name} couldn't look back: ${e.message}`); return { saved: 0, refused: [e.message] }; }
     }
-    return { /** Everything a brain is told with its next question. */ recall: seat => [sat[seat]?.recall, ...(sat[seat]?.back ?? []).map(b => b.text)].filter(Boolean).join('\n\n'),
+    return { /** Everything a brain is told with its next question. */ recall: seat => { const notes = [sat[seat]?.recall, ...(sat[seat]?.back ?? []).map(b => b.text)].filter(Boolean); return notes.length ? [...notes, USE_THEM].join('\n\n') : ''; },
       /** The same in two parts, for an agent that is told each thing once. */ first: seat => sat[seat]?.recall ?? '', back: seat => (sat[seat]?.back ?? []).map(({ n, text }) => ({ n, text })), notice, writes, question, remember, reflect, saw: () => Object.fromEntries(Object.values(sat).map(s => [s.seat, { id: s.player.id, name: s.player.name, app: s.player.app, memory: s.mode }])) };
   }
 

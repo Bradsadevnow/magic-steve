@@ -466,7 +466,9 @@ export const TABLE_ENV_VERSION = 40;
 // something said or done can bring one back while playing (player-memory.mjs). A duel's seats can say what they meant, too.
 // Environment 122 (2026-12-31, Brad): deck memory, brew notes and the shared Magic principles are retired (D-058). No prompt
 // carries lessons from earlier games, and an investigation can no longer ask for them. What players remember about each other stays.
-export const ENV_VERSION = 122;
+// Environment 123 (2026-12-31, Brad): an outside agent is told once a round to search its own memory of the others, and a model
+// that has notes on them is told to use them. A model without notes reads what it read in 122.
+export const ENV_VERSION = 123;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who

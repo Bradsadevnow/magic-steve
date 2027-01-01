@@ -61,9 +61,12 @@ test('a table: each looks back on its own lines, and only that player is told it
   const asked = two.calls.at(-1).messages[1].content;
   assert.match(asked, /Cody may say one thing[\s\S]*Your move\?/u);
   assert.doesNotMatch(asked, /I bluffed Gemma/u);
+  assert.match(asked, /These are your memories of them\.[\s\S]*Your move\?/u);
   const seat = { seat_key: two.keys.Cody }, sat = await two.use('take_seat', seat);
   assert.match(sat, /WHAT YOU REMEMBER[\s\S]*What you were after: "I bluffed Gemma\."[\s\S]*QUESTION/u);
   assert.doesNotMatch(sat, /one thing and do another/u);
+  assert.match(sat, /Search your memory[\s\S]*QUESTION/u);
+  assert.doesNotMatch(await two.use('wait_for_question', seat), /Search your memory/u, 'once a round');
   assert.doesNotMatch(await two.use('wait_for_question', seat), /WHAT YOU REMEMBER/u, 'told once');
   assert.match(await two.use('wait_for_question', { ...seat, show_all: true }), /WHAT YOU REMEMBER/u);
   assert.doesNotMatch(JSON.stringify(two.tables.view(null)), /I bluffed|one thing and do/u, 'nobody watching sees a memory');
