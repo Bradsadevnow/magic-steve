@@ -15,10 +15,3 @@
 .mtg-pip.pip-R { background: var(--pip-R); --pip-glow: #ffab9b99; }
 .mtg-pip.pip-G { background: var(--pip-G); --pip-glow: #a8e3b099; }
 .mtg-pip.pip-H { background: linear-gradient(135deg, var(--pip-a) 50%, var(--pip-b) 50%); }
-.pod-zone { position: relative; }
-.pod-zone summary { color: #f3ccfa; cursor: pointer; }
-.pod-zone-list{
-  position: absolute; z-index: 12; margin: 4px 0; padding: 8px 12px; border: 1px solid #a37cb8;
-  border-radius: 10px; background: #251830; box-shadow: 0 7px 22px #110719bb; overscroll-behavior: contain; overflow: auto;
-}
-.pod-zone-list { width: min(230px, 52cqw); max-height: 110px; bottom: 100%; }

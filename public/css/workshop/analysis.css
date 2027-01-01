@@ -367,7 +367,7 @@
 .dash-range { display: block; margin-top: 6px; --tone: #ff8fd8; }
 
 .dash-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 14px; align-items: start; }
-.dash-card, .dash-grid > .playtest-every, .dash-grid > section { border-radius: 18px; padding: 14px 16px;
+.dash-card, .dash-grid > section { border-radius: 18px; padding: 14px 16px;
   background: rgba(28, 18, 48, .72); border: 1px solid rgba(200, 170, 255, .2); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .06); }
 .dash-wide { grid-column: 1 / -1; }
 .dash-card-title { margin: 0 0 10px; font-size: .98rem; color: #ffe2f7; letter-spacing: .01em; }
@@ -377,12 +377,9 @@
 .dash-gridline { stroke: rgba(255, 255, 255, .09); stroke-dasharray: 3 4; }
 .dash-axis { fill: rgba(240, 225, 255, .6); font-size: 9px; }
 .dash-line-expected { fill: none; stroke: #9fd8ff; stroke-width: 2; stroke-dasharray: 5 4; filter: drop-shadow(0 0 4px rgba(120, 200, 255, .6)); }
-.dash-line-expected-dot { fill: #1c1430; stroke: #9fd8ff; stroke-width: 1.5; }
 .dash-line-actual { fill: none; stroke: #ff8fd8; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round;
   filter: drop-shadow(0 0 6px rgba(255, 120, 210, .8)); stroke-dasharray: 600; stroke-dashoffset: 600; animation: dash-draw 1.4s ease forwards .2s; }
-.dash-line-actual-dot { fill: #ffd0f1; stroke: #ff6fcf; stroke-width: 1.5; filter: drop-shadow(0 0 5px rgba(255, 120, 210, .9)); animation: dash-pop .4s ease both 1.2s; transform-box: fill-box; transform-origin: center; }
 @keyframes dash-draw { to { stroke-dashoffset: 0; } }
-@keyframes dash-pop { from { transform: scale(0); } 70% { transform: scale(1.4); } }
 .dash-legend { display: grid; gap: 4px; margin-top: 6px; }
 .dash-legend-row { margin: 0; display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; font-size: .78rem; color: rgba(240, 228, 255, .8); }
 .dash-legend-row i { flex: none; width: 18px; height: 0; border-top: 2px dashed #9fd8ff; transform: translateY(-3px); }
@@ -411,4 +408,4 @@
 .playtest.is-flash, .workshop-playtest.is-flash { animation: dash-flash 1.6s ease; }
 @keyframes dash-flash { 0%, 100% { box-shadow: none; } 30% { box-shadow: 0 0 0 2px #ff9ee0, 0 0 26px rgba(255, 130, 220, .7); } }
 @media (max-width: 760px) { .dash-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (prefers-reduced-motion: reduce) { .dash-kpi, .dash-kpi::after, .dash-hero::after, .dash-line-actual, .dash-line-actual-dot { animation: none; stroke-dashoffset: 0; } }
+@media (prefers-reduced-motion: reduce) { .dash-kpi, .dash-kpi::after, .dash-hero::after, .dash-line-actual { animation: none; stroke-dashoffset: 0; } }

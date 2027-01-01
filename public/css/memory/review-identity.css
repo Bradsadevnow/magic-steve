@@ -27,9 +27,6 @@
 
 /* Consolidation: one run, four steps that light up in turn. */
 .consolidate-card { display: grid; gap: 10px; border-top-color: #f58ad5; }
-.consolidate-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
-.consolidate-head h2 { margin: 0; }
-.consolidate-head .subtext { margin: 3px 0 0; }
 .consolidate-steps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 0; padding: 0; list-style: none; counter-reset: step; }
 .consolidate-step {
   position: relative; display: grid; gap: 3px; min-width: 0; padding: 9px 11px 10px; overflow: hidden;
@@ -117,11 +114,6 @@
 .memory-list-heading { margin: 8px 2px 2px; font: 700 .76rem/1.25 var(--heading-font); letter-spacing: .035em; text-transform: uppercase; color: #bae6fd; }
 .memory-list-heading--steve { color: #ffd98a; }
 .memory-list-item[data-about="steve"] { border-left: 3px solid #ffd98a; }
-/* Countdown to Steve consolidating on his own. */
-.consolidate-auto { display: flex; align-items: center; gap: 10px; }
-.consolidate-pips { display: inline-flex; gap: 5px; }
-.consolidate-pip { width: 10px; height: 10px; border-radius: 50%; border: 1px solid #f58ad566; background: transparent; transition: background .3s ease, box-shadow .3s ease; }
-.consolidate-pip[data-filled="true"] { background: #f58ad5; box-shadow: 0 0 8px #f58ad5aa; }
 /* Collapsible cards: the heading stays, everything else folds away. */
 .card-heading-end { display: flex; align-items: center; gap: 8px; }
 .card-collapse {

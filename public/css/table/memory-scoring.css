@@ -43,7 +43,6 @@ button.mi-chip:hover { transform: translateY(-1px); }
 .mk-gated summary { cursor: pointer; color: var(--muted); font: 600 .76rem/1.4 var(--label); }
 @media (prefers-reduced-motion: reduce) { .mi-chip.mk-chip.is-injected::after { animation: none; } }
 @media (prefers-reduced-motion: reduce) { .mi-chip.is-referenced::before { animation: none; } }
-.mi-fact { max-width: 34rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mi-why { margin: 0; font-size: .84rem; }
 .mi-why { color: var(--muted); font-style: italic; }
 .mi-chips { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -56,8 +55,6 @@ button.mi-chip:hover { transform: translateY(-1px); }
 .mi-factor-track { height: 6px; border-radius: 999px; background: #2a1d33; overflow: hidden; }
 .mi-factor-fill { display: block; height: 100%; background: var(--glitter-gradient); border-radius: 999px; }
 .mi-factor-num { font-variant-numeric: tabular-nums; text-align: right; }
-.mi-judge-yes { color: var(--green); }
-.mi-judge-no { color: var(--red); }
 
 /* Task scheduler card (Mind & Scoring, shadow mode, 2026-12-15). */
 .task-scheduler { display: grid; gap: 8px; }

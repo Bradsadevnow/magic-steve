@@ -72,8 +72,7 @@ h3, h4 { color: var(--heading-rose); font-weight: 670; }
 :is(h2, h3, h4) .pill, :is(h2, h3, h4) .subtext { font-family: var(--label); }
 
 .nerdstats-section > summary,
-.identity-section-title, .reaction-group-title,
-.imagination-asset-group-title, .memory-list-heading {
+.identity-section-title, .memory-list-heading {
   font-family: var(--heading-font);
 }
 

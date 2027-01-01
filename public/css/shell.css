@@ -36,58 +36,6 @@ body.shell-enabled header.masthead {
 }
 
 /* Global status bar */
-.shell-topbar {
-  position: fixed;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: var(--shell-bar-h);
-  z-index: 900;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 0 12px;
-  background:
-    radial-gradient(circle at 12% 20%, rgba(255, 141, 226, 0.18), transparent 36%),
-    radial-gradient(circle at 82% 80%, rgba(123, 232, 255, 0.14), transparent 40%),
-    var(--shell-bg);
-  border-bottom: 1px solid var(--shell-border);
-  backdrop-filter: blur(12px);
-  color: var(--shell-ink);
-  overflow: hidden;
-}
-
-.shell-topbar::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background-image:
-    radial-gradient(1.5px 1.5px at 8% 35%, rgba(255, 255, 255, 0.9), transparent),
-    radial-gradient(1.5px 1.5px at 24% 72%, rgba(255, 141, 226, 0.85), transparent),
-    radial-gradient(1px 1px at 42% 24%, rgba(201, 160, 255, 0.85), transparent),
-    radial-gradient(1.5px 1.5px at 66% 68%, rgba(123, 232, 255, 0.8), transparent),
-    radial-gradient(1px 1px at 88% 28%, rgba(255, 214, 246, 0.9), transparent);
-  opacity: 0.72;
-  animation: shell-glitter 4.8s ease-in-out infinite alternate;
-}
-
-@keyframes shell-glitter {
-  0% { opacity: 0.48; }
-  100% { opacity: 0.92; }
-}
-
-.shell-topbar-left,
-.shell-topbar-center,
-.shell-topbar-right {
-  position: relative;
-  z-index: 1;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
 
 .shell-brand {
   display: inline-flex;
@@ -105,33 +53,6 @@ body.shell-enabled header.masthead {
 .shell-brand-sparkle {
   color: var(--shell-pink);
   filter: drop-shadow(0 0 6px rgba(255, 141, 226, 0.8));
-}
-
-.shell-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 24px;
-  padding: 0 9px;
-  border-radius: 999px;
-  font-family: var(--shell-mono);
-  font-size: 0.72rem;
-  color: var(--shell-ink);
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  white-space: nowrap;
-}
-
-.shell-pill--live {
-  border-color: rgba(123, 232, 255, 0.45);
-  color: var(--shell-cyan);
-  background: rgba(123, 232, 255, 0.09);
-}
-
-.shell-pill--replay {
-  border-color: rgba(255, 141, 226, 0.5);
-  color: #ffd3f5;
-  background: rgba(255, 141, 226, 0.12);
 }
 
 .shell-icon-btn {
@@ -251,7 +172,6 @@ body.shell-enabled.shell-rail-collapsed .shell-rail-foot {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .shell-topbar::before { animation: none; opacity: 0.55; }
   body.shell-enabled,
   .shell-rail,
   .shell-nav-btn,

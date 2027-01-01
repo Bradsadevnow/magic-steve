@@ -29,7 +29,6 @@ body.shell-enabled #workspace[data-view="table"] > #table-panel {
 
 /* Consistent heading hierarchy: playful Shantell Sans for destination headings only */
 body.shell-enabled #memory-dreams-title,
-body.shell-enabled #nerdstats-title,
 body.shell-enabled #settings-title,
 body.shell-enabled #table-title {
   font-family: 'Shantell Sans', system-ui, sans-serif;
@@ -64,7 +63,6 @@ body.shell-enabled .subview-btn.active {
 }
 
 /* Crisp tabular numerals for stats and diagnostics */
-body.shell-enabled #magic-stats,
 body.shell-enabled .stats-card,
 body.shell-enabled .memory-stat-pill {
   font-variant-numeric: tabular-nums;

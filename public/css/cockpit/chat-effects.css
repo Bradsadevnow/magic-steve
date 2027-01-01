@@ -88,70 +88,11 @@
 }
 
 /* ---- Stage behind the chat (2026-12-10): one screen for demos -------------------------------------------- */
-.chat-stage-modes { display: inline-flex; padding: 2px; border: 1px solid var(--border); border-radius: 999px; background: rgb(20 12 30 / .55); }
-.chat-stage-mode { padding: 4px 10px; border: 0; border-radius: 999px; background: none; color: var(--muted); font: 700 .78rem/1.2 var(--label); cursor: pointer; transition: background .2s, color .2s, box-shadow .2s; }
-.chat-stage-mode:hover { color: var(--text); }
-.chat-stage-mode[aria-pressed="true"] { background: var(--glitter-gradient); color: #2a0f2e; box-shadow: 0 0 12px rgb(255 140 210 / .45); }
 .chat-panel { position: relative; }
-.chat-stage { grid-row: 2; grid-column: 1; position: relative; overflow: hidden; min-height: 0; background: #0c0714; }
 .chat-scroll { grid-row: 2; grid-column: 1; }
-.chat-stage-frame { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; }
-:root:not([data-sparkle="off"]) .chat-stage-frame { animation: chat-stage-in .8s ease both; }
-@keyframes chat-stage-in { from { opacity: 0; filter: blur(6px) brightness(1.6); } }
-/* With the stage on, the chat tucks into the lower third over a soft fade, so Steve is fully in view above it.
-   The stage's own buttons sit in the open part above, so the chat keeps its clicks and its scrollbar. */
-.chat-panel.has-stage .chat-scroll {
-  position: relative; z-index: 1; align-self: end; height: 38%; min-height: 150px;
-  background: linear-gradient(180deg, transparent, rgb(12 7 20 / .72) 30%);
-  -webkit-mask-image: linear-gradient(180deg, transparent, #000 22%); mask-image: linear-gradient(180deg, transparent, #000 22%);
-}
-.chat-panel.has-stage .chat-bubble { backdrop-filter: blur(10px) saturate(1.2); box-shadow: 0 6px 22px rgb(0 0 0 / .35); }
-.chat-panel.has-stage .chat-bubble.assistant { background: rgb(37 24 52 / .78); }
-.chat-panel.has-stage .chat-bubble.user { background: rgb(45 35 57 / .8); }
-.chat-panel.has-stage .chat-mascot { display: none; }
-/* On the stage his words are in its speech bubble: the live reply shows only that he's replying, and his newest
-   reply joins the chat once the bubble is done with it (Brad, 2026-12-10). */
-.chat-panel.has-stage #live-dialogue { display: none; }
-.chat-panel.has-stage .chat-bubble.assistant.is-on-stage { display: none; }
-/* History tucked away (the default): only the turn in progress shows over the stage, with no fade band, and the
-   empty chat area lets clicks through to the stage. 💬 History brings the lower-third chat back. */
-.chat-panel.has-stage:not(.shows-history) .chat-log { display: none; }
-.chat-panel.has-stage:not(.shows-history) .chat-scroll { background: none; -webkit-mask-image: none; mask-image: none; pointer-events: none; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; }
-.chat-panel.has-stage:not(.shows-history) .chat-live { pointer-events: auto; }
-/* History off means nothing over the stage but a small "replying…" note on the right while he answers. */
-.chat-panel.has-stage:not(.shows-history) #live-user-bubble { display: none; }
-.chat-panel.has-stage:not(.shows-history) .chat-live { display: flex; justify-content: flex-end; }
-.chat-panel.has-stage:not(.shows-history) .chat-live .chat-bubble.assistant { width: auto; max-width: 260px; }
-/* History on: the chat wears the stage's own chat-overlay style, dark glass cards with a small caps name
-   (Brad, 2026-12-10: "when we see the history, that's the style it's presented in"). */
-.chat-panel.has-stage.shows-history .chat-bubble:not(.event) {
-  padding: 10px 14px; border: 1px solid rgb(255 255 255 / .14); border-radius: 14px;
-  background: rgb(12 16 26 / .78); backdrop-filter: blur(10px); box-shadow: 0 8px 24px rgb(0 0 0 / .28);
-  color: #f4f1fa; font: 500 14px/1.4 var(--heading-font);
-}
-.chat-panel.has-stage.shows-history .chat-bubble:not(.event) .chat-head strong {
-  font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: #93c5fd;
-}
-.chat-panel.has-stage.shows-history .chat-bubble.assistant .chat-head strong { color: #f9a8d4; }
-.chat-stage-history { padding: 4px 10px; border: 1px solid var(--border); border-radius: 999px; background: none; color: var(--muted); font: 700 .78rem/1.2 var(--label); cursor: pointer; transition: background .2s, color .2s, box-shadow .2s; }
-.chat-stage-history:hover { color: var(--text); }
-.chat-stage-history[aria-pressed="true"] { background: var(--glitter-gradient); color: #2a0f2e; border-color: transparent; box-shadow: 0 0 12px rgb(255 140 210 / .45); }
-@media (prefers-reduced-motion: reduce) { .chat-stage-frame { animation: none; } }
 
 /* ---- Screenshots for Steve (2026-12-10) ------------------------------------------------------------------ */
-.shot-tray { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
-.shot-chip { position: relative; border-radius: 12px; padding: 3px; background: var(--glitter-gradient); box-shadow: 0 0 14px rgb(255 140 210 / .4); }
-.shot-chip img { display: block; max-width: 150px; max-height: 90px; border-radius: 9px; }
-:root:not([data-sparkle="off"]) .shot-chip { animation: shot-pop .45s cubic-bezier(.2, 1.5, .4, 1) both; }
-@keyframes shot-pop { from { transform: scale(.6) rotate(-6deg); opacity: 0; } }
-.shot-watching { display: inline-flex; align-items: center; gap: 6px; padding: 4px 6px 4px 10px; border: 1px solid #ff9fdc88; border-radius: 999px; background: rgb(40 20 50 / .7); color: #ffd8ef; font: 700 .78rem/1.2 var(--label); }
-.shot-remove { width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%; background: #2a1736; color: #ffd8ef; font-size: .7rem; line-height: 22px; cursor: pointer; }
-.shot-chip .shot-remove { position: absolute; top: -7px; right: -7px; box-shadow: 0 0 0 2px #ff9fdc; }
-.shot-btn { font-size: 1rem; line-height: 1; padding-inline: 8px; }
-.shot-btn.is-watching { border-color: #ff9fdc; box-shadow: 0 0 10px rgb(255 140 210 / .55); }
 .chat-panel.is-dropping .chat-scroll { outline: 2px dashed #ff9fdc; outline-offset: -10px; }
-.chat-shot { display: block; max-width: min(100%, 320px); max-height: 240px; margin-bottom: 6px; border-radius: 10px; border: 1px solid #ffffff22; }
-@media (prefers-reduced-motion: reduce) { .shot-chip { animation: none; } }
 
 /* ---- A moon's card, opened up (2026-12-10): everything the Dreams tab shows ------------------------------------- */
 .memory-popup-expand { padding: 0 6px; border: 0; background: none; color: var(--muted); font-size: 1.05rem; line-height: 1.2; cursor: pointer; }
@@ -173,12 +114,6 @@
 .memory-dream-open { justify-self: start; }
 
 /* ---- Text polish pass (Brad, 2026-12-10): the plain spots Codex missed ---------------------------------------- */
-/* The sidebar's starter line reads as a little deck pill instead of loose gray text. */
-#starter-configuration:not(:empty) {
-  justify-self: start; padding: 2px 10px; border: 1px solid #cbb8ff44; border-radius: 999px;
-  background: linear-gradient(110deg, #3a2650cc, #2a1d3dcc); color: #e9dcff; font-weight: 600;
-}
-#starter-configuration:not(:empty)::before { content: "🎴 " / ""; }
 
 /* Every leftover browser disclosure gets the cockpit's chevron and handwriting instead of the bare ▶ triangle. */
 :is(#thinking-panel, #turn-drawer-thinking, #starter-history-panel, .reaction-log, #dream-story-disclosure,

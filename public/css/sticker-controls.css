@@ -74,7 +74,7 @@
 .btn[data-sticker]:active:not(:disabled) { box-shadow: inset 0 1px 3px #21142e55; }
 .btn[data-sticker]:disabled { box-shadow: none; }
 
-:where(label), .field-label, .settings-field legend, .toggle > span:first-child, .premise-field-label,
+:where(label), .field-label, .settings-field legend, .toggle > span:first-child,
 .stage-sticker-label, .subview-nav .subview-btn {
   font-family: var(--heading-font);
 }

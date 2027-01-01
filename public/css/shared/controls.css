@@ -1,4 +1,4 @@
-.btn, .seg-btn, .pose-btn {
+.btn, .seg-btn {
   color: var(--text);
   background: var(--panel-2);
   border: 1px solid var(--border);
@@ -23,13 +23,11 @@
   box-shadow: inset 0 1px #fff5, 0 2px 9px #f37acf30;
 }
 .btn.primary:hover:not(:disabled) { filter: brightness(1.08); }
-.btn.sticker-action { background: linear-gradient(130deg, #542446, #402653); border-color: #a06098; }
-.btn:hover:not(:disabled), .seg-btn:hover, .pose-btn:hover { border-color: var(--accent); }
+.btn:hover:not(:disabled), .seg-btn:hover { border-color: var(--accent); }
 .btn:disabled { cursor: not-allowed; opacity: .55; }
 .btn.quiet { background: transparent; color: var(--muted); }
-.btn.voice-enabled { border-color: #b86aa3; color: var(--text); background: var(--accent-soft); }
 .btn.ptt-listening { border-color: #fb7185; color: #ffe4e6; background: #4c1d2e; }
-.btn.pink, .seg-btn.active, .pose-btn.active { background: var(--accent-soft); border-color: #ac669b; }
+.btn.pink, .seg-btn.active { background: var(--accent-soft); border-color: #ac669b; }
 .btn.sm { min-height: 29px; padding: 3px 8px; font-size: .76rem; }
 .seg-btn { padding: 5px 10px; }
 .seg-btn.active { color: #ffc1eb; }

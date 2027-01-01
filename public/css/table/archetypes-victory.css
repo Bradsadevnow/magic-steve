@@ -16,9 +16,6 @@
 }
 .theme-chip.is-phase { border-style: solid; border-color: rgba(127, 231, 255, .5); color: #dff8ff; }
 .theme-chip.is-format { border-style: solid; border-color: rgba(255, 209, 102, .5); color: #fff3d0; }
-.arch-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; align-items: center; }
-.arch-tags.is-small .arch-chip { font-size: .62rem; padding: 0 7px; }
-.arch-tags.is-small .theme-chip { font-size: .58rem; }
 .arch-matchup { display: inline-flex; align-items: center; gap: 6px; }
 .arch-vs {
   font-size: .7rem; font-weight: 900; font-style: italic; color: #ffe6fb;

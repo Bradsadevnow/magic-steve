@@ -42,24 +42,11 @@
 .steve-dock .steve-sidebar { border-radius: 16px; background: linear-gradient(140deg, rgb(74 42 88 / .7), rgb(34 23 44 / .7)); box-shadow: inset 0 1px 0 #ffffff14; }
 .steve-dock .steve-sidebar-body { gap: 8px; padding: 10px 12px; }
 .steve-dock .steve-sidebar h2 { font-size: 1rem; }
-.steve-dock .steve-affect { grid-template-columns: 92px minmax(0, 1fr); align-items: center; column-gap: 10px; row-gap: 4px; padding: 8px; }
 .steve-dock .mood-prism { grid-column: 1; grid-row: 1 / span 3; max-width: 92px; margin: 0; }
-.steve-dock .steve-stat { grid-column: 2; grid-template-columns: 5.6rem minmax(30px, 1fr) 2.4rem; font-size: .72rem; }
 .steve-dock #steve-reaction { display: none; }
 .steve-dock .turn-link { font-size: .76rem; }
 
 /* Channels: glowing pills, a sparkle dot when one speaks while you're elsewhere. */
-.dock-channels { display: flex; gap: 6px; flex-wrap: wrap; }
-.dock-channel {
-  position: relative; display: inline-flex; align-items: center; gap: 4px; padding: 6px 12px; border: 1px solid var(--border); border-radius: 999px;
-  background: rgb(25 17 33 / .7); color: var(--muted); font: 650 .8rem/1.2 var(--heading-font); cursor: pointer;
-  transition: color .2s, background .2s, border-color .2s, box-shadow .2s, transform .15s;
-}
-.dock-channel:hover { color: var(--text); border-color: #a06fb0; transform: translateY(-1px); }
-.dock-channel.active {
-  color: #fff; border-color: #ff9fd8; background: linear-gradient(120deg, #7a3a86, #4a2c6e 60%, #2e5a6a);
-  box-shadow: 0 0 16px #ff74c866, inset 0 1px 0 #ffffff33;
-}
 .dock-dot { width: 7px; height: 7px; margin-left: 3px; border-radius: 50%; background: #ffd166; box-shadow: 0 0 8px #ffd166; animation: dock-twinkle 1.2s ease-in-out infinite; }
 @keyframes dock-twinkle { 50% { transform: scale(1.5); opacity: .6; } }
 
@@ -69,7 +56,6 @@
 .steve-dock .chat-panel { height: 100%; min-height: 0; border-radius: 18px; box-shadow: 0 12px 40px #09050f73; }
 .steve-dock .chat-top { padding: 8px 10px; gap: 6px; }
 .steve-dock .chat-top .row { gap: 6px; }
-.steve-dock .thinking-switch { flex-wrap: wrap; }
 .steve-dock .turn-drawer { position: absolute; inset: 0; z-index: 6; height: auto; }
 /* Brew fills the panel's height too, so a long guide reads in one go (and stretches in split screen). */
 .steve-dock .workshop-conversation:not([hidden]) { display: flex; flex-direction: column; gap: 8px; }
