@@ -124,3 +124,6 @@ body.planner-popout { margin: 0; min-height: 100dvh; background: radial-gradient
 /* Change effects: each plays once when the update arrives. */
 @media (max-width: 920px) { .pp-grid { grid-template-columns: 1fr; } }
 @media (prefers-reduced-motion: reduce) { .pp-badge.live { animation: none; } }
+
+/* A link to one move lands below the sticky title. */
+.pp-frame-intro { scroll-margin-top: 90px; }
