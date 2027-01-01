@@ -27,10 +27,13 @@ const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
  * The line in the middle and the big button for a prompt. `go`: { label, reply, space } where space says the Space key
  * may press it (never for anything that gives something up). `alt` is the smaller button above it.
  */
-export function controlsFor(p, { yourTurn, phase, attackers = [], blocks = [], canAttack = 0, paying = null, them = 'Steve' } = {}) {
+export function controlsFor(p, { yourTurn, phase, attackers = [], blocks = [], canAttack = 0, paying = null, tapping = false, pool = '', them = 'Steve' } = {}) {
   const kind = promptKind(p);
   const no = { choice: 'no' };
-  if (paying) return { hint: `Click the lands that pay for ${paying.name}.`, go: { label: paying.lands ? `Cast with ${plural(paying.lands, 'land')}` : 'Pick lands', local: 'pay', off: !paying.lands }, alt: { label: 'Never mind', local: 'unpay' } };
+  if (paying) return { hint: `Click the lands that pay for ${paying.name}.`, go: { label: paying.lands ? `Cast with ${plural(paying.lands, 'land')}` : pool ? 'Cast with what’s floating' : 'Pick lands', local: 'pay', off: !paying.lands && !pool }, alt: { label: 'Never mind', local: 'unpay' } };
+  // Moving on empties the pool, so with mana floating nothing that moves on is a slip of the Space key away (2027-01-01).
+  if (pool && ['main', 'respond'].includes(kind)) { const c = controlsFor(p, { yourTurn, phase, them }); return { ...c, hint: tapping ? 'Keep tapping, or cast something with it.' : 'You have mana floating. Spend it, or it’s gone when you move on.', go: { ...c.go, space: false } }; }
+  if (tapping && ['main', 'respond'].includes(kind)) return { ...controlsFor(p, { yourTurn, phase, them }), hint: 'Click anything glowing to make mana with it. Then cast.' };
   if (kind === 'main') return yourTurn && phase === 'Main'
     ? { hint: 'Your main phase. Anything glowing can be played.', go: { label: 'Go to combat', reply: no, space: true }, alt: { label: 'End turn', reply: { ...no, end_turn: true } } }
     : { hint: 'Second main phase. Anything else?', go: { label: 'End turn', reply: { ...no, end_turn: true }, space: true } };
@@ -78,6 +81,9 @@ export function named(c) {
 
 /** A land's mana abilities in the order the game lists them. */
 export const manaLines = c => (c.rules ?? []).map(plain).filter(r => /^[^:]*:\s*Add\b/iu.test(r));
+
+/** Mana made and not spent yet, as symbols. The bridge writes the colors out in words. */
+export const poolOf = p => Object.entries(p?.mana_pool ?? {}).filter(([, n]) => Number(n) > 0).map(([k, n]) => `{${/^blue$/iu.test(k) ? 'U' : k[0].toUpperCase()}}`.repeat(Math.min(12, Number(n)))).join('');
 
 /** Clicking a land that pays: picked, then its next color, then off. Taps are { id, at, label }; label only when there's a choice. */
 export function nextTap(taps, c) {

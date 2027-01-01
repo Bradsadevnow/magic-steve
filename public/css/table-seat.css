@@ -17,7 +17,7 @@
 button.ph { border: 1px solid transparent; cursor: pointer; } button.ph:hover { border-color: var(--accent); } button.ph[aria-pressed="true"]::before { content: "✋ "; }
 /* A cast card pops up over the left column, never over the button or the cards. */
 #stage.seated #pop { pointer-events: none; right: auto; bottom: auto; left: calc(var(--u) * 1.5); top: 50%; translate: 0 -50%; width: calc(var(--u) * 27); } #stage.seated #pop .art { height: calc(var(--u) * 13); }
-#stage.seated #win, #stage.brads #win { right: calc(var(--u) * 43); pointer-events: none; }
+#stage.seated #win, #stage.brads #win { right: calc(var(--u) * 43); pointer-events: none; } #stage.wide.corner #win { right: calc(var(--u) * 40); } #stage.wide.corner.thin #win { right: calc(var(--u) * 20); }
 #stage.seated .talk .lines { justify-content: flex-end; }
 /* A long stack gives way before the button does, and with a camera corner the last move is left to the hint. */
 #stage.seated .stackbox { flex: 0 1 auto; min-height: 0; overflow: hidden; } #stage.seated.roomy .play { display: none; }
@@ -31,7 +31,7 @@ button.ph { border: 1px solid transparent; cursor: pointer; } button.ph:hover { 
 .s-alt { border: 1px solid var(--border); border-radius: calc(var(--u) * 1.5); background: #32203f; padding: calc(var(--u) * .9); font: 700 calc(var(--u) * 2) var(--heading-font); } .s-alt:hover { border-color: var(--accent); } .s-alt.aim { border-color: var(--aim); box-shadow: 0 0 calc(var(--u) * 1.4) #7ff0e066; }
 .s-two { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; }
 .s-mini { border: 1px solid var(--border); background: #1c1226cc; border-radius: 99px; padding: 5px 12px; font-size: .84rem; font-weight: 650; } .s-mini:hover:not(:disabled) { border-color: var(--accent); } .s-mini:disabled { opacity: .4; cursor: default; } .s-mini[aria-pressed="true"] { background: var(--glitter-gradient); color: var(--heading-ink); } .s-mini.sure { background: #7d2440; border-color: #ff8296; }
-.s-tools { display: grid; grid-template-columns: repeat(3, 1fr); gap: calc(var(--u) * .6); } #stage .s-tools .s-mini { font-size: max(10.5px, calc(var(--u) * 1.5)); padding: calc(var(--u) * .45) calc(var(--u) * .5); white-space: nowrap; }
+.s-tools { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: calc(var(--u) * .6); } #stage .s-tools .s-mini { font-size: max(10.5px, calc(var(--u) * 1.5)); padding: calc(var(--u) * .45) calc(var(--u) * .3); white-space: nowrap; } #stage.wide .s-tools .s-mini { font-size: clamp(9.5px, calc(var(--u) * 1.4), 15px); letter-spacing: -.01em; overflow: hidden; } #stage.wide .s-box { min-width: 0; grid-template-columns: minmax(0, 1fr); }
 .s-say { display: flex; gap: 6px; flex: none; } .s-say input { flex: 1; min-width: 0; border: 1px solid var(--border); border-radius: 99px; background: #150d1e; padding: calc(var(--u) * .7) calc(var(--u) * 1.4); font-size: max(12px, calc(var(--u) * 1.7)); } .s-say input:focus-visible { outline: 0; border-color: #ff74c8; box-shadow: 0 0 12px #ff74c880; } .s-say button { border: 0; border-radius: 50%; width: calc(var(--u) * 3.8); background: var(--glitter-gradient); color: var(--heading-ink); }
 
 /* over the board */
@@ -48,3 +48,6 @@ button.ph { border: 1px solid transparent; cursor: pointer; } button.ph:hover { 
 #s-tray { left: 39%; bottom: 20vh; translate: -50% 0; max-width: 70vw; max-height: 60vh; }
 #s-flag { right: 24vw; bottom: 24px; width: min(370px, 90vw); } #s-flag h3 { font-size: 1.05rem; } #s-flag textarea { min-height: 64px; resize: vertical; } .s-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 #s-log { left: 12px; top: 12vh; bottom: 12vh; width: min(340px, 88vw); font-size: .87rem; line-height: 1.45; gap: 3px; } #s-log b { color: var(--accent); margin-top: 8px; }
+
+/* mana he made himself: what glows makes some, and what is floating is shown until it's spent */
+.s-pool { display: flex; justify-content: center; align-items: center; gap: calc(var(--u) * .6); padding: calc(var(--u) * .7); border-radius: calc(var(--u) * 1.5); background: #ffcf7a1f; box-shadow: inset 0 0 0 calc(var(--u) * .14) #ffcf7a99, 0 0 calc(var(--u) * 1.6) #ffcf7a4d; font-size: calc(var(--u) * 2.6); } .s-pool small { color: var(--go); font: 750 calc(var(--u) * 1.5)/1 var(--label); }

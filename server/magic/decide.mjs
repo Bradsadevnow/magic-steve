@@ -476,7 +476,9 @@ export const TABLE_ENV_VERSION = 40;
 // their Beef Ledgers and remember them.
 // Environment 127 (2027-01-01, Brad): plain words will do for deals and the Beef Ledger (plain-words.mjs). An offer is answered yes or
 // no, a ledger entry may point to nothing, and what the game saw is kept beside what its player thinks.
-export const ENV_VERSION = 127;
+// Environment 128 (2027-01-01, Brad's first game at the table): a waiting agent is told plays and talk as they come, a person keeps a
+// Beef Ledger too, and mana can be made by hand from a person's chair.
+export const ENV_VERSION = 128;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who

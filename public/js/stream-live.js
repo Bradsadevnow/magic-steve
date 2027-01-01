@@ -3,6 +3,8 @@
  * into one frame. It only reads. A duel or a pod gives the same shape, so the page has one way to draw both.
  */
 import { beefOf, worthIt } from './beef-board.js';
+import { diedIn } from './farewell.js';
+import { poolOf } from './play-prompt.js';
 import { classifyPermanent, isLand, stackTargets } from './permanents.js';
 import { counterWords, grown, keywords, landLines, landMana, rulesText, shortName, untold } from './card-tile.js';
 
@@ -74,6 +76,12 @@ export function deeds(text, names) {
   return out;
 }
 
+/** "Bumbleflower was destroyed (Brad)" starts with the card, so it was nobody's deed and the log left it out (2027-01-01). */
+function lost(text, names) {
+  const [card, who] = diedIn(text) ?? [];
+  return names.includes(who) ? [{ who, did: `lost ${card} 💥`, line: `${who} lost ${card}`, x: 1 }] : null;
+}
+
 /** Who attacks whom, what waits on the stack and what each player has out: the same for a duel and a pod. */
 function battlefield(board, state, names, running, marks) {
   const all = board.flatMap(p => p.battlefield ?? []);
@@ -107,7 +115,7 @@ function battlefield(board, state, names, running, marks) {
       cr: sort('cr'), o: sort('o'), lands: sort('land').sort((a, b) => a.n.localeCompare(b.n)),
       up: lands.filter(c => !c.tapped).length, all: lands.length, u: [...new Set(lands.map(c => c.name).filter(n => !BASIC.test(n)))].slice(0, 3),
       zone: (p.command_zone ?? []).map(c => c.name).filter(n => commanders.includes(n)), tax: p.commander_tax ?? 0,
-      grave: listed(p.graveyard), exile: listed(p.exile), pool: Object.entries(p.mana_pool ?? {}).filter(([, n]) => Number(n) > 0).map(([k, n]) => `{${k[0].toUpperCase() === 'B' && /^blue$/iu.test(k) ? 'U' : k[0].toUpperCase()}}`.repeat(Math.min(6, Number(n)))).join(''),
+      grave: listed(p.graveyard), exile: listed(p.exile), pool: poolOf(p),
       aim: [...new Set([...(aims.players.get(name) ?? []), ...(aims.hands.get(name) ?? [])].map(a => a.source))].join(', '), ...(cmdr && { cmdr: { n: cmdr[1], by: cmdr[0] } }) };
   };
   return { attacking, beams, attached, stack, aims, read };
@@ -116,10 +124,24 @@ const marker = marks => c => { const mark = marks.get(String(c.id)); return mark
 /** Cards in a hand, as the board draws them. */
 const inHand = (cards, marked, more = {}) => (cards ?? []).map(c => ({ ...words(c), ...marked(c), n: c.name, id: String(c.id ?? ''), ...more, ...(c.power != null && c.power !== '' && { pt: `${c.power}/${c.toughness}` }) }));
 /** A commander waits with its player's hand, because that is where it is cast from. */
-const waiting = (p, marked) => Array.isArray(p.command_zone) ? inHand(p.command_zone.filter(c => c?.id != null && c.name), marked, { cmd: true, note: '👑 Commander' }) : [];
+const waiting = (p, marked) => Array.isArray(p.command_zone) ? inHand(p.command_zone.filter(c => c?.id != null && c.name), marked, { cmd: true, note: `👑 Commander${p.commander_tax ? ` · costs ${p.commander_tax * 2} more` : ''}` }) : [];
+/** What something on the stack points at, and whose that is: a card in play, another spell, or a player. */
+function aimsOf(s, stack, names, board) {
+  if (s.ability_text && !/\btarget/iu.test(s.ability_text)) return [];
+  const seen = new Set();
+  return (s.targets ?? []).flatMap(t => {
+    const name = String(t?.name ?? t).replace(/\s*\(you\)\s*$/u, '').replace(/\s*(?:\([^)]*\)|\[[^\]]*\])/gu, ''), id = t?.id == null ? null : String(t.id), player = names.indexOf(name);
+    if (seen.has(id ?? name)) return [];
+    seen.add(id ?? name);
+    if (player >= 0) return [{ n: name, who: player, player: true }];
+    const owner = id && (board.find(p => ['battlefield', 'graveyard', 'exile'].some(z => (p[z] ?? []).some(c => String(c?.id) === id)))?.name ?? stack.find(x => String(x.id) === id)?.owner);
+    return [{ n: name, who: owner ? names.indexOf(owner) : -1 }];
+  });
+}
 /** The stack, next to resolve first. */
-const pileOf = (stack, names, marks, label = String) => stack.map((s, i) => ({ key: String(s.id ?? i), n: s.source_card ?? s.name ?? s.description ?? 'Something', ability: Boolean(s.ability_text), who: names.indexOf(s.owner), ids: [String(s.id ?? '')], ...(marks.has(String(s.id)) && { mark: marks.get(String(s.id)) }),
+const pileOf = (stack, names, marks, label = String, board = []) => stack.map((s, i) => ({ key: String(s.id ?? i), n: s.source_card ?? s.name ?? s.description ?? 'Something', ability: Boolean(s.ability_text), who: names.indexOf(s.owner), ids: [String(s.id ?? '')], ...(marks.has(String(s.id)) && { mark: marks.get(String(s.id)) }),
   name: s.source_card ?? s.name ?? '', cost: s.ability_text ? '' : s.mana_cost ?? '', lines: rulesText(s.ability_text ? [s.ability_text] : s.rules, s.source_card ?? s.name),
+  aims: aimsOf(s, stack, names, board),
   // XMage lists an ability's controller as its "target" when the text targets nothing (environment 48).
   to: s.ability_text && !/\btarget/iu.test(s.ability_text) ? [] : [...new Set((s.targets ?? []).map(t => label(String(t?.name ?? t).replace(/\s*\(you\)\s*$/u, '').replace(/\s*(?:\([^)]*\)|\[[^\]]*\])/gu, ''))))] }));
 const beamList = beams => [...beams.values()].map(b => ({ to: b.to, label: `⚔️ ${b.n} attacker${b.n === 1 ? '' : 's'}${b.blocked ? ` · ${b.blocked} blocked` : ''}` }));
@@ -224,13 +246,13 @@ export function podFrame(view, { hands = 'auto', marks = new Map(), mine = null 
   });
   // While the person plays, a creature going at somebody else says whom, so only what is coming at them glows.
   if (playing) for (const p of players) for (const c of p.cr ?? []) if (c.atk != null && c.atk !== names.indexOf(person)) c.away = names[c.atk];
-  const said = (view.events ?? []).filter(e => e.type === 'log' || e.type === 'out').slice(-160), log = said.flatMap(e => e.type === 'out' ? { who: e.player, did: 'is out of the game 💀', line: `out ${e.player}`, x: 1, n: e.n } : deeds(` - ${e.text}`, names).map(d => ({ ...d, n: e.n }))).reduce((l, d) => { const last = l.at(-1); if (last?.line === d.line) last.x++; else l.push(d); return l; }, []).slice(-14).map(d => ({ who: names.indexOf(d.who), do: `${d.did}${d.x > 1 ? ` ×${d.x}` : ''}`, n: d.n }));
+  const said = (view.events ?? []).filter(e => e.type === 'log' || e.type === 'out').slice(-160), log = said.flatMap(e => e.type === 'out' ? { who: e.player, did: 'is out of the game 💀', line: `out ${e.player}`, x: 1, n: e.n } : lost(e.text, names) ?? deeds(` - ${e.text}`, names).map(d => ({ ...d, n: e.n }))).reduce((l, d) => { const last = l.at(-1); if (last?.line === d.line) last.x++; else l.push(d); return l; }, []).slice(-14).map(d => ({ who: names.indexOf(d.who), do: `${d.did}${d.x > 1 ? ` ×${d.x}` : ''}`, n: d.n }));
   const active = names.indexOf(state.active_player), won = names.indexOf(t.result?.winner), done = log.at(-1);
   const now = !running ? won >= 0 ? { who: won, do: 'wins the pod', why: '' } : { who: Math.max(0, active), do: 'was the last to move', why: t.error ?? 'The game stopped early.' } : done ? { who: done.who, do: done.do, why: '' } : { who: Math.max(0, active), do: 'has the turn', why: '' };
   const beef = beefOf(view, names), talk = (t.talk ?? []).map(l => ({ who: names.indexOf(l.name), text: l.text, n: l.n, round: l.round })).map((l, i) => (t.talk[i].dm ? { ...l, who: 'dm' } : l));
   const deals = (t.deals ?? []).map(d => ({ ...d, a: names.indexOf(d.from), b: names.indexOf(d.to) })).filter(d => d.a >= 0 && d.b >= 0);
   const spell = running ? stack.find(s => !s.ability_text && s.name) : null;
-  return { id: t.id, pod: true, table: true, person, playing, ...(t.dm && { dm: { ...identity(t.dm), name: t.dm, sub: 'The DM', isDm: true, can: view.as === 'operator' } }), running, players, stack: pileOf(stack, names, marks), on: active, ph: phaseIndex(state), turn: state.turn ?? null, now, log, beams: beamList(beams), talking: Boolean(t.talk), beef, deals, talk, feed: feedOf(view.events, talk, beef, names), score: null,
+  return { id: t.id, pod: true, table: true, person, playing, ...(t.dm && { dm: { ...identity(t.dm), name: t.dm, sub: 'The DM', isDm: true, can: view.as === 'operator' } }), running, players, stack: pileOf(stack, names, marks, String, board), raw: { id: t.id, board, stack, events: (view.events ?? []).filter(e => e.type === 'log'), phase: `${state.phase ?? ''} ${state.step ?? ''}`, turn: state.turn ?? null }, on: active, ph: phaseIndex(state), turn: state.turn ?? null, now, log, beams: beamList(beams), talking: Boolean(t.talk), beef, deals, talk, feed: feedOf(view.events, talk, beef.mine != null ? { news: [] } : beef, names), score: null,
     win: !running && won >= 0 ? { who: won, match: false } : null, pop: spell ? { id: String(spell.id ?? spell.name), n: spell.name, cost: spell.mana_cost ?? '', rules: spell.rules ?? [], who: names.indexOf(spell.owner) } : null };
 }
 /** The conversation with every change of heart in its place. Lines count by themselves, so events say where they go. */

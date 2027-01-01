@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { answerArgs, createHumanSeat, momentOf, stopReason } from '../server/magic/human-seat.mjs';
+import { answerArgs, createHumanSeat, manaStop, momentOf, stopReason } from '../server/magic/human-seat.mjs';
 import { createWorkshop, workshopDeckFile, workshopRef } from '../server/magic/workshop.mjs';
 import { createMagicRuntime } from '../server/magic/runtime.mjs';
 import { pairSeatLaunch, STEVEN_PORT } from '../server/magic/launch.mjs';
@@ -62,6 +62,35 @@ test('answerArgs passes on only what the prompt offers', () => {
   assert.throws(() => answerArgs({ amount: 9 }, { min: 0, max: 3 }));
   assert.deepEqual(answerArgs({ amounts: [2, 1] }, { items: [{}, {}] }), { amounts: [2, 1] });
   assert.deepEqual(answerArgs({ pile: 2 }, {}), { pile: 2 });
+});
+
+test('he can make mana by hand, and is asked again with it floating', async () => {
+  const main = select('T1 Precombat Main/Precombat Main (Brad)', { choices: [bolt] });
+  assert.deepEqual(answerArgs({ tap: 'p12' }, main), { choice: 'tap:p12' });
+  assert.throws(() => answerArgs({ tap: 'p12; no' }, main)); assert.throws(() => answerArgs({ tap: 'p12' }, { action_type: 'GAME_TARGET', choices: [] }));
+  assert.throws(() => answerArgs({ tap: 'p12' }, { ...main, choices: [{ id: 'p12', choice_type: 'attacker' }] }));
+  const pool = [{ is_you: true, mana_pool: { green: 3 } }], dry = { ...main, choices: [] };
+  assert.equal(manaStop(dry, { board: pool }), 'main', 'passing would throw it away'); assert.equal(manaStop(dry), null);
+  assert.equal(manaStop({ ...dry, context: 'T2 Beginning/Upkeep (Steve)' }, { tapped: true }), 'stop');
+  const steps = [main, { action_pending: true, action_type: 'GAME_CHOOSE_CHOICE', message: 'Choose a color', choices: [{ index: 0, description: 'Green' }] }, dry, null], calls = []; let at = 0;
+  const bridge = { async call(name, args) {
+    if (name === 'get_action_choices') return steps[at];
+    if (name === 'get_game_state') return { available: true, snapshot_id: at, turn: 1, active_player: 'Brad', players: [{ name: 'Brad', is_you: true, battlefield: [], mana_pool: { green: at > 1 ? 3 : 0 } }] };
+    if (name === 'choose_action') { calls.push(args); at++; return steps[at] ?? { success: true, game_over: true }; }
+    return {};
+  } };
+  const seat = createHumanSeat({ bridge, pollMs: 2, beatMs: 1 }), done = seat.run(), next = async id => until(() => seat.view().prompt?.id > id && seat.view().prompt, 'the next question');
+  const a = await next(0); seat.act(a.id, { tap: 'p12' }); const b = await next(a.id); assert.equal(b.why, 'question'); seat.act(b.id, { choice: '0' });
+  const c = await next(b.id); assert.equal(c.why, 'main', 'nothing to play, and still his'); assert.equal(seat.view().board[0].mana_pool.green, 3);
+  seat.act(c.id, { choice: 'no' }); await done; assert.deepEqual(calls, [{ choice: 'tap:p12' }, { choice: '0' }, { choice: 'no' }]);
+});
+
+test('tapping by hand lights what makes mana, and floating mana keeps Space from moving on', () => {
+  const land = { id: 'p1', name: 'Forest', card_types: ['Land'] }, druid = { id: 'p2', name: 'Incubation Druid', card_types: ['Creature'], rules: ['{T}: Add one mana of any type.'] }, bear = { id: 'p3', name: 'Bear', card_types: ['Creature'] };
+  const play = { pod: true, game: { status: 'running' }, seat: { name: 'Brad', active: 'Brad', board: [{ name: 'Brad', is_you: true, battlefield: [land, { ...druid }, bear, { ...land, id: 'p4', tapped: true }], hand: [{ id: 'p9', name: 'Lightning Bolt' }] }, { name: 'GPT', battlefield: [] }], prompt: { id: 1, action_type: 'GAME_SELECT', why: 'main', choices: [{ ...bolt }, { id: 'p3', action: 'activate' }] } } };
+  const lit = more => [...marksFor(play, newPicks(), more)].filter(([, m]) => m.can).map(([id]) => id);
+  assert.deepEqual(lit({ tapping: true }), ['p1', 'p2', 'p9']); assert.deepEqual(lit({}), ['p3', 'p9']);
+  const go = pool => controlsFor({ action_type: 'GAME_SELECT', why: 'main' }, { yourTurn: true, phase: 'Main', pool }).go; assert.equal(go('').space, true); assert.equal(go('{G}').space, false);
 });
 
 test('the seat skips empty windows, re-asks after a refusal, and never calls pass_priority', async () => {

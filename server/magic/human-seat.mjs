@@ -53,6 +53,19 @@ export function stopReason(p, { name = 'Brad', every = false, stops = [], skip_t
   return at.step === 'End Turn' && p.choices.some(c => c.action === 'cast') ? 'end' : null;
 }
 
+/** The mana a player has made and not spent yet, as a count. */
+const floating = board => Object.values((board ?? []).find(s => s.is_you)?.mana_pool ?? {}).reduce((t, n) => t + (Number(n) || 0), 0);
+
+/**
+ * Where he is asked although nothing says he has to be (2027-01-01): he just tapped something for mana by hand, or he has mana
+ * floating on his own main phase. Passing for him there would throw the mana away.
+ */
+export function manaStop(p, { name = 'Brad', tapped = false, board = null } = {}) {
+  if (!isPriority(p) || offers(p, 'attacker') || offers(p, 'blocker')) return null;
+  const at = momentOf(p.context), main = at.active === name && /^Main/u.test(at.phase ?? '') && !(p.stack ?? []).length;
+  return main && (tapped || floating(board)) ? 'main' : tapped ? (p.stack ?? []).length ? 'respond' : 'stop' : null;
+}
+
 /** Brad's answer as the bridge's choose_action arguments. The page only offers what the prompt holds; this checks it. */
 export function answerArgs(reply, p) {
   if (!reply || typeof reply !== 'object') throw new Error('Pick something first.');
@@ -85,6 +98,11 @@ export function answerArgs(reply, p) {
   if (reply.text != null) {
     if (p.action_type !== 'GAME_CHOOSE_CHOICE' || !/^[A-Za-z][A-Za-z' -]{1,30}$/u.test(reply.text)) throw new Error('That isn’t a name the game can take.');
     return { text: reply.text };
+  }
+  // One of his own permanents, tapped for mana before he plays anything. The bridge knows what can make mana right now.
+  if (reply.tap != null) {
+    if (!isPriority(p) || offers(p, 'attacker') || offers(p, 'blocker') || !/^p\d+$/u.test(reply.tap)) throw new Error('You can tap for mana when you could play something.');
+    return { choice: `tap:${reply.tap}` };
   }
   const choice = String(reply.choice ?? '');
   // A long list (creature types) shows only the likely ones: any other name goes to the game as text.
@@ -124,6 +142,7 @@ export function createHumanSeat({ bridge, name = 'Brad', prefs = {}, onChange = 
   let error = null;       // why his last answer was refused
   let casting = null;     // the card he just played, until the game shows what became of it
   let sending = false;
+  let tapped = false;     // he made mana by hand, and hasn't been asked again since
   let over = false;
   let log = '';
   let historyCursor;
@@ -207,7 +226,12 @@ export function createHumanSeat({ bridge, name = 'Brad', prefs = {}, onChange = 
       while (p && !over) {
         const starter = startingPick(p, name, first);
         const rest = attackList.next(p);   // attackers named together, after "whom?" for the one before
-        const why = starter || rest ? null : stopReason(p, { name, ...prefs, skip_turn: skipTurn });
+        let why = starter || rest ? null : stopReason(p, { name, ...prefs, skip_turn: skipTurn });
+        if (!why && !starter && !rest && isPriority(p)) {
+          if (tapped || table) await look();   // the pool as it is now
+          why = manaStop(p, { name, tapped, board: table?.players ?? p.board });
+        }
+        if (isPriority(p)) tapped = false;
         let args = rest ?? { choice: starter ?? 'no' };
         error = await calledOff(p) ?? error;
         if (why) {
@@ -221,7 +245,7 @@ export function createHumanSeat({ bridge, name = 'Brad', prefs = {}, onChange = 
         sending = true;
         // The bridge keeps a used-up mana plan until a selection says auto_tap: true, and with one kept it takes a card's
         // first ability without asking (Grist's +1, twice, 2026-12-27). Steve's side does the same in table-boundary.mjs.
-        const wire = isPriority(p) && args.choice != null && !['yes', 'no'].includes(args.choice) && args.mana_plan == null ? { ...args, auto_tap: true } : args;
+        const wire = isPriority(p) && args.choice != null && !['yes', 'no'].includes(args.choice) && args.mana_plan == null && !/^tap:/u.test(args.choice) ? { ...args, auto_tap: true } : args;
         const sent = await bridge.call('choose_action', wire).catch(e => {
           if (over) return null;
           throw new Error(`Your seat lost the bridge: ${e.message}`);
@@ -233,6 +257,7 @@ export function createHumanSeat({ bridge, name = 'Brad', prefs = {}, onChange = 
         try { onMove({ at: new Date().toISOString(), context: p.context, message: p.message, auto: !why, args, ...(refused && { refused }) }); } catch { /* best effort */ }
         // A refusal stays up through the windows passed for him: an illegal block was refused, combat moved on, and nobody said.
         error = why ? refused : refused ?? error;
+        if (why && !refused && /^tap:/u.test(args.choice ?? '')) tapped = true;
         if (refused) attackList.drop(); else attackList.answered(p, args);
         const played = why && !refused && isPriority(p) ? (p.choices ?? []).find(c => ['cast', 'activate'].includes(c.action) && [c.id, c.index].some(k => k != null && String(k) === args.choice)) : null;
         if (played?.id != null) {

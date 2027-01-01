@@ -440,7 +440,7 @@ export function createTables({
     if (!chairs.some(c => c.person || c.name.toLowerCase() === DM.toLowerCase())) t.dm = { name: DM, dm: true, intents: [] };
     if (memories && chairs.some(c => c.player)) t.social = memories.open({ game: id, label: labelOf(chairs.length, format), seats: [...chairs.map(c => ({ seat: c.name, player: c.player ?? null })), ...(t.dm ? [{ seat: DM, player: { id: DM.toLowerCase(), name: DM, app: null, memory: 'off' } }] : [])], history: seat => t.events.since(seat),
       onBack: ({ seat, id, note, because }) => events.emit('came_back', { seat, id, note, because }), onSaved: ({ seat, notes, tended }) => events.emit('looked_back', { seat, notes, ...(tended && { tended }) }) });
-    // Commander only. A person keeps their own grudges, so the others write about them and their chair has no ledger.
+    // Commander only. Everybody who plays has one. A person's is theirs to press (2027-01-01, Brad): nobody is asked to keep it up.
     if (format === 'commander' && t.setup.beef !== false) t.beef = createBeefLedger({ players: names, dm: t.dm?.name ?? null, history: seat => t.events.since(seat), notes: seat => t.social?.notes(seat) ?? [],
       onEntry: ({ seat, ...e }) => { events.emit('beef', e, { audience: 'private', to: seat }); changed(); } });
     // Three or four players who can talk can also make deals, within the cap (table-pacts.mjs).
@@ -486,7 +486,7 @@ export function createTables({
     if (heard != null) { if (Number.isInteger(heard)) s.heard = Math.max(s.heard, Math.min(heard, t.talk.length)); if (words == null) return; }
     if (words != null) return void say(t, s, { text: words, intent });
     if (beef != null) {
-      if (!t.beef || !s.chair.agent) throw new Error('There is no Beef Ledger at this chair.');
+      if (!t.beef || !(s.chair.agent || s.chair.person)) throw new Error('There is no Beef Ledger at this chair.');
       const { refused } = t.beef.write(s.name, beef, { round: roundNow(t)?.turn ?? null });
       if (refused.length) throw new Error(`Your Beef Ledger wasn't changed. ${refused.join(' ')}`);
       return;

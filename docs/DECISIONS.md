@@ -657,4 +657,6 @@ A hand review of the batch found that every useful lesson came from setting the 
 
 **What follows.** Words are read loosely, but only when they can mean one thing. A deal is never guessed: it takes a tap or the deal field, one open offer, and terms that player had read. A beef entry may rest on nothing, which D-060 refused; the record then says it pointed to nothing. What the game saw is attached by the game and labelled as the game's.
 
+**Since environment 128** a person's chair keeps a ledger too, by tapping. It follows the same rules: private, and an interpretation beside the record.
+
 **To undo.** Revert the commit. Older records stay readable either way.

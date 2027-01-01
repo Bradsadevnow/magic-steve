@@ -6,7 +6,12 @@ Updated January 1, 2027. Resume in the **Magic Steve** checkout on branch `agent
 
 **Magic Steve v1.0, the last list (December 31).** Brad's order: the chat ledger (this one), then seats over MCP, then memory for each player (off, read-only or read and write), then polish, a launcher, keys, tests and release. MCP exposes seats and never the cockpit.
 
-**Plain words for deals and beef (January 1, environment 127). Not committed; needs a server restart, no bridge change.** What it does: [the ledger](MAGIC.md#the-beef-ledger), [deals](MAGIC.md#deals), [D-063](DECISIONS.md). MCP apps should reconnect to read the tools' new wording.
+**Six fixes from Brad's first pod in a chair (January 1, environment 128). Needs a server restart; the bridge (mage-bench 742b6a61) is built on the desktop, and the laptop must build its own.** He won it, and his notes from the game are the list: tap his own mana, see what happened to his cards, owners and targets on the stack, his own Beef Ledger, agents that hear plays and talk while they wait, and more room for the opponents. What they do: [the pod on the page](MAGIC.md#the-pod-on-the-page), [the ledger](MAGIC.md#the-beef-ledger).
+- **Agents waiting** are told new plays and talk at least every 25 seconds, and at once when a person speaks, when they are named, or for a direct message. Models in the server still hear it with their next question.
+- **Checked:** the whole suite, the bridge's own suite, and the page in the browser on a recorded pod with a staged stack, board wipe and blink.
+- **Not checked:** tapping by hand in a real XMage game, so whether floating mana pays as expected rests on reading the code. Agents' faster news in a live pod.
+
+**Plain words for deals and beef (January 1, environment 127). Needs a server restart, no bridge change.** What it does: [the ledger](MAGIC.md#the-beef-ledger), [deals](MAGIC.md#deals), [D-063](DECISIONS.md). MCP apps should reconnect to read the tools' new wording.
 - **Why:** Brad's deal button only typed a formatted line into the talk box, and a changed word turned it into talk. A model's plain "yes" was ignored or sent back as a new offer.
 - **Checked:** the whole suite with made-up answers, and the page in the browser on a recorded pod: the tag, the nudge, both answers, a refusal, the shrunk panel.
 - **Not checked:** a live pod, and how Craig (the local model) does with it. He hasn't played one since deals and the ledger were added.

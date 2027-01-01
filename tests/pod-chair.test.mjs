@@ -15,7 +15,7 @@ test('a pod nobody plays by hand has no chair, so it keeps its corners', () => {
 test('from a chair the others stand across the top and the person has the whole width', () => {
   const g = chairGrid(pod());
   assert.deepEqual(g.seats.map(s => s.area), ['1 / 1', '1 / 2', '1 / 3', '3 / 1 / 4 / -1']);
-  assert.ok(g.seats[3].full && g.seats[3].w > 2.9 * g.seats[0].w && g.seats[3].h > g.seats[0].h);
+  assert.ok(g.seats[3].full && g.seats[3].w > 2.9 * g.seats[0].w && g.seats[0].h > g.seats[3].h, 'three boards share the top, so it is the taller row');
   assert.ok(g.seats.slice(0, 3).every(s => !s.full && !s.slim));
   const two = chairGrid(pod().slice(2));
   assert.deepEqual(two.seats.map(s => s.area), ['1 / 1', '3 / 1 / 4 / -1'], 'two players share the width');

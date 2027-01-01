@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { beefLine, beefOf, beefStory, beefTab, beefTags, worthIt } from '../public/js/beef-board.js';
+import { aloud, beefLine, beefOf, beefStory, beefTab, beefTags, worthIt } from '../public/js/beef-board.js';
 import { mcpInvite, planGame, fresh, tableInvite } from '../public/js/table-plan.js';
 import { createBeefLedger } from '../server/magic/beef-ledger.mjs';
 import { parseReply, validateReply } from '../server/magic/decide.mjs';
@@ -79,7 +79,11 @@ test('a model and an agent each keep one at a real table, and neither ever reads
   assert.doesNotMatch(JSON.stringify(d.calls), /CODY REASON/u); assert.doesNotMatch(JSON.stringify(d.tables.view(d.keys.Cody)), /GEMMA REASON/u);
   for (const key of [null, d.keys.Brad]) assert.doesNotMatch(JSON.stringify(d.tables.view(key)), /SECRET/u, 'nobody watching, and not Brad while he plays');
   const seen = beefOf(d.tables.view(d.operator_key), ['Gemma', 'Cody', 'Brad']); assert.deepEqual([seen.on, seen.open, seen.rows[0][0].who, seen.news.length], [true, true, 1, 2]);
-  await assert.rejects(d.tables.act(d.keys.Brad, { beef: [] }), /no Beef Ledger/u);
+  // A person keeps one too (2027-01-01), by tapping. It is theirs alone, and the page shows it while they play.
+  await d.tables.act(d.keys.Brad, { beef: [{ player: 'Cody', stands: 'beef', why: 'SECRET BRAD REASON' }] });
+  await assert.rejects(d.tables.act(d.keys.Brad, { beef: [{ player: 'Brad', stands: 'beef', why: 'x' }] }), /wasn't changed/u);
+  const own = beefOf(d.tables.view(d.keys.Brad), ['Gemma', 'Cody', 'Brad']); assert.deepEqual([own.open, own.mine, own.rows[2][0].who, own.rows[0], own.news.length], [false, 2, 1, null, 1]);
+  await d.ask(); assert.doesNotMatch(JSON.stringify([d.calls, d.tables.view(d.keys.Cody), d.tables.view(null)]), /BRAD REASON/u);
   const said = []; await atTable({ flags: { key: d.keys.Cody, why: 'We good', because: 'T1' }, words: ['beef', 'Gemma', 'allies'], until: 0, print: x => said.push(x), storeFor: () => ({ load: () => ({}), save() {} }), api: async (p, body) => (p.endsWith('/act') ? d.tables.act(d.keys.Cody, body) : d.tables.view(d.keys.Cody)) });
   assert.match(said[0], /updated/u); assert.equal(d.tables.view(d.keys.Cody).you.beef.Gemma.stands, 'allies');
 });
@@ -125,4 +129,26 @@ test('the board draws it safely, and New game and the invites know it', () => {
   const ask = { name: 'A', others: ['B', 'C', 'D'], deck: 'Elves', key: 'k', script: 'x.mjs' };
   assert.match(tableInvite({ ...ask, beef: true }), /Beef Ledger[\s\S]*beef "name" beef --why/u); assert.match(mcpInvite({ ...ask, beef: true }), /beef tool/u); assert.doesNotMatch(tableInvite(ask) + mcpInvite(ask), /Beef/u);
   const s = { ...fresh(), board: 'pod' }, decks = [1, 2, 3, 4].map(n => ({ ref: `d${n}`, name: `D${n}` })), plan = beef => planGame({ ...s, beef }, { decks, ready: null }).body.beef; assert.deepEqual([plan(true), plan(undefined), plan(false)], [true, true, false]);
+});
+
+test('his own ledger while he plays: a tap for each feeling, and nothing of anybody else’s', () => {
+  const ps = [{ name: '<Co>', xmage: 'Cody', c: '#fff', face: 'x' }, { name: 'Brad', xmage: 'Brad', c: '#fff', face: 'y' }], who = i => ps[i], people = [{ i: 0, xmage: 'Cody' }];
+  const book = stands => ({ on: true, open: false, mine: 1, news: [], rows: [null, stands ? [{ who: 0, stands, why: '<b>wiped me</b>' }] : []] });
+  const none = beefTab(book(), [], who, [], { people, dealing: true });
+  assert.match(none, /No deals on right now/u); assert.match(none, /Nothing between you yet/u); assert.match(none, /Theirs stay hidden/u); assert.doesNotMatch(none, /data-feel="squashed"|bf-why|<Co>/u);
+  const open = beefTab(book('beef'), [{ n: 1, a: 0, b: 1, terms: 'peace', state: 'over', until: {} }], who, [], { people, dealing: true, pick: { who: 'Cody', stands: 'squashed', loud: true } });
+  assert.match(open, /data-feel="squashed"[^>]*aria-pressed="true"/u); assert.match(open, /&lt;b&gt;wiped me/u); assert.match(open, /bf-why[\s\S]*Out loud/u); assert.match(open, /🏁[\s\S]*peace/u);
+  assert.equal(aloud('beef', 'Codex', 'you wiped me'), '🥩 Codex, we’ve got beef: you wiped me'); assert.equal(aloud('squashed', 'Codex'), '🧊 Codex, we’re good');
+});
+
+test('an agent that waits hears plays and talk as they come, once, and a person at once', { timeout: 20000 }, async () => {
+  const kept = {}, heard = { n: 0 }, v = { active: true, table: { id: 't', status: 'playing', talk: [], chairs: [{ name: 'Cody', status: 'playing' }, { name: 'Gem', status: 'playing' }, { name: 'Brad', status: 'playing', person: true }] }, events: [], you: { name: 'Cody', talk_heard: 0, seat: { name: 'Cody', log: 'Turn 3 (Gem):\n  - Gem played Island\n', prompt: null } } };
+  const wait = async (more = {}) => { const out = []; await atTable({ flags: { key: 'k' }, words: [], until: Date.now() + 5000, bundleMs: 0, print: x => out.push(x), storeFor: () => ({ load: () => structuredClone(kept), save: m => Object.assign(kept, structuredClone(m)) }), api: async (p, body) => { if (body?.heard) { heard.n = body.heard; v.you.talk_heard = body.heard; } return structuredClone(v); }, ...more }); return out.join('\n'); };
+  assert.match(await wait(), /WHILE YOU WAITED[\s\S]*Gem played Island[\s\S]*STILL WAITING/u);
+  v.you.seat.log += '  - Gem cast Austere Command\n'; v.table.talk.push({ n: 1, name: 'Gem', text: 'Sorry not sorry' });
+  const second = await wait(); assert.match(second, /Austere Command[\s\S]*STILL WAITING[\s\S]*Sorry not sorry/u); assert.doesNotMatch(second, /played Island/u); assert.equal(heard.n, 1);
+  // Nothing new: it waits its wait out. A person's line cuts a long bundle short.
+  const quiet = await wait({ until: Date.now() + 700 }); assert.doesNotMatch(quiet, /WHILE YOU WAITED|TABLE TALK/u);
+  v.table.talk.push({ n: 2, name: 'Brad', text: 'where did my bee go' }); const began = Date.now();
+  assert.match(await wait({ bundleMs: 60000 }), /SOMEBODY IS TALKING TO YOU[\s\S]*where did my bee go/u); assert.ok(Date.now() - began < 2000);
 });

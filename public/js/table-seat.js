@@ -6,7 +6,7 @@
  * At a table of four (podPlay) it is the same chair with three players across. Its moves go to /api/table with his key, and
  * there is nobody to freeze.
  */
-import { clickTargets, controlsFor, landPlan, manaLines, named, nextTap, offTable, plain, promptKind } from './play-prompt.js';
+import { clickTargets, controlsFor, landPlan, manaLines, named, nextTap, offTable, plain, poolOf, promptKind } from './play-prompt.js';
 import { missingMana, rich, shortName } from './card-tile.js';
 
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -29,7 +29,7 @@ const attacks = hot => hot?.choices.some(c => c.choice_type === 'attacker'), blo
 const makesMana = c => !c.tapped && (manaLines(c).length > 0 || Boolean(c.card_types?.includes('Land')));
 
 /** What lights up for the open question: id -> { can | aim, on, own, note, why, tips }. Players go under "me" and "him". */
-export function marksFor(play, picks = newPicks(), { busy = false, facts = () => null } = {}) {
+export function marksFor(play, picks = newPicks(), { busy = false, facts = () => null, tapping = false } = {}) {
   const out = new Map(), q = busy ? null : play?.seat?.prompt, me = mine(play), them = theirs(play);
   if (!q || !me || !them.length) return out;
   const kind = promptKind(q), targets = targetsOf(play), field = [me, ...them].flatMap(p => p.battlefield ?? []);
@@ -38,6 +38,8 @@ export function marksFor(play, picks = newPicks(), { busy = false, facts = () =>
   const put = (c, zone) => {
     const id = String(c.id), hot = targets.get(id), m = {};
     if (picks.paying) { if (zone === 'mine' && makesMana(c)) m.can = true; }
+    // Tapping by hand: what makes mana glows, and the rest of his side waits. His hand stays ready, so he can cast right away.
+    else if (tapping && zone === 'mine' && ['main', 'respond'].includes(kind)) { if (makesMana(c)) { m.can = true; m.tap = true; } }
     else if (kind === 'block' && picks.pick && (q.incoming ?? []).some(a => String(a.id) === id)) m.aim = true;
     else if (hot) m[kind === 'target' || kind === 'start' ? 'aim' : 'can'] = true;
     const tap = picks.lands.find(l => l.id === id), blockers = [...picks.blocks].filter(([, a]) => a === id).map(([b]) => nameOf(b));
@@ -75,7 +77,7 @@ const kept = (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { re
  *   showing whether the live board is on screen   names    { him } as the board calls him
  */
 export function createSeat(page) {
-  let play = null, picks = newPicks(), sending = false, sure = false, sureT, panelFor = null, off = [], seenError = null;
+  let play = null, picks = newPicks(), sending = false, tapping = false, tapTurn = null, sure = false, sureT, panelFor = null, off = [], seenError = null;
   const root = document.body.appendChild(Object.assign(document.createElement('div'), { id: 'seat' }));
   root.innerHTML = `<div id="s-frost" hidden></div><div id="s-panel" role="dialog" aria-live="polite" hidden></div><div id="s-tray" hidden></div><aside id="s-log" aria-label="Game log" hidden></aside><div id="s-flag" role="dialog" aria-label="Flag a move" hidden></div>`;
   const $ = s => root.querySelector(s);
@@ -112,6 +114,8 @@ export function createSeat(page) {
       picks = { ...newPicks(), id: p?.id ?? null, attackers: new Set(before), at: Date.now() };
       $('#s-tray').hidden = true;
     }
+    // Tapping by hand lasts until he casts, turns it off, or the turn moves on.
+    const turn = `${play?.game?.id}/${play?.seat?.turn}/${play?.seat?.active}`; if (turn !== tapTurn) { tapTurn = turn; tapping = false; }
     const error = isBrads(play) ? play.seat?.error ?? null : null;
     if (error && error !== seenError) page.toast(plain(error));
     seenError = error;
@@ -129,11 +133,12 @@ export function createSeat(page) {
   const cardAt = id => [me(), ...theirs(play)].flatMap(p => p?.battlefield ?? []).find(c => String(c.id) === id);
   function clickCard(ids, el) {
     if (sending || !q()) return;
-    const marks = marksFor(play, picks), id = ids.find(x => marks.get(x)?.can || marks.get(x)?.aim);
+    const marks = marksFor(play, picks, { tapping }), id = ids.find(x => marks.get(x)?.can || marks.get(x)?.aim);
     if (!id) return;
     page.zoomOff();
     const hot = targetsOf(play).get(id), k = kind();
     if (picks.paying) { picks.lands = nextTap(picks.lands, cardAt(id)); return page.redraw(); }
+    if (marks.get(id).tap) { page.burst(el, 8); return void answer({ tap: id }); }
     if (k === 'block') {
       if (picks.pick && !blocks(hot)) { picks.blocks.set(picks.pick, id); picks.pick = null; return page.redraw(); }
       if (blocks(hot)) {
@@ -148,6 +153,7 @@ export function createSeat(page) {
   }
   function choose(hot, el) {
     const pick = hot.choices[0];
+    if (['cast', 'activate'].includes(pick.action)) tapping = false;
     if (byLands() && ['main', 'respond'].includes(kind()) && pick.action === 'cast') { picks.paying = { key: hot.key, name: pick.name }; picks.lands = []; $('#s-tray').hidden = true; return page.redraw(); }
     if (el && ['land', 'cast'].includes(pick.action)) page.burst(el, 14);
     void answer({ choice: hot.key });
@@ -156,7 +162,7 @@ export function createSeat(page) {
 
   function controls() {
     const targets = targetsOf(play), canAttack = [...targets.values()].filter(attacks).length;
-    const c = controlsFor(sending ? null : q(), { yourTurn: yours(), them: play.pod ? play.seat.active : 'Steve', phase: play.seat.phase, attackers: [...picks.attackers], blocks: [...picks.blocks], canAttack, paying: picks.paying && { ...picks.paying, lands: picks.lands.length } });
+    const c = controlsFor(sending ? null : q(), { yourTurn: yours(), them: play.pod ? play.seat.active : 'Steve', phase: play.seat.phase, tapping, pool: poolOf(me()), attackers: [...picks.attackers], blocks: [...picks.blocks], canAttack, paying: picks.paying && { ...picks.paying, lands: picks.lands.length } });
     if (boxed()) return picks.hidden ? { ...c, hint: c.hint, go: { label: 'Back to the question', local: 'back' }, alt: null } : PANELS.includes(kind()) ? { hint: '', go: { label: 'Answer in the box', off: true } } : c;
     return c;
   }
@@ -165,7 +171,7 @@ export function createSeat(page) {
     const b = controls()[which];
     if (!b || b.off || sending) return;
     if (b.local === 'back') { picks.hidden = false; panelFor = null; return page.redraw(); }
-    if (b.local === 'pay') return void answer({ choice: picks.paying.key, mana_plan: landPlan(picks.lands) });
+    if (b.local === 'pay') return void answer({ choice: picks.paying.key, ...(picks.lands.length && { mana_plan: landPlan(picks.lands) }) });
     if (b.local === 'unpay') { picks.paying = null; picks.lands = []; return page.redraw(); }
     if (b.local === 'all') { for (const [id, h] of targetsOf(play)) if (attacks(h)) picks.attackers.add(id); return page.redraw(); }
     void answer(b.reply);
@@ -184,11 +190,12 @@ export function createSeat(page) {
       const hint = long ? 'Still there? XMage takes you out of the game after 10 quiet minutes.' : bad ? plain(play.seat.error) : asking ? c.hint : steve.held != null ? `${his()} is frozen, holding the next move.` : last ?? '';
       const go = asking ? c.go : null, faces = asking && kind() === 'target' ? people() : [];
       const extra = asking && ['main', 'respond', 'attack', 'block'].includes(kind()) && !picks.paying && off.length;
-      return `<div class="box s-box${bad ? ' bad' : ''}${asking ? ' ask' : ''}" data-k="seat">${hint ? `<div class="s-hint" aria-live="polite">${rich(hint)}</div>` : ''}
+      const pool = poolOf(me()), canTap = asking && !picks.paying && ['main', 'respond'].includes(kind());
+      return `<div class="box s-box${bad ? ' bad' : ''}${asking ? ' ask' : ''}" data-k="seat">${hint ? `<div class="s-hint" aria-live="polite">${rich(hint)}</div>` : ''}${pool ? `<div class="s-pool" title="Mana you made and haven’t spent">${rich(pool)}<small>floating</small></div>` : ''}
         ${faces.length ? `<div class="s-two">${faces.map(([w, l]) => btn('who', `🎯 ${esc(l)}`, 's-alt aim', `data-to="${esc(w)}"`)).join('')}</div>` : ''}${extra ? btn('extra', off.length === 1 && off[0].companion ? `🎒 Companion: ${esc(shortName(off[0].name))} to hand, costs 3` : `✨ Also playable: ${esc(off.length === 1 ? off[0].name : off.length)}`, 's-alt') : ''}${asking && c.alt ? btn('alt', esc(c.alt.label), 's-alt') : ''}
         ${btn('go', go ? `${esc(go.label)}${go.space ? '<small>Space</small>' : ''}` : sending ? '…' : steve.held != null ? `${esc(his())} is frozen` : esc(waitingOn()), 's-go', !go || go.off ? 'disabled' : '')}
         <div class="s-tools">${play.pod ? '' : btn('freeze', steve.frozen ? '▶ Unfreeze' : '❄ Freeze', 's-mini', `aria-pressed="${Boolean(steve.frozen)}" title="Hold ${esc(his())}'s next move before it happens (Z)"`)}${btn('flag', '🚩 Flag', 's-mini', 'title="Mark a move that looked wrong (F)"')}${btn('log', '📜 Log', 's-mini', 'title="What has happened (L)"')}${btn('concede', sure ? 'Sure? Again' : '🏳 Concede', `s-mini${sure ? ' sure' : ''}`)}
-        ${btn('every', '✋ Stop always', 's-mini', `aria-pressed="${Boolean(play.prefs?.every)}" title="On: you're asked at every chance to respond, even with nothing to play."`)}${btn('lands', '🌲 Pick lands', 's-mini', `aria-pressed="${byLands()}" title="On: after you click a card, you click the lands that pay for it."`)}</div></div>`;
+        ${btn('every', '✋ Stop always', 's-mini', `aria-pressed="${Boolean(play.prefs?.every)}" title="On: you're asked at every chance to respond, even with nothing to play."`)}${play.pod ? btn('tap', '🖐 Tap mana', 's-mini', `aria-pressed="${tapping && canTap}"${canTap ? '' : ' disabled'} title="Make mana yourself first, then cast with it (M)"`) : ''}${btn('lands', '🌲 Pick lands', 's-mini', `aria-pressed="${byLands()}" title="On: after you click a card, you click the lands that pay for it."`)}</div></div>`;
     }
     if (play?.pod) return podBox();
     if (live(play) || play?.busy) return '';
@@ -302,7 +309,8 @@ export function createSeat(page) {
   const toggleLog = () => { const b = $('#s-log'); b.hidden = !b.hidden; b.dataset.of = ''; log(); };
 
   // ---------- wiring ----------
-  const ACTS = { go: () => press('go'), alt: () => press('alt'), who: b => clickPlayer(b.dataset.to), freeze: () => (play?.pod ? null : freeze()), flag: () => openFlag(), flagto: b => openFlag(+b.dataset.n), unflag: () => { $('#s-flag').hidden = true; }, log: toggleLog,
+  const canTapNow = () => play?.pod && seated() && q() && !sending && !picks.paying && ['main', 'respond'].includes(kind());
+  const ACTS = { tap: () => { if (!canTapNow()) return; tapping = !tapping; page.redraw(); }, go: () => press('go'), alt: () => press('alt'), who: b => clickPlayer(b.dataset.to), freeze: () => (play?.pod ? null : freeze()), flag: () => openFlag(), flagto: b => openFlag(+b.dataset.n), unflag: () => { $('#s-flag').hidden = true; }, log: toggleLog,
     extra: () => tray(off), untray: () => { $('#s-tray').hidden = true; }, hide: () => { picks.hidden = true; page.redraw(); },
     every: () => post('prefs', { every: !play.prefs.every }), lands: () => { keep('playByLands', byLands() ? '' : '1'); page.redraw(); },
     concede: () => { clearTimeout(sureT); if (sure) { sure = false; void post('concede'); } else { sure = true; sureT = setTimeout(() => { sure = false; page.redraw(); }, 3000); } page.redraw(); },
@@ -321,7 +329,7 @@ export function createSeat(page) {
   document.addEventListener('submit', async e => { if (!e.target.matches('.s-say')) return; e.preventDefault(); const input = e.target.querySelector('input'), text = input.value.trim(); if (!text) return; const to = play?.pod ? page.takeDeal?.() : null; input.value = '';   // the tag goes at once, so the next line is only talk
      try { await (to ? page.podAct({ deal: { with: to.xmage, terms: text } }) : play?.pod ? page.podAct({ say: text }) : api('/api/play/say', { seat: 'guest', text })); } catch (x) { page.toast(x.message); if (!input.value) { input.value = text; if (to) page.untakeDeal(to); } } });
   document.addEventListener('keydown', e => {
-    if (e.key === 'Escape') { $('#s-tray').hidden = $('#s-flag').hidden = true; if (e.target.id === 's-say') e.target.blur(); if (picks.paying || picks.pick) { picks.paying = picks.pick = null; picks.lands = []; page.redraw(); } return; }
+    if (e.key === 'Escape') { $('#s-tray').hidden = $('#s-flag').hidden = true; if (e.target.id === 's-say') e.target.blur(); if (picks.paying || picks.pick) { picks.paying = picks.pick = null; picks.lands = []; page.redraw(); } if (tapping) { tapping = false; page.redraw(); } return; }
     if (e.target.matches('textarea, input, select') || e.ctrlKey || e.metaKey || e.altKey || !page.showing()) return;
     const k = e.key.toLowerCase(), say = document.querySelector('#s-say');
     if (k === 't' && say) { e.preventDefault(); return say.focus(); }
@@ -329,12 +337,12 @@ export function createSeat(page) {
     // Space only presses buttons that give nothing up, and never one that appeared under his thumb a moment ago.
     if (k === ' ') { e.preventDefault(); if (!e.repeat && controls().go?.space && Date.now() - picks.at > 350) press('go'); }
     else if (k === 'enter' && e.target.matches?.('[data-ids], [data-who]')) e.target.click();
-    else if (k === 'f') { e.preventDefault(); void openFlag(); } else if (k === 'z') void ACTS.freeze(); else if (k === 'l') toggleLog();
+    else if (k === 'f') { e.preventDefault(); void openFlag(); } else if (k === 'm') ACTS.tap(); else if (k === 'z') void ACTS.freeze(); else if (k === 'l') toggleLog();
   });
 
   return {
     take, seated, box, chat, waiting,
-    marks: () => (seated() ? marksFor(play, picks, { busy: sending, facts: page.facts }) : new Map()),
+    marks: () => (seated() ? marksFor(play, picks, { busy: sending, facts: page.facts, tapping }) : new Map()),
     stops: () => (seated() ? play.prefs?.stops ?? [] : null),
     /** Before the board is drawn: which choices it will not be able to show. `visible` holds every id on it. */
     look(visible) { off = seated() && q() && !sending ? offTable(q(), visible).map(named) : []; },

@@ -74,6 +74,18 @@ function news(seat, memory) {
   return fresh.slice(from).trim().slice(-3500);
 }
 
+/**
+ * What the table saw since this seat last looked: plays, and who left. A direct seat reads its own log, which its next question
+ * carries on from, so nothing is told twice. A seat with the reasoning has none, and reads the table's public log.
+ */
+function playsSince(view, memory) {
+  if (view.you.seat) return news(view.you.seat, memory);
+  const fresh = (view.events ?? []).filter(e => ['log', 'out'].includes(e.type) && e.n > (memory.seen ?? 0) && e.text);
+  const first = memory.seen == null;
+  memory.seen = Math.max(memory.seen ?? 0, view.events?.at(-1)?.n ?? 0);
+  return first ? '' : fresh.slice(-60).map(e => `- ${e.text}`).join('\n');
+}
+
 /** The end of the game for the other seat: how it happened, then who won (Codex never saw the last attack, 2026-12-27). */
 export function guestEnding(now, memory) {
   const last = news(now.seat, memory);
@@ -261,11 +273,13 @@ function nudge(memory, round, full) {
 /** The look back that follows an ending, for a player whose memory saves. Trouble here never hides how the game ended. */
 const lookBack = async (ask, how) => { const q = await ask().then(m => m.question, () => null); return q && `${q}\n\n${how}`; };
 
+/** How long a waiting agent goes on collecting small news before it is told. Each telling costs it a turn of its own. */
+export const BUNDLE_MS = 25000;
 /**
  * `table`: one chair at a shared table (tables.mjs). The key says which, and only that chair's view comes back.
  * `print`, `storeFor` and `answerWith` let mcp-seat.mjs run the very same seat for an app without a shell.
  */
-export async function atTable({ flags, words, api, until, print = console.log, storeFor = fileStore, answerWith = null, rememberWith = 'BEFORE YOU GO: write that JSON to notes.json, then send it with: table --key <your key> remember notes.json' }) {
+export async function atTable({ flags, words, api, until, bundleMs = BUNDLE_MS, print = console.log, storeFor = fileStore, answerWith = null, rememberWith = 'BEFORE YOU GO: write that JSON to notes.json, then send it with: table --key <your key> remember notes.json' }) {
   if (!flags.key) throw new Error('Add --key and the key from your invite.');
   const headers = { 'x-table-key': flags.key };
   const look = () => api('/api/table/state', undefined, headers), send = body => api('/api/table/act', body, headers), recalled = body => api('/api/table/memory', body?.remember === undefined ? undefined : body, headers);
@@ -313,6 +327,7 @@ export async function atTable({ flags, words, api, until, print = console.log, s
     if (flags.say) await speak(flags.say).catch(error => print(`Your move is in, but your words weren't said: ${error.message}\n`));
     await sleep(150);
   }
+  const began = Date.now();
   for (;;) {
     view = await look();
     const chair = view.table.chairs.find(c => c.name === view.you.name);
@@ -328,9 +343,19 @@ export async function atTable({ flags, words, api, until, print = console.log, s
       await tell(text, view);
       return;
     }
-    // Spoken to by name while waiting: worth hearing now, since the next question may be minutes away.
-    if (unread(tableTalk(view), view.you.name, view.you.talk_heard).some(l => named(l.text, [view.you.name]).length)) { await tell('SOMEBODY IS TALKING TO YOU. Answer with say "..." or not, then run the same command again without an answer to go on waiting.', view); return; }
-    if (Date.now() > until) { await tell(`STILL WAITING: ${view.table.status === 'starting' ? 'the table is opening' : 'the others are playing'}. Run the same command again without an answer.`, view); return; }
+    // Spoken to by name while waiting: worth hearing now, since the next question may be minutes away. So is a person at the table.
+    const unheard = unread(tableTalk(view), view.you.name, view.you.talk_heard), people = view.table.chairs.filter(c => c.person).map(c => c.name), mine = unheard.some(l => l.dm || people.includes(l.name) || named(l.text, [view.you.name]).length);
+    const up = Date.now() > until, due = mine || up || Date.now() - began >= bundleMs;
+    // The rest is told in bundles (2027-01-01, Brad: "your shit should be updated more often"). An agent that waited its whole wait
+    // used to be told nothing of the plays it waited through, and a remark to nobody reached it a turn late.
+    const plays = due ? playsSince(view, memory) : '';
+    if (mine || up || (due && (plays || unheard.length))) {
+      keep();
+      const so = plays && `WHILE YOU WAITED\n${plays}`;
+      await tell([so, mine ? 'SOMEBODY IS TALKING TO YOU. Answer with say "..." or not, then run the same command again without an answer to go on waiting.'
+        : `STILL WAITING: ${view.table.status === 'starting' ? 'the table is opening' : 'the others are playing'}. Run the same command again without an answer.`].filter(Boolean).join('\n\n'), view);
+      return;
+    }
     await sleep(500);
   }
 }
