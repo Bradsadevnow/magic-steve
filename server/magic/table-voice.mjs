@@ -21,7 +21,7 @@ export function talkBlock(lines, name, { intents = [], heard = 0, recent = RECEN
   const meant = n => intents.find(i => i.n === n)?.text;
   return ['=== TABLE TALK ===', `What the players have said out loud, oldest first. ${WHAT_IT_IS}`, ...lines.slice(-recent).map(l => {
     const own = l.seat === name, note = own ? meant(l.n) : null;
-    return `  ${refs ? `[T${l.n}] ` : ''}${own ? 'You' : l.name}${l.round ? `, round ${l.round}` : ''}${!own && l.n > heard ? ' (new)' : ''}: ${JSON.stringify(l.text)}${note ? ` (what you meant, which only you know: ${JSON.stringify(note)})` : ''}`;
+    return `  ${refs ? `[T${l.n}] ` : ''}${own ? 'You' : l.name}${l.dm ? ' (the DM)' : ''}${l.round ? `, round ${l.round}` : ''}${!own && l.n > heard ? ' (new)' : ''}: ${JSON.stringify(l.text)}${note ? ` (what you meant, which only you know: ${JSON.stringify(note)})` : ''}`;
   })].join('\n');
 }
 
@@ -49,6 +49,7 @@ export const named = (text, names) => names.filter(n => new RegExp(`(?<![\\p{L}\
 
 const WHY = {
   named: 'Somebody just spoke to you by name.',
+  dm: 'The DM just spoke to you by name: the person who dealt this table. They hold no cards and can take a roast.',
   out: 'You were just knocked out of the game. The others play on.',
 };
 /** The question for a call that is only about talking. It has the public table and no hand, so a hand can't slip out. */

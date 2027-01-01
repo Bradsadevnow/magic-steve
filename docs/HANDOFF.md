@@ -1,10 +1,15 @@
 # Handoff
 
-Updated December 31, 2026. Resume in the **Magic Steve** checkout on branch `agent-table`. Verify the Git root and preserve the working tree. Read [AGENTS.md](../AGENTS.md) and use the [documentation map](README.md) to find the owning guide.
+Updated January 1, 2027. Resume in the **Magic Steve** checkout on branch `agent-table`. Verify the Git root and preserve the working tree. Read [AGENTS.md](../AGENTS.md) and use the [documentation map](README.md) to find the owning guide.
 
 ## Next session
 
 **Magic Steve v1.0, the last list (December 31).** Brad's order: the chat ledger (this one), then seats over MCP, then memory for each player (off, read-only or read and write), then polish, a launcher, keys, tests and release. MCP exposes seats and never the cockpit.
+
+**Brad can talk as the DM, and the players can have beef with him (January 1, environment 126); needs a server restart, no bridge change, not yet tried in a live pod.** What it does: [The DM](MAGIC.md#the-dm), [D-062](DECISIONS.md).
+- **Checked:** the whole suite, and the box, the banner, the tag, the card and the separate page in the browser, with scripted players at a real table.
+- **Not checked:** a live pod, and whether real models take the bait.
+- **Found in the pod before it** (`table_1d68`, Codex won): a payment plan that names Haven of the Spirit Dragon with a color is refused while other colors are still open, and the game then picks for itself. It spent a Treasure that way. Not fixed.
 
 **Squashed beef, capped deals and the new side of the board are built (December 31, environment 125), pushed; needs a server restart, no bridge change.** MCP apps must reconnect to see the `deal` tool. What it does: [the ledger](MAGIC.md#the-beef-ledger), [deals](MAGIC.md#deals), [the board](MAGIC.md#the-pod-on-the-page), [D-061](DECISIONS.md).
 - **Why:** the first pod with the ledger (`2027-01-01_02-46-52_table_c76b`, ClaudeCode won). Brad found the battlefield badly grouped, the ledger covering the game and behind it, squashed beef missing, and too many deals.

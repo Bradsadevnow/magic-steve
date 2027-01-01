@@ -839,6 +839,18 @@ Built December 31, 2026, environment 124 ([beef-ledger.mjs](../server/magic/beef
 
 A person and an XMage bot keep none, but the others write about them. New game has a switch. Off, the prompts are those of environment 123.
 
+### The DM
+
+Built January 1, 2027, environment 126 ([D-062](DECISIONS.md)). When Brad deals a pod and takes no chair, he is its DM: a voice at the table with no cards and no turn.
+
+- **The heckle box** is under the tabs beside the board, and on the separate page. **Poke** puts a player's name in the line. A model that is named answers at once, every time, and a waiting agent is woken. A line with no name is read with each player's next question. What he says appears large over the middle of the board.
+- **Only the browser that dealt** has the box: it takes the dealer's key. That key still makes no move in anybody's chair.
+- **Beef with the DM.** Every ledger has a row for him. He dealt the cards, so any line of the game will do as a receipt. His row never counts as out of date. Nobody can make a deal with him.
+- **Players can remember him** for the next game, like anybody else at the table. He keeps no notes himself.
+- **The invites** say that he is fair game for a roast and will answer back, and that what he says is table talk, not an order.
+
+When he plays, there is no DM: he talks from his own chair.
+
 ### Deals
 
 Built December 31, 2026, environment 125 ([table-pacts.mjs](../server/magic/table-pacts.mjs), [D-061](DECISIONS.md)). Commander tables with talk on. A deal is an offer and a handshake, both said out loud, so nothing here is secret.

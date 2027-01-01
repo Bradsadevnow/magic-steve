@@ -640,3 +640,11 @@ A hand review of the batch found that every useful lesson came from setting the 
 **Decision** (Brad: cap the deals, let beefs be resolved). One live deal per player, one lap long, and a full lap off before the same two shake again. None with two players left. A squashed beef stays visible with its story, and a player is told when its ledger is behind.
 
 **Consequence.** Environment 125. The game counts handshakes and still enforces no terms. Promises in ordinary talk can't be capped, so a model could make one without a handshake. Episode files gain a `deal` beat; the version stays 1, since nothing old changed.
+
+## D-062 Whoever deals and doesn't play is the DM (2027-01-01, status: accepted)
+
+**Context.** Brad wanted to egg the players on while watching, be somebody they can have beef with, and defend himself. "Think of it like if you had beef with the dm."
+
+**Decision.** The dealer's key may talk, and do nothing else at a seat. The DM is never a fifth player: no cards, no deals, no turn. A ledger entry about the DM takes any line as its receipt, because the DM dealt every card.
+
+**Consequence.** Environment 126. Every pod Brad only watches gives its players one more ledger row and one more line in their invites. A poke is an extra call to that model, without the limit that calls from other players have, since a person typed it. In an episode file a `said` or `beef` beat can name Brad, who is not in `cast`; the version stays 1.

@@ -10,6 +10,9 @@
  * of its own notes from earlier games. The words are copied in, so the reason stands on the record before whatever comes of
  * it. That shows where a reason came from. It never shows that the reason caused a move.
  *
+ * The dealer can be in it too (2027-01-01, Brad: "think of it like if you had beef with the dm"). `dm` is their name when they hold
+ * no chair. They dealt every card, so any line of the game will do as a receipt against them.
+ *
  * XMage's log says "Claude lost 7 life" on GPT's turn, and not who did it. So a line is told with whose turn it was, and
  * what to make of that is up to the player.
  */
@@ -33,9 +36,11 @@ const told = l => (l.who ? `${l.who}${l.round ? `, round ${l.round}` : ''}: ${JS
  * `players`: everybody at the table. `history(seat)`: the events that seat may see. `notes(seat)`: its own notes about those
  * here, [{ id, text, about: [seats] }], always in the same order. `onEntry` hears about each entry that is kept.
  */
-export function createBeefLedger({ players, history, notes = () => [], onEntry = () => {} }) {
+export function createBeefLedger({ players, history, notes = () => [], onEntry = () => {}, dm = null }) {
   const kept = Object.fromEntries(players.map(p => [p, { rows: {}, refused: [] }])), out = new Set();
   const others = seat => players.filter(p => p !== seat && !out.has(p));
+  /** Whom an entry may be about: the players, and the dealer. */
+  const people = [...players, ...(dm ? [dm] : [])], called = who => (who === dm ? `${who} (the DM)` : who);
   const last = seat => history(seat).at(-1)?.n ?? 0;
 
   /** Everything this seat can point at, by its ref. */
@@ -45,7 +50,7 @@ export function createBeefLedger({ players, history, notes = () => [], onEntry =
     return lines;
   }
   /** Whether a line has to do with this player: theirs, on their turn, about them, or said to them. */
-  const concerns = (l, who) => l.who === who || l.active === who || l.about?.includes(who) || names(l.text, who);
+  const concerns = (l, who) => who === dm || l.who === who || l.active === who || l.about?.includes(who) || names(l.text, who);
 
   /** What passed between two players since event `after`, newest last. */
   function between(seat, who, after = 0) {
@@ -61,9 +66,9 @@ export function createBeefLedger({ players, history, notes = () => [], onEntry =
   function write(seat, input, { round = null } = {}) {
     const mine = kept[seat], saved = [], refused = [];
     const lines = receipts(seat);
-    for (const e of [input ?? []].flat().slice(0, players.length)) {
-      const who = players.find(p => p.toLowerCase() === clean(e?.player).toLowerCase()), no = why => refused.push(`${who ?? (clean(e?.player) || 'An entry')}: ${why}`);
-      if (!who || who === seat) { no(`name one of ${others(seat).join(', ')} as "player".`); continue; }
+    for (const e of [input ?? []].flat().slice(0, people.length)) {
+      const who = people.find(p => p.toLowerCase() === clean(e?.player).replace(/ \(the DM\)$/iu, '').toLowerCase()), no = why => refused.push(`${who ?? (clean(e?.player) || 'An entry')}: ${why}`);
+      if (!who || who === seat) { no(`name one of ${[...others(seat), ...(dm ? [dm] : [])].join(', ')} as "player".`); continue; }
       if (out.has(who)) { no('they are out of the game.'); continue; }
       const old = mine.rows[who] ?? null; let stands = clean(e.stands ?? old?.stands).toLowerCase().replace(/[\s-]+/gu, '_');
       if (!Object.hasOwn(STANDS, stands)) { no(`"stands" is one of ${Object.keys(STANDS).join(', ')}.`); continue; }
@@ -103,10 +108,10 @@ export function createBeefLedger({ players, history, notes = () => [], onEntry =
     const mine = kept[seat], here = others(seat);
     if (!here.length) return '';
     const notesHere = notes(seat);
-    const rows = here.flatMap(who => {
+    const rows = [...here, ...(dm ? [dm] : [])].flatMap(who => {
       const r = mine.rows[who], since = between(seat, who, r?.n ?? 0).map(l => `      [${l.ref}] ${told({ ...l, text: clean(l.text) })}`);
       const memories = r ? [] : notesHere.flatMap((m, i) => (m.about.includes(who) ? [`      [M${i + 1}] from before: ${JSON.stringify(clean(m.text))}`] : [])).slice(0, 3);
-      const head = r ? `  ${who}: ${STANDS[r.stands]}${r.round ? ` (round ${r.round})` : ''}. ${r.why}${r.because.length ? ` [${r.because.map(b => b.text).join(' | ')}]` : ''}${r.wants ? `\n      What they want: ${r.wants}` : ''}${r.angle ? `\n      Your angle: ${r.angle}` : ''}` : `  ${who}: nothing written yet.`;
+      const head = r ? `  ${called(who)}: ${STANDS[r.stands]}${r.round ? ` (round ${r.round})` : ''}. ${r.why}${r.because.length ? ` [${r.because.map(b => b.text).join(' | ')}]` : ''}${r.wants ? `\n      What they want: ${r.wants}` : ''}${r.angle ? `\n      Your angle: ${r.angle}` : ''}` : `  ${called(who)}: nothing written yet.${who === dm ? ' They dealt this table and talk at it, but hold no cards and can’t be attacked. Any line can be held against them.' : ''}`;
       return [head, ...memories, ...(since.length ? [`      ${r ? 'Since then' : 'So far'}:`, ...since] : [])];
     });
     const behind = stale(seat).map(l => l.player);

@@ -34,7 +34,7 @@ Every beat has `n` (its number, from 1), `type`, `at` (clock time), `t` (seconds
 
 | `type` | Also has |
 | --- | --- |
-| `said` | `who`, `line` (its number in this game's table talk), `text`, and `meant`: the speaker's private reason, when they gave one |
+| `said` | `who`, `line` (its number in this game's table talk), `text`, and `meant`: the speaker's private reason, when they gave one. `who` may be Brad without being in `cast`: he dealt the table and heckles it ([the DM](MAGIC.md#the-dm)) |
 | `game` | `text`, and `swing`: life lost at once, when it was 8 or more. Draws, lands, mana and single blocks are left out |
 | `remembered` | `who`, `memory` (the note's ID), `text` (the note), `because` (what brought it back) |
 | `beef` | A change in one player's [Beef Ledger](MAGIC.md#the-beef-ledger): `who` wrote it, `about` whom, `stands` (`beef`, `squashed`, `even`, `allies`, `i_owe_them`, `they_owe_me`), `was` (the same, or null the first time), `text` (why), `rests_on` (each with `ref` and `text`; `memory` when it is an older note's ID), and `wants` and `angle` when given. Private, like `meant` |

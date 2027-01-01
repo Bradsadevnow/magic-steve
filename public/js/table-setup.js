@@ -222,8 +222,8 @@ export function createSetup(page) {
     if (!ready?.seat_script || !(t || m)) return null;
     const mcp = appOf(c).how === 'mcp', key = t ? k.keys[name] : cast.keys?.[seat], deck = t?.chairs.find(x => x.name === name)?.deck ?? null, game = m?.best_of > 1 ? `a best of ${m.best_of} match` : 'a game', script = ready.seat_script, port = location.port || '3740';
     if (mcp && !key) return null;
-    if (mcp) return mcpInvite({ name, others: t ? k.names.filter(n => n !== name) : [other.name], deck, key, beef: t?.beef === true, reasoning: reasons(c), ...(!t && { game: `${game} of Magic: The Gathering` }) });
-    return t ? tableInvite({ name, others: k.names.filter(n => n !== name), deck, key, beef: t.beef === true, reasoning: reasons(c), script, port }) : inviteFor(seat, { name: c.name, other: other.name, script, port, game });
+    if (mcp) return mcpInvite({ name, others: t ? k.names.filter(n => n !== name) : [other.name], deck, key, dm: t?.dm ?? null, beef: t?.beef === true, reasoning: reasons(c), ...(!t && { game: `${game} of Magic: The Gathering` }) });
+    return t ? tableInvite({ name, others: k.names.filter(n => n !== name), deck, key, dm: t.dm ?? null, beef: t.beef === true, reasoning: reasons(c), script, port }) : inviteFor(seat, { name: c.name, other: other.name, script, port, game });
   }
   async function copy(text, said) { try { await navigator.clipboard.writeText(text); page.toast(said); return true; } catch { page.toast('Your browser wouldn’t copy. Open the box and copy it from there.'); return false; } }
   async function give(i, what) {

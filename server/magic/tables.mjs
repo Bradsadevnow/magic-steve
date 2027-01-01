@@ -79,6 +79,9 @@ export function standings({ names, winner = null, outs = [] }) {
   return names.map(name => ({ name, place: place.get(name) ?? null }));
 }
 
+/** The dealer's name when they talk without a chair. */
+export const DM = 'Brad';
+
 const labelOf = (n, format) => `${{ 2: 'a duel', 3: 'a three-player game', 4: 'a pod' }[n] ?? 'a game'} of ${format === 'modern' ? 'Modern' : 'Commander'}`;
 
 export function createTables({
@@ -116,9 +119,10 @@ export function createTables({
     if (!t.setup.talk) throw new Error('Table talk is off at this table.');
     const meant = intent == null || !String(intent).trim() ? null : spoken(intent);
     const line = addLine(t.talk, { seat: s.name, name: s.name, text, game: t.id, round: roundNow(t)?.turn ?? null });
-    t.events.emit('talk', { line: line.n, player: s.name, text: line.text, round: line.round }, { audience: 'public' });
+    if (s.dm) line.dm = true;
+    t.events.emit('talk', { line: line.n, player: s.name, text: line.text, round: line.round, ...(s.dm && { dm: true }) }, { audience: 'public' });
     if (meant) { s.intents.push({ n: line.n, text: meant }); t.events.emit('intent', { line: line.n, text: meant }, { audience: 'private', to: s.name }); }
-    if (!aside) for (const name of named(line.text, t.seats.filter(o => o !== s && voiced(t, o)).map(o => o.name))) t.seats.find(o => o.name === name).owed ??= 'named';
+    if (!aside) for (const name of named(line.text, t.seats.filter(o => o !== s && voiced(t, o)).map(o => o.name))) t.seats.find(o => o.name === name).owed ??= s.dm ? 'dm' : 'named';
     void t.social?.notice({ who: s.name, text: line.text, turn: turnKey(t) });
     changed();
     speakUp(t);
@@ -150,7 +154,7 @@ export function createTables({
     s.owed = null;
     if (s.asides?.key !== key) s.asides = { key, n: 0 };
     if (why === 'named' && s.asides.n >= ASIDES_A_TURN) return;
-    s.asides.n++;
+    if (why !== 'dm') s.asides.n++;   // somebody typed it, so it can't run away
     const upTo = t.talk.length;
     let timer;
     try {
@@ -178,7 +182,7 @@ export function createTables({
         step: newest?.state?.step ?? null, active_player: newest?.state?.active_player ?? null, board: publicBoard(watching, names),
         stack: publicStack(newest?.state?.stack), combat: newest?.state?.combat ?? [],
         beef: Boolean(t.beef), deals: t.pacts?.list() ?? null,
-        talk: t.setup.talk ? t.talk.slice(-80).map(({ n, name, round, text }) => ({ n, name, round, text })) : null,
+        talk: t.setup.talk ? t.talk.slice(-80).map(({ n, name, round, text, dm }) => ({ n, name, round, text, ...(dm && { dm }) })) : null, dm: t.dm?.name ?? null,
         chairs: t.chairs.map(c => { const s = t.seats.find(x => x.name === c.name); return { name: c.name, plays: c.plays, deck: c.deck.name, commander: c.deck.draft?.commander ?? null, bot: Boolean(c.bot), ...(c.person && { person: true }), ...(c.agent && { agent: true, seated: Boolean(s?.met) }), status: s?.status ?? (t.result?.winner === c.name ? 'won' : t.outs.includes(c.name) ? 'out' : t.status) }; }) },
       events: t.events.since(who, since),
       ...(who && who !== 'operator' && { you: priv(t.seats.find(s => s.name === who)) }),
@@ -432,10 +436,12 @@ export function createTables({
       publicLog: createPublicLog({ names, publish: line => { events.emit('log', line, { audience: 'public' }); void t.social?.notice({ text: line.text, kind: 'log', turn: `${line.turn ?? 0}/${line.active ?? ''}` }); } }),
       seats: chairs.filter(c => !c.bot).map(chair => ({ name: chair.name, chair, key: key(), status: 'starting', tries: 0, incidents: [], board: null, seenAt: 0, state: null, pending: null, ledger: null, last: null, totals: null, askedAt: null, prefs: { every: false, stops: [] }, givenUp: false, conceded: false, met: false, direct: null, done: false, won: false, heard: 0, intents: [], owed: null, speaking: null, offered: null, concede: async () => false })) };
     // Each player only ever looks back on what its own seat was shown.
-    if (memories && chairs.some(c => c.player)) t.social = memories.open({ game: id, label: labelOf(chairs.length, format), seats: chairs.map(c => ({ seat: c.name, player: c.player ?? null })), history: seat => t.events.since(seat),
+    // Whoever deals and doesn't play is the DM (2027-01-01, Brad): a voice at the table without a chair.
+    if (!chairs.some(c => c.person || c.name.toLowerCase() === DM.toLowerCase())) t.dm = { name: DM, dm: true, intents: [] };
+    if (memories && chairs.some(c => c.player)) t.social = memories.open({ game: id, label: labelOf(chairs.length, format), seats: [...chairs.map(c => ({ seat: c.name, player: c.player ?? null })), ...(t.dm ? [{ seat: DM, player: { id: DM.toLowerCase(), name: DM, app: null, memory: 'off' } }] : [])], history: seat => t.events.since(seat),
       onBack: ({ seat, id, note, because }) => events.emit('came_back', { seat, id, note, because }), onSaved: ({ seat, notes, tended }) => events.emit('looked_back', { seat, notes, ...(tended && { tended }) }) });
     // Commander only. A person keeps their own grudges, so the others write about them and their chair has no ledger.
-    if (format === 'commander' && t.setup.beef !== false) t.beef = createBeefLedger({ players: names, history: seat => t.events.since(seat), notes: seat => t.social?.notes(seat) ?? [],
+    if (format === 'commander' && t.setup.beef !== false) t.beef = createBeefLedger({ players: names, dm: t.dm?.name ?? null, history: seat => t.events.since(seat), notes: seat => t.social?.notes(seat) ?? [],
       onEntry: ({ seat, ...e }) => { events.emit('beef', e, { audience: 'private', to: seat }); changed(); } });
     // Three or four players who can talk can also make deals, within the cap (table-pacts.mjs).
     if (format === 'commander' && chairs.length > 2 && t.setup.talk) t.pacts = createPacts({ players: t.seats.map(s => s.name), seated: () => stillIn(t), now: () => { const at = roundNow(t); return { turn: at?.turn, active: at?.active_player }; },
@@ -467,7 +473,9 @@ export function createTables({
   }
   /** A move, an answer to a prompt, where a person wants to be asked, a concession, or a note for the operator. */
   async function act(key, { id, reply, content, prefs, concede, flag, say: words, intent, heard, beef, deal } = {}) {
-    const t = table, s = seatFor(key);
+    const t = table;
+    if (t?.dm && words != null && seatOf(t, key) === 'operator') return void say(t, t.dm, { text: words });
+    const s = seatFor(key);
     if (flag != null) {
       const text = String(flag).trim().slice(0, 600);
       if (!text) throw new Error('Say what looked wrong.');
