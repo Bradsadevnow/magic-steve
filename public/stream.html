@@ -129,7 +129,7 @@ import { boardAt, identity, liveFrame, podFrame, podPlaying, replayTable } from 
 import { createSeat, isBrads, podPlay } from './js/table-seat.js';
 import { PLAYERS } from './js/table-plan.js';
 import { chairGrid, landColors, landsMatter } from './js/pod-chair.js';
-import { beefLine, beefTab, beefTags, worthIt } from './js/beef-board.js';
+import { beefLine, beefTab, beefTags, dealHint, offerStrip, worthIt } from './js/beef-board.js';
 import { createSetup } from './js/table-setup.js';
 import { burstFrom, initTableSparkle, sparkleLevel, victory } from './js/sparkle.js';
 const $ = s => document.querySelector(s), esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
@@ -348,17 +348,33 @@ const ALONE = new URLSearchParams(location.search).has('side'); document.body.cl
 const popOut = () => (ALONE || replay ? '' : `<button class="tab out" data-k="out" data-out="1" title="Open these in their own browser tab" aria-label="Open these in their own browser tab">↗</button>`);
 /** Everything the tabs hold, side by side. */
 function trio(f, who) {
-  const { deals, offer, book, beefy, chatty } = sideNews(f), col = (k, title, body, more = '') => `<section class="box tabbed" data-k="col-${k}"><h2>${title}</h2><div class="lines ${k}" data-k="in-${k}" id="in-${k}" tabindex="0">${body}</div>${more}</section>`, say = onLive() ? mySeat.chat() || dmBox(f) : '';
+  const { deals, offer, book, beefy, chatty } = sideNews(f), col = (k, title, body, more = '') => `<section class="box tabbed" data-k="col-${k}"><h2>${title}</h2><div class="lines ${k}" data-k="in-${k}" id="in-${k}" tabindex="0">${body}</div>${more}</section>`, say = onLive() ? seatSay(deals, offer, who) || dmBox(f) : '';
   return `<div class="trio">${beefy ? col('beef', book ? '🥩 Beef Ledger' : '🤝 Deals', beefTab(book, deals, who, offer)) : ''}${chatty ? col('talk', '💬 Table talk', talkTab(f, who), say) : ''}${f.pod ? col('log', '📜 Log', logTab(f, who)) : ''}</div>`;
 }
 /** Brad's own box when he dealt the table and isn't playing. A name wakes that player at once, so each is a button. */
 const dmBox = f => (onLive() && f.dm?.can ? `<form class="dm-say" data-k="dm-say"><div class="dm-who"><small>Poke</small>${f.players.map(p => `<button type="button" data-poke="${esc(p.xmage)}" style="--c:${p.c}" title="Talk to ${esc(p.name)}${p.out ? ', who is out but still listening' : ''}"${p.out ? ' class="ghost"' : ''}>${p.out ? '👻' : p.face} ${esc(p.name)}</button>`).join('')}</div><div class="dm-row">${face(f.dm)}<input id="s-say" maxlength="280" autocomplete="off" placeholder="Stir the pot… (T)" aria-label="Talk to the table as the DM"><button aria-label="Send">✦</button></div></form>` : '');
 document.addEventListener('click', e => { const b = e.target.closest('[data-poke]'), say = $('#s-say'); if (!b || !say) return; const n = b.dataset.poke; if (!say.value.includes(n)) say.value = say.value.trim() ? `${say.value.trimEnd()} ${n} ` : `${n}, `; say.focus(); });
 document.addEventListener('submit', async e => { if (!e.target.matches('.dm-say')) return; e.preventDefault(); const input = $('#s-say'), text = input.value.trim(); if (!text) return; input.value = ''; try { await podAct({ say: text }); } catch (x) { toast(x.message); input.value = text; } });
+/* Making a deal (2027-01-01, Brad: nobody should have to adhere to a specific format). He picks whom, types whatever he likes, and a tag says
+   what Send will do. Typing something that sounds like a deal only brings up a button. Without a tap it stays talk. */
+const pact = { to: null, open: false, game: null, hint: null };
+function seatSay(deals, offer, who) {
+  if (pact.game !== pod?.table?.id) Object.assign(pact, { to: null, open: false, hint: null, game: pod?.table?.id });
+  const form = mySeat.chat({ deal: pact.to, more: `<button type="button" class="s-deal" data-deal="1"${offer.length || pact.to ? '' : ' hidden'} aria-expanded="${pact.open}" aria-label="Offer a deal" title="Offer a deal">🤝</button>` });
+  if (!form) return '';
+  const hint = !pact.to && !pact.open && pact.hint && offer.find(o => o.xmage === pact.hint);
+  const row = pact.to ? `<div class="deal-row on" data-k="deal-on"><span class="deal-tag">🤝 Deal with ${esc(pact.to.name)}<button type="button" data-undeal="1" aria-label="Don’t make it a deal">✕</button></span><small>Say what each of you does.</small></div>`
+    : pact.open && offer.length ? `<div class="deal-row" data-k="deal-pick"><small>Deal with</small>${offer.map(o => `<button type="button" data-offer="${esc(o.xmage)}" style="--c:${o.c}">${o.face} ${esc(o.name)}</button>`).join('')}</div>`
+      : hint ? `<div class="deal-row" data-k="deal-hint"><button type="button" data-offer="${esc(hint.xmage)}" style="--c:${hint.c}">🤝 Make it a deal with ${esc(hint.name)}?</button></div>` : '';
+  // Both boxes are always there, empty or not: a row that came and went would move the input and drop what he is typing.
+  return `<div class="seat-say" data-k="seat-say"><div data-k="asks">${offerStrip(deals, who)}</div><div data-k="deal">${row}</div>${form}</div>`;
+}
+document.addEventListener('input', e => { if (!e.target.matches('.s-say input') || !F?.pod) return; const h = dealHint(e.target.value, sideNews(F).offer)?.xmage ?? null; if (h !== pact.hint) { pact.hint = h; again(); } });
+document.addEventListener('click', e => { if (e.target.closest('[data-deal]')) { if (pact.to) pact.to = null; else pact.open = !pact.open; } else if (e.target.closest('[data-undeal]')) pact.to = null; else return; again(); $('#s-say')?.focus(); });
 /** What the tabs draw from: the deals, whom he can offer one, and the ledger when it may be seen. */
 function sideNews(f) {
   const deals = (f.deals ?? []).map(d => ({ ...d, mine: f.playing && f.players[d.b]?.yours })), on = deals.filter(d => d.state === 'on'), still = f.players.map((p, i) => ({ ...p, i })).filter(p => !p.out), me = still.find(p => p.yours);
-  const offer = f.playing && onLive() && S.talk && f.talking && me && still.length > 2 && !on.some(d => d.a === me.i || d.b === me.i) ? still.filter(p => p !== me && !on.some(d => d.a === p.i || d.b === p.i)).map(p => p.name) : [], book = S.beef && f.beef?.on ? f.beef : null;
+  const offer = f.playing && onLive() && S.talk && f.talking && me && still.length > 2 && !on.some(d => d.a === me.i || d.b === me.i) ? still.filter(p => p !== me && !on.some(d => d.a === p.i || d.b === p.i)).map(p => ({ name: p.name, xmage: p.xmage ?? p.name, face: p.face, c: p.c })) : [], book = S.beef && f.beef?.on ? f.beef : null;
   return { deals, offer, book, beefy: Boolean(book || offer.length || deals.some(d => d.state === 'on' || d.state === 'offered')), chatty: S.talk && (f.talking || !f.table) };
 }
 /** The tabs beside a pod. The one nobody is looking at counts what it has that is new. */
@@ -368,10 +384,11 @@ function podTabs(f, who) {
   const fresh = ([k, , n]) => n == null || k === tab ? 0 : k === 'beef' ? (book?.news ?? []).filter(e => worthIt(e) && e.n > (seen.beef ?? 0)).length : f.talk.filter(l => l.n > (seen.talk ?? 0)).length;
   const bar = tabs.map(t => { const n = fresh(t); return `<button role="tab" aria-selected="${t[0] === tab}" data-k="t${t[0]}" data-tab="${t[0]}"${small ? ` title="${t[1].replace(/^\S+ /u, '')}" aria-label="${t[1].replace(/^\S+ /u, '')}"` : ''} class="tab${n ? ' hot' : ''}">${small ? t[1].split(' ')[0] : t[1]}${n ? `<em>${n}</em>` : ''}</button>`; }).join('');
   const fold = ALONE ? '' : `<button class="tab out" data-k="fold" data-fold="1" aria-expanded="${!small}" title="${small ? 'Open the side panel (P)' : 'Shrink this panel (P)'}" aria-label="${small ? 'Open the side panel' : 'Shrink this panel'}">${small ? '◀' : '▶'}</button>`;
-  if (small) return `<div class="box tabbed folded"><div class="tabs">${fold}${bar}</div></div>`;
+  const asked = deals.filter(d => d.mine && d.state === 'offered').length;
+  if (small) return `<div class="box tabbed folded"><div class="tabs">${fold}${asked ? `<button class="tab hot" data-k="asked" data-tab="talk" title="Somebody offers you a deal" aria-label="Somebody offers you a deal">🤝<em>${asked}</em></button>` : ''}${bar}</div></div>`;
   for (const [k, , n] of tabs) if (k === tab) seen[k] = n;
   const body = tab === 'beef' ? beefTab(book, deals, who, offer) : tab === 'talk' ? talkTab(f, who) : logTab(f, who);
-  return `<div class="box tabbed"><div class="tabs" role="tablist">${bar}${popOut()}${fold}</div><div class="lines ${tab}" data-k="in-${tab}" id="in-${tab}" tabindex="0">${body}</div>${tab === 'talk' && f.table ? '<button class="old" data-k="past" data-book="1" title="What was said in earlier games">Past games</button>' : ''}${onLive() ? mySeat.chat() || dmBox(f) : ''}</div>`;
+  return `<div class="box tabbed"><div class="tabs" role="tablist">${bar}${popOut()}${fold}</div><div class="lines ${tab}" data-k="in-${tab}" id="in-${tab}" tabindex="0">${body}</div>${tab === 'talk' && f.table ? '<button class="old" data-k="past" data-book="1" title="What was said in earlier games">Past games</button>' : ''}${onLive() ? seatSay(deals, offer, who) || dmBox(f) : ''}</div>`;
 }
 document.addEventListener('click', e => { if (e.target.closest('[data-out]')) window.open(`/stream.html?side=1#${game}`, 'magic-steve-side'); });
 /* His seat: an opponent's name opens that board up, and again puts it back. When the name is a target, it is only that. */
@@ -387,8 +404,10 @@ document.addEventListener('keydown', e => {
 });
 document.addEventListener('submit', e => { if (brief && e.target.matches('.s-say, .dm-say')) setTimeout(() => { if (brief) fold(true); }, 1400); });
 document.addEventListener('keydown', e => { if (brief && e.key === 'Escape') fold(true); });
-document.addEventListener('click', e => { const b = e.target.closest('[data-offer]'), say = $('#s-say'); if (!b || !say) return; say.value = `🤝 ${b.dataset.offer}, a deal? `; say.focus(); });
-document.addEventListener('click', async e => { const b = e.target.closest('[data-shake]'); if (!b) return; b.disabled = true; try { await podAct({ deal: { with: b.dataset.shake } }); burst(b, 26); } catch (err) { toast(err.message); b.disabled = false; } });
+document.addEventListener('click', e => { const b = e.target.closest('[data-offer]'), say = $('#s-say'); if (!b || !F) return; const o = sideNews(F).offer.find(o => o.xmage === b.dataset.offer); if (!o) return;
+  Object.assign(pact, { to: o, open: false }); if (S.slim) { S.tab = 'talk'; fold(false); } else if (!say && !ALONE) S.tab = 'talk'; again(); $('#s-say')?.focus(); });
+document.addEventListener('click', async e => { const b = e.target.closest('[data-shake]'); if (!b) return; b.disabled = true; try { await podAct({ deal: { with: b.dataset.shake, n: +b.dataset.n } }); burst(b, 26); } catch (err) { toast(err.message); b.disabled = false; } });
+document.addEventListener('click', async e => { const b = e.target.closest('[data-nah]'); if (!b) return; b.disabled = true; try { await podAct({ deal: { with: b.dataset.nah, n: +b.dataset.n, terms: 'no' } }); } catch (err) { toast(err.message); b.disabled = false; } });
 const LINES = '#in-talk, #in-log';
 const scrolledUp = () => { const e = $(LINES); return Boolean(e) && e.scrollHeight - e.scrollTop - e.clientHeight > 24; };
 /** A line pops up over whoever said it, long enough to read. */
@@ -511,7 +530,7 @@ function live() { due = null; if (game !== 'live' || $('#stage').hidden) return 
 /** A newer view of the other chair. A reply to a click can land after a later update did. */
 function got(next) { if (!next || next.seq < play?.seq) return; play = next; mySeat.take(shown()); soon(); }
 const mySeat = createSeat({ got, facts, toast, burst, showing: () => onLive() && !ALONE, zoomOff: () => { hover(null); },
-  newGame: () => go('setup'), podAct, podStop: async () => { await podSend('stop', {}); await look(); },
+  newGame: () => go('setup'), podAct, takeDeal: () => { const to = pact.to; Object.assign(pact, { to: null, open: false, hint: null }); again(); return to; }, untakeDeal: to => { pact.to = to; again(); }, podStop: async () => { await podSend('stop', {}); await look(); },
   // Picking a card moves tiles around; none of them just arrived.
   redraw: () => { drawn.quiet = true; live(); }, names: () => ({ him: F?.players?.find(p => p.seat === 'him')?.name ?? 'Steve' }),
   cardFace: (c, k) => { const t = { n: c.name, cost: c.mana_cost, lines: rulesText(c.rules, c.name), types: c.card_types, pt: c.power != null && c.power !== '' ? `${c.power}/${c.toughness}` : '' }; return faceHtml(dress(t, k), 'full'); } });

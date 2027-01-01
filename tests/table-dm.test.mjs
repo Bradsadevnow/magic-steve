@@ -50,7 +50,7 @@ test('players can have beef with the DM over any line, and it never falls behind
   const beef = { player: 'Brad', stands: 'beef', why: 'Dealt me seven lands', because: ['L1'] };
   const d = deal(t, { reply: () => JSON.stringify({ choice: 'no', beef: [beef] }) }); await ready(d);
   await d.ask('Gemma'); assert.match(d.calls.at(-1).text, /Brad \(the DM\): nothing written yet/u);
-  await d.ask('Gemma'); assert.match(d.calls.at(-1).text, /entry wasn't kept[^\n]*no L1/u, 'it still has to be a real line');
+  await d.ask('Gemma'); assert.match(d.calls.at(-1).text, /kept without the lines[^\n]*no L1/u, 'a line that isn’t there is left off');
   await d.tables.act(d.operator_key, { say: 'Skill issue.' }); beef.because = ['T1'];
   await d.ask('Gemma'); await d.ask('Gemma');
   assert.match(d.calls.at(-1).text, /Brad \(the DM\): beef[^\n]*Dealt me seven lands \[Brad[^\n]*Skill issue/u);

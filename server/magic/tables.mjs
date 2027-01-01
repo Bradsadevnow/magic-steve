@@ -138,12 +138,12 @@ export function createTables({
   /** What a model wrote in its Beef Ledger beside an answer. Like its words, trouble here never reaches the game. */
   function beefFrom(t, s, content) {
     if (!t.beef) return;
-    try { const { beef } = parseReply(content).reply ?? {}; if (beef && typeof beef === 'object') t.beef.write(s.name, beef, { round: roundNow(t)?.turn ?? null }); } catch (e) { log(`${s.name}'s Beef Ledger: ${e.message}`); }
+    try { const { beef } = parseReply(content).reply ?? {}; if (beef) t.beef.write(s.name, beef, { round: roundNow(t)?.turn ?? null, loose: true }); } catch (e) { log(`${s.name}'s Beef Ledger: ${e.message}`); }
   }
   /** A deal a model offered or shook on beside an answer. One that isn't allowed is told with its next question. */
   function pactFrom(t, s, content, aside = false) {
     if (!t.pacts) return;
-    try { const { deal } = parseReply(content).reply ?? {}; if (deal && typeof deal === 'object' && (deal.with ?? deal.player)) { s.aside = aside; t.pacts.tried(s.name, deal); } } catch (e) { log(`${s.name}'s deal: ${e.message}`); } finally { s.aside = false; }
+    try { const { deal } = parseReply(content).reply ?? {}; if (deal) { s.aside = aside; t.pacts.tried(s.name, deal); } } catch (e) { log(`${s.name}'s deal: ${e.message}`); } finally { s.aside = false; }
   }
   /** Gives everybody who is owed a word their chance, once they aren't busy with a question of their own. */
   function speakUp(t) {

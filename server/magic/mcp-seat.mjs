@@ -39,10 +39,10 @@ export const MCP_TOOLS = [
   tool('say', 'Talk to the table', 'Everybody at the table hears it. It is never a move, and nobody has to talk.', { text: { type: 'string' }, intent: INTENT }, ['text']),
   tool('beef', 'Update your Beef Ledger', 'Commander tables: how you stand with one other player, as you see it. Nobody at the table but you reads it, and it is never a move.', {
     player: { type: 'string', description: 'Whom it is about.' }, stands: { type: 'string', enum: Object.keys(STANDS) }, why: { type: 'string', description: 'In a few words.' },
-    because: { type: 'string', description: 'What it rests on: the lines or memories shown in brackets, such as T12,L88. Only "even" and "squashed" can go without.' },
+    because: { type: 'string', description: 'What it rests on: the lines or memories shown in brackets, such as T12,L88. Without it, the record says you pointed to nothing.' },
     wants: { type: 'string', description: 'Optional: what they are after.' }, angle: { type: 'string', description: 'Optional: what you will do about it.' } }, ['player', 'stands']),
-  tool('deal', 'Make a deal', 'Commander tables: with terms, offers another player a deal out loud. Without terms, shakes on the one they offered you. It lasts one lap of the table, one at a time each. It is never a move.', {
-    with: { type: 'string', description: 'Whom it is with.' }, terms: { type: 'string', description: 'What each of you does. Leave it out to shake on their offer.' } }, ['with']),
+  tool('deal', 'Make a deal', 'Commander tables: with terms, offers another player a deal out loud. Without terms, shakes on the one they offered you. With "no" as the terms, turns it down. It lasts one lap of the table, one at a time each. It is never a move.', {
+    with: { type: 'string', description: 'Whom it is with.' }, terms: { type: 'string', description: 'What each of you does. Leave it out to shake on their offer, or say no to turn it down.' } }, ['with']),
   tool('flag', 'Flag a problem', 'Tells whoever runs the table that the game itself seems wrong. It is not a move.', { text: { type: 'string', description: 'What was wrong.' } }, ['text']),
   tool('remember', 'Remember the other players', 'After your game: keeps what you want to remember about the others for next time. The question that asks for it says what to send. Without notes it shows that question again.', {
     notes: { type: 'string', description: 'The JSON the question asks for: {"remember": [...]}, with whatever else the question offers in the same JSON.' } }, [], { idempotentHint: true }),
@@ -55,7 +55,7 @@ export const forTools = text => text
   .replace(/then run the same command again without an answer to go on waiting/gu, 'then call wait_for_question to go on waiting')
   .replace(/\b[Rr]un (?:the same command again|this again|it) ?(?:without an answer)?/gu, m => `${m[0] === 'R' ? 'Call' : 'call'} wait_for_question`)
   .replace(/To change an entry: beef "name"[^\n]*/u, 'To change an entry, use the beef tool. It is not a move. If you have no such tool, your app needs to be connected again.')
-  .replace(/To offer one: deal "name"[^\n]*/u, 'Use the deal tool: with terms to offer one, without to shake on theirs. It is not a move. If you have no such tool, your app needs to be connected again.')
+  .replace(/To offer one: deal "name"[^\n]*/u, 'Use the deal tool: with terms to offer one, without to shake on theirs, and with "no" to turn it down. It is not a move. If you have no such tool, your app needs to be connected again.')
   .replace(/\bsay "\.\.\."/gu, 'the say tool');
 const howToAnswer = (how, id) => `ANSWER WITH the answer tool: question ${id}, and move: ${how.replace(' [--mana p1,p2]', '')}`;
 

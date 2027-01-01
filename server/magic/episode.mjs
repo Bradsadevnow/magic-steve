@@ -21,8 +21,8 @@ const clean = text => String(text).replace(/ \[[0-9a-f]{3}\]/gu, '');
 /**
  * `cast`: [{ seat, id, name, app, deck, commander, model, person, bot }]. `events`, in order, each with `at`:
  *   { type: 'talk', line, player, text, game }     { type: 'intent', line, text }     { type: 'log', text, turn, active, game }
- *   { type: 'beef', to, player, stands, was, why, wants, angle, because, round }
- *   { type: 'deal', deal, from, to, terms, state: 'offered' | 'on' | 'over' | 'gone', round }
+ *   { type: 'beef', to, player, stands, was, why, wants, angle, because, saw, round }
+ *   { type: 'deal', deal, from, to, terms, state: 'offered' | 'on' | 'over' | 'declined' | 'gone', round }
  *   { type: 'came_back', seat, id, note, because }     { type: 'looked_back', seat, notes }
  */
 export function buildEpisode({ id, kind, format, started_at, finished_at, cast, result, events }) {
@@ -41,7 +41,7 @@ export function buildEpisode({ id, kind, format, started_at, finished_at, cast, 
       beats.push({ ...beat, type: 'game', turn, active, text: clean(e.text), ...(lost && Number(lost[2]) >= SWING && { swing: Number(lost[2]) }) });
     } else if (e.type === 'talk') beats.push({ ...beat, type: 'said', turn: e.round ?? turn, active, who: e.player, line: e.line, text: e.text, ...(meant.has(e.line) && { meant: meant.get(e.line) }) });
     else if (e.type === 'came_back') beats.push({ ...beat, type: 'remembered', turn, active, who: e.seat, memory: e.id ?? null, text: e.note, because: e.because });
-    else if (e.type === 'beef') beats.push({ ...beat, type: 'beef', turn: e.round ?? turn, active, who: e.to, about: e.player, stands: e.stands, was: e.was ?? null, text: e.why, ...(e.wants && { wants: e.wants }), ...(e.angle && { angle: e.angle }), rests_on: e.because });
+    else if (e.type === 'beef') beats.push({ ...beat, type: 'beef', turn: e.round ?? turn, active, who: e.to, about: e.player, stands: e.stands, was: e.was ?? null, text: e.why, ...(e.wants && { wants: e.wants }), ...(e.angle && { angle: e.angle }), rests_on: e.because, ...(e.saw && { game_saw: e.saw }) });
     else if (e.type === 'deal' && e.state !== 'gone') beats.push({ ...beat, type: 'deal', turn: e.round ?? turn, active, who: e.from, about: e.to, text: e.terms, state: e.state, deal: e.deal });
     else if (e.type === 'looked_back') kept[e.seat] = e.notes;   // looking back again replaces it
   }

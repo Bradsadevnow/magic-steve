@@ -37,7 +37,8 @@ Every beat has `n` (its number, from 1), `type`, `at` (clock time), `t` (seconds
 | `said` | `who`, `line` (its number in this game's table talk), `text`, and `meant`: the speaker's private reason, when they gave one. `who` may be Brad without being in `cast`: he dealt the table and heckles it ([the DM](MAGIC.md#the-dm)) |
 | `game` | `text`, and `swing`: life lost at once, when it was 8 or more. Draws, lands, mana and single blocks are left out |
 | `remembered` | `who`, `memory` (the note's ID), `text` (the note), `because` (what brought it back) |
-| `beef` | A change in one player's [Beef Ledger](MAGIC.md#the-beef-ledger): `who` wrote it, `about` whom, `stands` (`beef`, `squashed`, `even`, `allies`, `i_owe_them`, `they_owe_me`), `was` (the same, or null the first time), `text` (why), `rests_on` (each with `ref` and `text`; `memory` when it is an older note's ID), and `wants` and `angle` when given. Private, like `meant` |
+| `beef` | A change in one player's [Beef Ledger](MAGIC.md#the-beef-ledger): `who` wrote it, `about` whom, `stands` (`beef`, `squashed`, `even`, `allies`, `i_owe_them`, `they_owe_me`), `was` (the same, or null the first time), `text` (why), `rests_on` (each with `ref` and `text`; `memory` when it is an older note's ID), and `wants` and `angle` when given. `rests_on` may be empty. `game_saw`, in the same shape, is what the game recorded between the two; files from before January 1, 2027 lack it. Private, like `meant` |
+| `deal` | `who` offered it, `about` whom, `text` (the terms), `state` (`offered`, `on`, `over`, `declined`), and `deal`, the number that ties its beats together |
 
 `who`, `about` and `active` are seats.
 

@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 
 import { blockOptions } from './block-assignment.mjs';
 import { decodeEntities } from './entities.mjs';
+import { answerIn } from './plain-words.mjs';
 import { askedAbout, sourceLabel } from './same-name.mjs';
 import { attachmentFacts } from './static-facts.mjs';
 import { unread } from './seat-talk.mjs';
@@ -232,7 +233,7 @@ const notesSaid = out => (out.saved === undefined ? out.question ?? 'There is no
 /** How an agent writes in its Beef Ledger (beef-ledger.mjs). mcp-seat.mjs has a tool for it. */
 const BEEF_HOW = 'To change an entry: beef "name" beef --why "took my deal, then hit me" --because T12,L88 --wants "what they are after" --angle "what you will do about it". The second word is beef, even, squashed, allies, i_owe_them or they_owe_me. It is not a move.';
 /** How an agent makes a deal (table-pacts.mjs). mcp-seat.mjs has a tool for it. */
-const DEAL_HOW = 'To offer one: deal "name" "what each of you does". To shake on one you were offered: deal "name". It is not a move.';
+const DEAL_HOW = 'To offer one: deal "name" "what each of you does". To shake on one you were offered: deal "name". To turn it down: deal "name" no. It is not a move.';
 /**
  * What an agent playing direct is told of its memories: what it sat down with once a game, and each note the game brought
  * back once. The reasoning's prompts carry both with every question instead.
@@ -295,7 +296,8 @@ export async function atTable({ flags, words, api, until, print = console.log, s
   }
   if (words[0] === 'deal') {
     await send({ deal: { with: words[1], terms: words.slice(2).join(' ') } });
-    print(`${words.length > 2 ? 'Offered. They can shake on it, or not.' : 'Deal. It lasts one lap of the table.'}${asked(view) != null ? ' Your question is still open.' : ''}`);
+    const answer = answerIn(words.slice(2).join(' '));
+    print(`${answer === 'no' ? 'Turned down.' : words.length > 2 && !answer ? 'Offered. They can shake on it, or not.' : 'Deal. It lasts one lap of the table.'}${asked(view) != null ? ' Your question is still open.' : ''}`);
     return;
   }
   if (words[0] === 'concede') await send({ concede: true });

@@ -33,7 +33,7 @@ test('a deal is an offer and a handshake, both out loud, and it ends after one l
 });
 
 test('the cap: one at a time each, and a full lap off before the same two shake again', () => {
-  const p = pacts(); p.propose('Ann', { with: 'Bob', terms: 'x' }); p.propose('Cyd', { with: 'Bob', terms: 'y' }); p.propose('Bob', { with: 'Ann' });
+  const p = pacts(); p.propose('Ann', { with: 'Bob', terms: 'x' }); p.propose('Cyd', { with: 'Bob', terms: 'peace' }); p.propose('Bob', { with: 'Ann' });
   assert.ok(p.heard.includes('Cyd>Bob gone'), 'Bob has one now, so nobody else’s offer to him stands');
   assert.throws(() => p.propose('Ann', { with: 'Cyd', terms: 'z' }), /You already have a deal, with Bob/u); assert.throws(() => p.propose('Dee', { with: 'Bob', terms: 'z' }), /Bob already has a deal/u);
   p.propose('Cyd', { with: 'Dee', terms: 'the other two can' });

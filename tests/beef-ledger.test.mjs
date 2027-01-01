@@ -22,7 +22,7 @@ const ledger = (more = {}) => { const events = structuredClone(LOG), heard = [];
 
 test('an entry rests on a line its player saw, and the words are kept with it', () => {
   const l = ledger({ notes: () => [{ id: 'm-1', text: 'Codex breaks deals.', about: ['Codex'] }] }), b = { player: 'codex', stands: 'beef', why: 'Took my deal, then hit me' };
-  for (const [e, why] of [[{ ...b, because: 'L99' }, /no L99/u], [b, /rests on/u], [{ ...b, stands: 'hates' }, /one of beef/u], [{ ...b, player: 'Claude', because: 'L2' }, /name one of/u],
+  for (const [e, why] of [[{ ...b, because: 'L99' }, /no L99/u], [{ ...b, stands: 'purple' }, /one of beef/u], [{ ...b, player: 'Claude', because: 'L2' }, /name one of/u],
     [{ ...b, because: ['L4'] }, /nothing to do with Codex/u], [{ ...b, why: '', because: 'L2' }, /say why/u]]) assert.match(l.write('Claude', e).refused.join(), why);
   assert.match(l.block('Claude'), /wasn't kept[\s\S]*say why/u);
   assert.deepEqual(l.write('Claude', [{ ...b, because: '[t1], L2, M1', angle: 'wait' }], { round: 4 }), { saved: ['Codex'], refused: [] });

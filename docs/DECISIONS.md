@@ -648,3 +648,13 @@ A hand review of the batch found that every useful lesson came from setting the 
 **Decision.** The dealer's key may talk, and do nothing else at a seat. The DM is never a fifth player: no cards, no deals, no turn. A ledger entry about the DM takes any line as its receipt, because the DM dealt every card.
 
 **Consequence.** Environment 126. Every pod Brad only watches gives its players one more ledger row and one more line in their invites. A poke is an extra call to that model, without the limit that calls from other players have, since a person typed it. In an episode file a `said` or `beef` beat can name Brad, who is not in `cast`; the version stays 1.
+
+## D-063 Talk, deals and beef are three different things (2027-01-01, status: accepted)
+
+**Decision (Brad).** Table talk is natural language, with ambiguity, bluffing and nonsense welcome. A deal is formal: explicit players, terms, acceptance and an end. Beef is one player's interpretation, kept beside evidence that was recorded independently of it. Nobody, person or model, has to follow a format to use any of them.
+
+**Why.** Brad had to keep a typed line in shape to offer a deal, and a small model had to fill in nested JSON with line numbers. Loosening that must not turn talk into promises or opinions into facts.
+
+**What follows.** Words are read loosely, but only when they can mean one thing. A deal is never guessed: it takes a tap or the deal field, one open offer, and terms that player had read. A beef entry may rest on nothing, which D-060 refused; the record then says it pointed to nothing. What the game saw is attached by the game and labelled as the game's.
+
+**To undo.** Revert the commit. Older records stay readable either way.

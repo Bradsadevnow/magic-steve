@@ -474,7 +474,9 @@ export const TABLE_ENV_VERSION = 40;
 // fallen behind the game, and deals are a handshake with a cap: one lap, one at a time, no two in a row (table-pacts.mjs).
 // Environment 126 (2027-01-01, Brad): whoever deals a table and doesn't play is its DM. They can talk, and the players can keep them in
 // their Beef Ledgers and remember them.
-export const ENV_VERSION = 126;
+// Environment 127 (2027-01-01, Brad): plain words will do for deals and the Beef Ledger (plain-words.mjs). An offer is answered yes or
+// no, a ledger entry may point to nothing, and what the game saw is kept beside what its player thinks.
+export const ENV_VERSION = 127;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
