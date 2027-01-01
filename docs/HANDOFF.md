@@ -6,6 +6,12 @@ Updated December 31, 2026. Resume in the **Magic Steve** checkout on branch `age
 
 **Magic Steve v1.0, the last list (December 31).** Brad's order: the chat ledger (this one), then seats over MCP, then memory for each player (off, read-only or read and write), then polish, a launcher, keys, tests and release. MCP exposes seats and never the cockpit.
 
+**The cockpit cleanup is built (December 31), committed, not pushed; needs a server restart, no environment number, no bridge change.** What and why: [D-059](DECISIONS.md), [the pages](../FEATURES.md#cockpit-at-a-glance), [Episode files](EPISODES.md).
+- **Checked:** the whole suite after every commit, and every page in the browser on a copy of two real pods with made-up memories. Bug reports and win records were also read, without writing, from Brad's real games: 94 reports (80 refused moves, 14 flags) and 378 counted games.
+- **About 1,500 lines of CSS went.** None of the 832 removed selectors matched anything on the six pages. Pages in a live game weren't part of that check.
+- **Not checked:** a live game with the new sparkle, chat with the helper's new wording on a real model, and a real episode file.
+- **Still open:** a deck's own dashboard doesn't read games from the shared tables, only the Workshop's records do. `tool-cards.js` and `mood-universe.js` are loaded by nothing but a test, and nothing uses six pictures in `public/assets/` any more (`behavior`, `dreams`, `manage-cards`, `memory-identity`, `reactions`, `starters`).
+
 **The chat ledger is built and played. Environment 116; needs a server restart, no bridge change.** What it does: [Table talk](MAGIC.md#table-talk).
 - **First pod with talk** (`2026-12-31_16-29-14_table_fda8`, environment 115): Antigravity won, then Claude, GPT and Codex. No crashes or retries. 95 lines were said: Antigravity 32, Claude 29, GPT 23, Codex 11.
 - **Talk changed the game.** Players traded lands, a Humble Defector and a returned creature for promises, and the deals were kept. GPT kept its creatures off Claude for a round after agreeing to. Claude announced where Breena would point, and Antigravity killed her for it.

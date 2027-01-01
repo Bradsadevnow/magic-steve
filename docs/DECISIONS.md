@@ -612,3 +612,15 @@ A hand review of the batch found that every useful lesson came from setting the 
 - **One kind of memory for games:** a player's own (`player-memory.mjs`), with real recall over about 100 notes.
 
 **Consequence.** Environment 122, Workshop 13. Games between environments 121 and 122 differ only where a deck memory or principle would have been shown, and New game had already stopped asking for them. This replaces the learning loop of D-024, D-026, D-028, D-035, D-036's extraction check, D-044, D-045 and D-048's belief rule. A return would start from Git and the copy in `data/backups/2026-12-31-before-retiring-deck-memory/`.
+
+## D-059 The cockpit is a few pages with one job each, and Steve is its helper (2026-12-31, status: accepted)
+
+**Context.** The cockpit grew while Steve was the only player. It had a live page for him, a Laboratory for measuring him, and a chat that took up every screen, while the games moved to the Table and the players got names of their own.
+
+**Decision** (Brad).
+- **One job each.** Table plays and watches. Cognition shows plans, for any player who uses the planner. Memory shows what players remember. Workshop has decks and win records. Bug reports lists what went wrong. Settings holds every setting except a game's own setup, which stays at the Table.
+- **Steve is the app's helper in chat**, hidden until opened, on GPT or Gemma as set in Settings, with no thinking level. The players' prompts didn't change, and his memories stay.
+- **The harness report and experiments leave the page.** They are still commands.
+- **The episode file is a contract** ([EPISODES.md](EPISODES.md)) for the animation that comes later.
+
+**Consequence.** No saved data was changed or deleted, and there is no new environment number. Each piece is its own commit, so any one can be undone alone. A new page should say which one it replaces.
