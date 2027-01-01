@@ -3,6 +3,9 @@
  * back to them, the turns of the game, how it ended and what each kept from it. Written for making videos, so everything
  * carries its time, and nothing needs the game's own records to be understood.
  *
+ * The shape is a promise to whatever reads these files: docs/EPISODES.md. Adding a field is fine. Renaming, removing or
+ * giving one a new meaning raises EPISODE_VERSION and changes that page; tests/episode.test.mjs holds the shape still.
+ *
  * It holds the players' private notes. It is only written once the game is over, to data/magic/episodes on this computer,
  * and no seat can read it.
  */
@@ -18,9 +21,11 @@ const clean = text => String(text).replace(/ \[[0-9a-f]{3}\]/gu, '');
 /**
  * `cast`: [{ seat, id, name, app, deck, commander, model, person, bot }]. `events`, in order, each with `at`:
  *   { type: 'talk', line, player, text, game }     { type: 'intent', line, text }     { type: 'log', text, turn, active, game }
- *   { type: 'came_back', seat, note, because }     { type: 'looked_back', seat, notes }
+ *   { type: 'came_back', seat, id, note, because }     { type: 'looked_back', seat, notes }
  */
 export function buildEpisode({ id, kind, format, started_at, finished_at, cast, result, events }) {
+  // Private notes are in here, so a game still going has no episode.
+  if (!finished_at || !result) throw new Error('An episode is only told once the game is over.');
   const start = Date.parse(started_at), names = Object.fromEntries(cast.map(c => [c.seat, c.name]));
   const meant = new Map(events.filter(e => e.type === 'intent').map(e => [e.line, e.text])), kept = {};
   const beats = [];
@@ -32,8 +37,8 @@ export function buildEpisode({ id, kind, format, started_at, finished_at, cast, 
       if (QUIET.test(e.text)) continue;
       const lost = /^(\S+) lost (\d+) life/u.exec(e.text);
       beats.push({ ...beat, type: 'game', turn, active, text: clean(e.text), ...(lost && Number(lost[2]) >= SWING && { swing: Number(lost[2]) }) });
-    } else if (e.type === 'talk') beats.push({ ...beat, type: 'said', turn: e.round ?? turn, active, who: e.player, text: e.text, ...(meant.has(e.line) && { meant: meant.get(e.line) }) });
-    else if (e.type === 'came_back') beats.push({ ...beat, type: 'remembered', turn, active, who: e.seat, text: e.note, because: e.because });
+    } else if (e.type === 'talk') beats.push({ ...beat, type: 'said', turn: e.round ?? turn, active, who: e.player, line: e.line, text: e.text, ...(meant.has(e.line) && { meant: meant.get(e.line) }) });
+    else if (e.type === 'came_back') beats.push({ ...beat, type: 'remembered', turn, active, who: e.seat, memory: e.id ?? null, text: e.note, because: e.because });
     else if (e.type === 'looked_back') kept[e.seat] = e.notes;   // looking back again replaces it
   }
   beats.forEach((b, i) => { b.n = i + 1; });

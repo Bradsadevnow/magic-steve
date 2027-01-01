@@ -354,7 +354,7 @@ export function createTables({
     t.finishedAt ??= new Date().toISOString();
     episodes.write({ id: t.id, kind: labelOf(t.chairs.length, t.format), format: t.format, started_at: t.startedAt, finished_at: t.finishedAt, events,
       cast: t.chairs.map(c => ({ seat: c.name, id: c.player?.id ?? null, name: c.player?.name ?? c.name, app: c.player?.app ?? null, model: c.pilot?.model ?? null, deck: c.deck.name, commander: c.deck.draft?.commander ?? null, ...(c.person && { person: true }), ...(c.bot && { bot: true }) })),
-      result: { winner: t.result.winner, standings: t.result.standings } });
+      result: { winner: t.result.winner, score: null, standings: t.result.standings } });
   }
 
   const resultFor = (t, s) => (t.result?.winner ? `The game is over. ${t.result.winner === s.name ? 'You won.' : `${t.result.winner} won.`}` : t.busy && t.outs.includes(s.name) ? 'You are out, and the others are still playing.' : 'The game is over, with no winner.');
@@ -409,7 +409,7 @@ export function createTables({
       seats: chairs.filter(c => !c.bot).map(chair => ({ name: chair.name, chair, key: key(), status: 'starting', tries: 0, incidents: [], board: null, seenAt: 0, state: null, pending: null, ledger: null, last: null, totals: null, askedAt: null, prefs: { every: false, stops: [] }, givenUp: false, conceded: false, met: false, direct: null, done: false, won: false, heard: 0, intents: [], owed: null, speaking: null, offered: null, concede: async () => false })) };
     // Each player only ever looks back on what its own seat was shown.
     if (memories && chairs.some(c => c.player)) t.social = memories.open({ game: id, label: labelOf(chairs.length, format), seats: chairs.map(c => ({ seat: c.name, player: c.player ?? null })), history: seat => t.events.since(seat),
-      onBack: ({ seat, note, because }) => events.emit('came_back', { seat, note, because }), onSaved: ({ seat, notes, tended }) => events.emit('looked_back', { seat, notes, ...(tended && { tended }) }) });
+      onBack: ({ seat, id, note, because }) => events.emit('came_back', { seat, id, note, because }), onSaved: ({ seat, notes, tended }) => events.emit('looked_back', { seat, notes, ...(tended && { tended }) }) });
     save(path.join(folder, 'table.json'), summary(t));   // never the keys
     changed();
     t.done = run(t);

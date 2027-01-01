@@ -7,6 +7,7 @@ Give each fact one home. Use current documents to describe the checkout, and app
 | [README](../README.md) | Purpose, quick start, and public entry points |
 | [Features](../FEATURES.md) | What the operator can do in the cockpit |
 | [Magic table](MAGIC.md) | Running Steve against XMage, the decision loop, game records |
+| [Episode files](EPISODES.md) | The format of a finished game's story file, as a contract for other programs |
 | [Agents at the table](AGENT-SEAT.md) | Dealing and playing a game as an agent, and the sheet for the other seat |
 | [Agent instructions](../AGENTS.md) | Standing rules, maintainer preferences, and approval boundaries |
 | [Roadmap](../ROADMAP.md) | Tracked work and status across Steve's fork |

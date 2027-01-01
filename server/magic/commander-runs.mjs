@@ -399,7 +399,7 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, rand
         const happened = [], names = { steve: 'Steve', guest }, format = pinned.setup.format === 'modern' ? 'Modern' : 'Commander';
         const heard = who => [...happened, ...run.talk.map(l => ({ type: 'talk', line: l.n, player: names[l.seat], text: l.text, round: l.round, game: bestOf > 1 ? l.number : null })), ...told.meant.filter(m => names[m.seat] === who).map(m => ({ type: 'intent', ...m }))];
         social = { of: names, happened, seats: memories.open({ game: run.id, label: `${bestOf > 1 ? `a best of ${bestOf}` : 'a duel'} of ${format}`, seats: ['steve', 'guest'].map(s => ({ seat: names[s], player: players[s] })), history: heard,
-          onBack: ({ seat, note, because }) => told.asides.push({ type: 'came_back', at: new Date().toISOString(), seat, note, because }), onSaved: ({ seat, notes }) => told.asides.push({ type: 'looked_back', at: new Date().toISOString(), seat, notes }) }) };
+          onBack: ({ seat, id, note, because }) => told.asides.push({ type: 'came_back', at: new Date().toISOString(), seat, id, note, because }), onSaved: ({ seat, notes }) => told.asides.push({ type: 'looked_back', at: new Date().toISOString(), seat, notes }) }) };
         // Read with every question by a brain that goes through the reasoning. An agent playing direct is told when it sits down.
         const { seats: notes } = social;
         pinned.table.social = { steve: () => notes.recall('Steve'), ...(twin && { guest: () => notes.recall(guest) }),
@@ -473,7 +473,7 @@ export function createCommanderRuns({ magic, workshop, directory, pinPilot, rand
     const events = [...happened, ...run.talk.map(l => ({ type: 'talk', at: l.at, line: l.n, player: of[l.seat], text: l.text, round: l.round, game: run.setup.best_of > 1 ? l.number : null })), ...told.asides].sort((a, b) => stamp(a).localeCompare(stamp(b)));
     const score = run.matches[0], brains = { steve: run.settings.model, guest: run.settings.opponent_brain?.model ?? null };
     episodes.write({ id: run.id, kind: `${run.setup.best_of > 1 ? `a best of ${run.setup.best_of}` : 'a duel'} of ${run.setup.format === 'modern' ? 'Modern' : 'Commander'}`, format: run.setup.format, started_at: run.started_at, finished_at: run.finished_at ?? new Date().toISOString(),
-      events: [...told.meant.map(m => ({ type: 'intent', ...m })), ...events], result: { winner: score.steve === score.opponent ? null : of[score.steve > score.opponent ? 'steve' : 'guest'], score: { [of.steve]: score.steve, [of.guest]: score.opponent } },
+      events: [...told.meant.map(m => ({ type: 'intent', ...m })), ...events], result: { winner: score.steve === score.opponent ? null : of[score.steve > score.opponent ? 'steve' : 'guest'], score: { [of.steve]: score.steve, [of.guest]: score.opponent }, standings: null },
       cast: ['steve', 'guest'].map(s => ({ seat: of[s], id: run.players[s].id, name: run.players[s].name, app: run.players[s].app ?? null, model: brains[s], deck: s === 'steve' ? score.steve_name : score.name, commander: null })) });
   }
 

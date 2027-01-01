@@ -825,12 +825,7 @@ Files are in `data/magic/players/`, one per player, apart from Steve's own mind.
 
 ### Episode files
 
-Built December 31, 2026 ([episode.mjs](../server/magic/episode.mjs)), for making videos. Each finished table and match with saved players leaves one file in `data/magic/episodes/`. It is written when the game is over, and again when an agent sends its look back.
-
-- **`cast`**: who played, by permanent ID, with app, model and deck. **`result`**: who won.
-- **`beats`**, in order, each with its clock time and `t`, the seconds since the start: `said` (with `meant`, the speaker's private note), `game` (draws, lands and single blocks left out), and `remembered` (the note that came back and what brought it back).
-- **`marks`**: the beat numbers of private notes, callbacks, life losses of 8 or more, and players knocked out.
-- **`kept`**: what each player took from the game.
+Each finished table and match with saved players leaves one file in `data/magic/episodes/`, for making videos: the cast, every beat with its time and private reasons, what came back to whom, the result, and what each player kept. The format is a contract for other programs: see [Episode files](EPISODES.md).
 
 It holds private notes, so it stays on this computer and no seat can read it. A duel records talk only when both chairs are agents or apps, because a model in Steve's chair can't hear the table there.
 

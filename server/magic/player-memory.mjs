@@ -302,7 +302,7 @@ Use each older note at most once in keep, merge and retire. Being wrong about so
         const over = active(all).length - HOLDS;
         if (over > 0) for (const m of active(all).filter(m => !m.kept?.length && m.game.id !== game).concat(active(all).filter(m => m.kept?.length)).slice(0, over)) m.retired = { at: now(), during: game, full: true };
         save({ ...mine, memories: all });
-        onSaved({ seat, notes: kept.map(({ id, kind, text, about, evidence }) => ({ id, kind, text, about: about.map(a => a.name), rests_on: evidence.map(e => e.ref) })), ...(tended && { tended: done }) });
+        onSaved({ seat, notes: kept.map(({ id, kind, text, about, evidence }) => ({ id, kind, text, about: about.map(a => a.name), rests_on: evidence })), ...(tended && { tended: done }) });
       }
       return { saved: kept.length, refused, ...(tended && { tended: done }) };
     }
