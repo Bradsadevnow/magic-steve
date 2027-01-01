@@ -56,8 +56,17 @@ button, select, input { font-family: var(--label); color: var(--text); } button 
 .deal2 { font-size: calc(var(--u) * 1.85); line-height: 1.35; margin-top: calc(var(--u) * .5); } .deal2 i { color: var(--gold); font-style: normal; font-weight: 700; }
 
 /* pod: the whole picture is board. Tiles shrink until everything a player has fits (fit()). */
-#stage.wide { grid-template-columns: 1fr; } #stage.wide.corner { grid-template-columns: 1fr calc(var(--u) * 40); } #stage.wide:not(.corner) #side { display: none; }
+#stage.wide { grid-template-columns: 1fr; } #stage.wide.corner { grid-template-columns: 1fr calc(var(--u) * 40); } #stage.wide:not(.corner) #side { display: none; } #stage.wide.corner.thin { grid-template-columns: 1fr calc(var(--u) * 20); }
+/* shrunk: the stack takes the height the tabs had, and the buttons stack up to fit */
+.thin #side { padding-right: calc(var(--u) * 1); gap: calc(var(--u) * 1); } .thin .box { padding: calc(var(--u) * 1); border-radius: calc(var(--u) * 1.8); } #stage.wide.thin .stackbox { flex: 1 1 0; height: auto; min-height: 0; } .thin .stackbox .it { flex-direction: column; grid-template-columns: 1fr; } .thin .stackbox .it .art { width: 100%; height: calc(var(--u) * 8); }
+.thin .tabbed.folded { flex: none; padding: calc(var(--u) * .6); } .thin .folded .tabs .tab.tab { flex: 1 1 0; padding: calc(var(--u) * .8) 0; font-size: calc(var(--u) * 1.8); } .thin .folded .tab em { position: absolute; top: calc(var(--u) * -.7); right: calc(var(--u) * -.3); font-size: calc(var(--u) * 1.2); z-index: 2; } .thin .s-two { grid-auto-flow: row; } .thin .s-box, .thin .s-tools, .thin .s-two { grid-template-columns: minmax(0, 1fr); } .thin .s-two { grid-template-columns: repeat(2, minmax(0, 1fr)); } .thin .s-tools { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: calc(var(--u) * .45); } .thin .s-alt { font-size: calc(var(--u) * 1.5); padding: calc(var(--u) * .7) calc(var(--u) * .3); overflow-wrap: anywhere; } #stage.thin .s-tools .s-mini { font-size: max(8.5px, calc(var(--u) * 1.06)); padding-inline: 0; } .thin .stackbox .it small { -webkit-line-clamp: 12; max-height: none; } #stage.thin .s-go { font-size: calc(var(--u) * 2.2); } .thin .s-hint { font-size: calc(var(--u) * 1.7); } .thin .cam { height: calc(var(--u) * 13); }
 .podboard { position: absolute; inset: calc(var(--u) * .7); display: grid; grid-template: minmax(0, 1fr) calc(var(--u) * 7) minmax(0, 1fr) / minmax(0, 1fr) minmax(0, 1fr); gap: calc(var(--u) * .7); } .podboard.held { grid-template-rows: minmax(0, 1fr) calc(var(--u) * 7) minmax(0, 1fr) calc(var(--u) * 16.9); } .podboard > .hand { grid-area: 4 / 1 / 5 / -1; padding: 0; align-items: center; }
+/* from a chair: the others across the top, his own side as wide as the board */
+.podboard.chair { grid-template-columns: var(--cols); grid-template-rows: minmax(0, var(--top)) calc(var(--u) * 7) minmax(0, var(--low)); transition: grid-template-columns .35s, grid-template-rows .35s; } .podboard.chair.held { grid-template-rows: minmax(0, var(--top)) calc(var(--u) * 7) minmax(0, var(--low)) calc(var(--u) * 16.9); }
+.opp .cmdn { display: none; } .opp header { gap: calc(var(--u) * .8); } .opp header[data-big] { cursor: pointer; } .opp header[data-big]:not(.take):hover { background: color-mix(in srgb, var(--c) 34%, #150c1ecc); } .opp header[data-big]:focus-visible { outline: calc(var(--u) * .25) solid #fff; outline-offset: calc(var(--u) * -.25); } .opp .nm { overflow: hidden; text-overflow: ellipsis; } .slim header .ct { display: none; }
+.gems { display: inline-flex; gap: calc(var(--u) * .9); cursor: help; } .gems > span { display: inline-flex; align-items: center; gap: calc(var(--u) * .35); font: 800 calc(var(--u) * 1.7)/1 var(--label); color: #fff; }
+.mine { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: space-evenly; padding: calc(var(--u) * .7) calc(var(--u) * 1) calc(var(--u) * .4); } .mine .gp { justify-content: center; margin: 0; } .mine .gp::after { display: none; } .mine .c.atk { translate: 0 calc(var(--u) * -.8); }
+.c .tell { position: absolute; inset: 40% calc(var(--u) * -.4) auto; z-index: 4; padding: calc(var(--u) * .5); border-radius: calc(var(--u) * .8); text-align: center; background: #ff74c8; color: #2a0d20; font: 800 calc(var(--u) * 1.5)/1.1 var(--label); box-shadow: 0 0 calc(var(--u) * 1.6) #ff74c8aa; }
 .quad { --c: #aaa; position: relative; min-width: 0; min-height: 0; overflow: hidden; border-radius: calc(var(--u) * 1.6); border: calc(var(--u) * .18) solid color-mix(in srgb, var(--c) 42%, transparent); background: linear-gradient(150deg, color-mix(in srgb, var(--c) 15%, #1a1024eb), #150c1eeb 45%); display: flex; flex-direction: column; transition: box-shadow .3s; }
 .quad.on { border-color: var(--c); box-shadow: 0 0 calc(var(--u) * 2.4) color-mix(in srgb, var(--c) 50%, transparent); }
 .quad header { flex: 0 0 calc(var(--u) * 5); display: flex; align-items: center; gap: calc(var(--u) * 1); padding: 0 calc(var(--u) * 1); background: color-mix(in srgb, var(--c) 17%, #150c1ecc); font-size: calc(var(--u) * 1.6); font-weight: 650; white-space: nowrap; } .quad .face { width: calc(var(--u) * 3.8); height: calc(var(--u) * 3.8); font-size: calc(var(--u) * 2.1); border-width: 1.5px; } .quad .nm { font: 780 calc(var(--u) * 2.3)/1 var(--heading-font); color: #fff; }
@@ -70,7 +79,7 @@ button, select, input { font-family: var(--label); color: var(--text); } button 
 .strip .phs { display: flex; gap: calc(var(--u) * .5); justify-content: flex-end; } .strip .ph { font-size: calc(var(--u) * 1.5); padding: calc(var(--u) * .5) calc(var(--u) * 1.1); white-space: nowrap; } .strip .pile { gap: calc(var(--u) * .8); overflow: hidden; } .strip .st { display: flex; align-items: center; gap: calc(var(--u) * .7); min-width: 0; cursor: help; } .strip .st .art { flex: none; width: calc(var(--u) * 6); height: calc(var(--u) * 4.4); border-radius: calc(var(--u) * .7); } .strip .st b { color: #fff; } .strip .st i { font-style: normal; color: #7ff0e0; font-weight: 700; }
 /* beside a pod: the stack keeps its place even when it's empty, and everything else is a tab */
 body.alone #mock { display: none !important; } body.alone #stage { --u: clamp(7px, .58vw, 12px); width: 100vw; height: 100vh; display: block; user-select: text; } body.alone #stage #side { display: flex; height: 100%; box-sizing: border-box; padding: calc(var(--u) * 1.5); } body.alone #stage #board:empty { display: none; }
-.trio { flex: 1; min-height: 0; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: calc(var(--u) * 1.5); } .trio h2 { flex: none; margin: 0; padding: calc(var(--u) * .7) calc(var(--u) * .6) calc(var(--u) * .2); font: 800 calc(var(--u) * 2.8)/1 var(--heading-font); color: var(--heading-rose); text-shadow: 0 0 calc(var(--u) * 2) #ff74c866; } .tab.out { flex: 0 0 auto; padding-inline: calc(var(--u) * 1.1); }
+.trio { flex: 1; min-height: 0; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: calc(var(--u) * 1.5); } .trio h2 { flex: none; margin: 0; padding: calc(var(--u) * .7) calc(var(--u) * .6) calc(var(--u) * .2); font: 800 calc(var(--u) * 2.8)/1 var(--heading-font); color: var(--heading-rose); text-shadow: 0 0 calc(var(--u) * 2) #ff74c866; } .tab.out { flex: 0 0 auto; padding-inline: calc(var(--u) * .7); } .tabs:has([data-fold]) { gap: calc(var(--u) * .1); padding-inline: calc(var(--u) * .3); } .tabs:has([data-fold]) .tab:not(.out) { padding-inline: calc(var(--u) * .5); font-size: calc(var(--u) * 1.4); }
 #stage.wide .stackbox { height: calc(var(--u) * 17.5); overflow: hidden; } #stage.wide .stackbox.idle { opacity: .62; } #stage.wide.roomy .stackbox, #stage.wide .stackbox:has(~ .cam) { height: calc(var(--u) * 14); }
 .tabbed { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: calc(var(--u) * .9); padding: calc(var(--u) * .9) calc(var(--u) * 1.1) calc(var(--u) * 1.1); } .tabs { display: flex; flex: none; gap: calc(var(--u) * .4); padding: calc(var(--u) * .4); border-radius: 99px; background: #0f0816b3; }
 .tab { position: relative; flex: 1 1 auto; border: 0; border-radius: 99px; padding: calc(var(--u) * .75) calc(var(--u) * .6); background: none; color: #dccbe0; font: 720 calc(var(--u) * 1.5)/1 var(--label); white-space: nowrap; transition: background .2s, color .2s; } .tab:hover { color: #fff; background: #ffffff14; } .tab[aria-selected="true"] { background: var(--glitter-gradient); color: var(--heading-ink); box-shadow: 0 0 calc(var(--u) * 1.6) #ff74c866; }
@@ -119,12 +128,13 @@ import { faceHtml, keywords, landChange, rich, rulesText, trimText, zoomHtml } f
 import { boardAt, identity, liveFrame, podFrame, podPlaying, replayTable } from './js/stream-live.js';
 import { createSeat, isBrads, podPlay } from './js/table-seat.js';
 import { PLAYERS } from './js/table-plan.js';
+import { chairGrid, landColors, landsMatter } from './js/pod-chair.js';
 import { beefLine, beefTab, beefTags, worthIt } from './js/beef-board.js';
 import { createSetup } from './js/table-setup.js';
 import { burstFrom, initTableSparkle, sparkleLevel, victory } from './js/sparkle.js';
 const $ = s => document.querySelector(s), esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const art = n => `style="background-image:url('/api/magic/art?name=${encodeURIComponent(n).replace(/'/g, '%27')}${/\s+token$/i.test(n) ? '&amp;face=2' : ''}')"`;
-const S = { hands: 'auto', cam: false, talk: true, beef: true, tab: null };
+const S = { hands: 'auto', cam: false, talk: true, beef: true, tab: null, big: null, slim: false };
 const DEMO = { duel: [{ ...PLAYERS.claude, sub: 'Surprise Twins' }, { ...PLAYERS.codex, sub: 'Right of Way' }], pod: ['claude', 'codex', 'steve', 'brad'].map(k => PLAYERS[k]) };
 const face = s => `<span class="face" style="--c:${s.c}" aria-hidden="true">${s.face}</span>`;
 let toastT; const toast = t => { $('#toast').textContent = t; $('#toast').hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { $('#toast').hidden = true; }, 2600); };
@@ -195,7 +205,7 @@ const idsOf = c => c.ids || c.id ? ` data-ids="${esc((c.ids ?? [c.id]).join(' ')
 function card(c, k, level) {
   const d = dress(c, k), says = level === 'land' && c.says?.length && c.wide;
   if (level === 'land') { d.cost = ''; if (!says && c.mana) d.cost = c.mana; }
-  return `<div data-k="${esc(k)}"${idsOf(c)}${press(c)} class="c${c.land ? ' land' : ''}${says ? ' says' : ''}${c.tap ? ' tap' : ''}${c.atk != null ? ' atk' : ''}${c.cmd ? ' cmd' : ''}${c.aim ? ' aim' : ''}${c.x > 1 && !c.land ? ' many' : ''}${c.x > 9 ? ' big' : ''}${state(c)}${key(k)}" ${atkOf(c)}>${faceHtml(says ? { ...d, lines: c.says } : c.left ? { ...d, lines: c.left } : d, says ? 'wide' : level)}${c.x > 1 ? `<div class="x">×${c.x}</div>` : ''}${c.mark?.own ? `<div class="own">${rich(c.mark.own)}</div>` : ''}</div>`;
+  return `<div data-k="${esc(k)}"${idsOf(c)}${press(c)} class="c${c.land ? ' land' : ''}${says ? ' says' : ''}${c.tap ? ' tap' : ''}${c.atk != null ? ' atk' : ''}${c.cmd ? ' cmd' : ''}${c.aim ? ' aim' : ''}${c.x > 1 && !c.land ? ' many' : ''}${c.x > 9 ? ' big' : ''}${state(c)}${key(k)}" ${atkOf(c)}>${faceHtml(says ? { ...d, lines: c.says } : c.left ? { ...d, lines: c.left } : d, says ? 'wide' : level)}${c.x > 1 ? `<div class="x">×${c.x}</div>` : ''}${c.mark?.own ? `<div class="own">${rich(c.mark.own)}</div>` : ''}${c.tell ? `<div class="tell">${esc(c.tell)}</div>` : ''}</div>`;
 }
 const tile = (c, k, roomy) => { const note = c.mark?.note, d = dress(c, k), say = c.away ? `⚔ ${c.away}` : [d.kw.join(' · '), c.aura && `✨ ${c.aura}`].filter(Boolean).join(' · '); return `<div data-k="${esc(k)}"${idsOf(c)}${press(c)} class="t${c.tap ? ' tap' : ''}${c.cmd ? ' cmd' : ''}${c.atk != null ? ' atk' : ''}${c.away ? ' away' : ''}${c.x > 1 ? ' many' : ''}${c.aim ? ' aim' : ''}${state(c)}${key(k)}" ${atkOf(c)}><div class="art" ${art(c.art ?? c.n)}></div><div class="n"><span>${esc(c.n.split(',')[0].replace(/ Token$/, ''))}</span>${roomy && say ? `<em>${esc(say)}</em>` : ''}</div>${c.pt ? `<div class="p">${esc(c.pt)}</div>` : ''}${c.x > 1 ? `<div class="m">×${c.x}</div>` : ''}${c.on || c.aura ? `<div class="e">🔗</div>` : ''}${c.mark?.own ? `<div class="own">${rich(c.mark.own)}</div>` : ''}${note ? `<div class="say">${esc(note)}</div>` : ''}</div>`; };
 /** The demo's ledgers grow with its four moves. Seats: 0 Claude, 1 Codex, 2 Steve, 3 Brad. */
@@ -234,18 +244,18 @@ const phases = f => { const stops = f === F && game === 'live' ? mySeat.stops() 
 const mid = f => `<div class="mid"><span class="turn">${roundOf(f)}</span>${phases(f)}</div>`;
 const roundOf = f => typeof f.turn === 'string' ? f.turn : f.turn == null ? 'Opening hands' : `Round ${f.turn}`;
 /** The biggest cards that fit a duel player's side. One row reads best, so rules show until nine cards; past that, two or three rows of keywords. */
-function duelFit(cards, room) {
+function duelFit(cards, room, width = 116) {
   const n = Math.max(1, cards.length), wordy = Math.max(0, ...cards.map(c => (c.lines ?? []).join(' ').length));
-  if (n <= 8) return { rows: 1, level: 'full', w: Math.min(wordy > 130 ? 24 : 18, 116 / n - 1.7), h: room, fs: n <= 6 ? 1.55 : 1.42 };
+  if (n <= Math.floor(width / 14.5)) return { rows: 1, level: room < 16 ? 'words' : 'full', w: Math.min(wordy > 130 ? 24 : 18, width / n - 1.7), h: room, fs: n <= 6 ? 1.55 : 1.42 };
   let best = { w: 0 };
-  for (const rows of [2, 3]) { const h = (room - 1.3 * (rows - 1)) / rows, w = Math.min(h * 1.5, 116 / Math.ceil(n / rows) - 1.6); if (w * h > best.w * (best.h ?? 0)) best = { rows, level: 'words', w, h, fs: h > 8 ? 1.4 : 1.2 }; }
+  for (const rows of [2, 3]) { const h = (room - 1.3 * (rows - 1)) / rows, w = Math.min(h * 1.5, width / Math.ceil(n / rows) - 1.6); if (w * h > best.w * (best.h ?? 0)) best = { rows, level: 'words', w, h, fs: h > 8 ? 1.4 : 1.2 }; }
   return best;
 }
 /** Lands stay small. One with something to say gets a wide tile while the row has room. */
-function landRow(cards) {
+function landRow(cards, width = 116) {
   const lands = cards.map(c => { const change = c.says?.length || !c.mana || BASIC.test(c.n) ? '' : landChange(c.mana, facts(c.n)); const says = c.says?.length ? c.says : [change, c.note].filter(Boolean); return { ...c, says, note: c.says?.length ? c.note : '' }; });
-  let room = 116 - lands.length * 9.9; const out = lands.map(c => { const wide = c.says?.length && room > 12.8; if (wide) room -= 12.8; return { ...c, land: true, wide }; });
-  const wide = out.filter(c => c.wide).length; return { lands: out, lk: Math.min(8.2, (116 - wide * 22.7) / Math.max(1, lands.length - wide) - 1.7) };
+  let room = width - lands.length * 9.9; const out = lands.map(c => { const wide = c.says?.length && room > 12.8; if (wide) room -= 12.8; return { ...c, land: true, wide }; });
+  const wide = out.filter(c => c.wide).length; return { lands: out, lk: Math.min(8.2, (width - wide * 22.7) / Math.max(1, lands.length - wide) - 1.7) };
 }
 /** A hand face up needs room for its words; card backs only need to be counted. */
 const handRow = p => p.hand.some(Boolean) ? 17.4 : 8.4;
@@ -259,6 +269,8 @@ function duelSide(f, i) {
 }
 /** A pod always has its side: the stack, then the Beef Ledger, the talk and the log in tabs. */
 const sideOpen = f => S.cam || Boolean(f.pod);
+/** Shrunk, the side keeps the stack and the buttons, and the board gets the rest. */
+const thin = f => S.slim && Boolean(f?.pod) && !ALONE, boardWidth = f => (!sideOpen(f) ? 192 : thin(f) ? 169 : 149);
 /** Where each player of a pod sits. A table goes clockwise from the top left, so Brad, who comes last, is bottom left. */
 const CORNERS = { 2: ['1 / 1 / 2 / 3', '3 / 1 / 4 / 3'], 3: ['1 / 1', '1 / 2', '3 / 1 / 4 / 3'], 4: ['1 / 1', '1 / 2', '3 / 2', '3 / 1'] };
 const handStrip = f => (f.table ? f.players.find(p => p.yours && p.hand.length) : null);
@@ -266,26 +278,37 @@ const handStrip = f => (f.table ? f.players.find(p => p.yours && p.hand.length) 
  * One player's side: creatures, then what backs them up, then lands, each with its name over it. Cards take the biggest size
  * that fits everything, so three creatures are large and thirty still show.
  */
-function podSide(f, i) {
-  const p = f.players[i], n = f.players.length, area = f.table ? CORNERS[n]?.[i] : '', full = area?.endsWith('/ 3') && area.length > 5, board = sideOpen(f) ? 149 : 192, W = (full ? board : board / 2) - 4.5;
+function podSide(f, i, chair) {
+  const p = f.players[i], n = f.players.length, spot = chair?.seats[i], area = spot ? spot.area : f.table ? CORNERS[n]?.[i] : '', full = area?.endsWith('/ 3') && area.length > 5, board = boardWidth(f), W = spot?.w ?? (full ? board : board / 2) - 4.5;
   const held = f.table && !p.yours ? p.hand.filter(Boolean) : [], hk = Math.min(8.4, (W + .4) / Math.max(1, held.length) - .6);
   const zone = (p.zone ?? []).map(z => `<span class="ul" title="In the command zone"><span class="art" ${art(z)}></span>👑 ${esc(z.split(',')[0])}${p.tax ? ` +${p.tax * 2}` : ''}</span>`).join(''), named = p.lands.length ? '' : p.u.map(u => `<span class="ul"><span class="art" ${art(u)}></span>${esc(u)}</span>`).join('');
   const count = l => l.reduce((t, c) => t + (c.x ?? 1), 0), groups = [['cr', 'Creatures', p.cr], ['o', 'Support', p.o], ['land', 'Lands', p.lands]].filter(([k, , l]) => l.length || (k === 'land' && (p.all || zone)));
-  const room = (98.2 - (handStrip(f) ? 17.6 : 0)) / 2 - 6.2 - (p.why ? 4.7 : 0) - (held.length ? hk * .68 + 1.2 : 0), rowsOf = (l, k) => Math.ceil(l.length / Math.max(1, Math.floor((W + .8) / (k + .8))));
-  const size = { cr: 23 }, fits = () => groups.reduce((t, [kind, , l]) => t + 2.9 + rowsOf(l, size[kind]) * (size[kind] * .68 + .8), 0) <= room, least = p.yours ? 6.4 : 5;
+  const folded = spot && !spot.full && p.lands.length > 0 && !landsMatter(p.lands);
+  const room = (spot?.h ?? (98.2 - (handStrip(f) ? 17.6 : 0)) / 2 - 6.2) - (p.why ? 4.7 : 0) - (held.length ? hk * .68 + 1.2 : 0), rowsOf = (l, k) => Math.ceil(l.length / Math.max(1, Math.floor((W + .8) / (k + .8))));
+  const size = { cr: 23 }, fits = () => groups.reduce((t, [kind, , l]) => t + 2.9 + (kind === 'land' && folded ? 0 : rowsOf(l, size[kind]) * (size[kind] * .68 + .8)), 0) <= room, least = p.yours ? 6.4 : 5;
   const scale = k => Object.assign(size, { cr: k, o: Math.max(4.6, k * .78), land: Math.max(least, Math.min(8.6, k * .5)) });
   for (let k = 23; k > 4; k -= .1) { scale(k); if (fits()) break; }
   // A full row of creatures can't grow sideways. What room is left goes to the rest.
   for (const [kind, most] of [['land', Math.min(9, Math.max(least, size.cr))], ['o', size.cr]]) while (size[kind] < most) { size[kind] += .1; if (!fits()) { size[kind] -= .1; break; } }
   const mana = `<span>${p.up} of ${p.all} untapped</span><span class="lb"><i style="width:${p.all ? p.up / p.all * 100 : 0}%"></i></span>`;
-  const band = ([kind, title, l]) => `<div class="band ${kind}" data-k="g${kind}" style="--k:${size[kind].toFixed(2)}"><div class="gp"><b>${title}</b>${kind === 'land' ? mana + named + zone : `<span>${count(l)}</span>`}</div>${l.length ? `<div class="tr">${l.map(c => tile(c, `${i}${kind === 'land' ? 'L' : ''}${c.key}`, size[kind] > 10.5)).join('')}</div>` : ''}</div>`;
-  return `<section class="quad${f.on === i ? ' on' : ''}${p.out ? ' out' : ''}" style="--c:${p.c}${area ? `;grid-area:${area}` : ''}"><header class="${state({ mark: p.mark }).trim()}"${p.seat ? ` data-who="${esc(p.seat)}"${press({ mark: p.mark, n: p.name })}` : ''}>${face(p)}<span class="nm">${esc(p.name)}</span>${p.thinking ? '<span class="busy" title="Thinking">💭</span>' : ''}${f.table ? `<span class="cmdn">${p.place ? `${['', '🥇 1st', '2nd', '3rd', '4th'][p.place]} · ` : ''}${esc(p.sub.split(',')[0])}</span>` : ''}<span class="ct">✋ ${p.handSize}</span><span class="ct">📚 ${p.lib}</span><span class="ct"${p.grave?.length ? ` data-list="${esc(['Graveyard', ...p.grave].join('\n'))}"` : ''}>🪦 ${p.gy}</span>${p.exile?.length ? `<span class="ct" data-list="${esc(['Exile', ...p.exile].join('\n'))}">🌀 ${p.exile.length}</span>` : ''}${p.cmdr ? `<span class="ct" title="Most commander damage from one commander">👑 ${p.cmdr.n}/21</span>` : ''}${p.pool ? `<span class="ct">${rich(p.pool)}</span>` : ''}${S.beef ? beefTags(f.beef?.rows[i], j => (j === 'dm' ? f.dm : f.players[j])) : ''}<span class="lf${hitNow(i)}" data-life="${i}">${p.life}</span></header>${p.out && f.table ? `<div class="gone">💀<b>${p.place ? ['', '1st', '2nd', '3rd', '4th'][p.place] : 'Out'}</b></div>` : ''}
-    ${p.why ? `<div class="why" title="${esc(p.why)}">${esc(p.why)}</div>` : ''}<div class="tiles">${groups.map(band).join('')}</div>${held.length ? `<div class="held" style="--k:${hk.toFixed(2)}">${held.map((c, h) => tile({ ...c, x: 1, cmd: false }, `h${i}${c.id || h}`)).join('')}</div>` : ''}</section>`;
+  const colors = folded ? landColors(p.lands) : null, listed = folded ? ` data-list="${esc([`${count(p.lands)} lands`, ...p.lands.map(c => `${c.x > 1 ? `${c.x} × ` : ''}${c.n}${c.tap ? ' (tapped)' : ''}`)].join('\n'))}"` : '';
+  const gems = folded ? `<span class="gems"${listed}>${colors.colors.map(([m, x]) => `<span>${rich(`{${m}}`)}${x}</span>`).join('')}${colors.any ? `<span>🌈 ${colors.any}</span>` : ''}${colors.other ? `<span>🏞️ ${colors.other}</span>` : ''}</span>` : '';
+  if (spot?.full) return quad(fullSide(p, i, spot, `<b>Lands</b>${mana}${zone}`));
+  const band = ([kind, title, l]) => `<div class="band ${kind}" data-k="g${kind}" style="--k:${size[kind].toFixed(2)}"><div class="gp"><b>${title}</b>${kind === 'land' ? (folded ? `<span${listed}>${p.up} of ${p.all}</span>${gems}` : mana) + named + zone : `<span>${count(l)}</span>`}</div>${l.length && !(kind === 'land' && folded) ? `<div class="tr">${l.map(c => tile(c, `${i}${kind === 'land' ? 'L' : ''}${c.key}`, size[kind] > 10.5)).join('')}</div>` : ''}</div>`;
+  return quad(`<div class="tiles">${groups.map(band).join('')}</div>`);
+  function quad(field) { const opens = spot && !p.yours && !p.out && n > 2; return `<section class="quad${f.on === i ? ' on' : ''}${p.out ? ' out' : ''}${spot && !p.yours ? ' opp' : ''}${spot?.slim ? ' slim' : ''}" style="--c:${p.c}${area ? `;grid-area:${area}` : ''}"><header class="${state({ mark: p.mark }).trim()}"${opens ? ` data-big="${esc(p.name)}"${p.mark?.aim ? '' : ` role="button" tabindex="0" aria-expanded="${chair.open === i}" title="${chair.open === i ? 'Back to three across' : `Open up ${esc(p.name)}’s board`}"`}` : ''}${p.seat ? ` data-who="${esc(p.seat)}"${press({ mark: p.mark, n: p.name })}` : ''}>${face(p)}<span class="nm">${esc(p.name)}</span>${p.thinking ? '<span class="busy" title="Thinking">💭</span>' : ''}${f.table ? `<span class="cmdn">${p.place ? `${['', '🥇 1st', '2nd', '3rd', '4th'][p.place]} · ` : ''}${esc(p.sub.split(',')[0])}</span>` : ''}<span class="ct">✋ ${p.handSize}</span><span class="ct">📚 ${p.lib}</span><span class="ct"${p.grave?.length ? ` data-list="${esc(['Graveyard', ...p.grave].join('\n'))}"` : ''}>🪦 ${p.gy}</span>${p.exile?.length ? `<span class="ct" data-list="${esc(['Exile', ...p.exile].join('\n'))}">🌀 ${p.exile.length}</span>` : ''}${p.cmdr ? `<span class="ct" title="Most commander damage from one commander">👑 ${p.cmdr.n}/21</span>` : ''}${p.pool ? `<span class="ct">${rich(p.pool)}</span>` : ''}${S.beef ? beefTags(f.beef?.rows[i], j => (j === 'dm' ? f.dm : f.players[j])) : ''}<span class="lf${hitNow(i)}" data-life="${i}">${p.life}</span></header>${p.out && f.table ? `<div class="gone">💀<b>${p.place ? ['', '1st', '2nd', '3rd', '4th'][p.place] : 'Out'}</b></div>` : ''}
+    ${p.why ? `<div class="why" title="${esc(p.why)}">${esc(p.why)}</div>` : ''}${field}${held.length ? `<div class="held" style="--k:${hk.toFixed(2)}">${held.map((c, h) => tile({ ...c, x: 1, cmd: false }, `h${i}${c.id || h}`)).join('')}</div>` : ''}</section>`; }
+}
+/** A side with the whole width: the duel's cards, rules and all, then its lands. */
+function fullSide(p, i, spot, mana) {
+  const cards = [...p.cr, ...p.o].map(c => ({ ...c, tell: c.away ? `⚔ ${c.away}` : '' })), fit = duelFit(cards, spot.h - (p.lands.length ? 10.4 : 0) - 4.6, spot.w - 1), { lands, lk } = landRow(p.lands, spot.w - 1), per = Math.ceil(cards.length / fit.rows) || 1;
+  const rows = Array.from({ length: cards.length ? fit.rows : 0 }, (_, r) => cards.slice(r * per, (r + 1) * per));
+  return `<div class="mine" style="--lk:${lk.toFixed(2)}">${rows.map((r, n) => `<div class="rowc" data-k="r${n}" style="--cw:${fit.w.toFixed(2)};--ch:${fit.h.toFixed(2)};--cf:${fit.fs};min-height:0">${r.map(c => card(c, `${i}${c.key}`, fit.level)).join('')}</div>`).join('')}${lands.length ? `<div class="rowc" data-k="rl" style="min-height:0">${lands.map(c => card(c, `${i}L${c.key}`, 'land')).join('')}</div>` : ''}<div class="gp band land" data-k="rm">${mana}</div></div>`;
 }
 /** Brad's own hand, along the bottom and big enough to read. */
 function podHand(f) {
   const p = handStrip(f); if (!p) return '';
-  const hw = Math.min(20, 149 / p.hand.length - .7);
+  const hw = Math.min(20, boardWidth(f) / p.hand.length - .7);
   return `<div class="hand b open" data-k="hand" style="--hw:${hw.toFixed(2)}">${p.hand.map((c, h) => card({ ...c, x: 1 }, `h${c.id || h}`, hw >= 11 ? 'full' : 'words')).join('')}</div>`;
 }
 /** The middle of a pod: whose turn, the last thing done, and the phases while Brad plays or what came before it. */
@@ -341,15 +364,29 @@ function sideNews(f) {
 /** The tabs beside a pod. The one nobody is looking at counts what it has that is new. */
 function podTabs(f, who) {
   const { deals, offer, book, beefy, chatty } = sideNews(f), tabs = [beefy && ['beef', book ? '🥩 Beef Ledger' : '🤝 Deals', (book?.news ?? []).filter(worthIt).at(-1)?.n ?? 0], chatty && ['talk', '💬 Table talk', f.talk.at(-1)?.n ?? 0], ['log', '📜 Log', null]].filter(Boolean);
-  const want = S.tab ?? (f.playing && !book?.open ? 'talk' : 'beef'), tab = tabs.some(t => t[0] === want) ? want : tabs[0][0], seen = drawn.read ??= Object.fromEntries(tabs.map(t => [t[0], t[2]]));
+  const want = S.tab ?? (f.playing && !book?.open ? 'talk' : 'beef'), small = thin(f), tab = small ? null : tabs.some(t => t[0] === want) ? want : tabs[0][0], seen = drawn.read ??= Object.fromEntries(tabs.map(t => [t[0], t[2]]));
   const fresh = ([k, , n]) => n == null || k === tab ? 0 : k === 'beef' ? (book?.news ?? []).filter(e => worthIt(e) && e.n > (seen.beef ?? 0)).length : f.talk.filter(l => l.n > (seen.talk ?? 0)).length;
-  const bar = tabs.map(t => { const n = fresh(t); return `<button role="tab" aria-selected="${t[0] === tab}" data-k="t${t[0]}" data-tab="${t[0]}" class="tab${n ? ' hot' : ''}">${t[1]}${n ? `<em>${n}</em>` : ''}</button>`; }).join('');
+  const bar = tabs.map(t => { const n = fresh(t); return `<button role="tab" aria-selected="${t[0] === tab}" data-k="t${t[0]}" data-tab="${t[0]}"${small ? ` title="${t[1].replace(/^\S+ /u, '')}" aria-label="${t[1].replace(/^\S+ /u, '')}"` : ''} class="tab${n ? ' hot' : ''}">${small ? t[1].split(' ')[0] : t[1]}${n ? `<em>${n}</em>` : ''}</button>`; }).join('');
+  const fold = ALONE ? '' : `<button class="tab out" data-k="fold" data-fold="1" aria-expanded="${!small}" title="${small ? 'Open the side panel (P)' : 'Shrink this panel (P)'}" aria-label="${small ? 'Open the side panel' : 'Shrink this panel'}">${small ? '◀' : '▶'}</button>`;
+  if (small) return `<div class="box tabbed folded"><div class="tabs">${fold}${bar}</div></div>`;
   for (const [k, , n] of tabs) if (k === tab) seen[k] = n;
   const body = tab === 'beef' ? beefTab(book, deals, who, offer) : tab === 'talk' ? talkTab(f, who) : logTab(f, who);
-  return `<div class="box tabbed"><div class="tabs" role="tablist">${bar}${popOut()}</div><div class="lines ${tab}" data-k="in-${tab}" id="in-${tab}" tabindex="0">${body}</div>${tab === 'talk' && f.table ? '<button class="old" data-k="past" data-book="1" title="What was said in earlier games">Past games</button>' : ''}${onLive() ? mySeat.chat() || dmBox(f) : ''}</div>`;
+  return `<div class="box tabbed"><div class="tabs" role="tablist">${bar}${popOut()}${fold}</div><div class="lines ${tab}" data-k="in-${tab}" id="in-${tab}" tabindex="0">${body}</div>${tab === 'talk' && f.table ? '<button class="old" data-k="past" data-book="1" title="What was said in earlier games">Past games</button>' : ''}${onLive() ? mySeat.chat() || dmBox(f) : ''}</div>`;
 }
 document.addEventListener('click', e => { if (e.target.closest('[data-out]')) window.open(`/stream.html?side=1#${game}`, 'magic-steve-side'); });
-document.addEventListener('click', e => { const t = e.target.closest('[data-tab]'); if (!t) return; S.tab = t.dataset.tab; again(); });
+/* His seat: an opponent's name opens that board up, and again puts it back. When the name is a target, it is only that. */
+document.addEventListener('click', e => { const h = e.target.closest('[data-big]'); if (!h || h.matches('.take')) return; S.big = S.big === h.dataset.big ? null : h.dataset.big; again(); });
+document.addEventListener('click', e => { const t = e.target.closest('[data-tab]'); if (!t) return; S.tab = t.dataset.tab; if (S.slim) fold(false); else again(); });
+let brief = false;   // opened by T, only to say something
+const fold = slim => { brief = false; S.slim = slim; again(); };
+document.addEventListener('click', e => { if (e.target.closest('[data-fold]')) fold(!S.slim); });
+/* P shrinks the panel and brings it back. T still means "say something", so it opens the talk first. */
+document.addEventListener('keydown', e => {
+  if (e.target.matches?.('textarea, input, select') || e.ctrlKey || e.metaKey || e.altKey || e.repeat || !F?.pod || F.waiting || ALONE || $('#stage').hidden) return; const k = e.key.toLowerCase();
+  if (k === 'p') fold(!S.slim); else if (k === 't' && S.slim) { e.preventDefault(); S.tab = 'talk'; fold(false); $('#s-say')?.focus(); brief = true; }
+});
+document.addEventListener('submit', e => { if (brief && e.target.matches('.s-say, .dm-say')) setTimeout(() => { if (brief) fold(true); }, 1400); });
+document.addEventListener('keydown', e => { if (brief && e.key === 'Escape') fold(true); });
 document.addEventListener('click', e => { const b = e.target.closest('[data-offer]'), say = $('#s-say'); if (!b || !say) return; say.value = `🤝 ${b.dataset.offer}, a deal? `; say.focus(); });
 document.addEventListener('click', async e => { const b = e.target.closest('[data-shake]'); if (!b) return; b.disabled = true; try { await podAct({ deal: { with: b.dataset.shake } }); burst(b, 26); } catch (err) { toast(err.message); b.disabled = false; } });
 const LINES = '#in-talk, #in-log';
@@ -381,12 +418,13 @@ function draw(f) {
   F = f; const stage = $('#stage'), first = drawn.id !== (f?.id ?? null) + String(f?.waiting ?? '');
   if (first) { drawn = { id: (f?.id ?? null) + String(f?.waiting ?? ''), seen: new Map(), life: [], hit: [], quiet: true, ran: false }; stage.innerHTML = `<div id="board"></div><aside id="side"></aside><svg id="beam" aria-hidden="true"><defs><linearGradient id="bg" x1="0" y1="1" x2="0" y2="0"><stop offset="0" stop-color="#ff74c8"/><stop offset="1" stop-color="#ffd98a"/></linearGradient></defs></svg>`; }
   const put = (sel, html) => { const old = $(sel), next = old.cloneNode(false); next.innerHTML = html; morph(old, next); };
-  const wide = !f || f.waiting || f.pod; stage.className = `${wide ? `wide${f?.pod && !f.waiting && sideOpen(f) ? ' corner' : ''}${f?.table ? ' podded' : ''}` : ''}${onLive() && mySeat.seated() ? ` seated${S.cam ? ' roomy' : ''}` : ''}${onLive() && isBrads(shown()) ? ' brads' : ''}`;
+  const wide = !f || f.waiting || f.pod; stage.className = `${wide ? `wide${f?.pod && !f.waiting && sideOpen(f) ? ` corner${thin(f) ? ' thin' : ''}` : ''}${f?.table ? ' podded' : ''}` : ''}${onLive() && mySeat.seated() ? ` seated${S.cam ? ' roomy' : ''}` : ''}${onLive() && isBrads(shown()) ? ' brads' : ''}`;
   if (!f || f.waiting) { put('#side', ''); put('#board', `<div class="wait"><h1>${f ? 'Next game coming up' : 'The table is set'}</h1>${f ? `<div class="them">${f.players.map(p => `<div style="--c:${p.c}">${face(p)}${esc(p.name)}<small>${esc(p.sub)}</small><small class="${p.ready ? 'in' : ''}">${p.ready ? 'Seated' : 'Sitting down…'}</small></div>`).join('')}</div>${f.note ? `<small>${esc(f.note)}</small>` : ''}` : '<small>The next game shows up here as soon as it’s dealt.</small>'}${onLive() ? mySeat.waiting() : ''}</div>`); drawn.quiet = false; return bar(); }
   f.players.forEach((p, i) => { if (drawn.life[i] != null && p.life < drawn.life[i]) { drawn.hit[i] = Date.now(); setTimeout(() => burst($(`[data-life="${i}"]`), 22), 30); } drawn.life[i] = p.life; });
   const who = i => (i === 'dm' ? f.dm : f.players[i]) ?? f.players[0], w = who(f.now.who), last = f.talk.at(-1), lines = f.talk.slice(S.cam ? -3 : -6);
+  const chair = f.table ? chairGrid(f.players, { big: S.big, width: boardWidth(f), hand: Boolean(handStrip(f)) }) : null;
   if (!ALONE) put('#board', f.pod
-    ? `<div class="podboard${handStrip(f) ? ' held' : ''}">${f.players.map((_, i) => (i === 2 && !f.table ? podStrip(f, who) : '') + podSide(f, i)).join('')}${f.table || f.players.length < 3 ? podStrip(f, who) : ''}${podHand(f)}</div>`
+    ? `<div class="podboard${handStrip(f) ? ' held' : ''}${chair ? ' chair' : ''}"${chair ? ` style="--cols:${chair.columns};--top:${chair.rows[0]}fr;--low:${chair.rows[1]}fr"` : ''}>${f.players.map((_, i) => (i === 2 && !f.table ? podStrip(f, who) : '') + podSide(f, i, chair)).join('')}${f.table || f.players.length < 3 ? podStrip(f, who) : ''}${podHand(f)}</div>`
     : `<div class="felt"></div><div class="duel" style="--ha:calc(var(--u) * ${handRow(f.players[1])});--hb:calc(var(--u) * ${handRow(f.players[0])})">${duelSide(f, 1)}${mid(f)}${duelSide(f, 0)}</div>`);
   const [me, them] = f.players, reading = scrolledUp();
   if (ALONE) {
@@ -426,7 +464,7 @@ function beam(label, to) {
   const duel = !F.pod, p = duel ? `M${x} ${y} C${Math.max(20 * u, x - 44 * u)} ${y + (up ? -1 : 1) * u} ${X + 6 * u} ${Y + (up ? 30 : -30) * u} ${X} ${Y}` : `M${x} ${y} C${x} ${y + (up ? -20 : 26) * u} ${X - 30 * u} ${Y + (up ? 3 : -3) * u} ${X - 1 * u} ${Y}`, g = duel ? 1 : .5; $('#beam').insertAdjacentHTML('beforeend', `<path class="g" d="${p}" stroke-width="${5 * u * g}"/><path d="${p}" stroke-width="${1.7 * u * g}"/><path class="f" d="${p}" stroke-width="${.7 * u * g}"/>`);
   const strip = $('.strip')?.getBoundingClientRect(); // the arrow passes behind the commentary strip, never over its words
   if (strip) { const a = strip.top - o.top, b = strip.bottom - o.top; $('#beam').style.clipPath = `path(evenodd, "M0 0H${o.width}V${o.height}H0Z M0 ${a}H${o.width}V${b}H0Z")`; }
-  const m = [...document.querySelectorAll('#beam path:not(.g):not(.f)')].at(-1), pt = duel ? { x: 16 * u, y: Y + (up ? 14 : -20) * u } : { x: X - 13 * u, y: Y + (F.table ? 5 : 0) * u }; $('#stage').insertAdjacentHTML('beforeend', `<div class="blow" style="left:${pt.x}px;top:${pt.y}px">${label}</div>`);
+  const m = [...document.querySelectorAll('#beam path:not(.g):not(.f)')].at(-1), pt = duel ? { x: 16 * u, y: Y + (up ? 14 : -20) * u } : { x: X - 13 * u, y: Y + (F.table && !$(`.chair .quad:not(.opp) [data-life="${to}"]`) ? 5 : 0) * u }; $('#stage').insertAdjacentHTML('beforeend', `<div class="blow" style="left:${pt.x}px;top:${pt.y}px">${label}</div>`);
 }
 initTableSparkle();
 function burst(e, n) { if (!e || matchMedia('(prefers-reduced-motion: reduce)').matches || sparkleLevel('table') === 'off') return; burstFrom(e, { count: n, speed: 190, size: 6 }); const r = e.getBoundingClientRect(); for (let i = 0; i < n; i++) { const s = document.createElement('i'); s.className = 'spark'; s.textContent = '✦✧★'[i % 3]; const a = Math.random() * 6.28, d = 50 + Math.random() * Math.max(r.width, 90); s.style.cssText = `left:${r.left + r.width / 2}px;top:${r.top + r.height / 2}px;font-size:${10 + Math.random() * 20}px;--dx:${Math.cos(a) * d}px;--dy:${Math.sin(a) * d}px;--d:${.7 + Math.random()}s`; document.body.append(s); setTimeout(() => s.remove(), 1900); } }
@@ -526,7 +564,7 @@ function enlarge(e, far) { const list = e?.dataset.list?.split('\n'), c = !list 
 document.addEventListener('mouseover', e => { const t = e.target.closest('#stage :is([data-list], .c[data-k], .t[data-k], .stackbox [data-k]), .s-card'); if (t !== over) hover(t); });
 document.documentElement.addEventListener('mouseleave', () => hover(null));
 let rs; addEventListener('resize', () => { clearTimeout(rs); rs = setTimeout(() => { if (!$('#stage').hidden && F && !F.waiting) onLive() ? live() : draw(F); }, 200); });
-try { const kept = JSON.parse(localStorage.getItem('magic-steve-stream')); if (kept) Object.assign(S, { hands: kept.hands in HANDS ? kept.hands : 'auto', cam: kept.cam === true, talk: kept.talk !== false, beef: kept.beef !== false, tab: ['beef', 'talk', 'log'].includes(kept.tab) ? kept.tab : null }); } catch { /* first visit */ }
+try { const kept = JSON.parse(localStorage.getItem('magic-steve-stream')); if (kept) Object.assign(S, { hands: kept.hands in HANDS ? kept.hands : 'auto', cam: kept.cam === true, slim: kept.slim === true, talk: kept.talk !== false, beef: kept.beef !== false, tab: ['beef', 'talk', 'log'].includes(kept.tab) ? kept.tab : null }); } catch { /* first visit */ }
 if (old) fetch(`/api/magic/history?id=${encodeURIComponent(old)}`).then(r => r.json()).then(h => { if (h.observations?.length) replay = h; go('live'); const q = new URLSearchParams(location.search), n = Number(q.get('at')) || (replay ? boardAt(replay, Number(q.get('decision'))) : 0); if (n) { auto = false; show(n); } }); else { listen(); void look(); }
 go(TABS.some(([k]) => k === location.hash.slice(1)) ? location.hash.slice(1) : 'live');
 </script>

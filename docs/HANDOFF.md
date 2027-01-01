@@ -6,6 +6,10 @@ Updated January 1, 2027. Resume in the **Magic Steve** checkout on branch `agent
 
 **Magic Steve v1.0, the last list (December 31).** Brad's order: the chat ledger (this one), then seats over MCP, then memory for each player (off, read-only or read and write), then polish, a launcher, keys, tests and release. MCP exposes seats and never the cockpit.
 
+**A Commander table from Brad's chair (January 1): three across the top, his side wide with readable cards.** The page only, so a reload is enough; no environment or bridge change. What it does: [the board](MAGIC.md#the-pod-on-the-page).
+- **Checked in the browser** on a recorded pod (`2027-01-01_02-46-52_table_c76b`): a normal and a crowded board, attackers, targets including lands, an opened-up opponent, two players out, and the corners when nobody plays. The shrunk side panel too, with its keys.
+- **Not checked:** a live pod with Brad in the chair. Nobody has played one by hand yet.
+
 **Brad can talk as the DM, and the players can have beef with him (January 1, environment 126); needs a server restart, no bridge change, not yet tried in a live pod.** What it does: [The DM](MAGIC.md#the-dm), [D-062](DECISIONS.md).
 - **Checked:** the whole suite, and the box, the banner, the tag, the card and the separate page in the browser, with scripted players at a real table.
 - **Not checked:** a live pod, and whether real models take the bait.
