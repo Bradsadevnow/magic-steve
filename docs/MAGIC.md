@@ -855,7 +855,7 @@ It holds private notes, so it stays on this computer and no seat can read it. A 
 
 ### The pod on the page
 
-Each player's cards are in three bands, Creatures, Support and Lands, sized to fit. On the right, the stack is on top with tabs under it: **🥩 Beef Ledger** with the deals, **💬 Table talk** with squashes and broken-off deals where they happened, and **📜 Log**. A tab nobody is looking at counts what is new.
+Each player's cards are in three bands, Creatures, Support and Lands, sized to fit. On the right, the stack is on top with tabs under it: **🥩 Beef Ledger** with the deals, **💬 Table talk** with squashes and broken-off deals where they happened, and **📜 Log**. A tab nobody is looking at counts what is new. **↗** opens all three side by side on a page of their own (`/stream.html?side=1`), for another screen or a second shared tab. It hides what the board hides.
 
 The board is the same tab as a duel (`/stream.html`): [stream-live.js](../public/js/stream-live.js) `podFrame` reads the table, and [table-seat.js](../public/js/table-seat.js) `podPlay` is the person's side.
 

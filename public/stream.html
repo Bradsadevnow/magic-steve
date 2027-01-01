@@ -69,6 +69,8 @@ button, select, input { font-family: var(--label); color: var(--text); } button 
 .quad header.take, .quad header.on { border-radius: calc(var(--u) * 1.4); } .t .own { position: absolute; inset: 22% 0 auto; text-align: center; font-size: calc(var(--u) * 2.2); filter: drop-shadow(0 1px 4px #000); z-index: 4; } .t .say { position: absolute; inset: 24% 0 auto; padding: calc(var(--u) * .3); text-align: center; gap: 0; display: block; background: #ff74c8; color: #2a0d20; font-weight: 800; font-size: calc(var(--u) * 1.25); line-height: 1.1; }
 .strip .phs { display: flex; gap: calc(var(--u) * .5); justify-content: flex-end; } .strip .ph { font-size: calc(var(--u) * 1.5); padding: calc(var(--u) * .5) calc(var(--u) * 1.1); white-space: nowrap; } .strip .pile { gap: calc(var(--u) * .8); overflow: hidden; } .strip .st { display: flex; align-items: center; gap: calc(var(--u) * .7); min-width: 0; cursor: help; } .strip .st .art { flex: none; width: calc(var(--u) * 6); height: calc(var(--u) * 4.4); border-radius: calc(var(--u) * .7); } .strip .st b { color: #fff; } .strip .st i { font-style: normal; color: #7ff0e0; font-weight: 700; }
 /* beside a pod: the stack keeps its place even when it's empty, and everything else is a tab */
+body.alone #mock { display: none !important; } body.alone #stage { --u: clamp(7px, .58vw, 12px); width: 100vw; height: 100vh; display: block; user-select: text; } body.alone #stage #side { display: flex; height: 100%; box-sizing: border-box; padding: calc(var(--u) * 1.5); } body.alone #stage #board:empty { display: none; }
+.trio { flex: 1; min-height: 0; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: calc(var(--u) * 1.5); } .trio h2 { flex: none; margin: 0; padding: calc(var(--u) * .7) calc(var(--u) * .6) calc(var(--u) * .2); font: 800 calc(var(--u) * 2.8)/1 var(--heading-font); color: var(--heading-rose); text-shadow: 0 0 calc(var(--u) * 2) #ff74c866; } .tab.out { flex: 0 0 auto; padding-inline: calc(var(--u) * 1.1); }
 #stage.wide .stackbox { height: calc(var(--u) * 17.5); overflow: hidden; } #stage.wide .stackbox.idle { opacity: .62; } #stage.wide.roomy .stackbox, #stage.wide .stackbox:has(~ .cam) { height: calc(var(--u) * 14); }
 .tabbed { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: calc(var(--u) * .9); padding: calc(var(--u) * .9) calc(var(--u) * 1.1) calc(var(--u) * 1.1); } .tabs { display: flex; flex: none; gap: calc(var(--u) * .4); padding: calc(var(--u) * .4); border-radius: 99px; background: #0f0816b3; }
 .tab { position: relative; flex: 1 1 auto; border: 0; border-radius: 99px; padding: calc(var(--u) * .75) calc(var(--u) * .6); background: none; color: #dccbe0; font: 720 calc(var(--u) * 1.5)/1 var(--label); white-space: nowrap; transition: background .2s, color .2s; } .tab:hover { color: #fff; background: #ffffff14; } .tab[aria-selected="true"] { background: var(--glitter-gradient); color: var(--heading-ink); box-shadow: 0 0 calc(var(--u) * 1.6) #ff74c866; }
@@ -317,18 +319,32 @@ function talkTab(f, who) {
     return `${mark}<div data-k="s${l.n}" class="say${/^🤝/u.test(l.text) ? ' pact' : ''}${l === last ? ' new' : ''}" style="--c:${who(l.who).c}">${face(who(l.who))}<span><b>${esc(who(l.who).name)}</b> ${esc(l.text)}</span></div>`; }).join('') || '<div class="hush" data-k="hush">Nobody has said anything yet.</div>';
 }
 const logTab = (f, who) => (f.log ?? []).map((l, i, all) => `<div data-k="l${l.n}" class="say${l === all.at(-1) ? ' new' : ''}" style="--c:${who(l.who).c}">${face(who(l.who))}<span><b>${esc(who(l.who).name)}</b> ${esc(l.do)}</span></div>`).join('') || '<div class="hush" data-k="hush">Nothing has happened yet.</div>';
+/* ?side=1 is the ledger, the talk and the log on a page of their own, to share or keep on another screen. It listens to the same
+   table with the same key, so what is hidden beside the board is hidden here too. */
+const ALONE = new URLSearchParams(location.search).has('side'); document.body.classList.toggle('alone', ALONE); if (ALONE) document.title = 'Beef Ledger · Magic Steve';
+const popOut = () => (ALONE || replay ? '' : `<button class="tab out" data-k="out" data-out="1" title="Open these in their own browser tab" aria-label="Open these in their own browser tab">↗</button>`);
+/** Everything the tabs hold, side by side. */
+function trio(f, who) {
+  const { deals, offer, book, beefy, chatty } = sideNews(f), col = (k, title, body, more = '') => `<section class="box tabbed" data-k="col-${k}"><h2>${title}</h2><div class="lines ${k}" data-k="in-${k}" id="in-${k}" tabindex="0">${body}</div>${more}</section>`, say = onLive() ? mySeat.chat() : '';
+  return `<div class="trio">${beefy ? col('beef', book ? '🥩 Beef Ledger' : '🤝 Deals', beefTab(book, deals, who, offer)) : ''}${chatty ? col('talk', '💬 Table talk', talkTab(f, who), say) : ''}${f.pod ? col('log', '📜 Log', logTab(f, who)) : ''}</div>`;
+}
+/** What the tabs draw from: the deals, whom he can offer one, and the ledger when it may be seen. */
+function sideNews(f) {
+  const deals = (f.deals ?? []).map(d => ({ ...d, mine: f.playing && f.players[d.b]?.yours })), on = deals.filter(d => d.state === 'on'), still = f.players.map((p, i) => ({ ...p, i })).filter(p => !p.out), me = still.find(p => p.yours);
+  const offer = f.playing && onLive() && S.talk && f.talking && me && still.length > 2 && !on.some(d => d.a === me.i || d.b === me.i) ? still.filter(p => p !== me && !on.some(d => d.a === p.i || d.b === p.i)).map(p => p.name) : [], book = S.beef && f.beef?.on ? f.beef : null;
+  return { deals, offer, book, beefy: Boolean(book || offer.length || deals.some(d => d.state === 'on' || d.state === 'offered')), chatty: S.talk && (f.talking || !f.table) };
+}
 /** The tabs beside a pod. The one nobody is looking at counts what it has that is new. */
 function podTabs(f, who) {
-  const deals = (f.deals ?? []).map(d => ({ ...d, mine: f.playing && f.players[d.b]?.yours })), on = deals.filter(d => d.state === 'on'), still = f.players.map((p, i) => ({ ...p, i })).filter(p => !p.out), me = still.find(p => p.yours);
-  const offer = f.playing && onLive() && S.talk && f.talking && me && still.length > 2 && !on.some(d => d.a === me.i || d.b === me.i) ? still.filter(p => p !== me && !on.some(d => d.a === p.i || d.b === p.i)).map(p => p.name) : [];
-  const book = S.beef && f.beef?.on ? f.beef : null, beefy = book || offer.length || deals.some(d => d.state === 'on' || d.state === 'offered'), chatty = S.talk && (f.talking || !f.table), tabs = [beefy && ['beef', book ? '🥩 Beef Ledger' : '🤝 Deals', (book?.news ?? []).filter(worthIt).at(-1)?.n ?? 0], chatty && ['talk', '💬 Table talk', f.talk.at(-1)?.n ?? 0], ['log', '📜 Log', null]].filter(Boolean);
+  const { deals, offer, book, beefy, chatty } = sideNews(f), tabs = [beefy && ['beef', book ? '🥩 Beef Ledger' : '🤝 Deals', (book?.news ?? []).filter(worthIt).at(-1)?.n ?? 0], chatty && ['talk', '💬 Table talk', f.talk.at(-1)?.n ?? 0], ['log', '📜 Log', null]].filter(Boolean);
   const want = S.tab ?? (f.playing && !book?.open ? 'talk' : 'beef'), tab = tabs.some(t => t[0] === want) ? want : tabs[0][0], seen = drawn.read ??= Object.fromEntries(tabs.map(t => [t[0], t[2]]));
   const fresh = ([k, , n]) => n == null || k === tab ? 0 : k === 'beef' ? (book?.news ?? []).filter(e => worthIt(e) && e.n > (seen.beef ?? 0)).length : f.talk.filter(l => l.n > (seen.talk ?? 0)).length;
   const bar = tabs.map(t => { const n = fresh(t); return `<button role="tab" aria-selected="${t[0] === tab}" data-k="t${t[0]}" data-tab="${t[0]}" class="tab${n ? ' hot' : ''}">${t[1]}${n ? `<em>${n}</em>` : ''}</button>`; }).join('');
   for (const [k, , n] of tabs) if (k === tab) seen[k] = n;
   const body = tab === 'beef' ? beefTab(book, deals, who, offer) : tab === 'talk' ? talkTab(f, who) : logTab(f, who);
-  return `<div class="box tabbed"><div class="tabs" role="tablist">${bar}</div><div class="lines ${tab}" data-k="in-${tab}" id="in-${tab}" tabindex="0">${body}</div>${tab === 'talk' && f.table ? '<button class="old" data-k="past" data-book="1" title="What was said in earlier games">Past games</button>' : ''}${onLive() ? mySeat.chat() : ''}</div>`;
+  return `<div class="box tabbed"><div class="tabs" role="tablist">${bar}${popOut()}</div><div class="lines ${tab}" data-k="in-${tab}" id="in-${tab}" tabindex="0">${body}</div>${tab === 'talk' && f.table ? '<button class="old" data-k="past" data-book="1" title="What was said in earlier games">Past games</button>' : ''}${onLive() ? mySeat.chat() : ''}</div>`;
 }
+document.addEventListener('click', e => { if (e.target.closest('[data-out]')) window.open(`/stream.html?side=1#${game}`, 'magic-steve-side'); });
 document.addEventListener('click', e => { const t = e.target.closest('[data-tab]'); if (!t) return; S.tab = t.dataset.tab; again(); });
 document.addEventListener('click', e => { const b = e.target.closest('[data-offer]'), say = $('#s-say'); if (!b || !say) return; say.value = `🤝 ${b.dataset.offer}, a deal? `; say.focus(); });
 document.addEventListener('click', async e => { const b = e.target.closest('[data-shake]'); if (!b) return; b.disabled = true; try { await podAct({ deal: { with: b.dataset.shake } }); burst(b, 26); } catch (err) { toast(err.message); b.disabled = false; } });
@@ -365,10 +381,15 @@ function draw(f) {
   if (!f || f.waiting) { put('#side', ''); put('#board', `<div class="wait"><h1>${f ? 'Next game coming up' : 'The table is set'}</h1>${f ? `<div class="them">${f.players.map(p => `<div style="--c:${p.c}">${face(p)}${esc(p.name)}<small>${esc(p.sub)}</small><small class="${p.ready ? 'in' : ''}">${p.ready ? 'Seated' : 'Sitting down…'}</small></div>`).join('')}</div>${f.note ? `<small>${esc(f.note)}</small>` : ''}` : '<small>The next game shows up here as soon as it’s dealt.</small>'}${onLive() ? mySeat.waiting() : ''}</div>`); drawn.quiet = false; return bar(); }
   f.players.forEach((p, i) => { if (drawn.life[i] != null && p.life < drawn.life[i]) { drawn.hit[i] = Date.now(); setTimeout(() => burst($(`[data-life="${i}"]`), 22), 30); } drawn.life[i] = p.life; });
   const who = i => f.players[i] ?? f.players[0], w = who(f.now.who), last = f.talk.at(-1), lines = f.talk.slice(S.cam ? -3 : -6);
-  put('#board', f.pod
+  if (!ALONE) put('#board', f.pod
     ? `<div class="podboard${handStrip(f) ? ' held' : ''}">${f.players.map((_, i) => (i === 2 && !f.table ? podStrip(f, who) : '') + podSide(f, i)).join('')}${f.table || f.players.length < 3 ? podStrip(f, who) : ''}${podHand(f)}</div>`
     : `<div class="felt"></div><div class="duel" style="--ha:calc(var(--u) * ${handRow(f.players[1])});--hb:calc(var(--u) * ${handRow(f.players[0])})">${duelSide(f, 1)}${mid(f)}${duelSide(f, 0)}</div>`);
   const [me, them] = f.players, reading = scrolledUp();
+  if (ALONE) {
+    const up = ['talk', 'log'].filter(k => { const e = $(`#in-${k}`); return e && e.scrollHeight - e.scrollTop - e.clientHeight > 24; });
+    put('#side', f.pod && innerWidth < 900 ? podTabs(f, who) : trio(f, who)); for (const k of ['talk', 'log']) { const e = $(`#in-${k}`); if (e && !up.includes(k)) e.scrollTop = e.scrollHeight; }
+    drawn.quiet = false; return;
+  }
   put('#side', `${f.pod ? '' : `<div class="box score"><span style="color:${me.c}">${esc(me.name)}</span><big>${f.score && f.score.of > 1 ? `${f.score.won[0]}–${f.score.won[1]}` : 'vs'}</big><span style="color:${them.c}">${esc(them.name)}</span><small>${f.score && f.score.of > 1 ? `Game ${f.score.n} · best of ${f.score.of}` : 'One game'}</small></div>
     <div class="box play" style="--c:${w.c}"><h3>${w.face} ${esc(w.name)}</h3><div class="do">${esc(f.now.do)}</div><div class="why">${quote(f.now.why)}</div></div>`}${stackBox(f)}
     ${f.pod ? podTabs(f, who) : S.talk ? `<div class="box talk"><h3>💬 Table talk</h3><div class="lines">${lines.map(l => `<div data-k="s${l.n}" class="say${l === last ? ' new' : ''}" style="--c:${who(l.who).c}">${face(who(l.who))}<span><b>${esc(who(l.who).name)}</b> ${esc(l.text)}</span></div>`).join('')}</div>${onLive() ? mySeat.chat() : ''}</div>` : '<div style="flex:1"></div>'}${onLive() ? mySeat.box() : ''}${S.cam ? '<div class="box cam">Your camera<br>goes here</div>' : ''}`);
@@ -447,7 +468,7 @@ const shown = () => (onPod() ? podPlay(pod, mineNow()?.person) : play);
 function live() { due = null; if (game !== 'live' || $('#stage').hidden) return mySeat.after(); if (replay) return past(); const f = onPod() ? podFrame(pod, { hands: S.hands, marks: mySeat.marks(), mine: mineNow() }) : liveFrame(table, play, { hands: S.hands, seen: places, marks: mySeat.marks(), cast: cast() }); mySeat.look(onBoard(f)); draw(f); mySeat.after(); }
 /** A newer view of the other chair. A reply to a click can land after a later update did. */
 function got(next) { if (!next || next.seq < play?.seq) return; play = next; mySeat.take(shown()); soon(); }
-const mySeat = createSeat({ got, facts, toast, burst, showing: onLive, zoomOff: () => { hover(null); },
+const mySeat = createSeat({ got, facts, toast, burst, showing: () => onLive() && !ALONE, zoomOff: () => { hover(null); },
   newGame: () => go('setup'), podAct, podStop: async () => { await podSend('stop', {}); await look(); },
   // Picking a card moves tiles around; none of them just arrived.
   redraw: () => { drawn.quiet = true; live(); }, names: () => ({ him: F?.players?.find(p => p.seat === 'him')?.name ?? 'Steve' }),
@@ -479,6 +500,7 @@ const keep = () => { try { localStorage.setItem('magic-steve-stream', JSON.strin
 const again = () => { keep(); void look(); demo() ? draw(demoFrame(at)) : live(); bar(); };
 document.addEventListener('click', e => { const d = e.target.closest('#mock [data-hands], #mock [data-camera], #mock [data-chatter], #mock [data-beef]')?.dataset; if (!d) return; if (d.hands) S.hands = HANDS[S.hands] ?? 'auto'; if (d.camera) S.cam = !S.cam; if (d.chatter) S.talk = !S.talk; if (d.beef) { S.beef = !S.beef; } again(); });
 function go(v) {
+  if (ALONE && v === 'setup') v = 'live';
   if (v === 'setup' && old) return location.assign('/stream.html#setup');
   clearTimeout(timer); setup.close(); const st = v !== 'setup', ask = new URLSearchParams(location.search), want = { steve: ask.get('steve'), opp: ask.get('opp') };
   $('#setup').hidden = st; $('#stage').hidden = !st; document.body.style.overflow = st ? 'hidden' : ''; if (first !== null || location.hash) history.replaceState(null, '', `${st ? location.search : location.pathname}#${v}`); drawn.id = null; hover(null);
