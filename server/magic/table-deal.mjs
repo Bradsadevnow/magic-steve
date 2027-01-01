@@ -57,6 +57,6 @@ export async function pinTable(input = {}, { workshop, pinPilot, directory, prep
   }
   const recall = structuredClone(recallConfig());
   const sequences = process.env.MAGIC_SEQUENCES !== 'off';
-  return { format, chairs, setup: { temperature, sequences, talk: input.talk !== false, pinnedPrompts: pinCommanderPrompts({ sequences }), recallConfig: recall, promptMode: recall?.promptMode ?? 'modular', retrievalMode: recall?.retrievalMode ?? 'hybrid',
+  return { format, chairs, setup: { temperature, sequences, talk: input.talk !== false, beef: input.beef !== false, pinnedPrompts: pinCommanderPrompts({ sequences }), recallConfig: recall, promptMode: recall?.promptMode ?? 'modular', retrievalMode: recall?.retrievalMode ?? 'hybrid',
     rulesData: rules(), tactical: DEFAULT_TACTICAL_REVIEW } };
 }

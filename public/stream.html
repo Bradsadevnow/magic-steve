@@ -11,6 +11,7 @@
 <link rel="stylesheet" href="/css/table-seat.css" />
 <link rel="stylesheet" href="/css/table-setup.css" />
 <link rel="stylesheet" href="/css/player-memory.css" />
+<link rel="stylesheet" href="/css/beef-ledger.css" />
 <style>
 /* The tab Brad shares in StreamYard (2026-12-30). Live draws the game being played (js/stream-live.js). When
    Brad is the one playing, his cards and buttons work here too (js/table-seat.js, css/table-seat.css). The demo
@@ -60,7 +61,7 @@ button, select, input { font-family: var(--label); color: var(--text); } button 
 .quad { --c: #aaa; position: relative; min-width: 0; min-height: 0; overflow: hidden; border-radius: calc(var(--u) * 1.6); border: calc(var(--u) * .18) solid color-mix(in srgb, var(--c) 42%, transparent); background: linear-gradient(150deg, color-mix(in srgb, var(--c) 15%, #1a1024eb), #150c1eeb 45%); display: flex; flex-direction: column; transition: box-shadow .3s; }
 .quad.on { border-color: var(--c); box-shadow: 0 0 calc(var(--u) * 2.4) color-mix(in srgb, var(--c) 50%, transparent); }
 .quad header { flex: 0 0 calc(var(--u) * 5); display: flex; align-items: center; gap: calc(var(--u) * 1); padding: 0 calc(var(--u) * 1); background: color-mix(in srgb, var(--c) 17%, #150c1ecc); font-size: calc(var(--u) * 1.6); font-weight: 650; white-space: nowrap; } .quad .face { width: calc(var(--u) * 3.8); height: calc(var(--u) * 3.8); font-size: calc(var(--u) * 2.1); border-width: 1.5px; } .quad .nm { font: 780 calc(var(--u) * 2.3)/1 var(--heading-font); color: #fff; }
-.quad .lf { font: 850 calc(var(--u) * 3.5)/1 var(--label); color: #fff; font-variant-numeric: tabular-nums; margin-left: auto; } .quad .lf.hit { animation: hit .5s 2; } .quad .lf::before { content: "💖"; font-size: calc(var(--u) * 1.9); margin-right: calc(var(--u) * .4); vertical-align: 12%; } .quad .ct { color: #dccbe0; } .pact { padding: calc(var(--u) * .3) calc(var(--u) * .9); border-radius: 99px; background: #4b3a1fcc; color: var(--gold); font-size: calc(var(--u) * 1.4); }
+.quad .lf { font: 850 calc(var(--u) * 3.5)/1 var(--label); color: #fff; font-variant-numeric: tabular-nums; margin-left: auto; } .quad .lf.hit { animation: hit .5s 2; } .quad .lf::before { content: "💖"; font-size: calc(var(--u) * 1.9); margin-right: calc(var(--u) * .4); vertical-align: 12%; } .quad .ct { color: #dccbe0; }
 /* what a player is thinking, and the hand when it may be seen */
 .quad .why { flex: none; margin: calc(var(--u) * .5) calc(var(--u) * 1) 0; font-size: calc(var(--u) * 1.5); line-height: 1.28; color: #f6e6f3; height: 2.56em; overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; } .quad .why::before { content: "💭 "; }
 .quad .held { flex: none; display: flex; gap: calc(var(--u) * .6); padding: calc(var(--u) * .5) calc(var(--u) * 1); background: linear-gradient(90deg, color-mix(in srgb, var(--c) 14%, transparent), transparent); } .quad .held .t { box-shadow: 0 0 0 calc(var(--u) * .13) color-mix(in srgb, var(--c) 70%, transparent), 0 calc(var(--u) * .3) calc(var(--u) * .8) #000a; }
@@ -101,6 +102,7 @@ button, select, input { font-family: var(--label); color: var(--text); } button 
 <main id="setup" hidden></main>
 <div id="stage" hidden></div>
 <div id="talkbook" hidden></div>
+<div id="beefbook" hidden></div>
 <div id="sheet" role="dialog" aria-modal="true" hidden></div>
 <div id="toast" role="status" hidden></div>
 <nav id="mock" aria-label="Table views"></nav>
@@ -109,11 +111,12 @@ import { faceHtml, keywords, landChange, rich, rulesText, trimText, zoomHtml } f
 import { boardAt, identity, liveFrame, podFrame, podPlaying, replayTable } from './js/stream-live.js';
 import { createSeat, isBrads, podPlay } from './js/table-seat.js';
 import { PLAYERS } from './js/table-plan.js';
+import { beefBook, beefCard, beefTags, worthIt } from './js/beef-board.js';
 import { createSetup } from './js/table-setup.js';
 import { burstFrom, initTableSparkle, sparkleLevel, victory } from './js/sparkle.js';
 const $ = s => document.querySelector(s), esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const art = n => `style="background-image:url('/api/magic/art?name=${encodeURIComponent(n).replace(/'/g, '%27')}${/\s+token$/i.test(n) ? '&amp;face=2' : ''}')"`;
-const S = { hands: 'auto', cam: false, talk: true };
+const S = { hands: 'auto', cam: false, talk: true, beef: true };
 const DEMO = { duel: [{ ...PLAYERS.claude, sub: 'Surprise Twins' }, { ...PLAYERS.codex, sub: 'Right of Way' }], pod: ['claude', 'codex', 'steve', 'brad'].map(k => PLAYERS[k]) };
 const face = s => `<span class="face" style="--c:${s.c}" aria-hidden="true">${s.face}</span>`;
 let toastT; const toast = t => { $('#toast').textContent = t; $('#toast').hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { $('#toast').hidden = true; }, 2600); };
@@ -155,16 +158,16 @@ const packed = st => mod(st, x => x.forEach((q, i) => { q.cr.push(...EXTRA[i].ma
 const P2 = mod(podBase, x => { x[0].cr[0].atk = 1; x[0].cr[1].atk = 1; });
 const POD = [
   { s: mod(podBase, x => { x[0].cr.pop(); x[0].hand = 5; }), on: 0, t: 'Round 9', ph: 1, who: 1, do: 'offers {0} a truce', why: 'I need two turns to refuel. Peace is cheap.', say: [1, 'Nobody attacks me, the Stone stays quiet.'] },
-  { s: podBase, on: 0, t: 'Round 9', ph: 1, who: 0, do: 'casts Reclamation Sage', why: 'Greaves stay on Lathril, and an artifact is about to go.', pact: 1, say: [0, 'Deal. Two rounds.'] },
-  { s: P2, on: 0, t: 'Round 9', ph: 2, who: 0, do: 'attacks {2} with Lathril and nine Elves', why: 'One untapped blocker there, and the truce leaves me one good target.', beamTo: 2, beam: '⚔️ 10 attackers', pact: 1, say: [2, 'I have been nothing but polite.'] },
-  { s: mod(P2, x => { x[2].life = 14; x[0].cr[1].x = 13; }), on: 0, t: 'Round 9', ph: 3, who: 2, do: 'takes 20 and remembers it', why: 'Lathril has to die before she makes ten more Elves.', hit: 2, pact: 1, say: [3, 'I\'m just here eating snacks.'] },
+  { s: podBase, on: 0, t: 'Round 9', ph: 1, who: 0, do: 'casts Reclamation Sage', why: 'Greaves stay on Lathril, and an artifact is about to go.', say: [0, 'Deal. Two rounds.'] },
+  { s: P2, on: 0, t: 'Round 9', ph: 2, who: 0, do: 'attacks {2} with Lathril and nine Elves', why: 'One untapped blocker there, and the truce leaves me one good target.', beamTo: 2, beam: '⚔️ 10 attackers', say: [2, 'I have been nothing but polite.'] },
+  { s: mod(P2, x => { x[2].life = 14; x[0].cr[1].x = 13; }), on: 0, t: 'Round 9', ph: 3, who: 2, do: 'takes 20 and remembers it', why: 'Lathril has to die before she makes ten more Elves.', hit: 2, say: [3, 'I\'m just here eating snacks.'] },
 ];
 
 /* ── Stage ── one drawing path for the live game and the demos */
 let dense = false, game = 'live', at = 0, auto = true, timer, F = null, log = [], drawn = { id: null, seen: new Map(), life: [], hit: [] };
 const PH = ['Upkeep', 'Main', 'Combat', 'Main 2', 'End'], demo = () => game === 'duel' || game === 'pod';
 const key = k => { const now = Date.now(), first = !drawn.seen.has(k); if (first) drawn.seen.set(k, drawn.quiet ? 0 : now); return now - drawn.seen.get(k) < 900 ? ' new' : ''; };
-const fill = t => t.replace(/\{(\d)\}/g, (_, i) => S.seats[game][i].name);
+const fill = t => t.replace(/\{(\d)\}/g, (_, i) => DEMO[game][i].name);
 const atkOf = c => c.atk != null ? `data-atk="${c.atk}"` : '';
 /* The catalog fills in what the board didn't say (a cost, or the words in an old recording) and the hover card's type line. */
 const BASIC = /^(?:Snow-Covered )?(?:Plains|Island|Swamp|Mountain|Forest|Wastes)$/, catalog = new Map(), Z = new Map(); let refill;
@@ -187,6 +190,12 @@ function card(c, k, level) {
   return `<div data-k="${esc(k)}"${idsOf(c)}${press(c)} class="c${c.land ? ' land' : ''}${says ? ' says' : ''}${c.tap ? ' tap' : ''}${c.atk != null ? ' atk' : ''}${c.cmd ? ' cmd' : ''}${c.aim ? ' aim' : ''}${c.x > 1 && !c.land ? ' many' : ''}${c.x > 9 ? ' big' : ''}${state(c)}${key(k)}" ${atkOf(c)}>${faceHtml(says ? { ...d, lines: c.says } : c.left ? { ...d, lines: c.left } : d, says ? 'wide' : level)}${c.x > 1 ? `<div class="x">×${c.x}</div>` : ''}${c.mark?.own ? `<div class="own">${rich(c.mark.own)}</div>` : ''}</div>`;
 }
 const tile = (c, k, roomy) => { const note = c.mark?.note, d = dress(c, k), say = c.away ? `⚔ ${c.away}` : [d.kw.join(' · '), c.aura && `✨ ${c.aura}`].filter(Boolean).join(' · '); return `<div data-k="${esc(k)}"${idsOf(c)}${press(c)} class="t${c.tap ? ' tap' : ''}${c.cmd ? ' cmd' : ''}${c.atk != null ? ' atk' : ''}${c.away ? ' away' : ''}${c.aim ? ' aim' : ''}${state(c)}${key(k)}" ${atkOf(c)}><div class="art" ${art(c.art ?? c.n)}></div><div class="n"><span>${esc(c.n.split(',')[0].replace(/ Token$/, ''))}</span>${roomy && say ? `<em>${esc(say)}</em>` : ''}</div>${c.pt ? `<div class="p">${esc(c.pt)}</div>` : ''}${c.x > 1 ? `<div class="m">×${c.x}</div>` : ''}${c.on || c.aura ? `<div class="e">🔗</div>` : ''}${c.mark?.own ? `<div class="own">${rich(c.mark.own)}</div>` : ''}${note ? `<div class="say">${esc(note)}</div>` : ''}</div>`; };
+/** The demo's ledgers grow with its four moves. Seats: 0 Claude, 1 Codex, 2 Steve, 3 Brad. */
+function demoBeef(n) {
+  const all = [{ n: 1, by: 1, who: 0, stands: 'allies', was: null, why: 'Shook on two quiet rounds', because: [{ text: fill('{0}, round 9: "Deal. Two rounds."') }], angle: 'Refuel, then crack the Stone' }, { n: 2, by: 0, who: 1, stands: 'i_owe_them', was: null, why: 'They left the Stone alone for me', because: [{ text: 'Codex, round 9: "Nobody attacks me, the Stone stays quiet."' }] },
+    { n: 3, by: 2, who: 0, stands: 'beef', was: 'even', why: 'I was polite all night and ate ten elves anyway', because: [{ text: fill('on {0}’s turn: {2} lost 20 life') }], wants: 'The whole table too scared to block', angle: 'Lathril dies first, whatever it costs' }], news = all.slice(0, [0, 2, 2, 3][n] ?? 3);
+  return { on: true, open: true, news, rows: [0, 1, 2, null].map(i => i === null ? null : news.filter(e => e.by === i).map(e => ({ ...e, round: 9 }))) };
+}
 /** A made-up move in the shape of a live frame. */
 function demoFrame(n) {
   const list = game === 'pod' ? POD : DUEL, f = list[n], st = DEMO[game], idx = k => k === 'a' ? 1 : k === 'b' ? 0 : k, pod = game === 'pod';
@@ -194,9 +203,9 @@ function demoFrame(n) {
   if (f.say && log.at(-1)?.text !== f.say[1]) log.push({ who: idx(f.say[0]), text: f.say[1], n: log.length + 1 });
   const src = pod ? dense ? packed(f.s) : f.s : [f.s.b, f.s.a], to = f.beam ? idx(f.beamTo ?? 'a') : null, fix = (c, i) => ({ ...c, x: c.x ?? 1, key: `${c.n}${c.token ?? ''}${i}`, atk: c.atk ? to ?? 0 : undefined });
   return { id: game, pod, running: !f.win, on: idx(f.on), ph: f.ph, turn: f.t, now: { who: idx(f.who), do: fill(f.do), why: f.why }, talk: log, beams: f.beam ? [{ to, label: f.beam }] : [], pop: f.pop ? { ...f.pop, id: `${n}`, who: idx(f.who) } : null,
-    score: pod ? null : { of: 3, n: 2, won: f.win ? [2, 0] : [1, 0] }, win: f.win ? { who: idx(f.win), match: true } : null,
+    beef: pod ? demoBeef(n) : null, score: pod ? null : { of: 3, n: 2, won: f.win ? [2, 0] : [1, 0] }, win: f.win ? { who: idx(f.win), match: true } : null,
     players: src.map((s, i) => ({ ...st[i], sub: st[i].sub ?? '', life: s.life, lib: s.lib, gy: s.gy ?? s.grave, handSize: pod ? s.hand : s.hand.length, hand: pod ? [] : s.hand.map(c => shown(st[i]) ? C(c) : null),
-      cr: (pod ? s.cr : s.field).map(fix), o: (pod ? s.o : []).map(fix), lands: (s.lands ?? []).map(fix), up: s.up, all: s.all, u: s.u ?? [], pact: f.pact && i < 2 ? `${st[1 - i].name} · until round 11` : '' })) };
+      cr: (pod ? s.cr : s.field).map(fix), o: (pod ? s.o : []).map(fix), lands: (s.lands ?? []).map(fix), up: s.up, all: s.all, u: s.u ?? [] })) };
 }
 /** Changes only what changed, so cards keep their place, taps turn smoothly and nothing blinks. */
 function morph(a, b) {
@@ -250,7 +259,7 @@ function podSide(f, i) {
   const room = (98.2 - (handStrip(f) ? 17.6 : 0)) / 2 - 11 - (p.why ? 4.5 : 0) - (held.length ? hk * .68 + 1 : 0), lines = (list, k) => Math.ceil(list.length / Math.max(1, Math.floor((W + .8) / (k + .8)))), small = k => Math.max(5, k * .72);
   let k = 13.5; for (; k > 4; k -= .1) if ((lines(p.cr, k) + lines(p.o, k)) * (k * .68 + .8) + lines(lands, small(k)) * (small(k) * .68 + .8) <= room) break;
   const row = (l, size = k) => l.length ? `<div class="tr"${size === k ? '' : ` style="--k:${size.toFixed(2)}"`}>${l.map(c => tile(c, `${i}${c.key}`, size > 10.5)).join('')}</div>` : '';
-  return `<section class="quad${f.on === i ? ' on' : ''}${p.out ? ' out' : ''}" style="--c:${p.c}${area ? `;grid-area:${area}` : ''}"><header class="${state({ mark: p.mark }).trim()}"${p.seat ? ` data-who="${esc(p.seat)}"${press({ mark: p.mark, n: p.name })}` : ''}>${face(p)}<span class="nm">${esc(p.name)}</span>${p.thinking ? '<span class="busy" title="Thinking">💭</span>' : ''}${f.table ? `<span class="cmdn">${p.place ? `${['', '🥇 1st', '2nd', '3rd', '4th'][p.place]} · ` : ''}${esc(p.sub.split(',')[0])}</span>` : ''}<span class="ct">✋ ${p.handSize}</span><span class="ct">📚 ${p.lib}</span><span class="ct"${p.grave?.length ? ` data-list="${esc(['Graveyard', ...p.grave].join('\n'))}"` : ''}>🪦 ${p.gy}</span>${p.exile?.length ? `<span class="ct" data-list="${esc(['Exile', ...p.exile].join('\n'))}">🌀 ${p.exile.length}</span>` : ''}${p.cmdr ? `<span class="ct" title="Most commander damage from one commander">👑 ${p.cmdr.n}/21</span>` : ''}${p.pool ? `<span class="ct">${rich(p.pool)}</span>` : ''}${p.pact ? `<span class="pact">🤝 ${esc(p.pact)}</span>` : ''}<span class="lf${hitNow(i)}" data-life="${i}">${p.life}</span></header>${p.out && f.table ? `<div class="gone">💀<b>${p.place ? ['', '1st', '2nd', '3rd', '4th'][p.place] : 'Out'}</b></div>` : ''}
+  return `<section class="quad${f.on === i ? ' on' : ''}${p.out ? ' out' : ''}" style="--c:${p.c}${area ? `;grid-area:${area}` : ''}"><header class="${state({ mark: p.mark }).trim()}"${p.seat ? ` data-who="${esc(p.seat)}"${press({ mark: p.mark, n: p.name })}` : ''}>${face(p)}<span class="nm">${esc(p.name)}</span>${p.thinking ? '<span class="busy" title="Thinking">💭</span>' : ''}${f.table ? `<span class="cmdn">${p.place ? `${['', '🥇 1st', '2nd', '3rd', '4th'][p.place]} · ` : ''}${esc(p.sub.split(',')[0])}</span>` : ''}<span class="ct">✋ ${p.handSize}</span><span class="ct">📚 ${p.lib}</span><span class="ct"${p.grave?.length ? ` data-list="${esc(['Graveyard', ...p.grave].join('\n'))}"` : ''}>🪦 ${p.gy}</span>${p.exile?.length ? `<span class="ct" data-list="${esc(['Exile', ...p.exile].join('\n'))}">🌀 ${p.exile.length}</span>` : ''}${p.cmdr ? `<span class="ct" title="Most commander damage from one commander">👑 ${p.cmdr.n}/21</span>` : ''}${p.pool ? `<span class="ct">${rich(p.pool)}</span>` : ''}${S.beef ? beefTags(f.beef?.rows[i], j => f.players[j]) : ''}<span class="lf${hitNow(i)}" data-life="${i}">${p.life}</span></header>${p.out && f.table ? `<div class="gone">💀<b>${p.place ? ['', '1st', '2nd', '3rd', '4th'][p.place] : 'Out'}</b></div>` : ''}
     ${p.why ? `<div class="why" title="${esc(p.why)}">${esc(p.why)}</div>` : ''}<div class="tiles" style="--k:${k.toFixed(2)}">${row(p.cr)}${row(p.o)}${row(lands, small(k))}</div>${held.length ? `<div class="held" style="--k:${hk.toFixed(2)}">${held.map((c, h) => tile({ ...c, x: 1, cmd: false }, `h${i}${c.id || h}`)).join('')}</div>` : ''}<footer>${(p.zone ?? []).map(n => `<span class="ul" title="In the command zone"><span class="art" ${art(n)}></span>👑 ${esc(n.split(',')[0])}${p.tax ? ` +${p.tax * 2}` : ''}</span>`).join('')}<span>${p.up} of ${p.all} lands untapped</span><span class="lb"><i style="width:${p.all ? p.up / p.all * 100 : 0}%"></i></span>${p.yours ? '' : p.u.map(n => `<span class="ul"><span class="art" ${art(n)}></span>${esc(n)}</span>`).join('')}</footer></section>`;
 }
 /** Brad's own hand, along the bottom and big enough to read. */
@@ -284,7 +293,7 @@ function stackBox(f) {
 function tableTalk(f, who) {
   let round = null;
   const lines = f.talk.map(l => { const mark = l.round != null && l.round !== round ? `<div class="rd" data-k="r${l.round}-${l.n}">Round ${l.round}</div>` : ''; round = l.round ?? round; return `${mark}<div data-k="s${l.n}" class="say${l === f.talk.at(-1) ? ' new' : ''}" style="--c:${who(l.who).c}">${face(who(l.who))}<span><b>${esc(who(l.who).name)}</b> ${esc(l.text)}</span></div>`; }).join('');
-  return `<div class="box talk said"><h3>💬 Table talk<button class="old" data-book="1" title="What was said in earlier games">Past games</button></h3><div class="lines" id="talklines" tabindex="0">${lines || `<div class="hush" data-k="hush">Nobody has said anything yet.</div>`}</div>${onLive() ? mySeat.chat() : ''}</div>`;
+  return `<div class="box talk said"><h3>💬 Table talk<button class="old" data-book="1" title="What was said in earlier games">Past games</button>${f.beef?.on && S.beef ? '<button class="old" data-beefbook="1" title="How each player thinks they stand with the others">🥩 Beef Ledger</button>' : ''}</h3><div class="lines" id="talklines" tabindex="0">${lines || `<div class="hush" data-k="hush">Nobody has said anything yet.</div>`}</div>${onLive() ? mySeat.chat() : ''}</div>`;
 }
 const scrolledUp = () => { const e = $('#talklines'); return Boolean(e) && e.scrollHeight - e.scrollTop - e.clientHeight > 24; };
 /** A line pops up over whoever said it, long enough to read. */
@@ -299,6 +308,22 @@ function bubble(f, who) {
     $('#stage').append(b); burst(b, 7); const ms = f.playing ? 2200 + l.text.length * 25 : 3600 + l.text.length * 45; setTimeout(() => b.classList.add('bye'), ms); setTimeout(() => b.remove(), ms + 400);
   }
 }
+/** A card slams down on whoever just wrote in their Beef Ledger, long enough to read the receipt. */
+function beefPop(f, who) {
+  const news = f.beef?.news ?? [], old = drawn.beef;
+  drawn.beef = news.at(-1)?.n ?? 0;
+  if (!$('#beefbook').hidden) drawBook(f);
+  if (old == null || !S.beef || drawn.quiet) return;   // what was written before this page opened is in the book
+  for (const e of news.filter(e => e.n > old && worthIt(e)).slice(-3)) {
+    const quad = document.querySelectorAll('#board .quad')[e.by], o = $('#stage').getBoundingClientRect(), r = quad?.getBoundingClientRect(); if (!r) continue;
+    document.querySelector(`.beefpop[data-of="${e.by}"]`)?.remove();
+    const b = document.createElement('div'); b.className = `beefpop ${e.stands}`; b.dataset.of = e.by; b.style.cssText = `left:${r.left - o.left + r.width * .2}px;top:${r.bottom - o.top - 10}px;width:${r.width * .6}px`; b.innerHTML = beefCard(e, who);
+    $('#stage').append(b); burst(b, 22); const ms = 6500 + e.why.length * 30; setTimeout(() => b.classList.add('bye'), ms); setTimeout(() => b.remove(), ms + 400);
+  }
+}
+const drawBook = f => { const next = $('#beefbook').cloneNode(false); next.innerHTML = beefBook(f?.pod ? f.beef : null, i => f.players[i]); morph($('#beefbook'), next); };
+document.addEventListener('click', e => { if (!e.target.closest('[data-beefbook]')) return; const b = $('#beefbook'); b.hidden = !b.hidden; if (!b.hidden) drawBook(F); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') $('#beefbook').hidden = true; });
 /** What was said at the last tables, newest first. */
 async function talkBook() {
   const box = $('#talkbook'); if (!box.hidden) return void (box.hidden = true);
@@ -325,7 +350,7 @@ function draw(f) {
   put('#side', `${f.pod ? '' : `<div class="box score"><span style="color:${me.c}">${esc(me.name)}</span><big>${f.score && f.score.of > 1 ? `${f.score.won[0]}–${f.score.won[1]}` : 'vs'}</big><span style="color:${them.c}">${esc(them.name)}</span><small>${f.score && f.score.of > 1 ? `Game ${f.score.n} · best of ${f.score.of}` : 'One game'}</small></div>
     <div class="box play" style="--c:${w.c}"><h3>${w.face} ${esc(w.name)}</h3><div class="do">${esc(f.now.do)}</div><div class="why">${quote(f.now.why)}</div></div>`}${stackBox(f)}
     ${f.table && S.talk && f.talking ? tableTalk(f, who) : ''}${f.table ? `<div class="box talk did"><h3>📜 What happened</h3><div class="lines">${f.log.slice(S.cam ? -5 : S.talk && f.talking ? -7 : -12).map((l, i, all) => `<div data-k="l${l.n}" class="say${l === all.at(-1) ? ' new' : ''}" style="--c:${who(l.who).c}">${face(who(l.who))}<span><b>${esc(who(l.who).name)}</b> ${esc(l.do)}</span></div>`).join('')}</div></div>` : S.talk ? `<div class="box talk"><h3>💬 Table talk</h3><div class="lines">${lines.map(l => `<div data-k="s${l.n}" class="say${l === last ? ' new' : ''}" style="--c:${who(l.who).c}">${face(who(l.who))}<span><b>${esc(who(l.who).name)}</b> ${esc(l.text)}</span></div>`).join('')}</div>${onLive() ? mySeat.chat() : ''}</div>` : '<div style="flex:1"></div>'}${onLive() ? mySeat.box() : ''}${S.cam ? '<div class="box cam">Your camera<br>goes here</div>' : ''}`);
-  trimText(stage); if (!reading) { const e = $('#talklines'); if (e) e.scrollTop = e.scrollHeight; } if (f.table) bubble(f, who);
+  trimText(stage); if (!reading) { const e = $('#talklines'); if (e) e.scrollTop = e.scrollHeight; } if (f.table) bubble(f, who); if (f.pod) beefPop(f, who);
   if (!drawn.quiet) for (const e of [...document.querySelectorAll('#stage :is(.c, .t).new')].filter(e => !drawn.seen.get(`!${e.dataset.k}`)).slice(0, 5)) { drawn.seen.set(`!${e.dataset.k}`, 1); burst(e, 9); }
   requestAnimationFrame(() => { if (F === f) beams(f.beams); });
   if (!f.playing) pop(f.pop, who);   // while he plays, the stack beside his button says it, and nothing covers his cards
@@ -364,7 +389,7 @@ let peeking; function peek(ms) { $('#mock').classList.add('peek'); clearTimeout(
 addEventListener('mousemove', e => { if (e.clientY < 12) peek(2500); }); peek(6000);
 function bar() {
   const st = !$('#stage').hidden, steps = demo() || replay, pill = (attr, label, on) => `<button class="pill" ${attr}${on == null ? '' : ` aria-pressed="${on}"`}>${label}</button>`;
-  const html = `<b>✦ The Table</b>${TABS.map(([k, l]) => pill(`data-go="${k}"`, k === 'live' && replay ? 'Past game' : l, st ? (game === k) : k === 'setup')).join('')}${st ? `${steps ? pill('data-step="-1" aria-label="Back"', '◀') + pill('data-auto="1"', auto ? '⏸ Pause' : '▶ Play') + pill('data-step="1" aria-label="Next"', '▶') : ''}${game === 'pod' ? pill('data-dense="1"', 'Packed table', dense) : ''}${pill('data-hands="1"', `Hands: ${{ auto: 'auto', all: 'shown', none: 'hidden' }[S.hands] ?? S.hands}`)}${pill('data-camera="1"', 'Camera corner', S.cam)}${pill('data-chatter="1"', 'Table talk', S.talk)}` : ''}<span style="color:var(--muted)" title="Move the mouse to the top edge to bring this back. H turns it off.">${game === 'live' && st && !linked && !replay ? 'Reconnecting… ' : ''}H hides this</span>`;
+  const html = `<b>✦ The Table</b>${TABS.map(([k, l]) => pill(`data-go="${k}"`, k === 'live' && replay ? 'Past game' : l, st ? (game === k) : k === 'setup')).join('')}${st ? `${steps ? pill('data-step="-1" aria-label="Back"', '◀') + pill('data-auto="1"', auto ? '⏸ Pause' : '▶ Play') + pill('data-step="1" aria-label="Next"', '▶') : ''}${game === 'pod' ? pill('data-dense="1"', 'Packed table', dense) : ''}${pill('data-hands="1"', `Hands: ${{ auto: 'auto', all: 'shown', none: 'hidden' }[S.hands] ?? S.hands}`)}${pill('data-camera="1"', 'Camera corner', S.cam)}${pill('data-chatter="1"', 'Table talk', S.talk)}${game === 'duel' ? '' : pill('data-beef="1"', '🥩 Beef Ledger', S.beef)}` : ''}<span style="color:var(--muted)" title="Move the mouse to the top edge to bring this back. H turns it off.">${game === 'live' && st && !linked && !replay ? 'Reconnecting… ' : ''}H hides this</span>`;
   const m = $('#mock'); if (m.dataset.html !== html) { m.dataset.html = html; m.innerHTML = html; }
   m.classList.toggle('quiet', st); m.style.top = '10px'; m.style.bottom = 'auto';
 }
@@ -430,7 +455,7 @@ function past() { clearTimeout(timer); const n = replay.observations.length; at 
 const show = n => { if (demo()) return frame(n); if (replay && game === 'live') { at = n; past(); } };
 const keep = () => { try { localStorage.setItem('magic-steve-stream', JSON.stringify(S)); } catch { /* private window */ } };
 const again = () => { keep(); void look(); demo() ? draw(demoFrame(at)) : live(); bar(); };
-document.addEventListener('click', e => { const d = e.target.closest('#mock [data-hands], #mock [data-camera], #mock [data-chatter]')?.dataset; if (!d) return; if (d.hands) S.hands = HANDS[S.hands] ?? 'auto'; if (d.camera) S.cam = !S.cam; if (d.chatter) S.talk = !S.talk; again(); });
+document.addEventListener('click', e => { const d = e.target.closest('#mock [data-hands], #mock [data-camera], #mock [data-chatter], #mock [data-beef]')?.dataset; if (!d) return; if (d.hands) S.hands = HANDS[S.hands] ?? 'auto'; if (d.camera) S.cam = !S.cam; if (d.chatter) S.talk = !S.talk; if (d.beef) { S.beef = !S.beef; if (!S.beef) document.querySelectorAll('.beefpop').forEach(b => b.remove()); } again(); });
 function go(v) {
   if (v === 'setup' && old) return location.assign('/stream.html#setup');
   clearTimeout(timer); setup.close(); const st = v !== 'setup', ask = new URLSearchParams(location.search), want = { steve: ask.get('steve'), opp: ask.get('opp') };
@@ -453,7 +478,7 @@ function enlarge(e, far) { const list = e?.dataset.list?.split('\n'), c = !list 
 document.addEventListener('mouseover', e => { const t = e.target.closest('#stage :is([data-list], .c[data-k], .t[data-k], .stackbox [data-k]), .s-card'); if (t !== over) hover(t); });
 document.documentElement.addEventListener('mouseleave', () => hover(null));
 let rs; addEventListener('resize', () => { clearTimeout(rs); rs = setTimeout(() => { if (!$('#stage').hidden && F && !F.waiting) onLive() ? live() : draw(F); }, 200); });
-try { const kept = JSON.parse(localStorage.getItem('magic-steve-stream')); if (kept) Object.assign(S, { hands: kept.hands in HANDS ? kept.hands : 'auto', cam: kept.cam === true, talk: kept.talk !== false }); } catch { /* first visit */ }
+try { const kept = JSON.parse(localStorage.getItem('magic-steve-stream')); if (kept) Object.assign(S, { hands: kept.hands in HANDS ? kept.hands : 'auto', cam: kept.cam === true, talk: kept.talk !== false, beef: kept.beef !== false }); } catch { /* first visit */ }
 if (old) fetch(`/api/magic/history?id=${encodeURIComponent(old)}`).then(r => r.json()).then(h => { if (h.observations?.length) replay = h; go('live'); const q = new URLSearchParams(location.search), n = Number(q.get('at')) || (replay ? boardAt(replay, Number(q.get('decision'))) : 0); if (n) { auto = false; show(n); } }); else { listen(); void look(); }
 go(TABS.some(([k]) => k === location.hash.slice(1)) ? location.hash.slice(1) : 'live');
 </script>

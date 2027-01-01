@@ -468,7 +468,9 @@ export const TABLE_ENV_VERSION = 40;
 // carries lessons from earlier games, and an investigation can no longer ask for them. What players remember about each other stays.
 // Environment 123 (2026-12-31, Brad): an outside agent is told once a round to search its own memory of the others, and a model
 // that has notes on them is told to use them. A model without notes reads what it read in 122.
-export const ENV_VERSION = 123;
+// Environment 124 (2026-12-31, Brad): at a Commander table each player keeps a Beef Ledger, how it stands with every other
+// player, read with every question and while talking (beef-ledger.mjs). With it off, every prompt is what it was in 123.
+export const ENV_VERSION = 124;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who

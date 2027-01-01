@@ -624,3 +624,11 @@ A hand review of the batch found that every useful lesson came from setting the 
 - **The episode file is a contract** ([EPISODES.md](EPISODES.md)) for the animation that comes later.
 
 **Consequence.** No saved data was changed or deleted, and there is no new environment number. Each piece is its own commit, so any one can be undone alone. A new page should say which one it replaces.
+
+## D-060 Each Commander player keeps a Beef Ledger (2026-12-31, status: accepted)
+
+**Context.** Brad wanted to show where a player's grudges come from. A separate memory server and a recall display were designed and dropped as not worth building, and a ledger filed after the game was turned down as reactive.
+
+**Decision** (Brad). A live read of every other player, like the planner's table read but about people, carried into planning, moves and table talk. Commander only. Each claim names the line or memory it rests on, and the server checks that it exists, that its player could see it, and that it concerns the player named.
+
+**Consequence.** Environment 124. The reason is on the record before the move, but nothing claims it caused the move. It is private, unscored and never corrected, and it dies with the game unless the player makes a memory of it. Episode files gain a `beef` beat; the version stays 1, since nothing old changed.

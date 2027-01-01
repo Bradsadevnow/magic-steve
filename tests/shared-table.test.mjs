@@ -256,7 +256,7 @@ test('an agent that concedes is out, and that is not a fault', async t => {
 test('an agent can answer through the reasoning, under its own name', async t => {
   const g = agentsTable(t, { harness: 'reasoning' }), ask = n => g.tables.view(g.keys[n]).you?.ask;
   await until(() => ask('Ann') && ask('Bob'));
-  assert.match(ask('Bob').messages[0].content, /^You are Bob\. Move\?\n\n=== YOU MAY ALSO TALK/u);
+  assert.match(ask('Bob').messages[0].content, /^=== YOUR BEEF LEDGER ===[\s\S]*\n\nYou are Bob\. Move\?\n\n=== YOU MAY ALSO TALK/u);
   for (const n of ['Ann', 'Bob']) await g.tables.act(g.keys[n], { id: ask(n).id, content: `{"choice":"${n}"}` });
   await g.done;
   assert.equal(g.tables.view().table.result.winner, 'Ann');

@@ -1,0 +1,28 @@
+/* The Beef Ledger on the board: tags by a player's name, the card that pops up, and the book. */
+.bf { display: inline-flex; align-items: center; gap: calc(var(--u) * .35); flex: none; padding: calc(var(--u) * .25) calc(var(--u) * .8); border-radius: 99px; background: color-mix(in srgb, var(--w) 24%, #1c0f26); border: calc(var(--u) * .12) solid color-mix(in srgb, var(--w) 75%, transparent); font-size: calc(var(--u) * 1.35); cursor: help; }
+.bf b { color: #fff; font-weight: 750; }
+.bf.beef { background: linear-gradient(100deg, #6b1230, #8f2440); border-color: #ff6b8d; box-shadow: 0 0 calc(var(--u) * 1.2) #ff4f7d99; animation: simmer 2.6s ease-in-out infinite; }
+@keyframes simmer { 50% { box-shadow: 0 0 calc(var(--u) * 2.2) #ff7a4fcc; } }
+
+.beefpop { position: absolute; z-index: 10; pointer-events: none; transform: translateY(-100%); padding: calc(var(--u) * 1.1) calc(var(--u) * 1.5); border-radius: calc(var(--u) * 1.8); color: #ffeaf1; background: radial-gradient(120% 140% at 0 0, #a12a4c, #4a0f2b 60%, #2a0a1f); border: calc(var(--u) * .25) solid #ff8aa5; box-shadow: 0 0 calc(var(--u) * 4) #ff4f7daa, 0 calc(var(--u) * 1) calc(var(--u) * 3) #000c; animation: slam .55s cubic-bezier(.2, 1.7, .4, 1); overflow-wrap: anywhere; }
+.beefpop.allies, .beefpop.even { background: radial-gradient(120% 140% at 0 0, #2f8577, #123f45 60%, #0e2530); border-color: #7ff0e0; box-shadow: 0 0 calc(var(--u) * 4) #7ff0e088, 0 calc(var(--u) * 1) calc(var(--u) * 3) #000c; }
+.beefpop.i_owe_them, .beefpop.they_owe_me { background: radial-gradient(120% 140% at 0 0, #93691f, #4b3212 60%, #2a1b0f); border-color: #f7d4a0; box-shadow: 0 0 calc(var(--u) * 4) #f7d4a088, 0 calc(var(--u) * 1) calc(var(--u) * 3) #000c; }
+@keyframes slam { from { scale: 1.9; rotate: -7deg; opacity: 0; } }
+.beefpop.bye { opacity: 0; scale: .92; transition: .4s; }
+.bf-head { display: flex; align-items: center; gap: calc(var(--u) * 1); }
+.bf-icon { font-size: calc(var(--u) * 4.2); line-height: 1; filter: drop-shadow(0 0 calc(var(--u) * .8) #ffb36b); animation: sizzle 1.1s ease-in-out infinite alternate; }
+@keyframes sizzle { from { rotate: -8deg; } to { rotate: 8deg; scale: 1.08; } }
+.beefpop small { display: block; font: 700 calc(var(--u) * 1.3) var(--label); opacity: .8; }
+.beefpop b { font: 800 calc(var(--u) * 2.5)/1.1 var(--heading-font); color: #fff; }
+.beefpop p { margin: calc(var(--u) * .6) 0 0; font: 650 calc(var(--u) * 1.75)/1.3 var(--label); }
+.bf-slip { margin-top: calc(var(--u) * .7); padding: calc(var(--u) * .5) calc(var(--u) * .9); border-radius: calc(var(--u) * .7); background: #fff7e8; color: #4a2a1a; font: 600 calc(var(--u) * 1.4)/1.3 ui-monospace, Consolas, monospace; }
+
+#beefbook { position: fixed; z-index: 36; left: 14px; top: 8vh; bottom: 8vh; width: min(460px, 92vw); --u: 9px; overflow: auto; border: 1px solid #ff8aa5; border-radius: 20px; background: linear-gradient(170deg, #3a1228fa, #1d1028fa 40%); box-shadow: 0 16px 50px #000c, 0 0 34px #ff4f7d55; padding: 15px 17px; font-size: .92rem; line-height: 1.45; scrollbar-width: thin; }
+#beefbook[hidden] { display: none; }
+#beefbook h3 { font-size: 1.25rem; margin: 0; } #beefbook > p { margin: 4px 0 0; color: var(--muted); } #beefbook .old { font-size: 1rem; }
+#beefbook h4 { display: flex; align-items: center; gap: 8px; margin: 18px 0 8px; color: var(--c); font: 760 1.1rem var(--heading-font); }
+#beefbook .face { width: 28px; height: 28px; font-size: 15px; }
+.bf-row { margin: 0 0 8px; padding: 10px 12px; border-radius: 14px; background: #ffffff0d; border: 1px solid color-mix(in srgb, var(--w) 45%, transparent); }
+.bf-row.beef { background: linear-gradient(110deg, #7a1a3870, #ffffff0a); border-color: #ff8aa5; }
+.bf-row > b { color: #fff; } .bf-row > small { float: right; color: var(--muted); } .bf-row p { margin: 4px 0 0; } .bf-say i { color: var(--gold); font-style: normal; font-weight: 700; } .bf-none { color: var(--muted); margin: 0; }
+@media (prefers-reduced-motion: reduce) { .bf.beef, .beefpop, .bf-icon { animation: none; } }

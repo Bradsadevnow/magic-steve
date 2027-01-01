@@ -164,7 +164,7 @@ export function createSetup(page) {
       <div class="opt"><b>How many</b>${s.shape === 'batch' ? `<label class="knob">Games <input id="games" type="number" min="1" max="100" value="${s.games}"></label>` : `<span>Each pairing</span>${seg('best', s.best, LENGTH.map(([n]) => [n, n === 1 ? '1' : `Bo${n}`]))}`}${podBatch(s) ? '' : onoff('repeat', s.repeat, 'Repeat until I stop it')}${s.shape === 'batch' && format() === 'commander' && s.chairs.bench[1].ctl === 'xmage' ? onoff('podBatch', s.podBatch, 'Four-player pods', 'Two more XMage bots with random decks') : ''}</div>
       <div class="opt"><b>Test settings</b><label class="knob">Temperature <input id="temp" type="number" min="0" max="2" step="0.05" value="${t.temperature}"></label><label class="knob">Tactical review <select id="tactical">${[['both', 'Order and value'], ['sequence', 'Order of plays'], ['valuation', 'Value of resources'], ['off', 'Off']].map(([v, l]) => `<option value="${v}"${t.tactical === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label>${onoff('rules', t.rules, 'Rules on the table')}</div></div></section>`;
     return `<section data-k="opts"><h2>Match and stream</h2><div class="opts">
-      <div class="opt"><b>Match length</b>${s.board === 'pod' ? '<p>A pod is one game. Last player standing wins.</p>' : seg('best', s.best, LENGTH.map(([n, l]) => [n, n === 1 ? l : `Bo${n}`, l]))}</div>
+      <div class="opt">${s.board === 'pod' ? `<b>🥩 Beef Ledger</b>${onoff('beef', s.beef, 'Everybody keeps one')}<p>Each player tracks who they have beef with and why, and brings it to the table. While you play it’s hidden, unless you show every hand.</p>` : `<b>Match length</b>${seg('best', s.best, LENGTH.map(([n, l]) => [n, n === 1 ? l : `Bo${n}`, l]))}`}</div>
       <div class="opt"><b>Hands on stream</b>${seg('hands', st.hands, [['auto', 'Auto'], ['all', 'Show all'], ['none', 'Hide all']])}<p>${{ auto: 'Shows every hand, but hides your opponent’s when you’re playing.', all: 'Viewers see everything. So do you, if you’re playing.', none: 'Card backs only.' }[st.hands]}</p></div>
       <div class="opt"><b>Camera corner</b>${seg('cam', st.cam, [[false, 'Off'], [true, 'Leave room']])}<p>Keeps the bottom right clear for your camera in StreamYard.</p></div>
       <div class="opt"><b>Table talk</b>${seg('talk', st.talk, [[true, 'On stream'], [false, 'Hidden']])}</div></div></section>`;
@@ -222,8 +222,8 @@ export function createSetup(page) {
     if (!ready?.seat_script || !(t || m)) return null;
     const mcp = appOf(c).how === 'mcp', key = t ? k.keys[name] : cast.keys?.[seat], deck = t?.chairs.find(x => x.name === name)?.deck ?? null, game = m?.best_of > 1 ? `a best of ${m.best_of} match` : 'a game', script = ready.seat_script, port = location.port || '3740';
     if (mcp && !key) return null;
-    if (mcp) return mcpInvite({ name, others: t ? k.names.filter(n => n !== name) : [other.name], deck, key, reasoning: reasons(c), ...(!t && { game: `${game} of Magic: The Gathering` }) });
-    return t ? tableInvite({ name, others: k.names.filter(n => n !== name), deck, key, reasoning: reasons(c), script, port }) : inviteFor(seat, { name: c.name, other: other.name, script, port, game });
+    if (mcp) return mcpInvite({ name, others: t ? k.names.filter(n => n !== name) : [other.name], deck, key, beef: t?.beef === true, reasoning: reasons(c), ...(!t && { game: `${game} of Magic: The Gathering` }) });
+    return t ? tableInvite({ name, others: k.names.filter(n => n !== name), deck, key, beef: t.beef === true, reasoning: reasons(c), script, port }) : inviteFor(seat, { name: c.name, other: other.name, script, port, game });
   }
   async function copy(text, said) { try { await navigator.clipboard.writeText(text); page.toast(said); return true; } catch { page.toast('Your browser wouldn’t copy. Open the box and copy it from there.'); return false; } }
   async function give(i, what) {

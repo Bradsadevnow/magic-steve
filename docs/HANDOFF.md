@@ -6,6 +6,8 @@ Updated December 31, 2026. Resume in the **Magic Steve** checkout on branch `age
 
 **Magic Steve v1.0, the last list (December 31).** Brad's order: the chat ledger (this one), then seats over MCP, then memory for each player (off, read-only or read and write), then polish, a launcher, keys, tests and release. MCP exposes seats and never the cockpit.
 
+**The Beef Ledger is built (December 31, environment 124), committed, not pushed; needs a server restart, no bridge change.** What it does: [The Beef Ledger](MAGIC.md#the-beef-ledger). Checked with scripted players at a real table server, and on the board in the browser with a made-up game. **Not checked:** a live pod, whether Gemma writes usable entries, and how much longer its prompts get. The pod demo on the board, broken before this, works again.
+
 **AI players are told to use their own memory (December 31, environment 123), pushed; needs a server restart, no bridge change.** The words are in every AI's invite and in the game prompts: [what players remember](MAGIC.md#what-players-remember). Brad chose this over a separate memory server and a recall display, which weren't worth building. Agents with a shell also get a notes file, since Codex's memory is off on this computer and Antigravity has no knowledge folder (committed after, not pushed). **Not checked:** a live game, and whether each app really searches or saves when told to.
 
 **The cockpit cleanup is built (December 31), pushed; needs a server restart, no environment number, no bridge change.** What and why: [D-059](DECISIONS.md), [the pages](../FEATURES.md#cockpit-at-a-glance), [Episode files](EPISODES.md).

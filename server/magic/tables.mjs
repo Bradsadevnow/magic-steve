@@ -26,6 +26,7 @@ import { rulesBlock } from './rules.mjs';
 import { AGENT_QUIET_MS } from './seat-match.mjs';
 import { addLine, spoken } from './seat-talk.mjs';
 import { createPublicLog, createTableEvents, publicBoard, publicStack } from './table-events.mjs';
+import { BEEF_OFFER, createBeefLedger } from './beef-ledger.mjs';
 import { ASIDES_A_TURN, asidePrompt, named, saidIn, talkBlock, weave } from './table-voice.mjs';
 import { tacticalMode } from './tactical-sequence.mjs';
 import { COMMANDER_POD_GAME, FORMAT_SPECS } from './workshop.mjs';
@@ -128,6 +129,11 @@ export function createTables({
       if (said && t.talk.findLast(l => l.seat === s.name)?.text !== said.text) say(t, s, { ...said, aside });
     } catch (e) { log(`${s.name}'s words were lost: ${e.message}`); }
   }
+  /** What a model wrote in its Beef Ledger beside an answer. Like its words, trouble here never reaches the game. */
+  function beefFrom(t, s, content) {
+    if (!t.beef) return;
+    try { const { beef } = parseReply(content).reply ?? {}; if (beef && typeof beef === 'object') t.beef.write(s.name, beef, { round: roundNow(t)?.turn ?? null }); } catch (e) { log(`${s.name}'s Beef Ledger: ${e.message}`); }
+  }
   /** Gives everybody who is owed a word their chance, once they aren't busy with a question of their own. */
   function speakUp(t) {
     for (const s of t.seats) if (s.owed && !s.speaking && !openSince(s) && voiced(t, s) && (t.busy || s.owed === 'over')) s.speaking = aside(t, s).finally(() => { s.speaking = null; });
@@ -141,10 +147,11 @@ export function createTables({
     const upTo = t.talk.length;
     let timer;
     try {
-      const messages = asidePrompt({ name: s.name, why, board: view(null).table?.id === t.id ? view(null).table.board : [], turn: at?.turn, active: at?.active_player, result: t.result, block: [t.social?.recall(s.name), talkBlock(t.talk, s.name, s)].filter(Boolean).join('\n\n') });
+      const messages = asidePrompt({ name: s.name, why, board: view(null).table?.id === t.id ? view(null).table.board : [], turn: at?.turn, active: at?.active_player, result: t.result, block: [t.social?.recall(s.name), t.beef?.block(s.name), talkBlock(t.talk, s.name, { ...s, refs: Boolean(t.beef) }), t.beef && why !== 'over' && BEEF_OFFER].filter(Boolean).join('\n\n') });
       const res = await Promise.race([s.chair.pilot.call({ messages, temperature: t.setup.temperature }), new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('it took too long')), asideMs); })]);
       s.heard = Math.max(s.heard, upTo);
       t.events.emit('aside', { seat: s.name, why, usage: res?.usage ?? null });
+      beefFrom(t, s, res?.content ?? '');
       heardFrom(t, s, res?.content ?? '', true);
     } catch (e) { t.events.emit('aside', { seat: s.name, why, error: e.message }); } finally { clearTimeout(timer); }
   }
@@ -155,13 +162,14 @@ export function createTables({
     const t = table, who = seatOf(t, key), names = t.chairs.map(c => c.name);
     const watching = t.seats.filter(s => s.board).map(s => ({ name: s.name, at: s.seenAt, board: s.board, out: t.outs.includes(s.name) }));
     const newest = t.seats.filter(s => s.board).sort((a, b) => b.seenAt - a.seenAt)[0];
-    const priv = s => ({ name: s.name, talk_heard: s.heard, intents: s.intents, hand: s.board?.find(p => p.is_you)?.hand ?? [], plan: s.ledger ? renderLedger(s.ledger) : '',
+    const priv = s => ({ name: s.name, talk_heard: s.heard, intents: s.intents, ...(t.beef && { beef: t.beef.rows(s.name) }), hand: s.board?.find(p => p.is_you)?.hand ?? [], plan: s.ledger ? renderLedger(s.ledger) : '',
       asked: s.pending ? renderDecision(s.pending) : null, last: s.last, thinking: Boolean(openSince(s)), ...(s.direct && { seat: s.direct.view() }), ...(s.chair.person && { prefs: s.prefs }), ...(s.chair.pilot.mailbox && s.chair.harness === 'reasoning' && { ask: s.chair.pilot.mailbox.pending() }) });
     return {
       active: t.busy, as: who,
       table: { id: t.id, started_at: t.startedAt, status: t.status, starting: t.starting, format: t.format, error: t.error, result: t.result, turn: newest?.state?.turn ?? null, phase: newest?.state?.phase ?? null,
         step: newest?.state?.step ?? null, active_player: newest?.state?.active_player ?? null, board: publicBoard(watching, names),
         stack: publicStack(newest?.state?.stack), combat: newest?.state?.combat ?? [],
+        beef: Boolean(t.beef),
         talk: t.setup.talk ? t.talk.slice(-80).map(({ n, name, round, text }) => ({ n, name, round, text })) : null,
         chairs: t.chairs.map(c => { const s = t.seats.find(x => x.name === c.name); return { name: c.name, plays: c.plays, deck: c.deck.name, commander: c.deck.draft?.commander ?? null, bot: Boolean(c.bot), ...(c.person && { person: true }), ...(c.agent && { agent: true, seated: Boolean(s?.met) }), status: s?.status ?? (t.result?.winner === c.name ? 'won' : t.outs.includes(c.name) ? 'out' : t.status) }; }) },
       events: t.events.since(who, since),
@@ -193,14 +201,18 @@ export function createTables({
       // Talk is read with every question. The offer to speak comes when there is something new to answer or a new turn, not every time.
       const again = messages.some(m => m.role === 'assistant'), planning = args.phase === 'planning', key = turnKey(t);
       if (t.setup.talk && !again) {
-        s.talking = { block: talkBlock(t.talk, s.name, s), offer: !planning && (s.offered !== key || t.talk.some(l => l.seat !== s.name && l.n > s.heard)) };
+        s.talking = { block: talkBlock(t.talk, s.name, { ...s, refs: Boolean(t.beef) }), offer: !planning && (s.offered !== key || t.talk.some(l => l.seat !== s.name && l.n > s.heard)) };
         if (!planning) { s.heard = t.talk.length; s.owed = null; if (s.talking.offer) s.offered = key; }
       }
-      const block = [t.social?.recall(s.name), t.setup.talk && s.talking?.block].filter(Boolean).join('\n\n');
-      const call = Promise.resolve().then(() => pilot.call({ ...args, messages: weave(messages, { block, offer: t.setup.talk && s.talking?.offer }) }));
+      // The Beef Ledger is read with every question, like the table read. It is offered when planning, and whenever talking is.
+      if (t.beef && !again) s.beefing = { block: t.beef.block(s.name), offer: planning || (t.setup.talk ? s.talking?.offer : s.beefKey !== key) };
+      if (!planning) s.beefKey = key;
+      const block = [t.social?.recall(s.name), s.beefing?.block, t.setup.talk && s.talking?.block].filter(Boolean).join('\n\n');
+      const call = Promise.resolve().then(() => pilot.call({ ...args, messages: weave(messages, { block, offer: t.setup.talk && s.talking?.offer, more: s.beefing?.offer && BEEF_OFFER }) }));
       call.catch(() => {});
       try {
         const res = await Promise.race([call, gone]);
+        beefFrom(t, s, res?.content ?? '');
         if (t.setup.talk && !planning) heardFrom(t, s, res?.content ?? '');
         return res;
       } finally { s.askedAt = null; s.drop = null; t.activeAt = Date.now(); }
@@ -287,6 +299,7 @@ export function createTables({
   function left(t, name) {
     if (t.outs.includes(name) || !t.chairs.some(c => c.name === name)) return;
     t.outs.push(name);
+    t.beef?.left(name);
     t.events.emit('out', { player: name, text: `${name} is out of the game.` }, { audience: 'public' });
     const s = t.seats.find(x => x.name === name);
     if (s && voiced(t, s)) { s.owed = 'out'; speakUp(t); }
@@ -342,7 +355,7 @@ export function createTables({
     // The models may have a last word, once nothing is waiting on them.
     if (t.result?.winner) await Promise.all(t.seats.filter(s => voiced(t, s)).map(async s => { await s.speaking; s.owed = 'over'; await aside(t, s); }));
     // Then each looks back on the others, once everything has been said (player-memory.mjs).
-    if (t.social && t.result?.winner) await Promise.all(t.seats.filter(s => !s.chair.agent && !s.chair.person && !s.givenUp).map(s => t.social.reflect(s.name, s.chair.pilot.call, { result: resultFor(t, s), parse: text => parseReply(text).reply, log })));
+    if (t.social && t.result?.winner) await Promise.all(t.seats.filter(s => !s.chair.agent && !s.chair.person && !s.givenUp).map(s => t.social.reflect(s.name, s.chair.pilot.call, { result: resultFor(t, s), beef: t.beef?.closing(s.name), parse: text => parseReply(text).reply, log })));
     tell(t);
   }
 
@@ -360,10 +373,10 @@ export function createTables({
   const resultFor = (t, s) => (t.result?.winner ? `The game is over. ${t.result.winner === s.name ? 'You won.' : `${t.result.winner} won.`}` : t.busy && t.outs.includes(s.name) ? 'You are out, and the others are still playing.' : 'The game is over, with no winner.');
   /** What an agent's own seat remembers, and what it may keep from this game. Its chair stays open for that until the next deal. */
   function memory(key, { remember } = {}) {
-    const t = table, s = seatFor(key), off = { recall: '', question: null };
+    const t = table, s = seatFor(key), beef = t.beef && s.chair.agent ? t.beef.block(s.name) : '', off = { recall: '', question: null, beef };
     if (!t.social || !s.chair.agent) return off;
     const over = !t.busy || s.done || t.outs.includes(s.name);
-    if (remember === undefined) return { recall: t.social.first(s.name), back: t.social.back(s.name), question: over ? t.social.question(s.name, { result: resultFor(t, s) }) : null };
+    if (remember === undefined) return { recall: t.social.first(s.name), back: t.social.back(s.name), beef, question: over ? t.social.question(s.name, { result: resultFor(t, s), beef: t.beef?.closing(s.name) }) : null };
     if (!over) throw new Error('Look back once your game is over.');
     const out = t.social.remember(s.name, remember, { result: resultFor(t, s) });
     tell(t);
@@ -410,6 +423,9 @@ export function createTables({
     // Each player only ever looks back on what its own seat was shown.
     if (memories && chairs.some(c => c.player)) t.social = memories.open({ game: id, label: labelOf(chairs.length, format), seats: chairs.map(c => ({ seat: c.name, player: c.player ?? null })), history: seat => t.events.since(seat),
       onBack: ({ seat, id, note, because }) => events.emit('came_back', { seat, id, note, because }), onSaved: ({ seat, notes, tended }) => events.emit('looked_back', { seat, notes, ...(tended && { tended }) }) });
+    // Commander only. A person keeps their own grudges, so the others write about them and their chair has no ledger.
+    if (format === 'commander' && t.setup.beef !== false) t.beef = createBeefLedger({ players: names, history: seat => t.events.since(seat), notes: seat => t.social?.notes(seat) ?? [],
+      onEntry: ({ seat, ...e }) => { events.emit('beef', e, { audience: 'private', to: seat }); changed(); } });
     save(path.join(folder, 'table.json'), summary(t));   // never the keys
     changed();
     t.done = run(t);
@@ -435,7 +451,7 @@ export function createTables({
     return s;
   }
   /** A move, an answer to a prompt, where a person wants to be asked, a concession, or a note for the operator. */
-  async function act(key, { id, reply, content, prefs, concede, flag, say: words, intent, heard } = {}) {
+  async function act(key, { id, reply, content, prefs, concede, flag, say: words, intent, heard, beef } = {}) {
     const t = table, s = seatFor(key);
     if (flag != null) {
       const text = String(flag).trim().slice(0, 600);
@@ -446,6 +462,12 @@ export function createTables({
     // Talking and reading are open to a player who is out, and after the game. Neither touches the question.
     if (heard != null) { if (Number.isInteger(heard)) s.heard = Math.max(s.heard, Math.min(heard, t.talk.length)); if (words == null) return; }
     if (words != null) return void say(t, s, { text: words, intent });
+    if (beef != null) {
+      if (!t.beef || !s.chair.agent) throw new Error('There is no Beef Ledger at this chair.');
+      const { refused } = t.beef.write(s.name, beef, { round: roundNow(t)?.turn ?? null });
+      if (refused.length) throw new Error(`Your Beef Ledger wasn't changed. ${refused.join(' ')}`);
+      return;
+    }
     if (s.done || !t.busy) throw new Error('Your game is over.');
     if (prefs) {
       if (typeof prefs.every === 'boolean') s.prefs.every = prefs.every;

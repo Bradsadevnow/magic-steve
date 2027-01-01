@@ -2,6 +2,7 @@
  * What the stream tab (/stream.html) shows of a live game (2026-12-30, Brad): the server's table and play updates, turned
  * into one frame. It only reads. A duel or a pod gives the same shape, so the page has one way to draw both.
  */
+import { beefOf } from './beef-board.js';
 import { classifyPermanent, isLand, stackTargets } from './permanents.js';
 import { counterWords, grown, keywords, landLines, landMana, rulesText, shortName, untold } from './card-tile.js';
 
@@ -226,8 +227,9 @@ export function podFrame(view, { hands = 'auto', marks = new Map(), mine = null 
   const said = (view.events ?? []).filter(e => e.type === 'log' || e.type === 'out').slice(-160), log = said.flatMap(e => e.type === 'out' ? { who: e.player, did: 'is out of the game 💀', line: `out ${e.player}`, x: 1, n: e.n } : deeds(` - ${e.text}`, names).map(d => ({ ...d, n: e.n }))).reduce((l, d) => { const last = l.at(-1); if (last?.line === d.line) last.x++; else l.push(d); return l; }, []).slice(-14).map(d => ({ who: names.indexOf(d.who), do: `${d.did}${d.x > 1 ? ` ×${d.x}` : ''}`, n: d.n }));
   const active = names.indexOf(state.active_player), won = names.indexOf(t.result?.winner), done = log.at(-1);
   const now = !running ? won >= 0 ? { who: won, do: 'wins the pod', why: '' } : { who: Math.max(0, active), do: 'was the last to move', why: t.error ?? 'The game stopped early.' } : done ? { who: done.who, do: done.do, why: '' } : { who: Math.max(0, active), do: 'has the turn', why: '' };
+  const beef = beefOf(view, names);
   const spell = running ? stack.find(s => !s.ability_text && s.name) : null;
-  return { id: t.id, pod: true, table: true, person, playing, running, players, stack: pileOf(stack, names, marks), on: active, ph: phaseIndex(state), turn: state.turn ?? null, now, log, beams: beamList(beams), talking: Boolean(t.talk), talk: (t.talk ?? []).map(l => ({ who: names.indexOf(l.name), text: l.text, n: l.n, round: l.round })), score: null,
+  return { id: t.id, pod: true, table: true, person, playing, running, players, stack: pileOf(stack, names, marks), on: active, ph: phaseIndex(state), turn: state.turn ?? null, now, log, beams: beamList(beams), talking: Boolean(t.talk), beef, talk: (t.talk ?? []).map(l => ({ who: names.indexOf(l.name), text: l.text, n: l.n, round: l.round })), score: null,
     win: !running && won >= 0 ? { who: won, match: false } : null, pop: spell ? { id: String(spell.id ?? spell.name), n: spell.name, cost: spell.mana_cost ?? '', rules: spell.rules ?? [], who: names.indexOf(spell.owner) } : null };
 }
 /** True while the person dealt in still has a game to play. */

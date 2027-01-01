@@ -13,7 +13,7 @@ const until = async (check, ms = 3000) => { const end = Date.now() + ms; while (
 const settled = () => new Promise(r => setTimeout(r, 60));
 
 /** Two models (scripted), an agent and a person. The loops wait until the test lets them go. */
-function deal(t, { brains = {}, talk = true, tickMs = 100000 } = {}) {
+function deal(t, { brains = {}, talk = true, beef = true, tickMs = 100000 } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'voice-')), calls = [], seats = {}, over = {};
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const deck = n => ({ name: `${n} deck`, id: n, version: 1, draft: { commander: `${n} commander`, cards: [] } });
@@ -23,7 +23,7 @@ function deal(t, { brains = {}, talk = true, tickMs = 100000 } = {}) {
     play: o => { seats[o.seatName] = o; return new Promise(r => { over[o.seatName] = x => r({ events: 1, totals: { think_ms: [], outcomes: {} }, ledger: null, ...x }); }); } });
   t.after(async () => { if (tables.busy()) { await tables.stop(out.operator_key).catch(() => {}); await out.done; } });
   const model = name => ({ pilot: { provider: 'local', model: 'test', maxTokens: 100, call: async req => { calls.push({ name, ...req }); return { content: await brains[name]?.(req, calls) ?? '{"choice":"no"}' }; } } });
-  const out = tables.start({ setup: { talk }, chairs: NAMES.map(name => ({ name, deck: deck(name), plays: 'test', deckFile: 'x',
+  const out = tables.start({ setup: { talk, beef }, chairs: NAMES.map(name => ({ name, deck: deck(name), plays: 'test', deckFile: 'x',
     ...(name === 'Brad' ? { person: true, harness: 'reasoning', pilot: { provider: 'person', model: 'person' } } : name === 'Claude' ? { agent: true, harness: 'reasoning', pilot: { provider: 'agent', model: 'claude', call: async () => ({ content: '{}' }) } } : model(name)) })) });
   const ask = (name, content = 'Your move?', extra = {}) => seats[name].callModel({ messages: [{ role: 'system', content: 'You are Steve.' }, { role: 'user', content }], ...extra });
   const turn = (n, active) => seats.Gemma.control.onEvent('observation', { observation: { turn: n, active_player: active, board: NAMES.map(name => ({ name, life: 40, battlefield: [], ...(name === 'Gemma' && { is_you: true, hand: [{ name: 'Secret Card' }] }) })) }, ledger: null });
@@ -113,7 +113,7 @@ test('talking is open to a player who is out and after the game, and touches no 
 });
 
 test('with talk off the prompts are exactly the old ones', async t => {
-  const d = deal(t, { talk: false, brains: { Gemma: () => '{"say":"hi","choice":"no"}' } }); await ready(d);
+  const d = deal(t, { talk: false, beef: false, brains: { Gemma: () => '{"say":"hi","choice":"no"}' } }); await ready(d);
   await d.ask('Gemma');
   assert.equal(d.calls[0].messages[1].content, 'Your move?');
   await assert.rejects(() => d.tables.act(d.keys.Brad, { say: 'hi' }), /off/u);

@@ -221,7 +221,7 @@ export function createPlayerMemory({ dir, now = () => new Date().toISOString(), 
       return s.older = new Map(about.filter(m => fits.has(m)).map((m, i) => [`N${i + 1}`, m.id]));
     }
     /** The question after the game, as text, or null when this seat saves nothing. */
-    function question(seat, { result = '' } = {}) {
+    function question(seat, { result = '', beef = '' } = {}) {
       if (!writes(seat)) return null;
       const { player, others } = sat[seat], called = seat === player.name ? '' : ` In the lines below you are called ${seat}.`;
       const older = olderFor(sat[seat]), all = load(player.id)?.memories ?? [], held = active(untended(all, game)).filter(m => m.game.id !== game).length;
@@ -232,7 +232,7 @@ You are ${player.name}. ${result || 'Your game is over.'}${called}${as.length ? 
 Is there anything about ${list(others.map(o => o.player.name))} you want to remember for the next time you meet? Keep at most ${PER_GAME} things, or none. This is about the people: what they promised, how they bargain, bluff, joke or hold a grudge. It is not a place for notes on cards or decks. Only you will ever read it at the table.
 
 ${historyText(historyLines(history(seat)))}
-${old.length ? `\nYOUR OLDER NOTES ON THEM\n${old.join('\n')}\nYou hold ${held} of ${HOLDS} notes.${held > HOLDS - 10 ? ' You are nearly full, so join some or let some go. Otherwise the oldest ones you never chose to keep will rest.' : ''}\n` : ''}
+${beef ? `\nHOW YOUR BEEF LEDGER STOOD AT THE END\n${beef}\nIt is gone once you leave. Whatever should still matter next time has to become a memory.\n` : ''}${old.length ? `\nYOUR OLDER NOTES ON THEM\n${old.join('\n')}\nYou hold ${held} of ${HOLDS} notes.${held > HOLDS - 10 ? ' You are nearly full, so join some or let some go. Otherwise the oldest ones you never chose to keep will rest.' : ''}\n` : ''}
 Every memory is one of four kinds, and names the lines it rests on:
   "said"       what somebody said out loud. Only T lines.
   "meant"      what you yourself were really after. Only I lines, your own notes.
@@ -309,8 +309,8 @@ Use each older note at most once in keep, merge and retire. Being wrong about so
       return { saved: kept.length, refused, ...(tended && { tended: done }) };
     }
     /** A model this server calls looks back by itself. One more try when nothing it wrote held up. Trouble here only costs the memory. */
-    async function reflect(seat, call, { result = '', parse, log = () => {} } = {}) {
-      const ask = question(seat, { result });
+    async function reflect(seat, call, { result = '', beef = '', parse, log = () => {} } = {}) {
+      const ask = question(seat, { result, beef });
       if (!ask) return null;
       const messages = [{ role: 'system', content: `You are ${sat[seat].player.name}, and you just played a game of Magic: The Gathering with others. Now you are looking back at the people you played with. Reply with JSON only.` }, { role: 'user', content: ask }];
       try {
@@ -323,7 +323,8 @@ Use each older note at most once in keep, merge and retire. Being wrong about so
         }
       } catch (e) { log(`${sat[seat].player.name} couldn't look back: ${e.message}`); return { saved: 0, refused: [e.message] }; }
     }
-    return { /** Everything a brain is told with its next question. */ recall: seat => { const notes = [sat[seat]?.recall, ...(sat[seat]?.back ?? []).map(b => b.text)].filter(Boolean); return notes.length ? [...notes, USE_THEM].join('\n\n') : ''; },
+    return { /** The notes this seat was told in this game, in the order it was told them. */ notes: seat => { const s = sat[seat]; if (!s?.shown.size) return []; const all = load(s.player.id)?.memories ?? []; return [...s.shown].flatMap(id => { const m = all.find(x => x.id === id); return m ? [{ id, text: m.text, about: s.others.filter(o => m.about.some(a => a.id === o.player.id)).map(o => o.seat) }] : []; }); },
+      /** Everything a brain is told with its next question. */ recall: seat => { const notes = [sat[seat]?.recall, ...(sat[seat]?.back ?? []).map(b => b.text)].filter(Boolean); return notes.length ? [...notes, USE_THEM].join('\n\n') : ''; },
       /** The same in two parts, for an agent that is told each thing once. */ first: seat => sat[seat]?.recall ?? '', back: seat => (sat[seat]?.back ?? []).map(({ n, text }) => ({ n, text })), notice, writes, question, remember, reflect, saw: () => Object.fromEntries(Object.values(sat).map(s => [s.seat, { id: s.player.id, name: s.player.name, app: s.player.app, memory: s.mode }])) };
   }
 

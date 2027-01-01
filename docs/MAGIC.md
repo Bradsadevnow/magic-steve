@@ -824,6 +824,19 @@ Built December 31, 2026, environment 119 ([player-memory.mjs](../server/magic/pl
 
 Files are in `data/magic/players/`, one per player, apart from Steve's own mind. A damaged file turns memory off for that player and is never overwritten.
 
+### The Beef Ledger
+
+Built December 31, 2026, environment 124 ([beef-ledger.mjs](../server/magic/beef-ledger.mjs), [D-060](DECISIONS.md)). Commander tables only. Each player keeps how it stands with every other player: **beef, even, allies, you owe them, or they owe you**, with why, what they want, and its own angle. The planner's table read is about the board; this is the social half.
+
+- **It rides along.** A model reads it with every question, while planning and while talking, and may update it in the same JSON it was replying with. There are no extra calls. An agent playing direct is shown it once a round and changes it with `beef`, or the `beef` tool over MCP. An app connected before this needs to be connected again to see the tool.
+- **It needs a receipt.** Anything but "even" names a line of this game that player saw, or one of its own older notes, and the line has to concern the player it is about. The words are copied in. An entry that points at nothing is refused and its writer is told why.
+- **A game line says whose turn it was, not who did it,** because that is all XMage's log says ("on GPT's turn: Codex lost 14 life"). The prompt says so.
+- **It is private.** No other player is shown it. Watching, or once he is out, Brad sees all of them on the board: a tag by each name, a card when one changes, and the book behind **🥩 Beef Ledger**. While he plays the server doesn't send them, unless he shows every hand.
+- **It decides nothing.** No score, no trigger, no correction. A receipt shows where a reason came from, never that it caused a move.
+- **It ends with the game.** The look back is told how it stood, and what should last has to become a memory.
+
+A person and an XMage bot keep none, but the others write about them. New game has a switch. Off, the prompts are those of environment 123.
+
 ### Episode files
 
 Each finished table and match with saved players leaves one file in `data/magic/episodes/`, for making videos: the cast, every beat with its time and private reasons, what came back to whom, the result, and what each player kept. The format is a contract for other programs: see [Episode files](EPISODES.md).
