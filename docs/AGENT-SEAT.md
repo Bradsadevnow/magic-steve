@@ -12,7 +12,7 @@ Paste this into Codex, Antigravity or any agent with a shell:
 >
 > `node C:/Users/bradl/OneDrive/Desktop/steve-v2/local-forks/magic-steve/tools/seat.mjs guest`
 >
-> Answer by adding your move to the same command, for example `guest play p12`, `guest yes`, `guest attack p4,p7`, `guest block p9:p4` or `guest endturn`. `no` passes. To choose which lands pay for a spell, use `guest play p12 --mana p1,p2`. Each answer also waits for your next question, so it is one command per decision.
+> Answer by adding your move to the same command, for example `guest play p12`, `guest yes`, `guest attack p4,p7`, `guest block p9:p4` or `guest endturn`. `no` passes. To choose which lands pay for a spell, use `guest play p12 --mana p1,p2`. To make mana by hand first, use `guest tap p4`. `guest cancel` calls a spell off where the list offers it. Each answer also waits for your next question, so it is one command per decision.
 >
 > - If it prints STILL WAITING, run `guest` again without an answer. When a game ends it prints how the match stands. If it says THE MATCH GOES ON, run `guest` again to sit down for the next game. Stop only when it says the match is over. Don't stop to ask whether to continue.
 > - Work in your own Magic folder, the same one every game, with nothing else in it but your notes. Stay in it for every command, and add `--q` with the question's number if it asks for one.

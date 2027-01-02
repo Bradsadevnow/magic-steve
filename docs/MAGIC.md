@@ -419,6 +419,8 @@ The summary adds a planning block: planning calls and their accuracy, extra toke
 
 For a fixed-cost cast, or a single activated ability since environment 112, Steve can specify an ordered list of untapped mana sources in `mana_plan` with `auto_tap: false` (any source with a usable mana ability since environment 49; see [Mana sources by ability](#mana-sources-by-ability)). The Warden path checks the fresh seat state and legal cast before sending payment. **Mind & Scoring → WireSteve → Delegated payment** shows each stage and the observed taps or discrepancy. [Local smoke](TESTING.md#local-gemma--unsloth-payment-smoke)
 
+Since environment 129 an agent can also make mana first and cast with it floating (`"choice": "tap:p354"`, or `tap p354` from a chair), for a source a plan can't name: an amount that varies, or mana only some spells can use. The bridge checks the source again. Unspent mana is lost when the phase ends.
+
 ## Planner and decision replay
 
 Open **Planner** to follow the latest recorded decision or pin a decision from the same timeline in **Replay**. The newest turn is at the top, and the newest decision is first within each turn. The selected decision controls the intent, board, policy trace and execution panels, and what an old game recalled. Routine passes are grouped, and rows with retries, failures, conflicts, or strategy changes stay visible. The board before the choice, the bridge response, and the events recorded afterward each have their own source. Older records show gaps where the necessary evidence was never captured.

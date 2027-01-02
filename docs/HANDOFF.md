@@ -6,6 +6,12 @@ Updated January 1, 2027. Resume in the **Magic Steve** checkout on branch `agent
 
 **Magic Steve v1.0, the last list (December 31).** Brad's order: the chat ledger (this one), then seats over MCP, then memory for each player (off, read-only or read and write), then polish, a launcher, keys, tests and release. MCP exposes seats and never the cockpit.
 
+**Three fixes from the bug reports page (January 1, environment 129). Needs a server restart and the same bridge as 128 (mage-bench 742b6a61).** They change what agents see and may do, not Brad's page.
+- **Mana by hand:** `tap p354` (a model answers `"choice": "tap:p354"`) for Arbor Adherent, Haven of the Spirit Dragon, Cavern of Souls, Selvala and Elvish Archdruid, which a payment plan can't name. The cost: a careless agent can waste mana, and is warned that it is lost when the phase ends.
+- **Menus:** one number a row for an agent in a chair. Cancel is the word `cancel`, its number is refused, and a spell it called off itself is told as that.
+- **Blocks:** decayed creatures and a shadow creature against one without it can't block. A creature with no legal block is named under the list instead of in it.
+- **Checked:** the whole suite. **Not checked:** any of it in a live game.
+
 **Six fixes from Brad's first pod in a chair (January 1, environment 128). Needs a server restart; the bridge (mage-bench 742b6a61) is built on the desktop, and the laptop must build its own.** He won it, and his notes from the game are the list: tap his own mana, see what happened to his cards, owners and targets on the stack, his own Beef Ledger, agents that hear plays and talk while they wait, and more room for the opponents. What they do: [the pod on the page](MAGIC.md#the-pod-on-the-page), [the ledger](MAGIC.md#the-beef-ledger).
 - **Agents waiting** are told new plays and talk at least every 25 seconds, and at once when a person speaks, when they are named, or for a direct message. Models in the server still hear it with their next question.
 - **Checked:** the whole suite, the bridge's own suite, and the page in the browser on a recorded pod with a staged stack, board wipe and blink.

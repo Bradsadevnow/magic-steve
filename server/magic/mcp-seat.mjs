@@ -33,7 +33,7 @@ export const MCP_TOOLS = [
     show_all: { type: 'boolean', description: 'Show everything again, including card text you were already shown. Use it if you lost track.' } }, [], { readOnlyHint: true, idempotentHint: true }),
   tool('answer', 'Answer your question', 'Makes your move, then waits for your next question. The question says how it can be answered.', {
     question: { type: 'integer', description: 'The number of the question you are answering, so a late answer can’t reach another one.' },
-    move: { type: 'string', description: 'Such as: play p12 | yes | no (also passes) | endturn | attack p4,p7 | block p9:p4 | amount 2 | amounts 1,2 | pile 1 | text Goblin. If your seat plays through the reasoning, the JSON its question asks for.' },
+    move: { type: 'string', description: 'Such as: play p12 | tap p4 (make mana by hand first) | yes | no (also passes) | endturn | attack p4,p7 | block p9:p4 | amount 2 | amounts 1,2 | pile 1 | text Goblin. If your seat plays through the reasoning, the JSON its question asks for.' },
     mana: { type: 'string', description: 'Optional, with play: which lands pay, such as p1,p2.' },
     say: { type: 'string', description: 'Optional: something to say out loud with the move.' }, intent: INTENT }, ['question', 'move']),
   tool('say', 'Talk to the table', 'Everybody at the table hears it. It is never a move, and nobody has to talk.', { text: { type: 'string' }, intent: INTENT }, ['text']),

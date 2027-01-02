@@ -39,6 +39,7 @@ export function combatRestriction(card, board) {
       return { canAttack: true, canBlock: false, text: "can't block" };
     }
   }
+  if (rulesOf(card).some(r => /^(?:[\w' -]+, )*decayed\b/iu.test(r.replace(/<[^>]*>/gu, '').trim()))) return { canAttack: true, canBlock: false, text: "can't block (decayed)" };
   if (rulesOf(card).some(r => /^defender\b/iu.test(r.trim()))) return { canAttack: false, canBlock: true, text: "can't attack (defender)" };
   return null;
 }

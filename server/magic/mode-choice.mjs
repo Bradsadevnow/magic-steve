@@ -11,6 +11,8 @@ const TYPES = ['artifact', 'creature', 'enchantment', 'land', 'planeswalker', 'b
 const HARM = /\b(destroy|exile)\b[^.]*?\btarget (artifact|creature|enchantment|land|planeswalker|battle)\b/iu;
 const MESSAGE = /^Choose mode \(selected (\d+) of (\d+)(?:, min (\d+))?\):\s*(.+)$/u;
 
+/** The row that calls the whole spell off. */
+export const isCancel = c => c?.id == null && c?.index != null && /^cancel$/iu.test(String(c.description ?? c.name ?? '').trim());
 export const cleanLabel = text => String(text ?? '').replace(/^\s*\d+\.\s+/u, '').trim();
 const same = (a, b) => cleanLabel(a).toLowerCase() === cleanLabel(b).toLowerCase();
 const has = (card, type) => (card?.card_types ?? []).some(t => String(t).toLowerCase() === type)

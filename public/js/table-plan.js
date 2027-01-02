@@ -262,6 +262,7 @@ ${cmd} answer.json
   yes --q 123             or no. "no" also passes
   attack p4,p7 --q 123    you are then asked whom each creature attacks
   block p9:p4 --q 123     blocker:attacker
+  tap p4 --q 123          make mana with one of your permanents first, and be asked again
   endturn --q 123
 `}
 - Each answer also waits for your next question, so it is one command per decision.

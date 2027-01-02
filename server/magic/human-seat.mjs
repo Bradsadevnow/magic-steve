@@ -9,6 +9,7 @@ import { decodeEntities } from './entities.mjs';
 import { startingPick } from './seat-match.mjs';
 import { createAttackList } from './split-attack.mjs';
 import { cancelledCastLine, historyChunk, gameEnded, silentCancel } from './play.mjs';
+import { isCancel } from './mode-choice.mjs';
 import { requestKind } from './request-kind.mjs';
 
 /** The turn strip on the Play page, in order. */
@@ -104,7 +105,10 @@ export function answerArgs(reply, p) {
     if (!isPriority(p) || offers(p, 'attacker') || offers(p, 'blocker') || !/^p\d+$/u.test(reply.tap)) throw new Error('You can tap for mana when you could play something.');
     return { choice: `tap:${reply.tap}` };
   }
-  const choice = String(reply.choice ?? '');
+  // "cancel" is a word of its own for an agent. Its number moved as modes were picked, and Codex cancelled a Wrath by it (2027-01-01).
+  const leave = (p.choices ?? []).find(isCancel);
+  if (leave && reply.typed && String(leave.index) === String(reply.choice)) throw new Error(`${leave.index} is Cancel here, because the list is numbered again after each pick. Say "play cancel" if you want to call the spell off.`);
+  const choice = String(reply.choice === 'cancel' && leave ? leave.index : reply.choice ?? '');
   // A long list (creature types) shows only the likely ones: any other name goes to the game as text.
   if (p.action_type === 'GAME_CHOOSE_CHOICE' && !['yes', 'no'].includes(choice) && !ids.has(choice) && /^[A-Za-z][A-Za-z' -]{2,30}$/u.test(choice)) return { text: choice };
   if (choice !== 'yes' && choice !== 'no' && !ids.has(choice)) throw new Error('That isn’t one of the choices any more.');
@@ -184,6 +188,7 @@ export function createHumanSeat({ bridge, name = 'Brad', prefs = {}, onChange = 
       return said ? `You started activating ${started.id} ${started.name} and the game cancelled it. The game log says: "${said.trim()}"${gone}` : null;
     }
     const facts = silentCancel(started, { ...p, board: table?.players ?? p.board }, since);
+    if (facts && started.left) return `${started.left} So ${started.id} ${started.name} was not cast, and it is back where it was.${gone}`;
     return facts ? cancelledCastLine(facts) + gone : null;
   }
 
@@ -260,6 +265,11 @@ export function createHumanSeat({ bridge, name = 'Brad', prefs = {}, onChange = 
         if (why && !refused && /^tap:/u.test(args.choice ?? '')) tapped = true;
         if (refused) attackList.drop(); else attackList.answered(p, args);
         const played = why && !refused && isPriority(p) ? (p.choices ?? []).find(c => ['cast', 'activate'].includes(c.action) && [c.id, c.index].some(k => k != null && String(k) === args.choice)) : null;
+        // He called it off himself: say that, and don't send him looking for what went wrong.
+        if (why && !refused && casting && !isPriority(p)) {
+          const quit = (p.choices ?? []).some(c => isCancel(c) && String(c.index) === String(args.choice)) ? 'You chose Cancel.' : args.choice === 'no' ? `You answered no to "${decodeEntities(String(p.message ?? '')).trim()}".` : null;
+          casting = { ...casting, left: quit };
+        }
         if (played?.id != null) {
           // Only a card still where it was got cancelled. Four Rift Bolts suspended to exile were called cancelled (2026-12-31).
           const mine = (p.board ?? table?.players ?? []).find(s => s.is_you);

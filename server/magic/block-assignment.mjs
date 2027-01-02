@@ -59,6 +59,9 @@ const shielded = (blocker, attacker) => attacker.protection?.find(color => Strin
 /** "This token can block only creatures with flying." */
 export const fliersOnly = rules => (rules ?? []).some(rule => /\bcan block only creatures with flying\b/iu.test(String(rule ?? '')));
 
+/** Dauthi Voidwalker's shadow: "can block or be blocked by only creatures with shadow". It was offered for two without it (2026-12-30). */
+const shadowOnly = blocker => keyword(blocker?.rules ?? [], 'shadow');
+
 /** Carrion Feeder: "{this} can't block." XMage still offers it, and the prompt said it could (2026-12-29_22-29-13 #70). */
 const neverBlocks = blocker => { const r = combatRestriction(blocker, []); return r?.canBlock === false && !r.condition; };
 
@@ -80,6 +83,7 @@ export function evasionError(blocker, attacker) {
   }
   // Environment 107: a Drone token. It was offered against ground attackers with nothing said (2026-12-29_16-28-34).
   if (!attacker.flying && fliersOnly(rules)) return `${blocker.name ?? blocker.id} can block only creatures with flying, and ${attacker.name} doesn't have it.`;
+  if (!attacker.shadow && shadowOnly(blocker)) return `${blocker.name ?? blocker.id} has shadow: it can block only creatures with shadow, and ${attacker.name} doesn't have it.`;
   if (attacker.shadow && !keyword(rules, 'shadow')) return `${attacker.name} has shadow: only a creature with shadow can block it.`;
   return null;
 }
@@ -102,7 +106,7 @@ export function blockOptions(p, choice) {
   const alone = a => a.menace && !others.some(c => !evasionError(c, a));
   const no = attackers.filter(a => evasionError(blocker, a) || alone(a));
   if (!no.length) return '';
-  const why = no.map(a => `${label(a)} (${a.unblockable ? "can't be blocked" : a.walks ? `landwalk: you control ${a.walks}` : shielded(blocker, a) ? `protection from ${shielded(blocker, a)}` : a.shadow && !keyword(blocker.rules, 'shadow') ? 'shadow' : !evasionError(blocker, a) ? 'menace: it takes two blockers' : a.flying ? 'flying' : 'no flying'})`).join(', ');
+  const why = no.map(a => `${label(a)} (${a.unblockable ? "can't be blocked" : a.walks ? `landwalk: you control ${a.walks}` : shielded(blocker, a) ? `protection from ${shielded(blocker, a)}` : a.shadow !== shadowOnly(blocker) ? a.shadow ? 'shadow' : 'no shadow' : !evasionError(blocker, a) ? 'menace: it takes two blockers' : a.flying ? 'flying' : 'no flying'})`).join(', ');
   const can = attackers.filter(a => !no.includes(a));
   return can.length ? ` — can block ${can.map(label).join(', ')}; can't block ${why}` : ` — can't block any attacker: ${why}`;
 }

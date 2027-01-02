@@ -430,6 +430,23 @@ function anyColor(card, battlefield) {
   return ability.options.every(option => option.length === 1) ? [...new Set(ability.options.flat())] : null;
 }
 
+/**
+ * Environment 129: making mana by hand before the spell ("tap:p12", the move Brad's chair got in 128). A plan can't name a source
+ * whose amount varies, or whose mana is only for some spells, and auto-tap took others instead: Arbor Adherent for Towering Titan
+ * (2027-01-01_21-23-07, Gemini), Haven of the Spirit Dragon and Cavern of Souls before it. The bridge checks it once more.
+ */
+export const TAP = /^tap:(p\d+)$/u;
+// Selvala's parley makes mana without a line that starts "Add": "{T}: Each player reveals... add {G}".
+const oddMana = card => isUntapped(card) && !sickCreature(card) && !manaAbilities(card).length && (card.rules ?? []).some(r => /\{T\}: Each player reveals[^]*\badd \{[WUBRGC]\}/iu.test(String(r)));
+export function tapSource(board, id) {
+  const card = lands(board).find(c => String(c.id) === String(id)), source = card && manaSource(card);
+  if (card && oddMana(card)) return { card };
+  return !card ? { error: `${id} is not a permanent you control right now.` } : source.legal ? { card } : { error: `${source.reason}.` };
+}
+/** His untapped sources that a plan can't carry, which are worth tapping by hand: "p354 Arbor Adherent". */
+export const handSources = board => lands(board).filter(c => c.id && (oddMana(c) || (s => s.legal
+  && s.abilities.some(a => !a.supported && (/varies|only be spent|under a condition|depends on/u.test(a.reason) || /\badd X mana\b/iu.test(a.line))))(manaSource(c)))).map(c => `${c.id} ${c.name}`);
+
 /** Steve's untapped sources a strict plan can name, with what each makes: "p37 Sea Gate Wreckage {C}". */
 export function strictSources(board) {
   return lands(board).filter(c => c.id).map(manaSource).filter(s => s.usable?.length)
@@ -612,7 +629,10 @@ export function paymentError(reply, p) {
   const working = cast ? planFromSources(cast.mana_cost ?? '', p.board, { exclude: cast.ability ? [String(cast.id)] : [] }) : null;
   const suggestion = working ? ` A plan that pays ${cast.name}: "mana_plan": "${working.plan.join(',')}".`
     : cast && fixedCost(String(cast.mana_cost ?? '')) && sources.length ? ` No plan from those sources pays ${cast.name}; leave mana_plan out and auto-tap pays it.` : '';
-  return `${label}${check.message}${sources.length ? ` Sources strict payment can use now: ${describeSources(sources)}.` : ''}${suggestion}`;
+  // Environment 129: a source the plan can't carry can be tapped first.
+  const byHand = check.kind === 'unsupported' ? handSources(p.board).map(s => s.split(' ')[0]).filter(id => String(reply.mana_plan).split(',').some(e => e.trim().split(':')[0] === id)) : [];
+  const tap = byHand.length ? ` Or make its mana first: "choice": "tap:${byHand[0]}", then cast with it floating.` : '';
+  return `${label}${check.message}${tap}${sources.length ? ` Sources strict payment can use now: ${describeSources(sources)}.` : ''}${suggestion}`;
 }
 
 /**

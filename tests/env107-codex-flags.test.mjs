@@ -38,7 +38,7 @@ test('the winner isn’t asked who starts', async () => {
 const block = (incoming, active = 'Steve') => ({ name: 'Codex', active, board: [{ name: 'Codex', is_you: true, battlefield: [] }], prompt: { id: 110, why: 'block', action_type: 'GAME_SELECT', message: 'Select blockers', incoming, choices: [{ id: 'p3', name: 'Ragavan', choice_type: 'blocker' }] } });
 test('each blocker says what it can block', () => {
   const tamiyo = { id: 'p14', name: 'Tamiyo', rules: ['Flying'] }, bear = { id: 'p20', name: 'Bear', rules: [] };
-  assert.match(guestText(block([tamiyo]), {}), /\[p3\] Ragavan.*can't block any attacker: p14 Tamiyo \(flying\)/u);
+  assert.match(guestText(block([tamiyo]), {}), /Not choices: p3 Ragavan.*can't block any attacker: p14 Tamiyo \(flying\)[^]*no legal block here/u);
   assert.match(guestText(block([tamiyo, bear]), {}), /can block p20 Bear; can't block p14 Tamiyo/u);
   assert.match(guestText(block([bear]), {}), /— can block p20 Bear/u);
   assert.match(guestText(block([{ id: 'p8', name: 'Ghost', rules: ["{this} can't be blocked."] }]), {}), /can't block any attacker: p8 Ghost \(can't be blocked\)/u);

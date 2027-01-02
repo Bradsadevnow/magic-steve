@@ -58,7 +58,7 @@ const handFacts = (c, board) => {
   if (mdfc) out.push(mdfcBackNote(mdfc));
   return out;
 };
-import { abilityChoice, castChoice, hasExtraCost, hasPayment, paidChoice, paymentError, paymentFields, planFromSources, setAsidePlan, withoutLoneAutoTap } from './mana-payment.mjs';
+import { abilityChoice, castChoice, handSources, hasExtraCost, TAP, tapSource, hasPayment, paidChoice, paymentError, paymentFields, planFromSources, setAsidePlan, withoutLoneAutoTap } from './mana-payment.mjs';
 import { addCosts, additionalCostAsk, costParts as castingParts, describeSpell, partsText, spellFacts, totalCost } from './payment-context.mjs';
 import { magicIdentity } from './identity.mjs';
 import { mulliganLines, openingManaLines } from './opening-mana.mjs';
@@ -478,7 +478,9 @@ export const TABLE_ENV_VERSION = 40;
 // no, a ledger entry may point to nothing, and what the game saw is kept beside what its player thinks.
 // Environment 128 (2027-01-01, Brad's first game at the table): a waiting agent is told plays and talk as they come, a person keeps a
 // Beef Ledger too, and mana can be made by hand from a person's chair.
-export const ENV_VERSION = 128;
+// Environment 129 (2027-01-01, the bug reports page): agents can make mana by hand ("tap:p12", "tap p12"), a direct agent's menu has one
+// number a row with Cancel as a word and is told when it cancelled its own spell, and decayed and shadow-only blockers are read.
+export const ENV_VERSION = 129;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -3079,7 +3081,11 @@ export function renderDecision(position, { recent = '', feasibility = false, pay
       out.push(...modes.lines.map(line => `  ${line}`));
       for (const c of p.choices) out.push(`  ${modes.labels.get(c.index ?? c.id)} -> "${c.id ?? String(c.index)}"`);
     } else {
-      for (const c of p.choices) out.push(choiceLine(c, owners, exileCast(p, c), rulesById, pay, commandZoneCast(p, c), attackAll(p, c)).replace(/(?= -> "[^"]*"$)/u, () => noTargetNote(c, rulesById.get(String(c.id)), p.board)) + (isBlocker && c.choice_type === 'blocker' ? blockOptions(p, c) : '') + cancelledMark(cancelledChoices, c));
+      // Environment 129: a creature with nothing it can block is named below the list, not offered in it.
+      const stuck = isBlocker ? p.choices.filter(c => c.choice_type === 'blocker' && /^ — can't block(?: any attacker|$)/u.test(blockOptions(p, c))) : [];
+      for (const c of p.choices.filter(x => !stuck.includes(x))) out.push(choiceLine(c, owners, exileCast(p, c), rulesById, pay, commandZoneCast(p, c), attackAll(p, c)).replace(/(?= -> "[^"]*"$)/u, () => noTargetNote(c, rulesById.get(String(c.id)), p.board)) + (isBlocker && c.choice_type === 'blocker' ? blockOptions(p, c) : '') + cancelledMark(cancelledChoices, c));
+      if (stuck.length) out.push(`  Not choices: ${stuck.map(c => `${c.id} ${c.name}${blockOptions(p, c)}`).join('; ')}.`);
+      if (stuck.length && stuck.length === blockers.length) out.push('  You have no legal block here: answer "choice": "no".');
     }
     out.push(...nameLines(p));
     const cannot = cannotAttackLine(p);
@@ -3155,6 +3161,8 @@ export function renderDecision(position, { recent = '', feasibility = false, pay
     out.push('Optional explicit payment for a fixed-cost spell or a single activated ability: include "mana_plan" as an ordered comma-separated list of the untapped mana sources to tap (lands, mana rocks, creatures that can tap) and "auto_tap": false. A source with several mana abilities takes its color, like "p12:R". Mana beyond the cost stays in your pool.');
     const extra = p.choices.filter(card => card.action === 'cast' && hasExtraCost(card, p.board)).map(card => card.name);
     if (extra.length) out.push(`${[...new Set(extra)].slice(0, 4).join(', ')}: to pay the kicker or other extra cost too, list its sources after the ones for the printed cost. Auto-tap pays whatever the plan leaves out.`);
+    const byHand = handSources(p.board);
+    if (byHand.length) out.push(`A plan can't use ${byHand.slice(0, 4).join(', ')}. To spend that mana, make it first: "choice": "tap:${byHand[0].split(' ')[0]}", and you are asked again with it floating. Mana you don't spend is lost when the phase ends.`);
     const guidance = typeof paymentGuidance === 'string' ? paymentGuidance : null;
     if (guidance) out.push(guidance);
   }
@@ -3539,6 +3547,14 @@ export function validateReply(reply, p) {
     const empty = pickRefusal(p, 'no');
     if (empty) return { ok: false, error: empty, obligation: true };
     return { ok: true, verb: 'mtg_pass', args: {}, passed: true, why };
+  }
+
+  // Environment 129: mana made by hand, before the spell it is for.
+  const tap = isPriority(p) && !keys.has(choice) ? TAP.exec(choice)?.[1] : null;
+  if (tap) {
+    if ((p.choices ?? []).some(c => ['attacker', 'blocker'].includes(c.choice_type))) return { ok: false, error: 'You can make mana by hand only when you could play something.' };
+    const { error } = tapSource(p.board, tap);
+    return error ? { ok: false, error } : { ok: true, verb: 'mtg_choose', args: { choice }, passed: false, why };
   }
 
   if (!keys.has(choice)) {

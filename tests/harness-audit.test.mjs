@@ -124,7 +124,7 @@ test('declaring blockers lists only blockers and leaves Blast Zone available at 
   const prompt = renderDecision(position);
   const blockOptions = prompt.split('=== AVAILABLE BLOCKERS')[1];
   assert.ok(blockOptions);
-  assert.match(blockOptions, /Abomination of Llanowar.*"p47"/u);
+  assert.match(blockOptions, /Not choices: p47 Abomination of Llanowar[^]*no legal block here/u);
   assert.doesNotMatch(blockOptions, /Blast Zone|"p33"/u);
   assert.equal(validateReply(reply, position).ok, false);
   assert.equal(validateReply({ choice: 'no' }, position).passed, true);

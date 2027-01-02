@@ -11,6 +11,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { blockOptions } from './block-assignment.mjs';
+import { handSources } from './mana-payment.mjs';
+import { cleanLabel, isCancel } from './mode-choice.mjs';
 import { decodeEntities } from './entities.mjs';
 import { answerIn } from './plain-words.mjs';
 import { askedAbout, sourceLabel } from './same-name.mjs';
@@ -132,13 +134,19 @@ export function guestText(seat, memory, command = 'guest', answerWith = null) {
     // Kappa Cannoneer: XMage doesn't send that the effect is on, only the text that can cause it.
     const slippery = (p.incoming ?? []).filter(a => [a, ...players.flatMap(x => x.battlefield ?? []).filter(c => c.id === a.id)].some(c => (c.rules ?? []).some(r => /\. It can't be blocked this turn/iu.test(r))));
     if (blocks && slippery.length) out.push(`  ${slippery.map(a => `${a.id} ${a.name}`).join(', ')} may be unblockable this turn: its text can do that, and the history shows whether it happened.`);
+    const stuck = [];   // a creature with nothing it can block is no choice
     for (const c of p.choices ?? []) {
+      if (blocks && c.choice_type === 'blocker' && /^ — can't block(?: any attacker|$)/u.test(blockOptions(blocks, c))) { stuck.push(`${c.id} ${name(c)}${blockOptions(blocks, c)}`); continue; }
+      if (isCancel(c)) { out.push('  [cancel] Call the spell off'); continue; }
       const extra = [c.action, c.choice_type, c.target_type, c.mana_cost ?? c.cost, c.is_you && 'you', c.playable_abilities?.length && c.playable_abilities.map(a => typeof a === 'string' ? a : a.text ?? JSON.stringify(a)).join(' | ')].filter(Boolean).join(', ');
       const source = c.source_card && c.source_card !== c.name ? `${c.source_card}: ${plain(c.ability_text ?? 'ability').trim()}` : null;   // two triggers were both "Ability"
-      out.push(`  [${c.id ?? c.index}] ${source ?? name(c)}${extra ? ` (${extra})` : ''}${blocks && c.choice_type === 'blocker' ? blockOptions(blocks, c) || ` — can block ${p.incoming.map(a => `${a.id} ${a.name}`).join(', ')}` : ''}`);
+      out.push(`  [${c.id ?? c.index}] ${source ?? (/^Choose mode/iu.test(p.message ?? '') ? cleanLabel(name(c)) : name(c))}${extra ? ` (${extra})` : ''}${blocks && c.choice_type === 'blocker' ? blockOptions(blocks, c) || ` — can block ${p.incoming.map(a => `${a.id} ${a.name}`).join(', ')}` : ''}`);
     }
+    if (stuck.length) out.push(`  Not choices: ${stuck.join('; ')}.`, ...(stuck.length === p.choices.length ? ['  You have no legal block here, so the answer is no.'] : []));
     for (const [i, item] of (p.items ?? []).entries()) out.push(`  ${i + 1}. ${typeof item === 'string' ? item : JSON.stringify(item)}`);
     for (const k of ['pile1', 'pile2']) if (p[k]) out.push(`  ${k}: ${p[k].map(name).join(', ')}`);
+    const byHand = p.action_type === 'GAME_SELECT' && !HOW[p.why] ? handSources(players) : [];
+    if (byHand.length) out.push(`  --mana can't use ${byHand.slice(0, 4).join(', ')}. To spend that mana, make it first: tap ${byHand[0].split(' ')[0]}. You are asked again with it floating, and what you don't spend is lost when the phase ends.`);
     const how = howTo(p, seat.active === seat.name);
     out.push('', ...(answerWith ? [answerWith(how, p.id)] : [`ANSWER WITH: ${command} ${how}`, `Add --q ${p.id} to the answer, so it can only reach this question.`]));
   }
@@ -150,7 +158,9 @@ export function guestReply([verb, value, ...rest], { mana } = {}) {
   const need = () => { if (value == null) throw new Error(`"${verb}" needs a value.`); return value; };
   const nums = () => need().split(',').map(Number);
   switch (verb) {
-    case 'play': case 'choose': return { choice: need(), ...(mana && { mana_plan: mana }) };
+    case 'play': case 'choose': return { choice: need(), ...(/^\d+$/u.test(value) && { typed: true }), ...(mana && { mana_plan: mana }) };
+    case 'tap': return { tap: need() };
+    case 'cancel': return { choice: 'cancel' };
     case 'yes': case 'no': return { choice: verb };
     case 'pass': return { choice: 'no' };
     case 'endturn': return { choice: 'no', end_turn: true };
@@ -160,7 +170,7 @@ export function guestReply([verb, value, ...rest], { mana } = {}) {
     case 'amounts': return { amounts: nums() };
     case 'pile': return { pile: Number(need()) };
     case 'text': return { text: [need(), ...rest].join(' ') };
-    default: throw new Error(`I don't know "${verb}". Try play, yes, no, endturn, attack, block, amount, amounts, pile, text or concede.`);
+    default: throw new Error(`I don't know "${verb}". Try play, tap, cancel, yes, no, endturn, attack, block, amount, amounts, pile, text or concede.`);
   }
 }
 

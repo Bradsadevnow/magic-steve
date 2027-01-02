@@ -45,7 +45,7 @@ export const TABLE_SPEC = {
     mtg_choose: {
       label: 'Answer the pending decision (play a card, pick a target, attack, block...)', permitted: true, writes: false,
       what: 'game/table', args: {
-        choice: { type: 'str', pattern: '[A-Za-z0-9_-]{1,24}', optional: true },
+        choice: { type: 'str', pattern: '(tap:)?[A-Za-z0-9_-]{1,24}', optional: true },
         attackers: { type: 'str', pattern: `all|${ID}(,${ID})*`, max_len: 200, optional: true },
         blockers: { type: 'str', pattern: `${ID}:${ID}(,${ID}:${ID})*`, max_len: 200, optional: true },
         amount: { type: 'int', min: 0, max: 2 ** 31 - 1, optional: true },
@@ -100,6 +100,8 @@ export function nomination(verb, args, rationale) {
 // fixture), so the first selection after a strict payment carries auto_tap: true, which makes the bridge drop the plan.
 async function executeChoice(bridge, args, mana = {}) {
   const payload = bridgeArgs(args);
+  // Making mana by hand drops any plan the bridge still holds.
+  if (/^tap:/u.test(payload.choice ?? '')) { mana.planLeft = false; return bridge.call('choose_action', payload); }
   if (!hasPayment(payload)) {
     if (!mana.planLeft || payload.choice === 'no') return bridge.call('choose_action', payload);
     const live = await bridge.readChoice().catch(() => null);
