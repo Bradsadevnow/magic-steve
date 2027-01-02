@@ -23,7 +23,7 @@ test('the keep-pick states the totals, asks for the whole list, and drops "no to
   assert.match(text, /Nothing is kept yet: "no" now sacrifices all 6 of your creatures\./u);
   assert.match(text, /\{"keep": \["pA", "pB"\]/u);
   const later = keepPowerLines(pick(2), { picked: ['p53'] }).join('\n');
-  assert.match(later, /Kept so far: p53 \(total power 2\)\. Picking one of them again un-picks it\./u);
+  assert.match(later, /Kept so far: p53 \(total power 2\)\. Name it again to keep only that one and finish\./u);
   const rendered = renderDecision(pick());
   assert.match(rendered, /Answer format: \{"keep": \[ids to keep\]/u);
   assert.doesNotMatch(rendered, /choice=no to cancel/u);
@@ -47,4 +47,14 @@ test('a yes/no question shows XMage\'s own buttons and detail when the bridge se
   assert.match(renderDecision(ask), /"yes" = End the selection\. "no" = Continue the selection\. \(Selected: Wall of Omens\)/u);
   const bare = { ...ask, yes_label: undefined, no_label: undefined, detail: undefined };
   assert.match(renderDecision(bare), /"yes" = Creature selection\. "no" = don't\./u, 'older bridges still render');
+});
+
+test('naming a creature that is already kept finishes, and is never counted twice (CraigFour, 2027-01-02)', () => {
+  const four = [['p254', 4], ['p416', 1], ['p417', 1], ['p6', 3]].map(([id, power], index) => ({ id, name: id, power: String(power), toughness: '3', index }));
+  const at = (kept, selected, ids = four.map(c => c.id)) => ({ ...pick(selected), kept_picks: kept, choices: four.filter(c => ids.includes(c.id)) });
+  const held = at(['p6'], 3, ['p416', 'p417', 'p6']);
+  for (const reply of [{ keep: ['p6'] }, { choice: 'p6' }, { keep: [] }]) { const v = validateReply(reply, held); assert.deepEqual([v.ok, v.verb, v.keep, v.kept], [true, 'mtg_pass', [], ['p6']]); }
+  for (const keep of [['p6', 'p416'], ['p416']]) assert.deepEqual(validateReply({ keep }, held).keep, ['p416'], 'it joins what is kept when it fits');
+  assert.match(validateReply({ keep: ['p6', 'p416', 'p417'] }, held).error, /total power 5, over 4.*p6 is kept already/u);
+  const swap = validateReply({ keep: ['p6', 'p417'] }, at(['p416', 'p417'], 2)); assert.deepEqual([swap.args.choice, swap.keep], ['p416', ['p416', 'p6']], 'a list that only fits without them takes their place');
 });

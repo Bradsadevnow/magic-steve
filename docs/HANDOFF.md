@@ -6,6 +6,10 @@ Updated January 1, 2027. Resume in the **Magic Steve** checkout on branch `agent
 
 **Magic Steve v1.0, the last list (December 31).** Brad's order: the chat ledger (this one), then seats over MCP, then memory for each player (off, read-only or read and write), then polish, a launcher, keys, tests and release. MCP exposes seats and never the cockpit.
 
+**Slaughter the Strong no longer loops (January 2, environment 130). Needs a server restart.** Found in a smoke game of four Craigs on 129: ten rounds, 1,202 decisions, no errors or stalls, stopped by hand (`2027-01-02_13-38-54_table_878f`).
+- **What happened:** a creature already kept was counted a second time, then un-picked. CraigFour answered eight times and lost Queen Marchesa. Naming a kept creature again now finishes the pick.
+- **Still not checked live:** mana by hand. The hint came up ten times, only for Tainted Peak, and auto-tap paid each time.
+
 **Three fixes from the bug reports page (January 1, environment 129). Needs a server restart and the same bridge as 128 (mage-bench 742b6a61).** They change what agents see and may do, not Brad's page.
 - **Mana by hand:** `tap p354` (a model answers `"choice": "tap:p354"`) for Arbor Adherent, Haven of the Spirit Dragon, Cavern of Souls, Selvala and Elvish Archdruid, which a payment plan can't name. The cost: a careless agent can waste mana, and is warned that it is lost when the phase ends.
 - **Menus:** one number a row for an agent in a chair. Cancel is the word `cancel`, its number is refused, and a spell it called off itself is told as that.

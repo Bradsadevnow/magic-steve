@@ -480,7 +480,9 @@ export const TABLE_ENV_VERSION = 40;
 // Beef Ledger too, and mana can be made by hand from a person's chair.
 // Environment 129 (2027-01-01, the bug reports page): agents can make mana by hand ("tap:p12", "tap p12"), a direct agent's menu has one
 // number a row with Cancel as a word and is told when it cancelled its own spell, and decayed and shadow-only blockers are read.
-export const ENV_VERSION = 129;
+// Environment 130 (2027-01-02, four Craigs): naming a creature that is already kept finishes a Slaughter the Strong pick. It was counted
+// twice and then un-picked, so CraigFour answered eight times and lost Queen Marchesa.
+export const ENV_VERSION = 130;
 
 /** The ablation ladder. Each rung adds one capability over the one before. */
 // Baseline (no ledger, each decision alone) was the first rung until 2026-12-13; Brad dropped it: a Steve who
@@ -2682,7 +2684,7 @@ export function keepPowerLines(p, { picked = [] } = {}) {
     lines.push(`Your creatures: ${mine.map(c => `${c.id} ${c.name} power ${numberOf(c.power)}`).join('; ')}. Together: total power ${total}${total <= k.limit
       ? `, within ${k.limit}: you can keep all ${mine.length}.` : `, ${total - k.limit} over ${k.limit}: you can't keep all of them.`}`);
   }
-  if (picked.length) lines.push(`Kept so far: ${picked.join(', ')} (total power ${k.selected}). Picking one of them again un-picks it.`);
+  if (picked.length) lines.push(`Kept so far: ${picked.join(', ')} (total power ${k.selected}). Name ${picked.length === 1 ? 'it' : 'them'} again to keep only ${picked.length === 1 ? 'that one' : 'those'} and finish.`);
   else if (k.selected === 0 && mine.length) lines.push(`Nothing is kept yet: "no" now sacrifices all ${mine.length} of your creatures.`);
   lines.push(`Answer once with every creature to keep: {"keep": ["pA", "pB"], "why": "..."}. The table picks them for you one at a time and then ends the selection. {"keep": []} keeps none.`);
   return lines;
@@ -3380,12 +3382,27 @@ export function validateReply(reply, p) {
   // Environment 79: a keep-pick answered with the whole list. The first id goes now; play.mjs sends the rest one at a
   // time, then ends the selection.
   const keepAsk = keepPick(p);
+  // Environment 130: XMage un-picks a creature picked twice, so naming one that is already kept means he is done.
+  const held = keepAsk ? (p.kept_picks ?? []).map(String) : [];
+  const done = () => ({ ok: true, verb: 'mtg_pass', args: {}, passed: false, why, keep: [], kept: held });
+  if (choice != null && held.includes(choice)) return done();
   if (keepAsk && reply.keep != null && reply.choice == null) {
     const ids = (Array.isArray(reply.keep) ? reply.keep : String(reply.keep).split(',')).map(x => String(x).trim()).filter(Boolean);
     const unique = [...new Set(ids)];
     const offered = new Map((p.choices ?? []).map(c => [String(c.id ?? c.index), c]));
+    // XMage stops offering what no longer fits beside the kept ones, and he may still want it in their place.
+    if (held.length) for (const c of (p.board ?? []).find(s => s?.is_you)?.battlefield ?? []) if (creatureOf(c) && !offered.has(String(c.id))) offered.set(String(c.id), c);
     const missing = unique.filter(x => !offered.has(x));
     if (missing.length) return { ok: false, error: `"keep" lists ${missing.join(', ')}, which ${missing.length === 1 ? 'is' : 'are'} not among your creatures here. Use ids from LEGAL CHOICES.` };
+    if (held.length) {
+      // What he lists joins what is kept when it all fits. When it doesn't, the list is the whole answer and takes its place.
+      const total = ids => ids.reduce((n, x) => n + numberOf(offered.get(x)?.power), 0), fresh = unique.filter(x => !held.includes(x));
+      if (!fresh.length) return done();
+      const drop = keepAsk.selected + total(fresh) > keepAsk.limit ? held.filter(x => !unique.includes(x)) : [];
+      if (keepAsk.selected - total(drop) + total(fresh) > keepAsk.limit) return { ok: false, error: `"keep" adds up to total power ${keepAsk.selected - total(drop) + total(fresh)}, over ${keepAsk.limit}. Drop creatures until the total is ${keepAsk.limit} or less. ${held.join(', ')} ${held.length === 1 ? 'is' : 'are'} kept already: answer "keep": ${JSON.stringify(held)} to keep only ${held.length === 1 ? 'that one' : 'those'}.` };
+      const steps = [...drop, ...fresh];
+      return { ok: true, verb: 'mtg_choose', args: { choice: steps[0] }, passed: false, why, keep: steps, kept: held };
+    }
     const power = unique.reduce((n, x) => n + numberOf(offered.get(x).power), 0);
     if (power + keepAsk.selected > keepAsk.limit) return { ok: false, error: `"keep" adds up to total power ${power + keepAsk.selected}, over ${keepAsk.limit}. Drop creatures until the total is ${keepAsk.limit} or less.` };
     if (!unique.length) return validateReply({ why, choice: 'no' }, p);

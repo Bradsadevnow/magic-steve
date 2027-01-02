@@ -1488,6 +1488,7 @@ async function playGameLoop({
     }
     // A keep run lasts only through its own selection.
     if (keepRun && !keepPick(p) && !(p.action_type === 'GAME_ASK' && /^Creature selection$/iu.test(String(p.message ?? '')))) keepRun = null;
+    if (keepPick(p)) p.kept_picks = keepRun?.kept ?? [];
     const fixed = runner && !keepRun ? runner.answer(ledger, p) : null;
     const fixedMove = fixed ? validateReply({ choice: fixed.choice }, p) : null;
     if (fixedMove?.ok) {
@@ -1601,9 +1602,10 @@ async function playGameLoop({
         while (keepRun.queue.length && !offered.has(keepRun.queue[0])) keepRun.queue.shift();
         if (keepRun.queue.length) {
           const id = keepRun.queue.shift();
-          move = validateReply({ choice: id }, p);
-          why = `Keeping ${id}, from Steve's keep list.`;
-          if (move.ok) keepRun.kept.push(id);
+          const undo = keepRun.kept.includes(id);   // picked twice is un-picked
+          move = validateReply({ choice: id }, { ...p, kept_picks: [] });
+          why = undo ? `Letting go of ${id}: Steve's keep list replaces it.` : `Keeping ${id}, from Steve's keep list.`;
+          if (move.ok) keepRun.kept = undo ? keepRun.kept.filter(x => x !== id) : [...keepRun.kept, id];
         } else {
           move = validateReply({ choice: 'no' }, p);
           why = `Steve's keep list is picked (${keepRun.kept.join(', ') || 'none'}); finishing the selection.`;
@@ -1844,7 +1846,7 @@ async function playGameLoop({
           typeof id === 'string' && /^(?:p\d+|life|stack|combat)$/u.test(id)).slice(0, 8) : [];
         const freshness = situation.freshness(basedOn, { premises, serves: reply.serves });
         a.revalidation = { ...freshness, current_revision: situation.current?.revision ?? null,
-          legality: sameOpportunity ? (validateReply(reply, { ...current, casting: p.casting, bill: p.bill, obligations: p.obligations, lands_played: p.lands_played, loops: p.loops, deck_names: p.deck_names }).ok ? 'legal' : 'illegal') : 'opportunity_changed' };
+          legality: sameOpportunity ? (validateReply(reply, { ...current, casting: p.casting, kept_picks: p.kept_picks, bill: p.bill, obligations: p.obligations, lands_played: p.lands_played, loops: p.loops, deck_names: p.deck_names }).ok ? 'legal' : 'illegal') : 'opportunity_changed' };
         if (a.revalidation.legality !== 'legal') return { current };
         if (freshness.status === 'stale') return { current, reconsider: true };
         return null;
@@ -1949,7 +1951,7 @@ async function playGameLoop({
               if (changed?.reconsider && !reconsideredState) {
                 a.result = 'situation_reconsider';
                 reconsideredState = true;
-                p = { ...changed.current, casting: p.casting, bill: p.bill, obligations: p.obligations, lands_played: p.lands_played, loops: p.loops, deck_names: p.deck_names, board: seatBoard(changed.current.board ?? situation.current.board) };
+                p = { ...changed.current, casting: p.casting, kept_picks: p.kept_picks, bill: p.bill, obligations: p.obligations, lands_played: p.lands_played, loops: p.loops, deck_names: p.deck_names, board: seatBoard(changed.current.board ?? situation.current.board) };
               } else if (changed) {
                 a.result = 'situation_superseded';
                 superseded = true;
@@ -1996,7 +1998,10 @@ async function playGameLoop({
                     moved = { passed: v.passed, next: r.fetched };
                     if (v.plan_set_aside) asidePlan = { ...v.plan_set_aside, n: row.n };
                     // Environment 79: a keep list starts a run; a single keep-pick choice still counts toward what's kept.
-                    if (v.keep) keepRun = { fromList: true, queue: v.keep.slice(1), kept: [v.keep[0]], ending: false };
+                    if (v.keep) {
+                      const [first, ...queue] = v.keep, held = v.kept ?? [];
+                      keepRun = { fromList: true, queue, kept: first == null ? held : held.includes(first) ? held.filter(x => x !== first) : [...held, first], ending: first == null };
+                    }
                     else if (keepPick(p) && !v.passed && v.args?.choice != null) {
                       keepRun ??= { fromList: false, queue: [], kept: [], ending: false };
                       const id = String(v.args.choice);

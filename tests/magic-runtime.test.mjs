@@ -552,3 +552,17 @@ test('a keep list is sent one pick at a time, then the selection is finished and
   assert.deepEqual(rows.map(r => r.decided_by), ['steve', 'runtime', 'runtime', 'runtime', 'runtime']);
   assert.equal(rows.at(-1).yes_label, 'End the selection');
 });
+
+// Environment 130: CraigFour kept Queen Marchesa, was asked again, said "keep Marchesa" and was refused eight times (2027-01-02_13-38-54).
+test('saying a kept creature again ends the selection with it, and a list that replaces it lets it go first', async (t) => {
+  const mine = [['p254', 'Adeline', '4'], ['p416', 'Human Token', '1'], ['p6', 'Queen Marchesa', '3']].map(([id, name, power]) => ({ id, name, power, toughness: '3' })), seat = { ...board[0], battlefield: mine };
+  const pick = (selected, gone = null) => ({ action_pending: true, action_type: 'GAME_TARGET', response_type: 'index', required: false, can_cancel: true, message: `Select up to one any number of creatures you control with total power 4 or less (already selected total power ${selected})`,
+    context: 'T8 Precombat Main (Steve)', board: [seat, board[1]], choices: mine.filter(c => c.id !== gone).map((c, index) => ({ ...c, index, target_type: 'permanent' })) });
+  const ask = { action_pending: true, action_type: 'GAME_ASK', response_type: 'boolean', message: 'Creature selection', yes_label: 'End the selection', no_label: 'Continue the selection', context: 'T8 Precombat Main (Steve)', board: [seat, board[1]], choices: [] };
+  for (const [second, steps, sent] of [['{"keep":["p6"],"why":"only her"}', [pick(3), ask], ['p6', 'no', 'yes']], ['{"choice":"p6","why":"only her"}', [pick(3), ask], ['p6', 'no', 'yes']],
+    ['{"keep":["p254"],"why":"Adeline instead"}', [pick(3, 'p254'), pick(0), pick(4), ask], ['p6', 'p6', 'p254', 'no', 'yes']]]) {
+    const { bridge, seen, runtime } = setup(t, ['{"choice":"p6","why":"Marchesa"}', second], [pick(0), ...steps, { game_over: true }]);
+    await runtime.start({ mode: 'planning', run_mode: 'autonomous' }); await runtime.current().done;
+    assert.deepEqual([seen.length, bridge.moves.map(m => m.choice)], [2, sent]);
+  }
+});
