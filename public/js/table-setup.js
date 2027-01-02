@@ -3,6 +3,7 @@
  * dealt from: pick a board, fill the chairs, deal. The rules about who can sit where are in table-plan.js.
  */
 import { appOf, APPS, castFor, chair, connectStep, CONTROLLERS, formatOf, fresh, idOf, inviteFor, MEMORY, mixedUp, needsDoor, planGame, playerFor, PLAYERS, playsMagic, podBatch, mcpInvite, reasons, room, SEATS, SHAPES, shortModel, tableInvite } from './table-plan.js';
+import { deckShelves, shelfName } from './deck-shelves.js';
 import { memoriesHtml, memoryAction } from './player-memory-view.js';
 import { liveRun, pastRuns, progress } from './run-results.js';
 
@@ -208,13 +209,15 @@ export function createSetup(page) {
   }
   function deckSheet() {
     const kinds = [...new Set(legal().map(d => d.archetype).filter(Boolean))].sort();
-    open(`<header><h2>${room(s, target) > 1 ? 'Add decks for' : 'A deck for'} ${esc(chairs()[target].name)}</h2><button class="pill" data-close="1">Done</button></header><div class="finder"><input id="find" type="search" placeholder="Search decks or commanders…" aria-label="Search decks" value="${esc(find.text)}"><span class="pipf">${Object.entries(PIPS).map(([k, n]) => `<button data-pip="${k}" aria-pressed="${find.colors.has(k)}" title="${n}" aria-label="${n}"><i class="pip ${k}"></i></button>`).join('')}</span>${kinds.length ? `<select id="arch" aria-label="Kind of deck"><option value="">Any kind</option>${kinds.map(k => `<option${find.arch === k ? ' selected' : ''}>${esc(k)}</option>`).join('')}</select>` : ''}</div><div class="decks" id="decklist"></div>`);
+    open(`<header><h2>${room(s, target) > 1 ? 'Add decks for' : 'A deck for'} ${esc(chairs()[target].name)}</h2><button class="pill" data-close="1">Done</button></header><div class="finder"><input id="find" type="search" placeholder="Search decks or commanders…" aria-label="Search decks" value="${esc(find.text)}"><span class="pipf">${Object.entries(PIPS).map(([k, n]) => `<button data-pip="${k}" aria-pressed="${find.colors.has(k)}" title="${n}" aria-label="${n}"><i class="pip ${k}"></i></button>`).join('')}</span>${kinds.length ? `<select id="arch" aria-label="Kind of deck"><option value="">Any kind</option>${kinds.map(k => `<option${find.arch === k ? ' selected' : ''}>${esc(k)}</option>`).join('')}</select>` : ''}<nav class="shelves" id="shelves" aria-label="Jump to a shelf"></nav></div><div class="decks" id="decklist"></div>`);
     deckList();
   }
   function deckList() {
     const stars = read(STARS, []), want = find.text.trim().toLowerCase(), held = chairs()[target].decks[format()], many = room(s, target) > 1;
-    const list = legal().filter(d => (!want || [d.name, d.commander, d.subtitle, d.archetype, d.strategy].join(' ').toLowerCase().includes(want)) && (!find.arch || d.archetype === find.arch) && [...find.colors].every(x => (d.colors || 'C').includes(x))).sort((a, b) => stars.includes(b.ref) - stars.includes(a.ref));
-    sheet.querySelector('#decklist').innerHTML = `${many || s.board === 'bench' || want || find.arch || find.colors.size ? '' : `<div class="dkwrap"><button class="dk add" data-dk="">🎲 Surprise me</button></div>`}${list.map(d => `<div class="dkwrap"><button class="dk${held.includes(d.ref) ? ' on' : ''}" data-dk="${esc(d.ref)}" title="${esc([d.name, d.commander || d.subtitle].filter(Boolean).join(' · '))}"><span class="art" ${art(d)}></span>${pips(d.colors)}<b>${esc(d.name)}<small>${esc(d.commander || d.archetype || d.strategy || '')}</small></b></button><button class="star" data-star="${esc(d.ref)}" aria-pressed="${stars.includes(d.ref)}" aria-label="Star ${esc(d.name)}" title="Starred decks come first">${stars.includes(d.ref) ? '★' : '☆'}</button></div>`).join('') || '<p class="hint">No decks match.</p>'}`;
+    const list = legal().filter(d => (!want || [d.name, d.commander, d.subtitle, d.archetype, d.strategy].join(' ').toLowerCase().includes(want)) && (!find.arch || d.archetype === find.arch) && [...find.colors].every(x => (d.colors || 'C').includes(x))), shelves = deckShelves(list, stars);
+    sheet.querySelector('#shelves').innerHTML = shelves.length > 1 ? shelves.map(x => `<button class="pill" data-shelf="${esc(x.id)}">${esc(x.title)} <small>${x.decks.length}</small></button>`).join('') : '';
+    const any = many || s.board === 'bench' || want || find.arch || find.colors.size ? '' : '<div class="dkwrap"><button class="dk add" data-dk="">🎲 Surprise me</button></div>';
+    sheet.querySelector('#decklist').innerHTML = `${shelves.map((x, i) => `<h3 class="shelf" id="shelf-${esc(x.id)}">${esc(x.title)}<small>${x.decks.length}</small></h3>${i ? '' : any}${x.decks.map(d => `<div class="dkwrap"><button class="dk${held.includes(d.ref) ? ' on' : ''}" data-dk="${esc(d.ref)}" title="${esc([d.name, d.commander || d.subtitle].filter(Boolean).join(' · '))}"><span class="art" ${art(d)}></span>${pips(d.colors)}<b>${esc(shelfName(d.name))}<small>${esc(d.commander || d.archetype || d.strategy || '')}</small></b></button><button class="star" data-star="${esc(d.ref)}" aria-pressed="${stars.includes(d.ref)}" aria-label="Star ${esc(d.name)}" title="Starred decks come first">${stars.includes(d.ref) ? '★' : '☆'}</button></div>`).join('')}`).join('') || '<p class="hint">No decks match.</p>'}`;
   }
   /** The words that put one agent in its chair, for the app it runs in. Null while its key doesn't exist yet. */
   function inviteText(i) {
@@ -327,6 +330,7 @@ export function createSetup(page) {
     if (d.keep) { const id = `p-${Math.random().toString(36).slice(2, 10)}`; players[id] = { id, name: 'Newbie', face: '🐼', c: '#cfaeff', ctl: 'agent', harness: 'direct', app: 'cli', social: 'write' }; savePlayers(); chairs()[target] = { ...chair(id, players), decks: c.decks }; settle(target); close(); changed(); const n = $(`[data-name="${target}"]`); n?.focus(); n?.select(); return; }
     if (d.forget) { delete players[d.forget]; savePlayers(); return swap(); }
     if (d.pip) { find.colors.has(d.pip) ? find.colors.delete(d.pip) : find.colors.add(d.pip); el.setAttribute('aria-pressed', String(find.colors.has(d.pip))); return deckList(); }
+    if (d.shelf) return document.getElementById(`shelf-${d.shelf}`)?.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
     if (d.star) { const st = read(STARS, []); write(STARS, st.includes(d.star) ? st.filter(x => x !== d.star) : [d.star, ...st].slice(0, 24)); return deckList(); }
     if (d.dk != null) {
       const held = c.decks[f], many = room(s, target) > 1;
